@@ -1,4 +1,5 @@
-import { defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import {
@@ -8,12 +9,12 @@ import {
   ok,
   quiet,
   runTurn,
-  type Scenario,
   shape,
   statusOf,
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, echo, noop, ref } from "#conformance/scenarios/queue/fixtures.ts"
@@ -23,10 +24,10 @@ export const Q10: Scenario = {
   requirements: ["a403d2a5", "dc9a10a7", "a1ac0a36", "304b015d"],
   run: async (driver) => {
     const outcomes: Record<string, unknown> = {}
-    const caller = (name: string, uses: ReadonlyArray<string> | undefined) =>
+    const caller = (name: string, uses: readonly string[] | undefined) =>
       defineTool({
         description: `Call echo as ${name}`,
-        ...(uses === undefined ? {} : { uses: uses as Array<string> }),
+        ...(uses === undefined ? {} : { uses: uses as string[] }),
         execute: async (state: ThreadState) => {
           let queued: string
           try {
@@ -80,10 +81,11 @@ export const Q15: Scenario = {
   run: async (driver) => {
     const provider = new ScriptedProvider([])
     await using(driver, { provider }, async (session, thread) => {
-      for (const retries of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5])
+      for (const retries of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
         await expect(session.send(thread, "go", { retries })).rejects.toThrow(
-          `retries must be a whole number of 0 or more, got ${retries}`,
+          `retries must be a whole number of 0 or more, got ${retries}`
         )
+      }
       expect(await session.messages(thread)).toEqual([])
       expect(await statusOf(session, thread)).toEqual({ state: "idle", since: 0, reason: null })
       expect(provider.requests).toHaveLength(0)
@@ -97,7 +99,7 @@ export const Q26: Scenario = {
   run: async (driver) => {
     const held = gate()
     const release = gate()
-    const ran: Array<string> = []
+    const ran: string[] = []
     const work = defineTool({
       description: "Record the label",
       args: z.object({ label: z.string() }),
@@ -132,7 +134,9 @@ export const Q26: Scenario = {
       const outer = queue("outer", {
         get label() {
           reads += 1
-          if (reads === 1) inner = queue("inner")
+          if (reads === 1) {
+            inner = queue("inner")
+          }
           return "outer"
         },
       })
@@ -158,7 +162,7 @@ export const Q27: Scenario = {
   name: "Q27 reads a getter on queued arguments once and runs the tool once with the value it returned",
   requirements: [],
   run: async (driver) => {
-    const ran: Array<string> = []
+    const ran: string[] = []
     const work = defineTool({
       description: "Record the label",
       args: z.object({ label: z.string() }),
@@ -198,7 +202,7 @@ export const Q33: Scenario = {
           ["message", "{", false],
           ["tool", "null", false],
         ])
-        const outcomes: Array<unknown> = []
+        const outcomes: unknown[] = []
         for (const text of ["one", "two"]) {
           const outcome = await session.send(thread, text)
           outcomes.push([outcome.status, outcome.reason])
@@ -218,7 +222,7 @@ export const Q33: Scenario = {
           queue: damaged.map((entry) => ({ ...entry, failed: true })),
         })
       },
-      {},
+      {}
     )
   },
 }
@@ -238,8 +242,9 @@ export const Q42: Scenario = {
         { attachments: [{ ...ref, width: -1 }] },
         { metadata: [] },
         { silent: "yes" },
-      ])
+      ]) {
         await seed("damaged", fields)
+      }
       await seed("after")
       const damaged = (await session.inspect(thread)).queue.slice(1, -1)
       const first = await session.send(thread, "deliver")
@@ -284,7 +289,7 @@ export const Q38: Scenario = {
   name: "Q38 lets a tool with a uses list leave out the arguments of queueTool",
   requirements: [],
   run: async (driver) => {
-    const ran: Array<string> = []
+    const ran: string[] = []
     const target = defineTool({
       description: "Record the run",
       execute: async () => {
@@ -294,7 +299,7 @@ export const Q38: Scenario = {
     })
     const caller = defineTool({
       description: "Queue the target without arguments",
-      uses: ["target"] as Array<string>,
+      uses: ["target"] as string[],
       execute: async (state: ThreadState) => {
         // The package types the arguments as optional only on the ThreadState of a tool that lists its uses.
         ;(state as unknown as { queueTool: (name: string) => void }).queueTool("target")

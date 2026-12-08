@@ -1,17 +1,10 @@
-import { defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { DriverRunOutcome } from "#conformance/RuntimeDriver.ts"
-import {
-  firstToolResult,
-  ok,
-  runTurn,
-  type Scenario,
-  shape,
-  stubTool,
-  toolResults,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { firstToolResult, ok, runTurn, shape, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S17: Scenario = {
@@ -44,7 +37,7 @@ export const S17: Scenario = {
     expect(text.requests).toHaveLength(1)
     const chatty = new ScriptedProvider([{ text: "one" }, { text: "two" }, { text: "three" }])
     expect(
-      await runTurn(driver, { provider: chatty, tools, side: { stopOnResponse: false, maxSteps: 2 } }, "hi"),
+      await runTurn(driver, { provider: chatty, tools, side: { stopOnResponse: false, maxSteps: 2 } }, "hi")
     ).toMatchObject({ reason: "max_side_steps", steps: 2 })
     expect(chatty.requests).toHaveLength(2)
   },
@@ -86,7 +79,7 @@ export const S18: Scenario = {
           ["tool", "c_finish"],
           ["tool", "c_note"],
         ])
-      },
+      }
     )
     expect(first.requests).toHaveLength(1)
     const later = new ScriptedProvider([
@@ -123,7 +116,7 @@ export const S18b: Scenario = {
           outcome = await session.send(thread, "go")
           stored = firstToolResult(await session.messages(thread))
         },
-        { instanceEnv: { MARK: "final_su" } },
+        { instanceEnv: { MARK: "final_su" } }
       )
       return { value: outcome?.stopTool?.value, content: stored?.content }
     }
@@ -154,7 +147,7 @@ export const S18c: Scenario = {
         const stored = firstToolResult(await session.messages(thread))
         expect(stored?.tool_status).toBe("error")
         expect(outcome.stopTool).toMatchObject({ status: stored?.tool_status, value: "done" })
-      },
+      }
     )
   },
 }
@@ -163,12 +156,12 @@ export const S19: Scenario = {
   name: "S19 counts maxSteps per side and per turn and exposes the counters to tools",
   requirements: ["d80e4c71", "bc5ba253", "c5ab8a06", "ffcb95d1", "77517ef7", "5c3c3e89", "0700c380", "903da2e2"],
   run: async (driver) => {
-    const probes: Array<unknown> = []
+    const probes: unknown[] = []
     const tools = {
       probe: defineTool({
         description: "Report execution state",
         execute: async (state: ThreadState) => {
-          const execution = state.execution
+          const { execution } = state
           probes.push([
             execution?.currentSide,
             execution?.promptPath,
@@ -212,7 +205,7 @@ export const S19: Scenario = {
       async (session, thread) => {
         expect(await session.send(thread, "first")).toMatchObject({ reason: "max_side_steps", steps: 1 })
         expect(await session.send(thread, "second")).toMatchObject({ reason: "max_side_steps", steps: 1 })
-      },
+      }
     )
     expect(reversed.requests).toHaveLength(2)
     expect(probes).toEqual([

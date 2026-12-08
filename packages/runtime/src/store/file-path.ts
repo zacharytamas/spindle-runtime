@@ -1,4 +1,5 @@
-import { type Brand, Result } from "effect"
+import { Result } from "effect"
+import type { Brand } from "effect"
 
 // Path rules of docs/design/thread-files.md section 3. Pure functions only: core code may not import node:path.
 
@@ -14,16 +15,28 @@ export const byteLength = (text: string) => utf8.encode(text).length
 const loneSurrogate = /[\uD800-\uDFFF]/u
 
 export const segmentProblem = (segment: string): string | undefined => {
-  if (segment === "") return "has an empty segment"
-  if (segment === "." || segment === "..") return `has the segment "${segment}", which Spindle refuses`
-  if (segment.includes("\0")) return "holds NUL (U+0000)"
-  if (loneSurrogate.test(segment)) return "holds a lone UTF-16 surrogate, so it is not well-formed Unicode"
-  if (byteLength(segment) > limits.segmentBytes) return `has a segment longer than ${limits.segmentBytes} UTF-8 bytes`
+  if (segment === "") {
+    return "has an empty segment"
+  }
+  if (segment === "." || segment === "..") {
+    return `has the segment "${segment}", which Spindle refuses`
+  }
+  if (segment.includes("\0")) {
+    return "holds NUL (U+0000)"
+  }
+  if (loneSurrogate.test(segment)) {
+    return "holds a lone UTF-16 surrogate, so it is not well-formed Unicode"
+  }
+  if (byteLength(segment) > limits.segmentBytes) {
+    return `has a segment longer than ${limits.segmentBytes} UTF-8 bytes`
+  }
 }
 
 // `a/b` and `/a/b/` both mean `/a/b`. A refusal names the rule the path breaks.
 export const toFilePath = (input: string): Result.Result<FilePath, string> => {
-  if (input === "/") return Result.succeed(root)
+  if (input === "/") {
+    return Result.succeed(root)
+  }
   const path = `/${input.slice(input.startsWith("/") ? 1 : 0, input.endsWith("/") ? -1 : undefined)}`
   const problem =
     path
@@ -49,9 +62,11 @@ export const child = (directory: FilePath, segment: string) =>
   (directory === root ? `/${segment}` : `${directory}/${segment}`) as FilePath
 
 // The directories between the root and the path, outermost first.
-export const ancestors = (path: FilePath): Array<FilePath> => {
-  const found: Array<FilePath> = []
-  for (let at = parent(path); at !== root; at = parent(at)) found.unshift(at)
+export const ancestors = (path: FilePath): FilePath[] => {
+  const found: FilePath[] = []
+  for (let at = parent(path); at !== root; at = parent(at)) {
+    found.unshift(at)
+  }
   return found
 }
 
@@ -80,34 +95,50 @@ const classSyntax = /[-\\\]^[]/u
 const syntax = /[\\^$.*+?()[\]{}|/]/gu
 
 const piece = (token: string): string => {
-  if (token === "**/") return "(?:[\\s\\S]*/)?"
-  if (token === "**") return "[\\s\\S]*"
-  if (token === "*") return "[^/]*"
-  if (token === "?") return "[^/]"
+  if (token === "**/") {
+    return "(?:[\\s\\S]*/)?"
+  }
+  if (token === "**") {
+    return "[\\s\\S]*"
+  }
+  if (token === "*") {
+    return "[^/]*"
+  }
+  if (token === "?") {
+    return "[^/]"
+  }
   if (token.length > 2 && token.startsWith("[")) {
     const negated = token[1] === "!" || token[1] === "^"
     const members = token
       .slice(negated ? 2 : 1, -1)
-      .replace(bracketMember, (found, name: keyof typeof posixClasses | undefined, escaped: string | undefined) =>
-        name === undefined ? (escaped ?? found).replace(classSyntax, "\\$&") : posixClasses[name],
+      .replaceAll(bracketMember, (found, name: keyof typeof posixClasses | undefined, escaped: string | undefined) =>
+        name === undefined ? (escaped ?? found).replace(classSyntax, "\\$&") : posixClasses[name]
       )
     return `(?!/)[${negated ? "^" : ""}${members}]`
   }
-  return (token.length > 1 && token.startsWith("\\") ? token.slice(1) : token).replace(syntax, "\\$&")
+  return (token.length > 1 && token.startsWith("\\") ? token.slice(1) : token).replaceAll(syntax, "\\$&")
 }
 
 // As in a shell, a brace pair alternates only when it closes and holds a comma at its own level. Every other brace and
 // comma is literal. Returns the expression for each token index that an alternation turns into syntax.
-const alternations = (tokens: ReadonlyArray<string>) => {
+const alternations = (tokens: readonly string[]) => {
   const found = new Map<number, string>()
-  const open: Array<{ at: number; commas: Array<number> }> = []
+  const open: { at: number; commas: Array<number> }[] = []
   tokens.forEach((token, at) => {
-    if (token === "{") open.push({ at, commas: [] })
-    if (token === ",") open.at(-1)?.commas.push(at)
+    if (token === "{") {
+      open.push({ at, commas: [] })
+    }
+    if (token === ",") {
+      open.at(-1)?.commas.push(at)
+    }
     const group = token === "}" ? open.pop() : undefined
-    if (group === undefined || group.commas.length === 0) return
+    if (group === undefined || group.commas.length === 0) {
+      return
+    }
     found.set(group.at, "(?:").set(at, ")")
-    for (const comma of group.commas) found.set(comma, "|")
+    for (const comma of group.commas) {
+      found.set(comma, "|")
+    }
   })
   return found
 }

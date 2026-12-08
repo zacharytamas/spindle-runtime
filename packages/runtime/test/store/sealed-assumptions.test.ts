@@ -18,14 +18,14 @@ describe("pre-M4 lockout assumptions", () => {
         expect(yield* write).toEqual([{ value: "cached" }])
 
         yield* SqlClient.use((other) => other`ALTER TABLE thread_env RENAME COLUMN value TO sealed`).pipe(
-          Effect.provide(SqliteLive({ filename })),
+          Effect.provide(SqliteLive({ filename }))
         )
 
         const error = yield* Effect.flip(write)
         expect(error.reason.cause).toMatchObject({ message: expect.stringMatching(/no such column: value/i) })
         expect(yield* old`SELECT sealed FROM thread_env`).toEqual([{ sealed: "cached" }])
-      }).pipe(Effect.provide(SqliteLive({ filename }))),
-    ),
+      }).pipe(Effect.provide(SqliteLive({ filename })))
+    )
   )
 
   for (const record of ["empty", "missing"] as const) {
@@ -35,8 +35,11 @@ describe("pre-M4 lockout assumptions", () => {
         const migrate = Migrator.make({})({ loader: Migrator.fromRecord({ "0001_threads": threads }) })
         expect(yield* migrate).toEqual([[1, "threads"]])
         yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('original', 'a', '{}', 1)`
-        if (record === "empty") yield* sql`DELETE FROM effect_sql_migrations`
-        else yield* sql`DROP TABLE effect_sql_migrations`
+        if (record === "empty") {
+          yield* sql`DELETE FROM effect_sql_migrations`
+        } else {
+          yield* sql`DROP TABLE effect_sql_migrations`
+        }
 
         expect(yield* Effect.flip(migrate)).toMatchObject({
           _tag: "MigrationError",
@@ -46,7 +49,7 @@ describe("pre-M4 lockout assumptions", () => {
         })
         expect(yield* sql`SELECT id FROM threads`).toEqual([{ id: "original" }])
         expect(yield* sql`SELECT migration_id FROM effect_sql_migrations`).toEqual([])
-      }).pipe(Effect.provide(SqliteLive({ filename: ":memory:" }))),
+      }).pipe(Effect.provide(SqliteLive({ filename: ":memory:" })))
     )
   }
 })

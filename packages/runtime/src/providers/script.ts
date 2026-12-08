@@ -1,9 +1,5 @@
-import {
-  type LLMProviderInterface,
-  ProviderError,
-  type ProviderStreamChunk,
-  type ProviderToolCallPart,
-} from "@standardagents/spec"
+import { ProviderError } from "@standardagents/spec"
+import type { LLMProviderInterface, ProviderStreamChunk, ProviderToolCallPart } from "@standardagents/spec"
 import { Schema } from "effect"
 import { ProviderErrorCodeSchema, providerErrorCode } from "#runtime/providers/errors.ts"
 
@@ -24,7 +20,7 @@ const Response = Schema.Struct({
       code: Schema.optionalKey(ProviderErrorCodeSchema),
       statusCode: Schema.optionalKey(Schema.Finite),
       retryAfter: Schema.optionalKey(Schema.Finite),
-    }),
+    })
   ),
 })
 
@@ -55,28 +51,38 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     const index = cursors.get(list) ?? 0
     const response = list.responses[index] ?? (list.repeat === true ? list.responses.at(-1) : undefined)
     cursors.set(list, index + 1)
-    if (response === undefined)
+    if (response === undefined) {
       throw new ProviderError(
         `The script has no response left for request ${index + 1}${keyed ? ` of model ${model}` : ""}`,
-        "invalid_request",
+        "invalid_request"
       )
-    if (response.error !== undefined)
+    }
+    if (response.error !== undefined) {
       throw new ProviderError(
         response.error.message,
         response.error.code ?? "unknown",
         response.error.statusCode,
         response.error.retryAfter,
-        { origin: "provider:script" },
+        { origin: "provider:script" }
       )
-    if (response.chunks !== undefined) return response.chunks as ReadonlyArray<ProviderStreamChunk>
-    const chunks: Array<ProviderStreamChunk> = []
-    if (response.reasoning !== undefined) chunks.push({ type: "reasoning-delta", delta: response.reasoning })
-    if (typeof response.text === "string") chunks.push({ type: "content-delta", delta: response.text })
+    }
+    if (response.chunks !== undefined) {
+      return response.chunks as ReadonlyArray<ProviderStreamChunk>
+    }
+    const chunks: ProviderStreamChunk[] = []
+    if (response.reasoning !== undefined) {
+      chunks.push({ type: "reasoning-delta", delta: response.reasoning })
+    }
+    if (typeof response.text === "string") {
+      chunks.push({ type: "content-delta", delta: response.text })
+    }
     for (const call of response.toolCalls ?? []) {
       calls += 1
       const id = call.id ?? `call_${calls}`
-      chunks.push({ type: "tool-call-start", id, name: call.name })
-      chunks.push({ type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) })
+      chunks.push(
+        { type: "tool-call-start", id, name: call.name },
+        { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) }
+      )
       chunks.push({ type: "tool-call-done", id, arguments: { ...call.arguments } })
     }
     const finishReason = (response.toolCalls ?? []).length > 0 ? "tool_calls" : "stop"
@@ -88,7 +94,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     specificationVersion: "1",
     stream: async (request) => {
       const chunks = next(request.model)
-      return (async function* () {
+      return (async function* stream() {
         yield* chunks
       })()
     },
@@ -98,17 +104,26 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       let finish: Extract<ProviderStreamChunk, { type: "finish" }> | undefined
       const toolCalls = new Map<string, ProviderToolCallPart>()
       for (const chunk of next(request.model)) {
-        if (chunk.type === "content-delta") content = (content ?? "") + chunk.delta
-        else if (chunk.type === "reasoning-delta") reasoning = (reasoning ?? "") + chunk.delta
-        else if (chunk.type === "tool-call-start")
+        if (chunk.type === "content-delta") {
+          content = (content ?? "") + chunk.delta
+        } else if (chunk.type === "reasoning-delta") {
+          reasoning = (reasoning ?? "") + chunk.delta
+        } else if (chunk.type === "tool-call-start") {
           toolCalls.set(chunk.id, { id: chunk.id, name: chunk.name, arguments: {} })
-        else if (chunk.type === "tool-call-done") {
+        } else if (chunk.type === "tool-call-done") {
           const call = toolCalls.get(chunk.id)
-          if (call !== undefined) call.arguments = chunk.arguments
-        } else if (chunk.type === "finish") finish = chunk
-        else if (chunk.type === "error") throw failure(chunk.error, chunk.code)
+          if (call !== undefined) {
+            call.arguments = chunk.arguments
+          }
+        } else if (chunk.type === "finish") {
+          finish = chunk
+        } else if (chunk.type === "error") {
+          throw failure(chunk.error, chunk.code)
+        }
       }
-      if (finish === undefined) throw failure("The script's response has no finish chunk", "server_error")
+      if (finish === undefined) {
+        throw failure("The script's response has no finish chunk", "server_error")
+      }
       return {
         content,
         ...(reasoning === undefined ? {} : { reasoning }),

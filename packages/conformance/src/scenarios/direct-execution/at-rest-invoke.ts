@@ -1,4 +1,5 @@
-import { defineHook, definePrompt, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
@@ -17,26 +18,26 @@ import {
   gate,
   ok,
   quiet,
-  type Scenario,
   statusOf,
   stubTool,
   toolResults,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const verifyMinimalExecutionForSide = async (
   driver: RuntimeDriver,
-  config: { readonly label: string; readonly humanOn: "a" | "b"; readonly expectedSide: "a" | "b" },
+  config: { readonly label: string; readonly humanOn: "a" | "b"; readonly expectedSide: "a" | "b" }
 ) => {
-  const firedStorage: Array<string> = []
-  const hookEvents: Array<string> = []
+  const firedStorage: string[] = []
+  const hookEvents: string[] = []
   let observedRunning: unknown
   let snap: ReturnType<typeof executionSnapshot> = null
-  let liveHistoryAfterInject: Array<string | null> = []
+  let liveHistoryAfterInject: (string | null)[] = []
   let nestedUses: { ok: ToolResult; blocked: ToolResult } | undefined
   let envRead: { agent: string; prompt: string } | undefined
-  const ctxBetweenRuns: Array<unknown> = []
+  const ctxBetweenRuns: unknown[] = []
   let peerRef: RuntimeSession | undefined
   let threadRef = ""
 
@@ -45,7 +46,7 @@ const verifyMinimalExecutionForSide = async (
     blocked_child: stubTool("Blocked nested child", "child-blocked"),
     direct_probe: defineTool({
       description: "Inspect minimal ExecutionState at rest",
-      uses: ["allowed_child"] as Array<string>,
+      uses: ["allowed_child"] as string[],
       execute: async (state: ThreadState) => {
         ctxBetweenRuns.push(state.context.marker)
         state.context.marker = "transient"
@@ -130,7 +131,7 @@ const verifyMinimalExecutionForSide = async (
       const rest = await session.state(thread)
       expect(await attempt(() => Reflect.apply(rest.invokeTool, rest, [99, {}]))).toBe("InvalidArguments")
       expect(await attempt(() => Reflect.apply(rest.invokeTool, rest, ["direct_probe", "nope"]))).toBe(
-        "InvalidArguments",
+        "InvalidArguments"
       )
 
       const res1 = await rest.invokeTool("direct_probe", {})
@@ -191,7 +192,7 @@ const verifyMinimalExecutionForSide = async (
         reason: "max_session_turns",
         steps: 1,
       })
-    },
+    }
   )
 }
 
@@ -229,7 +230,7 @@ export const DE04: Scenario = {
           claim: null,
           values: { after_poll: true },
         })
-      },
+      }
     )
   },
 }
@@ -239,7 +240,7 @@ export const DE05: Scenario = {
   requirements: ["39260b1a", "a1ac0a36"],
   run: async (driver) => {
     let createdSnap: ReturnType<typeof executionSnapshot> = null
-    const refusedDepth: Array<string> = []
+    const refusedDepth: string[] = []
     const tools = {
       init_tool: defineTool({
         description: "Runs during after_thread_created",
@@ -293,7 +294,9 @@ export const DE05: Scenario = {
           const match = message.content?.match(/^rest-bounce (\d+)$/)
           if (match) {
             const depth = Number(match[1])
-            if (depth < 12) await state.invokeTool("at_rest_bouncer", { next: depth + 1 })
+            if (depth < 12) {
+              await state.invokeTool("at_rest_bouncer", { next: depth + 1 })
+            }
           }
           return message
         },
@@ -345,7 +348,7 @@ export const DE05: Scenario = {
         ])
         expect(refusedDepth).toEqual(["NestedWriteTooDeep"])
         expect(toolResults(await session.messages(thread))).toEqual([])
-      },
+      }
     )
 
     // Expired at-rest hook handle rejects invokeTool with HookExpired.
@@ -381,7 +384,7 @@ export const DE05: Scenario = {
         expect(expiredOutcome).toBe("HookExpired")
         expect(expiredRan).toBe(false)
       },
-      { hookTimeoutMs: 60 },
+      { hookTimeoutMs: 60 }
     )
   },
 }
@@ -460,7 +463,7 @@ export const DE06: Scenario = {
             releaseRun.release()
           }
           expect(await running).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        },
+        }
       )
 
       // Part 3: Claim from failed (after forced recovery -> execution_lost).
@@ -486,7 +489,7 @@ export const DE06: Scenario = {
           const afterLost = await lostPeer.state(lostThread)
           expect(await afterLost.invokeTool("quick", {})).toEqual({ status: "success", result: "quick-ok" })
           expect(await statusOf(lostPeer, lostThread)).toMatchObject({ state: "idle", reason: "direct_tool" })
-        },
+        }
       )
 
       // Part 4 (rule 43): Terminated thread rejects handles created before and after termination.
@@ -517,7 +520,9 @@ const runWatermarkParkedOnly = async (driver: RuntimeDriver) => {
     hook: "after_create_message",
     id: "park",
     execute: async (state, message) => {
-      if (message.content === "turn 1 done") await state.queueMessage({ role: "user", content: "parked-before-direct" })
+      if (message.content === "turn 1 done") {
+        await state.queueMessage({ role: "user", content: "parked-before-direct" })
+      }
     },
   })
   const setup = { provider, tools, hooks: [park], agent: { maxSessionTurns: 1, hooks: ["park"] } }
@@ -585,9 +590,13 @@ const runWatermarkAdmittedDuring = async (driver: RuntimeDriver, kind: "queueMes
       try {
         await raceGate(enteredTool.opened, direct, `direct tool for ${kind}`)
         const peerRest = await peer.state(thread)
-        if (kind === "queueMessage") await peerRest.queueMessage({ role: "user", content: "admitted-during" })
-        else if (kind === "queueTool") peerRest.queueTool("echo", {})
-        else await peerRest.runAgent("helper_agent")
+        if (kind === "queueMessage") {
+          await peerRest.queueMessage({ role: "user", content: "admitted-during" })
+        } else if (kind === "queueTool") {
+          peerRest.queueTool("echo", {})
+        } else {
+          await peerRest.runAgent("helper_agent")
+        }
       } finally {
         releaseTool.release()
       }
@@ -606,7 +615,7 @@ const runWatermarkAdmittedDuring = async (driver: RuntimeDriver, kind: "queueMes
       })
       const contents = (await session.messages(thread)).map((m) => m.content)
       expect(contents.at(-1)).toBe(kind === "runAgent" ? "helper-wakeup-reply" : `wakeup-${kind}`)
-    },
+    }
   )
 }
 

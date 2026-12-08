@@ -11,9 +11,9 @@ import { suiteEnv } from "#runtime/test/store/env-rows.ts"
 
 type Boundary = "before-commit" | "after-commit" | "hook-entry"
 const preload = decodeURIComponent(
-  new URL("../../../conformance/fixtures/endpoints/bootstrap-crash.mjs", import.meta.url).pathname,
+  new URL("../../../conformance/fixtures/endpoints/bootstrap-crash.mjs", import.meta.url).pathname
 )
-const prepare = Effect.fn(function* () {
+const prepare = Effect.fn(function* prepare() {
   const files = yield* setup
   const parent = yield* seed(files, "bootstrap_parent")
   const key = yield* keyCommand(files, "add")
@@ -32,12 +32,12 @@ const childRows = ({ files, parent }: Prepared) =>
      EXISTS(SELECT 1 FROM queue q WHERE q.thread_id=t.id AND q.wake=1 AND q.disposition='pending') AS wake,
      EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=t.id AND m.role='user' AND m.content='original topic') AS taken
      FROM threads t LEFT JOIN subagents s ON s.reference=t.id WHERE t.parent_id=?`,
-    [parent],
+    [parent]
   )
 const saved = ({ files, row }: Prepared) =>
   query(files.db, "SELECT status,sealed_values FROM env_requests WHERE id=?", [row.id])
 
-const killAt = Effect.fn(function* (test: Prepared, boundary: Boundary) {
+const killAt = Effect.fn(function* killAt(test: Prepared, boundary: Boundary) {
   const { files, parent, row, headers } = test
   const server = yield* listen(files, [], {
     ...(boundary === "hook-entry" ? {} : { preload }),
@@ -51,7 +51,7 @@ const killAt = Effect.fn(function* (test: Prepared, boundary: Boundary) {
     try {
       const r = await fetch(
         `${server.url}/threads/${parent}/variables/${row.id}`,
-        posted(headers, { BOOT_VALUE: crypto.randomUUID() }),
+        posted(headers, { BOOT_VALUE: crypto.randomUUID() })
       )
       await r.arrayBuffer()
       return `HTTP ${r.status}`
@@ -59,16 +59,19 @@ const killAt = Effect.fn(function* (test: Prepared, boundary: Boundary) {
       return "disconnected"
     }
   })
-  if (outcome === "HTTP 201" && boundary === "hook-entry")
+  if (outcome === "HTTP 201" && boundary === "hook-entry") {
     yield* until("the parent creation hook", exists(files.at(boundary)))
+  }
   const reached = yield* exists(files.at(boundary))
   // Even a build that ignores the request gets killed and reopened; check its durable result independently.
-  if (!reached) yield* server.cli.signal("SIGKILL")
+  if (!reached) {
+    yield* server.cli.signal("SIGKILL")
+  }
   expect(yield* server.cli.exit).toBe(-1)
   return { reached, outcome }
 })
 
-const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
+const recovered = Effect.fn(function* recovered(test: Prepared, committed: boolean) {
   const { files, parent, row, headers } = test
   const atDeath = yield* saved(test)
   const before = yield* childRows(test)
@@ -79,14 +82,18 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
     const child = before[0]
     expect.assert(child && child.id === child.reference && child.start_failed_at === null)
     expect(child.wake === 1 || child.taken === 1).toBe(true)
-  } else expect(before).toEqual([])
+  } else {
+    expect(before).toEqual([])
+  }
   const path = `variables/${row.id}`
   const post = yield* restart.call(parent, path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
   expect(yield* childRows(test), "children after the retry in a fresh server").toHaveLength(1)
   expect(post.status).toBe(committed ? 409 : 201)
-  if (committed) expect(yield* json(post)).toEqual(conflict)
+  if (committed) {
+    expect(yield* json(post)).toEqual(conflict)
+  }
   // A child that already took the entry before the kill has discharged its wake. Recovery must not rerun it.
-  if (before[0]?.taken !== 1)
+  if (before[0]?.taken !== 1) {
     yield* until(
       "the recovered child to process its original first message",
       Effect.map(
@@ -94,11 +101,12 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
           files.db,
           `SELECT m.content FROM messages m JOIN threads t ON t.id=m.thread_id
       WHERE t.parent_id=? AND m.role='assistant' AND m.content='ack: original topic'`,
-          [parent],
+          [parent]
         ),
-        (r) => r.length === 1,
-      ),
+        (r) => r.length === 1
+      )
     )
+  }
   yield* shutdown(restart.cli, files.db)
   expect(yield* saved(test)).toEqual([{ status: "consumed", sealed_values: null }])
   const after = yield* childRows(test)
@@ -108,8 +116,8 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
     yield* query(
       files.db,
       `SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND role='user' AND content='original topic'`,
-      [after[0]?.id],
-    ),
+      [after[0]?.id]
+    )
   ).toEqual([{ n: 1 }])
 })
 
@@ -123,7 +131,7 @@ describe("bootstrap recovery", () => {
           const { outcome, reached } = yield* killAt(test, boundary)
           const before = yield* childRows(test)
           yield* recovered(test, boundary !== "before-commit")
-          if (boundary === "after-commit")
+          if (boundary === "after-commit") {
             expect(before).toEqual([
               {
                 id: expect.any(String),
@@ -134,10 +142,13 @@ describe("bootstrap recovery", () => {
                 taken: 0,
               },
             ])
-          if (boundary !== "hook-entry") expect(outcome).toBe("disconnected")
+          }
+          if (boundary !== "hook-entry") {
+            expect(outcome).toBe("disconnected")
+          }
           expect(reached, "serve reached the armed crash boundary").toBe(true)
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      45000,
+      45_000
     )
   }
 })
@@ -151,7 +162,7 @@ describe("bootstrap lifetime on disk", () => {
         const { files, row, parent, headers } = test
         const key = Uint8Array.from(atob(suiteEnv.SPINDLE_ENCRYPTION_KEY), (c) => c.charCodeAt(0))
         const sealed = yield* Effect.promise(async () =>
-          (await requestCipher(row.id, key)).seal({ BOOT_VALUE: crypto.randomUUID() }),
+          (await requestCipher(row.id, key)).seal({ BOOT_VALUE: crypto.randomUUID() })
         )
         yield* query(files.db, "UPDATE env_requests SET sealed_values=? WHERE id=?", [sealed, row.id])
         const first = yield* listen(files)
@@ -165,18 +176,19 @@ describe("bootstrap lifetime on disk", () => {
           row.id,
         ])
         yield* shutdown(early.cli, files.db)
-        const restart = yield* listen(files, [], { clockShiftMs: 2 * 86400000 })
+        const restart = yield* listen(files, [], { clockShiftMs: 2 * 86_400_000 })
         const after = yield* restart.call(parent, path, { headers })
         const post = yield* restart.call(parent, path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
         expect(yield* saved(test)).toEqual([{ status: "expired", sealed_values: null }])
         expect(earlyRow).toEqual([{ status: "pending", expires_at: row.expires_at, sealed_values: sealed }])
-        for (const response of [before, stillPending])
+        for (const response of [before, stillPending]) {
           expect([response.status, yield* json(response)]).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+        }
         expect([after.status, yield* json(after), post.status, yield* json(post)]).toEqual([404, missing, 410, gone])
         expect(yield* childRows(test)).toEqual([])
         yield* shutdown(restart.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })
 
@@ -201,10 +213,10 @@ describe("serve bootstrap options", () => {
         expect(
           yield* query(files.db, "SELECT expires_at-created_at AS ttl FROM env_requests WHERE id=?", [
             result.error_data.requestId,
-          ]),
-        ).toEqual([{ ttl: 12345000 }])
+          ])
+        ).toEqual([{ ttl: 12_345_000 }])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })

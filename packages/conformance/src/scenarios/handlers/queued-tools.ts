@@ -1,4 +1,5 @@
-import { defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import {
@@ -8,7 +9,8 @@ import {
   settledWith,
   usingHandler,
 } from "#conformance/scenarios/handlers/fixtures.ts"
-import { callsOf, history, ok, type Scenario, sideOf, statusOf, toolResults } from "#conformance/scenarios/harness.ts"
+import { callsOf, history, ok, sideOf, statusOf, toolResults } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { dualProject } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -20,8 +22,8 @@ export const HD13: Scenario = {
     for (const handlerSide of ["a", "b"] as const) {
       const expectedRole = handlerSide === "a" ? "assistant" : "user"
       let handlerCalls = 0
-      const hookOrder: Array<string> = []
-      const toolSnapshots: Array<ReturnType<typeof executionSnapshot>> = []
+      const hookOrder: string[] = []
+      const toolSnapshots: ReturnType<typeof executionSnapshot>[] = []
       const hooks = [
         defineHook({
           hook: "tool_call_started",
@@ -68,7 +70,9 @@ export const HD13: Scenario = {
           args: z.object({ fail: z.boolean().optional() }),
           execute: async (state: ThreadState, args: { fail?: boolean | undefined }) => {
             toolSnapshots.push(executionSnapshot(state))
-            if (args.fail) return { status: "error" as const, error: "expected tool failure" }
+            if (args.fail) {
+              return { status: "error" as const, error: "expected tool failure" }
+            }
             const value = await state.env("HANDLER_AGENT_ENV")
             expect(value).toBe(`handler-side-${handlerSide}`)
             return ok(`val=${value}`)
@@ -138,14 +142,14 @@ export const HD13: Scenario = {
             inspected.messages[0]?.seq,
             inspected.messages[2]?.seq,
           ])
-        },
+        }
       )
     }
 
     // Part 2: on handler (side A) x prompt (side B):
     // - queueTool called from handler A records side: "a" -> owned by handler A (prompt: null, no prompt B call!)
     // - queueTool called at rest records side: null -> rule 28 picks the single prompt side B (prompt: "reviewer", prompt B runs!)
-    const deliveredIds: Array<string> = []
+    const deliveredIds: string[] = []
     const handler_a = handlerOf(async (state, message) => {
       deliveredIds.push(message.id)
       if (message.content === "queue-from-handler") {
@@ -208,7 +212,7 @@ export const HD13: Scenario = {
         ])
         // Rule 21 includes the synthetic caller and the model reply from B.
         expect(deliveredIds).toEqual([all[0]?.id, all[3]?.id, all[5]?.id])
-      },
+      }
     )
   },
 }
@@ -229,7 +233,9 @@ export const HD14: Scenario = {
     let runsB = 0
     const h_a = handlerOf(async (state, message) => {
       runsA += 1
-      if (message.content === "trigger-b") await state.injectMessage({ role: "assistant", content: "to-b" })
+      if (message.content === "trigger-b") {
+        await state.injectMessage({ role: "assistant", content: "to-b" })
+      }
     })
     const h_b = handlerOf(async (state) => {
       runsB += 1
@@ -269,7 +275,7 @@ export const HD14: Scenario = {
           ["user", null, null],
           ["tool", "from-b:side=b", null],
         ])
-      },
+      }
     )
 
     // Part 2: prompt x prompt — queued tool from side B records side: "b" and runs on side B (role: "user", prompt: "reviewer").
@@ -293,7 +299,7 @@ export const HD14: Scenario = {
         promptA: { includeChat: true, tools: [] },
         promptB: { includeChat: true, includePastTools: true, tools: ["queue_b_tool", "tag_tool"] },
         agent: { maxSessionTurns: 2 },
-      }),
+      })
     )
     try {
       const thread = await dualSession.createThread("pair")
@@ -318,7 +324,7 @@ export const HD14: Scenario = {
 
     // Part 3 (rule 31): prompt side A pauses draining at a queue head targeting opposite handler side B
     // (both a message for B and a queued tool owned by B).
-    const seenB: Array<string | null> = []
+    const seenB: (string | null)[] = []
     const recv_b = handlerOf(async (state, message) => {
       seenB.push(message.content)
       if (message.content === "for-B-handler") {
@@ -375,10 +381,10 @@ export const HD14: Scenario = {
         // and handed off to A), then A's "A-turn-2", and then B drained its queued tool "owned-by-b" with prompt: null.
         expect(seenB).toEqual([null, "A-turn-1", "for-B-handler", "A-turn-2"])
         const bToolResult = (await session.messages(thread)).find(
-          (m) => m.role === "tool" && m.content === "owned-by-b:side=b",
+          (m) => m.role === "tool" && m.content === "owned-by-b:side=b"
         )
         expect(bToolResult).toMatchObject({ role: "tool", prompt: null, tool_status: "success" })
-      },
+      }
     )
   },
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineAgent, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -9,7 +10,8 @@ import { SqliteLive } from "#platform"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import threadsMigration from "#runtime/store/migrations/0001_threads.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const billing = defineAgent({
@@ -34,7 +36,7 @@ const setup = (provider: ScriptedProvider, queue = "billing-public"): ExtendedSe
   prompts: [worker],
 })
 const call = (name: string) => ({ toolCalls: [{ name, arguments: {} }] })
-const transfer = Effect.gen(function* () {
+const transfer = Effect.gen(function* transfer() {
   const { id } = yield* createThread("assistant")
   const { outcome } = yield* sendMessage(id, "Transfer to billing")
   expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
@@ -58,7 +60,7 @@ describe("Handoff entry reference", () => {
       Effect.gen(function* () {
         const first = new ScriptedProvider([call("billing"), { text: "Ready." }, { text: "Here." }])
         const prompts = [{ ...worker, env: { QUEUE: "billing-public" } }]
-        const id = yield* Effect.gen(function* () {
+        const id = yield* Effect.gen(function* id() {
           const thread = yield* transfer
           const { outcome } = yield* sendMessage(thread, "Second message")
           expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
@@ -68,12 +70,12 @@ describe("Handoff entry reference", () => {
 
         const next = new ScriptedProvider([{ text: "Here." }])
         const { outcome } = yield* sendMessage(id, "Third message").pipe(
-          Effect.provide(makeLayer({ ...setup(next, "billing-eu"), prompts }, { filename })),
+          Effect.provide(makeLayer({ ...setup(next, "billing-eu"), prompts }, { filename }))
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
         expect(next.requests[0]?.messages[0]).toEqual({ role: "system", content: "billing-eu" })
-      }),
-    ),
+      })
+    )
   )
 
   it.effect("redacts the entry secret in later requests and stored tool results without copying it to threads", () => {
@@ -86,7 +88,7 @@ describe("Handoff entry reference", () => {
       const { outcome } = yield* sendMessage(id, "Get receipt")
       expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
       expect(provider.requests[3]?.messages).toContainEqual(
-        expect.objectContaining({ role: "tool", content: "key [redacted]" }),
+        expect.objectContaining({ role: "tool", content: "key [redacted]" })
       )
       expect(holding(provider.requests, token)).toEqual([])
       const { messages } = yield* storedMessages(id)
@@ -106,8 +108,8 @@ describe("Handoff entry reference", () => {
             },
           ],
           tools: { receipt: defineTool({ description: "Read receipt", execute: async () => ok(`key ${token}`) }) },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -135,8 +137,8 @@ describe("Handoff entry reference", () => {
             { ...worker, tools: ["closer"] },
             { ...worker, name: "close", prompt: "Close tickets.", variables: [] },
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -147,7 +149,7 @@ describe("Handoff entry reference", () => {
         const id = yield* transfer.pipe(Effect.provide(makeLayer(setup(first), { filename })))
         const next = new ScriptedProvider([{ text: "Should not run." }])
         const { outcome } = yield* sendMessage(id, "Follow up").pipe(
-          Effect.provide(makeLayer({ ...setup(next), prompt: { name: "router", tools: [] } }, { filename })),
+          Effect.provide(makeLayer({ ...setup(next), prompt: { name: "router", tools: [] } }, { filename }))
         )
         expect(next.requests).toEqual([])
         expect(outcome).toMatchObject({
@@ -155,8 +157,8 @@ describe("Handoff entry reference", () => {
           reason: "fatal_error",
           error: { message: `Thread ${id} was handed off by router's entry for billing, which no longer exists` },
         })
-      }),
-    ),
+      })
+    )
   )
 
   it.effect("keeps the owner's prompt defaults for a pre-migration thread", () =>
@@ -171,13 +173,13 @@ describe("Handoff entry reference", () => {
         const provider = new ScriptedProvider([{ text: "Ready." }])
         const { outcome } = yield* sendMessage(id, "Follow up").pipe(
           Effect.provide(
-            makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] }, { filename }),
-          ),
+            makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] }, { filename })
+          )
         )
         expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
         expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "owner-default" })
-      }),
-    ),
+      })
+    )
   )
 
   it.effect("keeps the owner's entry queue out of a queued agent's request", () => {

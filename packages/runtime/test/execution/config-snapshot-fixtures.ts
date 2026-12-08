@@ -6,14 +6,15 @@ import { PlatformLive, SqliteLive } from "#platform"
 import { commandRegistry } from "#runtime/cli/shared.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { asOpened, inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 export type Entry = "commandRegistry" | "Registry.layer" | "makeLayer"
 export const entries: readonly Entry[] = ["commandRegistry", "Registry.layer", "makeLayer"]
 
 // Disk modules export the test's actual function objects, so the same callbacks can observe both loaders.
-const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
+const projectDirectory = Effect.fnUntraced(function* projectDirectory(setup: ExtendedSetup) {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-snapshot-" })
   const input = project(setup)
@@ -31,11 +32,12 @@ const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
   for (const [kind, group] of Object.entries(definitions)) {
     const dir = `${root}/agents/${kind}`
     yield* fs.makeDirectory(dir, { recursive: true })
-    for (const name of Object.keys(group))
+    for (const name of Object.keys(group)) {
       yield* fs.writeFileString(
         `${dir}/${name}.mjs`,
-        `export default globalThis[${JSON.stringify(key)}][${JSON.stringify(kind)}][${JSON.stringify(name)}]\n`,
+        `export default globalThis[${JSON.stringify(key)}][${JSON.stringify(kind)}][${JSON.stringify(name)}]\n`
       )
+    }
   }
   return root
 })
@@ -46,16 +48,16 @@ export const onDisk = <A, E, R, ROut, E2, R2>(
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores: Layer.Layer<ROut, E2, R2>,
+  stores: Layer.Layer<ROut, E2, R2>
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* onDisk() {
     const root = yield* projectDirectory(setup)
     const layer = entry === "commandRegistry" ? commandRegistry(root, 30) : Registry.layer(root)
     const runtime = Layer.provideMerge(supervisorLayer(), stores).pipe(
       Layer.provideMerge(layer),
-      Layer.provideMerge(ConfigProvider.layer(config)),
+      Layer.provideMerge(ConfigProvider.layer(config))
     )
-    return yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* onDisk() {
       expect((yield* Registry).issues).toEqual([])
       return yield* body
     }).pipe(Effect.provide(runtime))
@@ -67,19 +69,22 @@ export const fromRegistry = <A, E, R>(
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores = inMemory,
+  stores = inMemory
 ) =>
-  Effect.gen(function* () {
-    if (entry === "makeLayer")
+  Effect.gen(function* fromRegistry() {
+    if (entry === "makeLayer") {
       return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
-    if (entry === "commandRegistry") return yield* onDisk(entry, setup, config, body, asOpened(stores))
+    }
+    if (entry === "commandRegistry") {
+      return yield* onDisk(entry, setup, config, body, asOpened(stores))
+    }
     return yield* onDisk(entry, setup, config, body, stores)
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 // The peer attempts to acquire SQLite's actual lock. This also detects a callback run in a fresh Effect fiber
 // which no longer carries the transaction service of its caller.
 export const lockProbe = (filename: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* lockProbe() {
     const peer = Context.get(yield* Layer.build(SqliteLive({ filename })), SqlClient)
     yield* peer`PRAGMA busy_timeout=0`
     const run = Effect.runSyncWith(yield* Effect.context<never>())

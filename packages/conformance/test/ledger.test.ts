@@ -4,10 +4,10 @@ import {
   checkLedger,
   decodeLedger,
   duplicateKeys,
-  type Ledger,
   MAX_REQUIREMENTS_PER_TEST,
   testStatuses,
 } from "#conformance/ledger.ts"
+import type { Ledger } from "#conformance/ledger.ts"
 
 const TEST = "packages/runtime/test/store/contract.test.ts > ThreadStore > appends a message"
 const planned = { status: "planned", milestone: "M1", tests: [], reason: "" } as const
@@ -53,7 +53,7 @@ describe("checkLedger", () => {
 
   it("fails when two tests share the name that an entry cites", () => {
     expect(
-      checkLedger(["threads:aaaa"], { "threads:aaaa": covered }, new Map([[TEST, ["skipped", "passed"]]])),
+      checkLedger(["threads:aaaa"], { "threads:aaaa": covered }, new Map([[TEST, ["skipped", "passed"]]]))
     ).toEqual([`threads:aaaa names a test that 2 tests share: ${TEST}`])
   })
 
@@ -132,15 +132,15 @@ describe("duplicateKeys", () => {
 describe("decodeLedger", () => {
   it("fails on a field that the entry format does not have", () => {
     expect(decodeLedger({ "threads:aaaa": { ...planned, extra: 1 } })).toEqual(
-      Result.fail(`ledger.json: Expected no excess property at ["threads:aaaa"]["extra"]`),
+      Result.fail(`ledger.json: Expected no excess property at ["threads:aaaa"]["extra"]`)
     )
   })
 
   it("names the entry and the field of a schema error on one line", () => {
     expect(decodeLedger({ "threads:aaaa": { ...planned, status: "done" } })).toEqual(
       Result.fail(
-        `ledger.json: Expected "covered" | "partial" | "planned" | "deferred" | "not-testable" at ["threads:aaaa"]["status"]`,
-      ),
+        `ledger.json: Expected "covered" | "partial" | "planned" | "deferred" | "not-testable" at ["threads:aaaa"]["status"]`
+      )
     )
   })
 

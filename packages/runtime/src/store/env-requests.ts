@@ -1,8 +1,10 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { external } from "#runtime/store/model.ts"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import {
   openRequestFiles,
   openRequestScope,
@@ -22,10 +24,10 @@ export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", 
 // One edge of a create's graph: its relationship names from the creating parent, the side that declares the last one,
 // the qualified agent it creates, and the names it transfers.
 export interface RequestEdge {
-  readonly path: ReadonlyArray<string>
+  readonly path: readonly string[]
   readonly side: "a" | "b"
   readonly target: string
-  readonly names: ReadonlyArray<string>
+  readonly names: readonly string[]
 }
 
 type Record_ = Readonly<Record<string, string>> | undefined
@@ -34,7 +36,7 @@ type Part = (typeof PARTS)[number]
 
 // The refused call's scope: the handoff entry, prompt and tool entry records it read, and its graph.
 export interface RequestScope extends Readonly<Record<Part, Record_>> {
-  readonly edges: ReadonlyArray<RequestEdge>
+  readonly edges: readonly RequestEdge[]
 }
 
 export interface NewRequest {
@@ -47,7 +49,7 @@ export interface NewRequest {
   readonly input: Readonly<Record<string, unknown>>
   readonly validated: Readonly<Record<string, unknown>>
   // Fix round 1, F8: the attachment selector as the caller named it, which the row keeps sealed.
-  readonly files: ReadonlyArray<unknown>
+  readonly files: readonly unknown[]
 }
 
 export interface EnvRequest extends Omit<NewRequest, "input"> {
@@ -77,7 +79,7 @@ interface RequestRow {
 // Rule 44: the row of one refused create, in that create's transaction, with the parent's agent as the transaction
 // reads it. Its scope's records and its attachment selector are sealed. Its values are null until a POST stages them.
 export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequest) =>
-  Effect.gen(function* () {
+  Effect.gen(function* insertRequest() {
     const id = crypto.randomUUID()
     const [owner] = yield* sql<{ agent_id: Text }>`SELECT ${sql.literal(textColumn("agent_id"))} FROM threads
       WHERE id = ${parentId}`
@@ -115,7 +117,7 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
   })
 
 // The brief's one-edge seed names no target, and the row's target is the direct edge's.
-const edgesOf = (row: RequestRow, edges: ReadonlyArray<Omit<RequestEdge, "target"> & { target?: string }>) =>
+const edgesOf = (row: RequestRow, edges: readonly (Omit<RequestEdge, "target"> & { target?: string })[]) =>
   edges.map((edge) => ({ ...edge, target: edge.target ?? (edge.path.length === 1 ? row.target : "") }))
 
 const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
@@ -143,7 +145,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
 const rowOf = (sql: SqlClient, parentId: string, id: string) =>
   Effect.map(
     sql<RequestRow>`SELECT * FROM env_requests WHERE id = ${id} AND parent_id = ${parentId}`,
-    (rows) => rows[0],
+    (rows) => rows[0]
   )
 
 // Defect 19: an ended request keeps its row, so a POST can tell a replay from an unknown id, and loses its values. Fix
@@ -160,7 +162,9 @@ export const endRequests = (sql: SqlClient, threadId: string, flowId?: string) =
 // Fix round 1, F2: a loss ends the lost flow's requests even when it closes the session, and leaves those of another flow
 // or of the parent at rest. Any other closing settlement ends them all.
 export const endSettled = (sql: SqlClient, threadId: string, flowId: string | null, closed: boolean, lost: boolean) => {
-  if (lost) return flowId === null ? Effect.void : endRequests(sql, threadId, flowId)
+  if (lost) {
+    return flowId === null ? Effect.void : endRequests(sql, threadId, flowId)
+  }
   return closed ? endRequests(sql, threadId) : Effect.void
 }
 
@@ -169,16 +173,22 @@ type Ended = "unknown" | "conflict" | "expired"
 // Rule 46: a request stands while it is pending, before its deadline, and its parent lives under the agent that made
 // it. Anything else ends it here, in the caller's transaction. An ended row past its deadline reads as expired.
 const standing = (sql: SqlClient, parentId: string, id: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* standing() {
     const now = yield* nowMicros
     const row = yield* rowOf(sql, parentId, id)
-    if (row === undefined) return "unknown" as Ended
+    if (row === undefined) {
+      return "unknown" as Ended
+    }
     const late = now >= row.expires_at
-    if (row.status !== "pending") return (row.status === "expired" && late ? "expired" : "conflict") as Ended
+    if (row.status !== "pending") {
+      return (row.status === "expired" && late ? "expired" : "conflict") as Ended
+    }
     const [parent] = yield* sql<{ agent_id: Text; terminated_at: number | null }>`
       SELECT ${sql.literal(textColumn("agent_id"))}, terminated_at FROM threads WHERE id = ${parentId}`
     const changed = parent === undefined || parent.terminated_at !== null || text(parent.agent_id) !== row.owner_agent
-    if (!late && !changed) return decode(sql, row)
+    if (!late && !changed) {
+      return decode(sql, row)
+    }
     yield* end(sql, sql.and([sql`id = ${id}`]))
     return (late ? "expired" : "conflict") as Ended
   })
@@ -200,7 +210,7 @@ class RolledBack extends Data.TaggedError("RolledBack") {}
 
 // A dry run under a savepoint that always rolls back, and its value.
 const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* rolledBack() {
     let value: A | undefined
     const run = Effect.flatMap(dry, (found) => {
       value = found
@@ -211,7 +221,7 @@ const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
   })
 
 const readRequest = ({ sql }: Database) =>
-  Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
+  Effect.fn("SubagentStore.readRequest")(function* readRequest(parentId: string, id: string) {
     const row = yield* rowOf(sql, parentId, id)
     return row === undefined ? undefined : decode(sql, row)
   }, unyielding)
@@ -220,18 +230,20 @@ const readRequest = ({ sql }: Database) =>
 // Without one, or with no names because its binding no longer holds, the request ends.
 const describeRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.describeRequest")(
-    function* <A, E, R>(
+    function* describeRequest<A, E, R>(
       parentId: string,
       id: string,
-      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined,
+      dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined
     ) {
       const found = yield* standing(sql, parentId, id)
-      if (typeof found === "string") return found
+      if (typeof found === "string") {
+        return found
+      }
       const names = dry && (yield* rolledBack(sql, dry(found, sql)))
       return names ?? (yield* ended(sql, id))
     },
     sql.withTransaction,
-    unyielding,
+    unyielding
   )
 
 // Rule 46 and defect 18: one transaction rechecks the request, stages its values sealed, creates the child with its
@@ -240,18 +252,24 @@ const describeRequest = ({ sql }: Database) =>
 // one whose binding no longer holds, ends.
 const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
   Effect.fn("SubagentStore.bootRequest")(
-    function* <E, R>(
+    function* bootRequest<E, R>(
       parentId: string,
       id: string,
       values: Readonly<Record<string, string>> | undefined,
       plan:
         | ((request: EnvRequest, staged: ReadonlyMap<string, string>, flowId: string | null) => BootPlan<E, R>)
-        | undefined,
+        | undefined
     ) {
       const found = yield* standing(sql, parentId, id)
-      if (typeof found === "string") return found
-      if (values === undefined) return yield* new InvalidValues()
-      if (plan === undefined) return yield* ended(sql, id)
+      if (typeof found === "string") {
+        return found
+      }
+      if (values === undefined) {
+        return yield* new InvalidValues()
+      }
+      if (plan === undefined) {
+        return yield* ended(sql, id)
+      }
       // Fix round 1, F5: a value already staged counts as given, as GET counts it, so the answer is the merged map.
       const answer = { ...Object.fromEntries(found.staged ?? []), ...values }
       yield* sql`UPDATE env_requests SET sealed_values = ${sealRequestValues(sql, id, answer)} WHERE id = ${id}`
@@ -259,19 +277,23 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
       const { policy, wait, accepts, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
-      if (!(yield* rolledBack(sql, bound(sql)))) return yield* ended(sql, id)
+      if (!(yield* rolledBack(sql, bound(sql)))) {
+        return yield* ended(sql, id)
+      }
       const created = yield* create(parentId, policy, external, wait)
-      if (!accepts()) return yield* new InvalidValues()
+      if (!accepts()) {
+        return yield* new InvalidValues()
+      }
       yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`
       return created
     },
     sql.withTransaction,
-    unyielding,
+    unyielding
   )
 
 // Defect 19: the control poll ends every request past its stored deadline, so its values go without a client poll.
 const expireRequests = ({ sql }: Database) =>
-  Effect.fn("SubagentStore.expireRequests")(function* () {
+  Effect.fn("SubagentStore.expireRequests")(function* expireRequests() {
     yield* end(sql, sql.and([sql`expires_at <= ${yield* nowMicros}`]))
   }, unyielding)
 

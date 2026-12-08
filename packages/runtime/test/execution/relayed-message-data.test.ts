@@ -20,24 +20,24 @@ it.effect("C22: deleteMessage deletes on a live chain and preserves rows on expi
     const { expired, live, own } = yield* env.handles
     yield* Effect.promise(async () => {
       const draft = { role: "user" as const, content: "on the child" }
-      const a = await own.injectMessage(draft),
-        b = await own.injectMessage(draft)
+      const a = await own.injectMessage(draft)
+      const b = await own.injectMessage(draft)
       const late = await attempt(() => expired.deleteMessage(a.id))
-      expect(await own.getMessage(a.id)).toMatchObject({ content: "on the child" })
+      await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "on the child" })
       const removed = await live.deleteMessage(a.id)
       const missing = await live.deleteMessage(a.id)
       await own.terminate()
       const dead = await attempt(() => live.deleteMessage(b.id))
       expect([late, removed, missing, dead]).toEqual(["HandleExpired", true, false, "ThreadTerminated"])
-      expect(await own.getMessage(a.id)).toBeNull()
-      expect(await own.getMessage(b.id)).toMatchObject({ content: "on the child" })
+      await expect(own.getMessage(a.id)).resolves.toBeNull()
+      await expect(own.getMessage(b.id)).resolves.toMatchObject({ content: "on the child" })
     })
   }).pipe(Effect.provide(env.layer))
 })
 
 it.effect("C22: deleteMessage preserves an open caller until its running tool settles", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const hold = defineTool({
     description: "Hold open",
     execute: async () => {
@@ -48,7 +48,7 @@ it.effect("C22: deleteMessage preserves an open caller until its running tool se
   })
   const env = treeSetup(
     { byModel: { asker: { responses: [{ toolCalls: [{ name: "hold", arguments: {} }] }, { text: "done" }] } } },
-    { tools: { hold } },
+    { tools: { hold } }
   )
   return Effect.gen(function* () {
     const { ref, live, own } = yield* family
@@ -81,10 +81,10 @@ it.effect("C36: deleteMessage refuses a classified message id and preserves the 
       const refused = await attempt(() => live.deleteMessage(a.id))
       const accepted = await live.deleteMessage(b.id)
       expect([refused, accepted]).toEqual(["SecretInValue", true])
-      expect(await own.getMessage(a.id)).toMatchObject({ content: "protected" })
-      expect(await own.getMessage(b.id)).toBeNull()
+      await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "protected" })
+      await expect(own.getMessage(b.id)).resolves.toBeNull()
     })
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("C25: notifyParent and setStatus act as the child, redact at commit and fence expired callers", () => {
@@ -151,7 +151,7 @@ it.effect("C36: upward signals redact a separate writer's value absent from the 
     ])
     expect(yield* admissions(ref)).toEqual([])
     yield* settled(id)
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("C25: notifyParent and setStatus on a relayed root are no-ops", () =>
@@ -168,5 +168,5 @@ it.effect("C25: notifyParent and setStatus on a relayed root are no-ops", () =>
     expect(yield* admissions(id)).toEqual([])
     expect(yield* admissions(ref)).toEqual([])
     expect(yield* sql`SELECT reference,status_text FROM subagents`).toEqual([{ reference: ref, status_text: null }])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )

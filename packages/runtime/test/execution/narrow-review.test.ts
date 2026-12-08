@@ -10,7 +10,8 @@ import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
@@ -31,7 +32,7 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // A state at rest whose live secret set is the one given, so a test can stand in for code that learns a value.
 const stateWith = (threadId: string, secrets: Set<string>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* stateWith() {
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId))
     const control = (yield* ThreadSupervisor).control(threadId)
     return (yield* atRest(thread, control, { learn: false, secrets })).state
@@ -40,7 +41,7 @@ const stateWith = (threadId: string, secrets: Set<string>) =>
 const outcome = (write: () => Promise<unknown>) =>
   write().then(
     () => "written",
-    (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
+    (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`
   )
 
 // Runs the effect, and learns the value into the set when the store starts recovery, after the admission began and
@@ -48,9 +49,11 @@ const outcome = (write: () => Promise<unknown>) =>
 const learnAtRecovery = (secrets: Set<string>, value: string) =>
   Effect.provideService(Statement.CurrentTransformer, (statement: Statement.Statement<unknown>) =>
     Effect.sync(() => {
-      if (statement.compile()[0].includes("LEFT JOIN holders h")) secrets.add(value)
+      if (statement.compile()[0].includes("LEFT JOIN holders h")) {
+        secrets.add(value)
+      }
       return statement
-    }),
+    })
   )
 
 it.effect("finding 1 rule C9 a relayed admission applies the source's live set as it is at the queue commit", () => {
@@ -70,7 +73,7 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
     yield* relayed.queueMessage({ role: "user", content: `holds ${secret}` }).pipe(learnAtRecovery(secrets, secret))
     const tool = { qualifiedName: "send", kind: "tool" } as const
     const refused = yield* Effect.result(
-      relayed.queueTool(tool, { note: `holds ${late}` }).pipe(learnAtRecovery(secrets, late)),
+      relayed.queueTool(tool, { note: `holds ${late}` }).pipe(learnAtRecovery(secrets, late))
     )
     expect(Result.isFailure(refused) && refused.failure._tag).toBe("SecretInArguments")
     const sql = yield* SqlClient
@@ -91,7 +94,9 @@ it.effect("finding 1 rule C17 a relayed setValue checks the live set as it is at
     // handle runs with the services it was made with, so the transformer is provided where the state is made.
     const learnInWrite = (statement: Statement.Statement<unknown>) =>
       Effect.sync(() => {
-        if (encoded && statement.compile()[0].includes("SELECT run_state")) secrets.add(secret)
+        if (encoded && statement.compile()[0].includes("SELECT run_state")) {
+          secrets.add(secret)
+        }
         return statement
       })
     const root = yield* stateWith(id, secrets).pipe(Effect.provideService(Statement.CurrentTransformer, learnInWrite))
@@ -163,7 +168,7 @@ it.effect(
       expect(outcomes.map((text) => text.split(":")[0])).toEqual(Array(4).fill("ValueNotJson"))
       expect(outcomes.filter((text) => text.includes(secret))).toEqual([])
     }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
-  },
+  }
 )
 
 // A scheduler that lets the fiber run until pauseWhen first holds at a yield point, then holds every task of the fiber
@@ -175,15 +180,20 @@ const pausing = (pauseWhen: () => boolean) => {
   const scheduler: Scheduler.Scheduler = {
     executionMode: "async",
     shouldYield: () => {
-      if (paused || !pauseWhen()) return false
+      if (paused || !pauseWhen()) {
+        return false
+      }
       paused = true
       cut.release()
       return true
     },
     makeDispatcher: () => ({
       scheduleTask: (task) => {
-        if (paused) void release.opened.then(task)
-        else queueMicrotask(task)
+        if (paused) {
+          void release.opened.then(task)
+        } else {
+          queueMicrotask(task)
+        }
       },
       flush: () => {},
     }),
@@ -191,17 +201,19 @@ const pausing = (pauseWhen: () => boolean) => {
   return { scheduler, cut, release: release.release }
 }
 
-const observing = (seen: Array<string>, name: string, content: string) => ({
+const observing = (seen: string[], name: string, content: string) => ({
   observe: (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type === "message" && event.message.content?.endsWith(content)) seen.push(name)
+      if (event.type === "message" && event.message.content?.endsWith(content)) {
+        seen.push(name)
+      }
     }),
 })
 
 // Server rule 23: a tree's settings are its root's stored ones. Each send here names its own retries, and a claim's
 // record of what it selected names the send whose settings it reports with.
 it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () => {
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   const marker = rejecting("final marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
@@ -230,7 +242,7 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
 })
 
 it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () => {
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   const marker = rejecting("wake marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
@@ -246,7 +258,9 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     const pause = pausing(() => labelled)
     const noticeLabel = (statement: Statement.Statement<unknown>) =>
       Effect.sync(() => {
-        if (statement.compile()[0].includes("FROM subagents s JOIN threads t")) labelled = true
+        if (statement.compile()[0].includes("FROM subagents s JOIN threads t")) {
+          labelled = true
+        }
         return statement
       })
     const wake = yield* Effect.forkChild(
@@ -254,8 +268,8 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
         .control(child.id)
         .wake.pipe(
           Effect.provideService(Statement.CurrentTransformer, noticeLabel),
-          Effect.provideService(Scheduler.Scheduler, pause.scheduler),
-        ),
+          Effect.provideService(Scheduler.Scheduler, pause.scheduler)
+        )
     )
     yield* Effect.promise(() => pause.cut.opened)
     expect((yield* ThreadStore.use((store) => store.getThread(child.id))).status.state).not.toBe("running")
@@ -274,13 +288,15 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
   const firstReached = gate()
   const waiting = gate()
   const resume = gate()
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   // The first message's run stops at its boundary once the test lets it, so the second send waits and then reclaims.
   const pause = defineHook({
     id: "pause",
     hook: "after_create_message",
     execute: async (state, message) => {
-      if (message.content !== "first message") return
+      if (message.content !== "first message") {
+        return
+      }
       firstReached.release()
       await resume.opened
       state.execution?.stop()
@@ -307,7 +323,7 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
 })
 
 // A logger layer that records each formatted line under the name of the command it stands for.
-const recording = (lines: Array<[string, string]>, name: string) =>
+const recording = (lines: [string, string][], name: string) =>
   Logger.layer([Logger.make((entry) => lines.push([name, Logger.formatSimple.log(entry)]))])
 
 // Server rule 23: loggers stay the claiming process's. The retained handle's admission claims the run, so its warnings
@@ -318,16 +334,18 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     id: "report_sample",
     hook: "after_create_message",
     execute: async (_state, message) => {
-      if (message.content === target) throw new Error("sample formatting issue")
+      if (message.content === target) {
+        throw new Error("sample formatting issue")
+      }
     },
   })
-  const lines: Array<[string, string]> = []
-  const seen: Array<string> = []
+  const lines: [string, string][] = []
+  const seen: string[] = []
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const retained = yield* stateAtRest(id).pipe(Effect.provide(recording(lines, "older command")))
     yield* ThreadSupervisor.use((supervisor) =>
-      supervisor.send(id, "replace settings", observing(seen, "current command", target)),
+      supervisor.send(id, "replace settings", observing(seen, "current command", target))
     ).pipe(Effect.provide(recording(lines, "current command")))
     yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
     yield* settled(id)
@@ -337,15 +355,15 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     Effect.provide(
       Layer.merge(
         treeSetup({}, { hooks: [report], agent: { hooks: ["report_sample"] } }).layer,
-        recording(lines, "supervisor default"),
-      ),
-    ),
+        recording(lines, "supervisor default")
+      )
+    )
   )
 })
 
 it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of the send's printing set", () => {
   const secret = "admitted-secret-9902"
-  const lines: Array<[string, string]> = []
+  const lines: [string, string][] = []
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     yield* ThreadSupervisor.use((supervisor) =>
@@ -354,7 +372,7 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
         onAdmitted: () => {
           throw new Error(`callback failed near ${secret}`)
         },
-      }),
+      })
     )
     const logged = lines.filter(([, line]) => line.includes("onAdmitted"))
     expect(logged).toHaveLength(1)
@@ -373,7 +391,7 @@ it.effect(
           Effect.sync(() => {
             gates += 1
           }),
-          store.readGate(threadId, origin),
+          store.readGate(threadId, origin)
         ),
     }))
     return Effect.gen(function* () {
@@ -423,7 +441,7 @@ it.effect(
         gatedAfterTaking: true,
       })
     }).pipe(counted, Effect.provide(treeSetup().layer))
-  },
+  }
 )
 
 it.effect("finding 6 rule C16 a repeat terminate through a relayed control checks its chain before it answers", () =>
@@ -444,15 +462,15 @@ it.effect("finding 6 rule C16 a repeat terminate through a relayed control check
             secrets: new Set(),
             names: new Set(),
           },
-          target,
+          target
         ),
-        (authority) => control.relayed(authority),
+        (authority) => control.relayed(authority)
       )
     const ended = yield* Effect.result((yield* relayed(true)).terminate)
     expect(Result.isFailure(ended) && ended.failure._tag).toBe("HandleExpired")
     // A handle whose chain holds still gets the stored timestamp, and nothing is written.
     expect(yield* (yield* relayed(false)).terminate).toBe(own.terminated)
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("finding 13 rule C14 a retained relayed handle reads its target's current agent and termination", () =>
@@ -472,7 +490,7 @@ it.effect("finding 13 rule C14 a retained relayed handle reads its target's curr
       terminated: other.terminated,
     })
     expect(other.terminated).toEqual(expect.any(Number))
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("finding 3 rule C18 a tool that no longer resolves leaves its prompt's declared secrets classified", () => {
@@ -484,7 +502,7 @@ it.effect("finding 3 rule C18 a tool that no longer resolves leaves its prompt's
           tools: ["retired_tool"],
           variables: [{ name: "CITY", type: "secret", required: false, description: "City" }],
         })
-      : prompt,
+      : prompt
   )
   return Effect.gen(function* () {
     const root = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
@@ -515,14 +533,14 @@ it.effect(
         Effect.gen(function* () {
           const result = yield* Effect.promise(() => retained.invokeTool("noop", {}))
           expect(result, result.error).toMatchObject({ status: "success" })
-        }),
+        })
       )
       expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
         printing: true,
         caller: true,
       })
     }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { noop } }).layer))
-  },
+  }
 )
 
 it.effect(
@@ -531,7 +549,7 @@ it.effect(
     const secret = "display-secret-1111"
     const base = treeSetup({}, { side: { subagents: [{ agent: "asker", description: `Ask about ${secret}` }] } })
     const agents = (base.setup.agents ?? []).map((agent) =>
-      agent.name === "asker" ? defineAgent({ ...agent, title: `Asker for ${secret}` }) : agent,
+      agent.name === "asker" ? defineAgent({ ...agent, title: `Asker for ${secret}` }) : agent
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -542,7 +560,7 @@ it.effect(
       const rows = yield* sql`SELECT title, description FROM subagents WHERE reference = ${ref}`
       expect(rows).toEqual([{ title: "Asker for [redacted]", description: "Ask about [redacted]" }])
     }).pipe(Effect.provide(makeLayer({ ...base.setup, agents })))
-  },
+  }
 )
 
 it.effect("finding 12 rule 13 a create persists its child's validated arguments and starts from them", () => {
@@ -553,7 +571,7 @@ it.effect("finding 12 rule 13 a create persists its child's validated arguments 
           ...prompt,
           requiredSchema: z.object({ topic: z.string().trim(), category: z.string().default("research") }),
         })
-      : prompt,
+      : prompt
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -576,7 +594,7 @@ it.effect(
             ...prompt,
             requiredSchema: z.object({ topic: z.string(), count: z.string().transform(Number) }) as never,
           })
-        : prompt,
+        : prompt
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -586,18 +604,18 @@ it.effect(
       const replies = (yield* storedMessages(child)).messages.filter((message) => message.role === "assistant")
       expect(replies.map((message) => message.content)).toEqual(["researcher reply"])
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
-  },
+  }
 )
 
 it.effect("rule 29 a child's side B prompt validates the invocation arguments against its own requiredSchema", () => {
   const base = treeSetup()
   const prompts = (base.setup.prompts ?? []).map((prompt) =>
-    prompt.name === "notes" ? definePrompt({ ...prompt, requiredSchema: z.object({ phase: z.string() }) }) : prompt,
+    prompt.name === "notes" ? definePrompt({ ...prompt, requiredSchema: z.object({ phase: z.string() }) }) : prompt
   )
   const agents = (base.setup.agents ?? []).map((agent) =>
     agent.name === "researcher"
       ? defineAgent({ ...agent, maxSessionTurns: 2, sideA: { prompt: "researcher" }, sideB: { prompt: "notes" } })
-      : agent,
+      : agent
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")

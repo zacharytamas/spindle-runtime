@@ -1,14 +1,16 @@
 import { Console, Effect, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "#runtime/cli/shared.ts"
-import { type Definition, type Issue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
-import { counts, type Validation, validate } from "#runtime/registry/validate.ts"
+import { KINDS, pluralKind } from "#runtime/registry/definition.ts"
+import type { Definition, Issue } from "#runtime/registry/definition.ts"
+import { counts, validate } from "#runtime/registry/validate.ts"
+import type { Validation } from "#runtime/registry/validate.ts"
 
 const location = (issue: Issue) => (issue.path === "" ? issue.file : `${issue.file}:${issue.path}`)
 
 const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\u2028": "\\u2028", "\u2029": "\\u2029" }
 
-const oneLine = (text: string) => text.replace(/[\n\r\u2028\u2029]/g, (separator) => ESCAPES[separator] ?? separator)
+const oneLine = (text: string) => text.replaceAll(/[\n\r\u2028\u2029]/g, (separator) => ESCAPES[separator] ?? separator)
 
 const listRow = (definition: Definition) => [
   definition.kind,
@@ -22,28 +24,30 @@ const listRow = (definition: Definition) => [
       : "internal",
 ]
 
-const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
-  const widths = rows.reduce<Array<number>>(
+const table = (rows: readonly ReadonlyArray<string>[]) => {
+  const widths = rows.reduce<number[]>(
     (max, row) => row.map((cell, index) => Math.max(max[index] ?? 0, cell.length)),
-    [],
+    []
   )
   return rows.map((row) =>
     row
       .map((cell, index) => (index === row.length - 1 ? cell : cell.padEnd(widths[index] ?? 0)))
       .join("  ")
-      .trimEnd(),
+      .trimEnd()
   )
 }
 
 const formatText = ({ definitions, issues }: Validation, options: { readonly list: boolean }) => {
-  const lines: Array<string> = []
+  const lines: string[] = []
   if (options.list) {
     const sorted = [...definitions].sort(
-      (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.qualifiedName.localeCompare(b.qualifiedName),
+      (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.qualifiedName.localeCompare(b.qualifiedName)
     )
     lines.push(...table([["KIND", "QUALIFIED NAME", "PACKAGE", "NAME", "VISIBILITY"], ...sorted.map(listRow)]))
   }
-  for (const issue of issues) lines.push(oneLine(`${issue.code} ${issue.severity} ${location(issue)} ${issue.message}`))
+  for (const issue of issues) {
+    lines.push(oneLine(`${issue.code} ${issue.severity} ${location(issue)} ${issue.message}`))
+  }
   const count = counts(definitions)
   lines.push(KINDS.map((kind) => `${pluralKind(kind)} ${count[kind]}`).join(", "))
   const errors = issues.filter((issue) => issue.severity === "error").length
@@ -53,7 +57,9 @@ const formatText = ({ definitions, issues }: Validation, options: { readonly lis
 
 const formatJson = ({ definitions, issues }: Validation, options: { readonly list: boolean }) => {
   const plain = issues.map(({ code, severity, message, file, path }) => ({ code, severity, message, file, path }))
-  if (!options.list) return JSON.stringify(plain, null, 2)
+  if (!options.list) {
+    return JSON.stringify(plain, null, 2)
+  }
   const rows = definitions.map((definition) => {
     const [kind, qualifiedName, packageId, name, visibility] = listRow(definition)
     return { kind, qualifiedName, packageId: packageId === "-" ? null : packageId, name, visibility }
@@ -67,16 +73,16 @@ export const validateCommand = Command.make(
     loadTimeout: loadTimeoutFlag,
     dir: Argument.String("dir").pipe(
       Argument.withDescription("The project directory that holds agents/"),
-      Argument.withDefault("."),
+      Argument.withDefault(".")
     ),
     json: Flag.Boolean("json").pipe(Flag.withDescription("Print the issues as JSON"), Flag.withDefault(false)),
     list: Flag.Boolean("list").pipe(
       Flag.withDescription("Print every definition by kind and qualified name"),
-      Flag.withDefault(false),
+      Flag.withDefault(false)
     ),
   },
   ({ dir, json, list, loadTimeout }) =>
-    Effect.gen(function* () {
+    Effect.gen(function* validateCommand() {
       const path = yield* Path.Path
       const load = validate.pipe(Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)))
       const result = yield* json
@@ -90,12 +96,17 @@ export const validateCommand = Command.make(
             (saved) =>
               Effect.sync(() => {
                 Object.assign(console, saved)
-              }),
+              })
           )
         : load
-      if (json) yield* Console.log(formatJson(result, { list }))
-      else for (const line of formatText(result, { list })) yield* Console.log(line)
+      if (json) {
+        yield* Console.log(formatJson(result, { list }))
+      } else {
+        for (const line of formatText(result, { list })) yield* Console.log(line)
+      }
       const errors = result.issues.filter((issue) => issue.severity === "error").length
-      if (errors > 0) return yield* new CommandFailed()
-    }).pipe(commandErrors()),
+      if (errors > 0) {
+        return yield* new CommandFailed()
+      }
+    }).pipe(commandErrors())
 ).pipe(Command.withDescription("Load the definitions in a project and report every issue"))

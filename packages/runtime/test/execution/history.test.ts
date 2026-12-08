@@ -1,17 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { expectTypeOf } from "vitest"
-import {
-  history as historyOf,
-  ok,
-  project,
-  type Setup,
-  sideOf,
-  stubTool,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { history as historyOf, ok, project, sideOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { dualProject, forceTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
@@ -30,13 +24,13 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
-const contents = (messages: ReadonlyArray<Message>) => messages.map((message) => message.content)
+const contents = (messages: readonly Message[]) => messages.map((message) => message.content)
 
 // A store that counts the reads of a thread's whole history that it serves.
 const countingStore = (reads: { count: number }) =>
   Layer.effect(
     MessageStore,
-    Effect.gen(function* () {
+    Effect.gen(function* countingStore() {
       const store = yield* MessageStore
       return MessageStore.of({
         ...store,
@@ -46,20 +40,22 @@ const countingStore = (reads: { count: number }) =>
             return store.history(threadId)
           }),
       })
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
 
 const runOnce = (setup: Setup, reads: { count: number }, outside?: (state: ThreadState) => void) =>
-  Effect.gen(function* () {
+  Effect.gen(function* runOnce() {
     const thread = yield* createThread("assistant")
-    if (outside) outside(yield* stateAtRest(thread.id))
+    if (outside) {
+      outside(yield* stateAtRest(thread.id))
+    }
     const { outcome } = yield* sendMessage(thread.id, "go")
-    if (outcome === undefined) return yield* Effect.die("the run had no outcome")
+    if (outcome === undefined) {
+      return yield* Effect.die("the run had no outcome")
+    }
     return outcome
   }).pipe(
-    Effect.provide(
-      Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
-    ),
+    Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), countingStore(reads))))
   )
 
 describe("the history an execution keeps", () => {
@@ -67,15 +63,16 @@ describe("the history an execution keeps", () => {
     Effect.gen(function* () {
       const reads = { count: 0 }
       let elsewhere: ThreadState | undefined
-      const perStep: Array<number> = []
-      let last: Array<unknown> = []
+      const perStep: number[] = []
+      let last: unknown[] = []
       const hooks = [
         defineHook({
           hook: "after_system_message",
           id: "write_last",
           execute: async (state) => {
-            if (state.execution?.stepCount === 20)
+            if (state.execution?.stepCount === 20) {
               await elsewhere?.injectMessage({ role: "user", content: "from another handle" })
+            }
             return null
           },
         }),
@@ -101,13 +98,13 @@ describe("the history an execution keeps", () => {
         reads,
         (state) => {
           elsewhere = state
-        },
+        }
       )
       expect(outcome.steps).toBe(21)
       expect(perStep).toEqual([...Array.from({ length: 20 }, () => 1), 2])
       expect(last.at(-1)).toBe("from another handle")
       expect(last).toHaveLength(42)
-    }),
+    })
   )
 
   it.effect("serves repeated reads of execution.messageHistory in one step without a whole read after the first", () =>
@@ -158,7 +155,7 @@ describe("the history an execution keeps", () => {
         reads,
         (state) => {
           elsewhere = state
-        },
+        }
       )
       expect(seen).toEqual({
         quiet: {
@@ -168,21 +165,22 @@ describe("the history an execution keeps", () => {
         },
         written: { contents: ["go", null, "from another handle"], added: 1, more: 0 },
       })
-    }),
+    })
   )
 
   it.effect("stays current through the step's own assistant message and every tool result", () =>
     Effect.gen(function* () {
       const reads = { count: 0 }
       let elsewhere: ThreadState | undefined
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const hooks = [
         defineHook({
           hook: "after_system_message",
           id: "write_later",
           execute: async (state) => {
-            if (state.execution?.stepCount === 1)
+            if (state.execution?.stepCount === 1) {
               await elsewhere?.injectMessage({ role: "user", content: "from another handle" })
+            }
             return null
           },
         }),
@@ -224,7 +222,7 @@ describe("the history an execution keeps", () => {
         ["tool", 1, ["go", null, "looked", "looked"]],
         ["filter", 2, ["go", null, "looked", "looked", "looked", "from another handle"]],
       ])
-    }),
+    })
   )
 
   it.effect("keeps each own insert and its caller sequence in the new snapshot only", () =>
@@ -237,14 +235,14 @@ describe("the history an execution keeps", () => {
         thread.id,
         { kind: "message", message: { role: "user", content: "go" } },
         { flowId: "f", holder: "h" },
-        external,
+        external
       )
       const history = makeHistory(thread.id)
       const empty = yield* history.read
       const caller = yield* messages.insertMessage(
         thread.id,
         { role: "assistant", id: "call", created_at: 1 },
-        { kind: "flow", flowId: "f" },
+        { kind: "flow", flowId: "f" }
       )
       history.inserted(caller)
       const first = yield* history.read
@@ -252,7 +250,7 @@ describe("the history an execution keeps", () => {
         thread.id,
         { role: "tool", id: "result", created_at: 2 },
         { kind: "flow", flowId: "f" },
-        { callerSeq: caller.seq },
+        { callerSeq: caller.seq }
       )
       history.inserted(result)
       expect(empty.rows).toHaveLength(0)
@@ -261,7 +259,7 @@ describe("the history an execution keeps", () => {
         [caller.seq, null],
         [result.seq, caller.seq],
       ])
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 
   it.effect("never holds an insert of the execution's that a caller's transaction rolled back", () =>
@@ -282,7 +280,7 @@ describe("the history an execution keeps", () => {
       expect(yield* Effect.flip(store.transaction(Effect.andThen(own, Effect.fail("crash"))))).toBe("crash")
       yield* appendMessages(thread.id, [{ role: "user", content: "from another writer" }])
       expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "from another writer"])
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 
   it.effect("never keeps a history it read inside a caller's transaction that rolled back", () =>
@@ -295,24 +293,24 @@ describe("the history an execution keeps", () => {
         yield* append("first")
         expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first"])
         const inner = store.transaction(
-          Effect.gen(function* () {
+          Effect.gen(function* inner() {
             yield* append("rolled back")
             expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "rolled back"])
             return yield* Effect.fail("crash")
-          }),
+          })
         )
         expect(yield* savepoint ? store.transaction(Effect.flip(inner)) : Effect.flip(inner)).toBe("crash")
         yield* append("committed")
         expect(contents((yield* history.read).rows.map((row) => row.message))).toEqual(["first", "committed"])
       }
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 
   it.effect("reads the snapshot as the last thing before the first filter_messages hook runs", () =>
     Effect.gen(function* () {
       let elsewhere: ThreadState | undefined
       let wrote = false
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const hooks = [
         defineHook({
           hook: "filter_messages",
@@ -324,7 +322,9 @@ describe("the history an execution keeps", () => {
         }),
       ]
       const observe = (event: ExecutionEvent) => {
-        if (wrote || event.type !== "trace" || !event.entry.detail.startsWith("snapshot")) return Effect.void
+        if (wrote || event.type !== "trace" || !event.entry.detail.startsWith("snapshot")) {
+          return Effect.void
+        }
         wrote = true
         return Effect.promise(async () => {
           await elsewhere?.injectMessage({ role: "user", content: "gap" })
@@ -332,7 +332,7 @@ describe("the history an execution keeps", () => {
       }
       const provider = new ScriptedProvider([{ text: "done" }])
       const setup = { provider, hooks, prompt: { hooks: ["compare"] } }
-      const stored = yield* Effect.gen(function* () {
+      const stored = yield* Effect.gen(function* stored() {
         const thread = yield* createThread("assistant")
         elsewhere = yield* stateAtRest(thread.id)
         yield* sendMessage(thread.id, "go", { observe })
@@ -340,7 +340,7 @@ describe("the history an execution keeps", () => {
       }).pipe(Effect.provide(Layer.merge(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory))))
       expect(seen).toEqual([[["go"], ["go"]]])
       expect(contents(stored)).toEqual(["go", "gap", "done"])
-    }),
+    })
   )
 
   it("copies a message deeply, and keeps a __proto__ key of its metadata as an own key", () => {
@@ -361,7 +361,7 @@ it.effect("runs the committed claim when its sender is interrupted before execut
   let cut = true
   const store = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* store() {
       const original = yield* RunStore
       return RunStore.of({
         ...original,
@@ -373,11 +373,11 @@ it.effect("runs the committed claim when its sender is interrupted before execut
                   cut = false
                   fiber.interruptUnsafe()
                 }
-              }),
-            ),
+              })
+            )
           ),
       })
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
@@ -408,8 +408,11 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         tools: { work: stubTool("Work", "done"), again: forceTool("a") },
       },
       async (session, thread) => {
-        expect(await session.send(thread, "first turn")).toMatchObject({ reason: "stop_on_response", steps: 3 })
-      },
+        await expect(session.send(thread, "first turn")).resolves.toMatchObject({
+          reason: "stop_on_response",
+          steps: 3,
+        })
+      }
     )
     expect(historyOf(provider.requests[2]).map(sideOf)).toEqual([])
   })
@@ -432,8 +435,8 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         agent: { maxSessionTurns: 2 },
       },
       async (session, thread) => {
-        expect(await session.send(thread, "write")).toMatchObject({ reason: "max_session_turns", steps: 3 })
-      },
+        await expect(session.send(thread, "write")).resolves.toMatchObject({ reason: "max_session_turns", steps: 3 })
+      }
     )
     expect(historyOf(providerB.requests[0]).map(sideOf)).toEqual([
       ["assistant", "write", []],
@@ -447,13 +450,15 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       hook: "after_create_message",
       id: "annotate",
       execute: async (state, message) => {
-        if (message.content === "question") await state.injectMessage({ role: "user", content: "note" })
+        if (message.content === "question") {
+          await state.injectMessage({ role: "user", content: "note" })
+        }
       },
     })
     await using(
       spindleDriver,
       { provider, prompt: currentOnly, hooks: [hook], agent: { hooks: [hook.id] } },
-      (session, thread) => session.send(thread, "question"),
+      (session, thread) => session.send(thread, "question")
     )
     expect(historyOf(provider.requests[0]).map(sideOf)).toEqual([
       ["user", "question"],
@@ -495,7 +500,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         const state = await session.state(thread)
         state.queueTool("work", {})
         await session.settled(thread)
-      },
+      }
     )
     const messages = historyOf(provider.requests[2])
     expect(messages.map((message) => message.role)).toEqual(["assistant", "tool"])
@@ -508,8 +513,11 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         description: "Send a note to the reviewer",
         execute: async (state) => {
           const note = { role: "assistant" as const, content: "review note" }
-          if (delivery === "queued") await state.queueMessage(note)
-          else await state.injectMessage(note)
+          if (delivery === "queued") {
+            await state.queueMessage(note)
+          } else {
+            await state.injectMessage(note)
+          }
           return ok("sent")
         },
       })
@@ -528,7 +536,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
           sideA: { stopTool: "publish" },
           agent: { maxSessionTurns: 2 },
         },
-        (session, thread) => session.send(thread, "write"),
+        (session, thread) => session.send(thread, "write")
       )
       expect(historyOf(providerB.requests[0]).map(sideOf)).toEqual([
         ["assistant", "write", []],
@@ -543,7 +551,9 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
       hook: "before_create_message",
       id: "prepend",
       execute: async (state, message) => {
-        if (message.content === "question") await state.injectMessage({ role: "user", content: "preamble" })
+        if (message.content === "question") {
+          await state.injectMessage({ role: "user", content: "preamble" })
+        }
         return message
       },
     })
@@ -551,7 +561,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     await using(
       spindleDriver,
       { provider, prompt: currentOnly, hooks: [prepend], agent: { hooks: [prepend.id] } },
-      (session, thread) => session.send(thread, "question"),
+      (session, thread) => session.send(thread, "question")
     )
     expect(historyOf(provider.requests[0]).map(sideOf)).toEqual([
       ["user", "preamble"],
@@ -621,7 +631,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         ])
         // Side A turn 3: past history (< turnStartSeq) excluded; only B1 is in the current turn.
         expect(historyOf(providerA.requests[2]).map(sideOf)).toEqual([["user", "B1"]])
-      }),
+      })
   )
 
   it.effect(
@@ -629,11 +639,11 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     () =>
       Effect.gen(function* () {
         const measure = (seedCount: number) =>
-          Effect.gen(function* () {
+          Effect.gen(function* measure() {
             const reads = { count: 0 }
             let totalSql = 0
             let stepSql = 0
-            const perStepSql: Array<number> = []
+            const perStepSql: number[] = []
             const observeSql: Statement.Transformer = (statement) => {
               totalSql += 1
               stepSql += 1
@@ -642,11 +652,11 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
             const tickStep =
               (response: {
                 readonly text?: string
-                readonly toolCalls?: ReadonlyArray<{
+                readonly toolCalls?: readonly {
                   readonly id: string
                   readonly name: string
                   readonly arguments: Record<string, unknown>
-                }>
+                }[]
               }) =>
               () => {
                 perStepSql.push(stepSql)
@@ -676,17 +686,17 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
                 Array.from({ length: seedCount }, (_, index) => ({
                   role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
                   content: `seeded ${index}`,
-                })),
+                }))
               )
               const { outcome } = yield* sendMessage(thread.id, "go").pipe(
-                Effect.provideService(Statement.CurrentTransformer, observeSql),
+                Effect.provideService(Statement.CurrentTransformer, observeSql)
               )
               perStepSql.push(stepSql)
               return outcome
             }).pipe(
               Effect.provide(
-                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
-              ),
+                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads)))
+              )
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 4 })
             return { totalSql, perStepSql, historyReads: reads.count }
@@ -698,6 +708,6 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         expect(long.totalSql).toBe(short.totalSql)
         expect(long.perStepSql).toEqual(short.perStepSql)
         expect([short.historyReads, long.historyReads]).toEqual([1, 1])
-      }),
+      })
   )
 })

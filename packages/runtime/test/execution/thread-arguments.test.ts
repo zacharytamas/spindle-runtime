@@ -6,18 +6,15 @@ import {
   definePrompt,
   defineProvider,
   defineTool,
-  type HandlerDefinition,
-  type PromptDefinition,
-  type ProviderRequest,
   providerEnv,
-  type ThreadState,
-  type ToolArgs,
 } from "@standardagents/spec"
+import type { HandlerDefinition, PromptDefinition, ProviderRequest, ThreadState, ToolArgs } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import type { Project } from "#conformance/RuntimeDriver.ts"
-import { holding, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
+import { holding, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -30,13 +27,13 @@ const createThreadWithArgs = (agentId: string, args: unknown) =>
 
 const makeLayer = (
   setup: Setup & { readonly handlers?: Readonly<Record<string, HandlerDefinition>> },
-  instanceEnv: Readonly<Record<string, string>> = {},
+  instanceEnv: Readonly<Record<string, string>> = {}
 ) => {
   const { handlers, ...rest } = setup
   const proj = project(rest)
   return Layer.mergeAll(
     registryOf((handlers ? { ...proj, handlers } : proj) as Project),
-    Layer.provideMerge(supervisorLayer(), inMemory),
+    Layer.provideMerge(supervisorLayer(), inMemory)
   ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv))))
 }
 
@@ -136,13 +133,13 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         const humanSideA = yield* createThreadWithArgs("human_a", { unvalidatedAtCreate: true })
         expect(humanSideA.arguments).toEqual({ unvalidatedAtCreate: true })
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("rule 2: ThreadState.arguments is deep-frozen across every entry path", () => {
-    const checkFrozen = (label: string, args: Record<string, unknown>, observed: Array<string>) => {
+    const checkFrozen = (label: string, args: Record<string, unknown>, observed: string[]) => {
       expect(Object.isFrozen(args), `${label} root`).toBe(true)
-      const nested = args.nested as { name: string; tags: Array<string> }
+      const nested = args.nested as { name: string; tags: string[] }
       expect(Object.isFrozen(nested), `${label} nested object`).toBe(true)
       expect(Object.isFrozen(nested.tags), `${label} nested array`).toBe(true)
       expect(() => {
@@ -157,7 +154,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       observed.push(label)
     }
 
-    const seen: Array<string> = []
+    const seen: string[] = []
     const hooks = [
       defineHook({
         hook: "after_thread_created",
@@ -170,7 +167,9 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         hook: "before_create_message",
         id: "freeze_before_create",
         execute: async (state, message) => {
-          if (message.content === "go") checkFrozen("before_create_message", state.arguments, seen)
+          if (message.content === "go") {
+            checkFrozen("before_create_message", state.arguments, seen)
+          }
           return message
         },
       }),
@@ -178,7 +177,9 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         hook: "filter_messages",
         id: "freeze_filter",
         execute: async (state, messages) => {
-          if (!seen.includes("filter_messages")) checkFrozen("filter_messages", state.arguments, seen)
+          if (!seen.includes("filter_messages")) {
+            checkFrozen("filter_messages", state.arguments, seen)
+          }
           return messages
         },
       }),
@@ -332,8 +333,8 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   { type: "env", property: "label" },
                 ],
               } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
 
         for (const badProp of ["toString", "constructor", "leaf", "nested.leaf", "stripped"]) {
@@ -355,11 +356,11 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   requiredSchema: schema,
                   prompt: [{ type: "env", property: badProp }],
                 } as Partial<PromptDefinition>,
-              }),
-            ),
+              })
+            )
           )
         }
-      }),
+      })
   )
 
   it.effect(
@@ -367,15 +368,17 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
     () =>
       Effect.gen(function* () {
         const noSchemaRefused = new ScriptedProvider([{ text: "never" }])
-        const observedRefused: Array<ProviderRequest> = []
+        const observedRefused: ProviderRequest[] = []
         yield* Effect.gen(function* () {
           const thread = yield* ThreadStore.use((store) =>
-            store.createThread({ agentId: "assistant", arguments: { topic: "billing" } }),
+            store.createThread({ agentId: "assistant", arguments: { topic: "billing" } })
           )
           const delivery = yield* sendMessage(thread.id, "go", {
             observe: (event) =>
               Effect.sync(() => {
-                if (event.type === "request") observedRefused.push(event.request)
+                if (event.type === "request") {
+                  observedRefused.push(event.request)
+                }
               }),
           })
           expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -386,14 +389,14 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
             makeLayer({
               provider: noSchemaRefused,
               prompt: { prompt: [{ type: "env", property: "topic" }] } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
 
         const noSchemaEnvFallback = new ScriptedProvider([{ text: "done" }])
         yield* Effect.gen(function* () {
           const thread = yield* ThreadStore.use((store) =>
-            store.createThread({ agentId: "assistant", arguments: { topic: "from-args" } }),
+            store.createThread({ agentId: "assistant", arguments: { topic: "from-args" } })
           )
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
@@ -413,20 +416,22 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                 variables: [{ name: "topic", type: "text", required: false, description: "Topic" }],
                 env: { topic: "from-env" },
               } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
 
         const storedInvalidProvider = new ScriptedProvider([{ text: "never" }])
-        const observedInvalid: Array<ProviderRequest> = []
+        const observedInvalid: ProviderRequest[] = []
         yield* Effect.gen(function* () {
           const thread = yield* ThreadStore.use((store) =>
-            store.createThread({ agentId: "assistant", arguments: { count: "not-a-number" } }),
+            store.createThread({ agentId: "assistant", arguments: { count: "not-a-number" } })
           )
           const delivery = yield* sendMessage(thread.id, "go", {
             observe: (event) =>
               Effect.sync(() => {
-                if (event.type === "request") observedInvalid.push(event.request)
+                if (event.type === "request") {
+                  observedInvalid.push(event.request)
+                }
               }),
           })
           expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -440,8 +445,8 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                 requiredSchema: z.object({ count: z.number() }),
                 prompt: [{ type: "env", property: "count" }],
               } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
 
         const throwingProvider = new ScriptedProvider([{ text: "never" }])
@@ -453,7 +458,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         } as unknown as z.ZodType
         yield* Effect.gen(function* () {
           const thread = yield* ThreadStore.use((store) =>
-            store.createThread({ agentId: "assistant", arguments: { x: "1" } }),
+            store.createThread({ agentId: "assistant", arguments: { x: "1" } })
           )
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -466,10 +471,10 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                 requiredSchema: throwingSchema,
                 prompt: [{ type: "env", property: "x" }],
               } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -478,7 +483,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
       Effect.gen(function* () {
         const secretValue = "secret-collision-99"
         const keyedProvider = new ScriptedProvider([{ text: "never" }])
-        const cases: ReadonlyArray<readonly [string, Setup]> = [
+        const cases: readonly (readonly [string, Setup])[] = [
           [
             "prompt secret variable",
             {
@@ -529,7 +534,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         for (const [label, setup] of cases) {
           yield* Effect.gen(function* () {
             const thread = yield* ThreadStore.use((store) =>
-              store.createThread({ agentId: "assistant", arguments: { API_TOKEN: "caller-supplied" } }),
+              store.createThread({ agentId: "assistant", arguments: { API_TOKEN: "caller-supplied" } })
             )
             const delivery = yield* sendMessage(thread.id, "go")
             expect(delivery.outcome, label).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -538,7 +543,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
             expect(setup.provider.requests, label).toHaveLength(0)
           }).pipe(Effect.provide(makeLayer(setup, { API_TOKEN: secretValue })))
         }
-      }),
+      })
   )
 
   it.effect(
@@ -595,8 +600,8 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   { type: "text", content: "]" },
                 ],
               } as Partial<PromptDefinition>,
-            }),
-          ),
+            })
+          )
         )
 
         const instanceFallthrough = new ScriptedProvider([{ text: "never" }])
@@ -616,11 +621,11 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   prompt: [{ type: "env", property: "optInst" }],
                 } as Partial<PromptDefinition>,
               },
-              { optInst: "from-instance-secret" },
-            ),
-          ),
+              { optInst: "from-instance-secret" }
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect("reads declared optional output fields in programmatic pipe and union schemas", () =>
@@ -641,11 +646,11 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                 requiredSchema: schema as unknown as ToolArgs,
                 prompt: [{ type: "env", property: "opt" }],
               },
-            }),
-          ),
+            })
+          )
         )
       }
-    }),
+    })
   )
 
   it.effect("requires opaque programmatic transforms to return the interpolated field", () => {
@@ -665,8 +670,8 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
               .transform(() => ({ out: "ok" })) as unknown as ToolArgs,
             prompt: [{ type: "env", property: "raw" }],
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -688,11 +693,11 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                 requiredSchema: z.object({}).transform(() => output) as unknown as ToolArgs,
                 prompt: [{ type: "env", property: "value" }],
               },
-            }),
-          ),
+            })
+          )
         )
       }
-    }),
+    })
   )
 
   it.effect(
@@ -704,17 +709,17 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         0x0c,
         ...Array.from({ length: 18 }, (_, i) => 0x0e + i),
         0x7f,
-        0x200e,
-        0x200f,
-        0x202a,
-        0x202b,
-        0x202c,
-        0x202d,
-        0x202e,
-        0x2066,
-        0x2067,
-        0x2068,
-        0x2069,
+        0x20_0e,
+        0x20_0f,
+        0x20_2a,
+        0x20_2b,
+        0x20_2c,
+        0x20_2d,
+        0x20_2e,
+        0x20_66,
+        0x20_67,
+        0x20_68,
+        0x20_69,
       ]
       const dirty = `A\r\n\r\t\n${String.fromCharCode(...strippedCodes)}B`
       const provider = new ScriptedProvider([{ text: "done" }])
@@ -731,7 +736,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
         expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "A\n\n\t\nB" })
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -784,13 +789,13 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   prompt: [{ type: "env", property: "note" }],
                 } as Partial<PromptDefinition>,
               },
-              { BIDI_SEC: bidiSecret, COLLAPSE_SEC: collapsingSecret },
-            ),
-          ),
+              { BIDI_SEC: bidiSecret, COLLAPSE_SEC: collapsingSecret }
+            )
+          )
         )
 
         let lateAfterSystem = ""
-        const lateObserved: Array<ProviderRequest> = []
+        const lateObserved: ProviderRequest[] = []
         const lateHooks = [
           defineHook({
             hook: "after_system_message",
@@ -841,10 +846,10 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
                   prompt: [{ type: "env", property: "note" }],
                 } as Partial<PromptDefinition>,
               },
-              { LATE_BIDI: bidiSecret },
-            ),
-          ),
+              { LATE_BIDI: bidiSecret }
+            )
+          )
         )
-      }),
+      })
   )
 })

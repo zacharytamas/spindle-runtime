@@ -3,7 +3,8 @@ import { Effect, Result } from "effect"
 import { TestClock } from "effect/testing"
 import { admitEntry, appendMessages, drainEntries, settleRun } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -67,7 +68,7 @@ describe("ThreadStore", () => {
           yield* messageStore.getMessage(thread.id, assistant?.id ?? ""),
           plain,
         ])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages gives each message a unique id and its creation time in microseconds", () =>
@@ -83,7 +84,7 @@ describe("ThreadStore", () => {
         expect(read.map((m) => m.created_at)).toEqual([1_500_000, 1_500_000, 2_500_000])
         expect(new Set(read.map((m) => m.id)).size).toBe(3)
         expect(read.map((m) => m.id)).toEqual([...first, ...second].map((m) => m.id))
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("insertMessage keeps the id and creation time the caller chose and stores it in arrival order", () =>
@@ -103,7 +104,7 @@ describe("ThreadStore", () => {
             silent: true,
             metadata: { stamped: true },
           },
-          external,
+          external
         )
         expect(inserted).toMatchObject({ id: "chosen-id", created_at: 42, content: "second", silent: true })
         expect(yield* messageStore.getMessage(thread.id, "chosen-id")).toEqual(inserted)
@@ -112,7 +113,7 @@ describe("ThreadStore", () => {
           [first?.id, 5_000_000],
           ["chosen-id", 42],
         ])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("insertMessage fails with MessageIdTaken for an id that any thread holds and keeps the first row", () =>
@@ -124,21 +125,21 @@ describe("ThreadStore", () => {
         const [existing] = yield* appendMessages(thread.id, [user("original")])
         const id = existing?.id ?? ""
         const again = yield* Effect.flip(
-          messageStore.insertMessage(thread.id, { id, created_at: 1, role: "user", content: "replacement" }, external),
+          messageStore.insertMessage(thread.id, { id, created_at: 1, role: "user", content: "replacement" }, external)
         )
         expect(again).toMatchObject({ _tag: "MessageIdTaken", messageId: id })
         const elsewhere = yield* Effect.flip(
-          messageStore.insertMessage(other.id, { id, created_at: 1, role: "user", content: "elsewhere" }, external),
+          messageStore.insertMessage(other.id, { id, created_at: 1, role: "user", content: "elsewhere" }, external)
         )
         expect(elsewhere._tag).toBe("MessageIdTaken")
         expect(yield* messageStore.getMessage(thread.id, id)).toEqual(existing)
         expect((yield* messageStore.getMessages(thread.id, { includeSilent: true })).total).toBe(1)
         expect((yield* messageStore.getMessages(other.id, { includeSilent: true })).total).toBe(0)
         const missing = yield* Effect.flip(
-          messageStore.insertMessage("missing", { id: "fresh", created_at: 1, role: "user", content: "x" }, external),
+          messageStore.insertMessage("missing", { id: "fresh", created_at: 1, role: "user", content: "x" }, external)
         )
         expect(missing._tag).toBe("ThreadNotFound")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("messageIdTaken says whether any thread holds a message id", () =>
@@ -149,7 +150,7 @@ describe("ThreadStore", () => {
         const [existing] = yield* appendMessages(thread.id, [user("original")])
         expect(yield* messageStore.messageIdTaken(existing?.id ?? "")).toBe(true)
         expect(yield* messageStore.messageIdTaken("fresh")).toBe(false)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages keeps reasoning_content and reasoning_details independently of each other", () =>
@@ -169,7 +170,7 @@ describe("ThreadStore", () => {
           [null, '[{"type":"encrypted"}]'],
           [null, null],
         ])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages keeps each lifecycle status it receives", () =>
@@ -185,26 +186,26 @@ describe("ThreadStore", () => {
         ])
         const read = (yield* messageStore.getMessages(thread.id, { order: "asc" })).messages
         expect(read.map((m) => m.status)).toEqual(["pending", "completed", "failed", null])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("a silent message persists across a restart like a visible one", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const written = yield* Effect.gen(function* () {
+          const written = yield* Effect.gen(function* written() {
             const store = yield* ThreadStore
             const thread = yield* store.createThread({ agentId: "assistant" })
             const messages = yield* appendMessages(thread.id, [user("visible"), user("silent", { silent: true })])
             return { threadId: thread.id, messages }
           }).pipe(Effect.provide(storeAt(filename)))
-          const read = yield* Effect.gen(function* () {
+          const read = yield* Effect.gen(function* read() {
             const store = yield* MessageStore
             return yield* store.getMessages(written.threadId, { includeSilent: true, order: "asc" })
           }).pipe(Effect.provide(storeAt(filename)))
           expect(read.messages).toEqual(written.messages)
           expect(read.messages.map((m) => m.silent)).toEqual([false, true])
-        }),
-      ),
+        })
+      )
     )
 
     it.effect("appendMessages stores tool results with their name, call id, and status", () =>
@@ -222,7 +223,7 @@ describe("ThreadStore", () => {
           ["lookup", "call-1", "success", 0],
           ["search", "call-2", "error", 1],
         ])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages writes all records or none when the transaction fails", () =>
@@ -231,11 +232,11 @@ describe("ThreadStore", () => {
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         const step = threadStore.transaction(
-          Effect.gen(function* () {
+          Effect.gen(function* step() {
             yield* appendMessages(thread.id, [{ role: "assistant", content: null, tool_calls: toolCalls("a", "b") }])
             yield* appendMessages(thread.id, [{ role: "tool", content: "ok", tool_call_id: "a" }])
             return yield* Effect.fail("tool b crashed" as const)
-          }),
+          })
         )
         expect(yield* Effect.flip(step)).toBe("tool b crashed")
         expect((yield* messageStore.getMessages(thread.id)).total).toBe(0)
@@ -244,7 +245,7 @@ describe("ThreadStore", () => {
           { role: "tool", content: "ok", tool_call_id: "a" },
         ])
         expect((yield* messageStore.getMessages(thread.id)).total).toBe(2)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -255,31 +256,31 @@ describe("ThreadStore", () => {
           const messageStore = yield* MessageStore
           const thread = yield* threadStore.createThread({ agentId: "assistant" })
           const appended = yield* Effect.flip(
-            appendMessages(thread.id, [user("first"), user("second", { metadata: { count: 10n } })]),
+            appendMessages(thread.id, [user("first"), user("second", { metadata: { count: 10n } })])
           )
           expect(appended).toMatchObject({ _tag: "ValueNotJson", path: "$.count", found: "a BigInt" })
           expect(appended.message).toContain("metadata")
           expect((yield* messageStore.getMessages(thread.id)).total).toBe(0)
           const [message] = yield* appendMessages(thread.id, [user("kept", { metadata: { n: 1 } })])
           const updated = yield* Effect.flip(
-            messageStore.updateMessage(thread.id, message?.id ?? "", { metadata: { n: 2n } }, external),
+            messageStore.updateMessage(thread.id, message?.id ?? "", { metadata: { n: 2n } }, external)
           )
           expect(updated).toMatchObject({ _tag: "ValueNotJson", path: "$.n" })
           expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(message)
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages fails with ThreadNotFound and writes nothing for an unknown thread", () =>
       Effect.gen(function* () {
         const error = yield* Effect.flip(appendMessages("missing", [user("hello")]))
         expect(error._tag).toBe("ThreadNotFound")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("each thread keeps its own ordered list of messages across a restart", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const ids = yield* Effect.gen(function* () {
+          const ids = yield* Effect.gen(function* ids() {
             const store = yield* ThreadStore
             const a = yield* store.createThread({ agentId: "assistant" })
             const b = yield* store.createThread({ agentId: "assistant" })
@@ -289,20 +290,20 @@ describe("ThreadStore", () => {
             }
             return [a.id, b.id] as const
           }).pipe(Effect.provide(storeAt(filename)))
-          const contents = yield* Effect.gen(function* () {
+          const contents = yield* Effect.gen(function* contents() {
             const store = yield* MessageStore
             return yield* Effect.forEach(
               ids,
               (id) => Effect.map(store.getMessages(id, { order: "asc" }), (r) => r.messages.map((m) => m.content)),
-              { concurrency: 1 },
+              { concurrency: 1 }
             )
           }).pipe(Effect.provide(storeAt(filename)))
           expect(contents).toEqual([
             ["a1", "a2", "a3"],
             ["b1", "b2", "b3"],
           ])
-        }),
-      ),
+        })
+      )
     )
 
     it.effect("updateMessage replaces the content and merges the metadata", () =>
@@ -318,13 +319,13 @@ describe("ThreadStore", () => {
             content: "final",
             metadata: { edited: true },
           },
-          external,
+          external
         )
         expect(updated).toEqual({ ...message, content: "final", metadata: { source: "tool", edited: true } })
         expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(updated)
         const error = yield* Effect.flip(messageStore.updateMessage(thread.id, "missing", { content: "x" }, external))
         expect(error._tag).toBe("MessageNotFound")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -345,7 +346,7 @@ describe("ThreadStore", () => {
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(false)
           const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
           expect(left.messages.map((m) => m.content)).toEqual(["look up two things", "other"])
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("deleteMessage keeps the results of a later assistant message that reuses a tool call id", () =>
@@ -367,7 +368,7 @@ describe("ThreadStore", () => {
         ])
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         expect((yield* messageStore.getMessages(thread.id)).total).toBe(0)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("deleteMessage keeps the result of an assistant message under another parent that reuses the id", () =>
@@ -386,7 +387,7 @@ describe("ThreadStore", () => {
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
         expect(left.messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["outer result"])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     // M3b-6a fix round 1, R4: a deadline that passes while the delete works rolls back the message and its results.
@@ -405,7 +406,7 @@ describe("ThreadStore", () => {
         expect(Result.isFailure(outcome) ? outcome.failure._tag : outcome.success).toBe("HandleExpired")
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
         expect(left.messages.map((m) => m.role)).toEqual(["assistant", "tool"])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("a leading U+FEFF survives next to a NUL character", () =>
@@ -415,7 +416,7 @@ describe("ThreadStore", () => {
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         const [written] = yield* appendMessages(thread.id, [user("\uFEFFa\u0000b")])
         expect((yield* messageStore.getMessage(thread.id, written?.id ?? ""))?.content).toBe("\uFEFFa\u0000b")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("a write returns the record a later read returns when the text holds a lone surrogate", () =>
@@ -424,13 +425,13 @@ describe("ThreadStore", () => {
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "assistant" })
         const [written] = yield* appendMessages(thread.id, [
-          { role: "tool", content: "a\ud800b", name: "n\udc00", tool_call_id: "i\ud800" },
+          { role: "tool", content: "a\uD800b", name: "n\uDC00", tool_call_id: "i\uD800" },
         ])
-        expect(written?.content).toBe("a\ufffdb")
+        expect(written?.content).toBe("a\uFFFDb")
         expect(yield* messageStore.getMessage(thread.id, written?.id ?? "")).toEqual(written)
-        const updated = yield* messageStore.updateMessage(thread.id, written?.id ?? "", { content: "\ud800" }, external)
-        expect(updated.content).toBe("\ufffd")
-      }).pipe(Effect.provide(inMemory)),
+        const updated = yield* messageStore.updateMessage(thread.id, written?.id ?? "", { content: "\uD800" }, external)
+        expect(updated.content).toBe("\uFFFD")
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("appendMessages returns the parent id a fresh connection reads for a lone surrogate", () =>
@@ -438,14 +439,14 @@ describe("ThreadStore", () => {
         Effect.gen(function* () {
           const writer = yield* ThreadStore
           const thread = yield* writer.createThread({ agentId: "assistant" })
-          const [written] = yield* appendMessages(thread.id, [user("child", { parent_id: "p\ud800" })])
+          const [written] = yield* appendMessages(thread.id, [user("child", { parent_id: "p\uD800" })])
           const read = yield* MessageStore.use((reader) => reader.getMessage(thread.id, written?.id ?? "")).pipe(
-            Effect.provide(storeAt(filename)),
+            Effect.provide(storeAt(filename))
           )
-          expect(read?.parent_id).toBe("p\ufffd")
+          expect(read?.parent_id).toBe("p\uFFFD")
           expect(written?.parent_id).toBe(read?.parent_id)
-        }).pipe(Effect.provide(storeAt(filename))),
-      ),
+        }).pipe(Effect.provide(storeAt(filename)))
+      )
     )
 
     it.effect("deleteMessage removes an assistant message whose tool_calls is not JSON", () =>
@@ -467,7 +468,7 @@ describe("ThreadStore", () => {
         expect(yield* messageStore.deleteMessage(thread.id, valid?.id ?? "", external)).toBe(true)
         const contents = (yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)
         expect(contents).not.toContain("removed")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -485,7 +486,7 @@ describe("ThreadStore", () => {
           ])
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(true)
           expect((yield* messageStore.getMessages(thread.id)).messages.map((m) => m.content)).toEqual(["kept"])
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -503,7 +504,7 @@ describe("ThreadStore", () => {
           expect(yield* messageStore.deleteMessage(thread.id, assistant?.id ?? "", external)).toBe(true)
           const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
           expect(left.messages.map((m) => [m.role, m.content])).toEqual([["assistant", null]])
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("deleteMessage removes only the results under its own parent when a parent id holds a NUL", () =>
@@ -511,7 +512,7 @@ describe("ThreadStore", () => {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const survivorAfterDeleting = (parent: "p" | "p\u0000suffix") =>
-          Effect.gen(function* () {
+          Effect.gen(function* survivorAfterDeleting() {
             const thread = yield* threadStore.createThread({ agentId: "assistant" })
             const [short, long] = yield* appendMessages(thread.id, [
               { role: "assistant", content: null, tool_calls: toolCalls("shared"), parent_id: "p" },
@@ -526,7 +527,7 @@ describe("ThreadStore", () => {
           })
         expect(yield* survivorAfterDeleting("p\u0000suffix")).toEqual(["short result"])
         expect(yield* survivorAfterDeleting("p")).toEqual(["long result"])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("updateMessage fails with ValueNotJson when a metadata getter throws", () =>
@@ -541,10 +542,10 @@ describe("ThreadStore", () => {
           },
         }
         const error = yield* Effect.flip(
-          messageStore.updateMessage(thread.id, written?.id ?? "", { metadata }, external),
+          messageStore.updateMessage(thread.id, written?.id ?? "", { metadata }, external)
         )
         expect(error._tag).toBe("ValueNotJson")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("deleteMessage removes the tool results of a user message that lists their call ids", () =>
@@ -563,7 +564,7 @@ describe("ThreadStore", () => {
         expect(left.messages.map((m) => m.content)).toEqual(["side B again", "second result"])
         expect(yield* messageStore.deleteMessage(thread.id, second?.id ?? "", external)).toBe(true)
         expect((yield* messageStore.getMessages(thread.id)).total).toBe(0)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("deleteMessage removes only the record itself for a tool message or a message without tool calls", () =>
@@ -581,7 +582,7 @@ describe("ThreadStore", () => {
         expect(yield* messageStore.deleteMessage(thread.id, plain?.id ?? "", external)).toBe(true)
         const left = yield* messageStore.getMessages(thread.id, { order: "asc" })
         expect(left.messages.map((m) => m.content)).toEqual(["calls", "2"])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
   })
 
@@ -591,7 +592,7 @@ describe("ThreadStore", () => {
     it.effect("every text column reads back exactly as written, including a NUL character", () =>
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
-          const written = yield* Effect.gen(function* () {
+          const written = yield* Effect.gen(function* written() {
             const store = yield* ThreadStore
             const parent = yield* store.createThread({ agentId: "parent" })
             const thread = yield* store.createThread({
@@ -625,7 +626,7 @@ describe("ThreadStore", () => {
                   metadata: { [nul("metadata key")]: nul("metadata") },
                 },
               ],
-              true,
+              true
             )
             yield* admitEntry(thread.id, { kind: "message", message: { role: "user", content: nul("queued") } }, claim)
             yield* admitEntry(
@@ -635,7 +636,7 @@ describe("ThreadStore", () => {
                 toolName: nul("tool"),
                 args: { [nul("arg")]: nul("value") },
               },
-              claim,
+              claim
             )
             const status = yield* settleRun(thread.id, claim, { state: "idle", reason: nul("reason") })
             yield* store.setValue(thread.id, nul("key"), { [nul("value key")]: nul("value") }, external)
@@ -663,8 +664,8 @@ describe("ThreadStore", () => {
             expect(yield* threadStore.getValue(threadId, nul("key"))).toEqual({ [nul("value key")]: nul("value") })
             expect(yield* threadStore.getValue(threadId, "key")).toBeNull()
           }).pipe(Effect.provide(storeAt(filename)))
-        }),
-      ),
+        })
+      )
     )
 
     it.effect("updateMessage with only metadata leaves the content as written", () =>
@@ -678,11 +679,11 @@ describe("ThreadStore", () => {
           thread.id,
           message?.id ?? "",
           { metadata: { again: true } },
-          external,
+          external
         )
         expect(updated).toEqual({ ...message, metadata: { touched: true, again: true } })
         expect(yield* messageStore.getMessage(thread.id, message?.id ?? "")).toEqual(updated)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
   })
 })

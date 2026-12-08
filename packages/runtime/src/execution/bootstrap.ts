@@ -2,14 +2,18 @@ import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { itemsOf } from "#runtime/execution/crossing-files.ts"
-import { type EnvScope, flagEnabled } from "#runtime/execution/env.ts"
+import { flagEnabled } from "#runtime/execution/env.ts"
+import type { EnvScope } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren } from "#runtime/execution/immediate.ts"
 import { newGaps, requiredOf } from "#runtime/execution/scoped-env.ts"
-import { type CreateFrame, childRow, transfersAt } from "#runtime/execution/subagents.ts"
-import { atRest, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { childRow, transfersAt } from "#runtime/execution/subagents.ts"
+import type { CreateFrame } from "#runtime/execution/subagents.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { assignedAgent, type Loaded, lookup, type Relationship, relationshipsOf } from "#runtime/execution/turn.ts"
+import { assignedAgent, lookup, relationshipsOf } from "#runtime/execution/turn.ts"
+import type { Loaded, Relationship } from "#runtime/execution/turn.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { EnvRequest, RequestEdge } from "#runtime/store/env-requests.ts"
 import { classifiedAt, envRowsAt, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -23,7 +27,7 @@ import { everyIndex } from "#runtime/untrusted.ts"
 interface Prepared {
   readonly relationship: Relationship
   readonly child: Loaded<AgentDefinition, "agent">
-  readonly files: ReadonlyArray<unknown>
+  readonly files: readonly unknown[]
   readonly hooks: HookScope
   readonly control: ThreadControl
   readonly frameFor: (values: ReadonlyMap<string, string>) => CreateFrame
@@ -34,19 +38,22 @@ interface Prepared {
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
 // request can no longer be completed. Fix round 1, F8: the files are the selector the caller named, which the request
 // kept sealed, so a path resolves at boot as a create's does and a reference keeps its version.
-const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
+const prepare = Effect.fnUntraced(function* prepare(request: EnvRequest) {
   const threads = yield* ThreadStore
   const thread = yield* threads.getThread(request.parentId)
   const agent = yield* assignedAgent(thread.agentId)
   const config = request.side === "a" ? agent?.value.sideA : agent?.value.sideB
   const relationship = relationshipsOf(config).find((found) => found.name === request.relationship)
   const child = relationship && (yield* lookup("agent", relationship.declared.agent, agent))
-  if (agent === undefined || relationship === undefined || child?.qualifiedName !== request.target) return undefined
+  if (agent === undefined || relationship === undefined || child?.qualifiedName !== request.target) {
+    return undefined
+  }
   // Fix round 2, F8: a request of the previous format names files in its arguments without the sealed selector, so no
   // boot can copy exactly what its caller named. An ended request's input is empty.
   const property = relationship.declared.initAttachmentsProperty
-  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments?.[property]).length > 0)
+  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments?.[property]).length > 0) {
     return undefined
+  }
   const control = (yield* ThreadSupervisor).control(thread.id)
   const known = new Set(yield* threads.classified(thread.id))
   const { hooks, secrets } = yield* atRest(thread, control, { learn: true, secrets: known })
@@ -71,9 +78,9 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
 // every value the request holds, a deeper edge's included, which the immediate tree inherits as known. Only the edge a
 // value fills transfers it.
 const policyOf =
-  (prepared: Prepared, frame: CreateFrame, request: EnvRequest, files: ReadonlyArray<unknown>) =>
+  (prepared: Prepared, frame: CreateFrame, request: EnvRequest, files: readonly unknown[]) =>
   (_singleton: string | undefined, sql: SqlClient) =>
-    Effect.gen(function* () {
+    Effect.gen(function* policyOf() {
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(), names: frame.secrets.names })
       const transfers = yield* transfersAt(sql, frame, prepared.relationship, prepared.child.qualifiedName)
       const posted = frame.gaps.values.values()
@@ -87,7 +94,7 @@ const policyOf =
         request.validated,
         files,
         secrets,
-        transfers,
+        transfers
       )
     })
 
@@ -95,7 +102,9 @@ const policyOf =
 // as the transaction reads them.
 const enabledAt = (sql: SqlClient, prepared: Prepared, frame: CreateFrame) => {
   const flag = prepared.relationship.declared.optional
-  if (typeof flag !== "string") return Effect.succeed(true)
+  if (typeof flag !== "string") {
+    return Effect.succeed(true)
+  }
   return Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
     const found = new Map(rows.map((row) => [row.name, row]))
     return flagEnabled(prepared.view, flag, { ...frame.secrets, threadEnv: (name) => Effect.succeed(found.get(name)) })
@@ -103,20 +112,20 @@ const enabledAt = (sql: SqlClient, prepared: Prepared, frame: CreateFrame) => {
 }
 
 // Fix round 1, F1: a graph is the recorded one when it has the same edges, each with its path, side, target and names.
-const graphKey = (edges: ReadonlyArray<RequestEdge>) =>
+const graphKey = (edges: readonly RequestEdge[]) =>
   JSON.stringify(
-    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort(),
+    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort()
   )
 
 // Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
 // undoes, and the graph it read.
 const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>, sql: SqlClient) =>
-  Effect.gen(function* () {
+  Effect.gen(function* graphOf() {
     const frame = prepared.frameFor(values)
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
     const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
     yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
-      Effect.catchTag("SubagentEnvRequired", () => Effect.void),
+      Effect.catchTag("SubagentEnvRequired", () => Effect.void)
     )
     return frame.gaps
   })
@@ -126,10 +135,14 @@ const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<st
 // 2, F1: the binding is read without the request's values, as the refusal read it, so an edge that a value switches on
 // is no drift. The names come from a second walk with the values, which may need more of them.
 const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>) => (sql: SqlClient) =>
-  Effect.gen(function* () {
-    if (!(yield* enabledAt(sql, prepared, prepared.frameFor(new Map())))) return undefined
+  Effect.gen(function* walk() {
+    if (!(yield* enabledAt(sql, prepared, prepared.frameFor(new Map())))) {
+      return undefined
+    }
     const recorded = yield* graphOf(prepared, request, new Map(), sql)
-    if (graphKey(recorded.edges) !== graphKey(request.scope.edges)) return undefined
+    if (graphKey(recorded.edges) !== graphKey(request.scope.edges)) {
+      return undefined
+    }
     return values.size === 0 ? recorded : yield* graphOf(prepared, request, values, sql)
   })
 
@@ -137,13 +150,15 @@ const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<strin
 const dryRun = (prepared: Prepared) => (request: EnvRequest, sql: SqlClient) =>
   Effect.map(
     walk(prepared, request, request.staged ?? new Map())(sql),
-    (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] },
+    (gaps) => gaps && { required: requiredOf(gaps), missing: [...gaps.missing] }
   )
 
-export const describeRequest = Effect.fnUntraced(function* (parentId: string, id: string) {
+export const describeRequest = Effect.fnUntraced(function* describeRequest(parentId: string, id: string) {
   const store = yield* SubagentStore
   const request = yield* store.readRequest(parentId, id)
-  if (request === undefined) return "unknown" as const
+  if (request === undefined) {
+    return "unknown" as const
+  }
   const prepared = yield* prepare(request)
   return yield* store.describeRequest(parentId, id, prepared && dryRun(prepared))
 })
@@ -170,17 +185,21 @@ const planOf =
 // Defect 18: the hooks and the child's start run after the commit, as a create's do. A hook's failure leaves the child.
 // Fix round 1, F6: POST answers at the commit. The start and the hooks run in the supervisor's scope, so the request's
 // deadline and its client's disconnect never wait for them or cut them short.
-export const bootRequest = Effect.fnUntraced(function* (
+export const bootRequest = Effect.fnUntraced(function* bootRequest(
   parentId: string,
   id: string,
-  values: Readonly<Record<string, string>> | undefined,
+  values: Readonly<Record<string, string>> | undefined
 ) {
   const store = yield* SubagentStore
   const request = yield* store.readRequest(parentId, id)
-  if (request === undefined) return "unknown" as const
+  if (request === undefined) {
+    return "unknown" as const
+  }
   const prepared = yield* prepare(request)
   const booted = yield* store.bootRequest(parentId, id, values, prepared && planOf(prepared))
-  if (typeof booted === "string" || prepared === undefined) return booted
+  if (typeof booted === "string" || prepared === undefined) {
+    return booted
+  }
   const { reference } = booted
   const spawned = "spawned" in booted ? booted.spawned : []
   const { control, hooks } = prepared
@@ -190,8 +209,8 @@ export const bootRequest = Effect.fnUntraced(function* (
   })
   const announced = announceChildren(hooks, [reference]).pipe(
     Effect.catchTag("SetupError", () =>
-      Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`),
-    ),
+      Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`)
+    )
   )
   yield* (yield* ThreadSupervisor).background(parentId, Effect.andThen(wakes, announced))
   return { reference }

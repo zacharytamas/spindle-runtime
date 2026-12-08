@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { type AttachmentRef, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -39,8 +40,8 @@ it.effect(
   "C14: writes waiting at the gate see a chain link recovered by another process before polling",
   () =>
     withDatabaseFile((filename) => {
-      const entered = gate(),
-        release = gate()
+      const entered = gate()
+      const release = gate()
       let handle: ThreadState | undefined
       const hold = defineTool({
         description: "Keep the parent callback live",
@@ -71,7 +72,7 @@ it.effect(
               const pending = writes(child, message.id)
               yield* recover(filename, id)
               return pending
-            }),
+            })
           )
           expect(yield* row(id)).toMatchObject({ run_reason: "execution_lost" })
           for (const [method, result] of Object.entries(pending)) {
@@ -94,12 +95,12 @@ it.effect(
         expect(yield* row(ref)).toMatchObject({ run_state: "idle" })
       }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { hold } }).setup, { filename })))
     }),
-  15000,
+  15_000
 )
 
 // Fix round 1, S1: a return belongs to its producing flow. A producer that another process displaced publishes nothing,
 // copies no file, and its caller gets the lost-run outcome, with or without attachments.
-for (const files of [false, true])
+for (const files of [false, true]) {
   it.effect(
     `C37: a displaced producer's ${files ? "file" : "text-only"} return publishes nothing`,
     () =>
@@ -133,5 +134,6 @@ for (const files of [false, true])
           expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { give } }).setup, { filename })))
       }),
-    15000,
+    15000
   )
+}

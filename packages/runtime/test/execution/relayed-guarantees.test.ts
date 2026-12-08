@@ -1,14 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHandler,
-  defineHook,
-  definePrompt,
-  defineTool,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -30,8 +22,8 @@ import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 import { plainSelect } from "#runtime/test/store/env-rows.ts"
 
 it.effect("control C36: classifying the update id during its before hook preserves the row", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const before = defineHook({
     id: "pause",
     hook: "before_update_message",
@@ -49,7 +41,7 @@ it.effect("control C36: classifying the update id during its before hook preserv
         [
           await own.injectMessage({ role: "user", content: "original" }),
           await own.injectMessage({ role: "user", content: "ordinary" }),
-        ] as const,
+        ] as const
     )
     const separate = yield* stateAtRest(id)
     const update = attempt(() => live.updateMessage(protectedRow.id, { content: "edited" }))
@@ -72,7 +64,9 @@ for (const member of ["insert", "update"] as const) {
     let observed = 0
     const label = "published heading"
     const change = async (s: ThreadState, m: Message) => {
-      if (m.content !== label) return
+      if (m.content !== label) {
+        return
+      }
       observed++
       await s.setEnv("HEADING", label, { type: "secret" })
       m.content = "hook's copy"
@@ -85,7 +79,9 @@ for (const member of ["insert", "update"] as const) {
     return Effect.gen(function* () {
       const { live, own, ref } = yield* family
       const message = yield* Effect.promise(async () => {
-        if (member === "insert") return live.injectMessage({ role: "assistant", content: label })
+        if (member === "insert") {
+          return live.injectMessage({ role: "assistant", content: label })
+        }
         const previous = await own.injectMessage({ role: "assistant", content: "before" })
         return live.updateMessage(previous.id, { content: label })
       })
@@ -99,7 +95,7 @@ for (const member of ["insert", "update"] as const) {
   })
 }
 
-for (const hooks of [true, false])
+for (const hooks of [true, false]) {
   for (const reason of ["terminated", "classified id"] as const) {
     it.effect(
       `control C40: an update refused for ${reason} skips setup ${hooks ? "with" : "without"} message hooks`,
@@ -138,7 +134,7 @@ for (const hooks of [true, false])
           defaults = 0
           entries = 0
           const refusal = yield* Effect.promise(() =>
-            attempt(() => live.updateMessage(message.id, { content: "late" })),
+            attempt(() => live.updateMessage(message.id, { content: "late" }))
           )
           expect({ refusal, defaults, entries }).toEqual({
             refusal: reason === "terminated" ? "ThreadTerminated" : "SecretInValue",
@@ -147,15 +143,16 @@ for (const hooks of [true, false])
           })
           expect(yield* Effect.promise(() => own.getMessage(message.id))).toMatchObject({ content: "on time" })
         }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: hooks ? ["observe"] : [] }))))
-      },
+      }
     )
   }
+}
 
 it.effect("C40: hold and waiting notices name the relayed member and target thread", () => {
-  const entered = gate(),
-    release = gate()
-  const held = Promise.withResolvers<string>(),
-    waiting = Promise.withResolvers<string | undefined>()
+  const entered = gate()
+  const release = gate()
+  const held = Promise.withResolvers<string>()
+  const waiting = Promise.withResolvers<string | undefined>()
   const reportTitle = defineTool({
     description: "Read a title",
     execute: async () => {
@@ -175,22 +172,23 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [toolCall("relay")] }, { text: "complete" }, { text: "next" }] } } },
-    { tools: { relay, reportTitle } },
+    { tools: { relay, reportTitle } }
   )
   return Effect.gen(function* () {
     const { id, ref } = yield* family
     const supervisor = yield* ThreadSupervisor
     const first = yield* Effect.forkChild(
-      supervisor.send(id, "run report", { onHold: (label) => Effect.sync(() => held.resolve(label)) }),
+      supervisor.send(id, "run report", { onHold: (label) => Effect.sync(() => held.resolve(label)) })
     )
-    let holdLabel: string, waitingLabel: string | undefined
+    let holdLabel: string
+    let waitingLabel: string | undefined
     try {
       holdLabel = yield* Effect.promise(() => held.promise)
       const second = yield* Effect.forkChild(
         supervisor.send(id, "next", {
           onWaiting: (holder) =>
             Effect.sync(() => waiting.resolve(holder.kind === "local" ? holder.operation : undefined)),
-        }),
+        })
       )
       waitingLabel = yield* Effect.promise(() => waiting.promise)
       release.release()
@@ -209,15 +207,16 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
 
 for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
   const recipientDeclares = scenario === "recipient declaration"
+
   it.effect(
     recipientDeclares
       ? "C41: handoff refuses arguments classified only by its recipient"
       : `control C40: handoff checks the original arguments when its schema ${scenario} a field`,
     () => {
-      const reading = gate(),
-        proceed = gate()
-      let child = "",
-        armed = false
+      const reading = gate()
+      const proceed = gate()
+      let armed = false,
+        child = ""
       const args = z.object({ heading: z.string(), note: z.string().optional() })
       const recipient = defineAgent({
         name: "recipient",
@@ -243,22 +242,23 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
       })
       const stores = Layer.effect(
         ThreadStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const threads = yield* ThreadStore
           return {
             ...threads,
             getEnv: (...params: Parameters<typeof threads.getEnv>) => {
-              if (!armed || params[0] !== child || params[1] !== "RECIPIENT_LABEL" || params[2]?.kind !== "flow")
+              if (!armed || params[0] !== child || params[1] !== "RECIPIENT_LABEL" || params[2]?.kind !== "flow") {
                 return threads.getEnv(...params)
+              }
               armed = false
               reading.release()
               return Effect.andThen(
                 Effect.promise(() => proceed.opened),
-                threads.getEnv(...params),
+                threads.getEnv(...params)
               )
             },
           }
-        }),
+        })
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup()
       return Effect.gen(function* () {
@@ -274,7 +274,7 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
           yield* Effect.promise(() =>
             recipientDeclares
               ? separate.setEnv("RECIPIENT_LABEL", original.note, { type: "text" })
-              : classify(separate, original.note),
+              : classify(separate, original.note)
           )
         } finally {
           proceed.release()
@@ -299,17 +299,17 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
         Effect.provide(
           makeLayer(
             { ...setup, agents: [...(setup.agents ?? []), recipient], prompts: [...(setup.prompts ?? []), receive] },
-            { stores },
-          ),
-        ),
+            { stores }
+          )
+        )
       )
-    },
+    }
   )
 }
 
 it.effect("C41: the caller receives text redacted with the dispatched function's own declaration", () => {
-  const entered = gate(),
-    finish = gate()
+  const entered = gate()
+  const finish = gate()
   const label = "dispatch sample"
   const report = defineTool({
     description: "Return the fixture report",
@@ -337,20 +337,20 @@ it.effect("C41: the caller receives text redacted with the dispatched function's
 })
 
 it.effect("control C43: a publication stays redacted after its only classified row rotates", () => {
-  const returned = gate(),
-    publish = gate(),
-    published = gate(),
-    receive = gate()
+  const returned = gate()
+  const publish = gate()
+  const published = gate()
+  const receive = gate()
   const heading = "temporary classification"
   const report = defineTool({ description: "Return a heading", execute: async () => ok(heading) })
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const runs = yield* RunStore
       return {
         ...runs,
         returnResult: (...args: Parameters<typeof runs.returnResult>) =>
-          Effect.gen(function* () {
+          Effect.gen(function* returnResult() {
             returned.release()
             yield* Effect.promise(() => publish.opened)
             const result = yield* runs.returnResult(...args)
@@ -359,7 +359,7 @@ it.effect("control C43: a publication stays redacted after its only classified r
             return result
           }),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, live } = yield* family
@@ -387,9 +387,9 @@ it.effect("control C43: a publication stays redacted after its only classified r
 })
 
 it.effect("C43: expiring the caller after publication keeps exactly one committed copy", () => {
-  const copied = gate(),
-    receive = gate()
-  let ref: AttachmentRef, receipt: Promise<string> | undefined
+  const copied = gate()
+  const receive = gate()
+  let receipt: Promise<string> | undefined, ref: AttachmentRef
   const report = defineTool({
     description: "Return a versioned report",
     execute: async () => ({ ...ok("done"), attachments: [ref] }),
@@ -405,7 +405,7 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
   })
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const runs = yield* RunStore
       return {
         ...runs,
@@ -414,10 +414,10 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
             Effect.promise(() => {
               copied.release()
               return receive.opened
-            }),
+            })
           ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, ref: child, root, own } = yield* family
@@ -429,7 +429,7 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
       content_id: string
     }>`SELECT path,content_id FROM files WHERE thread_id=${id} AND path LIKE '/attachments/%'`
     const write = root.injectMessage({ role: "user", content: "submit" })
-    let committed: ReadonlyArray<{ path: string; content_id: string }>
+    let committed: readonly { path: string; content_id: string }[]
     try {
       yield* Effect.promise(() => write)
       committed = yield* copies
@@ -444,8 +444,8 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
     expect(outcome).toBe("HandleExpired")
   }).pipe(
     Effect.provide(
-      makeLayer(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { report } }).setup, { stores }),
-    ),
+      makeLayer(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { report } }).setup, { stores })
+    )
   )
 })
 
@@ -453,24 +453,26 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
   it.effect(
     `${operation === "subagent_message" ? "control " : ""}C40: ${operation} projects the stored child rows at admission`,
     () => {
-      const heading = "sample chapter",
-        awaitingAdmission = gate(),
-        release = gate()
-      let armed = false,
-        destinationId = ""
+      const heading = "sample chapter"
+      const awaitingAdmission = gate()
+      const release = gate()
+      let armed = false
+      let destinationId = ""
       const pause = <A, E, R>(write: Effect.Effect<A, E, R>) =>
         Effect.suspend(() => {
-          if (!armed) return write
+          if (!armed) {
+            return write
+          }
           armed = false
           awaitingAdmission.release()
           return Effect.andThen(
             Effect.promise(() => release.opened),
-            write,
+            write
           )
         })
       const stores = Layer.effect(
         SubagentStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const store = yield* SubagentStore
           return {
             ...store,
@@ -481,7 +483,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
                 ? pause(store.get(...args))
                 : store.get(...args),
           }
-        }),
+        })
       ).pipe(Layer.provideMerge(inMemory))
       const blocking = operation === "create-as-continuation"
       const answer = defineHandler({
@@ -491,7 +493,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
       })
       const { setup } = treeSetup({}, { handlers: { answer } })
       const agents = (setup.agents ?? []).map((agent) => {
-        if (agent.name === "asker")
+        if (agent.name === "asker") {
           return defineAgent({
             ...agent,
             sideA: {
@@ -506,14 +508,16 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
               ],
             },
           })
-        if (agent.name === "notes")
+        }
+        if (agent.name === "notes") {
           return defineAgent({ ...agent, title: heading, ...(blocking && { sideA: { handler: "answer" } }) })
+        }
         return agent
       })
       const prompts = (setup.prompts ?? []).map((p) =>
         p.name === "notes" && operation === "schema default"
           ? definePrompt({ ...p, requiredSchema: z.object({ topic: z.string().default(heading) }) })
-          : p,
+          : p
       )
       return Effect.gen(function* () {
         const { live, ref } = yield* family
@@ -564,11 +568,11 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
           expect(admissions).toHaveLength(1)
         }
       }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })))
-    },
+    }
   )
 }
 
-for (const phase of ["before", "after"] as const)
+for (const phase of ["before", "after"] as const) {
   it.effect(`control C38: reports the durable update when the caller aborts in the ${phase} hook`, () => {
     const entered = gate(),
       finish = gate()
@@ -619,7 +623,7 @@ for (const phase of ["before", "after"] as const)
         expect({ outcome, returned, stored: stored?.content }).toEqual(
           phase === "before"
             ? { outcome: "HandleExpired", returned: undefined, stored: "old" }
-            : { outcome: "done", returned: "new", stored: "new" },
+            : { outcome: "done", returned: "new", stored: "new" }
         )
       } finally {
         finish.release()
@@ -627,3 +631,4 @@ for (const phase of ["before", "after"] as const)
       }
     }).pipe(Effect.provide(makeLayer(setup)))
   })
+}

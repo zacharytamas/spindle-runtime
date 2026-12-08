@@ -12,12 +12,12 @@ const secret = "synthetic-recovery-canary"
 
 // The lost parent has an answered, unrepaired blocking call. Recovering it must consult its classified row.
 const pendingRepair = (db: string, key: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* pendingRepair() {
     const parent = yield* seed("placeholder")
     const child = yield* ThreadStore.use((s) => s.createThread({ agentId: "worker", parentId: parent }))
     const envelope = yield* Effect.promise(() => referenceSeal(key, parent, "TOKEN", secret))
     yield* raw(db, (sql) =>
-      Effect.gen(function* () {
+      Effect.gen(function* pendingRepair() {
         yield* sql`UPDATE thread_env SET sealed=${envelope} WHERE thread_id=${parent} AND name='TOKEN'`
         yield* sql`UPDATE threads SET run_state='running', flow_id='lost' WHERE id=${parent}`
         const calls = JSON.stringify([
@@ -30,38 +30,40 @@ const pendingRepair = (db: string, key: string) =>
         VALUES ('w',${child.id},'lost',${wire.seq},'call',1,'[]','success',${`answer ${secret}`})`
         yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,disposition)
         VALUES (${child.id},'message','{}',1,'failed_delivery')`
-      }),
+      })
     )
     return parent
   }).pipe(Effect.provide(opened(db, key)))
 
 const snapshot = (db: string) =>
   raw(db, (sql) =>
-    Effect.gen(function* () {
+    Effect.gen(function* snapshot() {
       const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema ORDER BY name`
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name`
       const contents = []
-      for (const { name } of tables) contents.push([name, yield* sql`SELECT * FROM ${sql(name)}`])
+      for (const { name } of tables) {
+        contents.push([name, yield* sql`SELECT * FROM ${sql(name)}`])
+      }
       return { schema, contents }
-    }),
+    })
   )
 
 describe("key checks before migration and recovery", () => {
   it.effect("a mismatched key refuses before a pending migration or any run repair", () =>
     withDatabaseFile((db) =>
       Effect.gen(function* () {
-        const key = randomKey(),
-          wrong = randomKey()
+        const key = randomKey()
+        const wrong = randomKey()
         const id = yield* pendingRepair(db, key)
         // Force an observable migration if an opener checks the key too late. The real 0017 cannot run twice.
         const removed = yield* raw(
           db,
-          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`,
+          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`
         )
         expect(removed).toEqual([{ name: "sealed_env" }])
         const before = yield* snapshot(db)
         const result = yield* Effect.result(
-          RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong))),
+          RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong)))
         )
         expect(yield* snapshot(db)).toEqual(before)
         expect(result._tag, "opening a bound database with another key").toBe("Failure")
@@ -72,8 +74,8 @@ describe("key checks before migration and recovery", () => {
             expect(JSON.stringify(result.failure)).not.toContain(hidden)
           }
         }
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -96,15 +98,17 @@ describe("CLI recovery", () => {
               platformName,
               main,
               [command, id, "--db", db],
-              supplied === "with a wrong key" ? wrong : undefined,
+              supplied === "with a wrong key" ? wrong : undefined
             )
             expect.soft(result.code, "CLI accepted a file without the matching key").not.toBe(0)
             expect.soft(result.err).toMatch(/encryption.key/i)
-            for (const hidden of [key, wrong, secret]) expect(result.err + result.out).not.toContain(hidden)
+            for (const hidden of [key, wrong, secret]) {
+              expect(result.err + result.out).not.toContain(hidden)
+            }
             expect(yield* snapshot(db)).toEqual(before)
-          }),
+          })
         ),
-      10000,
+      10_000
     )
   }
 
@@ -121,10 +125,10 @@ describe("CLI recovery", () => {
             { run_state: "failed", run_reason: "execution_lost" },
           ])
           expect(
-            yield* raw(db, (sql) => sql`SELECT tool_status,content FROM messages WHERE tool_call_id='call'`),
+            yield* raw(db, (sql) => sql`SELECT tool_status,content FROM messages WHERE tool_call_id='call'`)
           ).toEqual([{ tool_status: "success", content: "answer [redacted]" }])
-        }),
+        })
       ),
-    10000,
+    10_000
   )
 })

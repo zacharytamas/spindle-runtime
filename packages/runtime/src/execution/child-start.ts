@@ -23,20 +23,22 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // Ownership decision 7: a child's first run runs after_thread_created under its own flow, then after_subagent_created for
 // its immediate children (R2), then records it. Design note rule C35: it belongs to the child, whatever claimed it, so
 // it borrows no chain, deadline, or depth of a direct call. Its hooks keep their own limit at write depth 0.
-const initialize = Effect.fnUntraced(function* (
+const initialize = Effect.fnUntraced(function* initialize(
   threadId: string,
   run: Execution,
   control: ThreadControl,
   options: ExecutionOptions,
-  deadline: bigint | undefined,
+  deadline: bigint | undefined
 ) {
   // Rule C42 and fix round 1, B9: the read that decides is a wait of a direct run's span. At its expiry nothing
   // initializes, and the run's setup ends the call. Only an initialization that runs pauses the span.
   const thread = yield* spanned(
     deadline,
-    ThreadStore.use((threads) => threads.getThread(threadId)),
+    ThreadStore.use((threads) => threads.getThread(threadId))
   ).pipe(Effect.catchTag("HandleExpired", () => Effect.undefined))
-  if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) return
+  if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) {
+    return
+  }
   run.servesStart()
   const agent = yield* loadAgent(thread.agentId, true)
   // Design note rule C6: initialization redacts with its run's one set.
@@ -56,10 +58,10 @@ const initialize = Effect.fnUntraced(function* (
     base,
     { kind: "agent", agent },
     yield* initialParentHooks(agent, secrets, threadId),
-    options,
+    options
   )
   yield* strictHooks(hooks, "after_thread_created", []).pipe(
-    Effect.mapError((error) => new SetupError({ message: error.message })),
+    Effect.mapError((error) => new SetupError({ message: error.message }))
   )
   yield* announceImmediate(hooks, threadId)
   yield* (yield* RunStore).markInitialized(threadId, flow)
@@ -69,7 +71,7 @@ type Prepare = (
   threadId: string,
   run: Execution,
   control: ThreadControl,
-  options: ExecutionOptions,
+  options: ExecutionOptions
 ) => Effect.Effect<ExecutionWork>
 
 export const withInitialization =
@@ -90,13 +92,15 @@ const labelWith =
   (label: string) =>
   <O extends ExecutionOptions>(settings: O): O => {
     const given = settings.observe
-    if (given === undefined) return settings
+    if (given === undefined) {
+      return settings
+    }
     const observe = bases.get(given) ?? given
     const labelled: NonNullable<ExecutionOptions["observe"]> = (event) =>
       observe(
         event.type === "message" && event.message.role !== "tool" && event.message.content
           ? { ...event, message: { ...event.message, content: label + event.message.content } }
-          : event,
+          : event
       )
     bases.set(labelled, observe)
     return { ...settings, observe: labelled }
@@ -105,7 +109,7 @@ const labelWith =
 // Reads the run's label from the store and returns the step that applies it, so a claim can label the settings it
 // selects as it commits, with no read between them (design note rule C2, review finding 7).
 export const outputLabel = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* outputLabel() {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
     const row = thread.parentId === null ? undefined : yield* (yield* SubagentStore).get(thread.parentId, threadId)
     return row === undefined ? unlabelled : labelWith(`[${row.thread_name}] `)

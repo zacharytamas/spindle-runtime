@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
@@ -38,7 +39,7 @@ const held = (options: { readonly stepCap?: number } = {}) => {
     { text: "next reply" },
   ])
   const registry = registryOf(project({ provider, tools: { wait: outer, inner } }))
-  const start = Effect.gen(function* () {
+  const start = Effect.gen(function* start() {
     const supervisor = yield* ThreadSupervisor
     const { id } = yield* createThread("assistant")
     const waiting = gate()
@@ -61,7 +62,7 @@ for (const [stepCap, abort] of [
   [2, true],
   [1, false],
   [1, true],
-] as const)
+] as const) {
   it.live(
     `keeps the end of a cap of ${stepCap} and its queued work when the wait ends ${abort ? "by an abort" : "by itself"}`,
     () => {
@@ -81,10 +82,11 @@ for (const [stepCap, abort] of [
       }).pipe(
         Effect.ensuring(Effect.sync(leave.release)),
         Effect.provide(Layer.merge(registry, Layer.provideMerge(layer, inMemory))),
-        Effect.timeout("5 seconds"),
+        Effect.timeout("5 seconds")
       )
-    },
+    }
   )
+}
 
 it.live("delivers no queued work and calls no model when the supervisor closes during the wait", () => {
   const { leave, provider, registry, start, supervisor: layer } = held()
@@ -93,7 +95,7 @@ it.live("delivers no queued work and calls no model when the supervisor closes d
     const scope = yield* Scope.make()
     const running = yield* Layer.buildWithScope(
       Layer.merge(registry, layer).pipe(Layer.provide(Layer.succeedContext(stores))),
-      scope,
+      scope
     )
     const { id } = yield* start.pipe(Effect.provideContext(running), Effect.provideContext(stores))
     const closed = yield* Effect.forkDetach(Scope.close(scope, Exit.void))

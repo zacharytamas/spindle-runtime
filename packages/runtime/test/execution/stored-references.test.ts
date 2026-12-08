@@ -1,10 +1,12 @@
-import { type AttachmentRef, defineHook, defineTool, type ThreadState, type ToolAttachment } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState, ToolAttachment } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { describe, expect, it } from "vitest"
 import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import { raceGate } from "#conformance/scenarios/direct-execution/fixtures.ts"
-import { firstToolResult, gate, holding, ok, project, type Setup, using } from "#conformance/scenarios/harness.ts"
+import { firstToolResult, gate, holding, ok, project, using } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -46,7 +48,7 @@ const attachOnInjection = (attachments: AttachmentRef[]) => ({
 const inject = (state: ThreadState) => state.injectMessage({ role: "user", content: "attach here" })
 
 async function storedResult(session: RuntimeSession, thread: string) {
-  expect(await session.send(thread, "go")).toMatchObject({ status: "idle" })
+  await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle" })
   const message = firstToolResult(await session.messages(thread))
   expect.assert(message, "expected a stored tool result")
   return message
@@ -69,7 +71,9 @@ describe("Stored attachment references", () => {
       id: "append",
       hook: "before_create_message",
       execute: async (_, message) => {
-        if (message.role !== "tool") return message
+        if (message.role !== "tool") {
+          return message
+        }
         visits++
         return { ...message, attachments: [...(message.attachments ?? []), missing] }
       },
@@ -82,7 +86,7 @@ describe("Stored attachment references", () => {
       expect(result.content).toContain("Report ready")
       expect(result.content).toContain(missing.path)
       expect(result.attachments ?? []).toEqual([])
-      expect(await (await session.state(thread)).findFiles("**")).toEqual({ paths: [] })
+      await expect((await session.state(thread)).findFiles("**")).resolves.toEqual({ paths: [] })
     })
   })
 
@@ -92,7 +96,9 @@ describe("Stored attachment references", () => {
       id: "attach",
       hook: "before_create_message",
       execute: async (_, message) => {
-        if (message.role !== "assistant") return message
+        if (message.role !== "assistant") {
+          return message
+        }
         seen.push(message.content)
         return { ...message, attachments: [missing] }
       },
@@ -116,9 +122,9 @@ describe("Stored attachment references", () => {
       await other.writeFile(missing.path, "x", "text/plain")
       const state = await session.state(thread)
       await expect(
-        state.queueMessage({ role: "assistant", content: "report", attachments: [missing] }),
+        state.queueMessage({ role: "assistant", content: "report", attachments: [missing] })
       ).rejects.toMatchObject(refusal(missing.path))
-      expect(await session.inspect(thread)).toMatchObject({ queue: [], messages: [], claim: null })
+      await expect(session.inspect(thread)).resolves.toMatchObject({ queue: [], messages: [], claim: null })
     })
   })
 
@@ -128,8 +134,8 @@ describe("Stored attachment references", () => {
       { provider: new ScriptedProvider([]), ...attachOnInjection([missing]) },
       async (session, thread) => {
         await expect(inject(await session.state(thread))).rejects.toMatchObject(refusal(missing.path))
-        expect(await session.messages(thread)).toEqual([])
-      },
+        await expect(session.messages(thread)).resolves.toEqual([])
+      }
     )
   })
 
@@ -141,8 +147,8 @@ describe("Stored attachment references", () => {
         const state = await session.state(thread)
         await state.mkdirFile(missing.path)
         await expect(inject(state)).rejects.toMatchObject(refusal(missing.path))
-        expect(await session.messages(thread)).toEqual([])
-      },
+        await expect(session.messages(thread)).resolves.toEqual([])
+      }
     )
   })
 
@@ -203,10 +209,10 @@ describe("Stored attachment references", () => {
       reused.push(ref)
       const state = await session.state(thread)
       await state.unlinkFile(ref.path)
-      expect(await state.statFile(ref.path)).toBeNull()
+      await expect(state.statFile(ref.path)).resolves.toBeNull()
       const edited = await state.updateMessage(original.id, { content: "Revised report" })
       expect(edited).toMatchObject({ content: "Revised report", attachments: [ref] })
-      expect(await state.getMessage(original.id)).toEqual(edited)
+      await expect(state.getMessage(original.id)).resolves.toEqual(edited)
       await expect(inject(state)).rejects.toMatchObject(refusal(ref.path))
       expect((await session.messages(thread)).some((message) => message.content === "attach here")).toBe(false)
     })
@@ -237,7 +243,7 @@ describe("Stored attachment references", () => {
       } finally {
         release.release()
       }
-      expect(await sending).toMatchObject({ status: "idle" })
+      await expect(sending).resolves.toMatchObject({ status: "idle" })
       const delivered = (await session.messages(thread)).find((message) => message.content === "see the graph")
       expect(delivered?.attachments).toEqual([actual])
     })
@@ -262,7 +268,7 @@ describe("Stored attachment references", () => {
         expect(result.attachments?.map((ref) => ref.mimeType)).toEqual(["application/octet-stream"])
         expect(holding([await session.messages(thread), provider.requests], secret)).toEqual([])
       },
-      { instanceEnv: { MARK: secret } },
+      { instanceEnv: { MARK: secret } }
     )
   })
 
@@ -305,7 +311,7 @@ describe("Stored attachment references", () => {
         expect(result.content).toContain(secretNote)
         expect(holding([await session.messages(thread), provider.requests], secretDir)).toEqual([])
       },
-      { instanceEnv: { MARK: secretDir } },
+      { instanceEnv: { MARK: secretDir } }
     )
   })
 
@@ -374,7 +380,7 @@ describe("Stored attachment references", () => {
       } finally {
         release.release()
       }
-      expect(await sending).toMatchObject({ status: "idle" })
+      await expect(sending).resolves.toMatchObject({ status: "idle" })
       const delivered = (await session.messages(thread)).find((message) => message.content?.startsWith("read it"))
       expect.assert(delivered, "expected the queued message to be delivered")
       expect(delivered.attachments ?? []).toEqual([])
@@ -446,7 +452,7 @@ describe("Stored attachment references", () => {
       } finally {
         release.release()
       }
-      expect(await sending).toMatchObject({ status: "idle" })
+      await expect(sending).resolves.toMatchObject({ status: "idle" })
       const delivered = (await session.messages(thread)).find((message) => message.content?.startsWith("read it"))
       expect.assert(delivered, "expected the queued message to be delivered")
       expect(delivered.attachments ?? []).toMatchObject([{ path: missing.path }])
@@ -459,7 +465,9 @@ describe("Stored attachment references", () => {
       id: "duplicate",
       hook: "before_create_message",
       execute: async (state, message) => {
-        if (message.content !== "duplicate") return message
+        if (message.content !== "duplicate") {
+          return message
+        }
         await state.unlinkFile(missing.path)
         const refs = message.attachments ?? []
         return { ...message, attachments: [...refs, ...refs] }

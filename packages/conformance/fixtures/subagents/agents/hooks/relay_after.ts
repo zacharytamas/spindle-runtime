@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { defineHook } from "@standardagents/spec"
 import { releaseProbe } from "../../relay-probe.ts"
+
 export default defineHook({
   id: "relay_after",
   hook: "after_create_message",
@@ -14,6 +15,8 @@ export default defineHook({
     ) {
       await parent.invokeTool("hold", { name: "final-response", watch: true })
     }
-    if (message.role === "user" && message.content === "check expired relay") await releaseProbe(parent)
+    if (message.role === "user" && message.content === "check expired relay") {
+      await releaseProbe(parent)
+    }
   },
 })

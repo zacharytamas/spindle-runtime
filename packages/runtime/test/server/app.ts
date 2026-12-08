@@ -1,9 +1,12 @@
 import type { ThreadUser } from "@standardagents/spec"
-import { Effect, Layer, Logger, type Scope } from "effect"
-import { HttpEffect, type HttpServerRequest, type HttpServerResponse } from "effect/http"
+import { Effect, Layer, Logger } from "effect"
+import type { Scope } from "effect"
+import { HttpEffect } from "effect/http"
+import type { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
-import { layer, type ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { layer } from "#runtime/execution/ThreadSupervisor.ts"
+import type { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -23,26 +26,26 @@ export const appLayer = (logs: string[] = []) =>
   layer({}, { scanScope: "database" }).pipe(
     Layer.provideMerge(Layer.merge(inMemory, Registry.layer(fixture))),
     Layer.provideMerge(PlatformLive),
-    Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))])),
+    Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))]))
   )
 
 type Requirements = Services | HttpServerRequest.HttpServerRequest | Scope.Scope
 type App = Effect.Effect<HttpServerResponse.HttpServerResponse, never, Requirements>
 
-export const open = Effect.fn(function* (options: Options = {}, agentId = "assistant") {
+export const open = Effect.fn(function* open(options: Options = {}, agentId = "assistant") {
   const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId }))
   const { requestApp }: { requestApp: (options: Options) => App } = yield* Effect.promise(
-    () => import("#runtime/server/request.ts"),
+    () => import("#runtime/server/request.ts")
   )
   const handle = HttpEffect.toWebHandlerWith<Services, Requirements>(yield* Effect.context<Services>())(
-    requestApp(options),
+    requestApp(options)
   )
   const base = `http://test${options.prefix ?? ""}/threads/`
   const send = (path: string, init?: RequestInit) => Effect.promise(() => handle(new Request(base + path, init)))
   return { id, handle, send, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
 })
 
-export const credential = Effect.gen(function* () {
+export const credential = Effect.gen(function* credential() {
   const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")
   const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))
   const hash = [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("")

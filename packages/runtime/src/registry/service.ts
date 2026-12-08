@@ -11,11 +11,11 @@ export class Registry extends Context.Service<
   Registry,
   ReturnType<typeof definitionIndex> & {
     readonly root: string
-    readonly definitions: ReadonlyArray<Definition>
-    readonly packages: ReadonlyArray<Package>
+    readonly definitions: readonly Definition[]
+    readonly packages: readonly Package[]
     // Server design note rules 4 and 17: the thread endpoints, local and packed, one per route key.
-    readonly endpoints: ReadonlyArray<Endpoint>
-    readonly issues: ReadonlyArray<Issue>
+    readonly endpoints: readonly Endpoint[]
+    readonly issues: readonly Issue[]
     // Design note rules 26 to 28: the configuration and definition facts read once, when the registry is built.
     readonly configuration: Configuration
     readonly facts: Facts

@@ -5,12 +5,12 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 
-const sqlitePackagesLoaded = vi.hoisted((): Array<string> => [])
-vi.mock("@effect/sql-sqlite-node", (importOriginal) => {
+const sqlitePackagesLoaded = vi.hoisted((): string[] => [])
+vi.mock(import("@effect/sql-sqlite-node"), (importOriginal) => {
   sqlitePackagesLoaded.push("node")
   return importOriginal()
 })
-vi.mock("@effect/sql-sqlite-bun", (importOriginal) => {
+vi.mock(import("@effect/sql-sqlite-bun"), (importOriginal) => {
   sqlitePackagesLoaded.push("bun")
   return importOriginal()
 })
@@ -26,7 +26,7 @@ describe("platform", () => {
       expect(loadedAtImport).toEqual([])
       yield* Layer.build(SqliteLive({ filename: ":memory:" }))
       expect(sqlitePackagesLoaded).toEqual([platformName])
-    }),
+    })
   )
 
   it.live("recognizes a symlinked entry when Node preserves symlinks and import.meta.main is absent", () =>
@@ -37,18 +37,18 @@ describe("platform", () => {
       yield* fs.writeFileString(
         `${dir}/entry.mjs`,
         `import { isMain } from ${JSON.stringify(shared)}
-console.log(isMain({ url: import.meta.url }), isMain({ url: ${JSON.stringify(shared)} }), isMain({ url: import.meta.url + "?copy" }))`,
+console.log(isMain({ url: import.meta.url }), isMain({ url: ${JSON.stringify(shared)} }), isMain({ url: import.meta.url + "?copy" }))`
       )
       const link = `${dir}/link.mjs`
       yield* fs.symlink(`${dir}/entry.mjs`, link)
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       for (const flag of ["--preserve-symlinks", "--preserve-symlinks-main"]) {
         const output = yield* spawner.string(
-          ChildProcess.make(platformName, ["--conditions=spindle-source", flag, link]),
+          ChildProcess.make(platformName, ["--conditions=spindle-source", flag, link])
         )
         expect(output.trim(), flag).toBe("true false false")
       }
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
 
   it.effect("reads back a row from an in-memory SQLite database", () =>
@@ -58,6 +58,6 @@ console.log(isMain({ url: import.meta.url }), isMain({ url: ${JSON.stringify(sha
       yield* sql`INSERT INTO notes ${sql.insert({ id: 1, body: "hello" })}`
       const rows = yield* sql`SELECT id, body FROM notes`
       expect(rows).toEqual([{ id: 1, body: "hello" }])
-    }).pipe(Effect.provide(SqliteLive({ filename: ":memory:" }))),
+    }).pipe(Effect.provide(SqliteLive({ filename: ":memory:" })))
   )
 })

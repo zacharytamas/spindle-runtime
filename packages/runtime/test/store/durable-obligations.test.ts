@@ -10,7 +10,7 @@ import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const seedIdle = SqlClient.use((sql) =>
-  Effect.gen(function* () {
+  Effect.gen(function* seedIdle() {
     // Both the 0017 baseline and the migrated schema can run the identical workload.
     const rooted = (yield* sql`PRAGMA table_info(threads)`).some((column) => column.name === "root_id")
     const id = "'idle-' || n"
@@ -22,61 +22,70 @@ const seedIdle = SqlClient.use((sql) =>
     SELECT id,'message','{"role":"user","content":"parked"}',0,0 FROM threads`
     yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake,disposition)
       SELECT id,'message','null',0,1,'failed_delivery' FROM threads`
-    expect(yield* sql`SELECT count(*) AS idle FROM threads WHERE run_state='idle'`).toEqual([{ idle: 10000 }])
-  }),
+    expect(yield* sql`SELECT count(*) AS idle FROM threads WHERE run_state='idle'`).toEqual([{ idle: 10_000 }])
+  })
 )
 
 // Count the fixture rows selected by each partial index's actual predicate. An index
 // covering every pending entry or every child is still proportional to idle threads.
 const sparseIndexes = (table: "threads" | "queue", members: number) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* () {
+    Effect.gen(function* sparseIndexes() {
       const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
     WHERE type='index' AND tbl_name=${table} AND sql IS NOT NULL`
       const names: string[] = []
       for (const index of schema) {
         const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/i)?.[1]
-        if (!predicate) continue
+        if (!predicate) {
+          continue
+        }
         const [count] = yield* sql.unsafe<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${predicate}`)
-        if (count?.n === members) names.push(index.name)
+        if (count?.n === members) {
+          names.push(index.name)
+        }
       }
       return names
-    }),
+    })
   )
 
 // SQLite can print "SCAN c" for either a base table or a bounded materialized CTE aliased c.
 // The bytecode identifies the physical b-tree. Temporary cursors have no sqlite_schema root page.
-const plansFor = (statements: ReadonlyArray<ReturnType<Statement.Statement<unknown>["compile"]>>) =>
+const plansFor = (statements: readonly ReturnType<Statement.Statement<unknown>["compile"]>[]) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* () {
+    Effect.gen(function* plansFor() {
       const schema = yield* sql<{
         rootpage: number
         name: string
       }>`SELECT rootpage,name FROM sqlite_schema WHERE rootpage>0`
       const names = new Map(schema.map((row) => [row.rootpage, row.name]))
-      const details: string[] = [],
-        walks: string[] = []
+      const details: string[] = []
+      const walks: string[] = []
       for (const [query, params] of statements) {
         const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params)
         details.push(...plan.map((row) => row.detail))
         const code = yield* sql.unsafe<{ opcode: string; p1: number; p2: number; p3: number }>(
           `EXPLAIN ${query}`,
-          params,
+          params
         )
         const cursors = new Map<number, string>()
         for (const { opcode, p1, p2, p3 } of code) {
           if (opcode === "OpenRead" && p3 === 0) {
             const name = names.get(p2)
-            if (name) cursors.set(p1, name)
-          } else if (opcode.startsWith("Open") || opcode === "Close") cursors.delete(p1)
-          else if (opcode === "Rewind" || opcode === "Last") {
+            if (name) {
+              cursors.set(p1, name)
+            }
+          } else if (opcode.startsWith("Open") || opcode === "Close") {
+            cursors.delete(p1)
+          } else if (opcode === "Rewind" || opcode === "Last") {
             const name = cursors.get(p1)
-            if (name) walks.push(name)
+            if (name) {
+              walks.push(name)
+            }
           }
         }
       }
       return { details, walks }
-    }),
+    })
   )
 
 describe("database obligations", () => {
@@ -92,22 +101,22 @@ describe("database obligations", () => {
       yield* pendingWake(root.id, "one")
       yield* pendingWake(root.id, "two")
       yield* sql`ANALYZE`
-      const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = []
+      const statements: ReturnType<Statement.Statement<unknown>["compile"]>[] = []
       const ids = yield* runs.treeObligations(null).pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) =>
           Effect.sync(() => {
             statements.push(statement.compile())
             return statement
-          }),
-        ),
+          })
+        )
       )
       const { details, walks } = yield* plansFor(statements)
       const queueIndexes = yield* sparseIndexes("queue", 2)
       const childIndexes = yield* sparseIndexes("threads", 1)
       const used = (name: string) =>
         details.some((line) => line.includes(`INDEX ${name}`) && line.split(`INDEX ${name}`)[1]?.match(/^(?:\s|$)/))
-      const indexes = [...childIndexes, ...queueIndexes]
-      const fullScans = walks.filter((name) => !indexes.includes(name))
+      const indexes = new Set([...childIndexes, ...queueIndexes])
+      const fullScans = walks.filter((name) => !indexes.has(name))
       expect(
         {
           ids: [...ids].sort(),
@@ -115,14 +124,14 @@ describe("database obligations", () => {
           children: childIndexes.some(used),
           fullScans,
         },
-        details.join("\n"),
+        details.join("\n")
       ).toEqual({
         ids: [root.id, child.id].sort(),
         queue: true,
         children: true,
         fullScans: [],
       })
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 })
 
@@ -140,7 +149,7 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
     yield* sql`ANALYZE`
     const ids = yield* runs.treeObligations(null)
     const members = yield* SqlClient.use((sql) =>
-      Effect.gen(function* () {
+      Effect.gen(function* members() {
         const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema
           WHERE type='index' AND name IN ('threads_unstarted','queue_woken')`
         const counts: Record<string, number> = {}
@@ -151,10 +160,10 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
           counts[index.name] = row?.n ?? -1
         }
         return counts
-      }),
+      })
     )
     expect({ ids, members }).toEqual({ ids: [], members: { threads_unstarted: 0, queue_woken: 0 } })
-  }).pipe(Effect.provide(inMemory)),
+  }).pipe(Effect.provide(inMemory))
 )
 
 // Quality review, finding 5: the store refuses an ordinary start on a held tree under the write lock, so a caller that
@@ -174,5 +183,5 @@ it.effect("finding 5 a bare claimStart on a held root with a pending wake refuse
       claimed: yield* runs.claimStart(root.id, { holder: "holder-1", flowId: "flow-1" }),
       state: yield* state,
     }).toEqual({ scan: [], claimed: "held", state: before })
-  }).pipe(Effect.provide(inMemory)),
+  }).pipe(Effect.provide(inMemory))
 )

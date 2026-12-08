@@ -1,23 +1,22 @@
-import {
-  type ContentPart,
-  type FetchLike,
-  type LLMProviderInterface,
-  mapReasoningLevel,
-  type ProviderAssistantMessage,
-  type ProviderConfigSlots,
-  ProviderError,
-  type ProviderErrorCode,
-  type ProviderFactoryConfig,
-  type ProviderFactoryWithOptions,
-  type ProviderFinishReason,
-  type ProviderMessage,
-  type ProviderReasoningDetail,
-  type ProviderRequest,
-  type ProviderResponse,
-  type ProviderStreamChunk,
-  type ProviderToolCallPart,
-  type ProviderToolResultContent,
-  type ProviderUsage,
+import { mapReasoningLevel, ProviderError } from "@standardagents/spec"
+import type {
+  ContentPart,
+  FetchLike,
+  LLMProviderInterface,
+  ProviderAssistantMessage,
+  ProviderConfigSlots,
+  ProviderErrorCode,
+  ProviderFactoryConfig,
+  ProviderFactoryWithOptions,
+  ProviderFinishReason,
+  ProviderMessage,
+  ProviderReasoningDetail,
+  ProviderRequest,
+  ProviderResponse,
+  ProviderStreamChunk,
+  ProviderToolCallPart,
+  ProviderToolResultContent,
+  ProviderUsage,
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { isTimeout } from "#runtime/providers/errors.ts"
@@ -31,44 +30,58 @@ type Json = Record<string, unknown>
 // The scheme of a data URL is case-insensitive. Its header is the text before the first comma, or all of it when there
 // is no comma, and its payload is the text after that comma.
 const dataUrl = (text: string): { readonly header: string; readonly payload?: string } | undefined => {
-  if (!/^data:/i.test(text)) return undefined
+  if (!/^data:/i.test(text)) {
+    return undefined
+  }
   const comma = text.indexOf(",")
-  return comma < 0 ? { header: text } : { header: text.slice(0, comma), payload: text.slice(comma + 1) }
+  return comma === -1 ? { header: text } : { header: text.slice(0, comma), payload: text.slice(comma + 1) }
 }
 
 // A URL parser drops leading and trailing C0 controls and spaces and every tab, CR, and LF. A data URL's fragment
 // follows the first "#" and carries no data, so a comma inside it starts no payload.
 export const parsedDataUrl = (
-  text: string,
+  text: string
 ): { readonly header: string; readonly payload?: string; readonly fragment?: string } | undefined => {
   let start = 0
   let end = text.length
-  while (start < end && text.charCodeAt(start) <= 0x20) start++
-  while (end > start && text.charCodeAt(end - 1) <= 0x20) end--
-  const url = text.slice(start, end).replace(/[\t\n\r]/g, "")
+  while (start < end && text.charCodeAt(start) <= 0x20) {
+    start++
+  }
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) {
+    end--
+  }
+  const url = text.slice(start, end).replaceAll(/[\t\n\r]/g, "")
   const hash = url.indexOf("#")
-  const parsed = dataUrl(hash < 0 ? url : url.slice(0, hash))
-  return parsed === undefined || hash < 0 ? parsed : { ...parsed, fragment: url.slice(hash + 1) }
+  const parsed = dataUrl(hash === -1 ? url : url.slice(0, hash))
+  return parsed === undefined || hash === -1 ? parsed : { ...parsed, fragment: url.slice(hash + 1) }
 }
 
 const dataUri = (mediaType: string, data: string) =>
   dataUrl(data) === undefined ? `data:${mediaType};base64,${data}` : data
 
-const nativeContent = (content: string | ReadonlyArray<ContentPart>) =>
+const nativeContent = (content: string | readonly ContentPart[]) =>
   typeof content === "string"
     ? content
     : content.map((part) => {
-        if (part.type === "text") return { type: "text", text: part.text }
-        if (part.type === "image")
+        if (part.type === "text") {
+          return { type: "text", text: part.text }
+        }
+        if (part.type === "image") {
           return { type: "image_url", image_url: { url: dataUri(part.mediaType, part.data), detail: part.detail } }
-        if (part.type === "image_url") return { type: "image_url", image_url: part.image_url }
+        }
+        if (part.type === "image_url") {
+          return { type: "image_url", image_url: part.image_url }
+        }
         return { type: "file", file: { filename: part.filename, file_data: dataUri(part.mediaType, part.data) } }
       })
 
 const toolResultText = (content: ProviderToolResultContent): string => {
-  if (typeof content === "string") return content
-  if (Array.isArray(content))
+  if (typeof content === "string") {
+    return content
+  }
+  if (Array.isArray(content)) {
     return content.map((part) => (part.type === "text" ? part.text : `[${part.type} content]`)).join("\n")
+  }
   return content.type === "text" ? content.text : content.error
 }
 
@@ -87,7 +100,9 @@ const TYPES: Readonly<Record<string, ProviderReasoningDetail["type"]>> = {
 
 const detailOf = (value: unknown): ProviderReasoningDetail | undefined => {
   const type = Predicate.isObject(value) && typeof value.type === "string" ? TYPES[value.type] : undefined
-  if (!Predicate.isObject(value) || type === undefined) return undefined
+  if (!Predicate.isObject(value) || type === undefined) {
+    return undefined
+  }
   return {
     type,
     ...optional("id", value.id),
@@ -125,10 +140,12 @@ const nativeReasoning = (message: ProviderAssistantMessage): Json => ({
 
 const nativeMessage = (message: ProviderMessage): Json => {
   switch (message.role) {
-    case "system":
+    case "system": {
       return { role: "system", content: message.content }
-    case "user":
+    }
+    case "user": {
       return { role: "user", content: nativeContent(message.content) }
+    }
     case "assistant": {
       const calls = message.toolCalls ?? []
       return calls.length === 0
@@ -145,16 +162,21 @@ const nativeMessage = (message: ProviderMessage): Json => {
             })),
           }
     }
-    case "tool":
+    case "tool": {
       return { role: "tool", tool_call_id: message.toolCallId, content: toolResultText(message.content) }
+    }
   }
 }
 
 const reasoningEffort = (request: ProviderRequest): { readonly set: boolean; readonly value?: string } => {
   const level = request.reasoning?.level
-  if (level === undefined) return { set: false }
+  if (level === undefined) {
+    return { set: false }
+  }
   const levels = request.reasoning?.levels
-  if (levels === undefined || Object.keys(levels).length === 0) return { set: false }
+  if (levels === undefined || Object.keys(levels).length === 0) {
+    return { set: false }
+  }
   const mapped = mapReasoningLevel(level, levels)
   return mapped === null ? { set: true } : { set: true, value: mapped }
 }
@@ -164,27 +186,43 @@ export const requestBody = (request: ProviderRequest, stream: boolean): Json => 
   const body: Json = { ...request.providerOptions, model: request.model, messages: request.messages.map(nativeMessage) }
   if (tools.length > 0) {
     body.tools = tools.map((tool) => ({ type: "function", function: tool.function }))
-    if (request.toolChoice !== undefined)
+    if (request.toolChoice !== undefined) {
       body.tool_choice =
         typeof request.toolChoice === "string"
           ? request.toolChoice
           : { type: "function", function: { name: request.toolChoice.name } }
-    if (request.parallelToolCalls !== undefined) body.parallel_tool_calls = request.parallelToolCalls
+    }
+    if (request.parallelToolCalls !== undefined) {
+      body.parallel_tool_calls = request.parallelToolCalls
+    }
   }
-  if (request.user !== undefined) body.user = request.user
-  if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens
-  if (request.temperature !== undefined) body.temperature = request.temperature
-  if (request.topP !== undefined) body.top_p = request.topP
-  if (request.stopSequences !== undefined) body.stop = request.stopSequences
-  if (request.responseFormat?.type === "json")
+  if (request.user !== undefined) {
+    body.user = request.user
+  }
+  if (request.maxOutputTokens !== undefined) {
+    body.max_tokens = request.maxOutputTokens
+  }
+  if (request.temperature !== undefined) {
+    body.temperature = request.temperature
+  }
+  if (request.topP !== undefined) {
+    body.top_p = request.topP
+  }
+  if (request.stopSequences !== undefined) {
+    body.stop = request.stopSequences
+  }
+  if (request.responseFormat?.type === "json") {
     body.response_format =
       request.responseFormat.schema === undefined
         ? { type: "json_object" }
         : { type: "json_schema", json_schema: { name: "response", schema: request.responseFormat.schema } }
+  }
   const effort = reasoningEffort(request)
   if (effort.set) {
     delete body.reasoning_effort
-    if (effort.value !== undefined) body.reasoning_effort = effort.value
+    if (effort.value !== undefined) {
+      body.reasoning_effort = effort.value
+    }
   }
   if (stream) {
     body.stream = true
@@ -197,26 +235,41 @@ export const requestBody = (request: ProviderRequest, stream: boolean): Json => 
 }
 
 const codeForStatus = (status: number): ProviderErrorCode => {
-  if (status === 408) return "timeout"
-  if (status === 429) return "rate_limit"
-  if (status === 401 || status === 403) return "auth_error"
-  if (status === 400 || status === 404 || status === 422) return "invalid_request"
-  if (status >= 500) return "server_error"
+  if (status === 408) {
+    return "timeout"
+  }
+  if (status === 429) {
+    return "rate_limit"
+  }
+  if (status === 401 || status === 403) {
+    return "auth_error"
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return "invalid_request"
+  }
+  if (status >= 500) {
+    return "server_error"
+  }
   return "unknown"
 }
 
 const retryAfterSeconds = (response: Response): number | undefined => {
   const header = response.headers.get("retry-after")
-  if (header === null || header.trim() === "") return undefined
+  if (header === null || header.trim() === "") {
+    return undefined
+  }
   const seconds = Number(header)
-  if (!Number.isNaN(seconds)) return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+  if (!Number.isNaN(seconds)) {
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+  }
   // Date.parse accepts unrelated strings such as "wait 5" and treats an asctime date as local time.
   const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(header)
   if (
     !asctime &&
     !/^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/i.test(header)
-  )
+  ) {
     return undefined
+  }
   const date = Date.parse(asctime ? `${header} GMT` : header)
   return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
 }
@@ -226,15 +279,16 @@ const httpError = async (response: Response): Promise<ProviderError> => {
   let detail = text.slice(0, 500)
   try {
     const parsed: unknown = JSON.parse(text)
-    if (Predicate.isObject(parsed) && Predicate.isObject(parsed.error) && typeof parsed.error.message === "string")
+    if (Predicate.isObject(parsed) && Predicate.isObject(parsed.error) && typeof parsed.error.message === "string") {
       detail = parsed.error.message
+    }
   } catch {}
   return new ProviderError(
     `The endpoint answered ${response.status}${detail === "" ? "" : `: ${detail}`}`,
     codeForStatus(response.status),
     response.status,
     retryAfterSeconds(response),
-    { origin: ORIGIN },
+    { origin: ORIGIN }
   )
 }
 
@@ -251,22 +305,27 @@ const transportError = (cause: unknown, timedOut: boolean): ProviderError =>
           "unknown",
           undefined,
           undefined,
-          { cause, origin: ORIGIN },
+          { cause, origin: ORIGIN }
         )
 
 const finishReason = (value: unknown): ProviderFinishReason => {
   switch (value) {
-    case "length":
+    case "length": {
       return "length"
+    }
     case "tool_calls":
-    case "function_call":
+    case "function_call": {
       return "tool_calls"
-    case "content_filter":
+    }
+    case "content_filter": {
       return "content_filter"
-    case "error":
+    }
+    case "error": {
       return "error"
-    default:
+    }
+    default: {
       return "stop"
+    }
   }
 }
 
@@ -281,9 +340,15 @@ const usageOf = (value: unknown): ProviderUsage => {
   }
   const completion = Predicate.isObject(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
   const prompt = Predicate.isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}
-  if (typeof completion.reasoning_tokens === "number") result.reasoningTokens = completion.reasoning_tokens
-  if (typeof prompt.cached_tokens === "number") result.cachedTokens = prompt.cached_tokens
-  if (typeof usage.cost === "number") result.cost = usage.cost
+  if (typeof completion.reasoning_tokens === "number") {
+    result.reasoningTokens = completion.reasoning_tokens
+  }
+  if (typeof prompt.cached_tokens === "number") {
+    result.cachedTokens = prompt.cached_tokens
+  }
+  if (typeof usage.cost === "number") {
+    result.cost = usage.cost
+  }
   return result
 }
 
@@ -298,30 +363,46 @@ const parseArguments = (text: string): Json | undefined => {
 
 // A streamed detail arrives in fragments that share an index, so the fragments of one detail are joined.
 const addDetails = (
-  details: Array<ProviderReasoningDetail>,
+  details: ProviderReasoningDetail[],
   indexed: Map<number, ProviderReasoningDetail>,
-  value: unknown,
+  value: unknown
 ) => {
   for (const part of Array.isArray(value) ? value : []) {
     const detail = detailOf(part)
-    if (detail === undefined) continue
+    if (detail === undefined) {
+      continue
+    }
     const index = Predicate.isObject(part) && typeof part.index === "number" ? part.index : undefined
     const earlier = index === undefined ? undefined : indexed.get(index)
     if (earlier === undefined) {
       details.push(detail)
-      if (index !== undefined) indexed.set(index, detail)
+      if (index !== undefined) {
+        indexed.set(index, detail)
+      }
       continue
     }
-    if (detail.text !== undefined) earlier.text = (earlier.text ?? "") + detail.text
-    if (detail.data !== undefined) earlier.data = (earlier.data ?? "") + detail.data
-    if (earlier.id === undefined && detail.id !== undefined) earlier.id = detail.id
-    if (earlier.format === undefined && detail.format !== undefined) earlier.format = detail.format
+    if (detail.text !== undefined) {
+      earlier.text = (earlier.text ?? "") + detail.text
+    }
+    if (detail.data !== undefined) {
+      earlier.data = (earlier.data ?? "") + detail.data
+    }
+    if (earlier.id === undefined && detail.id !== undefined) {
+      earlier.id = detail.id
+    }
+    if (earlier.format === undefined && detail.format !== undefined) {
+      earlier.format = detail.format
+    }
   }
 }
 
 const reasoningText = (delta: Json): string | undefined => {
-  if (typeof delta.reasoning_content === "string") return delta.reasoning_content
-  if (typeof delta.reasoning === "string") return delta.reasoning
+  if (typeof delta.reasoning_content === "string") {
+    return delta.reasoning_content
+  }
+  if (typeof delta.reasoning === "string") {
+    return delta.reasoning
+  }
   return undefined
 }
 
@@ -339,7 +420,9 @@ async function* eventLines(body: ReadableStream<Uint8Array>): AsyncGenerator<str
     }
   }
   buffer += decoder.decode()
-  if (buffer !== "") yield buffer.replace(/\r$/, "")
+  if (buffer !== "") {
+    yield buffer.replace(/\r$/, "")
+  }
 }
 
 const isJson = (text: string) => {
@@ -358,23 +441,33 @@ const isJson = (text: string) => {
 async function* serverSentEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   let pending: string | undefined
   for await (const line of eventLines(body)) {
-    if (line !== "" && !line.startsWith("data:")) continue
+    if (line !== "" && !line.startsWith("data:")) {
+      continue
+    }
     const data = line === "" ? undefined : line.slice(5).trimStart()
     if (data === undefined || data === "[DONE]") {
-      if (pending !== undefined) yield pending
+      if (pending !== undefined) {
+        yield pending
+      }
       pending = undefined
-      if (data !== undefined) return
+      if (data !== undefined) {
+        return
+      }
       continue
     }
     // An empty field with nothing buffered would only start an event that holds no data.
-    if (pending === undefined && data === "") continue
+    if (pending === undefined && data === "") {
+      continue
+    }
     pending = pending === undefined ? data : `${pending}\n${data}`
     if (isJson(pending)) {
       yield pending
       pending = undefined
     }
   }
-  if (pending !== undefined) yield pending
+  if (pending !== undefined) {
+    yield pending
+  }
 }
 
 interface WireCall {
@@ -389,7 +482,7 @@ interface WireCall {
 // Prompts section 6.3: with exclude, reasoning is used by the model but not returned.
 async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean): AsyncGenerator<ProviderStreamChunk> {
   const calls = new Map<number, WireCall>()
-  const details: Array<ProviderReasoningDetail> = []
+  const details: ProviderReasoningDetail[] = []
   const indexed = new Map<number, ProviderReasoningDetail>()
   let finish: unknown
   let usage: unknown
@@ -403,7 +496,9 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
       yield { type: "error", error: `The endpoint sent an event that is not JSON: ${data.slice(0, 200)}` }
       return
     }
-    if (!Predicate.isObject(event)) continue
+    if (!Predicate.isObject(event)) {
+      continue
+    }
     if (Predicate.isObject(event.error)) {
       yield {
         type: "error",
@@ -412,12 +507,18 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
       }
       return
     }
-    if (event.usage !== undefined && event.usage !== null) usage = event.usage
+    if (event.usage !== undefined && event.usage !== null) {
+      usage = event.usage
+    }
     const choice = Array.isArray(event.choices) && Predicate.isObject(event.choices[0]) ? event.choices[0] : undefined
-    if (choice === undefined) continue
+    if (choice === undefined) {
+      continue
+    }
     const delta = Predicate.isObject(choice.delta) ? choice.delta : {}
     const reasoning = exclude ? undefined : reasoningText(delta)
-    if (!exclude) addDetails(details, indexed, delta.reasoning_details)
+    if (!exclude) {
+      addDetails(details, indexed, delta.reasoning_details)
+    }
     if (reasoning !== undefined && reasoning !== "") {
       sawReasoning = true
       yield { type: "reasoning-delta", delta: reasoning }
@@ -426,7 +527,7 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
       sawContent = true
       yield { type: "content-delta", delta: delta.content }
     }
-    if (Array.isArray(delta.tool_calls))
+    if (Array.isArray(delta.tool_calls)) {
       for (const part of delta.tool_calls) {
         if (!Predicate.isObject(part)) continue
         const index = typeof part.index === "number" ? part.index : calls.size
@@ -446,9 +547,12 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
           yield { type: "tool-call-delta", id: call.id, argumentsDelta: fn.arguments }
         }
       }
-    if (choice.finish_reason !== undefined && choice.finish_reason !== null) finish = choice.finish_reason
+    }
+    if (choice.finish_reason !== undefined && choice.finish_reason !== null) {
+      finish = choice.finish_reason
+    }
   }
-  if (finish === undefined)
+  if (finish === undefined) {
     throw new ProviderError(
       "The endpoint ended the stream without a finish reason",
       "server_error",
@@ -456,19 +560,25 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
       undefined,
       {
         origin: ORIGIN,
-      },
+      }
     )
-  if (sawReasoning) yield { type: "reasoning-done" }
-  if (sawContent) yield { type: "content-done" }
+  }
+  if (sawReasoning) {
+    yield { type: "reasoning-done" }
+  }
+  if (sawContent) {
+    yield { type: "content-done" }
+  }
   for (const call of calls.values()) {
     const parsed = parseArguments(call.arguments)
-    if (parsed !== undefined)
+    if (parsed !== undefined) {
       yield {
         type: "tool-call-done",
         id: call.id,
         arguments: parsed,
         ...(call.extraContent === undefined ? {} : { extraContent: call.extraContent }),
       }
+    }
   }
   yield {
     type: "finish",
@@ -480,35 +590,39 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
 
 async function* guarded(
   chunks: AsyncIterable<ProviderStreamChunk>,
-  fail: (cause: unknown) => ProviderError,
+  fail: (cause: unknown) => ProviderError
 ): AsyncGenerator<ProviderStreamChunk> {
   try {
     yield* chunks
-  } catch (cause) {
-    throw fail(cause)
+  } catch (error) {
+    throw fail(error)
   }
 }
 
 const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
-  if (!Predicate.isObject(body) || !Array.isArray(body.choices) || !Predicate.isObject(body.choices[0]))
+  if (!Predicate.isObject(body) || !Array.isArray(body.choices) || !Predicate.isObject(body.choices[0])) {
     throw new ProviderError("The endpoint sent no completion choice", "unknown", undefined, undefined, {
       origin: ORIGIN,
     })
+  }
   const choice = body.choices[0]
   const message = Predicate.isObject(choice.message) ? choice.message : {}
-  const toolCalls: Array<ProviderToolCallPart> = []
+  const toolCalls: ProviderToolCallPart[] = []
   for (const part of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
-    if (!Predicate.isObject(part) || !Predicate.isObject(part.function)) continue
+    if (!Predicate.isObject(part) || !Predicate.isObject(part.function)) {
+      continue
+    }
     const text = typeof part.function.arguments === "string" ? part.function.arguments : ""
     const parsed = parseArguments(text)
-    if (parsed === undefined)
+    if (parsed === undefined) {
       throw new ProviderError(
         `The model returned arguments for ${String(part.function.name)} that are not a JSON object`,
         "unknown",
         undefined,
         undefined,
-        { origin: ORIGIN },
+        { origin: ORIGIN }
       )
+    }
     toolCalls.push({
       id: String(part.id),
       name: String(part.function.name),
@@ -517,8 +631,10 @@ const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
     })
   }
   const reasoning = exclude ? undefined : reasoningText(message)
-  const details: Array<ProviderReasoningDetail> = []
-  if (!exclude) addDetails(details, new Map(), message.reasoning_details)
+  const details: ProviderReasoningDetail[] = []
+  if (!exclude) {
+    addDetails(details, new Map(), message.reasoning_details)
+  }
   return {
     content: typeof message.content === "string" ? message.content : null,
     ...(reasoning === undefined ? {} : { reasoning }),
@@ -535,13 +651,15 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
     const send: FetchLike = config.fetch ?? ((input, init) => fetch(input, init))
     const baseUrl = (typeof config.baseUrl === "string" ? config.baseUrl : "https://api.openai.com/v1").replace(
       /\/+$/,
-      "",
+      ""
     )
     // The timeout covers the body too, so a failure while reading it is classified like a failed send. A timeout
     // that the transport raises counts too, and a cancelled request never does.
     const post = async (request: ProviderRequest, stream: boolean) => {
       const headers: Record<string, string> = { ...config.defaultHeaders, "content-type": "application/json" }
-      if (config.apiKey !== "") headers.authorization = `Bearer ${config.apiKey}`
+      if (config.apiKey !== "") {
+        headers.authorization = `Bearer ${config.apiKey}`
+      }
       const timeout = typeof config.timeout === "number" ? AbortSignal.timeout(config.timeout) : undefined
       const signals = [request.signal, timeout].filter((signal) => signal !== undefined)
       const signal = signals.length === 0 ? undefined : AbortSignal.any(signals)
@@ -555,9 +673,11 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
           body: JSON.stringify(requestBody(request, stream)),
           ...(signal === undefined ? {} : { signal }),
         })
-        if (!response.ok) throw await httpError(response)
-      } catch (cause) {
-        throw fail(cause)
+        if (!response.ok) {
+          throw await httpError(response)
+        }
+      } catch (error) {
+        throw fail(error)
       }
       return { response, fail }
     }
@@ -566,15 +686,16 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
       specificationVersion: "1",
       generate: async (request) => {
         const { response, fail } = await post(request, false)
-        const body: unknown = await response.json().catch((cause: unknown) => Promise.reject(fail(cause)))
+        const body: unknown = await response.json().catch((error: unknown) => Promise.reject(fail(error)))
         return responseOf(body, request.reasoning?.exclude === true)
       },
       stream: async (request) => {
         const { response, fail } = await post(request, true)
-        if (response.body === null)
+        if (response.body === null) {
           throw new ProviderError("The endpoint sent no response body", "server_error", response.status, undefined, {
             origin: ORIGIN,
           })
+        }
         return guarded(streamChunks(response.body, request.reasoning?.exclude === true), fail)
       },
     }
@@ -596,5 +717,5 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
       },
       timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
     } satisfies ProviderConfigSlots,
-  },
+  }
 )

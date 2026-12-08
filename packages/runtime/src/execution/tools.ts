@@ -6,9 +6,11 @@ import type {
   ThreadState,
   ToolResult,
 } from "@standardagents/spec"
-import { Data, Duration, Effect, Predicate, Result, type Scope } from "effect"
+import { Data, Duration, Effect, Predicate, Result } from "effect"
+import type { Scope } from "effect"
 import { Callback } from "#runtime/execution/callback.ts"
-import { type EnvScope, learnVariable, lookupEnv, registerVariables, type Secrets } from "#runtime/execution/env.ts"
+import { learnVariable, lookupEnv, registerVariables } from "#runtime/execution/env.ts"
+import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
 import type { executeHandoff } from "#runtime/execution/handoff.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
@@ -18,23 +20,26 @@ import type { DirectCrossing } from "#runtime/execution/relayed-code.ts"
 import type { SubagentTools } from "#runtime/execution/subagents.ts"
 import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import {
-  type AutomatedSide,
-  type Callable,
-  type DeclaredTurn,
-  type FunctionTool,
   handoffFromThread,
   isAgentTool,
   isFunctionTool,
   isLifecycleName,
-  type LifecycleTool,
-  type Loaded,
   lookupCallable,
-  type PromptSideValue,
-  type ToolEntry,
+} from "#runtime/execution/turn.ts"
+import type {
+  AutomatedSide,
+  Callable,
+  DeclaredTurn,
+  FunctionTool,
+  LifecycleTool,
+  Loaded,
+  PromptSideValue,
+  ToolEntry,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
+import { newFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { toJson } from "#runtime/store/json.ts"
 import type { Chain, FileRefused, KeyNotWellFormed, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
@@ -74,7 +79,7 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     entry: ToolEntry | undefined,
     args: Record<string, unknown>,
     caller: Message,
-    deadline?: bigint,
+    deadline?: bigint
   ) => Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>
   readonly secrets: Secrets
   readonly deadlineNanos?: bigint | undefined
@@ -94,16 +99,20 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
     callback: Callback,
     writeCall: WriteContext["call"],
     secrets?: Secrets,
-    callerMessage?: Message,
+    callerMessage?: Message
   ) => ThreadState
 }
 
 // A thrown value that is not an Error, such as a plain object, is shown as JSON where it can be.
 export const describe = (cause: unknown) => {
   try {
-    if (cause instanceof Error) return describeCause(cause)
+    if (cause instanceof Error) {
+      return describeCause(cause)
+    }
     const json = JSON.stringify(cause)
-    if (json !== undefined) return json
+    if (json !== undefined) {
+      return json
+    }
   } catch {
     // JSON can fail on cycles, BigInts, and user-defined getters.
   }
@@ -142,11 +151,15 @@ const FIELDS = ["status", "result", "error", "error_code", "error_data", "stack"
 // Reads each field of a returned result once into a plain object, so that a getter on the result runs here and
 // later reads cannot throw.
 const fieldsOf = (value: unknown) => {
-  if (!Predicate.isObject(value)) return value
+  if (!Predicate.isObject(value)) {
+    return value
+  }
   const fields: Record<string, unknown> = {}
   for (const key of FIELDS) {
     const field = value[key]
-    if (field !== undefined) fields[key] = field
+    if (field !== undefined) {
+      fields[key] = field
+    }
   }
   return fields
 }
@@ -160,21 +173,31 @@ const toolSecrets = (tool: Loaded<FunctionTool> | Loaded<PromptDefinition>, secr
   return local
 }
 
-export const learnToolVariables = Effect.fnUntraced(function* (
+export const learnToolVariables = Effect.fnUntraced(function* learnToolVariables(
   scope: EnvScope,
   tool: Loaded<FunctionTool> | Loaded<PromptDefinition>,
-  secrets: Secrets,
+  secrets: Secrets
 ) {
   const local = toolSecrets(tool, secrets)
-  for (const variable of tool.value.variables ?? []) yield* learnVariable(scope, variable.name, local)
+  for (const variable of tool.value.variables ?? []) {
+    yield* learnVariable(scope, variable.name, local)
+  }
   return local
 })
 
-const missingVariable = Effect.fnUntraced(function* (tool: Loaded<FunctionTool>, scope: EnvScope, secrets: Secrets) {
+const missingVariable = Effect.fnUntraced(function* missingVariable(
+  tool: Loaded<FunctionTool>,
+  scope: EnvScope,
+  secrets: Secrets
+) {
   for (const variable of tool.value.variables ?? []) {
-    if (!variable.required) continue
+    if (!variable.required) {
+      continue
+    }
     const value = yield* lookupEnv(scope, variable.name, secrets)
-    if (value === undefined) return `Tool ${tool.qualifiedName} requires variable ${variable.name}, which has no value`
+    if (value === undefined) {
+      return `Tool ${tool.qualifiedName} requires variable ${variable.name}, which has no value`
+    }
   }
 })
 
@@ -202,42 +225,54 @@ class PreparationTimedOut extends Data.TaggedError("PreparationTimedOut")<{ read
 const preparing = <A, E, R>(
   context: Pick<ToolContext, "deadlineNanos">,
   name: string,
-  effect: Effect.Effect<A, E, R>,
+  effect: Effect.Effect<A, E, R>
 ) =>
   context.deadlineNanos === undefined
     ? effect
     : new Callback(context.deadlineNanos).within(
         effect,
         Duration.infinity,
-        () => new PreparationTimedOut({ tool: name }),
+        () => new PreparationTimedOut({ tool: name })
       )
 
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
-export const executeTool = Effect.fn("executeTool")(function* (
+export const executeTool = Effect.fn("executeTool")(function* executeTool(
   context: ToolContext,
   tool: Callable,
   entry: ToolEntry | undefined,
   input: unknown,
   onExecute?: () => void,
-  writeCall?: WriteContext["call"],
+  writeCall?: WriteContext["call"]
 ) {
-  if (context.generation !== context.execution.turns.generation) return undefined
+  if (context.generation !== context.execution.turns.generation) {
+    return undefined
+  }
   if (tool.kind === "lifecycle") {
     // A lifecycle call commits its effects, so it is marked entered first, and a stop it causes keeps its result.
-    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
+    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) {
+      return undefined
+    }
     enter(context, onExecute)
     return yield* context.subagents.run(context, tool, input, contextOrigin(context), entry)
   }
-  if (isAgentTool(tool)) return yield* context.handoff(context, tool, entry, input, () => enter(context, onExecute))
+  if (isAgentTool(tool)) {
+    return yield* context.handoff(context, tool, entry, input, () => enter(context, onExecute))
+  }
   if (!isFunctionTool(tool)) {
-    if (!context.callerMessage || !context.runPrompt)
+    if (!context.callerMessage || !context.runPrompt) {
       return toolFailure("A prompt tool requires a stored caller message for its parent_id")
-    if (!Predicate.isObject(input) || Array.isArray(input))
+    }
+    if (!Predicate.isObject(input) || Array.isArray(input)) {
       return toolFailure("A prompt tool requires an object of arguments")
+    }
     const encoded = toJson(input)
-    if (typeof encoded !== "string") return toolFailure("Prompt arguments must be plain JSON data")
-    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
+    if (typeof encoded !== "string") {
+      return toolFailure("Prompt arguments must be plain JSON data")
+    }
+    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) {
+      return undefined
+    }
     enter(context, onExecute)
     return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
   }
@@ -247,19 +282,23 @@ export const executeTool = Effect.fn("executeTool")(function* (
     preparing(
       context,
       name,
-      Effect.gen(function* () {
+      Effect.gen(function* setup() {
         const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
         const missing = yield* missingVariable(tool, scope, localSecrets)
         return { localSecrets, missing }
-      }),
-    ),
+      })
+    )
   )
   if (Result.isFailure(setup)) {
-    if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") return undefined
+    if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") {
+      return undefined
+    }
     return toolFailure(setup.failure.message)
   }
-  if (setup.success.missing) return toolFailure(setup.success.missing)
-  const localSecrets = setup.success.localSecrets
+  if (setup.success.missing) {
+    return toolFailure(setup.success.missing)
+  }
+  const { localSecrets } = setup.success
   // Rule C41: the publication and the receipt of a direct run on another thread add the entered tool's declarations.
   context.crossing?.dispatch(localSecrets.names)
   const schema = tool.value.args ?? null
@@ -283,10 +322,12 @@ export const executeTool = Effect.fn("executeTool")(function* (
     const parsed = yield* Effect.result(
       timeout === undefined && context.deadlineNanos === undefined
         ? parsing
-        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope),
+        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope)
     )
     active = new Callback(validator.deadlineNanos)
-    if (Result.isFailure(parsed)) return toolFailure(parsed.failure)
+    if (Result.isFailure(parsed)) {
+      return toolFailure(parsed.failure)
+    }
     if (!parsed.success.success) {
       const issues = parsed.success.error.issues
         .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.join(".")}: ${issue.message}`)
@@ -300,7 +341,9 @@ export const executeTool = Effect.fn("executeTool")(function* (
   const work = Effect.tryPromise({
     try: () =>
       context.execution.call(callback, operation, () => {
-        if (state.execution?.stopped || context.execution.signal.aborted) return skipped
+        if (state.execution?.stopped || context.execution.signal.aborted) {
+          return skipped
+        }
         enter(context, onExecute)
         return schema === null ? tool.value.execute(state) : tool.value.execute(state, args)
       }),
@@ -311,8 +354,12 @@ export const executeTool = Effect.fn("executeTool")(function* (
       ? work
       : callback.within(work, timeout ?? Duration.infinity, timeoutMessage, context.scope)
   const returned = yield* Effect.result(bounded)
-  if (Result.isFailure(returned)) return toolFailure(returned.failure)
-  if (returned.success === skipped) return undefined
+  if (Result.isFailure(returned)) {
+    return toolFailure(returned.failure)
+  }
+  if (returned.success === skipped) {
+    return undefined
+  }
   const read = yield* Effect.result(
     Effect.try({
       try: () => {
@@ -320,15 +367,20 @@ export const executeTool = Effect.fn("executeTool")(function* (
         return result && { originalStatus: result.status, result: materializeResult(result) }
       },
       catch: describe,
-    }),
+    })
   )
-  if (callback.pastDeadline) return toolFailure(timeoutMessage())
-  if (Result.isFailure(read)) return toolFailure(`Reading the result of tool ${name} threw: ${read.failure}`)
+  if (callback.pastDeadline) {
+    return toolFailure(timeoutMessage())
+  }
+  if (Result.isFailure(read)) {
+    return toolFailure(`Reading the result of tool ${name} threw: ${read.failure}`)
+  }
   const result = read.success
-  if (result === undefined)
+  if (result === undefined) {
     return toolFailure(
-      `Tool ${name} returned a value that is not a ToolResult. A tool returns an object with status "success" or "error".`,
+      `Tool ${name} returned a value that is not a ToolResult. A tool returns an object with status "success" or "error".`
     )
+  }
   return result
 })
 
@@ -359,19 +411,26 @@ const lifecycle = (name: string, caller: LifecycleTool["caller"]): LifecycleTool
 const modelLifecycle = (context: ToolContext<PromptSideValue>, name: string) =>
   isLifecycleName(name)
     ? Effect.map(context.subagents.modelView(context.turn, context.execution, context.secrets), (view) =>
-        view.length > 0 ? lifecycle(name, "model") : undefined,
+        view.length > 0 ? lifecycle(name, "model") : undefined
       )
     : Effect.undefined
 
-export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolContext<PromptSideValue>, call: ToolCall) {
-  if (call.problem !== undefined) return toolFailure(call.problem)
+export const runToolCall = Effect.fn("runToolCall")(function* runToolCall(
+  context: ToolContext<PromptSideValue>,
+  call: ToolCall
+) {
+  if (call.problem !== undefined) {
+    return toolFailure(call.problem)
+  }
   const exposed = context.turn.tools.get(call.name)
   const runtimeTool = exposed === undefined ? yield* modelLifecycle(context, call.name) : undefined
-  if (runtimeTool) return yield* executeTool(context, runtimeTool, undefined, call.arguments)
+  if (runtimeTool) {
+    return yield* executeTool(context, runtimeTool, undefined, call.arguments)
+  }
   if (exposed === undefined) {
     const offered = [...context.turn.tools.keys()]
     return toolFailure(
-      `The model called ${call.name}, which prompt ${context.turn.prompt.qualifiedName} does not offer.${offered.length === 0 ? "" : ` It offers ${offered.join(", ")}.`}`,
+      `The model called ${call.name}, which prompt ${context.turn.prompt.qualifiedName} does not offer.${offered.length === 0 ? "" : ` It offers ${offered.join(", ")}.`}`
     )
   }
   return yield* executeTool(context, exposed.tool, exposed.entry, call.arguments)
@@ -382,17 +441,22 @@ export const runToolCall = Effect.fn("runToolCall")(function* (context: ToolCont
 // and must name the very callable the target resolved to, because one spelling can name a different tool in another
 // package. A lifecycle tool is the runtime's and is named only by its own name. A name that resolves to nothing is
 // compared as spelled, so the refusal says that nothing has that name.
-const outsideUses = Effect.fnUntraced(function* (
+const outsideUses = Effect.fnUntraced(function* outsideUses(
   caller: Loaded<FunctionTool>,
   name: string,
-  target: Loaded<unknown> | LifecycleTool | undefined,
+  target: Loaded<unknown> | LifecycleTool | undefined
 ) {
-  const uses = caller.value.uses
-  if (uses === undefined || uses === null) return undefined
+  const { uses } = caller.value
+  if (uses === undefined || uses === null) {
+    return undefined
+  }
   for (const entry of uses) {
-    if (target === undefined ? entry === name : target.kind === "lifecycle" && entry === target.name) return undefined
-    if (target?.kind !== "lifecycle" && !isLifecycleName(entry) && (yield* lookupCallable(entry, caller)) === target)
+    if (target === undefined ? entry === name : target.kind === "lifecycle" && entry === target.name) {
       return undefined
+    }
+    if (target?.kind !== "lifecycle" && !isLifecycleName(entry) && (yield* lookupCallable(entry, caller)) === target) {
+      return undefined
+    }
   }
   return `Tool ${caller.qualifiedName} does not list ${name} in uses`
 })
@@ -401,58 +465,72 @@ export class QueueRefused extends Data.TaggedError("QueueRefused")<{ readonly me
 
 // Tools section 2.1: queueTool throws for a target outside a supplied uses list. It also throws for a name that
 // resolves to no callable definition, so that nothing is queued that could never run.
-export const queueTarget = Effect.fn("queueTarget")(function* (
+export const queueTarget = Effect.fn("queueTarget")(function* queueTarget(
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
   threadId: string,
   source?: ToolEnvironment["agent"],
-  declares = false,
+  declares = false
 ) {
   const runtimeTool = declares ? lifecycle(name, "code") : undefined
   const target = runtimeTool ?? (yield* lookupCallable(name, from))
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
-  if (outside !== undefined) return yield* new QueueRefused({ message: outside })
-  if (!target) return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
-  if (target.kind === "lifecycle") return { qualifiedName: target.name, kind: target.kind }
+  if (outside !== undefined) {
+    return yield* new QueueRefused({ message: outside })
+  }
+  if (!target) {
+    return yield* new QueueRefused({ message: `No tool named ${name} is defined` })
+  }
+  if (target.kind === "lifecycle") {
+    return { qualifiedName: target.name, kind: target.kind }
+  }
   if (isAgentTool(target)) {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
     const problem = yield* handoffFromThread(thread.agentId, source, target)
-    if (problem) return yield* new QueueRefused({ message: problem })
+    if (problem) {
+      return yield* new QueueRefused({ message: problem })
+    }
   }
   return target
 })
 
 // Tools section 2.1: a call by name resolves to its callable, or to the error that a target outside a supplied uses list
 // or a name that resolves to nothing gives. Design note rule C15 reads it before a relayed claim too.
-export const callTarget = Effect.fnUntraced(function* (
+export const callTarget = Effect.fnUntraced(function* callTarget(
   caller: Loaded<FunctionTool> | undefined,
   from: Definition | undefined,
   name: string,
-  declares: boolean,
+  declares: boolean
 ) {
   const target = (declares ? lifecycle(name, "code") : undefined) ?? (yield* lookupCallable(name, from))
   const outside = caller === undefined ? undefined : yield* outsideUses(caller, name, target)
-  if (outside !== undefined) return Result.fail(outside)
-  if (!target) return Result.fail(`No tool named ${name} is defined`)
+  if (outside !== undefined) {
+    return Result.fail(outside)
+  }
+  if (!target) {
+    return Result.fail(`No tool named ${name} is defined`)
+  }
   return Result.succeed(target)
 })
 
 // Tools section 2.1: invokeTool returns an error result for a target outside a supplied uses list.
-export const invokeTool = Effect.fn("invokeTool")(function* (
+export const invokeTool = Effect.fn("invokeTool")(function* invokeTool(
   context: ToolContext,
   from: Definition | undefined,
   caller: Loaded<FunctionTool> | undefined,
   name: string,
   input: unknown,
   onExecute: () => void,
-  writeCall?: WriteContext["call"],
+  writeCall?: WriteContext["call"]
 ) {
   const declares = context.subagents.declares(context.turn, context.execution)
   const resolved = yield* preparing(context, name, callTarget(caller, from, name, declares)).pipe(
-    Effect.catchTag("PreparationTimedOut", (late) => Effect.succeed(Result.fail(late.message))),
+    Effect.catchTag("PreparationTimedOut", (late) => Effect.succeed(Result.fail(late.message)))
   )
-  if (Result.isFailure(resolved)) return failed(resolved.failure)
+  if (Result.isFailure(resolved)) {
+    return failed(resolved.failure)
+  }
   const target = resolved.success
   // Rule 46: a lifecycle call from code resolves its transfers in the env its calling tool reads, with that tool's
   // declarations even when the prompt does not list it (review finding 8).
@@ -469,13 +547,19 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
 export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
 
 export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
-  if (!Predicate.isObject(value)) return undefined
+  if (!Predicate.isObject(value)) {
+    return undefined
+  }
   const ref: Record<string, unknown> = {}
   for (const key of REF_FIELDS) {
     const field = value[key]
-    if (field !== undefined) ref[key] = field
+    if (field !== undefined) {
+      ref[key] = field
+    }
   }
-  if (!isAttachmentRef(ref)) return undefined
+  if (!isAttachmentRef(ref)) {
+    return undefined
+  }
   return {
     ...ref,
     name: redact(ref.name),
@@ -493,10 +577,16 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
 
 // Check prototypes before copying fields. Remember each copy so shared getters run once and cycles reach the store.
 const copyErrorData = (value: unknown, copies = new Map<object, object>()): unknown => {
-  if (value === null || typeof value !== "object") return structuredClone(value)
+  if (value === null || typeof value !== "object") {
+    return structuredClone(value)
+  }
   const existing = copies.get(value)
-  if (existing !== undefined) return existing
-  if (!isPlain(value)) throw new TypeError("error_data must be a plain JSON object")
+  if (existing !== undefined) {
+    return existing
+  }
+  if (!isPlain(value)) {
+    throw new TypeError("error_data must be a plain JSON object")
+  }
   if (Array.isArray(value)) {
     const copy = new Array<unknown>(value.length)
     copies.set(value, copy)
@@ -522,13 +612,16 @@ const copyErrorData = (value: unknown, copies = new Map<object, object>()): unkn
 // Preserve attachment extensions for result hooks. An uncloneable field still prevents a hook from
 // receiving an isolated copy. Only the reference fields survive the later projection for storage.
 function snapshotAttachment<A>(item: A): A {
-  if (!Predicate.isObject(item)) return item
+  if (!Predicate.isObject(item)) {
+    return item
+  }
   const keys = new Set([...Object.keys(item), ...REF_FIELDS, "data"])
   const fields = []
   for (const key of keys) {
     const value = item[key]
-    if (value !== undefined)
+    if (value !== undefined) {
       fields.push([key, value !== null && typeof value === "object" ? structuredClone(value) : value])
+    }
   }
   return Object.fromEntries(fields) as A
 }
@@ -536,30 +629,32 @@ function snapshotAttachment<A>(item: A): A {
 // A hook receives a structured clone, which strips a prototype. Checking here, before any hook, keeps a class
 // instance from reaching the store as its own fields, and reads each getter of the tool's data once.
 const materializeResult = (result: ToolResult): ToolResult => {
-  if (result.error_data === undefined && result.attachments === undefined) return result
+  if (result.error_data === undefined && result.attachments === undefined) {
+    return result
+  }
   try {
     return {
       ...result,
       ...(result.attachments && { attachments: Array.from(result.attachments, snapshotAttachment) }),
       ...(result.error_data && { error_data: copyErrorData(result.error_data) as typeof result.error_data }),
     }
-  } catch (cause) {
-    return unstorableResult(result, `reading it threw: ${describe(cause)}`)
+  } catch (error) {
+    return unstorableResult(result, `reading it threw: ${describe(error)}`)
   }
 }
 
 export interface StoredResult {
   readonly message: NewMessage
-  readonly pending: ReadonlyArray<PendingFile>
+  readonly pending: readonly PendingFile[]
 }
 
 // Rule 21: the result is stored without its new files, as a tool error that keeps its text and names each file.
 const withoutFiles = <M extends NewMessage>(
-  { message, pending }: { readonly message: M; readonly pending: ReadonlyArray<PendingFile> },
+  { message, pending }: { readonly message: M; readonly pending: readonly PendingFile[] },
   reason: string,
-  names: ReadonlyArray<string> = pending.map((file) => file.name),
-  noun: "new file" | "attachment" = "new file",
-): { readonly message: M; readonly pending: ReadonlyArray<PendingFile> } => {
+  names: readonly string[] = pending.map((file) => file.name),
+  noun: "new file" | "attachment" = "new file"
+): { readonly message: M; readonly pending: readonly PendingFile[] } => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const refs = (message.attachments ?? []).filter((ref) => !paths.has(ref.path))
   const note = `Spindle did not store the ${plural(names.length, noun, `${noun}s`)} ${names.join(", ")}, because ${reason}`
@@ -580,15 +675,18 @@ const withoutFiles = <M extends NewMessage>(
 // Live completion and recovery's repair both apply it, so both store the same result.
 export const refusedResult = <M extends NewMessage>(
   message: M,
-  pending: ReadonlyArray<PendingFile>,
+  pending: readonly PendingFile[],
   error: FileRefused,
-  redact: (text: string) => string,
+  redact: (text: string) => string
 ): M | undefined => {
   const paths = new Set<string>(pending.map((file) => file.path))
   const dropped = new Map<string, string>()
-  for (const ref of message.attachments ?? [])
+  for (const ref of message.attachments ?? []) {
     if ((paths.has(ref.path) || ref.path === error.path) && !dropped.has(ref.path)) dropped.set(ref.path, ref.name)
-  if (message.role !== "tool" || dropped.size === 0) return undefined
+  }
+  if (message.role !== "tool" || dropped.size === 0) {
+    return undefined
+  }
   const kept = { ...message, attachments: (message.attachments ?? []).filter((ref) => !dropped.has(ref.path)) }
   const reason = `the path ${JSON.stringify(error.path)} ${error.reason}`
   const noun = paths.has(error.path) || !dropped.has(error.path) ? "new file" : "attachment"
@@ -601,7 +699,7 @@ export const refusedResult = <M extends NewMessage>(
 // attachment that is not a reference is dropped, and the result becomes a tool error that says so.
 // createMessage redacts the message after Spindle adds its notes, so a secret that is a word of a note is removed too.
 export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolResult): StoredResult => {
-  const attachments: ReadonlyArray<unknown> = result.attachments ?? []
+  const attachments: readonly unknown[] = result.attachments ?? []
   const refs: AttachmentRef[] = []
   const pending: PendingFile[] = []
   const names: string[] = []
@@ -610,9 +708,11 @@ export const storedResult = (turn: AutomatedSide, call: ToolCall, result: ToolRe
   for (const item of attachments) {
     const ref = projectAttachment(item, (text) => text)
     const file = ref ? undefined : newFile(item)
-    if (ref) refs.push(ref)
-    else if (file === undefined) odd++
-    else if (Result.isSuccess(file)) {
+    if (ref) {
+      refs.push(ref)
+    } else if (file === undefined) {
+      odd++
+    } else if (Result.isSuccess(file)) {
       pending.push(file.success)
       names.push(file.success.name)
       refs.push(pendingRef(file.success))

@@ -29,8 +29,8 @@ export interface History {
   // a snapshot holds what the thread held when it was taken.
   readonly read: Effect.Effect<ThreadHistory, ThreadNotFound | SqlError, MessageStore>
   readonly since: (
-    seq: number,
-  ) => Effect.Effect<{ rows: ReadonlyArray<HistoryRow>; total: number }, ThreadNotFound | SqlError, MessageStore>
+    seq: number
+  ) => Effect.Effect<{ rows: readonly HistoryRow[]; total: number }, ThreadNotFound | SqlError, MessageStore>
   readonly inserted: (inserted: HistoryRow & { readonly revision: number | null }) => void
   readonly updated: (message: Message) => void
   readonly deleted: (messageId: string) => void
@@ -44,8 +44,8 @@ export interface HistoryListeners {
 
 // Design note rule 24: the copy holds messages as stored, and every read fills the projected fields from the registry as
 // of that read, so a child's later status is never served from the copy.
-const projectRows = (rows: ReadonlyArray<HistoryRow>) =>
-  Effect.gen(function* () {
+const projectRows = (rows: readonly HistoryRow[]) =>
+  Effect.gen(function* projectRows() {
     const messages = yield* (yield* MessageStore).project(rows.map((row) => row.message))
     return rows.map((row, index) => {
       const message = messages[index] ?? row.message
@@ -55,23 +55,29 @@ const projectRows = (rows: ReadonlyArray<HistoryRow>) =>
 
 export const makeHistory = (threadId: string, listeners?: HistoryListeners): History => {
   let copy: { rows: Chunk.Chunk<HistoryRow>; revision: number } | undefined
-  const snapshot = Effect.gen(function* () {
+  const snapshot = Effect.gen(function* snapshot() {
     const store = yield* MessageStore
-    if (copy !== undefined && copy.revision === (yield* store.revision(threadId))) return copy
+    if (copy !== undefined && copy.revision === (yield* store.revision(threadId))) {
+      return copy
+    }
     // Never cache a read inside a transaction that may roll back.
     const read = yield* store.history(threadId)
     const rows = Chunk.fromIterable(read.rows)
-    if (read.revision !== null) copy = { rows, revision: read.revision }
+    if (read.revision !== null) {
+      copy = { rows, revision: read.revision }
+    }
     return { rows, revision: read.revision }
   })
   return {
     read: Effect.flatMap(snapshot, ({ rows, revision }) =>
-      Effect.map(projectRows(Chunk.toReadonlyArray(rows)), (projected) => ({ rows: projected, revision })),
+      Effect.map(projectRows(Chunk.toReadonlyArray(rows)), (projected) => ({ rows: projected, revision }))
     ),
     since: (seq) =>
       Effect.flatMap(snapshot, ({ rows }) => {
         let start = rows.length
-        while (start > 0 && Chunk.getUnsafe(rows, start - 1).seq >= seq) start--
+        while (start > 0 && Chunk.getUnsafe(rows, start - 1).seq >= seq) {
+          start--
+        }
         const total = rows.length
         return Effect.map(projectRows(Chunk.toReadonlyArray(Chunk.drop(rows, start))), (slice) => ({
           rows: slice,
@@ -84,7 +90,9 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
     inserted: (row) => {
       listeners?.onInsert?.(row)
       const { message, revision, seq, callerSeq } = row
-      if (copy === undefined || revision === null || revision > copy.revision + 1) copy = undefined
+      if (copy === undefined || revision === null || revision > copy.revision + 1) {
+        copy = undefined
+      }
       // The writer gets the same message object back, and injectMessage hands it to the tool or hook that wrote it.
       else if (revision === copy.revision + 1) {
         copy = {

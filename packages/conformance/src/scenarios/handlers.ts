@@ -6,7 +6,7 @@ import { HD13, HD14 } from "#conformance/scenarios/handlers/queued-tools.ts"
 import { HD10, HD11, HD12 } from "#conformance/scenarios/handlers/turns-and-stop.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 
-export const handlerScenarios: ReadonlyArray<Scenario> = [
+export const handlerScenarios: readonly Scenario[] = [
   HD01,
   HD02,
   HD03,

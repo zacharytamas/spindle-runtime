@@ -2,14 +2,15 @@ import { Config, ConfigProvider, Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { open, SqliteLive, seal } from "#platform"
 import type { Configuration } from "#runtime/execution/config-snapshot.ts"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import { processKey } from "#runtime/store/sealed.ts"
 
 // Design note rule 32: SQL cannot read or write a sealed value, so a test that inspects or seeds thread_env directly
 // does it here, with the key the store used: the process's own for a :memory: database, the suite's for a file
 // (vitest.config.ts).
 const encoded = Effect.runSync(
-  Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv()))),
+  Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv())))
 )
 const suiteKey = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
 
@@ -34,7 +35,7 @@ export interface PlainRow {
 
 // Every row, opened in place, in primary key order.
 const plainRows = (sql: SqlClient) =>
-  Effect.gen(function* () {
+  Effect.gen(function* plainRows() {
     const key = yield* keyFor(sql)
     const rows = yield* sql<Omit<PlainRow, "name" | "value"> & { name: Text; sealed: Text }>`
       SELECT thread_id, ${sql.literal(textColumn("name"))}, ${sql.literal(textColumn("sealed"))}, type, transfer
@@ -48,21 +49,21 @@ const plainRows = (sql: SqlClient) =>
 // The columns a test names, of the rows it picks, as a SELECT of those columns returns them.
 export const plainSelect = <K extends keyof PlainRow>(
   sql: SqlClient,
-  columns: ReadonlyArray<K>,
-  where: (row: PlainRow) => boolean = () => true,
+  columns: readonly K[],
+  where: (row: PlainRow) => boolean = () => true
 ) =>
   Effect.map(plainRows(sql), (rows) =>
-    rows.filter(where).map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])) as Pick<PlainRow, K>),
+    rows.filter(where).map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])) as Pick<PlainRow, K>)
   )
 
 // The same, on a connection of the test's own to a database file.
 export const plainSelectAt = <K extends keyof PlainRow>(
   db: string,
-  columns: ReadonlyArray<K>,
-  where?: (row: PlainRow) => boolean,
+  columns: readonly K[],
+  where?: (row: PlainRow) => boolean
 ) =>
   SqlClient.use((sql) => plainSelect(sql, columns, where)).pipe(
-    Effect.provide(Layer.fresh(SqliteLive({ filename: db }))),
+    Effect.provide(Layer.fresh(SqliteLive({ filename: db })))
   )
 
 // A value sealed for its row, for a test that writes thread_env itself.

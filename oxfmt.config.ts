@@ -1,5 +1,5 @@
-import { defineConfig } from "oxfmt";
-import ultracite from "ultracite/oxfmt";
+import { defineConfig } from "oxfmt"
+import ultracite from "ultracite/oxfmt"
 
 export default defineConfig({
   ...ultracite,
@@ -7,8 +7,8 @@ export default defineConfig({
   semi: false,
   sortPackageJson: false,
   sortImports: {
-    "newlinesBetween": false,
-    "partitionByNewline": true
+    newlinesBetween: false,
+    partitionByNewline: true,
   },
   ignorePatterns: [
     ...ultracite.ignorePatterns,
@@ -17,4 +17,4 @@ export default defineConfig({
     "packages/conformance/ledger.json",
     "packages/conformance/fixtures/hello-world/agents/**",
   ],
-});
+})

@@ -1,31 +1,16 @@
-import {
-  defineAgent,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type Message,
-  type PromptDefinition,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { Message, PromptDefinition, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import {
-  callsOf,
-  history,
-  ok,
-  runTurn,
-  type Scenario,
-  sideOf,
-  stubTool,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { callsOf, history, ok, runTurn, sideOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S28: Scenario = {
   name: "S28 gives a tool a ThreadState with the thread's identity, one execution context, and live execution state",
   requirements: ["bb21b13f", "afa3f93e", "ac0df6bc", "bc63a67f", "7b26e7c9", "e6e64d26", "31e057f3", "09150a13"],
   run: async (driver) => {
-    const seen: Array<Record<string, unknown>> = []
+    const seen: Record<string, unknown>[] = []
     const tools = {
       first: defineTool({
         description: "First",
@@ -105,7 +90,7 @@ export const S29: Scenario = {
           const rejected = (load: Promise<unknown>) =>
             load.then(
               () => "resolved",
-              (error: Error) => error.message,
+              (error: Error) => error.message
             )
           report = {
             model: model.model,
@@ -152,7 +137,7 @@ export const S30: Scenario = {
   name: "S30 makes an injected message durable at once, visible to the next tool, and eligible from the next assembly",
   requirements: ["8cefb16e", "b74ef581", "73bce32e", "c4905fe6", "6638d0e6"],
   run: async (driver) => {
-    const seen: Array<unknown> = []
+    const seen: unknown[] = []
     const tools = {
       inject: defineTool({
         description: "Inject a note",
@@ -236,12 +221,12 @@ export const S31: Scenario = {
   name: "S31 gives tools execution state with a flow id per execution, the root prompt path, and an abort signal",
   requirements: ["04d1538b", "8a66bc04", "6ad6d3c1", "18655cf1", "6f984718", "903da2e2", "c544edac"],
   run: async (driver) => {
-    const seen: Array<unknown> = []
+    const seen: unknown[] = []
     const tools = {
       probe: defineTool({
         description: "Probe",
         execute: async (state: ThreadState) => {
-          const execution = state.execution
+          const { execution } = state
           seen.push([
             execution?.flowId,
             execution?.promptPath,
@@ -265,7 +250,7 @@ export const S31: Scenario = {
       await session.send(thread, "first")
       await session.send(thread, "second")
     })
-    const flows = seen.map((entry) => (entry as Array<unknown>)[0])
+    const flows = seen.map((entry) => (entry as unknown[])[0])
     expect(typeof flows[0]).toBe("string")
     expect(flows[0]).toBe(flows[1])
     expect(flows[2]).not.toBe(flows[0])
@@ -282,7 +267,7 @@ export const S31: Scenario = {
       ["user", "second", false],
       ["assistant", null, false],
     ]
-    expect(seen.map((entry) => (entry as Array<unknown>).slice(1))).toEqual([
+    expect(seen.map((entry) => (entry as unknown[]).slice(1))).toEqual([
       [["assistant"], true, false, first],
       [["assistant"], true, false, second],
       [["assistant"], true, false, third],
@@ -303,7 +288,7 @@ export const S32: Scenario = {
       }),
       survey: defineTool({
         description: "Survey",
-        uses: ["helper"] as Array<string>,
+        uses: ["helper"] as string[],
         execute: async (state: ThreadState) => {
           report = {
             region: await state.env("REGION"),
@@ -312,7 +297,7 @@ export const S32: Scenario = {
             type: await state.envType("REGION"),
             missing: await state.env("NOPE").then(
               () => "resolved",
-              () => "rejected",
+              () => "rejected"
             ),
             invoked: await state.invokeTool("helper", { n: 21 }),
             invalid: await state.invokeTool("helper", { n: "x" }),
@@ -351,7 +336,7 @@ export const S32: Scenario = {
         await session.send(thread, "go")
         otherLevel = (await session.messages(thread)).find((m) => m.tool_call_id === "c_other")?.content
       },
-      { instanceEnv: { REGION: "instance-region", SOURCE: "instance" } },
+      { instanceEnv: { REGION: "instance-region", SOURCE: "instance" } }
     )
     expect(report).toMatchObject({
       region: "agent-region",
@@ -370,7 +355,7 @@ export const S32b: Scenario = {
   name: "S32b resolves env() from agent defaults, then prompt defaults, then the instance",
   requirements: ["65b3e24e", "3918859a", "6cd8ba3f"],
   run: async (driver) => {
-    let resolved: Array<string> = []
+    let resolved: string[] = []
     const tools = {
       read_env: defineTool({
         description: "Reads three variables",
@@ -404,7 +389,7 @@ export const S32b: Scenario = {
           PROMPT_AND_INSTANCE: "from instance",
           ONLY_INSTANCE: "from instance",
         },
-      },
+      }
     )
     expect(resolved).toEqual(["from agent", "from prompt", "from instance"])
   },
@@ -419,7 +404,7 @@ export const S33: Scenario = {
       reader: defineTool({
         description: "Reads and edits messages",
         execute: async (state: ThreadState) => {
-          const contents = (result: { messages: ReadonlyArray<Message> }) => result.messages.map((m) => m.content)
+          const contents = (result: { messages: readonly Message[] }) => result.messages.map((m) => m.content)
           seen.newest = contents(await state.getMessages({ limit: 2 }))
           seen.paged = contents(await state.getMessages({ order: "asc", limit: 2, offset: 1 }))
           seen.visible = contents(await state.getMessages({ order: "asc" }))

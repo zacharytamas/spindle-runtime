@@ -25,5 +25,5 @@ export const __meta = {
   packageId: "standardagent-reordered",
   version: "1.0.0",
   entryAgents: ["opener", "closer"],
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
 }

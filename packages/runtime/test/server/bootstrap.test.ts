@@ -7,16 +7,8 @@ import { processKey } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { setup } from "#runtime/test/cli/processes.ts"
 import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
-import {
-  appLayer,
-  body,
-  credential,
-  json,
-  missing,
-  type Options,
-  open,
-  unauthorized,
-} from "#runtime/test/server/app.ts"
+import { appLayer, body, credential, json, missing, open, unauthorized } from "#runtime/test/server/app.ts"
+import type { Options } from "#runtime/test/server/app.ts"
 import {
   children,
   conflict,
@@ -28,7 +20,7 @@ import {
   staged,
 } from "#runtime/test/server/bootstrap-fixtures.ts"
 
-const prepare = Effect.fn(function* (options?: Options) {
+const prepare = Effect.fn(function* prepare(options?: Options) {
   const { gate } = yield* setup
   vi.stubEnv("SPINDLE_GATE_DIR", gate)
   yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()))
@@ -45,11 +37,11 @@ const reply = (r: Response) => Effect.map(json(r), (value) => [r.status, value])
 const secretAt = (id: string) =>
   Effect.flatMap(stateAtRest(id), (s) =>
     Effect.promise(() =>
-      s.env("BOOT_VALUE").catch((e: unknown) => {
-        if (e instanceof Error && e.message.includes("BOOT_VALUE has no value")) return undefined
-        throw e
-      }),
-    ),
+      s.env("BOOT_VALUE").catch((error: unknown) => {
+        if (error instanceof Error && error.message.includes("BOOT_VALUE has no value")) return undefined
+        throw error
+      })
+    )
   )
 
 describe("bootstrap routes", () => {
@@ -74,7 +66,7 @@ describe("bootstrap routes", () => {
       const state = yield* stateAtRest(app.id)
       yield* Effect.promise(() => state.setEnv("BOOT_VALUE", crypto.randomUUID()))
       expect(yield* get()).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 
   it.live("rejects an unknown name or an incomplete or malformed value map without storing any part", () =>
@@ -99,7 +91,7 @@ describe("bootstrap routes", () => {
         expect(yield* children(app.id)).toEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -118,7 +110,7 @@ describe("bootstrap staged values", () => {
       expect(yield* reply(boot)).toEqual([201, { reference: child.id }])
       expect(yield* secretAt(child.id)).toBe(value)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -151,7 +143,7 @@ describe("bootstrap transfer", () => {
       ])
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       expect(yield* reply(yield* app.call(path, { headers }))).toEqual([404, missing])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -162,8 +154,8 @@ describe("bootstrap atomicity", () => {
       const sql = yield* SqlClient
       yield* sql`CREATE TABLE births(thread TEXT, wake INTEGER, payload TEXT)`
       yield* sql`CREATE TRIGGER observe_wake AFTER INSERT ON queue BEGIN INSERT INTO births VALUES(NEW.thread_id,NEW.wake,NEW.payload); END`
-      const a = crypto.randomUUID(),
-        b = crypto.randomUUID()
+      const a = crypto.randomUUID()
+      const b = crypto.randomUUID()
       const replies = yield* Effect.all([post({ BOOT_VALUE: a }), post({ BOOT_VALUE: b })], { concurrency: 2 })
       expect(yield* sql`SELECT wake,json_extract(payload,'$.content') AS content FROM births`).toEqual([
         { wake: 1, content: "original topic" },
@@ -179,7 +171,7 @@ describe("bootstrap atomicity", () => {
       ])
       expect(yield* secretAt(child.id)).toBe(replies[0].status === 201 ? a : b)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 
   it.live("rolls back a rejected boot at commit and lets the same pending request succeed on retry", () =>
@@ -200,22 +192,23 @@ describe("bootstrap atomicity", () => {
       expect(yield* reply(failed)).toEqual([500, body("internal_error", "Internal server error.")])
       expect(retried.status).toBe(201)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
 const storedText = SqlClient.use((sql) =>
-  Effect.gen(function* () {
+  Effect.gen(function* storedText() {
     const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table'`
     const chunks: string[] = []
     for (const { name } of tables) {
       for (const row of yield* sql`SELECT * FROM ${sql(name)}`) {
-        for (const value of Object.values(row))
+        for (const value of Object.values(row)) {
           chunks.push(value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value))
+        }
       }
     }
     return chunks.join("\n")
-  }),
+  })
 )
 
 describe("bootstrap confidentiality", () => {
@@ -225,9 +218,10 @@ describe("bootstrap confidentiality", () => {
       const { app, row, path, post, value, headers } = yield* prepare()
       const sql = yield* SqlClient
       yield* sql`CREATE TABLE observed(sealed TEXT)`
-      for (const op of ["INSERT", "UPDATE"])
+      for (const op of ["INSERT", "UPDATE"]) {
         yield* sql.unsafe(`CREATE TRIGGER capture_${op} AFTER ${op} ON env_requests WHEN NEW.sealed_values IS NOT NULL
           BEGIN INSERT INTO observed VALUES(NEW.sealed_values); END`)
+      }
       const before = yield* app.call(path, { headers })
       const rejected = yield* app.call(path, posted(headers, { BOOT_VALUE: value, [value]: value }))
       yield* sql`CREATE TRIGGER refuse_birth BEFORE INSERT ON subagents BEGIN SELECT RAISE(ABORT, 'boot refused'); END`

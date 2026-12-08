@@ -1,6 +1,8 @@
 import { Effect, FileSystem, Path, Result } from "effect"
-import { type Issue, issue, KINDS, type Kind, pluralKind } from "#runtime/registry/definition.ts"
-import { type Discovered, type ImportFile, LoadError } from "#runtime/registry/load-error.ts"
+import { issue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
+import type { Issue, Kind } from "#runtime/registry/definition.ts"
+import { LoadError } from "#runtime/registry/load-error.ts"
+import type { Discovered, ImportFile } from "#runtime/registry/load-error.ts"
 
 export const EXTENSIONS = [".ts", ".mts", ".js", ".mjs"]
 
@@ -14,28 +16,32 @@ const exportsNoDefinition = (value: unknown) =>
     Object.getPrototypeOf(value) === Object.prototype &&
     Reflect.ownKeys(value).length === 0)
 
-const loadDefault = Effect.fn(function* (
+const loadDefault = Effect.fn(function* loadDefault(
   kind: Kind,
   file: string,
   module: ReturnType<ImportFile>,
-  exists: Effect.Effect<boolean>,
+  exists: Effect.Effect<boolean>
 ) {
   const result = yield* Effect.result(module)
   if (Result.isFailure(result)) {
-    if (yield* exists) return yield* result.failure
+    if (yield* exists) {
+      return yield* result.failure
+    }
     const message = `Cannot load ${file}. The file or its link target does not exist.`
     return yield* new LoadError({ issues: [issue("definition_load_failed", file, "", message)] })
   }
-  if (!exportsNoDefinition(result.success.default)) return result.success.default
+  if (!exportsNoDefinition(result.success.default)) {
+    return result.success.default
+  }
   const message = `The file exports no definition. Export the ${kind} definition as the default export.`
   return yield* new LoadError({ issues: [issue("definition_export_missing", file, "", message)] })
 })
 
-export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string, importFile: ImportFile) {
+export const loadDirectory = Effect.fn("loadDirectory")(function* loadDirectory(root: string, importFile: ImportFile) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const definitions: Array<Discovered> = []
-  const issues: Array<Issue> = []
+  const definitions: Discovered[] = []
+  const issues: Issue[] = []
   const agentsDir = path.join(root, "agents")
   // A failed check counts as present, so the read that follows reports the cause as an issue.
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => true))
@@ -53,12 +59,12 @@ export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string,
   }
   const directories = yield* Effect.forEach(
     KINDS,
-    Effect.fn(function* (kind) {
+    Effect.fn(function* directories(kind) {
       const dir = path.join(agentsDir, pluralKind(kind))
       const entries = (yield* exists(dir)) ? yield* Effect.result(fs.readDirectory(dir)) : Result.succeed([])
       return { kind, dir, entries }
     }),
-    { concurrency: KINDS.length },
+    { concurrency: KINDS.length }
   )
   for (const { kind, dir, entries } of directories) {
     if (Result.isFailure(entries)) {
@@ -69,7 +75,9 @@ export const loadDirectory = Effect.fn("loadDirectory")(function* (root: string,
     }
     for (const entry of entries.success.sort()) {
       const extension = path.extname(entry)
-      if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/.test(entry) || entry.startsWith(".")) continue
+      if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/.test(entry) || entry.startsWith(".")) {
+        continue
+      }
       const name = path.basename(entry, extension)
       const absolute = path.join(dir, entry)
       const file = path.relative(root, absolute)

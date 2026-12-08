@@ -10,7 +10,7 @@ type BootstrapCode = "route_not_found" | "invalid_variables" | "env_request_conf
 class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{
   readonly code: BootstrapCode
   // Fix round 2, F1: the names the answer leaves missing, which only the graph names and the caller never sent.
-  readonly missing?: ReadonlyArray<string>
+  readonly missing?: readonly string[]
 }> {}
 
 const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code }))
@@ -21,7 +21,9 @@ const valuesOf = (bytes: Uint8Array): Readonly<Record<string, string>> | undefin
   try {
     const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
     const values = Predicate.isObject(body) && !Array.isArray(body) ? body.values : undefined
-    if (!Predicate.isObject(values) || Array.isArray(values)) return undefined
+    if (!Predicate.isObject(values) || Array.isArray(values)) {
+      return undefined
+    }
     const entries = Object.entries(values)
     const strings = entries.filter((entry): entry is [string, string] => typeof entry[1] === "string")
     return strings.length === entries.length ? Object.fromEntries(strings) : undefined
@@ -39,10 +41,12 @@ const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): B
       : "env_request_conflict"
 
 export const variables = (method: string, parentId: string, requestId: string, bytes: Uint8Array) =>
-  Effect.gen(function* () {
+  Effect.gen(function* variables() {
     if (method === "GET") {
       const described = yield* describeRequest(parentId, requestId)
-      if (typeof described === "string") return yield* refuse(endedCode(described, method))
+      if (typeof described === "string") {
+        return yield* refuse(endedCode(described, method))
+      }
       return HttpServerResponse.jsonUnsafe(described, { status: 200 })
     }
     const booted = yield* bootRequest(parentId, requestId, valuesOf(bytes)).pipe(
@@ -53,8 +57,10 @@ export const variables = (method: string, parentId: string, requestId: string, b
           Effect.fail(new BootstrapRefused({ code: "invalid_variables", missing: [...missing] })),
         // Another live instance holds the relationship's cap, so this create cannot happen now. Nothing was written.
         SubagentMaxInstances: () => refuse("env_request_conflict"),
-      }),
+      })
     )
-    if (typeof booted === "string") return yield* refuse(endedCode(booted, method))
+    if (typeof booted === "string") {
+      return yield* refuse(endedCode(booted, method))
+    }
     return HttpServerResponse.jsonUnsafe({ reference: booted.reference }, { status: 201 })
   })

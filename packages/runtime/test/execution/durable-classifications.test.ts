@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -23,12 +25,12 @@ const pendingCount = (id: string) =>
   SqlClient.use((sql) =>
     Effect.map(
       sql<{ count: number }>`SELECT count(*) AS count FROM queue WHERE thread_id=${id} AND disposition='pending'`,
-      ([row]) => row?.count ?? 0,
-    ),
+      ([row]) => row?.count ?? 0
+    )
   )
 
 // A model whose first call waits until the test releases it, and a tool whose output holds the given values.
-const heldOwner = (values: ReadonlyArray<string>) => {
+const heldOwner = (values: readonly string[]) => {
   const entered = gate()
   const leave = gate()
   const echo = defineTool({
@@ -61,9 +63,11 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
       const peers = yield* Effect.forEach(
         values,
         (value) => Effect.forkChild(other.send(id, "from a peer", { secrets: new Set([value]) })),
-        { concurrency: 1 },
+        { concurrency: 1 }
       )
-      while ((yield* pendingCount(id)) < 2) yield* Effect.sleep("10 millis")
+      while ((yield* pendingCount(id)) < 2) {
+        yield* Effect.sleep("10 millis")
+      }
       owner.leave.release()
       const delivery = yield* Fiber.join(sending)
       yield* Fiber.joinAll(peers)
@@ -80,7 +84,7 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
 
 // A handle at rest whose live set holds value, as an endpoint's state holds what its server classified.
 const handleWith = (id: string, value: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* handleWith() {
     const thread = yield* ThreadStore.use((store) => store.getThread(id))
     const control = (yield* ThreadSupervisor).control(id)
     return (yield* atRest(thread, control, { learn: true, secrets: new Set([value]) })).state
@@ -90,9 +94,11 @@ const through = (id: string, value: string, admit: (state: ThreadState) => Promi
 
 // queueTool returns before its admission commits, so the test waits for the tool's row and then for the run.
 const toolStored = (id: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* toolStored() {
     const stored = () => Effect.map(storedMessages(id), (r) => r.messages.some((m) => m.role === "tool"))
-    while (!(yield* stored())) yield* Effect.sleep("10 millis")
+    while (!(yield* stored())) {
+      yield* Effect.sleep("10 millis")
+    }
     yield* settled(id)
   })
 
@@ -102,7 +108,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
   let current = ""
   const echo = defineTool({ description: "Report the value", execute: async () => ok(`echo ${current}`) })
   const local = (admit: (state: ThreadState) => Promise<unknown>) => (value: string) =>
-    Effect.gen(function* () {
+    Effect.gen(function* local() {
       const { id } = yield* createThread("assistant")
       yield* through(id, value, admit)
       return id
@@ -165,13 +171,13 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
 describe("M4-3b fix round 1, F9: a failed classification read settles the claim it followed", () => {
   const runState = (id: string) =>
     SqlClient.use((sql) =>
-      Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state),
+      Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state)
     )
   const unreadable = (id: string) => SqlClient.use((sql) => sql`UPDATE threads SET classified='v1.AAAA' WHERE id=${id}`)
   const echo = defineTool({ description: "Report", execute: async () => ok("echo") })
 
   type Claiming = (id: string) => Effect.Effect<unknown, unknown, Registry | Stores | ThreadSupervisor>
-  const claims: ReadonlyArray<readonly [string, Claiming]> = [
+  const claims: readonly (readonly [string, Claiming])[] = [
     ["a send's claim", (id) => ThreadSupervisor.use((s) => s.send(id, "go"))],
     [
       "a direct tool's claim",
@@ -188,7 +194,7 @@ describe("M4-3b fix round 1, F9: a failed classification read settles the claim 
           failed: true,
           state: "failed",
         })
-      }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer)),
+      }).pipe(Effect.provide(treeSetup({}, { tools: { echo } }).layer))
     )
   }
 })
@@ -203,6 +209,6 @@ describe("M4-3b fix round 1, F4: a thread_env envelope never opens as a tree's c
       yield* sql`UPDATE threads SET classified=${forged} WHERE id=${id}`
       const exit = yield* Effect.exit(ThreadStore.use((s) => s.classified(id)))
       expect(exit._tag).toBe("Failure")
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 })

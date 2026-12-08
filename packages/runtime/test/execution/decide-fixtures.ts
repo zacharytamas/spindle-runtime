@@ -1,14 +1,14 @@
-import {
-  type DecideOptions,
-  type DecisionProviderFactory,
-  type DecisionQuestion,
-  type DecisionQuestions,
-  type DecisionRequest,
-  type DecisionResult,
-  defineTool,
-  type ThreadState,
-  type ToolDefinition,
-  type ToolResult,
+import { defineTool } from "@standardagents/spec"
+import type {
+  DecideOptions,
+  DecisionProviderFactory,
+  DecisionQuestion,
+  DecisionQuestions,
+  DecisionRequest,
+  DecisionResult,
+  ThreadState,
+  ToolDefinition,
+  ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -107,7 +107,9 @@ export function heldFlow(): {
   const open = async (root: ThreadState) => {
     const done = root.invokeTool("hold", {})
     await reached(entered, done, "live tool handle")
-    if (!state?.execution) throw new Error("The holding tool did not supply an active flow")
+    if (!state?.execution) {
+      throw new Error("The holding tool did not supply an active flow")
+    }
     return { state, done, release: finish.release }
   }
   return { tool, open }

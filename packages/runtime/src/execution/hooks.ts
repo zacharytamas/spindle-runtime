@@ -9,12 +9,15 @@ import type {
 import { Clock, Context, Data, Duration, Effect, Predicate, Schema } from "effect"
 import { Callback } from "#runtime/execution/callback.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
-import { isRequestHistory, type RequestMessage } from "#runtime/execution/llm-history.ts"
+import { isRequestHistory } from "#runtime/execution/llm-history.ts"
+import type { RequestMessage } from "#runtime/execution/llm-history.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { isToolResult, readResult } from "#runtime/execution/tools.ts"
-import { type Loaded, lookup, type PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
+import { lookup, SetupError } from "#runtime/execution/turn.ts"
+import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { type JsonValue, parseJson, toJson } from "#runtime/store/json.ts"
+import { parseJson, toJson } from "#runtime/store/json.ts"
+import type { JsonValue } from "#runtime/store/json.ts"
 import type { Chain } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
@@ -40,8 +43,8 @@ interface ObserverArgs {
 
 interface Values {
   after_system_message: string
-  filter_messages: ReadonlyArray<Message>
-  prefilter_llm_history: Array<RequestMessage>
+  filter_messages: readonly Message[]
+  prefilter_llm_history: RequestMessage[]
   before_create_message: Message
   before_update_message: Record<string, unknown>
   before_store_tool_result: ToolResult
@@ -76,8 +79,12 @@ const plain = (value: unknown): JsonValue | typeof INVALID => {
 // Hooks section 8.6 writes metadata as JSON text, and Messages section 1 types it as an object, so a string that
 // holds a JSON object is read as that object.
 const metadataOf = (value: unknown): Record<string, unknown> | undefined | typeof INVALID => {
-  if (value === undefined || Predicate.isObject(value)) return value
-  if (typeof value !== "string") return INVALID
+  if (value === undefined || Predicate.isObject(value)) {
+    return value
+  }
+  if (typeof value !== "string") {
+    return INVALID
+  }
   const parsed = parseJson(value)
   return Predicate.isObject(parsed) ? parsed : INVALID
 }
@@ -94,7 +101,7 @@ export const TEXT_FIELDS = [
 ] as const
 
 const isText = (value: unknown) => value === undefined || value === null || typeof value === "string"
-const oneOf = (value: unknown, allowed: ReadonlyArray<unknown>) => value === undefined || allowed.includes(value)
+const oneOf = (value: unknown, allowed: readonly unknown[]) => value === undefined || allowed.includes(value)
 const optional = (value: unknown, test: (value: unknown) => boolean) => value === undefined || test(value)
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 const isString = (value: unknown) => typeof value === "string"
@@ -124,9 +131,13 @@ const isMessage = (value: unknown): value is Message =>
 // given them. The loop runs the calls the model returned, and each result must answer a call that the record lists.
 const acceptMessage = (returned: unknown, current: Message): Message | typeof INVALID => {
   const value = plain(returned)
-  if (!Predicate.isObject(value)) return INVALID
+  if (!Predicate.isObject(value)) {
+    return INVALID
+  }
   const metadata = metadataOf(value.metadata)
-  if (metadata === INVALID) return INVALID
+  if (metadata === INVALID) {
+    return INVALID
+  }
   const message = {
     ...value,
     metadata,
@@ -156,14 +167,24 @@ const acceptMessages = (returned: unknown) => {
 // return is refused rather than stored in part. A key the caller passed and the hook kept is the caller's.
 const acceptUpdate = (returned: unknown, current: Record<string, unknown>) => {
   const value = plain(returned)
-  if (!Predicate.isObject(value)) return INVALID
+  if (!Predicate.isObject(value)) {
+    return INVALID
+  }
   const metadata = metadataOf(value.metadata)
-  if (metadata === INVALID) return INVALID
+  if (metadata === INVALID) {
+    return INVALID
+  }
   const patch = { ...value, ...(metadata === undefined ? {} : { metadata }) }
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "content" && (value === undefined || typeof value === "string")) continue
-    if (key === "metadata") continue
-    if (Object.hasOwn(current, key) && current[key] === value) continue
+    if (key === "content" && (value === undefined || typeof value === "string")) {
+      continue
+    }
+    if (key === "metadata") {
+      continue
+    }
+    if (Object.hasOwn(current, key) && current[key] === value) {
+      continue
+    }
     return INVALID
   }
   return patch
@@ -176,12 +197,14 @@ const isNewFile = Schema.is(
     data: Schema.String,
     width: Schema.optional(Schema.Natural),
     height: Schema.optional(Schema.Natural),
-  }),
+  })
 )
 
 const acceptResult = (returned: unknown) => {
   const result = readResult(returned)
-  if (result === undefined) return INVALID
+  if (result === undefined) {
+    return INVALID
+  }
   const value = plain(result)
   return isToolResult(value) &&
     (value.attachments === undefined ||
@@ -254,22 +277,19 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
 export interface SelectedHook {
   readonly id: string
   readonly definition: Definition
-  readonly execute: (...args: ReadonlyArray<unknown>) => unknown
+  readonly execute: (...args: readonly unknown[]) => unknown
   readonly source: HookExecutionSource
 }
 
 // Design note rule 55: the hooks that run at one position, the base set among its child requirements, resolved when the
 // position runs. count is how many child requirements could run there, for a caller that skips a position with none.
 export interface Composition {
-  readonly at: (
-    position: string,
-    base: ReadonlyArray<SelectedHook>,
-  ) => Effect.Effect<ReadonlyArray<SelectedHook>, SetupError>
+  readonly at: (position: string, base: readonly SelectedHook[]) => Effect.Effect<readonly SelectedHook[], SetupError>
   readonly count: (position: string) => number
 }
 
 export interface HookSet {
-  readonly byPosition: ReadonlyMap<string, ReadonlyArray<SelectedHook>>
+  readonly byPosition: ReadonlyMap<string, readonly SelectedHook[]>
   readonly compose?: Composition
 }
 
@@ -312,18 +332,21 @@ export const isHook = (value: unknown): value is { hook: string; id: string; exe
 export const isThreadHook = (name: string) => Object.hasOwn(observers, name) || Object.hasOwn(transforms, name)
 
 // Hooks section 1.3: one list is the whole set. Each id runs once, in the order the list first names it.
-const selectHooks = Effect.fn("selectHooks")(function* (
-  ids: ReadonlyArray<string>,
+const selectHooks = Effect.fn("selectHooks")(function* selectHooks(
+  ids: readonly string[],
   from: Definition,
-  source: HookExecutionSource,
+  source: HookExecutionSource
 ) {
-  const byPosition = new Map<string, Array<SelectedHook>>()
+  const byPosition = new Map<string, SelectedHook[]>()
   const seen = new Set<Definition>()
   for (const id of ids) {
     const found = yield* lookup("hook", id, from)
-    if (found === undefined || !isHook(found.value))
+    if (found === undefined || !isHook(found.value)) {
       return yield* new SetupError({ message: `${from.qualifiedName} names hook ${id}, which is not a defined hook` })
-    if (seen.has(found)) continue
+    }
+    if (seen.has(found)) {
+      continue
+    }
     seen.add(found)
     byPosition.set(found.value.hook, [
       ...(byPosition.get(found.value.hook) ?? []),
@@ -384,17 +407,21 @@ const timeoutProblem = (call: HookCall, scope: HookScope, timeout: Duration.Dura
 const copySource = (source: HookExecutionSource): HookExecutionSource =>
   source.kind === "child" && source.package ? { ...source, package: { ...source.package } } : { ...source }
 
-const invoke = Effect.fnUntraced(function* (
+const invoke = Effect.fnUntraced(function* invoke(
   scope: HookScope,
   hook: SelectedHook,
   call: HookCall,
   args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
-  progress: Progress | undefined,
+  progress: Progress | undefined
 ) {
-  if (scope.enter) yield* scope.enter
+  if (scope.enter) {
+    yield* scope.enter
+  }
   const execute = () => {
-    if (progress) progress.invoked++
+    if (progress) {
+      progress.invoked++
+    }
     const state = scope.stateFor(hook, call)
     return hook.execute(state, ...args(state), { source: copySource(hook.source) })
   }
@@ -407,12 +434,12 @@ const invoke = Effect.fnUntraced(function* (
   const bounded = call.cleanup
     ? Effect.raceFirst(
         work,
-        Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup")),
+        Effect.andThen(Effect.yieldNow, Effect.fail("did not settle during timeout cleanup"))
       ).pipe(Effect.ensuring(Effect.sync(() => call.expire())))
     : call.within(work, timeout, () => timeoutProblem(call, scope, timeout))
   const { onInterrupt } = scope
   const result = yield* Effect.result(
-    onInterrupt && !call.cleanup ? Effect.onInterrupt(bounded, () => onInterrupt(call)) : bounded,
+    onInterrupt && !call.cleanup ? Effect.onInterrupt(bounded, () => onInterrupt(call)) : bounded
   )
   return result._tag === "Failure" ? { problem: result.failure } : { value: result.success }
 })
@@ -440,7 +467,7 @@ function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof
 
 // Fix rule F2: one run of a position, with the list it selected when it started and how many of those it invoked.
 export interface Progress {
-  selected?: ReadonlyArray<SelectedHook>
+  selected?: readonly SelectedHook[]
   invoked: number
 }
 
@@ -448,17 +475,21 @@ export interface Progress {
 // composition that cannot resolve fails the owner of its position, even when the code whose write reached the position
 // catches the rejection.
 export const selectPosition = (scope: HookScope, position: Position, progress?: Progress) => {
-  if (progress?.selected) return Effect.succeed(progress.selected.slice(progress.invoked))
+  if (progress?.selected) {
+    return Effect.succeed(progress.selected.slice(progress.invoked))
+  }
   const { byPosition, compose } = scope.set
   const base = byPosition.get(position) ?? []
   const selected = compose
     ? Effect.tapError(compose.at(position, base), (error) => Effect.sync(() => scope.refuse?.(error)))
     : Effect.succeed(base)
-  if (!progress) return selected
+  if (!progress) {
+    return selected
+  }
   return Effect.tap(selected, (hooks) =>
     Effect.sync(() => {
       progress.selected = hooks
-    }),
+    })
   )
 }
 
@@ -473,9 +504,9 @@ const pipeline = <V, E = never>(
   prefix: readonly unknown[],
   initial: V,
   options: HookOptions<V>,
-  refuse?: (error: HookFailed) => Effect.Effect<never, E>,
+  refuse?: (error: HookFailed) => Effect.Effect<never, E>
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* pipeline() {
     const hooks = yield* selectPosition(scope, position, options.progress)
     const timeout = yield* HookTimeout
     const transform = typeof contract === "string" ? undefined : contract
@@ -501,22 +532,27 @@ const pipeline = <V, E = never>(
             : options.shared
               ? [...prefix]
               : prefix.map((arg) => structuredClone(arg))
-          if (transform)
+          if (transform) {
             args.push(
-              current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
+              current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current)
             )
+          }
           return args
         },
         timeout,
-        options.progress,
+        options.progress
       )
-      let problem = returned.problem
+      let { problem } = returned
       if (problem === undefined) {
-        if (!transform) continue
+        if (!transform) {
+          continue
+        }
         const next = accept(transform, returned.value, current)
-        if (call.pastDeadline) problem = timeoutProblem(call, scope, timeout)
-        else if (next === INVALID) problem = `returned a value that is not ${transform.expects}`
-        else {
+        if (call.pastDeadline) {
+          problem = timeoutProblem(call, scope, timeout)
+        } else if (next === INVALID) {
+          problem = `returned a value that is not ${transform.expects}`
+        } else {
           problem = options.check ? yield* options.check(next, current, hook.id) : undefined
           if (problem === undefined) {
             current = next
@@ -530,7 +566,9 @@ const pipeline = <V, E = never>(
       const where = typeof contract === "string" ? contract : contract.where
       const action = refuse ? "refused the change" : (transform?.kept ?? "went on")
       yield* warn(scope, `Hook ${hook.id} (${position}, ${where}) ${problem}. Spindle ${action}.${late}`)
-      if (refuse) return yield* refuse(new HookFailed({ hook: hook.id, position, problem }))
+      if (refuse) {
+        return yield* refuse(new HookFailed({ hook: hook.id, position, problem }))
+      }
     }
     return current
   })
@@ -539,7 +577,7 @@ export const observeHooks = <K extends keyof ObserverArgs>(
   scope: HookScope,
   position: K,
   args: ObserverArgs[K],
-  options: Pick<HookOptions<void>, "depth" | "cleanup" | "progress" | "shared" | "argsFor"> = {},
+  options: Pick<HookOptions<void>, "depth" | "cleanup" | "progress" | "shared" | "argsFor"> = {}
 ) => pipeline(scope, position, observers[position], args, undefined, options)
 
 // Ownership decision 7: a child's after_thread_created fails its start at the first hook that throws or times out.
@@ -551,7 +589,7 @@ export const transformHooks = <K extends Exclude<keyof Values, "before_update_me
   position: K,
   prefix: Prefix<K>,
   value: Values[K],
-  options: HookOptions<Values[K]> = {},
+  options: HookOptions<Values[K]> = {}
 ) => pipeline(scope, position, transforms[position], prefix, value, options)
 
 export const vetoHooks = <K extends Veto>(
@@ -559,5 +597,5 @@ export const vetoHooks = <K extends Veto>(
   position: K,
   prefix: Prefix<K>,
   value: Values[K],
-  options: HookOptions<Values[K]> = {},
+  options: HookOptions<Values[K]> = {}
 ) => pipeline(scope, position, transforms[position], prefix, value, options, Effect.fail)

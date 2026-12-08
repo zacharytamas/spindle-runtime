@@ -38,7 +38,7 @@ it.live(
         expect(child.err[0]).toMatch(issue)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  60_000,
+  60_000
 )
 
 // M4-3b fix round 4: at 6cf5af7d a fresh database was created, migrated and bound to the project before the tool limits
@@ -77,7 +77,7 @@ it.live(
         expect(child.err.join("\n")).toMatch(issue)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  60_000,
+  60_000
 )
 
 // M4-3b final check: at a8c19925 a refused send on a legacy file migrated it to the current schema and bound it to the
@@ -107,7 +107,7 @@ it.live(
         { version: 16 },
       ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  60_000,
+  60_000
 )
 
 it.live(
@@ -120,7 +120,7 @@ it.live(
         script,
         JSON.stringify({
           responses: [{ toolCalls: [{ name: "hold", arguments: { name: "forever" } }] }, { text: "finished" }],
-        }),
+        })
       )
       const child = yield* spindle(gate, [
         "run",
@@ -145,5 +145,5 @@ it.live(
       ])
       expect(child.err).toEqual([expect.stringMatching(/^spindle: idle \(stop_on_response\) after 2 steps, thread /)])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  10_000,
+  10_000
 )

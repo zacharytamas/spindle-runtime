@@ -14,13 +14,13 @@ import type {
 
 // A project the scenarios define in memory. Tools are keyed by name, as a file name names them on disk.
 export interface Project {
-  readonly agents: ReadonlyArray<AgentDefinition>
-  readonly prompts: ReadonlyArray<PromptDefinition>
-  readonly models: ReadonlyArray<ModelDefinition>
+  readonly agents: readonly AgentDefinition[]
+  readonly prompts: readonly PromptDefinition[]
+  readonly models: readonly ModelDefinition[]
   // oxlint-disable-next-line typescript/no-explicit-any -- a tool's state, argument, and uses types differ per tool.
   readonly tools?: Readonly<Record<string, ToolDefinition<any, any, any, any>>>
   // Hooks are found by their id, as a prompt's or an agent's hooks list names them.
-  readonly hooks?: ReadonlyArray<HookDefinitionResult<HookName>>
+  readonly hooks?: readonly HookDefinitionResult<HookName>[]
 }
 
 export interface LoadOptions {
@@ -80,7 +80,7 @@ export interface DriverRunOutcome {
     readonly status: string
     readonly value: unknown
   }
-  readonly modelCalls: ReadonlyArray<ModelCall>
+  readonly modelCalls: readonly ModelCall[]
 }
 
 // A message that a client or another component writes into history, outside the run.
@@ -96,7 +96,7 @@ export interface SeedMessage {
   readonly prompt?: string
   readonly silent?: boolean
   readonly depth?: number
-  readonly attachments?: Array<AttachmentRef>
+  readonly attachments?: AttachmentRef[]
   readonly metadata?: Record<string, unknown>
 }
 
@@ -131,8 +131,8 @@ export interface StoredThread {
   readonly claim: { readonly flowId: string; readonly pid: number | null } | null
   // Goes up by one for every insert, update, and delete of one of the thread's messages.
   readonly revision: number
-  readonly messages: ReadonlyArray<StoredMessage>
-  readonly queue: ReadonlyArray<StoredQueueEntry>
+  readonly messages: readonly StoredMessage[]
+  readonly queue: readonly StoredQueueEntry[]
   readonly values: Readonly<Record<string, unknown>>
 }
 
@@ -142,7 +142,7 @@ export interface RuntimeSession {
   // The ThreadState that an endpoint or another caller outside an execution sees.
   readonly state: (threadId: string) => Promise<ThreadState>
   // The lines the runtime logged, such as a hook that failed.
-  readonly logs: () => ReadonlyArray<string>
+  readonly logs: () => readonly string[]
   // Delivers a message from the human side and resolves when the run that takes it settles. When another session runs
   // the thread, the outcome is the run status once that session lets the thread rest, with no steps.
   readonly send: (threadId: string, content: string, options?: SendOptions) => Promise<DriverRunOutcome>
@@ -152,9 +152,9 @@ export interface RuntimeSession {
   // Opens another session on the same database with its own claims, as a second process would.
   readonly peer: () => Promise<RuntimeSession>
   // Reads every message of a thread, oldest first and silent ones included, on a connection the run does not use.
-  readonly messages: (threadId: string) => Promise<ReadonlyArray<Message>>
+  readonly messages: (threadId: string) => Promise<readonly Message[]>
   // Writes messages on a connection the run does not use, as another process would, before or during a run.
-  readonly seed: (threadId: string, messages: ReadonlyArray<SeedMessage>) => Promise<void>
+  readonly seed: (threadId: string, messages: readonly SeedMessage[]) => Promise<void>
   // Interrupts the execution that this session runs for the thread, as the second Ctrl-C of spindle run does, and
   // resolves once the abort is requested. It does not wait for the tools and hooks of that execution to return.
   // Resolves false when this session runs no execution for the thread.

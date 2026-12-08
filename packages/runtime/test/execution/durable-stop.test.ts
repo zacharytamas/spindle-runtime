@@ -4,7 +4,8 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { LockTimeoutError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
 import { watching } from "#runtime/execution/blocking.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -46,7 +47,7 @@ const gatedTree = (named: ReturnType<typeof gates>) =>
 const peer = (defaults: ExecutionOptions = {}) =>
   Effect.map(Layer.build(supervisorLayer(defaults)), (context) => Context.get(context, ThreadSupervisor))
 
-const family = Effect.gen(function* () {
+const family = Effect.gen(function* family() {
   const sql = yield* SqlClient
   const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
   const left = (yield* seedChild(root, "assistant")).id
@@ -60,15 +61,17 @@ const replies = (id: string) =>
   SqlClient.use((sql) =>
     Effect.map(
       sql<{ content: string }>`SELECT content FROM messages WHERE thread_id=${id} AND role='assistant' ORDER BY seq`,
-      (rows) => rows.map((message) => message.content),
-    ),
+      (rows) => rows.map((message) => message.content)
+    )
   )
-const entered = (named: ReturnType<typeof gates>, ...names: Array<string>) =>
+const entered = (named: ReturnType<typeof gates>, ...names: string[]) =>
   Effect.promise(() => Promise.all(names.map((name) => named(name).entered.opened)))
 const queued = (id: string, content: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* queued() {
     for (let tries = 0; tries < 1000; tries++) {
-      if ((yield* pending(id)).some((entry) => entry.content === content)) return
+      if ((yield* pending(id)).some((entry) => entry.content === content)) {
+        return
+      }
       yield* Effect.yieldNow
     }
     return yield* Effect.die(new Error(`${content} never queued on ${id}`))
@@ -124,11 +127,13 @@ describe("fix round 1, the durable stop", () => {
         Effect.succeed({
           ...store,
           claim: (...args: Parameters<typeof store.claim>) => {
-            if (args[2] !== undefined && "seq" in args[2]) reclaims++
+            if (args[2] !== undefined && "seq" in args[2]) {
+              reclaims++
+            }
             return store.claim(...args)
           },
-        }),
-      ),
+        })
+      )
     ).pipe(Layer.provideMerge(inMemory))
     const installed = { text: "from the installed script" }
     return Effect.gen(function* () {
@@ -143,8 +148,12 @@ describe("fix round 1, the durable stop", () => {
       yield* other.send(right, "pin the tree", { provider })
       named("left").leave.release()
       yield* Fiber.join(running)
-      for (let tries = 0; tries < 200 && reclaims === 0; tries++) yield* Effect.yieldNow
-      for (let tries = 0; tries < 200; tries++) yield* Effect.yieldNow
+      for (let tries = 0; tries < 200 && reclaims === 0; tries++) {
+        yield* Effect.yieldNow
+      }
+      for (let tries = 0; tries < 200; tries++) {
+        yield* Effect.yieldNow
+      }
       const beforePoll = reclaims
       yield* polls
       const delivery = yield* Fiber.join(sender)
@@ -227,14 +236,14 @@ describe("fix round 1, the durable stop", () => {
       const after = yield* watching(
         { waitId: "fix-round-wait" } as Parameters<typeof watching>[0],
         child,
-        Effect.gen(function* () {
+        Effect.gen(function* after() {
           yield* sql`INSERT INTO holders(id,pid) VALUES('dead-holder',2147483646)`
           yield* runs.claimStart(child, { holder: "dead-holder", flowId: "dead-flow" })
           expect(yield* local.stopAll).toBe(true)
           yield* polls
           yield* settled(child)
           return { held: yield* held(root), pending: yield* pending(child), replies: yield* replies(child) }
-        }),
+        })
       )
       named("parent").leave.release()
       yield* Fiber.join(running)
@@ -244,7 +253,7 @@ describe("fix round 1, the durable stop", () => {
 
   // Audit finding 6: the hold is written before the stop returns. A lock another connection keeps past the busy
   // timeout is retried, and a hold that still cannot be written fails the stop, which holds nothing.
-  for (const failures of [1, 3])
+  for (const failures of [1, 3]) {
     it.effect(
       `item 6 a stop whose hold write is busy ${failures === 1 ? "once retries it" : "every time fails"}`,
       () => {
@@ -258,8 +267,8 @@ describe("fix round 1, the durable stop", () => {
               ...store,
               holdTrees: (threadIds: ReadonlyArray<string>) =>
                 Effect.suspend(() => (busy-- > 0 ? Effect.fail(lockTimeout) : store.holdTrees(threadIds))),
-            }),
-          ),
+            })
+          )
         ).pipe(Layer.provideMerge(inMemory))
         return Effect.gen(function* () {
           const local = yield* ThreadSupervisor
@@ -282,17 +291,18 @@ describe("fix round 1, the durable stop", () => {
           }).toEqual(
             failures === 1
               ? { result: true, held: 1, left: [{ content: "after the stop", wake: 1 }] }
-              : { result: "HoldFailed", held: 0, left: [] },
+              : { result: "HoldFailed", held: 0, left: [] }
           )
         }).pipe(Effect.provide(makeLayer(gatedTree(named).setup, { stores: flaky })))
-      },
+      }
     )
+  }
 })
 
 // Sends to the root with a secret set that only this send and its run hold, stops the run in its model call, and
 // returns a weak reference to the set once the run has settled and the sender has returned.
 const stoppedSend = (local: ThreadSupervisor["Service"], root: string, named: ReturnType<typeof gates>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* stoppedSend() {
     const secrets = new Set(["finding six secret"])
     const sender = yield* Effect.forkChild(local.send(root, "wait:stopped", { secrets }))
     yield* entered(named, "stopped")

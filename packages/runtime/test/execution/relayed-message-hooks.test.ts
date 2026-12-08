@@ -1,12 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHook,
-  defineTool,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -57,7 +51,7 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
         const pending = live.injectMessage(draft)
         draft.content = draft.metadata.note = "reused"
         return { pending }
-      }),
+      })
     )
     const message = yield* Effect.promise(() => created.pending)
     expect(message).toMatchObject({
@@ -71,7 +65,7 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
         const pending = live.updateMessage(message.id, patch)
         patch.content = patch.metadata.edit = "reused"
         return { pending }
-      }),
+      })
     )
     yield* Effect.promise(() => patched.pending)
     expect(seen).toMatchObject([
@@ -114,7 +108,7 @@ it.effect("C36: a classified update id is refused before the first target hook",
       const refused = await attempt(() => live.updateMessage(a.id, { content: "changed" }))
       const accepted = await attempt(() => live.updateMessage(b.id, { content: "changed" }))
       expect({ refused, accepted, seen }).toEqual({ refused: "SecretInValue", accepted: "done", seen: [b.id] })
-      expect(await own.getMessage(a.id)).toMatchObject({ content: "protected" })
+      await expect(own.getMessage(a.id)).resolves.toMatchObject({ content: "protected" })
     })
   }).pipe(Effect.provide(makeLayer(setup)))
 })
@@ -148,27 +142,28 @@ it.effect("C19: only a post-termination handle can inject and refused writes run
       const draft = { role: "system" as const, content: "postmortem" }
       const old = await attempt(() => live.injectMessage(draft))
       const others = []
-      for (const h of [live, fresh])
+      for (const h of [live, fresh]) {
         others.push(
           await attempt(() => h.updateMessage(msg.id, { content: "changed" })),
-          await attempt(() => h.deleteMessage(msg.id)),
+          await attempt(() => h.deleteMessage(msg.id))
         )
+      }
       expect({ old, others, seen }).toEqual({
         old: "ThreadTerminated",
         others: Array(4).fill("ThreadTerminated"),
         seen: [],
       })
       const inserted = await fresh.injectMessage(draft)
-      expect(await own.getMessage(inserted.id)).toMatchObject(draft)
-      expect(await own.getMessage(msg.id)).toMatchObject({ content: "original" })
+      await expect(own.getMessage(inserted.id)).resolves.toMatchObject(draft)
+      await expect(own.getMessage(msg.id)).resolves.toMatchObject({ content: "original" })
       expect(seen).toEqual(["postmortem"])
     })
   }).pipe(Effect.provide(makeLayer(setup)))
 })
 
 it.effect("C32: an active runAgent leaves external writes on the stored agent with no flow", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const tag = (id: string) =>
     defineHook({
       id,
@@ -190,7 +185,7 @@ it.effect("C32: an active runAgent leaves external writes on the stored agent wi
         },
       },
     },
-    { hooks: [tag("original"), tag("active")] },
+    { hooks: [tag("original"), tag("active")] }
   )
   return Effect.gen(function* () {
     const { ref, live } = yield* family
@@ -227,19 +222,19 @@ it.effect("C32: a retained handle runs the new agent's hooks after durable hando
           {
             ...setup,
             agents: (setup.agents ?? []).map((a) =>
-              a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
+              a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
             ),
           },
-          { asker: ["first"], successor: ["second"] },
-        ),
-      ),
-    ),
+          { asker: ["first"], successor: ["second"] }
+        )
+      )
+    )
   )
 })
 
 it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", () => {
-  const errors: string[] = [],
-    visits: string[] = []
+  const errors: string[] = []
+  const visits: string[] = []
   const ping = defineHook({
     id: "ping",
     hook: "before_create_message",
@@ -274,14 +269,14 @@ it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", ()
     expect(errors).toContain("NestedWriteTooDeep")
   }).pipe(
     Effect.provideService(NestedWriteLimit, 2),
-    Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["ping"] }))),
+    Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["ping"] })))
   )
 })
 
 for (const phase of ["before", "after"] as const) {
   it.effect(`C38: abort during ${phase}_create_message preserves earlier writes and reports the insert outcome`, () => {
-    const entered = gate(),
-      release = gate()
+    const entered = gate()
+    const release = gate()
     let receipt: Promise<string> | undefined
     let inserted: Message | undefined
     const hold = async (s: ThreadState) => {
@@ -295,7 +290,9 @@ for (const phase of ["before", "after"] as const) {
             id: "hold",
             hook: "before_create_message",
             execute: async (s, m) => {
-              if (m.content === "deliver") await hold(s)
+              if (m.content === "deliver") {
+                await hold(s)
+              }
               return m
             },
           })
@@ -303,7 +300,9 @@ for (const phase of ["before", "after"] as const) {
             id: "hold",
             hook: "after_create_message",
             execute: async (s, m) => {
-              if (m.content === "deliver") await hold(s)
+              if (m.content === "deliver") {
+                await hold(s)
+              }
             },
           })
     const relay = defineTool({
@@ -327,7 +326,7 @@ for (const phase of ["before", "after"] as const) {
         expect.assert(receipt)
         const delivered = receipt
         expect(yield* Effect.promise(() => Promise.race([delivered, Promise.resolve("still in hook")]))).not.toBe(
-          "still in hook",
+          "still in hook"
         )
       } finally {
         release.release()
@@ -341,7 +340,7 @@ for (const phase of ["before", "after"] as const) {
       if (phase === "after") {
         expect(status).toBe("done")
         expect.assert(inserted)
-        const id = inserted.id
+        const { id } = inserted
         const stored = yield* Effect.promise(() => own.getMessage(id))
         expect(inserted).toEqual(stored)
         expect(yield* rows()).toEqual([{ id: inserted.id }])
@@ -349,7 +348,9 @@ for (const phase of ["before", "after"] as const) {
         expect(status).not.toBe("done")
         expect(yield* rows()).toEqual([])
       }
-      if (status !== "done") yield* Effect.promise(() => live.injectMessage({ role: "user", content: "deliver" }))
+      if (status !== "done") {
+        yield* Effect.promise(() => live.injectMessage({ role: "user", content: "deliver" }))
+      }
       expect(yield* rows()).toHaveLength(1)
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["hold"] }))))
   })
@@ -358,8 +359,8 @@ for (const phase of ["before", "after"] as const) {
 // Fix round 1, S5: the commit redacts every persisted text field a hook can write, not only content and metadata, and
 // keeps the runtime's provenance.
 it.effect("C36: a message commit redacts every text field a target hook wrote and keeps provenance", () => {
-  const entered = gate(),
-    finish = gate()
+  const entered = gate()
+  const finish = gate()
   const label = "audit-fixture-label"
   let file: AttachmentRef | undefined
   const tag = defineHook({
@@ -419,8 +420,8 @@ it.effect("C36: a message commit redacts every text field a target hook wrote an
 })
 
 it.effect("C36: a message commit redacts a classification made while its target hook was running", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const inspect = defineHook({
     id: "inspect",
     hook: "before_create_message",
@@ -453,7 +454,7 @@ it.effect("C36: a message commit redacts a classification made while its target 
 
 // Fix round 1, S2: the member's termination condition is checked at each target hook's entry, so a termination stored
 // after the write's precheck and before its first hook runs no hook and decides the call.
-for (const member of ["injectMessage", "updateMessage"] as const)
+for (const member of ["injectMessage", "updateMessage"] as const) {
   it.effect(`C38: a termination stored after the ${member} precheck runs no target hook`, () => {
     const read = gate(),
       resume = gate()
@@ -492,10 +493,10 @@ for (const member of ["injectMessage", "updateMessage"] as const)
                     read.release()
                     await resume.opened
                   })
-                : Effect.void,
+                : Effect.void
             ),
         }
-      }),
+      })
     ).pipe(Layer.provideMerge(inMemory))
     const setup = withAgentHooks(treeSetup({}, { hooks: [observe] }).setup, { asker: ["observe"] })
     return Effect.gen(function* () {
@@ -506,7 +507,7 @@ for (const member of ["injectMessage", "updateMessage"] as const)
       const receipt = attempt(() =>
         member === "injectMessage"
           ? live.injectMessage({ role: "user", content: "message" })
-          : live.updateMessage(id, { content: "changed" }),
+          : live.updateMessage(id, { content: "changed" })
       )
       try {
         yield* Effect.promise(() => reached(read, receipt, "precheck completed"))
@@ -521,10 +522,11 @@ for (const member of ["injectMessage", "updateMessage"] as const)
       expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).toEqual(["original"])
     }).pipe(Effect.provide(makeLayer(setup, { stores })))
   })
+}
 
 // Fix round 1, S2: a termination of the target interrupts the running target hook as an abort of the chain does, the
 // member's own commit decides its receipt, and the hook's handles authorize no later write.
-for (const phase of ["before", "after"] as const)
+for (const phase of ["before", "after"] as const) {
   it.effect(`C38: target termination ends the running ${phase} hook and fences its later writes`, () => {
     const entered = gate(),
       finish = gate(),
@@ -585,6 +587,7 @@ for (const phase of ["before", "after"] as const)
       })
     }).pipe(Effect.provide(makeLayer(setup)))
   })
+}
 
 // Fix round 2, T4: a hook-chosen id is refused at commit when the full set holds a value of it, inside the insert's
 // transaction and before the uniqueness check, with the HookFailed a live-set refusal gives. A trigger that refuses the
@@ -596,7 +599,7 @@ it.effect("C36: a hook-chosen id that only the full set classifies is refused be
     hook: "before_create_message",
     execute: async (_, draft) => ({ ...draft, id: choice }),
   })
-  const setup = treeSetup({}, { hooks: [choose], agent: { hooks: ["choose"] } }).setup
+  const { setup } = treeSetup({}, { hooks: [choose], agent: { hooks: ["choose"] } })
   return Effect.gen(function* () {
     const { ref, own } = yield* family
     const parent = yield* Effect.promise(() => own.getParentThread())

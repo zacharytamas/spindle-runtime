@@ -7,7 +7,8 @@ import type { WriteContext } from "#runtime/execution/messages.ts"
 import type { ExecutionOptions, ThreadScope } from "#runtime/execution/step.ts"
 import { subagentTools } from "#runtime/execution/subagents.ts"
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
-import { scopeFor, type ToolContext, type ToolEnvironment } from "#runtime/execution/tools.ts"
+import { scopeFor } from "#runtime/execution/tools.ts"
+import type { ToolContext, ToolEnvironment } from "#runtime/execution/tools.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import type { Chain } from "#runtime/store/model.ts"
 
@@ -32,30 +33,34 @@ const ownerOf = (thread: Shared) => (error: SetupError) =>
   thread.refused ? Deferred.doneUnsafe(thread.refused, Effect.fail(error)) : thread.run.failPrompt(error)
 
 // A hook and the tools it invokes share their environment and flow, but each callback owns its own lifetime.
-export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironment>(
+export const makeToolScope = Effect.fnUntraced(function* makeToolScope<T extends ToolEnvironment>(
   thread: Shared,
   turn: T,
   set: HookSet,
   options: ExecutionOptions,
   nested?: Pick<ToolContext, "runPrompt" | "deadlineNanos" | "promptPath">,
-  parent?: WriteContext["parent"],
+  parent?: WriteContext["parent"]
 ) {
   const scope = scopeFor(turn, undefined)
   const executionScope = yield* Effect.scope
-  const generation = thread.run.turns.generation
+  const { generation } = thread.run.turns
   const hooks: HookScope = {
     deadlineNanos: nested?.deadlineNanos,
     execution: thread.run,
     ...(thread.promptCallback && {
       onInterrupt: (call: Callback) =>
-        Effect.gen(function* () {
-          if (!generation.retired.isOpen() || call.finished || call.deadlineNanos === undefined) return
+        Effect.gen(function* onInterrupt() {
+          if (!generation.retired.isOpen() || call.finished || call.deadlineNanos === undefined) {
+            return
+          }
           // M4-3b fix round 3: the cleanup hook's deadline, read on the monotonic clock, not an early platform alarm.
           const expire = Effect.sync(() => {
-            if (!thread.run.signal.aborted) call.expire()
+            if (!thread.run.signal.aborted) {
+              call.expire()
+            }
           })
           yield* Effect.andThen(sleepUntil(call.deadlineNanos), expire).pipe(
-            Effect.forkIn(executionScope, { startImmediately: true }),
+            Effect.forkIn(executionScope, { startImmediately: true })
           )
         }),
     }),

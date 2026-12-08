@@ -1,18 +1,20 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ok, type Scenario } from "#conformance/scenarios/harness.ts"
+import { ok } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const recordContext = (
-  refs: Array<Record<string, unknown>>,
-  argsSeen: Array<Record<string, unknown>>,
+  refs: Record<string, unknown>[],
+  argsSeen: Record<string, unknown>[],
   state: ThreadState,
-  label: string,
+  label: string
 ) => {
   refs.push(state.context)
   argsSeen.push(structuredClone(state.arguments))
-  const trail = (state.context.trail as Array<string> | undefined) ?? []
+  const trail = (state.context.trail as string[] | undefined) ?? []
   trail.push(label)
   state.context.trail = trail
 }
@@ -21,9 +23,9 @@ export const T12: Scenario = {
   name: "T12 (rules 6, 7) shares one mutable state.context across delivery hooks, side A, side B, and nested tools, never leaks into arguments, and resets next run",
   requirements: ["2ea40632", "c487ef3f", "357c07d0", "c2a80b35", "d4e23481"],
   run: async (driver) => {
-    const refs: Array<Record<string, unknown>> = []
-    const argsSeen: Array<Record<string, unknown>> = []
-    const observed: Array<unknown> = []
+    const refs: Record<string, unknown>[] = []
+    const argsSeen: Record<string, unknown>[] = []
+    const observed: unknown[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
@@ -41,15 +43,18 @@ export const T12: Scenario = {
         hook: "after_create_message",
         id: "delivery_after",
         execute: async (state, message) => {
-          if (message.role === "user" && message.content?.startsWith("run "))
+          if (message.role === "user" && message.content?.startsWith("run ")) {
             recordContext(refs, argsSeen, state, `delivery_after:${String(state.context.fromDelivery)}`)
+          }
         },
       }),
       defineHook({
         hook: "after_system_message",
         id: "side_a_sys",
         execute: async (state, system) => {
-          if (state.execution?.stepCount === 0) recordContext(refs, argsSeen, state, "side_a_sys")
+          if (state.execution?.stepCount === 0) {
+            recordContext(refs, argsSeen, state, "side_a_sys")
+          }
           return system
         },
       }),
@@ -58,8 +63,9 @@ export const T12: Scenario = {
         id: "side_b_filter",
         execute: async (state, messages) => {
           recordContext(refs, argsSeen, state, `side_b_filter:${String(state.context.fromInner)}`)
-          if (state.context.fromDelivery === "run 2")
+          if (state.context.fromDelivery === "run 2") {
             observed.push(["side_b_filter:run2", state.context.fromDelivery, state.context.fromInner])
+          }
           return messages
         },
       }),
@@ -75,7 +81,7 @@ export const T12: Scenario = {
       }),
       a_outer: defineTool({
         description: "Outer tool invoking nested tool",
-        uses: ["a_inner"] as Array<string>,
+        uses: ["a_inner"] as string[],
         execute: async (state: ThreadState) => {
           recordContext(refs, argsSeen, state, "a_outer:before")
           await state.invokeTool("a_inner", {})
@@ -91,7 +97,7 @@ export const T12: Scenario = {
             "b_tool",
             state.context.fromDelivery,
             state.context.fromInner,
-            [...(state.context.trail as Array<string>)],
+            [...(state.context.trail as string[])],
           ])
           return ok("reviewed")
         },
@@ -130,7 +136,7 @@ export const T12: Scenario = {
         const run2Refs = refs.slice(run1Count)
         expect(run2Refs.length).toBeGreaterThanOrEqual(3)
         expect(run2Refs.every((ref) => ref === run2Refs[0] && ref !== run1Ref)).toBe(true)
-      },
+      }
     )
     expect(observed).toEqual([
       ["delivery_before", []],

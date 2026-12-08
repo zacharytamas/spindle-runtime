@@ -1,16 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineHook,
-  defineTool,
-  type LLMMessage,
-  ProviderError,
-  type ProviderRequest,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, defineTool, ProviderError } from "@standardagents/spec"
+import type { LLMMessage, ProviderRequest, ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { z } from "zod"
-import { holding, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { holding, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
@@ -21,7 +17,7 @@ import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.
 
 const makeLayer = (setup: Setup, instanceEnv: Readonly<Record<string, string>> = {}) =>
   Layer.mergeAll(registryOf(project(setup)), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
-    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv))),
+    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(instanceEnv)))
   )
 
 describe("Final assembly check and provider boundary (M2b-2)", () => {
@@ -30,7 +26,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () => {
       const secret = "sk-final-98765432"
       const shortSecret = "short07"
-      const observed: Array<ProviderRequest> = []
+      const observed: ProviderRequest[] = []
 
       const hooks = [
         defineHook({
@@ -48,7 +44,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           execute: async (state, messages) => {
             const s = await state.env("LONG_SEC")
             const sh = await state.env("SHORT_SEC")
-            const synthetic: Array<LLMMessage> = [
+            const synthetic: LLMMessage[] = [
               ...messages,
               { role: "system", content: `extra-sys=${s} short=${sh}` },
               { role: "user", content: `user-text=${s} short=${sh}` },
@@ -166,7 +162,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           model: { model: `model-${secret}` },
           prompt: { hooks: ["sys_hook", "prefilter_all_roles"] },
         },
-        { LONG_SEC: secret, SHORT_SEC: shortSecret },
+        { LONG_SEC: secret, SHORT_SEC: shortSecret }
       )
 
       return Effect.gen(function* () {
@@ -278,7 +274,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           })
         }
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("keeps only declared fields of valid reasoning details from matching history", () => {
@@ -336,7 +332,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 role,
                 tool_calls: JSON.stringify([{ id: "one", function: { name: "sample", arguments: "{}" } }]),
               },
-              external,
+              external
             )
             yield* store.insertMessage(
               thread.id,
@@ -348,7 +344,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 content: "done",
               },
               external,
-              linked ? { callerSeq: caller.seq } : {},
+              linked ? { callerSeq: caller.seq } : {}
             )
             const { outcome } = yield* sendMessage(thread.id, "go")
             expect(outcome?.error?.message).toContain("orphan or mismatched tool result")
@@ -359,12 +355,12 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
                 provider,
                 hooks: [filter],
                 prompt: { hooks: [filter.id], includeChat: true, includePastTools: true },
-              }),
-            ),
+              })
+            )
           )
         }
       }
-    }),
+    })
   )
 
   it.effect(
@@ -373,7 +369,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       Effect.gen(function* () {
         const lateSecret = "late-learned-secret-42"
         for (const position of ["filter_messages", "prefilter_llm_history"] as const) {
-          const observed: Array<ProviderRequest> = []
+          const observed: ProviderRequest[] = []
           const hook =
             position === "filter_messages"
               ? defineHook({
@@ -399,7 +395,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               hooks: [hook],
               prompt: { prompt: `System mentions ${lateSecret}.`, hooks: ["learn_late"] },
             },
-            { LATE_KEY: lateSecret },
+            { LATE_KEY: lateSecret }
           )
           yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
@@ -428,7 +424,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(holding([observed, provider.requests], lateSecret), position).toEqual([])
           }).pipe(Effect.provide(live))
         }
-      }),
+      })
   )
 
   it.effect(
@@ -436,7 +432,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () => {
       const secret = "replay-secret-8877"
       let receivedArgs: unknown
-      const observed: Array<ProviderRequest> = []
+      const observed: ProviderRequest[] = []
       const tools = {
         echo_args: defineTool({
           description: "Records its arguments",
@@ -528,7 +524,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           ])
         }
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -536,7 +532,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () =>
       Effect.gen(function* () {
         const callSecret = "call-secret-99887766"
-        const assistantCall = (ids: ReadonlyArray<string>): LLMMessage => ({
+        const assistantCall = (ids: readonly string[]): LLMMessage => ({
           role: "assistant",
           content: null,
           tool_calls: ids.map((id) => ({
@@ -552,7 +548,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           content: "ok",
         })
 
-        const prefilterCases: ReadonlyArray<readonly [string, (base: Array<LLMMessage>) => Array<LLMMessage>]> = [
+        const prefilterCases: readonly (readonly [string, (base: Array<LLMMessage>) => Array<LLMMessage>])[] = [
           ["unanswered call in multi-call group", (base) => [...base, assistantCall(["a", "b"]), toolMsg("a")]],
           ["trailing assistant tool call with no result", (base) => [...base, assistantCall(["a"])]],
           ["orphan tool result", (base) => [...base, toolMsg("orphan")]],
@@ -584,7 +580,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         ]
 
         for (const [label, rewrite] of prefilterCases) {
-          const observed: Array<ProviderRequest> = []
+          const observed: ProviderRequest[] = []
           const hook = defineHook({
             hook: "prefilter_llm_history",
             id: "break_group",
@@ -596,14 +592,16 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const provider = new ScriptedProvider([{ text: "never" }])
           const live = makeLayer(
             { provider, hooks: [hook], prompt: { hooks: ["break_group"] } },
-            { CALL_SECRET: callSecret },
+            { CALL_SECRET: callSecret }
           )
           yield* Effect.gen(function* () {
             const thread = yield* createThread("assistant")
             const delivery = yield* sendMessage(thread.id, "go", {
               observe: (event) =>
                 Effect.sync(() => {
-                  if (event.type === "request") observed.push(event.request)
+                  if (event.type === "request") {
+                    observed.push(event.request)
+                  }
                 }),
             })
             expect(delivery.outcome, label).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -613,7 +611,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(observed, label).toHaveLength(0)
             expect(
               (yield* storedMessages(thread.id)).messages.map((m) => [m.role, m.content]),
-              label,
+              label
             ).toEqual([["user", "go"]])
           }).pipe(Effect.provide(live))
         }
@@ -626,7 +624,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         const tools = {
           noop: defineTool({ description: "Noop", execute: async () => ok("ran") }),
         }
-        const observedFilter: Array<ProviderRequest> = []
+        const observedFilter: ProviderRequest[] = []
         const filterProvider = new ScriptedProvider([
           { toolCalls: [{ id: "c1", name: "noop", arguments: {} }] },
           { text: "never" },
@@ -642,7 +640,9 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const delivery = yield* sendMessage(thread.id, "go", {
             observe: (event) =>
               Effect.sync(() => {
-                if (event.type === "request") observedFilter.push(event.request)
+                if (event.type === "request") {
+                  observedFilter.push(event.request)
+                }
               }),
           })
           expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 1 })
@@ -650,7 +650,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(observedFilter).toHaveLength(1)
           expect((yield* storedMessages(thread.id)).messages.map((m) => m.role)).toEqual(["user", "assistant", "tool"])
         }).pipe(Effect.provide(filterLive))
-      }),
+      })
   )
 
   it.effect("rules 8, 11: accepts valid multi-call tool groups in original and reordered contiguous order", () =>
@@ -684,7 +684,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(provider.requests, label).toHaveLength(1)
         }).pipe(Effect.provide(live))
       }
-    }),
+    })
   )
 
   it.effect(
@@ -776,7 +776,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(delivery.outcome?.modelCalls[0]?.metadata).toBeNull()
           expect(holding(delivery.outcome, secret)).toEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: nonPlainProvider, tools: declares }, { PROV_SEC: secret })))
-      }),
+      })
   )
 
   it.effect("rule 6: an observer that edits the request cannot change what the provider receives", () => {
@@ -786,9 +786,13 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       yield* sendMessage(thread.id, "go", {
         observe: (event) =>
           Effect.sync(() => {
-            if (event.type !== "request") return
+            if (event.type !== "request") {
+              return
+            }
             const first = event.request.messages[0]
-            if (first) first.content = "tampered"
+            if (first) {
+              first.content = "tampered"
+            }
             event.request.messages.push({ role: "tool", toolCallId: "orphan", toolName: "x", content: "x" })
           }),
       })
@@ -802,7 +806,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
   it.effect("rule 6: provider options that cannot be cloned still reach the provider as given", () => {
     const onChunk = () => undefined
     const scripted = new ScriptedProvider([{ text: "done" }])
-    const received: Array<unknown> = []
+    const received: unknown[] = []
     const stream = scripted.stream.bind(scripted)
     scripted.stream = ({ providerOptions, ...request }) => {
       received.push(providerOptions?.onChunk)

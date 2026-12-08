@@ -1,9 +1,10 @@
 import { defineTool } from "@standardagents/spec"
 
 // Lane 7. Each call must be refused with an error that names the path rule.
-const attempts: ReadonlyArray<
-  readonly [string, (state: Parameters<Parameters<typeof defineTool>[0]["execute"]>[0]) => Promise<unknown>]
-> = [
+const attempts: readonly (readonly [
+  string,
+  (state: Parameters<Parameters<typeof defineTool>[0]["execute"]>[0]) => Promise<unknown>,
+])[] = [
   ["../x", (state) => state.writeFile("../x", "x", "text/plain")],
   ["/a/./b", (state) => state.writeFile("/a/./b", "x", "text/plain")],
   ["NUL", (state) => state.writeFile("/a\u0000b", "x", "text/plain")],

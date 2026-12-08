@@ -1,29 +1,23 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, type Layer, type Scope } from "effect"
+import { Effect, FileSystem } from "effect"
+import type { Layer, Scope } from "effect"
 import { PlatformLive } from "#platform"
-import {
-  chat,
-  conformanceModules,
-  fixture,
-  type Session,
-  screen,
-  shell,
-  spindleWith,
-} from "#runtime/test/cli/chat-process.ts"
+import { chat, conformanceModules, fixture, screen, shell, spindleWith } from "#runtime/test/cli/chat-process.ts"
+import type { Session } from "#runtime/test/cli/chat-process.ts"
 import { exists, query, setupWithPrefix, touch, until } from "#runtime/test/cli/processes.ts"
 
 const dir = fixture("subagents")
-const terminal = new URL("./terminal.py", import.meta.url).pathname
+const terminal = new URL("terminal.py", import.meta.url).pathname
 const scenario = (
   name: string,
-  body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>,
-) => it.live(name, () => body().pipe(Effect.timeout("40 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 45000)
+  body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>
+) => it.live(name, () => body().pipe(Effect.timeout("40 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 45_000)
 
 const create = (agent: string) => ({
   toolCalls: [{ name: "subagent_create", arguments: { agent, name: agent, arguments: { topic: "question" } } }],
 })
 const finish = (result: string) => ({ toolCalls: [{ name: "finish", arguments: { result } }] })
-const write = (path: string, byModel: Record<string, ReadonlyArray<unknown>>) =>
+const write = (path: string, byModel: Record<string, readonly unknown[]>) =>
   FileSystem.FileSystem.use((fs) =>
     fs.writeFileString(
       path,
@@ -31,11 +25,11 @@ const write = (path: string, byModel: Record<string, ReadonlyArray<unknown>>) =>
         responses: [{ text: "root settled" }],
         repeat: true,
         byModel: Object.fromEntries(Object.entries(byModel).map(([model, responses]) => [model, { responses }])),
-      }),
-    ),
+      })
+    )
   )
-const setup = (agents: string[], models: Record<string, ReadonlyArray<unknown>> = {}) =>
-  Effect.gen(function* () {
+const setup = (agents: string[], models: Record<string, readonly unknown[]> = {}) =>
+  Effect.gen(function* setup() {
     const files = yield* setupWithPrefix("spindle-human-")
     const script = files.at("initial.json")
     yield* write(script, {
@@ -59,11 +53,11 @@ const promptFor = (rel: string) => new RegExp(`child (${uid}) \\(${rel}\\) await
 const terminalRun = (gate: string, args: string[], env: Record<string, string> = {}) =>
   shell(gate, 'exec python3 "$SPINDLE_TEST_TERMINAL" "$@"', args, { SPINDLE_TEST_TERMINAL: terminal, ...env })
 const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
-  Effect.gen(function* () {
+  Effect.gen(function* shown() {
     const exit = yield* Effect.forkScoped(s.exit)
     yield* until(
       pattern.source,
-      Effect.sync(() => pattern.test(output(s)) || output(s).includes(early) || !!exit.pollUnsafe()),
+      Effect.sync(() => pattern.test(output(s)) || output(s).includes(early) || !!exit.pollUnsafe())
     )
     const found = output(s).match(pattern)
     expect.assert(found, `Expected ${pattern}, command showed:\n${output(s)}`)
@@ -71,13 +65,15 @@ const shown = (s: Session, pattern: RegExp, early = settledRoot) =>
   })
 // A copy of the fixture project whose named files are replaced, for agents and hooks that only one scenario needs.
 const project = (s: { readonly at: (name: string) => string }, files: Record<string, string>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* project() {
     const fs = yield* FileSystem.FileSystem
     const root = s.at("subagents")
     yield* fs.copy(dir, root)
     yield* fs.symlink(conformanceModules, s.at("node_modules"))
     yield* fs.symlink(fixture("queue"), s.at("queue"))
-    for (const [file, text] of Object.entries(files)) yield* fs.writeFileString(`${root}/agents/${file}`, text)
+    for (const [file, text] of Object.entries(files)) {
+      yield* fs.writeFileString(`${root}/agents/${file}`, text)
+    }
     return root
   })
 // An approver whose answer makes it wait on a blocking clerk, which awaits a human in turn.
@@ -111,8 +107,10 @@ for (const file of [true, false]) {
             ? instruction(String(id), "asker", db)
             : `child ${id} awaits a human. The in-memory thread ends with this command.`,
         ])
-        if (file) expect(child?.session_due).toBe("b")
-      }),
+        if (file) {
+          expect(child?.session_due).toBe("b")
+        }
+      })
   )
 }
 scenario("an in-memory command aborts a blocking human wait with the exact diagnostic and exits one", () =>
@@ -122,10 +120,10 @@ scenario("an in-memory command aborts a blocking human wait with the exact diagn
     expect(yield* run.exit, output(run)).toBe(1)
     expect(output(run)).toMatch(
       new RegExp(
-        `(?:^|\\n)(?:spindle: )?child ${uid} awaits a human, and an in-memory thread cannot be answered from another process\\. Run with --db <file>\\.(?:\\n|$)`,
-      ),
+        `(?:^|\\n)(?:spindle: )?child ${uid} awaits a human, and an in-memory thread cannot be answered from another process\\. Run with --db <file>\\.(?:\\n|$)`
+      )
     )
-  }),
+  })
 )
 
 scenario("a file-backed blocking run prints once and receives a child answer committed by a second process", () =>
@@ -134,7 +132,7 @@ scenario("a file-backed blocking run prints once and receives a child answer com
     const run = yield* spindleWith(s.gate, s.args(s.db))
     const id = yield* shown(
       run,
-      new RegExp(`child (${uid}) \\(approver\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`),
+      new RegExp(`child (${uid}) \\(approver\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`)
     )
     const line = instruction(id, "approver", s.db)
     expect(output(run)).toContain(line)
@@ -162,7 +160,7 @@ scenario("a file-backed blocking run prints once and receives a child answer com
     expect(output(other)).not.toContain(`child ${id} (approver) awaits a human`)
     expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "approve" })
     expect(yield* storedResult(s.db, "accepted")).toHaveLength(1)
-  }),
+  })
 )
 
 scenario("the terminal answers successive children in side A and side B perspectives before parent settlement", () =>
@@ -178,17 +176,19 @@ scenario("the terminal answers successive children in side A and side B perspect
       expect(yield* query(s.db, "SELECT run_state FROM threads WHERE parent_id IS NULL")).toEqual([
         { run_state: "running" },
       ])
-      if (rel === "clerk") expect(yield* storedResult(s.db, "signed")).toHaveLength(1)
+      if (rel === "clerk") {
+        expect(yield* storedResult(s.db, "signed")).toHaveLength(1)
+      }
       yield* run.type(`${answer}\n`)
       yield* until(
         "the child's session result",
-        Effect.map(storedResult(s.db, result), (rows) => rows.length === 1),
+        Effect.map(storedResult(s.db, result), (rows) => rows.length === 1)
       )
       expect(yield* answers(s.db, id)).toContainEqual({ role, content: answer })
     }
     expect(yield* run.exit, output(run)).toBe(0)
     expect(output(run)).toContain(settledRoot)
-  }),
+  })
 )
 
 scenario("a stale typed answer refreshes the same child's prompt after a remote answer advances its position", () =>
@@ -218,14 +218,14 @@ scenario("a stale typed answer refreshes the same child's prompt after a remote 
     const line = `child ${id} (approver) awaits a human:`
     yield* until(
       "a refreshed prompt or root settlement",
-      Effect.sync(() => output(run).split(line).length >= 3 || output(run).includes(settledRoot)),
+      Effect.sync(() => output(run).split(line).length >= 3 || output(run).includes(settledRoot))
     )
     expect(output(run).split(line).length).toBeGreaterThanOrEqual(3)
     expect(yield* answers(s.db, id)).not.toContainEqual({ role: "user", content: "outdated approval" })
     yield* run.type("current approval\n")
     expect(yield* run.exit, output(run)).toBe(0)
     expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "current approval" })
-  }),
+  })
 )
 
 scenario("chat serves child output and returns stdin to the root after its blocking human prompt", () =>
@@ -242,15 +242,15 @@ scenario("chat serves child output and returns stdin to the root after its block
     yield* shown(session, /root settled/, "spindle: resume")
     yield* session.type("second root input\n")
     yield* shown(session, /next root reply/, "spindle: resume")
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "child answer" })
     const root = yield* query(
       s.db,
-      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE parent_id IS NULL) AND role='user' AND silent=0 ORDER BY seq",
+      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE parent_id IS NULL) AND role='user' AND silent=0 ORDER BY seq"
     )
     expect(root).toEqual([{ content: "go" }, { content: "second root input" }])
-  }),
+  })
 )
 
 scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat at its prompt", () =>
@@ -263,7 +263,7 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
     try {
       yield* until(
         "held review or parent return",
-        Effect.map(exists(s.at("tool-entered-review")), (seen) => seen || output(session).includes(settledRoot)),
+        Effect.map(exists(s.at("tool-entered-review")), (seen) => seen || output(session).includes(settledRoot))
       )
       expect(yield* exists(s.at("tool-entered-review")), output(session)).toBe(true)
       yield* session.signal("SIGINT")
@@ -277,13 +277,13 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
       yield* until("aborted review", exists(s.at("tool-aborted-review")))
       yield* until(
         "chat to return to its prompt",
-        Effect.sync(() => session.out().endsWith("> ")),
+        Effect.sync(() => session.out().endsWith("> "))
       )
       // The child settles when its tool callback returns, which can be after chat's prompt returns.
       const child = query(s.db, "SELECT run_state,run_reason FROM threads WHERE parent_id IS NOT NULL")
       yield* until(
         "the aborted child to settle",
-        Effect.map(child, (rows) => rows[0]?.run_state === "idle"),
+        Effect.map(child, (rows) => rows[0]?.run_state === "idle")
       )
       expect(yield* child).toEqual([{ run_state: "idle", run_reason: "aborted_by_user" }])
       expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
@@ -292,13 +292,13 @@ scenario("Ctrl-C requests graceful stop, aborts a waited-on run, then exits chat
     } finally {
       yield* touch(s.at("release-review"))
     }
-  }),
+  })
 )
 
 scenario("a creation hook's local wait prompts for its parked grandchild before the root's first send", () =>
   Effect.gen(function* () {
-    const s = yield* setup([]),
-      fs = yield* FileSystem.FileSystem
+    const s = yield* setup([])
+    const fs = yield* FileSystem.FileSystem
     const project = s.at("subagents")
     yield* fs.copy(dir, project)
     yield* fs.symlink(conformanceModules, s.at("node_modules"))
@@ -307,17 +307,17 @@ scenario("a creation hook's local wait prompts for its parked grandchild before 
       `${project}/agents/agents/bootstrap.ts`,
       `export default {
       name:"bootstrap",sideA:{prompt:"lead",subagents:[{agent:"planner",blocking:true}]},
-      sideB:{human:true},hooks:["start_planner"]}`,
+      sideB:{human:true},hooks:["start_planner"]}`
     )
     yield* fs.writeFileString(
       `${project}/agents/hooks/start_planner.ts`,
       `export default {id:"start_planner",hook:"after_thread_created",
-      execute:async state=>{const r=await state.invokeTool("subagent_create",{agent:"planner",name:"plan"});await state.setValue("plan",r)}}`,
+      execute:async state=>{const r=await state.invokeTool("subagent_create",{agent:"planner",name:"plan"});await state.setValue("plan",r)}}`
     )
     yield* fs.writeFileString(
       `${project}/agents/agents/planner.ts`,
       `export default {name:"planner",
-      sideA:{handler:"plan",subagents:[{agent:"clerk",as:"researcher"}]},sideB:{human:true}}`,
+      sideA:{handler:"plan",subagents:[{agent:"clerk",as:"researcher"}]},sideB:{human:true}}`
     )
     const run = yield* terminalRun(s.gate, [
       "run",
@@ -335,11 +335,11 @@ scenario("a creation hook's local wait prompts for its parked grandchild before 
     expect(
       yield* query(
         s.db,
-        "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND role='user' AND silent=0",
-      ),
+        "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND role='user' AND silent=0"
+      )
     ).toEqual([])
     expect(
-      yield* query(s.db, "SELECT session_id,session_due,run_state FROM threads WHERE agent_id='planner'"),
+      yield* query(s.db, "SELECT session_id,session_due,run_state FROM threads WHERE agent_id='planner'")
     ).toMatchObject([{ session_id: expect.any(String), session_due: null, run_state: "idle" }])
     yield* run.type("grandchild approval\n")
     expect(yield* run.exit, output(run)).toBe(0)
@@ -349,7 +349,7 @@ scenario("a creation hook's local wait prompts for its parked grandchild before 
       status: "success",
       result: expect.stringContaining("grandchild approval"),
     })
-  }),
+  })
 )
 
 for (const command of ["run", "chat"] as const) {
@@ -372,16 +372,16 @@ for (const command of ["run", "chat"] as const) {
       yield* session.type("clerk answer\n")
       yield* until(
         "the approver's session result",
-        Effect.map(storedResult(s.db, "nested done"), (rows) => rows.length === 1),
+        Effect.map(storedResult(s.db, "nested done"), (rows) => rows.length === 1)
       )
       expect(yield* answers(s.db, clerk)).toContainEqual({ role: "user", content: "clerk answer" })
       if (command === "chat") {
         yield* shown(session, /root settled/, "spindle: resume")
-        yield* session.type("\x04")
+        yield* session.type("\u0004")
       }
       expect(yield* session.exit, output(session)).toBe(0)
       expect(yield* query(s.db, "SELECT wait_id FROM subagent_waits")).toEqual([])
-    }),
+    })
   )
 }
 
@@ -394,15 +394,12 @@ for (const file of [true, false]) {
         const db = file ? s.db : ":memory:"
         const run = yield* terminalRun(s.gate, s.args(db))
         const id = yield* shown(run, promptFor("approver"))
-        yield* run.type("\x04")
-        if (!file) {
-          expect(yield* run.exit, output(run)).toBe(1)
-          expect(output(run).split(memoryAbortLine(id))).toHaveLength(2)
-        } else {
+        yield* run.type("\u0004")
+        if (file) {
           const line = instruction(id, "approver", db)
           yield* until(
             "the send instruction",
-            Effect.sync(() => output(run).includes(line)),
+            Effect.sync(() => output(run).includes(line))
           )
           const response = s.at("answer.json")
           yield* write(response, { approver: [finish("accepted")] })
@@ -422,9 +419,12 @@ for (const file of [true, false]) {
           expect(yield* run.exit, output(run)).toBe(0)
           expect(output(run).split(line)).toHaveLength(2)
           expect(yield* storedResult(db, "accepted")).toHaveLength(1)
+        } else {
+          expect(yield* run.exit, output(run)).toBe(1)
+          expect(output(run).split(memoryAbortLine(id))).toHaveLength(2)
         }
         expect(output(run).split(`child ${id} (approver) awaits a human:`)).toHaveLength(2)
-      }),
+      })
   )
 }
 
@@ -444,7 +444,7 @@ for (const file of [true, false]) {
       }
       const id = yield* shown(
         session,
-        new RegExp(`child (${uid}) \\(clerk\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`),
+        new RegExp(`child (${uid}) \\(clerk\\) awaits a human\\. Answer with: [^\\n]+ '<answer>'`)
       )
       const other = yield* spindleWith(s.gate, ["send", id, "-m", "approved", "--db", s.db, "--dir", dir])
       expect(yield* other.exit, output(other)).toBe(0)
@@ -454,10 +454,10 @@ for (const file of [true, false]) {
       expect(yield* answers(s.db, id)).not.toContainEqual(expect.objectContaining({ content: "next-root-line" }))
       const recipients = yield* query(
         s.db,
-        "SELECT t.agent_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='next-root-line'",
+        "SELECT t.agent_id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='next-root-line'"
       )
       expect(recipients).toEqual([{ agent_id: "lead" }])
-    }),
+    })
   )
 }
 
@@ -474,16 +474,16 @@ scenario("chat asks for a quiet nonblocking child before the next root input", (
     yield* session.type("approval-for-child\n")
     yield* until(
       "the root prompt after the child's answer",
-      Effect.sync(() => output(session).split(/(?:^|\n)> /).length >= 3),
+      Effect.sync(() => output(session).split(/(?:^|\n)> /).length >= 3)
     )
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     const recipients = yield* query(
       s.db,
-      "SELECT t.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='approval-for-child'",
+      "SELECT t.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.content='approval-for-child'"
     )
     expect(recipients).toEqual([{ id }])
-  }),
+  })
 )
 
 // A root whose creation hook waits on a blocking clerk, so the command has to answer before the thread exists.
@@ -507,10 +507,10 @@ scenario("chat prompts for a creation hook's wait before its first root prompt",
     yield* session.type("creation answer\n")
     yield* shown(session, /(?:^|\n)> /)
     expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(yield* answers(s.db, id)).toContainEqual({ role: "user", content: "creation answer" })
-  }),
+  })
 )
 
 scenario("the first Ctrl-C during a creation hook's wait stops spindle run gracefully", () =>
@@ -530,7 +530,7 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
       s.db,
     ])
     yield* shown(run, promptFor("clerk"))
-    yield* run.type("\x03")
+    yield* run.type("\u0003")
     yield* shown(run, /stopping .*after its current operation/)
     expect(yield* query(s.db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).toEqual([
       { run_reason: null },
@@ -540,11 +540,11 @@ scenario("the first Ctrl-C during a creation hook's wait stops spindle run grace
     expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "creation answer" })
     const sent = yield* query(
       s.db,
-      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND content='first send'",
+      "SELECT content FROM messages WHERE thread_id IN (SELECT id FROM threads WHERE agent_id='bootstrap') AND content='first send'"
     )
     expect(sent).toEqual([])
     expect(output(run)).toMatch(/the message was not sent/)
-  }),
+  })
 )
 
 // Recheck blocker 2: a creation hook's blocking approver whose argument validation holds until the test allows it, so a
@@ -577,21 +577,21 @@ for (const command of ["run", "chat"] as const) {
           ? yield* terminalRun(s.gate, ["run", "bootstrap", "-m", "first send", ...flags, "--hook-timeout", "5"], env)
           : yield* chat(s.gate, ["bootstrap", ...flags], { view: "terminal", env })
       yield* until("argument validation", exists(env.SPINDLE_TEST_VALIDATING))
-      yield* session.type("\x03")
+      yield* session.type("\u0003")
       yield* shown(session, /stopping .*after (?:its|the) current operation/)
       yield* touch(env.SPINDLE_TEST_ALLOW)
       yield* shown(session, promptFor("approver"))
       yield* session.type("approved\n")
       if (command === "chat") {
         yield* shown(session, /(?:^|\n)> /)
-        yield* session.type("\x04")
+        yield* session.type("\u0004")
       }
       expect(yield* session.exit, output(session)).toBe(0)
       expect(yield* planned(s.db)).toMatchObject({ status: "success", result: "finished approval" })
       expect(yield* query(s.db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).not.toContainEqual({
         run_reason: "fatal_error",
       })
-    }),
+    })
   )
 }
 
@@ -606,14 +606,15 @@ for (const file of [true, false]) {
         view: "terminal",
       })
       yield* shown(session, promptFor("clerk"))
-      yield* session.type("\x04")
+      yield* session.type("\u0004")
       expect(yield* session.exit, output(session)).toBe(0)
       expect(output(session)).not.toMatch(/Answer with:|cannot be answered from another process|did not settle/)
-      if (file)
+      if (file) {
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE agent_id='bootstrap'")).not.toContainEqual({
           run_reason: "fatal_error",
         })
-    }),
+      }
+    })
   )
 }
 
@@ -627,9 +628,9 @@ scenario("chat prints a creation hook child's question before its prompt", () =>
     })
     yield* shown(session, promptFor("clerk"))
     expect(output(session)).toMatch(/(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/)
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
-  }),
+  })
 )
 
 // Fix round 3, item 5: a root reply that creation's printer wrote does not print again on the first transcript flush.
@@ -659,16 +660,16 @@ scenario("chat prints a root reply stored during its creation once", () =>
       // The database has no tables until the command migrates it.
       Effect.map(
         Effect.orElseSucceed(query(s.db, "SELECT 1 FROM messages WHERE content=?", [reply]), () => []),
-        (rows) => rows.length === 1,
-      ),
+        (rows) => rows.length === 1
+      )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
     yield* shown(session, /(?:^|\n)> /, "\0")
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).toContain("[elsewhere] Read the opening note.")
     expect(output(session).split(reply)).toHaveLength(2)
-  }),
+  })
 )
 
 // Recheck 3: a root reply that a creation hook corrected after it printed prints again on the first flush.
@@ -695,17 +696,17 @@ scenario("chat prints a root reply that a creation hook corrected after it print
       Effect.map(
         Effect.orElseSucceed(
           query(s.db, "SELECT 1 FROM messages WHERE content=?", ["Root model replied once."]),
-          () => [],
+          () => []
         ),
-        (rows) => rows.length === 1,
-      ),
+        (rows) => rows.length === 1
+      )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
     yield* shown(session, /(?:^|\n)> /, "\0")
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).toContain("Final root reply: shipment postponed.")
-  }),
+  })
 )
 
 // Recheck 4: a redacted root reply that creation's printer wrote does not print again, because the flush compares the
@@ -732,16 +733,16 @@ scenario("chat prints a redacted root reply stored during its creation once", ()
       Effect.map(
         Effect.orElseSucceed(
           query(s.db, "SELECT 1 FROM messages WHERE content=?", ["Root model replied once."]),
-          () => [],
+          () => []
         ),
-        (rows) => rows.length === 1,
-      ),
+        (rows) => rows.length === 1
+      )
     )
     yield* touch(env.SPINDLE_TEST_ALLOW)
     yield* shown(session, /(?:^|\n)> /, "\0")
-    yield* session.type("\x04")
+    yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
     expect(output(session)).not.toContain("model replied")
     expect(output(session).split("Root [redacted] once.")).toHaveLength(2)
-  }),
+  })
 )

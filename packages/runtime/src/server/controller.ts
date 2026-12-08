@@ -5,14 +5,22 @@ import type { ControllerContext } from "@standardagents/spec"
 class NotConvertible extends Error {}
 
 export const converted = (value: unknown): Response => {
-  if (value instanceof Response) return value
-  if (typeof value === "string")
+  if (value instanceof Response) {
+    return value
+  }
+  if (typeof value === "string") {
     return new Response(value, { headers: { "content-type": "text/plain; charset=utf-8" } })
-  if (value instanceof ReadableStream)
+  }
+  if (value instanceof ReadableStream) {
     return new Response(value, { headers: { "content-type": "application/octet-stream" } })
-  if (value === null || value === undefined) return new Response(null, { status: 204 })
+  }
+  if (value === null || value === undefined) {
+    return new Response(null, { status: 204 })
+  }
   const text: unknown = JSON.stringify(value)
-  if (typeof text !== "string") throw new NotConvertible()
+  if (typeof text !== "string") {
+    throw new NotConvertible()
+  }
   return new Response(text, { headers: { "content-type": "application/json" } })
 }
 
@@ -20,5 +28,5 @@ export const converted = (value: unknown): Response => {
 export const controllerContext = (
   base: Pick<ControllerContext, "req" | "caller" | "params">,
   env: { readonly threadId: string; readonly state: unknown },
-  names: Pick<ControllerContext, "agentNames" | "promptNames" | "modelNames" | "handlerNames">,
+  names: Pick<ControllerContext, "agentNames" | "promptNames" | "modelNames" | "handlerNames">
 ): ControllerContext => ({ ...base, url: new URL(base.req.url), env: { ...env }, ...names })

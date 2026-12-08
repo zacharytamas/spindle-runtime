@@ -19,7 +19,7 @@ const earlyClock = (real: Clock.Clock) => {
       alarms.add(alarm)
       return Effect.ensuring(
         Deferred.await(alarm.ring),
-        Effect.sync(() => alarms.delete(alarm)),
+        Effect.sync(() => alarms.delete(alarm))
       )
     })
   const clock: Clock.Clock = Object.assign(Object.create(real), {
@@ -36,7 +36,9 @@ const earlyClock = (real: Clock.Clock) => {
     ring: () => {
       for (const alarm of [...alarms]) {
         const early = alarm.at - now >= 1_000_000n ? 900_000n : 0n
-        if (alarm.at - early > now) now = alarm.at - early
+        if (alarm.at - early > now) {
+          now = alarm.at - early
+        }
         Deferred.doneUnsafe(alarm.ring, Effect.void)
       }
     },
@@ -74,12 +76,12 @@ describe("the request deadline on an early platform clock", () => {
         const answer = yield* Effect.forkChild(Effect.promise(() => app.handle(request)))
         yield* until(
           "the intake's alarm",
-          Effect.sync(() => early.pending() > 0),
+          Effect.sync(() => early.pending() > 0)
         )
         early.ring()
         yield* until(
           "the alarm set again or an answer",
-          Effect.sync(() => early.pending() > 0 || answer.pollUnsafe() !== undefined),
+          Effect.sync(() => early.pending() > 0 || answer.pollUnsafe() !== undefined)
         )
         early.set(arrival)
         offer()
@@ -87,12 +89,13 @@ describe("the request deadline on an early platform clock", () => {
         expect([r.status, yield* json(r)]).toEqual(
           status === 200
             ? [200, { bytes: [65], header: null, method: "POST" }]
-            : [408, body("body_timeout", "Request body timed out.")],
+            : [408, body("body_timeout", "Request body timed out.")]
         )
-      }).pipe(Effect.provide(appLayer())),
+      }).pipe(Effect.provide(appLayer()))
     )
 
     const handled = status === 200 ? 200 : 504
+
     it.live(`answers ${handled} to a handler that returns at ${arrival} ms of ${TIMEOUT_MS}`, () =>
       Effect.gen(function* () {
         const { gate, at } = yield* setup
@@ -104,20 +107,20 @@ describe("the request deadline on an early platform clock", () => {
         const answer = yield* Effect.forkChild(app.call("fault/resolve", { headers: { "x-detail": marker } }))
         yield* until(
           "the handler and its alarm",
-          Effect.map(exists(at("entered")), (in_) => in_ && early.pending() > 0),
+          Effect.map(exists(at("entered")), (in_) => in_ && early.pending() > 0)
         )
         early.ring()
         yield* until(
           "the alarm set again or an answer",
-          Effect.sync(() => early.pending() > 0 || answer.pollUnsafe() !== undefined),
+          Effect.sync(() => early.pending() > 0 || answer.pollUnsafe() !== undefined)
         )
         early.set(arrival)
         yield* touch(at("release"))
         const r = yield* Fiber.join(answer)
         expect([r.status, handled === 200 ? yield* text(r) : yield* json(r)]).toEqual(
-          handled === 200 ? [200, marker] : [504, body("endpoint_timeout", "Endpoint timed out.")],
+          handled === 200 ? [200, marker] : [504, body("endpoint_timeout", "Endpoint timed out.")]
         )
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
     )
   }
 
@@ -144,7 +147,7 @@ describe("the request deadline on an early platform clock", () => {
         stored: null,
         answer: [504, body("endpoint_timeout", "Endpoint timed out.")],
       })
-    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
   )
 })
 
@@ -153,7 +156,7 @@ describe("the request deadline on an early platform clock", () => {
 // ends incomplete instead of completing a 200, the request's signal aborts, and the log names the timeout.
 describe("the response body on an early platform clock", () => {
   it.live("ends a body whose last chunk and end arrive once the clock has passed the deadline", () => {
-    const logs: Array<string> = []
+    const logs: string[] = []
     return Effect.gen(function* () {
       const { gate, at } = yield* setup
       vi.stubEnv("SPINDLE_GATE_DIR", gate)
@@ -169,15 +172,15 @@ describe("the response body on an early platform clock", () => {
       ])
       yield* until(
         "the body's alarm",
-        Effect.sync(() => early.pending() > 0),
+        Effect.sync(() => early.pending() > 0)
       )
       early.set(TIMEOUT_MS)
       yield* touch(at("release"))
       const rest = yield* Effect.promise(() =>
         reader.read().then(
           (next) => (next.done ? "done" : new TextDecoder().decode(next.value)),
-          () => "ended incomplete",
-        ),
+          () => "ended incomplete"
+        )
       )
       yield* until("the request signal to abort", exists(at("aborted")))
       expect({
@@ -197,20 +200,20 @@ describe("the span deadline on an early platform clock", () => {
     Effect.gen(function* () {
       const early = earlyClock(yield* Clock.Clock)
       const span = yield* Effect.forkChild(
-        Effect.exit(spanned(99_900_000n, Effect.never)).pipe(Effect.provideService(Clock.Clock, early.clock)),
+        Effect.exit(spanned(99_900_000n, Effect.never)).pipe(Effect.provideService(Clock.Clock, early.clock))
       )
       yield* until(
         "the span's alarm",
-        Effect.sync(() => early.pending() > 0),
+        Effect.sync(() => early.pending() > 0)
       )
       early.ring()
       yield* until(
         "the alarm set again or the span's end",
-        Effect.sync(() => early.pending() > 0 || span.pollUnsafe() !== undefined),
+        Effect.sync(() => early.pending() > 0 || span.pollUnsafe() !== undefined)
       )
       expect(span.pollUnsafe()).toBeUndefined()
       early.ring()
       expect(yield* Fiber.join(span)).toEqual(Exit.fail(new HandleExpired()))
-    }),
+    })
   )
 })

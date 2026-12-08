@@ -15,9 +15,9 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C24: an idle target runs once and busy or terminated targets reject before entry", () => {
-  const entered = gate(),
-    release = gate(),
-    calls: string[] = []
+  const entered = gate()
+  const release = gate()
+  const calls: string[] = []
   const hold = defineTool({
     description: "Identify the claimed target",
     execute: async (s) => {
@@ -76,7 +76,7 @@ it.effect("C24: classified arguments reject before a claim and public arguments 
         const pending = live.invokeTool("record", args)
         args.note = "reused"
         return { pending }
-      }),
+      })
     )
     expect(yield* Effect.promise(() => pending)).toEqual(ok("original"))
     expect(seen).toEqual([{ note: "original" }])
@@ -85,8 +85,8 @@ it.effect("C24: classified arguments reject before a claim and public arguments 
 })
 
 it.effect("C36: a classification made during handoff preflight prevents the arguments commit", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const schema = z.object({
     note: z.string().refine(async (v) => {
       if (v === secret) {
@@ -173,13 +173,13 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
   let switchOnClaim: string | undefined
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
-      const runs = yield* RunStore,
-        threads = yield* ThreadStore
+    Effect.gen(function* stores() {
+      const runs = yield* RunStore
+      const threads = yield* ThreadStore
       return {
         ...runs,
         claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
-          Effect.gen(function* () {
+          Effect.gen(function* claimDirect() {
             if (args[0] === switchOnClaim) {
               switchOnClaim = undefined
               yield* threads.setAgent(args[0], "changed/owner", {}, external, null).pipe(Effect.orDie)
@@ -187,7 +187,7 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
             return yield* runs.claimDirect(...args)
           }),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, ref } = yield* family
@@ -204,10 +204,10 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
 // Fix round 1, S7: each link carries its thread's known declarations. A direct run on the middle thread is a new writer,
 // and its write to the root still classifies the first caller's text row by the name that caller declares secret.
 it.effect("C36: a new writer keeps the declared secret names of earlier chain links", () => {
-  const entered = gate(),
-    finish = gate()
-  const label = "classification-fixture",
-    setting = "CHILD_LABEL"
+  const entered = gate()
+  const finish = gate()
+  const label = "classification-fixture"
+  const setting = "CHILD_LABEL"
   const post = defineTool({
     description: "Send a notice to the root",
     execute: async (s) => {
@@ -236,7 +236,7 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
             ...p,
             variables: [{ name: setting, type: "secret", required: false, description: "fixture label" }],
           })
-        : p,
+        : p
     ),
   }
   return Effect.gen(function* () {
@@ -261,27 +261,28 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
 // for it and its current agent's. The child's tool declares a variable its agent does not, and a crossing back to the
 // child keeps that declaration, so a text value under the name is refused in the acknowledgement it carries.
 it.effect("C36: a crossing back to an earlier writer keeps its tool-only declaration", () => {
-  const entered = gate(),
-    finish = gate()
-  const name = "OPTIONAL_MARKER",
-    sample = "review-fixture"
-  let classified: boolean | undefined, refusal: string | undefined
+  const entered = gate()
+  const finish = gate()
+  const name = "OPTIONAL_MARKER"
+  const sample = "review-fixture"
+  let classified: boolean | undefined
+  let refusal: string | undefined
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const store = yield* RunStore
       return {
         ...store,
         precheck: (...args: Parameters<typeof store.precheck>) =>
           Effect.tap(store.precheck(...args), (full) =>
-            Effect.gen(function* () {
+            Effect.gen(function* precheck() {
               classified = full.has(sample)
               const decision = yield* Effect.result(store.refuseHeld(args[1], sample))
               refusal = Result.isFailure(decision) ? decision.failure._tag : "accepted"
-            }),
+            })
           ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   const post = defineTool({
     description: "Return an acknowledgement to the child",

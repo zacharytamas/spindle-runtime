@@ -1,4 +1,5 @@
-import { defineAgent, type ThreadState } from "@standardagents/spec"
+import { defineAgent } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { expect } from "vitest"
 import type { gate } from "#conformance/scenarios/harness.ts"
@@ -27,7 +28,7 @@ export async function reached(point: ReturnType<typeof gate>, pending: Promise<u
 }
 
 export const recover = (filename: string, id: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* recover() {
     const peer = yield* spawn(filename.slice(0, filename.lastIndexOf("/")), main, [
       "recover",
       id,

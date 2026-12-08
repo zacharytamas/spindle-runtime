@@ -12,5 +12,5 @@ export default defineThreadEndpoint(
         ["set-cookie", "ui=compact; Path=/settings"],
       ],
     }),
-  { access: "public" },
+  { access: "public" }
 )

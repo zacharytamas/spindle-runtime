@@ -8,16 +8,16 @@ const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 const allowed = "packages/runtime/test/cli/processes.ts"
 
-const collectSources = (
-  root: string,
-): Effect.Effect<ReadonlyArray<string>, unknown, FileSystem.FileSystem | Path.Path> =>
+const collectSources = (root: string): Effect.Effect<readonly string[], unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const entries = yield* fs.readDirectory(root)
-    const found: Array<string> = []
+    const found: string[] = []
     for (const entry of entries) {
-      if (skippedDirectories.has(entry)) continue
+      if (skippedDirectories.has(entry)) {
+        continue
+      }
       const full = path.join(root, entry)
       const info = yield* fs.stat(full)
       if (info.type === "Directory") {
@@ -29,7 +29,7 @@ const collectSources = (
     return found
   })
 
-const cloneSites = (source: string): ReadonlyArray<number> =>
+const cloneSites = (source: string): readonly number[] =>
   source.split("\n").flatMap((line, index) => (clone.test(line) ? [index + 1] : []))
 
 describe("shared storeProbe path", () => {
@@ -52,12 +52,14 @@ describe("shared storeProbe path", () => {
         (file) =>
           Effect.map(fs.readFileString(file), (source) => {
             const relative = path.relative(root, file)
-            if (relative === allowed) return []
+            if (relative === allowed) {
+              return []
+            }
             return cloneSites(source).map((line) => `${relative}:${line}`)
           }),
-        { concurrency: "unbounded" },
+        { concurrency: "unbounded" }
       )
       expect(findings.flat()).toEqual([])
-    }).pipe(Effect.provide(PlatformLive)),
+    }).pipe(Effect.provide(PlatformLive))
   )
 })

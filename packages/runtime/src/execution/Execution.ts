@@ -1,5 +1,6 @@
 import type { AttachmentRef } from "@standardagents/spec"
-import { Cause, Deferred, Effect, Exit, type Fiber, Latch, Scheduler, type Scope, Semaphore } from "effect"
+import { Cause, Deferred, Effect, Exit, Latch, Scheduler, Semaphore } from "effect"
+import type { Fiber, Scope } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { ProviderFailure } from "#runtime/execution/call.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
@@ -8,16 +9,13 @@ import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import { atRuntimeCap } from "#runtime/execution/stop-rules.ts"
 import type { PromptError } from "#runtime/execution/tools.ts"
-import {
-  type HandlerSideValue,
-  type PromptSideValue,
-  SetupError,
-  type Side,
-  type SideValue,
-} from "#runtime/execution/turn.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import type { HandlerSideValue, PromptSideValue, Side, SideValue } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import { FlowEnded, type ThreadNotFound } from "#runtime/store/model.ts"
-import { RunStore, type UpwardFacts } from "#runtime/store/RunStore.ts"
+import { FlowEnded } from "#runtime/store/model.ts"
+import type { ThreadNotFound } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import type { UpwardFacts } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -57,7 +55,9 @@ function failure(cause: Cause.Cause<{ readonly message: string }>, direct = fals
     }
   }
   const e = found.success
-  if (e instanceof FlowEnded) return e
+  if (e instanceof FlowEnded) {
+    return e
+  }
   const error =
     e instanceof ProviderFailure
       ? {
@@ -81,7 +81,9 @@ class AgentGeneration {
     this.#prompts++
     this.drained.closeUnsafe()
     return () => {
-      if (--this.#prompts === 0) this.drained.openUnsafe()
+      if (--this.#prompts === 0) {
+        this.drained.openUnsafe()
+      }
     }
   }
 }
@@ -98,7 +100,7 @@ class TurnController {
         secrets: ThreadScope["secrets"]
         args: Record<string, unknown>
         entry: import("#runtime/execution/turn.ts").ToolEntry | undefined
-        attachments: ReadonlyArray<AttachmentRef>
+        attachments: readonly AttachmentRef[]
         previous: AgentGeneration
       }
     | undefined
@@ -153,7 +155,7 @@ export class Execution {
   directSide?: Side
   // Fix round 1, S3: the flows whose settlement depends on this run, the chain of the direct call that claimed it. A
   // blocking call the run makes names them as waiters, in its initialization too (rule C34).
-  callers: ReadonlyArray<string> = []
+  callers: readonly string[] = []
   get currentSide() {
     return this.directSide ?? this.turns.active?.side ?? "a"
   }
@@ -164,7 +166,7 @@ export class Execution {
   #completedTurns = 0
   #stopSession: { side: Side; reason: SessionReason; upward: SessionUpward } | undefined
   #delivered: string | undefined
-  readonly #served: Array<{ readonly threadId: string; readonly flowId: string }> = []
+  readonly #served: { readonly threadId: string; readonly flowId: string }[] = []
   // Fix round 2: the names a direct run's prepared definitions declare secret. A turn-driven run reads its agent scope's.
   #declared: ReadonlySet<string> | undefined
   // Review finding 6: the sequence and text of the last reply that side A's own prompt wrote in this run.
@@ -188,7 +190,7 @@ export class Execution {
     onTake?: (seq: number, run: Execution) => void,
     directWatermark?: number,
     start = false,
-    secrets: Set<string> = new Set(),
+    secrets = new Set<string>()
   ) {
     this.directWatermark = directWatermark
     this.#onTake = onTake
@@ -216,7 +218,7 @@ export class Execution {
     return this.#delivered
   }
   // Ownership decision 2 and review R8: the child runs that served only this run's deleted waits, read after the commit.
-  get served(): ReadonlyArray<{ readonly threadId: string; readonly flowId: string }> {
+  get served(): readonly { readonly threadId: string; readonly flowId: string }[] {
     return this.#served
   }
   recordTaken(seq: number) {
@@ -239,11 +241,14 @@ export class Execution {
     return Effect.gen({ self: this }, function* () {
       const completed = yield* (yield* RunStore).completeTurn(threadId, this.flowId, view !== undefined)
       this.#completedTurns++
-      if (view) view.turnStartSeq = Math.max(view.turnStartSeq, completed.last_seq + 1)
-      if (limit !== undefined && completed.session_turns >= limit)
+      if (view) {
+        view.turnStartSeq = Math.max(view.turnStartSeq, completed.last_seq + 1)
+      }
+      if (limit !== undefined && completed.session_turns >= limit) {
         this.#sessionEnd = { status: "idle", reason: "max_session_turns", continueIfQueued: false }
-      else if (limit === undefined && this.#completedTurns >= turnCap)
+      } else if (limit === undefined && this.#completedTurns >= turnCap) {
         this.#sessionEnd = { status: "idle", reason: "max_total_turns" }
+      }
       return this.#sessionEnd
     }).pipe(Effect.uninterruptible)
   }
@@ -262,16 +267,19 @@ export class Execution {
     this.#stopRequested.openUnsafe()
   }
   get abortEnd() {
-    if (this.#stop === undefined && this.#stopSession)
+    if (this.#stop === undefined && this.#stopSession) {
       return {
         status: this.#stopSession.reason === "session_fail" ? ("failed" as const) : ("idle" as const),
         reason: this.#stopSession.reason,
       }
+    }
     return { status: "idle", reason: this.#stop === "user" ? "aborted_by_user" : "aborted" } as const
   }
   requestStop(by: Side | "user" = "user") {
     // A stop taken while the run waits for its callbacks keeps the run's outcome and leaves queued work queued.
-    if (this.#phase !== "running" && this.#phase !== "waiting") return false
+    if (this.#phase !== "running" && this.#phase !== "waiting") {
+      return false
+    }
     this.#stop ??= by
     this.#stopRequested.openUnsafe()
     return true
@@ -282,18 +290,24 @@ export class Execution {
   track(operation: string) {
     const token = Symbol()
     this.#pending.set(token, operation)
-    if (this.#phase !== "dropping") this.#released.closeUnsafe()
+    if (this.#phase !== "dropping") {
+      this.#released.closeUnsafe()
+    }
     return () => {
       this.#pending.delete(token)
       this.#releaseIfReady()
     }
   }
   #releaseIfReady() {
-    if (this.#phase === "dropping" || !this.#pending.size) this.#released.openUnsafe()
+    if (this.#phase === "dropping" || !this.#pending.size) {
+      this.#released.openUnsafe()
+    }
   }
   get settledCallbacks() {
     return Effect.gen({ self: this }, function* () {
-      while (this.#phase !== "dropping" && this.#pending.size) yield* this.#released.await
+      while (this.#phase !== "dropping" && this.#pending.size) {
+        yield* this.#released.await
+      }
     })
   }
   get waitingOn() {
@@ -326,7 +340,9 @@ export class Execution {
       this.#phase = mode === "hold" && this.#phase !== "dropping" ? "holding" : "dropping"
       this.#exiting ||= mode === "exit"
       this.#releaseIfReady()
-      if (waiting) this.#abort.abort()
+      if (waiting) {
+        this.#abort.abort()
+      }
     }
     this.#fiber?.interruptUnsafe()
     return this.settlement
@@ -339,15 +355,21 @@ export class Execution {
       if (operation !== undefined && this.#phase === "running") {
         this.#phase = "waiting"
         const notified = yield* Effect.exit(Effect.interruptible(Effect.suspend(() => notify(operation))))
-        if (Exit.isFailure(notified) && !Cause.hasInterruptsOnly(notified.cause)) notificationError = notified.cause
+        if (Exit.isFailure(notified) && !Cause.hasInterruptsOnly(notified.cause)) {
+          notificationError = notified.cause
+        }
       }
       if (this.#phase === "holding" || this.#phase === "dropping") {
         this.#abort.abort()
         // Return control to the abort caller before publishing the outcome.
         yield* Effect.yieldNow
       }
-      while (this.#phase !== "dropping" && this.#pending.size) yield* this.#released.await
-      if (this.#phase === "waiting") this.#phase = "running"
+      while (this.#phase !== "dropping" && this.#pending.size) {
+        yield* this.#released.await
+      }
+      if (this.#phase === "waiting") {
+        this.#phase = "running"
+      }
       return notificationError
     })
   }
@@ -361,7 +383,7 @@ export class Execution {
       this.#stopSession?.reason ?? (this.#sessionEnd?.reason === "max_session_turns" ? "max_session_turns" : undefined)
     return {
       sessionAction,
-      due: end.due !== undefined ? end.due : toHuman.has(end.reason) ? human : null,
+      due: end.due === undefined ? (toHuman.has(end.reason) ? human : null) : end.due,
       startFailed: this.#start && end.status === "failed",
       delivered: (parentId: string) => {
         this.#delivered = parentId
@@ -378,7 +400,7 @@ export class Execution {
   #settle(store: RunStore["Service"], threadId: string, end: End | FlowEnded, stepCap: number) {
     // Ownership decision 2 and review R8: the served child runs publish only once the settlement has committed, so a
     // rolled-back settlement cancels none.
-    const served: Array<{ readonly threadId: string; readonly flowId: string }> = []
+    const served: { readonly threadId: string; readonly flowId: string }[] = []
     const settle =
       end instanceof FlowEnded
         ? Effect.succeed(end.why)
@@ -404,28 +426,32 @@ export class Execution {
               served: (threadId, flowId) => {
                 served.push({ threadId, flowId })
               },
-            },
+            }
           )
     // A poll must not observe the released claim between SQLite commit and this local transition.
     return settle.pipe(
       Effect.map((settlement) => {
         this.#served.push(...served)
-        if (settlement === "terminated" || settlement === "superseded") this.displaced = settlement
+        if (settlement === "terminated" || settlement === "superseded") {
+          this.displaced = settlement
+        }
         return { settlement, phase: this.#phase }
       }),
       Effect.onExit((exit) =>
         Effect.sync(() => {
-          if (Exit.isFailure(exit) || exit.value.settlement !== "continue") this.#phase = "ended"
-        }),
+          if (Exit.isFailure(exit) || exit.value.settlement !== "continue") {
+            this.#phase = "ended"
+          }
+        })
       ),
-      Effect.provideService(Scheduler.PreventSchedulerYield, true),
+      Effect.provideService(Scheduler.PreventSchedulerYield, true)
     )
   }
 
   #proposeEnd(
     exit: Exit.Exit<End, { readonly message: string }>,
     interrupted: boolean,
-    notify: NonNullable<ExecutionOptions["onHold"]>,
+    notify: NonNullable<ExecutionOptions["onHold"]>
   ) {
     return Effect.gen({ self: this }, function* () {
       const proposed = Exit.isSuccess(exit)
@@ -438,7 +464,9 @@ export class Execution {
         return proposed
       }
       const notificationError = yield* this.#waitForCallbacks(notify)
-      if (interrupted && this.#sessionEnd) return this.#sessionEnd
+      if (interrupted && this.#sessionEnd) {
+        return this.#sessionEnd
+      }
       return (
         (this.directSide && this.#stop && proposed.status === "idle" ? this.abortEnd : undefined) ??
         (this.#stopSession ? this.abortEnd : notificationError ? failure(notificationError) : proposed)
@@ -447,7 +475,9 @@ export class Execution {
   }
 
   #shouldRestart(phase: string, end: End) {
-    if (phase === "dropping" || end.status !== "idle" || atRuntimeCap(end.reason)) return false
+    if (phase === "dropping" || end.status !== "idle" || atRuntimeCap(end.reason)) {
+      return false
+    }
     return phase === "holding" || this.directWatermark !== undefined
   }
 
@@ -467,7 +497,9 @@ export class Execution {
         const proposed = this.#promptFailure ? failure(Cause.fail(this.#promptFailure), true) : boundary
         const end: End = proposed instanceof FlowEnded ? settledAs[proposed.why] : proposed
         const { settlement, phase } = yield* this.#settle(store, threadId, proposed, stepCap)
-        if (settlement === "continue") continue
+        if (settlement === "continue") {
+          continue
+        }
         const result = settlement === "settled" ? end : settledAs[settlement]
         // A run that ended at the step cap leaves queued work for the next trigger, whatever ended its wait.
         const restart = settlement === "settled" && this.#shouldRestart(phase, end)
@@ -480,7 +512,7 @@ export class Execution {
                 Effect.catchCauseIf(Cause.hasInterruptsOnly, () => {
                   this.#abort.abort()
                   return report(result, true)
-                }),
+                })
               )
         return { outcome, restart, settlement }
       }
@@ -494,14 +526,17 @@ export class Execution {
     resume: Effect.Effect<unknown, never, R>,
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
-    reclaim: Effect.Effect<void, never, R> = Effect.void,
+    reclaim: Effect.Effect<void, never, R> = Effect.void
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
-    const publish = Effect.gen({ self: this }, function* () {
+    const publish = Effect.gen({ self: this }, function* publish() {
       const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
       // Ownership decision 6: work left behind with a wake starts the thread again.
-      if (restart) yield* resume
-      else if (!this.#exiting && (settlement === "settled" || settlement === "capped")) yield* reclaim
+      if (restart) {
+        yield* resume
+      } else if (!this.#exiting && (settlement === "settled" || settlement === "capped")) {
+        yield* reclaim
+      }
       return outcome
     }).pipe(
       Effect.onExit((exit) => {
@@ -510,11 +545,13 @@ export class Execution {
         this.turns.handlerScopes.clear()
         remove()
         return Deferred.done(this.#done, exit)
-      }),
+      })
     )
     return Effect.map(Effect.forkIn(Effect.scoped(publish), scope, { uninterruptible: true }), (fiber) => {
       this.#fiber = fiber
-      if (this.#phase === "holding" || this.#phase === "dropping") fiber.interruptUnsafe()
+      if (this.#phase === "holding" || this.#phase === "dropping") {
+        fiber.interruptUnsafe()
+      }
     })
   }
 }

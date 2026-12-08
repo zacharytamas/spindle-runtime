@@ -1,29 +1,45 @@
 import type { PackageSignature } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Predicate, Result, SemVer } from "effect"
 import { readDefinition } from "#platform"
-import { type Issue, issue, KINDS, type Package, pluralKind } from "#runtime/registry/definition.ts"
+import { issue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
+import type { Issue, Package } from "#runtime/registry/definition.ts"
 import type { DiscoveredEndpoint } from "#runtime/registry/endpoints.ts"
-import { type Discovered, type ImportFile, loadFailure } from "#runtime/registry/load-error.ts"
+import { loadFailure } from "#runtime/registry/load-error.ts"
+import type { Discovered, ImportFile } from "#runtime/registry/load-error.ts"
 import { packageEntry } from "#runtime/registry/package-entry.ts"
 import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 type Source = PackageSignature["source"]
 
-const isStringArray = (value: unknown): value is Array<string> => {
-  if (!Array.isArray(value)) return false
+const isStringArray = (value: unknown): value is string[] => {
+  if (!Array.isArray(value)) {
+    return false
+  }
   for (let index = 0; index < value.length; index++) {
-    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") return false
+    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") {
+      return false
+    }
   }
   return true
 }
 
 // PackedMeta.packageId is the npm name or a local identifier, so it may differ from the package.json name.
 const metaProblem = (meta: unknown): string | undefined => {
-  if (!Predicate.isObject(meta)) return "exports no __meta object"
-  if (typeof meta.packageId !== "string" || meta.packageId === "") return "has no __meta.packageId"
-  if (typeof meta.version !== "string") return "has no __meta.version string"
-  if (!isStringArray(meta.entryAgents)) return "has no __meta.entryAgents array of agent names"
-  if (typeof meta.packedAt !== "number") return "has no __meta.packedAt timestamp"
+  if (!Predicate.isObject(meta)) {
+    return "exports no __meta object"
+  }
+  if (typeof meta.packageId !== "string" || meta.packageId === "") {
+    return "has no __meta.packageId"
+  }
+  if (typeof meta.version !== "string") {
+    return "has no __meta.version string"
+  }
+  if (!isStringArray(meta.entryAgents)) {
+    return "has no __meta.entryAgents array of agent names"
+  }
+  if (typeof meta.packedAt !== "number") {
+    return "has no __meta.packedAt timestamp"
+  }
   return undefined
 }
 
@@ -34,30 +50,36 @@ const declaredEntries = (name: string, manifest: Record<string, unknown>) => {
   return isStringArray(listed) ? listed.map((agent) => `${name}/${agent}`) : []
 }
 
-const checkEntryAgents = (pkg: Package, issues: Array<Issue>) => {
+const checkEntryAgents = (pkg: Package, issues: Issue[]) => {
   const manifest = pkg.manifest.standardagent
-  if (!Predicate.isObject(manifest) || !isStringArray(manifest.entryAgents)) return
+  if (!Predicate.isObject(manifest) || !isStringArray(manifest.entryAgents)) {
+    return
+  }
   const declared = new Set(manifest.entryAgents)
   const exported = new Set(pkg.entryAgents)
-  if (declared.size !== exported.size || someIndex([...exported], (name) => !declared.has(name)))
+  if (declared.size !== exported.size || someIndex([...exported], (name) => !declared.has(name))) {
     issues.push(
       issue(
         "package_entry_agents_mismatch",
         pkg.manifestFile,
         "standardagent.entryAgents",
         "The package.json entryAgents and __meta.entryAgents lists name different agents",
-        "warning",
-      ),
+        "warning"
+      )
     )
+  }
 }
 
 const withSignature = (definition: unknown, signature: PackageSignature): unknown => {
-  if (Array.isArray(definition)) return Object.assign([...definition], { __package: signature })
-  if (Predicate.isObject(definition))
+  if (Array.isArray(definition)) {
+    return Object.assign([...definition], { __package: signature })
+  }
+  if (Predicate.isObject(definition)) {
     return Object.create(Object.getPrototypeOf(definition), {
       ...Object.getOwnPropertyDescriptors(definition),
       __package: { value: signature, writable: true, enumerable: true, configurable: true },
     })
+  }
   return definition
 }
 
@@ -66,16 +88,20 @@ const loading = (file: string, name: string, at: string, loader: unknown) =>
   readDefinition(
     file,
     async () => {
-      if (typeof loader !== "function") throw new TypeError(`${at} is not a loader function`)
+      if (typeof loader !== "function") {
+        throw new TypeError(`${at} is not a loader function`)
+      }
       const pending: unknown = loader()
       const then = typeof pending === "object" && pending !== null ? Reflect.get(pending, "then") : undefined
-      if (typeof then !== "function") throw new TypeError(`${at} returns a value, not a Promise`)
+      if (typeof then !== "function") {
+        throw new TypeError(`${at} returns a value, not a Promise`)
+      }
       return (await pending) as unknown
     },
     (cause) => {
       const prefix = `${name} ${at} failed to load: `
       return loadFailure(cause, file, at, prefix, prefix + describeCause(cause))
-    },
+    }
   )
 
 // Packaging, "Packed Thread Endpoints": an optional registry whose keys are endpoint paths with a method suffix, mounted
@@ -84,10 +110,12 @@ const collectEndpoints = (
   pkg: Package,
   name: string,
   loaders: unknown,
-  endpoints: Array<DiscoveredEndpoint>,
-  issues: Array<Issue>,
+  endpoints: DiscoveredEndpoint[],
+  issues: Issue[]
 ) => {
-  if (loaders === undefined) return
+  if (loaders === undefined) {
+    return
+  }
   if (!Predicate.isObject(loaders)) {
     const message = `${name} exports threadEndpoints that is not an object of loaders`
     issues.push(issue("package_invalid", pkg.file, "threadEndpoints", message))
@@ -103,14 +131,16 @@ const collectDefinitions = (
   pkg: Package,
   name: string,
   exports: Record<string, unknown>,
-  definitions: Array<Discovered>,
-  issues: Array<Issue>,
+  definitions: Discovered[],
+  issues: Issue[]
 ) => {
   const { file, signature } = pkg
   for (const kind of KINDS) {
     const plural = pluralKind(kind)
     const loaders = exports[plural]
-    if (loaders === undefined && kind === "effect") continue
+    if (loaders === undefined && kind === "effect") {
+      continue
+    }
     if (!Predicate.isObject(loaders)) {
       issues.push({
         code: "package_invalid",
@@ -140,12 +170,12 @@ const collectDefinitions = (
   }
 }
 
-export const packageDirs = Effect.fn(function* (root: string, source: Source) {
+export const packageDirs = Effect.fn(function* packageDirs(root: string, source: Source) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const dir = source === "npm" ? path.join(root, "node_modules") : path.join(root, "agents", "packed")
-  const issues: Array<Issue> = []
-  const directories: Array<string> = []
+  const issues: Issue[] = []
+  const directories: string[] = []
   const entriesOf = (directory: string) =>
     fs.readDirectory(directory).pipe(
       Effect.map((entries) => entries.sort()),
@@ -153,49 +183,57 @@ export const packageDirs = Effect.fn(function* (root: string, source: Source) {
         const file = path.relative(root, directory)
         issues.push(issue("package_invalid", file, "", `Spindle cannot read ${file} as a directory. ${error.message}`))
         return Effect.succeed([])
-      }),
+      })
     )
   if (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => true))) {
     for (const entry of yield* entriesOf(dir)) {
-      if (entry.startsWith(".")) continue
+      if (entry.startsWith(".")) {
+        continue
+      }
       const full = path.join(dir, entry)
       if (entry.startsWith("@")) {
-        for (const child of yield* entriesOf(full)) directories.push(path.join(full, child))
-      } else directories.push(full)
+        for (const child of yield* entriesOf(full)) {
+          directories.push(path.join(full, child))
+        }
+      } else {
+        directories.push(full)
+      }
     }
   }
   return { directories, issues }
 })
 
-export const loadPackages = Effect.fn("loadPackages")(function* (
+export const loadPackages = Effect.fn("loadPackages")(function* loadPackages(
   root: string,
   importFile: ImportFile,
-  npm: ReadonlyArray<string>,
+  npm: readonly string[]
 ) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const definitions: Array<Discovered> = []
-  const endpoints: Array<DiscoveredEndpoint> = []
-  const packages: Array<Package> = []
-  const issues: Array<Issue> = []
-  const declared: Array<string> = []
+  const definitions: Discovered[] = []
+  const endpoints: DiscoveredEndpoint[] = []
+  const packages: Package[] = []
+  const issues: Issue[] = []
+  const declared: string[] = []
   const report = (code: Issue["code"], file: string, message: string, severity: Issue["severity"] = "error") =>
     issues.push({ code, severity, message, file, path: "" })
 
   // A failed check counts as present, so the read that follows reports the cause as an issue.
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => true))
 
-  const readManifest = Effect.fn(function* (dir: string, source: Source) {
+  const readManifest = Effect.fn(function* readManifest(dir: string, source: Source) {
     const manifestFile = path.join(dir, "package.json")
     const relativeManifest = path.relative(root, manifestFile)
     if (!(yield* exists(manifestFile))) {
-      if (source === "local") report("package_invalid", relativeManifest, `${relativeManifest} does not exist`)
+      if (source === "local") {
+        report("package_invalid", relativeManifest, `${relativeManifest} does not exist`)
+      }
       return
     }
     const read = yield* fs.readFileString(manifestFile).pipe(
       Effect.mapError(describeCause),
       Effect.flatMap((text) => Effect.try({ try: (): unknown => JSON.parse(text), catch: describeCause })),
-      Effect.result,
+      Effect.result
     )
     if (Result.isFailure(read) || !Predicate.isObject(read.success)) {
       const reason = Result.isFailure(read) ? read.failure : "It holds JSON that is not an object."
@@ -203,36 +241,41 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
         "package_invalid",
         relativeManifest,
         `${relativeManifest} is not a JSON object. ${reason}`,
-        source === "local" ? "error" : "warning",
+        source === "local" ? "error" : "warning"
       )
       return
     }
     const manifest = read.success
     if (manifest.standardagent === undefined) {
-      if (source === "local")
+      if (source === "local") {
         report("package_invalid", relativeManifest, `${relativeManifest} has no standardagent field`)
+      }
       return
     }
     const name = typeof manifest.name === "string" ? manifest.name : path.relative(root, dir)
-    if (!isStringArray(manifest.keywords) || !manifest.keywords.includes("standardagent"))
+    if (!isStringArray(manifest.keywords) || !manifest.keywords.includes("standardagent")) {
       report(
         "package_keyword_missing",
         relativeManifest,
-        `${name} must list "standardagent" in its package.json keywords`,
+        `${name} must list "standardagent" in its package.json keywords`
       )
-    if (!(name.startsWith("@") ? name.slice(name.indexOf("/") + 1) : name).startsWith("standardagent-"))
+    }
+    if (!(name.startsWith("@") ? name.slice(name.indexOf("/") + 1) : name).startsWith("standardagent-")) {
       report(
         "package_name_prefix",
         relativeManifest,
         `${name} should have a name that starts with standardagent-`,
-        "warning",
+        "warning"
       )
+    }
     return { manifest, name, relativeManifest }
   })
 
-  const loadPackage = Effect.fn(function* (dir: string, source: Source) {
+  const loadPackage = Effect.fn(function* loadPackage(dir: string, source: Source) {
     const info = yield* readManifest(dir, source)
-    if (!info) return
+    if (!info) {
+      return
+    }
     const { manifest, name, relativeManifest } = info
     declared.push(...declaredEntries(name, manifest))
     const located = yield* Effect.result(packageEntry(dir, manifest))
@@ -270,8 +313,9 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
     })
     const pkg: Package = { signature, entryAgents, file, manifestFile: relativeManifest, manifest, meta }
     checkEntryAgents(pkg, issues)
-    if (Result.isFailure(SemVer.parse(signature.version)))
+    if (Result.isFailure(SemVer.parse(signature.version))) {
       issues.push(issue("package_meta_invalid", file, "version", "__meta.version must be a semantic version"))
+    }
     packages.push(pkg)
     collectDefinitions(pkg, name, exports, definitions, issues)
     collectEndpoints(pkg, name, exports.threadEndpoints, endpoints, issues)
@@ -284,15 +328,19 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
           report(
             "package_invalid",
             path.relative(root, path.join(dir, "package.json")),
-            `The package in ${path.relative(root, dir)} threw while Spindle read it. ${describeCause(cause)}`,
-          ),
-        ),
-      ),
+            `The package in ${path.relative(root, dir)} threw while Spindle read it. ${describeCause(cause)}`
+          )
+        )
+      )
     )
 
-  for (const dir of npm) yield* inspect(dir, "npm")
+  for (const dir of npm) {
+    yield* inspect(dir, "npm")
+  }
   const local = yield* packageDirs(root, "local")
   issues.push(...local.issues)
-  for (const dir of local.directories) yield* inspect(dir, "local")
+  for (const dir of local.directories) {
+    yield* inspect(dir, "local")
+  }
   return { definitions, endpoints, packages, issues, declared }
 })

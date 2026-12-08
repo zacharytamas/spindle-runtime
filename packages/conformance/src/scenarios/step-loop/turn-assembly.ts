@@ -1,11 +1,5 @@
-import {
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ModelDefinition,
-  type PromptDefinition,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ModelDefinition, PromptDefinition, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
@@ -17,14 +11,13 @@ import {
   project,
   rolesFor,
   runTurn,
-  type Scenario,
-  type Setup,
   shape,
   sideOf,
   stubTool,
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
@@ -93,7 +86,7 @@ const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
         expect(JSON.stringify(request)).not.toContain("call_other")
         expect(JSON.stringify(request)).not.toContain("other side result")
       }
-    },
+    }
   )
 }
 
@@ -105,7 +98,7 @@ export const S01: Scenario = {
     const firstRelease = gate()
     const secondStarted = gate()
     const secondRelease = gate()
-    const order: Array<string> = []
+    const order: string[] = []
     const provider = new ScriptedProvider([
       {
         text: "Saving it.",
@@ -218,7 +211,7 @@ export const S02c: Scenario = {
           { role: "assistant", content: description },
           { role: "assistant", content: null, toolCalls: [call] },
         ])
-      },
+      }
     )
   },
 }
@@ -263,7 +256,7 @@ export const S03: Scenario = {
     const render = async (
       agentEnv: Record<string, string> | undefined,
       promptEnv: Record<string, string> | undefined,
-      instance: Record<string, string>,
+      instance: Record<string, string>
     ) => {
       const provider = new ScriptedProvider([{ text: "ok" }])
       const otherProvider = new ScriptedProvider([])
@@ -279,7 +272,7 @@ export const S03: Scenario = {
           ...project(setup),
           prompts: [{ ...parts, ...(promptEnv === undefined ? { env: {} } : { env: promptEnv }) }, middle, leaf],
         },
-        { instanceEnv: instance },
+        { instanceEnv: instance }
       )
       try {
         const thread = await session.createThread("assistant")
@@ -298,7 +291,7 @@ export const S03: Scenario = {
     expect(all.request?.tools?.map((tool) => tool.function.name)).toEqual(["root_tool"])
     expect(all.other).toBe(0)
     expect(
-      (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content,
+      (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content
     ).toContain("tone=prompt-tone")
     const instanceOnly = await render(undefined, undefined, { tone: "instance-tone" })
     expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/)
@@ -342,7 +335,7 @@ export const S04: Scenario = {
       [true, true],
       [undefined, undefined],
     ] as const) {
-      const live: Array<unknown> = []
+      const live: unknown[] = []
       let calls = 0
       const provider = new ScriptedProvider([
         { toolCalls: [{ id: "call_past", name: "note", arguments: {} }] },
@@ -361,7 +354,7 @@ export const S04: Scenario = {
                   message.role,
                   message.content,
                   message.silent,
-                ]),
+                ])
               )
               await state.injectMessage({ role: "user", content: "injected quietly", silent: true })
             }
@@ -422,7 +415,7 @@ export const S05: Scenario = {
   name: "S05 sends the native model id and the offered function tools, and runs two returned calls in order",
   requirements: ["db1fad8a", "f3a1cf30", "3faec548", "987763cb", "59cc8ad5", "072413a0", "ec3b4b7f", "f46d5136"],
   run: async (driver) => {
-    const events: Array<string> = []
+    const events: string[] = []
     const tools = {
       lookup: defineTool({
         description: "Look up a word in the glossary",
@@ -470,8 +463,11 @@ export const S05: Scenario = {
           },
         })
         expect(request?.tools?.[1]?.function).toMatchObject({ name: "search", description: "Search the docs" })
-        if (parallelToolCalls === undefined) expect(request).not.toHaveProperty("parallelToolCalls")
-        else expect(request?.parallelToolCalls).toBe(parallelToolCalls)
+        if (parallelToolCalls === undefined) {
+          expect(request).not.toHaveProperty("parallelToolCalls")
+        } else {
+          expect(request?.parallelToolCalls).toBe(parallelToolCalls)
+        }
         expect(events).toEqual(["first:start", "first:end", "second:start", "second:end"])
         expect(toolResults(await session.messages(thread)).map((m) => m.tool_call_id)).toEqual(["c1", "c2"])
       })
@@ -491,7 +487,7 @@ export const S06a: Scenario = {
         prompt: { providerOptions: { b: 2, shared: "prompt" } } as Partial<PromptDefinition>,
         model: { providerOptions: { a: 1, shared: "model", nested: { keep: true } } },
       },
-      "hi",
+      "hi"
     )
     expect(provider.requests[0]?.providerOptions).toEqual({ a: 1, shared: "prompt", nested: { keep: true }, b: 2 })
     const plain = new ScriptedProvider([{ text: "ok" }])
@@ -512,7 +508,7 @@ export const S06b: Scenario = {
     }
     const full = await requestFor(
       { reasoning: { level: 57, maxTokens: 512, exclude: true, include: false } },
-      { capabilities: { reasoningLevels: levels } },
+      { capabilities: { reasoningLevels: levels } }
     )
     expect(full?.reasoning).toEqual({ level: 57, levels, maxTokens: 512, exclude: true })
     const zero = await requestFor({ reasoning: { level: 0 } }, { capabilities: { reasoningLevels: levels } })
@@ -562,7 +558,7 @@ export const S24: Scenario = {
         expect(seeded).toEqual([chart, notes].map((ref) => ({ ...ref, id: expect.any(String) })))
         await session.send(thread, "what is in it?")
         expect((await session.messages(thread))[0]?.attachments).toEqual(seeded)
-      },
+      }
     )
     expect(history(provider.requests[0]).map(sideOf)).toEqual([
       [

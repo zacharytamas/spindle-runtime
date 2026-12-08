@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineEffect, defineHook, type ThreadState } from "@standardagents/spec"
+import { defineEffect, defineHook } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -17,7 +18,7 @@ import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-f
 
 // The idle child has no ordinary start obligation. Make initialization pending inside the alarm claim,
 // so initialization runs on that very flow regardless of which kind of work the worker considers first.
-const initializeOnClaim = Effect.fn(function* (root: string) {
+const initializeOnClaim = Effect.fn(function* initializeOnClaim(root: string) {
   const child = (yield* seedChild(root, "assistant")).id
   const sql = yield* SqlClient
   yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`
@@ -29,22 +30,26 @@ const initializeOnClaim = Effect.fn(function* (root: string) {
 
 const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
   const leave = gate()
-  const attempts: Array<string | undefined> = []
+  const attempts: (string | undefined)[] = []
   const initializers: string[] = []
   let retry = false
   const init = defineHook({
     id: "alarm_init",
     hook: "after_thread_created",
     execute: async (s) => {
-      if (s.execution === null) return
+      if (s.execution === null) {
+        return
+      }
       initializers.push(s.execution.flowId)
       if (!retry) {
         await leave.opened
-        if (ending === "initialization failure") throw new Error("initializer failed")
+        if (ending === "initialization failure") {
+          throw new Error("initializer failed")
+        }
       }
     },
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* earlyEnd() {
     const root = yield* own
     const { id, child } = yield* initializeOnClaim(root.threadId)
     const supervisor = yield* ThreadSupervisor
@@ -76,15 +81,15 @@ const earlyEnd = (ending: "orderly exit" | "initialization failure") => {
             attempts.push(s.execution?.flowId)
           }),
         },
-        { hooks: [init], agent: { hooks: ["alarm_init"] } },
-      ),
-    ),
+        { hooks: [init], agent: { hooks: ["alarm_init"] } }
+      )
+    )
   )
 }
 
 const orphanClaim = () => {
-  const attempts: Array<string | undefined> = []
-  return Effect.gen(function* () {
+  const attempts: (string | undefined)[] = []
+  return Effect.gen(function* orphanClaim() {
     const state = yield* own
     const thread = state.threadId
     const supervisor = yield* ThreadSupervisor
@@ -110,8 +115,8 @@ const orphanClaim = () => {
         alarm: alarm((s) => {
           attempts.push(s.execution?.flowId)
         }),
-      }),
-    ),
+      })
+    )
   )
 }
 
@@ -120,8 +125,8 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
   const calls: string[] = []
   const marker = crypto.randomUUID()
   return withDatabaseFile((filename) =>
-    Effect.gen(function* () {
-      const thread = yield* Effect.gen(function* () {
+    Effect.gen(function* changedDefinition() {
+      const thread = yield* Effect.gen(function* thread() {
         const s = yield* own
         const registry = yield* Registry
         expect(registry.resolve("effect", "alarm", { type: "global" })._tag).toBe("Found")
@@ -131,7 +136,7 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
       const different = defineEffect("Changed", z.object({ label: z.number() }), () => {
         calls.push("wrong schema")
       })
-      yield* Effect.gen(function* () {
+      yield* Effect.gen(function* changedDefinition() {
         const s = yield* ThreadSupervisor
         s.control(thread)
         yield* polls
@@ -149,11 +154,11 @@ const changedDefinition = (change: "target removed" | "schema changed") => {
       }).pipe(
         Effect.provide(
           worker(change === "target removed" ? {} : { alarm: different }, {}, { filename }).pipe(
-            Layer.provideMerge(warnings(logs)),
-          ),
-        ),
+            Layer.provideMerge(warnings(logs))
+          )
+        )
       )
-    }),
+    })
   )
 }
 
@@ -165,7 +170,7 @@ const throwingEffect = () => {
     calls.push(label)
     throw new Error(marker)
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* throwingEffect() {
     const { threadId } = yield* own
     yield* seedEffect(threadId)
     yield* polls
@@ -189,12 +194,14 @@ const failingInitializer = () => {
     id: "broken",
     hook: "after_thread_created",
     execute: async (s) => {
-      if (s.execution === null) return
+      if (s.execution === null) {
+        return
+      }
       starts++
       throw new Error("missing prerequisite")
     },
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* failingInitializer() {
     const root = yield* own
     const child = (yield* seedChild(root.threadId, "assistant")).id
     yield* seedEffect(child)
@@ -204,7 +211,7 @@ const failingInitializer = () => {
     const { messages } = yield* storedMessages(root.threadId)
     const queued = yield* pending(root.threadId)
     const notices = [...messages.map((m) => m.content), ...queued.map((q) => q.content)].filter((text) =>
-      String(text).includes("failed to start"),
+      String(text).includes("failed to start")
     )
     expect({
       starts,
@@ -231,9 +238,9 @@ const failingInitializer = () => {
             calls++
           }),
         },
-        { agent: { hooks: ["broken"] }, hooks: [broken] },
-      ).pipe(Layer.provideMerge(warnings(logs))),
-    ),
+        { agent: { hooks: ["broken"] }, hooks: [broken] }
+      ).pipe(Layer.provideMerge(warnings(logs)))
+    )
   )
 }
 
@@ -246,13 +253,15 @@ const validationDeadline = () => {
   const logs: string[] = []
   const label = z.string().refine(async () => {
     checks++
-    if (checks > 1) await held.opened
+    if (checks > 1) {
+      await held.opened
+    }
     return true
   })
   const slow = defineEffect("Validate slowly", z.object({ label }), () => {
     calls++
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* validationDeadline() {
     const state = yield* own
     yield* Effect.promise(() => state.scheduleEffect("slow", { label: "ok" }))
     yield* polls
@@ -268,13 +277,13 @@ const validationDeadline = () => {
   }).pipe(
     Effect.ensuring(Effect.sync(held.release)),
     Effect.provide(
-      worker({ slow }, {}, { toolTimeout: () => Duration.millis(20) }).pipe(Layer.provideMerge(warnings(logs))),
-    ),
+      worker({ slow }, {}, { toolTimeout: () => Duration.millis(20) }).pipe(Layer.provideMerge(warnings(logs)))
+    )
   )
 }
 
 // Fix round 2, F8 and F9: a row on its fifth claim, which the next settlement gives up.
-const lastClaim = Effect.fn(function* (thread: string, name: string) {
+const lastClaim = Effect.fn(function* lastClaim(thread: string, name: string) {
   const id = yield* seedEffect(thread, { name })
   yield* SqlClient.use((sql) => sql`UPDATE effects SET attempts=4 WHERE id=${id}`)
   const flowId = crypto.randomUUID()
@@ -289,7 +298,7 @@ const settleLost = (thread: string, flowId: string) => Effect.flatMap(RunStore, 
 // admissions sealed.
 const sealedGiveUp = () => {
   const logs: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* sealedGiveUp() {
     const { threadId } = yield* own
     const sealed = crypto.randomUUID()
     const { flowId } = yield* lastClaim(threadId, `${sealed}_job`)
@@ -305,7 +314,7 @@ const sealedGiveUp = () => {
 // Fix round 2, F9: a settlement that rolls back gives nothing up and logs nothing. The retry that commits logs once.
 const rolledBackGiveUp = () => {
   const logs: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* rolledBackGiveUp() {
     const { threadId } = yield* own
     const sql = yield* SqlClient
     const { id, flowId } = yield* lastClaim(threadId, "alarm")
@@ -324,7 +333,7 @@ const rolledBackGiveUp = () => {
 
 // Fix round 3, F5: a settlement and a claim read their thread's rows by flow, so far-future alarms are never scanned.
 const indexedByFlow = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* indexedByFlow() {
     const sql = yield* SqlClient
     const plans = yield* Effect.forEach(
       [
@@ -335,15 +344,15 @@ const indexedByFlow = () =>
       (text) =>
         sql.unsafe<{ detail: string }>(
           `EXPLAIN QUERY PLAN ${text}`,
-          Array.from(text.matchAll(/\?/g), () => null),
+          Array.from(text.matchAll(/\?/g), () => null)
         ),
-      { concurrency: 1 },
+      { concurrency: 1 }
     )
     expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toEqual([
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
       expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
       expect.stringMatching(
-        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/,
+        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/
       ),
     ])
   }).pipe(Effect.provide(worker()))
@@ -352,7 +361,7 @@ const indexedByFlow = () =>
 // nothing. The retry that commits logs once.
 const nestedRollback = () => {
   const logs: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* nestedRollback() {
     const { threadId } = yield* own
     const sql = yield* SqlClient
     const { id, flowId } = yield* lastClaim(threadId, "alarm")
@@ -371,7 +380,7 @@ const nestedRollback = () => {
 // warning, which is logged once the outer transaction commits.
 const failedSibling = () => {
   const logs: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* failedSibling() {
     const { threadId } = yield* own
     const { flowId } = yield* lastClaim(threadId, "alarm")
     const threads = yield* ThreadStore
@@ -389,7 +398,7 @@ const failedSibling = () => {
 // Bugbot on 93a9d99c, the operator's call: a receipt whose flow no longer holds the row consumes nothing, and its failure
 // says why and is stale, so it is logged at Info rather than as a warning.
 const staleReceipt = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* staleReceipt() {
     const { threadId } = yield* own
     const id = yield* seedEffect(threadId)
     const flowId = crypto.randomUUID()
@@ -410,22 +419,24 @@ const staleReceipt = () =>
 describe("scheduled effect settlement", () => {
   it.effect("a settlement and a claim search their thread's effects by flow", indexedByFlow)
 
-  for (const ending of ["orderly exit", "initialization failure"] as const)
+  for (const ending of ["orderly exit", "initialization failure"] as const) {
     it.effect(`${ending} before the handler releases its claim for one later attempt`, () => earlyEnd(ending))
+  }
 
   it.effect("the orphan poll releases an unattached claim and later runs the same row once", orphanClaim)
 
-  for (const change of ["target removed", "schema changed"] as const)
+  for (const change of ["target removed", "schema changed"] as const) {
     it.effect(
       `discards a persisted effect once with a fixed warning after its ${change === "target removed" ? "target disappears" : "schema changes"}`,
-      () => changedDefinition(change),
+      () => changedDefinition(change)
     )
+  }
 
   it.effect("a throwing handler is attempted once and emits only its fixed warning", throwingEffect)
 
   it.effect(
     "an initializer that always fails gives the effect up at its bound and notifies the parent once",
-    failingInitializer,
+    failingInitializer
   )
 
   it.effect("the effect's timeout covers validating its stored arguments", validationDeadline)

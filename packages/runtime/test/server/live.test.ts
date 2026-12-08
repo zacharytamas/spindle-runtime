@@ -3,7 +3,8 @@ import { Effect, Fiber, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { exists, query, setup, touch, until } from "#runtime/test/cli/processes.ts"
 import { anonymous, body, identified, json, unauthorized } from "#runtime/test/server/app.ts"
-import { type Files, keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
+import { keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
+import type { Files } from "#runtime/test/server/live.ts"
 
 describe("spindle serve", () => {
   it.live(
@@ -45,10 +46,10 @@ describe("spindle serve", () => {
         }
         yield* shutdown(server.cli, files.db)
         expect(
-          [...added.err, ...revoked.out, ...revoked.err, ...server.cli.out, ...server.cli.err].join("\n"),
+          [...added.err, ...revoked.out, ...revoked.err, ...server.cli.out, ...server.cli.err].join("\n")
         ).not.toContain(key)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -80,7 +81,7 @@ describe("serve flags", () => {
         expect([late.status, yield* json(late)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20000,
+    20_000
   )
 
   // M4-3b fix round 2: 1.001 seconds is 1000.9999999999999 milliseconds in floating point, which no bigint deadline
@@ -99,7 +100,7 @@ describe("serve flags", () => {
         expect([late.status, yield* json(late)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20000,
+    20_000
   )
 })
 
@@ -123,7 +124,7 @@ describe("endpoint deadline on the listener", () => {
           expect([path, r.status, yield* json(r)]).toEqual([path, 504, body("endpoint_timeout", "Endpoint timed out.")])
           yield* until(
             "the claim to end",
-            Effect.map(runState(), (rows) => rows[0]?.run_state === "idle"),
+            Effect.map(runState(), (rows) => rows[0]?.run_state === "idle")
           )
         }
         expect(yield* exists(files.at("tool-release"))).toBe(false)
@@ -131,7 +132,7 @@ describe("endpoint deadline on the listener", () => {
         yield* until("the tool to finish", exists(files.at("tool-done")))
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -159,13 +160,13 @@ describe("body limit on the listener", () => {
                 } as RequestInit)
                 return [r.status, await r.json()]
               }),
-            (leave) => Effect.sync(() => leave.abort()),
+            (leave) => Effect.sync(() => leave.abort())
           )
         expect(yield* declared("private")).toEqual([401, unauthorized])
         expect(yield* declared("input")).toEqual([413, body("body_too_large", "Request body too large.")])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -183,7 +184,7 @@ describe("client disconnect", () => {
             signal: controller.signal,
           }).then(
             () => "response",
-            () => "disconnected",
+            () => "disconnected"
           )
           try {
             yield* until("the write barrier", exists(files.at(mode === "admitted" ? "admitted" : "entered")))
@@ -196,14 +197,16 @@ describe("client disconnect", () => {
           }
           yield* until("the write promise to settle", exists(files.at("write-finished")))
           expect(yield* (yield* FileSystem.FileSystem).readFileString(files.at("write-finished"))).toBe("refused")
-          if (mode === "admitted") yield* until("the admitted hook to return", exists(files.at("hook-returning")))
+          if (mode === "admitted") {
+            yield* until("the admitted hook to return", exists(files.at("hook-returning")))
+          }
           yield* shutdown(server.cli, files.db)
           expect(
-            yield* query(files.db, "SELECT id FROM messages WHERE thread_id=? AND content='write held in hook'", [id]),
+            yield* query(files.db, "SELECT id FROM messages WHERE thread_id=? AND content='write held in hook'", [id])
           ).toEqual([])
           expect(yield* query(files.db, "SELECT value FROM kv WHERE thread_id=? AND key='late'", [id])).toEqual([])
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      45000,
+      45_000
     )
   }
 })
@@ -225,8 +228,8 @@ describe("graceful shutdown", () => {
               await r.arrayBuffer()
               return false
             },
-            () => true,
-          ),
+            () => true
+          )
         )
         yield* until("the listening socket to close", disconnected)
         expect(yield* query(files.db, "SELECT pid FROM holders WHERE pid=?", [server.cli.pid])).toEqual([
@@ -242,7 +245,7 @@ describe("graceful shutdown", () => {
         ])
         expect(yield* query(files.db, "SELECT id FROM holders WHERE pid=?", [server.cli.pid])).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })
 
@@ -263,7 +266,7 @@ describe("response streams", () => {
         yield* until("the post-return write", exists(files.at("settled-token")))
         expect(yield* (yield* FileSystem.FileSystem).readFileString(files.at("settled-token"))).toBe("refused")
         expect(yield* query(files.db, "SELECT value FROM kv WHERE key='after-return' AND thread_id=?", [id])).toEqual(
-          [],
+          []
         )
         expect(yield* exists(files.at("cancelled"))).toBe(false)
         controller.abort()
@@ -271,7 +274,7 @@ describe("response streams", () => {
         yield* until("handler request signal", exists(files.at("aborted")))
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })
 
@@ -300,7 +303,7 @@ describe("package responses on the listener", () => {
         })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -333,7 +336,7 @@ describe("package response length on the listener", () => {
         })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -356,7 +359,7 @@ describe("pipelined requests on the listener", () => {
         }).toEqual({ statuses: ["200", "200"], bodies: ['"bytes":[49,50,51,52]', '"bytes":[52,51,50,49]'] })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -391,11 +394,11 @@ describe("ready and streamed bodies on the listener", () => {
         }
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
-const authorized = Effect.fn(function* (files: Files) {
+const authorized = Effect.fn(function* authorized(files: Files) {
   const added = yield* keyCommand(files, "add")
   expect(yield* added.exit, added.err.join("\n")).toBe(0)
   return added.out[0] ?? ""
@@ -432,7 +435,7 @@ describe("pipelined requests behind a handler that waits across event-loop tasks
         }
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -467,7 +470,7 @@ describe("a package's own chunked framing on the listener", () => {
         })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -489,10 +492,10 @@ describe("a large declared length on the listener", () => {
           chunked: r.headers.get("transfer-encoding"),
           size: received.byteLength,
           sevens: received.every((byte) => byte === 7),
-        }).toEqual({ status: 200, length: "17825792", chunked: null, size: 17825792, sevens: true })
+        }).toEqual({ status: 200, length: "17825792", chunked: null, size: 17_825_792, sevens: true })
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })
 
@@ -517,16 +520,16 @@ describe("response deadline", () => {
         const rest = Effect.promise(() =>
           reader.read().then(
             (next) => (next.done ? "done" : new TextDecoder().decode(next.value)),
-            () => "ended incomplete",
-          ),
+            () => "ended incomplete"
+          )
         )
         expect(yield* Effect.raceFirst(rest, Effect.as(Effect.sleep("5 seconds"), "still open"))).toBe(
-          "ended incomplete",
+          "ended incomplete"
         )
         yield* until("the request signal to abort", exists(files.at("aborted")))
         yield* until("the package body to be cancelled", exists(files.at("cancelled")))
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })

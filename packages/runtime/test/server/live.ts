@@ -1,6 +1,7 @@
 import { expect } from "@effect/vitest"
 import { Effect } from "effect"
-import { type Child, query, type SpawnOptions, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import { query, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import type { Child, SpawnOptions } from "#runtime/test/cli/processes.ts"
 import { fixture } from "#runtime/test/server/app.ts"
 
 const rawClient = decodeURIComponent(new URL("../../scripts/raw-http.ts", import.meta.url).pathname)
@@ -10,20 +11,20 @@ export interface Files {
   db: string
   at: (file: string) => string
 }
-export const seed = Effect.fn(function* ({ gate, db }: Files, agent = "assistant") {
+export const seed = Effect.fn(function* seed({ gate, db }: Files, agent = "assistant") {
   const cli = yield* spindle(gate, ["run", agent, "--dir", fixture, "--db", db, "-m", "seed"])
   expect(yield* cli.exit, cli.err.join("\n")).toBe(0)
   return yield* threadIn(cli)
 })
 
-export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] = [], options?: SpawnOptions) {
+export const listen = Effect.fn(function* listen({ gate, db }: Files, flags: string[] = [], options?: SpawnOptions) {
   const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture], options)
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>
     cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1]).find(Boolean)
   yield* until(
     "the ephemeral listening address or process exit",
-    Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined),
+    Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined)
   )
   const url = address()
   expect.assert(url, cli.err.join("\n"))
@@ -36,7 +37,7 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
 })
 
 // Writes the requests on one connection at once and returns, as text, every byte the server sent until it closed it.
-export const pipelined = Effect.fn(function* ({ gate }: Files, url: string, requests: ReadonlyArray<string>) {
+export const pipelined = Effect.fn(function* pipelined({ gate }: Files, url: string, requests: readonly string[]) {
   const client = yield* spawn(gate, rawClient, [new URL(url).port, btoa(requests.join(""))])
   expect(yield* client.exit, client.err.join("\n")).toBe(0)
   return atob(client.out.join(""))
@@ -44,11 +45,13 @@ export const pipelined = Effect.fn(function* ({ gate }: Files, url: string, requ
 
 // Splits what pipelined returned into its responses, each with its status, its framing and its body as a binary string.
 export const responses = (wire: string) => {
-  const found: Array<{ status: string; length: string | null; chunked: boolean; body: string }> = []
+  const found: { status: string; length: string | null; chunked: boolean; body: string }[] = []
   let at = 0
   while (at < wire.length) {
     const end = wire.indexOf("\r\n\r\n", at)
-    if (end < 0) break
+    if (end === -1) {
+      break
+    }
     const [status = "", ...lines] = wire.slice(at, end).split("\r\n")
     const field = (name: string) =>
       lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.replace(/^[^:]*:\s*/, "") ?? null
@@ -72,7 +75,7 @@ export const responses = (wire: string) => {
 
 export const keyCommand = (f: Files, action: "add" | "revoke", name = "operator") =>
   spindle(f.gate, ["key", action, name, "--db", f.db])
-export const shutdown = Effect.fn(function* (cli: Child, db: string) {
+export const shutdown = Effect.fn(function* shutdown(cli: Child, db: string) {
   yield* cli.signal("SIGTERM")
   expect(yield* cli.exit, cli.err.join("\n")).toBe(0)
   expect(yield* query(db, "SELECT id FROM holders WHERE pid=?", [cli.pid])).toEqual([])

@@ -8,7 +8,8 @@ import type {
   RuntimeSession,
   StoredThread,
 } from "#conformance/RuntimeDriver.ts"
-import { project, type Setup } from "#conformance/scenarios/harness.ts"
+import { project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, SqliteLive } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
@@ -36,7 +37,7 @@ const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): De
 
 export interface PackedInput {
   readonly packageId: string
-  readonly entryAgents?: ReadonlyArray<string>
+  readonly entryAgents?: readonly string[]
   readonly agents?: Project["agents"]
   readonly prompts?: Project["prompts"]
   readonly models?: Project["models"]
@@ -48,8 +49,8 @@ export interface PackedInput {
 
 const collectDefinitions = (
   input: Pick<PackedInput, "agents" | "prompts" | "models" | "tools" | "hooks" | "handlers" | "effects">,
-  pkg?: Package,
-): Array<Definition> => [
+  pkg?: Package
+): Definition[] => [
   ...(input.agents ?? []).map((agent) => definition("agent", agent.name, agent, pkg)),
   ...(input.prompts ?? []).map((prompt) => definition("prompt", prompt.name, prompt, pkg)),
   ...(input.models ?? []).map((model) => definition("model", model.name, model, pkg)),
@@ -64,9 +65,9 @@ export const registryOf = (project: Project) => {
   const extended = project as Project & {
     readonly effects?: Readonly<Record<string, unknown>>
     readonly handlers?: Readonly<Record<string, unknown>>
-    readonly packages?: ReadonlyArray<PackedInput>
+    readonly packages?: readonly PackedInput[]
   }
-  const packages: Array<Package> = []
+  const packages: Package[] = []
   const definitions = collectDefinitions(extended)
   for (const pack of extended.packages ?? []) {
     const pkg: Package = {
@@ -84,11 +85,7 @@ export const registryOf = (project: Project) => {
 }
 
 // Design note rules 27 and 28: an in-memory registry reads its configuration and facts as Registry.layer does.
-export const registryLayer = (
-  definitions: ReadonlyArray<Definition>,
-  packages: ReadonlyArray<Package> = [],
-  root = "memory",
-) =>
+export const registryLayer = (definitions: readonly Definition[], packages: readonly Package[] = [], root = "memory") =>
   Layer.effect(
     Registry,
     configured({
@@ -98,13 +95,13 @@ export const registryLayer = (
       endpoints: [],
       issues: [],
       ...definitionIndex(definitions, packages, []),
-    }),
+    })
   )
 
 export type ExtendedSetup = Setup & {
   readonly effects?: Readonly<Record<string, unknown>>
   readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<PackedInput>
+  readonly packages?: readonly PackedInput[]
 }
 
 const buildProject = (setup: ExtendedSetup): Project => {
@@ -123,7 +120,7 @@ export const makeLayer = (
   options: {
     readonly instanceEnv?: Readonly<Record<string, string>>
     readonly configProvider?: ConfigProvider.ConfigProvider
-    readonly logs?: Array<string>
+    readonly logs?: string[]
     readonly stores?: typeof inMemory
     readonly filename?: string
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
@@ -131,29 +128,29 @@ export const makeLayer = (
     readonly defaults?: ExecutionOptions
     // Quality review, finding 6: false builds the supervisor with no registry, which each call then supplies.
     readonly ambientRegistry?: false
-  } = {},
+  } = {}
 ) => {
   const db =
     options.filename === undefined
       ? (options.stores ?? inMemory)
       : Layer.fresh(
-          settingsStores(options.filename).pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))),
+          settingsStores(options.filename).pipe(Layer.provideMerge(SqliteLive({ filename: options.filename })))
         )
   const registry = registryOf(buildProject(setup))
   const supervisor = Layer.provideMerge(
     supervisorLayer({ ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) }),
-    db,
+    db
   )
   return Layer.mergeAll(
     registry,
     options.ambientRegistry === false ? supervisor : supervisor.pipe(Layer.provide(registry)),
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
+      : Layer.empty
   ).pipe(
     Layer.provideMerge(
-      ConfigProvider.layer(options.configProvider ?? ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})),
-    ),
+      ConfigProvider.layer(options.configProvider ?? ConfigProvider.fromEnvRecord(options.instanceEnv ?? {}))
+    )
   )
 }
 
@@ -164,10 +161,12 @@ const count = (value: unknown) => (typeof value === "number" ? value : null)
 
 // The rows are read with SELECT *, so that a column this version of the store does not have reads as absent.
 const inspectThread = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* inspectThread() {
     const sql = yield* SqlClient
     const [thread] = yield* sql.unsafe<Row>("SELECT * FROM threads WHERE id = ?", [threadId])
-    if (thread === undefined) return yield* Effect.die(new Error(`no thread ${threadId}`))
+    if (thread === undefined) {
+      return yield* Effect.die(new Error(`no thread ${threadId}`))
+    }
     const holders = yield* sql.unsafe<Row>("SELECT * FROM holders WHERE id = ?", [thread.holder_id ?? ""])
     const messages = yield* sql.unsafe<Row>("SELECT * FROM messages WHERE thread_id = ? ORDER BY seq", [threadId])
     const queue = yield* sql.unsafe<Row>("SELECT * FROM queue WHERE thread_id = ? ORDER BY seq", [threadId])
@@ -207,9 +206,9 @@ const openSession = (
   registry: ReturnType<typeof registryOf>,
   filename: string,
   options: LoadOptions,
-  cleanup: () => Promise<void>,
+  cleanup: () => Promise<void>
 ): RuntimeSession => {
-  const logs: Array<string> = []
+  const logs: string[] = []
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       registry,
@@ -217,17 +216,17 @@ const openSession = (
       Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))]),
       options.hookTimeoutMs === undefined
         ? Layer.empty
-        : Layer.succeed(HookTimeout, Duration.millis(options.hookTimeoutMs)),
-    ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})))),
+        : Layer.succeed(HookTimeout, Duration.millis(options.hookTimeoutMs))
+    ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {}))))
   )
   const reader = ManagedRuntime.make(store(filename))
   // A connection without the store, for the rows themselves.
   const rows = ManagedRuntime.make(Layer.fresh(SqliteLive({ filename })))
   const withSql = <A, E>(use: (sql: SqlClient) => Effect.Effect<A, E>) =>
     rows.runPromise(
-      Effect.gen(function* () {
+      Effect.gen(function* withSql() {
         return yield* use(yield* SqlClient)
-      }),
+      })
     )
   return {
     createThread: (agent) => runtime.runPromise(Effect.map(createThread(agent), (thread) => thread.id)),
@@ -239,7 +238,7 @@ const openSession = (
           sendMessage(threadId, content, {
             ...options,
             ...(onHold && { onHold: (operation) => Effect.sync(() => onHold(operation)) }),
-          }),
+          })
         )
         .then(
           (delivery): DriverRunOutcome =>
@@ -248,14 +247,14 @@ const openSession = (
               reason: delivery.status.reason ?? "",
               steps: 0,
               modelCalls: [],
-            },
+            }
         ),
     settled: (threadId) =>
       runtime.runPromise(
-        Effect.gen(function* () {
+        Effect.gen(function* settled() {
           const supervisor = yield* ThreadSupervisor
           return yield* supervisor.settled(threadId)
-        }),
+        })
       ),
     peer: async () => openSession(registry, filename, options, async () => {}),
     messages: (threadId) =>
@@ -265,10 +264,10 @@ const openSession = (
     seed: (threadId, messages) => reader.runPromise(appendMessages(threadId, messages)).then(() => undefined),
     abort: (threadId) =>
       runtime.runPromise(
-        Effect.gen(function* () {
+        Effect.gen(function* abort() {
           const supervisor = yield* ThreadSupervisor
           return (yield* supervisor.abort(threadId)) !== undefined
-        }),
+        })
       ),
     inspect: (threadId) => rows.runPromise(inspectThread(threadId)),
     forceRecover: (threadId) =>
@@ -279,7 +278,7 @@ const openSession = (
           threadId,
           kind,
           payload,
-        ]),
+        ])
       ).then(() => undefined),
     // A trigger cannot take a bound value, and a thread id is a UUID that the runtime made.
     breakSettlement: (threadId) =>
@@ -288,8 +287,8 @@ const openSession = (
             sql.unsafe(
               `CREATE TRIGGER driver_break_settlement BEFORE UPDATE ON threads
                WHEN OLD.id = '${threadId}' AND OLD.run_state = 'running' AND NEW.run_state <> 'running'
-               BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`,
-            ),
+               BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`
+            )
           ).then(() => undefined)
         : Promise.reject(new Error(`${threadId} is not a thread id`)),
     close: async () => {
@@ -307,23 +306,24 @@ export const spindleDriver: RuntimeDriver = {
     const registry = registryOf(project)
     const { issues } = await Effect.runPromise(validate.pipe(Effect.provide(registry)))
     const errors = issues.filter((issue) => issue.severity === "error")
-    if (errors.length > 0)
+    if (errors.length > 0) {
       throw new Error(errors.map((issue) => `${issue.code} ${issue.file}:${issue.path} ${issue.message}`).join("\n"))
+    }
     const { dir, filename } = await Effect.runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
         const dir = yield* fs.makeTempDirectory({ prefix: "spindle-driver-" })
         return { dir, filename: path.join(dir, "spindle.db") }
-      }).pipe(Effect.provide(PlatformLive)),
+      }).pipe(Effect.provide(PlatformLive))
     )
     return openSession(registry, filename, options, () =>
       Effect.runPromise(
-        Effect.gen(function* () {
+        Effect.gen(function* load() {
           const fs = yield* FileSystem.FileSystem
           yield* fs.remove(dir, { recursive: true })
-        }).pipe(Effect.provide(PlatformLive)),
-      ),
+        }).pipe(Effect.provide(PlatformLive))
+      )
     )
   },
 }

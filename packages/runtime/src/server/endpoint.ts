@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Kind } from "#runtime/registry/definition.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { controllerContext, converted } from "#runtime/server/controller.ts"
@@ -23,7 +24,9 @@ export interface Invocation {
 class NotResponse extends Error {}
 
 const asResponse = (value: unknown) => {
-  if (value instanceof Response) return value
+  if (value instanceof Response) {
+    return value
+  }
   throw new NotResponse()
 }
 
@@ -38,13 +41,22 @@ const namesOf = ({ definitions }: Registry["Service"], kind: Kind) => [
 // Server design note rules 18 to 20: a handler runs at rest, with execution null and its writes fenced on the request's
 // token, and redacts with what the thread's tree classified. A controller gets the same state in its env. Defect 13: an
 // effect it names resolves in the endpoint's own namespace.
-export const invoke = Effect.fnUntraced(function* ({ endpoint, request, thread, params, auth, token }: Invocation) {
+export const invoke = Effect.fnUntraced(function* invoke({
+  endpoint,
+  request,
+  thread,
+  params,
+  auth,
+  token,
+}: Invocation) {
   const classified = yield* ThreadStore.use((store) => store.classified(thread.id))
   const control = (yield* ThreadSupervisor).control(thread.id)
   const secrets = new Set(classified)
   const options = { learn: true, callback: token, secrets, namespace: namespaceOf(endpoint) }
   const { state } = yield* atRest(thread, control, options)
-  if (!endpoint.controller) return settle(() => endpoint.value(request, state, params, auth), asResponse)
+  if (!endpoint.controller) {
+    return settle(() => endpoint.value(request, state, params, auth), asResponse)
+  }
   const registry = yield* Registry
   const names = {
     agentNames: namesOf(registry, "agent"),
@@ -55,7 +67,7 @@ export const invoke = Effect.fnUntraced(function* ({ endpoint, request, thread, 
   const context = controllerContext(
     { req: request, caller: auth.caller, params },
     { threadId: thread.id, state },
-    names,
+    names
   )
   return settle(() => endpoint.value(context), converted)
 })

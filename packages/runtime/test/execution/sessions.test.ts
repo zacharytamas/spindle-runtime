@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHandler, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHandler, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -20,11 +21,12 @@ import {
 import { claim, inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const take = (id: string, flowId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* take() {
     yield* admitEntry(id, { kind: "message", message: { role: "user", content: "take" } }, { ...claim, flowId })
     expect(yield* drainEntries(id, flowId)).toHaveLength(1)
   })
 const makeThread = () => ThreadStore.use((s) => s.createThread({ agentId: "assistant" }))
+
 it.effect("rule 2 the first take opens above earlier messages, records its flow and clears the registry label", () =>
   Effect.gen(function* () {
     const parent = yield* makeThread()
@@ -44,8 +46,9 @@ it.effect("rule 2 the first take opens above earlier messages, records its flow 
     expect.assert(delivered)
     expect(after?.session_seq).toBeLessThanOrEqual(delivered.seq)
     expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${child}`).toEqual([{ status_text: null }])
-  }).pipe(Effect.provide(inMemory)),
+  }).pipe(Effect.provide(inMemory))
 )
+
 it.effect("rules 1 and 3 a human handoff parks the same session until its answer is taken", () =>
   Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -58,8 +61,9 @@ it.effect("rules 1 and 3 a human handoff parks the same session until its answer
       session_flow: "answer-flow",
       session_due: null,
     })
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
+
 for (const reason of [
   "max_session_turns",
   "session_stop",
@@ -77,20 +81,23 @@ for (const reason of [
       expect(before?.session_id).toEqual(expect.any(String))
       const sql = yield* SqlClient
       yield* sql`UPDATE threads SET session_turns=3 WHERE id=${id}`
-      if (reason === "execution_lost") yield* RunStore.use((s) => s.recoverThread(id, true))
-      else
+      if (reason === "execution_lost") {
+        yield* RunStore.use((s) => s.recoverThread(id, true))
+      } else {
         yield* settleRun(id, claim, {
           state: ["session_fail", "step_error", "fatal_error"].includes(reason) ? "failed" : "idle",
           reason,
         })
+      }
       expect(yield* row(id)).toMatchObject({ session_id: null, session_due: null, session_turns: 0 })
       yield* take(id, "next")
       const next = yield* row(id)
       expect(next?.session_id).toEqual(expect.any(String))
       expect(next?.session_id).not.toEqual(before?.session_id)
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 }
+
 it.effect(
   "rule 1 direct success, fatal setup and forced recovery preserve a parked child until direct stopSession closes it",
   () => {
@@ -128,8 +135,9 @@ it.effect(
       yield* invoke(child, "finish")
       expect(yield* session()).toMatchObject([{ session_id: null, session_due: null, session_turns: 0 }])
     }).pipe(Effect.provide(treeSetup({}, { tools }).layer))
-  },
+  }
 )
+
 for (const throwing of [false, true]) {
   it.effect(
     `rule 3 a handler reply ${throwing ? "followed by a throw keeps the human from becoming due" : "hands control to the human when it succeeds"}`,
@@ -138,7 +146,9 @@ for (const throwing of [false, true]) {
         description: "reply",
         execute: async (state) => {
           await state.injectMessage({ role: "assistant", content: "reply" })
-          if (throwing) throw new Error("after reply")
+          if (throwing) {
+            throw new Error("after reply")
+          }
         },
       })
       const setup = treeSetup(
@@ -146,7 +156,7 @@ for (const throwing of [false, true]) {
         {
           agents: [defineAgent({ name: "asker", sideA: { handler: "reply" }, sideB: { human: true } })],
           handlers: { reply: handler },
-        },
+        }
       )
       return Effect.gen(function* () {
         const parent = yield* createThread("assistant")
@@ -159,18 +169,20 @@ for (const throwing of [false, true]) {
         })
         expect(yield* registry(parent.id)).toMatchObject([{ status: throwing ? "failed" : "awaiting_human" }])
       }).pipe(Effect.provide(setup.layer))
-    },
+    }
   )
 }
+
 it.effect("rule 2 an answered child reads running through its parent's handle before the answering turn ends", () => {
   const seen: unknown[] = []
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const observe = defineTool({
     description: "Observe current status",
     execute: async (s: ThreadState) => {
-      for (const parent of [await s.getParentThread(), await s.getParentThread()])
+      for (const parent of [await s.getParentThread(), await s.getParentThread()]) {
         seen.push(parent?.children.find((c) => c.reference === s.threadId)?.status)
+      }
       entered.release()
       await release.opened
       return ok("observed")
@@ -178,7 +190,7 @@ it.effect("rule 2 an answered child reads running through its parent's handle be
   })
   const setup = treeSetup(
     { byModel: { asker: { responses: [{ text: "Approve?" }, { toolCalls: [call("observe")] }, { text: "Thanks" }] } } },
-    { tools: { observe } },
+    { tools: { observe } }
   )
   return Effect.gen(function* () {
     const parent = yield* createThread("assistant")

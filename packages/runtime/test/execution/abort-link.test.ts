@@ -2,14 +2,15 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import { untilChainAbort } from "#runtime/execution/abort-link.ts"
-import { type Chain, external } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Chain } from "#runtime/store/model.ts"
 
 const chainOf = (signal: AbortSignal): Chain => [
   { threadId: "caller", origin: external, run: { signal, track: () => () => {} } },
 ]
 
 // Rule C38: a commit that is under way when a flow of the chain aborts finishes, and the call resolves with what it stored.
-for (const commits of [true, false])
+for (const commits of [true, false]) {
   it.effect(`C38: an abort ${commits ? "during" : "before"} the own commit ${commits ? "resolves" : "rejects"}`, () => {
     const controller = new AbortController()
     return Effect.gen(function* () {
@@ -17,15 +18,15 @@ for (const commits of [true, false])
       const commit = Effect.uninterruptible(
         Effect.andThen(
           Effect.sleep("10 millis"),
-          Effect.sync(() => (committed = "stored")),
-        ),
+          Effect.sync(() => (committed = "stored"))
+        )
       )
       const work = commits ? Effect.andThen(commit, Effect.never) : Effect.andThen(Effect.never, commit)
       const fiber = yield* Effect.forkChild(
         untilChainAbort(chainOf(controller.signal), work, () => committed),
         {
           startImmediately: true,
-        },
+        }
       )
       controller.abort()
       // A commit under way holds the call open until it finishes.
@@ -37,7 +38,8 @@ for (const commits of [true, false])
         onSuccess: (value) => value,
       })
       expect({ outcome, committed }).toEqual(
-        commits ? { outcome: "stored", committed: "stored" } : { outcome: "HandleExpired" },
+        commits ? { outcome: "stored", committed: "stored" } : { outcome: "HandleExpired" }
       )
     })
   })
+}

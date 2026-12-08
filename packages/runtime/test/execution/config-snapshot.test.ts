@@ -22,21 +22,22 @@ const privateSettings = () => {
     "Registry.layer",
     setup(),
     settings.config,
-    Effect.gen(function* () {
+    Effect.gen(function* privateSettings() {
       const user = yield* state
       expect.assert(user.instanceEnv)
       const instance = user.instanceEnv
       yield* Effect.promise(async () => {
         for (const name of ["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"]) {
-          expect(await instance(name)).toBeUndefined()
+          await expect(instance(name)).resolves.toBeUndefined()
           await expect(user.env(name)).rejects.toThrow("has no value")
         }
-        expect(await user.env("SPINDLE_ENCRYPTION_KEY_FILE_SUFFIX")).toBe("application setting")
+        await expect(user.env("SPINDLE_ENCRYPTION_KEY_FILE_SUFFIX")).resolves.toBe("application setting")
       })
       expect(settings.startup.slice(0, 2).sort()).toEqual(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"])
-      for (const name of settings.startup.slice(2))
+      for (const name of settings.startup.slice(2)) {
         expect(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"]).not.toContain(name)
-    }),
+      }
+    })
   )
 }
 
@@ -45,17 +46,17 @@ const unreadableSlot = () => {
   Object.assign(input.provider.factory, { configSlots: { token: { defaultEnv: "BROKEN_SLOT", type: "text" } } })
   let recovered = false
   const config = ConfigProvider.make(([name]) =>
-    name !== "BROKEN_SLOT"
-      ? Effect.undefined
-      : recovered
+    name === "BROKEN_SLOT"
+      ? recovered
         ? Effect.succeed(ConfigProvider.makeValue("back online"))
-        : Effect.fail(new ConfigProvider.SourceError({ message: "store offline" })),
+        : Effect.fail(new ConfigProvider.SourceError({ message: "store offline" }))
+      : Effect.undefined
   )
   return fromRegistry(
     "Registry.layer",
     input,
     config,
-    Effect.gen(function* () {
+    Effect.gen(function* unreadableSlot() {
       recovered = true
       const user = yield* state
       expect.assert(user.instanceEnv)
@@ -68,7 +69,7 @@ const unreadableSlot = () => {
       expect.assert(model)
       const error = yield* Effect.flip(providerConfig(model, newSecrets()))
       expect(error.message).toContain("read failed for BROKEN_SLOT")
-    }),
+    })
   )
 }
 
@@ -93,7 +94,7 @@ const snapshotAndLiveReads = () => {
     "Registry.layer",
     input,
     config,
-    Effect.gen(function* () {
+    Effect.gen(function* snapshotAndLiveReads() {
       const startup = [...reads]
       Object.assign(values, {
         SNAP_KEY: "key after",
@@ -106,21 +107,21 @@ const snapshotAndLiveReads = () => {
       expect.assert(user.instanceEnv)
       const instance = user.instanceEnv
       yield* Effect.promise(async () => {
-        expect(await user.env("SNAP_KEY")).toBe("key before")
-        expect(await instance("SNAP_VALUE")).toBe("value before")
-        expect(await instance("SNAP_ABSENT")).toBeUndefined()
-        expect(await instance("FIXED_SETTING")).toBe("startup")
+        await expect(user.env("SNAP_KEY")).resolves.toBe("key before")
+        await expect(instance("SNAP_VALUE")).resolves.toBe("value before")
+        await expect(instance("SNAP_ABSENT")).resolves.toBeUndefined()
+        await expect(instance("FIXED_SETTING")).resolves.toBe("startup")
         await expect(user.env("SNAP_ABSENT")).rejects.toThrow("has no value")
-        expect(await user.env("LIVE")).toBe("live after")
+        await expect(user.env("LIVE")).resolves.toBe("live after")
         values.LIVE = "live again"
-        expect(await instance("LIVE")).toBe("live again")
+        await expect(instance("LIVE")).resolves.toBe("live again")
       })
       for (const name of ["SNAP_KEY", "SNAP_VALUE", "SNAP_ABSENT", "FIXED_SETTING"]) {
         expect(startup.filter((read) => read === name)).toEqual([name])
         expect(reads.slice(startup.length)).not.toContain(name)
       }
       expect(startup).not.toContain("LIVE")
-    }),
+    })
   )
 }
 
@@ -138,14 +139,14 @@ const discoveredSlot = () => {
     "Registry.layer",
     input,
     settings.config,
-    Effect.gen(function* () {
+    Effect.gen(function* discoveredSlot() {
       settings.close()
       const model = yield* lookup("model", "scripted", undefined)
       expect.assert(model)
       expect(yield* providerConfig(model, newSecrets())).toEqual({ label: "initial label" })
       expect(settings.startup.filter((name) => name === "DISCOVERED_SLOT")).toEqual(["DISCOVERED_SLOT"])
       expect(settings.late).toEqual([])
-    }),
+    })
   )
 }
 
@@ -172,25 +173,30 @@ const immediateChild = () => {
     "Registry.layer",
     input,
     settings.config,
-    Effect.gen(function* () {
+    Effect.gen(function* immediateChild() {
       settings.close()
       const root = yield* createThread("assistant")
       const rows = yield* SubagentStore.use((store) => store.list(root.id))
       expect(rows).toMatchObject([{ thread_name: "Visible title", description: "Visible description", agent: "child" }])
-      for (const key of ["ENABLE_CHILD", "CHILD_TITLE", "CHILD_DESCRIPTION"])
+      for (const key of ["ENABLE_CHILD", "CHILD_TITLE", "CHILD_DESCRIPTION"]) {
         expect(settings.startup.filter((name) => name === key)).toEqual([key])
+      }
       expect(settings.late).toEqual([])
-    }),
+    })
   )
 }
 
 describe("startup configuration", () => {
   it.effect("hides exactly the two runtime settings after reading them first", privateSettings)
+
   it.effect("preserves a read error for user reads and a model slot after the provider recovers", unreadableSlot)
+
   it.effect(
     "keeps definition keys, values and absences frozen while undeclared user reads stay live",
-    snapshotAndLiveReads,
+    snapshotAndLiveReads
   )
+
   it.effect("retains a slot name discovered while preparing the model", discoveredSlot)
+
   it.effect("creates an immediate child from names used only in the relationship", immediateChild)
 })

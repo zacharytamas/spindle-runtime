@@ -1,4 +1,5 @@
-import { Clock, Duration, Effect, Fiber, Option, type Scope } from "effect"
+import { Clock, Duration, Effect, Fiber, Option } from "effect"
+import type { Scope } from "effect"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
 import type { LinkRun } from "#runtime/store/model.ts"
 
@@ -13,8 +14,9 @@ export class Callback {
     this.signal = signal
     // Server rule 6 and M4-3b fix round 3: a token whose owner gives it the clock is past its deadline as soon as the
     // monotonic clock is, before any timer reports it, so a write its handle admits after the deadline does not commit.
-    if (clock)
+    if (clock) {
       this.#overdue = () => this.deadlineNanos !== undefined && clock.monotonicTimeNanosUnsafe() >= this.deadlineNanos
+    }
   }
 
   #finished = false
@@ -34,15 +36,19 @@ export class Callback {
     effect: Effect.Effect<A, E, R>,
     timeout: Duration.Duration,
     onTimeout: () => T,
-    toolScope?: Scope.Scope,
+    toolScope?: Scope.Scope
   ) {
-    const bounded = Effect.gen({ self: this }, function* () {
+    const bounded = Effect.gen({ self: this }, function* bounded() {
       const clock = yield* Clock.Clock
       const start = yield* clock.monotonicTimeNanos
       const own = Duration.isFinite(timeout) ? start + Duration.toNanosUnsafe(timeout) : undefined
-      if (own !== undefined && (this.deadlineNanos === undefined || own < this.deadlineNanos)) this.deadlineNanos = own
+      if (own !== undefined && (this.deadlineNanos === undefined || own < this.deadlineNanos)) {
+        this.deadlineNanos = own
+      }
       const deadline = this.deadlineNanos
-      if (deadline === undefined) return yield* effect
+      if (deadline === undefined) {
+        return yield* effect
+      }
       if (deadline <= start) {
         this.expire()
         return yield* Effect.fail(onTimeout())
@@ -64,9 +70,11 @@ export class Callback {
       : bounded.pipe(
           Effect.onInterrupt(() =>
             Effect.sync(() => {
-              if (this.pastDeadline) this.expire()
-            }),
-          ),
+              if (this.pastDeadline) {
+                this.expire()
+              }
+            })
+          )
         )
   }
 

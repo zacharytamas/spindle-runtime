@@ -1,14 +1,16 @@
-import { defineHook, defineTool, ProviderError, type ThreadState, type ThreadStatus } from "@standardagents/spec"
+import { defineHook, defineTool, ProviderError } from "@standardagents/spec"
+import type { ThreadState, ThreadStatus } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ok, type Scenario, statusOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { ok, statusOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
-export const runStatusScenarios: ReadonlyArray<Scenario> = [
+export const runStatusScenarios: readonly Scenario[] = [
   {
     name: "R15 reads the run status at rest, inside a run, after success and failure, and from another session",
     requirements: ["ff3ed10f", "37e4432c", "ce0b6d35", "a46f561c", "7c06a271", "d0569ee5"],
     run: async (driver) => {
-      const inside: Array<{ tool: ThreadStatus; hook: ThreadStatus }> = []
+      const inside: { tool: ThreadStatus; hook: ThreadStatus }[] = []
       let hookStatus: ThreadStatus | undefined
       const look = defineHook({
         hook: "filter_messages",
@@ -63,7 +65,7 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
           expect(await session.send(thread, "recover")).toMatchObject({ status: "idle", reason: "stop_on_response" })
           expect(inside[1]?.tool).toMatchObject({ state: "running", reason: null })
           expect(inside[1]?.tool.since).toBeGreaterThan(failed.since)
-        },
+        }
       )
     },
   },
@@ -84,7 +86,7 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
         driver,
         { provider, tools: { finish, loop }, side: { stopTool: "finish", maxSteps: 2 } },
         async (session, thread) => {
-          const reasons: Array<unknown> = []
+          const reasons: unknown[] = []
           for (const text of ["reply", "finish", "loop"]) {
             const outcome = await session.send(thread, text)
             reasons.push([outcome.status, outcome.reason, await statusOf(session, thread)])
@@ -97,9 +99,9 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
               ["idle", "stop_tool"],
               ["idle", "max_side_steps"],
               ["failed", "step_error"],
-            ].map(([state, reason]) => [state, reason, { state, since: expect.any(Number), reason }]),
+            ].map(([state, reason]) => [state, reason, { state, since: expect.any(Number), reason }])
           )
-        },
+        }
       )
       const missing = new ScriptedProvider([])
       await using(
@@ -112,7 +114,7 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
           expect(await session.send(thread, "go")).toMatchObject({ status: "failed", reason: "fatal_error" })
           expect(await statusOf(session, thread)).toMatchObject({ state: "failed", reason: "fatal_error" })
           expect(missing.requests).toHaveLength(0)
-        },
+        }
       )
     },
   },

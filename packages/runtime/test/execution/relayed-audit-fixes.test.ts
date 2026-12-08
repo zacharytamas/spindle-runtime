@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Duration, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -38,14 +39,14 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
             ...prompt,
             variables: [{ name: "AUDIT_OPTION", type: "text", description: "Optional text setting", required: false }],
           })
-        : prompt,
+        : prompt
     ) ?? []
   const config = ConfigProvider.make((path) =>
-    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined,
+    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined
   )
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const runs = yield* RunStore
       return {
         ...runs,
@@ -54,10 +55,10 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
             Effect.promise(() => {
               published.release()
               return release.opened
-            }),
+            })
           ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { live, id, own } = yield* family
@@ -77,7 +78,7 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
     })
   }).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, config),
-    Effect.provide(makeLayer({ ...setup, prompts }, { stores })),
+    Effect.provide(makeLayer({ ...setup, prompts }, { stores }))
   )
 })
 
@@ -103,10 +104,10 @@ it.effect("B1 C38: a crossed message commit that misses the memo retries without
           ...prompt,
           variables: [{ name: "AUDIT_OPTION", type: "text", description: "Optional text setting", required: false }],
         })
-      : prompt,
+      : prompt
   )
   const config = ConfigProvider.make((path) =>
-    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined,
+    path.includes("AUDIT_OPTION") ? Effect.promise(async () => undefined) : Effect.undefined
   )
   return Effect.gen(function* () {
     const { live, id } = yield* family
@@ -121,7 +122,7 @@ it.effect("B1 C38: a crossed message commit that misses the memo retries without
     expect({ calls, content: reply.content }).toEqual({ calls: 1, content: "public message" })
   }).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, config),
-    Effect.provide(makeLayer({ ...project, prompts })),
+    Effect.provide(makeLayer({ ...project, prompts }))
   )
 })
 
@@ -153,7 +154,7 @@ it.effect("B8 C40: the producer waiting notice uses the relayed member label", (
               operation = holder.kind === "local" ? holder.operation : undefined
               notice.release()
             }),
-        }),
+        })
       )
       yield* Effect.promise(() => reached(notice, result, "producer waiting notice"))
       release.release()
@@ -176,7 +177,7 @@ for (const kind of ["create", "handoff"] as const) {
         ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
         : a.name === "notes" && kind === "handoff"
           ? defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
-          : a,
+          : a
     )
     const prompts = (setup.prompts ?? []).map((p) =>
       p.name === "notes"
@@ -188,13 +189,13 @@ for (const kind of ["create", "handoff"] as const) {
               return true
             }),
           })
-        : p,
+        : p
     )
     return Effect.gen(function* () {
       const { ref, live } = yield* family
       const result = live.invokeTool(
         kind === "create" ? "subagent_create" : "auditRecipient",
-        kind === "create" ? { agent: "notes", name: "item", arguments: {} } : {},
+        kind === "create" ? { agent: "notes", name: "item", arguments: {} } : {}
       )
       let state: unknown
       try {
@@ -226,7 +227,7 @@ for (const caller of ["crossed", "local"] as const) {
               ...a,
               sideA: { prompt: "asker", subagents: [{ agent: "notes" }] },
             })
-          : a,
+          : a
       )
       const prompts = (setup.prompts ?? []).map((p) =>
         p.name === "notes"
@@ -238,7 +239,7 @@ for (const caller of ["crossed", "local"] as const) {
                 return true
               }),
             })
-          : p,
+          : p
       )
       return Effect.gen(function* () {
         const { live, own, ref, root } = yield* family
@@ -250,7 +251,7 @@ for (const caller of ["crossed", "local"] as const) {
         try {
           yield* Effect.promise(() => reached(entered, result, "child validation"))
           yield* Effect.promise(() =>
-            (caller === "crossed" ? root : own).setEnv("VERSION", "version one", { type: "secret" }),
+            (caller === "crossed" ? root : own).setEnv("VERSION", "version one", { type: "secret" })
           )
         } finally {
           release.release()
@@ -264,10 +265,10 @@ for (const caller of ["crossed", "local"] as const) {
         }).toEqual(
           caller === "crossed"
             ? { status: "success", arguments: [{ label: "[redacted]" }] }
-            : { status: "error", error: expect.stringContaining("Call subagent_create again"), arguments: [] },
+            : { status: "error", error: expect.stringContaining("Call subagent_create again"), arguments: [] }
         )
       }).pipe(Effect.provide(makeLayer({ ...setup, agents, prompts })))
-    },
+    }
   )
 }
 
@@ -283,7 +284,7 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
               ...a,
               sideA: { prompt: "asker", subagents: [{ agent: "asker", blocking: true, maxInstances: 1 }] },
             })
-          : a,
+          : a
       )
       const prompts = (setup.prompts ?? []).map((p) =>
         p.name === "notes"
@@ -291,7 +292,7 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
               ...p,
               variables: [{ name: "AUDIT_OPTION", type: "text", description: "Fixture setting", required: false }],
             })
-          : p,
+          : p
       )
       let inTransaction = Effect.succeed(false)
       let armed = false
@@ -301,7 +302,7 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
       let created = 0
       const stores = Layer.effect(
         SubagentStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const children = yield* SubagentStore
           return {
             ...children,
@@ -310,10 +311,10 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
                 Effect.sync(() => {
                   created++
                   entered.release()
-                }),
+                })
               ),
           }
-        }),
+        })
       ).pipe(Layer.provideMerge(inMemory))
       const config = ConfigProvider.make((path) =>
         !armed || !path.includes("AUDIT_OPTION")
@@ -328,8 +329,8 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
                   })
                 : waits === "everywhere"
                   ? Effect.promise(async () => undefined)
-                  : Effect.undefined,
-            ),
+                  : Effect.undefined
+            )
       )
       return Effect.gen(function* () {
         const { live, ref } = yield* family
@@ -355,9 +356,9 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
         })
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, config),
-        Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores })),
+        Effect.provide(makeLayer({ ...setup, agents, prompts }, { stores }))
       )
-    },
+    }
   )
 }
 
@@ -377,7 +378,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
           reading.release()
           return release.opened
         }),
-        effect,
+        effect
       )
     const worker = defineTool({ description: "Finish", execute: async () => ok("done") })
     const relay = defineTool({
@@ -392,12 +393,12 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
     })
     const { setup } = treeSetup()
     const agents = (setup.agents ?? []).map((a) =>
-      a.name === "asker" ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } }) : a,
+      a.name === "asker" ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } }) : a
     )
     const stores = Layer.mergeAll(
       Layer.effect(
         RunStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const runs = yield* RunStore
           return {
             ...runs,
@@ -405,22 +406,24 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
               Effect.suspend(() =>
                 armed && stage === "call gate" && args[0] === target
                   ? hold(runs.readGate(...args))
-                  : runs.readGate(...args),
+                  : runs.readGate(...args)
               ),
             fullSet: (origin: Parameters<typeof runs.fullSet>[0]) =>
               armed && stage === "receipt read" ? hold(runs.fullSet(origin)) : runs.fullSet(origin),
             claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
               Effect.tap(runs.claimDirect(...args), () =>
                 Effect.sync(() => {
-                  if (armed && args[0] === target) claimed = true
-                }),
+                  if (armed && args[0] === target) {
+                    claimed = true
+                  }
+                })
               ),
           }
-        }),
+        })
       ),
       Layer.effect(
         ThreadStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const threads = yield* ThreadStore
           return {
             ...threads,
@@ -430,11 +433,11 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
                 return armed && claimed && stage === "initialization decision" && id === target ? hold(read) : read
               }),
           }
-        }),
+        })
       ),
       Layer.effect(
         SubagentStore,
-        Effect.gen(function* () {
+        Effect.gen(function* stores() {
           const children = yield* SubagentStore
           return {
             ...children,
@@ -444,8 +447,8 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
                 return armed && claimed && stage === "lifecycle registry read" && id === target ? hold(read) : read
               }),
           }
-        }),
-      ),
+        })
+      )
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { root, own, ref } = yield* family
@@ -472,9 +475,9 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
           {
             stores,
             toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
-          },
-        ),
-      ),
+          }
+        )
+      )
     )
   })
 }
@@ -527,10 +530,10 @@ for (const position of [
             ...p,
             variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
           })
-        : p,
+        : p
     )
     const config = ConfigProvider.make((path) =>
-      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined
     )
     return Effect.gen(function* () {
       const { live, id, own } = yield* family
@@ -555,7 +558,7 @@ for (const position of [
       }).toEqual({ content: "one message", rows: 1, first: 1, second: 1 })
     }).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, config),
-      Effect.provide(makeLayer({ ...project, prompts })),
+      Effect.provide(makeLayer({ ...project, prompts }))
     )
   })
 }
@@ -578,20 +581,22 @@ for (const exit of ["success", "rejection", "publication"] as const) {
             ...p,
             variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
           })
-        : p,
+        : p
     )
     const config = ConfigProvider.make((path) =>
-      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+      path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined
     )
     const stores = Layer.effect(
       RunStore,
-      Effect.gen(function* () {
+      Effect.gen(function* stores() {
         const runs = yield* RunStore
         const threads = yield* ThreadStore
         const rotate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* () {
+          Effect.gen(function* rotate() {
             const name = identities[reads++]
-            if (name) yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
+            if (name) {
+              yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
+            }
             return yield* effect
           })
         return {
@@ -603,13 +608,15 @@ for (const exit of ["success", "rejection", "publication"] as const) {
           refuseHeld: (...args: Parameters<typeof runs.refuseHeld>) =>
             exit === "rejection" ? rotate(runs.refuseHeld(...args)) : runs.refuseHeld(...args),
         }
-      }),
+      })
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { id, ref, live } = yield* family
       caller = id
       const input: Record<string, unknown> = {}
-      if (exit === "rejection") input.loop = input
+      if (exit === "rejection") {
+        input.loop = input
+      }
       const result = yield* Effect.promise(() => live.invokeTool("worker", input).catch((error: Error) => error.name))
       const target = yield* row(ref)
       expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
@@ -636,7 +643,7 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
             ...a,
             sideA: { prompt: "asker", subagents: [{ agent: "asker", blocking: true, maxInstances: 1 }] },
           })
-        : a,
+        : a
     ),
     ...identities.map((name) => defineAgent({ name, sideA: { prompt: "notes" }, sideB: { human: true } })),
   ]
@@ -646,28 +653,30 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
           ...p,
           variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
         })
-      : p,
+      : p
   )
   const config = ConfigProvider.make((path) =>
-    path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined,
+    path.includes("SETTING") ? Effect.promise(async () => undefined) : Effect.undefined
   )
   const stores = Layer.effect(
     SubagentStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const subagents = yield* SubagentStore
       const threads = yield* ThreadStore
       return {
         ...subagents,
         create: <E, R>(...args: Parameters<typeof subagents.create<E, R>>) =>
-          Effect.gen(function* () {
+          Effect.gen(function* create() {
             const next = identities[attempts++]
-            if (next) yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))
+            if (next) {
+              yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))
+            }
             const result = yield* subagents.create(...args)
             admitted.release()
             return result
           }),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, live } = yield* family

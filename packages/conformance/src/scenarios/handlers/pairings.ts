@@ -1,4 +1,5 @@
-import { defineHook, definePrompt, defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   executionSnapshot,
@@ -7,7 +8,8 @@ import {
   settledWith,
   usingHandler,
 } from "#conformance/scenarios/handlers/fixtures.ts"
-import { callsOf, history, ok, type Scenario, sideOf, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import { callsOf, history, ok, sideOf, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const HD01: Scenario = {
@@ -17,11 +19,11 @@ export const HD01: Scenario = {
     for (const handlerSide of ["a", "b"] as const) {
       const expectedInboundRole = handlerSide === "a" ? "user" : "assistant"
       const ownRole = handlerSide === "a" ? "assistant" : "user"
-      const received: Array<{
+      const received: {
         readonly message: Message
         readonly fetched: Message | null
         readonly execution: ReturnType<typeof executionSnapshot>
-      }> = []
+      }[] = []
       const stampHook = defineHook({
         hook: "before_create_message",
         id: "stamp_inbound",
@@ -112,7 +114,7 @@ export const HD01: Scenario = {
             })
             expect(typeof entry.execution?.flowId).toBe("string")
           }
-        },
+        }
       )
     }
   },
@@ -123,12 +125,12 @@ export const HD02: Scenario = {
   requirements: ["0747a620", "3df00a7e", "b8f7cd7e", "16911055", "ec8cd3e4", "2178d58c"],
   run: async (driver) => {
     // Part 1: prompt (side A) x handler (side B).
-    const seenB: Array<{
+    const seenB: {
       readonly role: string
       readonly content: string | null
       readonly callIds: ReadonlyArray<string>
       readonly execution: ReturnType<typeof executionSnapshot>
-    }> = []
+    }[] = []
     const side_b_handler = handlerOf(async (state, message) => {
       seenB.push({
         role: message.role,
@@ -222,18 +224,18 @@ export const HD02: Scenario = {
             handler: "side_b_handler",
             messageId,
             status: "success",
-          })),
+          }))
         )
-      },
+      }
     )
 
     // Part 2: handler (side A) x prompt (side B).
-    const seenA: Array<{
+    const seenA: {
       readonly role: string
       readonly content: string | null
       readonly callIds: ReadonlyArray<string>
       readonly execution: ReturnType<typeof executionSnapshot>
-    }> = []
+    }[] = []
     const side_a_handler = handlerOf(async (state, message) => {
       seenA.push({
         role: message.role,
@@ -308,7 +310,7 @@ export const HD02: Scenario = {
           ["assistant", "start", []],
           ["user", "A to B"],
         ])
-      },
+      }
     )
   },
 }
@@ -317,12 +319,14 @@ export const HD03: Scenario = {
   name: "HD03 (rules 1, 2, 19, 22, 23, 32) runs handler x handler ping-pong with serialized multi-message handoff and zero model calls",
   requirements: ["0747a620", "ab2038a6", "3df00a7e", "b8f7cd7e", "409ce981", "2178d58c"],
   run: async (driver) => {
-    const trace: Array<string> = []
+    const trace: string[] = []
     let active = 0
     let overlapped = false
     const handler_a = handlerOf(async (state, message) => {
       active += 1
-      if (active > 1) overlapped = true
+      if (active > 1) {
+        overlapped = true
+      }
       trace.push(`enter:a:${message.content}`)
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (message.content === "kickoff") {
@@ -334,7 +338,9 @@ export const HD03: Scenario = {
     })
     const handler_b = handlerOf(async (state, message) => {
       active += 1
-      if (active > 1) overlapped = true
+      if (active > 1) {
+        overlapped = true
+      }
       trace.push(`enter:b:${message.content}`)
       await new Promise((resolve) => setTimeout(resolve, 5))
       // Ignore A-1 (rule 23: continues to A-2), reply on A-2.
@@ -378,7 +384,7 @@ export const HD03: Scenario = {
           { side: "b", handler: "handler_b", messageId: stored[2]?.id, status: "success" },
           { side: "a", handler: "handler_a", messageId: stored[3]?.id, status: "success" },
         ])
-      },
+      }
     )
   },
 }

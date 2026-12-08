@@ -1,5 +1,6 @@
-import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { expect, it, test } from "@effect/vitest"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { attempt, gate, ok, project, quiet, using } from "#conformance/scenarios/harness.ts"
@@ -30,16 +31,16 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
       Effect.succeed({
         ...store,
         setValue: (...args: Parameters<typeof store.setValue>) =>
-          Effect.gen(function* () {
+          Effect.gen(function* setValue() {
             entered.release()
             yield* Effect.promise(() => release.opened)
             return yield* store.setValue(...args)
           }),
-      }),
-    ),
+      })
+    )
   ).pipe(Layer.provideMerge(inMemory))
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hold], prompt: { hooks: ["write"] } }),
+    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hold], prompt: { hooks: ["write"] } })
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -52,7 +53,7 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
     expect(yield* ThreadStore.use((store) => store.getValue(id, "late"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores))),
+    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores)))
   )
 })
 
@@ -64,14 +65,16 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
     id: "incoming",
     hook: "after_create_message",
     execute: async (state, message) => {
-      if (message.content !== "go") return
+      if (message.content !== "go") {
+        return
+      }
       entered.release()
       await release.opened
       result = await attempt(() => state.setValue("stale", 1))
     },
   })
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hook], agent: { hooks: ["incoming"] } }),
+    project({ provider: new ScriptedProvider([{ text: "done" }]), hooks: [hook], agent: { hooks: ["incoming"] } })
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -84,11 +87,11 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
     expect(yield* ThreadStore.use((store) => store.getValue(id, "stale"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), inMemory))),
+    Effect.provide(Layer.merge(registry, Layer.provideMerge(supervisorLayer(), inMemory)))
   )
 })
 
-it("finishes inbound delivery on stop and runs the pending tool once on the next send", async () => {
+test("finishes inbound delivery on stop and runs the pending tool once on the next send", async () => {
   let ran = 0
   let kept: ThreadState | undefined
   const hook = defineHook({
@@ -109,23 +112,27 @@ it("finishes inbound delivery on stop and runs the pending tool once on the next
     spindleDriver,
     { provider, tools: { count }, hooks: [hook], agent: { hooks: [hook.id] } },
     async (session, thread) => {
-      expect(await session.send(thread, "first")).toMatchObject({ status: "idle", reason: "aborted", steps: 0 })
+      await expect(session.send(thread, "first")).resolves.toMatchObject({
+        status: "idle",
+        reason: "aborted",
+        steps: 0,
+      })
       expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first"])
       expect((await session.inspect(thread)).queue.map((q) => q.kind)).toEqual(["tool"])
       expect(ran).toBe(0)
       expect(kept?.execution?.abortSignal.aborted).toBe(false)
       const staleWrite = () => attempt(() => kept?.injectMessage({ role: "user", content: "late" }))
-      expect(await staleWrite()).toBe("HandleExpired")
-      expect(await session.send(thread, "next")).toMatchObject({ status: "idle", steps: 1 })
+      await expect(staleWrite()).resolves.toBe("HandleExpired")
+      await expect(session.send(thread, "next")).resolves.toMatchObject({ status: "idle", steps: 1 })
       expect(ran).toBe(1)
       await (await session.state(thread)).terminate()
-      expect(await staleWrite()).toMatch(/^(HandleExpired|ThreadTerminated)$/)
+      await expect(staleWrite()).resolves.toMatch(/^(HandleExpired|ThreadTerminated)$/)
       expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first", null, "1", "next", "done"])
-    },
+    }
   )
 })
 
-it("holds the delivering flow until its inbound hook returns after an abort", async () => {
+test("holds the delivering flow until its inbound hook returns after an abort", async () => {
   const entered = gate()
   const aborted = gate()
   const leave = gate()
@@ -133,7 +140,9 @@ it("holds the delivering flow until its inbound hook returns after an abort", as
     hook: "after_create_message",
     id: "observe_abort",
     execute: async (state, message) => {
-      if (message.content !== "first" || !state.execution) return
+      if (message.content !== "first" || !state.execution) {
+        return
+      }
       const { abortSignal } = state.execution
       abortSignal.addEventListener("abort", aborted.release, { once: true })
       entered.release()
@@ -146,7 +155,7 @@ it("holds the delivering flow until its inbound hook returns after an abort", as
     await entered.opened
     const owner = (await session.inspect(thread)).claim
     try {
-      expect(await session.abort(thread)).toBe(true)
+      await expect(session.abort(thread)).resolves.toBe(true)
       await aborted.opened
       await (await session.state(thread)).queueMessage({ role: "user", content: "next" })
       const held = await session.inspect(thread)

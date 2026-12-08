@@ -1,12 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { z } from "zod"
 import { holding, ok, stubTool } from "#conformance/scenarios/harness.ts"
@@ -21,7 +15,9 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // Observable lifecycle surface of a RunOutcome, excluding raw provider model/handler telemetry.
 const outcomeSurface = (outcome: RunOutcome | undefined) => {
-  if (!outcome) return {}
+  if (!outcome) {
+    return {}
+  }
   const { modelCalls: _mc, handlerCalls: _hc, ...rest } = outcome
   return rest
 }
@@ -172,7 +168,7 @@ describe("Session tools (M2b-4)", () => {
 
         expect(providerB.requests).toHaveLength(0)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -181,7 +177,7 @@ describe("Session tools (M2b-4)", () => {
       const secretStop = "STOP_SECRET_ALPHA_11"
       const secretFail = "FAIL_SECRET_BETA_22"
       const secretStatus = "STATUS_SECRET_GAMMA_33"
-      const logs: Array<string> = []
+      const logs: string[] = []
 
       const localStopProvider = new ScriptedProvider([
         {
@@ -388,7 +384,7 @@ describe("Session tools (M2b-4)", () => {
             },
           ],
         },
-        { logs },
+        { logs }
       )
 
       return Effect.gen(function* () {
@@ -420,7 +416,7 @@ describe("Session tools (M2b-4)", () => {
         const statusThread = yield* createThread("local_status")
         const statusRest = yield* stateAtRest(statusThread.id)
         yield* Effect.promise(() => statusRest.setEnv("S_STATUS", secretStatus))
-        const observed: Array<ExecutionEvent> = []
+        const observed: ExecutionEvent[] = []
         const statusRes = yield* sendMessage(statusThread.id, "report progress", {
           observe: (event) => Effect.sync(() => void observed.push(event)),
         })
@@ -430,7 +426,7 @@ describe("Session tools (M2b-4)", () => {
         const statusSurface = {
           outcome: outcomeSurface(statusRes.outcome),
           observed: observed.filter(
-            (e) => e.type !== "request" && (e.type !== "message" || e.message.tool_calls === null),
+            (e) => e.type !== "request" && (e.type !== "message" || e.message.tool_calls === null)
           ),
           nonCallMessages,
         }
@@ -438,7 +434,7 @@ describe("Session tools (M2b-4)", () => {
         expect(holding(statusSurface, "unrelated-status-extra")).toEqual([])
         expect(holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus)).toEqual([])
         const replay = localStatusProvider.requests[1]?.messages.flatMap((message) =>
-          "toolCalls" in message ? (message.toolCalls ?? []) : [],
+          "toolCalls" in message ? (message.toolCalls ?? []) : []
         )
         expect(replay?.[0]?.arguments).toEqual({ status: "phase-sync [redacted]", extra: "unrelated-status-extra" })
         expect(holding(logs, secretStatus)).toEqual([])
@@ -462,7 +458,7 @@ describe("Session tools (M2b-4)", () => {
         expect(holding(outcomeSurface(pFailRes.outcome), "packed-fail [redacted]").length).toBeGreaterThan(0)
         expect(holding(pFailRes.outcome, secretFail)).toEqual([])
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -715,7 +711,7 @@ describe("Session tools (M2b-4)", () => {
         expect(scopedProviderB.requests).toHaveLength(2)
         expect(scopedProviderA.requests).toHaveLength(2)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -858,6 +854,6 @@ describe("Session tools (M2b-4)", () => {
         const dFail3 = yield* sendMessage(tFail.id, "after-fail-2")
         expect(dFail3.outcome).toMatchObject({ status: "idle", reason: "max_session_turns" })
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 })

@@ -1,5 +1,6 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
 import { mark, wait } from "../../../gate.ts"
+
 export default defineThreadEndpoint(
   async (req, state, params) => {
     req.signal.addEventListener(
@@ -7,7 +8,7 @@ export default defineThreadEndpoint(
       () => {
         void mark("aborted")
       },
-      { once: true },
+      { once: true }
     )
     if (params.mode === "stream") {
       return new Response(
@@ -18,26 +19,28 @@ export default defineThreadEndpoint(
               .then(() => state.setValue("after-return", true))
               .then(
                 () => mark("settled-token", "committed"),
-                () => mark("settled-token", "refused"),
+                () => mark("settled-token", "refused")
               )
           },
           cancel() {
             return mark("cancelled")
           },
-        }),
+        })
       )
     }
     const write = async () => {
-      if (params.mode === "admitted") return state.injectMessage({ role: "user", content: "write held in hook" })
+      if (params.mode === "admitted") {
+        return state.injectMessage({ role: "user", content: "write held in hook" })
+      }
       await mark("entered")
       await wait("release")
       return state.setValue("late", true)
     }
     await write().then(
       () => mark("write-finished", "committed"),
-      () => mark("write-finished", "refused"),
+      () => mark("write-finished", "refused")
     )
     return new Response("late response")
   },
-  { access: "public" },
+  { access: "public" }
 )

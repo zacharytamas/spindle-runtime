@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import { boundId, sealEnv } from "#runtime/store/sealed.ts"
 
 // Design note rule 34: the rename fails every statement a pre-M4 process prepared that reads or writes a value, the
@@ -8,7 +9,7 @@ import { boundId, sealEnv } from "#runtime/store/sealed.ts"
 // Rule 35 and fix round 2, item A: created says that this migrator run applied 0001 under the write lock its transaction
 // holds, so the file never held a legacy row and needs no scrub. Every other run leaves the scrub to the open.
 export const sealEnvironment = (created: boolean) =>
-  Effect.gen(function* () {
+  Effect.gen(function* sealEnvironment() {
     const sql = yield* SqlClient
     yield* sql`ALTER TABLE thread_env RENAME COLUMN value TO sealed`
     const rows = yield* sql<{ thread_id: string; name: Text; sealed: Text }>`

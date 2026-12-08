@@ -1,4 +1,5 @@
-import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ExecutionState, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   callsOf,
@@ -6,11 +7,11 @@ import {
   gate,
   history,
   ok,
-  type Scenario,
   SIDES,
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { noop } from "#conformance/scenarios/queue/fixtures.ts"
@@ -29,7 +30,7 @@ export const Q11: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       let execution: ExecutionState | null = null
-      const ran: Array<string> = []
+      const ran: string[] = []
       const held = gate()
       const release = gate()
       const keep = defineHook({
@@ -82,7 +83,7 @@ export const Q11: Scenario = {
             null,
           ])
           expect(await session.send(thread, "again")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        },
+        }
       )
     }
   },
@@ -97,7 +98,7 @@ export const Q12: Scenario = {
       const release = gate()
       let finished = false
       let execution: ExecutionState | null = null
-      const observed: Array<unknown> = []
+      const observed: unknown[] = []
       // The tool exposes its execution, so that the test calls stop while the tool runs. A watching tool also ends
       // when the abort signal fires, and stop does not fire it.
       const hold = defineTool({
@@ -114,7 +115,7 @@ export const Q12: Scenario = {
           return ok("held")
         },
       })
-      const ran: Array<string> = []
+      const ran: string[] = []
       const second = defineTool({
         description: "Record that it ran",
         execute: async () => {
@@ -170,7 +171,9 @@ export const Q18: Scenario = {
       hook: "before_create_message",
       id: "stop_before_create",
       execute: async (state, message) => {
-        if (message.metadata?.queued === true) state.execution?.stop()
+        if (message.metadata?.queued === true) {
+          state.execution?.stop()
+        }
         return message
       },
     })
@@ -178,7 +181,9 @@ export const Q18: Scenario = {
       hook: "after_create_message",
       id: "stop_after_create",
       execute: async (state, message) => {
-        if (message.metadata?.queued === true) state.execution?.stop()
+        if (message.metadata?.queued === true) {
+          state.execution?.stop()
+        }
       },
     })
     const seen: Record<string, unknown> = {}
@@ -211,7 +216,7 @@ export const Q18: Scenario = {
               /did not run/.test(m.content ?? ""),
             ]),
           }
-        },
+        }
       )
     }
     const stopped = { entries: 0, outcome: ["idle", "aborted"], requests: 0, results: [[true, "error", true]] }
@@ -243,7 +248,7 @@ export const Q19: Scenario = {
           outcome: [outcome.status, outcome.reason],
           stored: (await session.messages(thread)).map((message) => message.content),
         }).toEqual({ requests: 1, outcome: ["idle", "aborted"], stored: ["go"] })
-      },
+      }
     )
   },
 }
@@ -253,7 +258,7 @@ export const Q20: Scenario = {
   requirements: [],
   run: async (driver) => {
     let entries = 0
-    const calls: Array<string> = []
+    const calls: string[] = []
     const worker = defineTool({
       description: "Count each run",
       execute: async () => {
@@ -281,7 +286,7 @@ export const Q20: Scenario = {
           "success",
           "saw it",
         ])
-      },
+      }
     )
   },
 }
@@ -337,7 +342,7 @@ export const Q21: Scenario = {
             outcome: [outcome.status, outcome.reason],
             results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/.test(m.content ?? "")]),
           }
-        },
+        }
       )
     }
     const kept = {
@@ -385,7 +390,7 @@ export const Q22: Scenario = {
           "success",
           "recovered by the hook",
         ])
-      },
+      }
     )
   },
 }

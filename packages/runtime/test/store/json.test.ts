@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Result } from "effect"
-import { type JsonObject, toPlainObject } from "#runtime/store/json.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
 
 describe("toPlainObject", () => {
   it("copies a plain JSON object into inert data and omits undefined members", () => {
@@ -27,10 +28,14 @@ describe("toPlainObject", () => {
   it("rejects non-JSON values and non-plain objects", () => {
     const mapFailure = toPlainObject({ when: new Map() })
     expect(Result.isFailure(mapFailure)).toBe(true)
-    if (Result.isFailure(mapFailure)) expect(mapFailure.failure).toEqual({ path: "$.when", found: "a Map object" })
+    if (Result.isFailure(mapFailure)) {
+      expect(mapFailure.failure).toEqual({ path: "$.when", found: "a Map object" })
+    }
 
     const nanFailure = toPlainObject({ score: Number.NaN })
     expect(Result.isFailure(nanFailure)).toBe(true)
-    if (Result.isFailure(nanFailure)) expect(nanFailure.failure).toEqual({ path: "$.score", found: "NaN" })
+    if (Result.isFailure(nanFailure)) {
+      expect(nanFailure.failure).toEqual({ path: "$.score", found: "NaN" })
+    }
   })
 })

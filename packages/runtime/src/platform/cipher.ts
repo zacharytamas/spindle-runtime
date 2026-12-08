@@ -6,10 +6,10 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 // one purpose never opens for another, whatever text the rest of the tuple holds.
 const NONCE = 12
 const TAG = 16
-const aad = (purpose: ReadonlyArray<string>) => Buffer.from(JSON.stringify(purpose), "utf8")
+const aad = (purpose: readonly string[]) => Buffer.from(JSON.stringify(purpose), "utf8")
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-export const sealFor = (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: string): string => {
+export const sealFor = (key: Uint8Array, purpose: readonly string[], plaintext: string): string => {
   const nonce = randomBytes(NONCE)
   const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG })
   cipher.setAAD(aad(purpose))
@@ -18,11 +18,12 @@ export const sealFor = (key: Uint8Array, purpose: ReadonlyArray<string>, plainte
 }
 
 // Throws on anything that is not a canonical v1 envelope that authenticates for this purpose. The caller types the error.
-export const openFor = (key: Uint8Array, purpose: ReadonlyArray<string>, envelope: string): string => {
+export const openFor = (key: Uint8Array, purpose: readonly string[], envelope: string): string => {
   const text = envelope.startsWith("v1.") ? envelope.slice(3) : undefined
   const bytes = text === undefined ? undefined : Buffer.from(text, "base64")
-  if (bytes === undefined || bytes.toString("base64") !== text || bytes.length < NONCE + TAG)
+  if (bytes === undefined || bytes.toString("base64") !== text || bytes.length < NONCE + TAG) {
     throw new Error("not a v1 envelope")
+  }
   const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, NONCE), { authTagLength: TAG })
   decipher.setAAD(aad(purpose))
   decipher.setAuthTag(bytes.subarray(bytes.length - TAG))

@@ -14,15 +14,17 @@ import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures
 // inserts a message that its snapshot allows (rule C19). The waiting hook's next read must not return it.
 it.effect("C44: a hook's read after a real termination and a fresh insert never returns the new message", () =>
   withDatabaseFile((filename) => {
-    const waiting = gate(),
-      resume = gate()
+    const waiting = gate()
+    const resume = gate()
     let outcome: string | undefined
-    let seen: Array<string | null> = []
+    let seen: (string | null)[] = []
     const observe = defineHook({
       id: "observe",
       hook: "before_create_message",
       execute: async (state, draft) => {
-        if (draft.content !== "first") return draft
+        if (draft.content !== "first") {
+          return draft
+        }
         expect((await state.getMessages()).messages).toEqual([])
         waiting.release()
         await resume.opened
@@ -51,20 +53,20 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
       yield* Effect.promise(() => write)
       expect({ outcome, seen }).toEqual({ outcome: "HandleExpired", seen: [] })
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }), { filename })))
-  }),
+  })
 )
 
 // Rule C44 end to end: another process recovers the caller's thread while a direct run it started waits. The run's
 // next read must refuse, although this process has not polled yet.
 it.effect("C44: a direct run's read after another process recovers its caller rejects with HandleExpired", () =>
   withDatabaseFile((filename) => {
-    const waiting = gate(),
-      resume = gate()
+    const waiting = gate()
+    const resume = gate()
     let outcome: string | undefined
     const readTwice = defineTool({
       description: "Read before and after the caller is recovered",
       execute: async (state) => {
-        expect(await state.getValue("version")).toBeNull()
+        await expect(state.getValue("version")).resolves.toBeNull()
         waiting.release()
         await resume.opened
         outcome = await attempt(() => state.getValue("version"))
@@ -91,5 +93,5 @@ it.effect("C44: a direct run's read after another process recovers its caller re
       yield* Effect.promise(() => outer)
       expect(outcome).toBe("HandleExpired")
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  }),
+  })
 )

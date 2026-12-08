@@ -1,4 +1,5 @@
-import { defineAgent, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { describe, expect, it } from "vitest"
 import { promptAgent, usingDirectPeer } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
@@ -51,18 +52,20 @@ describe("a queued agent prepares with its own variable declarations", () => {
         agents: [defineAgent({ ...helper.agent, env: { REGION: helperRegion } })],
       },
       async (owner, thread, peer) => {
-        expect(await owner.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
+        await expect(owner.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(helperProvider.requests).toHaveLength(1)
         const [system, ...chat] = helperProvider.requests[0]?.messages ?? []
         expect(system).toEqual({ role: "system", content: `Helper region: ${helperRegion}` })
         expect(chat).toContainEqual(expect.objectContaining({ role: "tool", content: "region=[redacted]" }))
         const requests = [...callerProvider.requests, ...helperProvider.requests]
         expect(requests).toHaveLength(3)
-        for (const request of requests) expect(JSON.stringify(request)).not.toContain(callerSecret)
+        for (const request of requests) {
+          expect(JSON.stringify(request)).not.toContain(callerSecret)
+        }
         const stored = await peer.messages(thread)
         expect(JSON.stringify(stored)).not.toContain(callerSecret)
         expect(stored.at(-1)?.content).toBe("helper done")
-      },
+      }
     )
   })
 })

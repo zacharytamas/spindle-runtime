@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ToolResult } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -12,10 +13,10 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 for (const end of ["abort", "terminate"] as const) {
   it.effect(`C29: parent ${end} signals an awaiting child tool and releases its claim`, () => {
-    const entered = gate(),
-      finish = gate()
-    let stopped = false,
-      receipt: ToolResult | undefined
+    const entered = gate()
+    const finish = gate()
+    let receipt: ToolResult | undefined,
+      stopped = false
     const wait = defineTool({
       description: "Wait for the run signal",
       execute: async (s) => {
@@ -27,7 +28,7 @@ for (const end of ["abort", "terminate"] as const) {
             stopped = true
             finish.release()
           },
-          { once: true },
+          { once: true }
         )
         entered.release()
         await finish.opened
@@ -46,8 +47,11 @@ for (const end of ["abort", "terminate"] as const) {
       const outer = root.invokeTool("relay", {})
       try {
         yield* Effect.promise(() => reached(entered, outer, "waiting child"))
-        if (end === "abort") yield* ThreadSupervisor.use((s) => s.abort(id))
-        else yield* Effect.promise(() => root.terminate())
+        if (end === "abort") {
+          yield* ThreadSupervisor.use((s) => s.abort(id))
+        } else {
+          yield* Effect.promise(() => root.terminate())
+        }
         yield* TestClock.adjust("1 millis")
         expect(stopped).toBe(true)
         yield* Effect.promise(() => outer)
@@ -65,9 +69,9 @@ for (const end of ["abort", "terminate"] as const) {
 }
 
 it.effect("C29: an unawaited child that ignores abort retains both claims until its callback returns", () => {
-  const entered = gate(),
-    release = gate(),
-    returned = gate()
+  const entered = gate()
+  const release = gate()
+  const returned = gate()
   let aborted = false
   const ignore = defineTool({
     description: "Record abort but keep working",
@@ -98,23 +102,26 @@ it.effect("C29: an unawaited child that ignores abort retains both claims until 
       const settlement = yield* ThreadSupervisor.use((s) => s.abort(id))
       yield* TestClock.adjust("1 millis")
       expect({ aborted, settled: settlement?.isDone() }).toEqual({ aborted: true, settled: false })
-      for (const thread of [id, ref])
+      for (const thread of [id, ref]) {
         expect(yield* row(thread)).toMatchObject({ flow_id: expect.any(String), run_state: "running" })
+      }
     } finally {
       release.release()
     }
     yield* Effect.promise(() => outer)
-    for (const thread of [id, ref]) expect(yield* row(thread)).toMatchObject({ flow_id: null, run_state: "idle" })
+    for (const thread of [id, ref]) {
+      expect(yield* row(thread)).toMatchObject({ flow_id: null, run_state: "idle" })
+    }
   }).pipe(Effect.provide(treeSetup({}, { tools: { relay, ignore } }).layer))
 })
 
 // Fix round 1, S4: a direct call that a target hook starts on its own local state carries the chain, so it is pending on
 // the caller's flow until it settles, and an abort of that flow reaches it.
 it.effect("C29: a direct run a relayed message hook starts holds its caller's flow and ends with its abort", () => {
-  const entered = gate(),
-    finish = gate()
-  let inner: Promise<string> | undefined,
-    signalled = false
+  const entered = gate()
+  const finish = gate()
+  let inner: Promise<string> | undefined
+  let signalled = false
   const work = defineTool({
     description: "Finish after an external event",
     execute: async (s) => {
@@ -124,7 +131,7 @@ it.effect("C29: a direct run a relayed message hook starts holds its caller's fl
           signalled = true
           finish.release()
         },
-        { once: true },
+        { once: true }
       )
       entered.release()
       await finish.opened
@@ -155,7 +162,9 @@ it.effect("C29: a direct run a relayed message hook starts holds its caller's fl
     try {
       yield* Effect.promise(() => reached(entered, outer, "child working"))
       yield* TestClock.adjust("1 millis")
-      for (const thread of [id, ref]) expect((yield* row(thread))?.run_state, thread).toBe("running")
+      for (const thread of [id, ref]) {
+        expect((yield* row(thread))?.run_state, thread).toBe("running")
+      }
       yield* ThreadSupervisor.use((s) => s.abort(id))
       yield* TestClock.adjust("1 millis")
       expect(signalled).toBe(true)
@@ -166,6 +175,8 @@ it.effect("C29: a direct run a relayed message hook starts holds its caller's fl
     const pending = inner
     expect.assert(pending)
     yield* Effect.promise(() => pending)
-    for (const thread of [id, ref]) expect(yield* row(thread)).toMatchObject({ flow_id: null, run_state: "idle" })
+    for (const thread of [id, ref]) {
+      expect(yield* row(thread)).toMatchObject({ flow_id: null, run_state: "idle" })
+    }
   }).pipe(Effect.provide(makeLayer(setup)))
 })

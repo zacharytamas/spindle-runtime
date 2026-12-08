@@ -30,8 +30,8 @@ if (scriptFile === undefined || logFile === undefined) {
   process.exit(2)
 }
 
-const script = await Effect.runPromise(decodeScript(fs.readFileSync(scriptFile, "utf8"))).catch((cause) => {
-  console.error(`recording-endpoint: ${scriptFile} is not a valid script: ${describeCause(cause)}`)
+const script = await Effect.runPromise(decodeScript(fs.readFileSync(scriptFile, "utf8"))).catch((error) => {
+  console.error(`recording-endpoint: ${scriptFile} is not a valid script: ${describeCause(error)}`)
   return process.exit(2)
 })
 if (script.responses.some((response) => response.chunks !== undefined)) {
@@ -101,11 +101,16 @@ const answer = (res: http.ServerResponse, body: string) => {
   fs.appendFileSync(logFile, `${JSON.stringify(parsed)}\n`)
   received += 1
   const response = script.responses[received - 1] ?? (script.repeat === true ? script.responses.at(-1) : undefined)
-  if (response === undefined) return refuse(res, 400, `The script has no response for request ${received}`)
-  if (response.error !== undefined)
+  if (response === undefined) {
+    return refuse(res, 400, `The script has no response for request ${received}`)
+  }
+  if (response.error !== undefined) {
     return refuse(res, response.error.statusCode ?? 500, response.error.message, response.error.code ?? "unknown")
+  }
   const streamed = typeof parsed === "object" && parsed !== null && "stream" in parsed && parsed.stream === true
-  if (streamed) return send(res, 200, "text/event-stream", events(response))
+  if (streamed) {
+    return send(res, 200, "text/event-stream", events(response))
+  }
   send(res, 200, "application/json", JSON.stringify(completion(response, received)))
 }
 
@@ -113,13 +118,16 @@ const server = http.createServer((req, res) => {
   const chunks: Buffer[] = []
   req.on("data", (chunk: Buffer) => chunks.push(chunk))
   req.on("end", () => {
-    if (req.method !== "POST" || req.url !== "/v1/chat/completions")
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
       return refuse(res, 404, `No route for ${req.method} ${req.url}`, "not_found")
+    }
     answer(res, Buffer.concat(chunks).toString("utf8"))
   })
 })
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0))
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => process.exit(0))
+}
 
 server.listen(Number(option("port") ?? 0), "127.0.0.1", () => {
   console.log(`listening http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)

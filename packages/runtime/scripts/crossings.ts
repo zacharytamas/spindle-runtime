@@ -19,7 +19,7 @@ Design note: docs/design/subagents.md section 6a. This is a dev probe. It reads 
 see is one that does not spell a fact by these names, and review has to catch that.`
 
 // Each fact and the spellings that build it or pass it on. A line that only declares a type is not a site.
-const FACTS: ReadonlyArray<readonly [string, RegExp]> = [
+const FACTS: readonly (readonly [string, RegExp])[] = [
   [
     "origin",
     /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/,
@@ -95,21 +95,22 @@ const isSkipped = (line: string) =>
 const withoutStrings = (line: string) =>
   /^\s*(?:\/\/|\*|\/\*)/.test(line)
     ? ""
-    : line.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""').replace(/\/\/.*$/, "")
+    : line.replaceAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""').replace(/\/\/.*$/, "")
 
 const indent = (line: string) => line.length - line.trimStart().length
 
 // The expression around a line: back to the bracket that holds it, and on until the brackets close again. Twelve lines
 // before it are context, where a handle or a target thread is usually named.
-const expressionAround = (lines: ReadonlyArray<string>, index: number) => {
+const expressionAround = (lines: readonly string[], index: number) => {
   let start = index
   let depth = 0
   search: for (let i = index - 1; i >= Math.max(0, index - 15); i--) {
     const text = withoutStrings(lines[i] ?? "")
     for (let c = text.length - 1; c >= 0; c--) {
       const ch = text[c]
-      if (ch === ")" || ch === "]" || ch === "}") depth++
-      else if (ch === "(" || ch === "[" || ch === "{") {
+      if (ch === ")" || ch === "]" || ch === "}") {
+        depth++
+      } else if (ch === "(" || ch === "[" || ch === "{") {
         if (depth === 0) {
           start = i
           break search
@@ -122,11 +123,16 @@ const expressionAround = (lines: ReadonlyArray<string>, index: number) => {
   let end = index
   for (let i = start; i < Math.min(lines.length, index + 15); i++) {
     for (const ch of withoutStrings(lines[i] ?? "")) {
-      if (ch === "(" || ch === "[" || ch === "{") open++
-      else if (ch === ")" || ch === "]" || ch === "}") open--
+      if (ch === "(" || ch === "[" || ch === "{") {
+        open++
+      } else if (ch === ")" || ch === "]" || ch === "}") {
+        open--
+      }
     }
     end = i
-    if (i >= index && open <= 0) break
+    if (i >= index && open <= 0) {
+      break
+    }
   }
   return lines
     .slice(Math.max(0, start - 12), end + 1)
@@ -137,17 +143,21 @@ const expressionAround = (lines: ReadonlyArray<string>, index: number) => {
 const declared = (line: string) => {
   for (const pattern of DECLARATION) {
     const name = pattern.exec(line)?.[1]
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
 }
 
 // The nearest declaration that holds the line, or the line's own declaration at the top level.
-const enclosingName = (lines: ReadonlyArray<string>, index: number) => {
+const enclosingName = (lines: readonly string[], index: number) => {
   const own = indent(lines[index] ?? "")
   for (let i = index - 1; i >= 0; i--) {
     const line = lines[i] ?? ""
     const name = indent(line) < own ? declared(line) : undefined
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
   return declared(lines[index] ?? "") ?? "(module)"
 }
@@ -159,35 +169,45 @@ const memberIn = (line: string) => {
 
 // The member or declaration of MEMBERS that the line opens, or else the nearest one whose body holds it,
 // walking out through each enclosing scope.
-const enclosingMember = (lines: ReadonlyArray<string>, index: number) => {
+const enclosingMember = (lines: readonly string[], index: number) => {
   const own = memberIn(lines[index] ?? "")
-  if (own !== undefined) return own
+  if (own !== undefined) {
+    return own
+  }
   let limit = indent(lines[index] ?? "")
   for (let i = index - 1; i >= 0 && limit > 0; i--) {
     const line = lines[i] ?? ""
     // A line that opens with a closing bracket ends a parameter list or a block, so it holds no scope of its own.
-    if (line.trim() === "" || /^\s*[)\]}]/.test(line) || indent(line) >= limit) continue
+    if (line.trim() === "" || /^\s*[)\]}]/.test(line) || indent(line) >= limit) {
+      continue
+    }
     limit = indent(line)
     const name = memberIn(line)
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
 }
 
 interface Site {
   readonly file: string
   readonly line: number
-  readonly facts: ReadonlyArray<string>
+  readonly facts: readonly string[]
   readonly name: string
   readonly crossing: boolean
   readonly code: string
 }
 
-const sitesIn = (file: string, lines: ReadonlyArray<string>): Array<Site> => {
-  const sites: Array<Site> = []
+const sitesIn = (file: string, lines: readonly string[]): Site[] => {
+  const sites: Site[] = []
   lines.forEach((line, index) => {
-    if (isSkipped(line)) return
+    if (isSkipped(line)) {
+      return
+    }
     const facts = FACTS.filter(([, pattern]) => pattern.test(line)).map(([fact]) => fact)
-    if (facts.length === 0) return
+    if (facts.length === 0) {
+      return
+    }
     const member = enclosingMember(lines, index)
     sites.push({
       file,
@@ -242,16 +262,18 @@ const selfCheck = () => {
     [
       ["runAgent", true],
       ["queueMessage", true],
-    ],
+    ]
   )
 }
 
-const filesUnder = (dir: string): Array<string> =>
+const filesUnder = (dir: string): string[] =>
   fs
     .readdirSync(dir, { withFileTypes: true })
     .flatMap((entry) => {
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) return entry.name === "platform" ? [] : filesUnder(full)
+      if (entry.isDirectory()) {
+        return entry.name === "platform" ? [] : filesUnder(full)
+      }
       return entry.name.endsWith(".ts") ? [full] : []
     })
     .sort()
@@ -269,12 +291,16 @@ const main = () => {
   const all = args.includes("--all")
   const root = path.resolve(args.find((arg) => !arg.startsWith("--")) ?? path.join(import.meta.dirname, "..", "src"))
   const sites = filesUnder(root).flatMap((file) =>
-    sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n")),
+    sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n"))
   )
   const crossing = sites.filter((site) => site.crossing)
-  for (const site of crossing) console.log(`allowed  ${format(site)}`)
+  for (const site of crossing) {
+    console.log(`allowed  ${format(site)}`)
+  }
   console.log(`\n${crossing.length} allowed crossing sites, ${sites.length - crossing.length} local sites`)
-  if (all) for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
+  if (all) {
+    for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
+  }
 }
 
 main()

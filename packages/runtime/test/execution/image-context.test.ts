@@ -1,18 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadState } from "@standardagents/spec"
 import { Effect, Layer, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { png } from "#conformance/fixtures/files/png.ts"
-import { ok, project, type Setup, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { ok, project, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { selectImages } from "#runtime/execution/assemble.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -46,19 +40,19 @@ const setup = (provider: ScriptedProvider, options: Partial<Setup> = {}): Setup 
 })
 const live = (fixture: Setup) =>
   Layer.merge(registryOf(project(fixture)), Layer.provideMerge(supervisorLayer(), storeAt(":memory:")))
-const thread = Effect.gen(function* () {
+const thread = Effect.gen(function* thread() {
   const { id } = yield* createThread("assistant")
   return { id, state: yield* stateAtRest(id) }
 })
 const write = (target: { id: string; state: ThreadState }, path: string, bytes = pngBytes(), mime = "image/png") =>
-  Effect.gen(function* () {
+  Effect.gen(function* write() {
     yield* Effect.promise(() => target.state.writeFile(path, bytes, mime))
     return yield* (yield* FileStore).attachmentRef(target.id, parseFilePath(path), external)
   })
 const seed = (id: string, content: string, attachments: AttachmentRef[], role: "user" | "assistant" = "user") =>
   appendMessages(id, [{ role, content, attachments }])
 const send = (id: string, content = "go") =>
-  Effect.gen(function* () {
+  Effect.gen(function* send() {
     const { outcome } = yield* sendMessage(id, content)
     expect(outcome).toMatchObject({ status: "idle" })
   })
@@ -129,7 +123,9 @@ describe("Images in requests", () => {
         const sql = yield* SqlClient
         yield* sql`ALTER TABLE files RENAME TO files_hidden`
         const { outcome } = yield* sendMessage(target.id, "go")
-        for (const req of provider.requests) groupsAreContiguous(req.messages)
+        for (const req of provider.requests) {
+          groupsAreContiguous(req.messages)
+        }
         if (scenario === "eligible") {
           expect(outcome).toMatchObject({
             status: "failed",
@@ -197,11 +193,11 @@ describe("Images in requests", () => {
                 hooks: [attach, filter],
                 agent: { hooks: ["attach"] },
                 prompt: { hooks: ["filter"], ...(threshold !== undefined && { recentImageThreshold: threshold }) },
-              }),
-            ),
-          ),
+              })
+            )
+          )
         )
-      },
+      }
     )
   }
 
@@ -223,24 +219,30 @@ describe("Images in requests", () => {
             const ref = refOf((await state.getMessages({ order: "asc" })).messages, "A")
             if (change === "move" || change === "move and reattach") {
               await state.moveFile(ref.path, "/moved.png")
-              if (change === "move") return ok(change)
+              if (change === "move") {
+                return ok(change)
+              }
               return { ...ok("moved"), attachments: [{ ...ref, path: "/moved.png" }] }
             }
-            if (change === "delete") await state.unlinkFile(ref.path)
-            else
+            if (change === "delete") {
+              await state.unlinkFile(ref.path)
+            } else {
               await state.writeFile(ref.path, new Uint8Array(pngBytes()).map((byte) => byte ^ 255).buffer, png.mimeType)
+            }
             return ok(change)
           },
         }),
       }
       await using(spindleDriver, setup(provider, { tools }), async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 3 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 3 })
         const rows = await session.messages(id)
         const ref = refOf(rows, "A")
         const final = lastHistory(provider)
         const original = { role: "tool", toolName: "make", toolCallId: "A", content: caption("original", ref) }
         const moved = change === "move and reattach" ? refOf(rows, "B") : undefined
-        if (moved) expect(moved).toMatchObject({ path: "/moved.png", id: ref.id })
+        if (moved) {
+          expect(moved).toMatchObject({ path: "/moved.png", id: ref.id })
+        }
         expect(final.slice(1)).toEqual([
           { role: "assistant", content: null, toolCalls: [call("A", "make")] },
           original,
@@ -311,12 +313,12 @@ describe("Images in requests", () => {
       }
       yield* send(target.id)
       const history = lastHistory(provider)
-      expect(history.length).toBe(7)
+      expect(history).toHaveLength(7)
       for (const [i, ref] of refs.entries()) {
         const content = history[i]?.content
         const body = caption(`image ${i}`, ref)
         if (i === 0) {
-          expect(typeof content, "oldest image is text only").toBe("string")
+          expect(content).toBeTypeOf("string")
           expect(content).toBe(body)
         } else {
           expect.assert(Array.isArray(content), `expected image ${i}`)
@@ -336,10 +338,12 @@ describe("Images in requests", () => {
       const target = yield* thread
       const bytes = new Uint8Array(4 * MiB).fill(7)
       const ref = yield* write(target, "/shared.png", bytes.buffer)
-      for (let i = 0; i < 6; i++) yield* seed(target.id, `image ${i}`, [ref])
+      for (let i = 0; i < 6; i++) {
+        yield* seed(target.id, `image ${i}`, [ref])
+      }
       yield* send(target.id)
       const history = lastHistory(provider)
-      expect(history.length).toBe(7)
+      expect(history).toHaveLength(7)
       const expected = Base64.encode(bytes)
       for (let i = 0; i < 6; i++) {
         const content = history[i]?.content
@@ -368,10 +372,13 @@ describe("Images in requests", () => {
         const shared = yield* write(target, "/shared.png", small.buffer)
         // Oldest first. Newest first the sizes read 1, 5, 5, 5, 5, and 1 MiB.
         const refs = [shared]
-        for (let i = 1; i <= 4; i++)
+        for (let i = 1; i <= 4; i++) {
           refs.push(yield* write(target, `/${i}.png`, new Uint8Array(5 * MiB).fill(i).buffer))
+        }
         refs.push(shared)
-        for (const [i, ref] of refs.entries()) yield* seed(target.id, `image ${i}`, [ref])
+        for (const [i, ref] of refs.entries()) {
+          yield* seed(target.id, `image ${i}`, [ref])
+        }
         yield* send(target.id)
         const history = lastHistory(provider)
         expect(history).toHaveLength(7)
@@ -390,7 +397,7 @@ describe("Images in requests", () => {
           expect(part.data === Base64.encode(bytes), `bytes for image ${i}`).toBe(true)
         }
       }).pipe(Effect.provide(live(setup(provider))))
-    },
+    }
   )
 
   it.effect("rule 28: the same side A attachment is text to A and a user image to B", () => {
@@ -443,7 +450,7 @@ describe("Images in requests", () => {
       another: defineTool({ description: "Draw again", execute: async () => ({ ...ok("again"), attachments: [png] }) }),
     }
     await using(spindleDriver, setup(provider, { tools }), async (session, id) => {
-      expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 3 })
+      await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 3 })
       const rows = await session.messages(id)
       const injected = rows.findIndex((m) => m.content === "intervening note")
       expect(injected).toBeGreaterThan(rows.findIndex((m) => m.tool_calls?.includes('"A"')))
@@ -491,7 +498,7 @@ describe("Images in requests", () => {
         ...(hooked && { hooks: [hook], prompt: { hooks: ["inspect"] } }),
       })
       await using(spindleDriver, fixture, async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
         const body = caption("could not draw", refOf(await session.messages(id), "A"))
         const initial = [
           { role: "system", content: "You are a test assistant." },
@@ -499,10 +506,11 @@ describe("Images in requests", () => {
         ]
         lastHistory(provider)
         expect(provider.requests[0]?.messages).toStrictEqual(initial)
-        if (hooked)
+        if (hooked) {
           expect(observed).toMatchObject([
             { role: "tool", tool_status: "error", tool_call_id: "A", content: [text(body), image()] },
           ])
+        }
         expect(provider.requests[1]?.messages).toStrictEqual([
           ...initial,
           { role: "assistant", content: null, toolCalls: [call("A", "draw")] },
@@ -521,7 +529,7 @@ describe("Images in requests", () => {
       hook: "prefilter_llm_history",
       execute: async (_, messages) =>
         messages.map((m) =>
-          m.role === "tool" ? { ...m, tool_status: "error" as const, content: [text("failed"), file] } : m,
+          m.role === "tool" ? { ...m, tool_status: "error" as const, content: [text("failed"), file] } : m
         ),
     })
     const fixture = setup(provider, {
@@ -530,7 +538,7 @@ describe("Images in requests", () => {
       prompt: { hooks: ["fail"] },
     })
     await using(spindleDriver, fixture, async (session, id) => {
-      expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+      await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
     })
     expect(lastHistory(provider)).toEqual([
       { role: "user", content: "go" },
@@ -554,7 +562,7 @@ describe("Images in requests", () => {
                 ...m,
                 content: [text(String(m.content)), image(m.role === "user" ? "dXNlcg==" : "dG9vbA==", mediaType)],
               }
-            : m,
+            : m
         )
       },
     })
@@ -568,7 +576,7 @@ describe("Images in requests", () => {
       spindleDriver,
       fixture,
       async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
         const user = { role: "user", content: [text("go"), image("dXNlcg==", "[redacted]")] }
         expect(lastHistory(provider)).toEqual([
           user,
@@ -578,7 +586,7 @@ describe("Images in requests", () => {
         ])
         expect(provider.requests[0]?.messages.slice(1)).toEqual([user])
       },
-      { instanceEnv: { MEDIA: secret } },
+      { instanceEnv: { MEDIA: secret } }
     )
   })
 
@@ -602,7 +610,9 @@ describe("Images in requests", () => {
             })
             .pipe(Effect.result)
           const rows = (yield* storedMessages(target.id)).messages
-          for (const req of provider.requests) groupsAreContiguous(req.messages)
+          for (const req of provider.requests) {
+            groupsAreContiguous(req.messages)
+          }
           if (valid) {
             expect(result._tag).toBe("Success")
             expect(rows[0]).toMatchObject({ role: "user", content: "look", attachments: [ref] })
@@ -616,7 +626,7 @@ describe("Images in requests", () => {
             expect(yield* sql`SELECT seq FROM queue WHERE thread_id = ${target.id}`).toEqual([])
           }
         }).pipe(Effect.provide(live(setup(provider))))
-      },
+      }
     )
   }
 
@@ -660,8 +670,8 @@ describe("Images in requests", () => {
     const provider = new ScriptedProvider([done])
     class Options {
       seq: number | null = null
-      readonly attachments: ReadonlyArray<AttachmentRef>
-      constructor(attachments: ReadonlyArray<AttachmentRef>) {
+      readonly attachments: readonly AttachmentRef[]
+      constructor(attachments: readonly AttachmentRef[]) {
         this.attachments = attachments
       }
       onAdmitted(seq: number) {
@@ -766,7 +776,9 @@ describe("Images in requests", () => {
     const reads: number[] = []
     const counted = new Proxy(rows, {
       get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key)) reads.push(Number(key))
+        if (typeof key === "string" && /^\d+$/.test(key)) {
+          reads.push(Number(key))
+        }
         return Reflect.get(target, key, receiver)
       },
     })
@@ -775,7 +787,9 @@ describe("Images in requests", () => {
     const threshold = 3
     const slots = selectImages(counted, emitted, { supportsImages: true, recentImageThreshold: threshold })
     expect([...slots.keys()].sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
-    for (const selected of slots.values()) expect(selected).toEqual([{ path: ref.path, id: ref.id }])
+    for (const selected of slots.values()) {
+      expect(selected).toEqual([{ path: ref.path, id: ref.id }])
+    }
     expect(reads.sort((a, b) => a - b)).toEqual([4998, 4999, 5000])
   })
 })

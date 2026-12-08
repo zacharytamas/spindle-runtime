@@ -1,6 +1,8 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { attempt, gate, ok, quiet, type Scenario, usingPeer } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, quiet, usingPeer } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { all, contents, noop } from "#conformance/scenarios/ownership/fixtures.ts"
@@ -27,7 +29,9 @@ const everyWrite = async (state: ThreadState, messageId: string, label: string, 
   outcomes.injectMessage = await attempt(() => state.injectMessage({ role: "user", content: `${label} injection` }))
   outcomes.queueMessage = await attempt(() => state.queueMessage({ role: "user", content: `${label} queued` }))
   outcomes.queueTool = await attempt(() => state.queueTool("noop", {}))
-  if (terminate) outcomes.terminate = await attempt(() => state.terminate())
+  if (terminate) {
+    outcomes.terminate = await attempt(() => state.terminate())
+  }
   return outcomes
 }
 
@@ -112,7 +116,9 @@ export const O02: Scenario = {
       hook: "after_create_message",
       id: "writer_hook",
       execute: async (state, message) => {
-        if (message.content !== "the reply") return
+        if (message.content !== "the reply") {
+          return
+        }
         fromHook = {
           setValue: await attempt(() => state.setValue("hook-key", "written")),
           updateMessage: await attempt(() => state.updateMessage(message.id, { metadata: { seen: true } })),
@@ -134,8 +140,8 @@ export const O02: Scenario = {
         expect(fromTool).toEqual(
           all(
             WRITES.filter((name) => name !== "terminate"),
-            "done",
-          ),
+            "done"
+          )
         )
         expect(fromHook).toEqual({ setValue: "done", updateMessage: "done", queueMessage: "done" })
         const stored = await session.inspect(thread)
@@ -144,7 +150,7 @@ export const O02: Scenario = {
         const texts = stored.messages.map((message) => message.content)
         expect(texts).not.toContain("seeded")
         expect(texts).toEqual(expect.arrayContaining(["owner injection", "owner queued", "hook queued"]))
-      },
+      }
     )
   },
 }
@@ -162,7 +168,9 @@ export const O03: Scenario = {
       hook: "after_create_message",
       id: "stale_hook",
       execute: async (state, message) => {
-        if (message.content !== "the reply") return
+        if (message.content !== "the reply") {
+          return
+        }
         entered.release()
         await leave.opened
         outcomes = {
@@ -194,7 +202,7 @@ export const O03: Scenario = {
           exit.release()
         }
         await old
-      },
+      }
     )
   },
 }
@@ -257,7 +265,7 @@ export const O04: Scenario = {
         }
         await run
         expect((await contents(session, thread))[0]).toBe("A")
-      },
+      }
     )
   },
 }
@@ -295,7 +303,9 @@ export const O08: Scenario = {
       hook: "after_system_message",
       id: "throw_hook",
       execute: async (state) => {
-        if (kept.hookThatThrew !== undefined) return null
+        if (kept.hookThatThrew !== undefined) {
+          return null
+        }
         kept.hookThatThrew = state
         throw new Error("the hook failed after it kept its handle")
       },
@@ -327,13 +337,14 @@ export const O08: Scenario = {
         const before = await peer.inspect(thread)
         const outcomes: Record<string, Record<string, string>> = {}
         try {
-          for (const [name, state] of Object.entries(kept))
+          for (const [name, state] of Object.entries(kept)) {
             outcomes[name] = {
               getValue: await attempt(() => state.getValue("anything")),
               setValue: await attempt(() => state.setValue(`late-${name}`, "yes")),
               injectMessage: await attempt(() => state.injectMessage({ role: "user", content: `late ${name}` })),
               queueTool: await attempt(() => state.queueTool("noop", {})),
             }
+          }
           const expired = all(["getValue", "setValue", "injectMessage", "queueTool"], "HandleExpired")
           expect(outcomes).toEqual({
             toolThatReturned: expired,
@@ -346,7 +357,7 @@ export const O08: Scenario = {
           release.release()
         }
         expect(await run).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
-      },
+      }
     )
   },
 }
@@ -385,7 +396,7 @@ export const O09: Scenario = {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
         expect(outcomes).toEqual({ tool: "done", hook: "done" })
         expect((await session.inspect(thread)).values).toEqual({ tool: "wrote", hook: "wrote" })
-      },
+      }
     )
   },
 }
@@ -400,7 +411,9 @@ export const O10: Scenario = {
       hook: "after_create_message",
       id: "keep",
       execute: async (state, message) => {
-        if (message.content !== "first") return
+        if (message.content !== "first") {
+          return
+        }
         handle = state
         executionSeen = state.execution
       },
@@ -472,7 +485,7 @@ export const O11: Scenario = {
           first: "A",
           revision: before.revision,
         })
-      },
+      }
     )
   },
 }
@@ -488,7 +501,9 @@ export const O12: Scenario = {
       hook: "after_create_message",
       id: "submit",
       execute: async (state, message) => {
-        if (message.content !== "first") return
+        if (message.content !== "first") {
+          return
+        }
         submitted = attempt(() => state.injectMessage({ role: "user", content: "nested", silent: true }))
         await inCreate.opened
       },
@@ -521,7 +536,7 @@ export const O12: Scenario = {
         expect(await sent).toMatchObject({ status: "idle", reason: "aborted" })
         expect(await peer.inspect(thread)).toEqual(before)
         expect(await contents(peer, thread)).toEqual(["first", "done"])
-      },
+      }
     )
   },
 }

@@ -1,27 +1,25 @@
-import { defineConfig } from "oxlint";
-import core from "ultracite/oxlint/core";
-import vitest from "ultracite/oxlint/vitest";
+import { defineConfig } from "oxlint"
+import core from "ultracite/oxlint/core"
+import vitest from "ultracite/oxlint/vitest"
 
 export default defineConfig({
   env: core.env,
   extends: [core, vitest],
   ignorePatterns: core.ignorePatterns,
-  jsPlugins: [
-    "./packages/runtime/lint/spindle.mjs",
-  ],
+  jsPlugins: ["./packages/runtime/lint/spindle.mjs"],
   categories: {
-    "correctness": "error"
+    correctness: "error",
   },
   rules: {
     "no-unused-vars": [
       "error",
       {
-        "ignoreRestSiblings": true,
-        "argsIgnorePattern": "^_",
-        "varsIgnorePattern": "^_",
-        "caughtErrorsIgnorePattern": "^_",
-        "destructuredArrayIgnorePattern": "^_"
-      }
+        ignoreRestSiblings: true,
+        argsIgnorePattern: "^_",
+        varsIgnorePattern: "^_",
+        caughtErrorsIgnorePattern: "^_",
+        destructuredArrayIgnorePattern: "^_",
+      },
     ],
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
@@ -31,30 +29,26 @@ export default defineConfig({
     "no-restricted-imports": [
       "error",
       {
-        "patterns": [
+        patterns: [
           {
-            "group": [
-              "#runtime/platform/**"
-            ],
-            "message": "Use #platform to select the adapter for the current runtime."
-          }
-        ]
-      }
-    ]
+            group: ["#runtime/platform/**"],
+            message: "Use #platform to select the adapter for the current runtime.",
+          },
+        ],
+      },
+    ],
   },
   overrides: [
     {
-      "files": [
-        "packages/runtime/**"
-      ],
-      "rules": {
+      files: ["packages/runtime/**"],
+      rules: {
         "spindle/no-node-spawn": "error",
         "no-restricted-imports": [
           "error",
           {
-            "patterns": [
+            patterns: [
               {
-                "group": [
+                group: [
                   "#runtime/platform/**",
                   "node:*",
                   "node:*/**",
@@ -67,88 +61,80 @@ export default defineConfig({
                   "@effect/sql-sqlite-node",
                   "@effect/sql-sqlite-node/**",
                   "@effect/sql-sqlite-bun",
-                  "@effect/sql-sqlite-bun/**"
+                  "@effect/sql-sqlite-bun/**",
                 ],
-                "message": "Only packages/runtime/src/platform/ may import a runtime module or a platform package. Use an Effect service or import from #platform."
-              }
-            ]
-          }
+                message:
+                  "Only packages/runtime/src/platform/ may import a runtime module or a platform package. Use an Effect service or import from #platform.",
+              },
+            ],
+          },
         ],
         "no-restricted-globals": [
           "error",
           {
-            "name": "process",
-            "message": "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform."
+            name: "process",
+            message:
+              "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform.",
           },
           {
-            "name": "Bun",
-            "message": "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform."
+            name: "Bun",
+            message:
+              "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform.",
           },
           {
-            "name": "Buffer",
-            "message": "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform."
-          }
-        ]
-      }
+            name: "Buffer",
+            message:
+              "Only packages/runtime/src/platform/ may use a runtime global. Use an Effect service or import from #platform.",
+          },
+        ],
+      },
     },
     {
-      "files": [
-        "packages/runtime/src/**"
-      ],
-      "rules": {
+      files: ["packages/runtime/src/**"],
+      rules: {
         "spindle/no-hole-skipping-check": "error",
         "spindle/describe-thrown-value": "error",
-        "spindle/no-unsafe-cast": "error"
-      }
+        "spindle/no-unsafe-cast": "error",
+      },
     },
     {
-      "files": [
-        "packages/runtime/src/untrusted.ts"
-      ],
-      "rules": {
+      files: ["packages/runtime/src/untrusted.ts"],
+      rules: {
         "spindle/no-hole-skipping-check": "off",
-        "spindle/describe-thrown-value": "off"
-      }
+        "spindle/describe-thrown-value": "off",
+      },
     },
     {
-      "files": [
-        "packages/runtime/src/platform/**"
-      ],
-      "rules": {
+      files: ["packages/runtime/src/platform/**"],
+      rules: {
         "no-restricted-imports": "off",
-        "no-restricted-globals": "off"
-      }
+        "no-restricted-globals": "off",
+      },
     },
     {
-      "files": [
-        "packages/runtime/scripts/**"
-      ],
-      "rules": {
+      files: ["packages/runtime/scripts/**"],
+      rules: {
         "no-restricted-imports": [
           "error",
           {
-            "patterns": [
+            patterns: [
               {
-                "group": [
-                  "#runtime/platform/**"
-                ],
-                "message": "Use #platform to select the adapter for the current runtime."
-              }
-            ]
-          }
+                group: ["#runtime/platform/**"],
+                message: "Use #platform to select the adapter for the current runtime.",
+              },
+            ],
+          },
         ],
-        "no-restricted-globals": "off"
-      }
+        "no-restricted-globals": "off",
+      },
     },
     {
-      "files": [
-        "packages/conformance/fixtures/**"
-      ],
-      "rules": {
+      files: ["packages/conformance/fixtures/**"],
+      rules: {
         "spindle/no-relative-import": "off",
         "no-restricted-imports": "off",
-        "unicorn/no-empty-file": "off"
-      }
-    }
+        "unicorn/no-empty-file": "off",
+      },
+    },
   ],
-});
+})

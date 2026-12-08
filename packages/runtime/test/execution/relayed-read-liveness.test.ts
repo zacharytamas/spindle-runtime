@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -7,7 +8,8 @@ import { PlatformLive, SqliteLive } from "#platform"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { type Chain, external } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Chain } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { probe, queueFixtureArgs, spawn } from "#runtime/test/cli/processes.ts"
@@ -19,22 +21,22 @@ import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures
 
 it.effect("C44: a message query spanning two snapshots never supplies the expired snapshot's message", () =>
   withDatabaseFile((filename) => {
-    const atQuery = gate(),
-      proceed = gate()
+    const atQuery = gate()
+    const proceed = gate()
     const stores = Layer.effect(
       MessageStore,
-      Effect.gen(function* () {
+      Effect.gen(function* stores() {
         const messages = yield* MessageStore
         return {
           ...messages,
           getMessages: (...args: Parameters<typeof messages.getMessages>) =>
-            Effect.gen(function* () {
+            Effect.gen(function* getMessages() {
               atQuery.release()
               yield* Effect.promise(() => proceed.opened)
               return yield* messages.getMessages(...args)
             }),
         }
-      }),
+      })
     ).pipe(Layer.provideMerge(storeAt(filename)))
     return Effect.gen(function* () {
       const target = yield* ThreadStore.use((s) => s.createThread({ agentId: "asker" }))
@@ -67,8 +69,10 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
             yield* peer`PRAGMA busy_timeout=0`
             const change = yield* Effect.result(peer`UPDATE snapshot SET ended=1`)
             // A transaction holding the write lock serializes the change after the read.
-            if (Result.isFailure(change)) expect(change.failure.reason._tag).toBe("LockTimeoutError")
-          }),
+            if (Result.isFailure(change)) {
+              expect(change.failure.reason._tag).toBe("LockTimeoutError")
+            }
+          })
         ).pipe(Effect.provide(SqliteLive({ filename })))
       } finally {
         proceed.release()
@@ -77,7 +81,7 @@ it.effect("C44: a message query spanning two snapshots never supplies the expire
       expect(["done", "HandleExpired"]).toContain(outcome)
       expect(ids).toEqual([])
     }).pipe(Effect.provide(makeLayer(treeSetup().setup, { stores })))
-  }),
+  })
 )
 
 for (const peer of ["second store", "second process"] as const) {
@@ -114,8 +118,8 @@ for (const peer of ["second store", "second process"] as const) {
         const verdict = yield* Effect.result(runs.readGate(guard.id, origin))
         expect(verdict).toMatchObject({ _tag: "Failure", failure: { _tag: "HandleExpired" } })
         expect(yield* Effect.promise(() => attempt(() => state.getValue("empty fixture")))).toBe("HandleExpired")
-      }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename }))),
-    ),
+      }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename })))
+    )
   )
 }
 
@@ -123,10 +127,10 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
   it.effect(
     `${member === "next file chunk" ? "control " : ""}C44: ${member} respects a store snapshot that reports the call expired`,
     () => {
-      const ready = gate(),
-        read = gate(),
-        finished = gate(),
-        restore = gate()
+      const ready = gate()
+      const read = gate()
+      const finished = gate()
+      const restore = gate()
       let outcome: string | undefined
       let sawFixture = false
       const checkNext = async (operation: () => Promise<unknown>) => {
@@ -145,7 +149,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
             expect.assert(stream)
             const chunks = stream[Symbol.asyncIterator]()
             try {
-              expect(await chunks.next()).toMatchObject({ done: false, value: { index: 0, isLast: false } })
+              await expect(chunks.next()).resolves.toMatchObject({ done: false, value: { index: 0, isLast: false } })
               await checkNext(async () => {
                 const chunk = await chunks.next()
                 sawFixture = !chunk.done && chunk.value.index === 1
@@ -166,7 +170,7 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
       const readValue = defineTool({
         description: "Check two successive reads",
         execute: async (state) => {
-          expect(await state.getValue("version")).toBeNull()
+          await expect(state.getValue("version")).resolves.toBeNull()
           await checkNext(async () => {
             sawFixture = (await state.getValue("version")) === "fixture-version"
           })
@@ -183,13 +187,13 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         const sql = yield* SqlClient
         if (member === "next file chunk") {
           yield* Effect.promise(() =>
-            own.writeFile("/fixture", new ArrayBuffer(1024 * 1024 + 1), "application/octet-stream"),
+            own.writeFile("/fixture", new ArrayBuffer(1024 * 1024 + 1), "application/octet-stream")
           )
         }
         const operation = attempt(() =>
           member === "direct getValue"
             ? root.invokeTool("relay", {})
-            : live.injectMessage({ role: "user", content: "public" }),
+            : live.injectMessage({ role: "user", content: "public" })
         )
         try {
           yield* Effect.promise(() => reached(ready, operation, "first successful read"))
@@ -213,8 +217,12 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
             read.release()
             yield* Effect.promise(() => reached(finished, operation, "read under the changed snapshot"))
           } finally {
-            if (member === "getMessages") yield* sql`DROP TABLE IF EXISTS temp.messages`
-            if (member === "direct getValue") yield* sql`DROP TABLE IF EXISTS temp.kv`
+            if (member === "getMessages") {
+              yield* sql`DROP TABLE IF EXISTS temp.messages`
+            }
+            if (member === "direct getValue") {
+              yield* sql`DROP TABLE IF EXISTS temp.kv`
+            }
             yield* sql`DROP TABLE temp.threads`
           }
         } finally {
@@ -224,6 +232,6 @@ for (const member of ["getMessages", "next file chunk", "direct getValue"] as co
         yield* Effect.promise(() => operation)
         expect({ outcome, sawFixture }).toEqual({ outcome: "HandleExpired", sawFixture: false })
       }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }))))
-    },
+    }
   )
 }

@@ -1,23 +1,8 @@
-import {
-  defineHook,
-  definePrompt,
-  defineTool,
-  type LLMMessage,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { LLMMessage, Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import {
-  history,
-  ok,
-  rolesFor,
-  runTurn,
-  type Scenario,
-  SIDES,
-  sideOf,
-  stubTool,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { history, ok, rolesFor, runTurn, SIDES, sideOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { contents } from "#conformance/scenarios/messages/fixtures.ts"
@@ -32,20 +17,24 @@ export const M4: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human, model } = rolesFor(humanOn)
-      const checks: Array<unknown> = []
+      const checks: unknown[] = []
       const hooks = [
         defineHook({
           hook: "filter_messages",
           id: "compact",
           execute: async (_state, messages) => {
-            const kept: Array<Message> = []
+            const kept: Message[] = []
             for (const message of messages) {
-              if (message.content === "u1") continue
+              if (message.content === "u1") {
+                continue
+              }
               if (message.content === "m1") {
                 kept.push({ id: "synthetic_summary", role: human, content: "summary of u1 and m1", created_at: 0 })
                 continue
               }
-              if (message.content === "u2") continue
+              if (message.content === "u2") {
+                continue
+              }
               if (message.content === "m2") {
                 const note = (message.metadata?.note ?? {}) as Record<string, unknown>
                 note.secret = "hidden"
@@ -62,7 +51,9 @@ export const M4: Scenario = {
           id: "remind",
           execute: async (_state, messages) => {
             const asked = messages.find((message) => message.content === "u3")
-            if (asked !== undefined) asked.content = "u3 (be brief)"
+            if (asked !== undefined) {
+              asked.content = "u3 (be brief)"
+            }
             return [...messages, { role: "user", content: "added by prefilter" }]
           },
         }),
@@ -71,8 +62,10 @@ export const M4: Scenario = {
         check: defineTool({
           description: "Read the live and the stored history",
           execute: async (state: ThreadState) => {
-            checks.push(state.execution?.messageHistory ?? [])
-            checks.push((await state.getMessages({ order: "asc", includeSilent: true })).messages)
+            checks.push(
+              state.execution?.messageHistory ?? [],
+              (await state.getMessages({ order: "asc", includeSilent: true })).messages
+            )
             return ok("checked")
           },
         }),
@@ -111,7 +104,7 @@ export const M4: Scenario = {
           expect(stored.map((message) => message.id)).not.toContain("synthetic_tail")
           expect(stored.map((message) => message.content)).not.toContain("tail")
           expect(stored.map((message) => message.content)).not.toContain("added by prefilter")
-        },
+        }
       )
     }
   },
@@ -123,7 +116,7 @@ export const M5: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      const events: Array<unknown> = []
+      const events: unknown[] = []
       let injected: Message | undefined
       const hooks = [
         defineHook({
@@ -154,7 +147,9 @@ export const M5: Scenario = {
           hook: "before_create_message",
           id: "lifecycle_before",
           execute: async (_state, message) => {
-            if (message.content === "from filter") events.push(["before", message.id])
+            if (message.content === "from filter") {
+              events.push(["before", message.id])
+            }
             return message
           },
         }),
@@ -162,7 +157,9 @@ export const M5: Scenario = {
           hook: "after_create_message",
           id: "lifecycle_after",
           execute: async (_state, message) => {
-            if (message.content === "from filter") events.push(["after", message.id])
+            if (message.content === "from filter") {
+              events.push(["after", message.id])
+            }
           },
         }),
       ]
@@ -196,7 +193,7 @@ export const M5: Scenario = {
           expect(provider.requests[1]?.messages.filter((m) => m.role === "system")).toEqual([system])
           expect(contents(history(provider.requests[1]))).toContain("from filter")
           expect((await session.messages(thread)).filter((m) => m.content === "from filter")).toHaveLength(1)
-        },
+        }
       )
     }
   },
@@ -214,7 +211,9 @@ export const M5b: Scenario = {
           hook: "filter_messages",
           id: "inject_then_fail",
           execute: async (state) => {
-            if (injected) return state.execution?.messageHistory ?? []
+            if (injected) {
+              return state.execution?.messageHistory ?? []
+            }
             injected = true
             await state.injectMessage({ role: human, content: "from a failing filter" })
             throw new Error("the filter failed after it injected")
@@ -238,7 +237,7 @@ export const M6: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      const events: Array<unknown> = []
+      const events: unknown[] = []
       let injected: Message | undefined
       const hooks = [
         defineHook({
@@ -265,7 +264,9 @@ export const M6: Scenario = {
           hook: "before_create_message",
           id: "creating",
           execute: async (_state, message) => {
-            if (message.content === "from prefilter") events.push(["before", message.id])
+            if (message.content === "from prefilter") {
+              events.push(["before", message.id])
+            }
             return message
           },
         }),
@@ -273,7 +274,9 @@ export const M6: Scenario = {
           hook: "after_create_message",
           id: "created",
           execute: async (_state, message) => {
-            if (message.content === "from prefilter") events.push(["after", message.id])
+            if (message.content === "from prefilter") {
+              events.push(["after", message.id])
+            }
           },
         }),
       ]
@@ -299,7 +302,7 @@ export const M6: Scenario = {
           humanOn,
           prompt: { hooks: ["count_filter", "inject_late", "creating", "created"] },
         },
-        "go",
+        "go"
       )
       expect(events).toEqual([
         ["filter", ["go"]],
@@ -324,9 +327,9 @@ export const M7: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      const order: Array<string> = []
-      const seen: Array<unknown> = []
-      const persisted: Array<unknown> = []
+      const order: string[] = []
+      const seen: unknown[] = []
+      const persisted: unknown[] = []
       let injected: Message | undefined
       const hooks = [
         defineHook({
@@ -414,16 +417,16 @@ export const M7b: Scenario = {
   name: "M7b replaces the system message with any returned string, keeps it on null or undefined, and filters once per assembly",
   requirements: ["0018442c", "babeaaef", "bd9fdd64", "a237deef", "a72bbc07", "dfde10dc", "d492805f", "404eb18a"],
   run: async (driver) => {
-    const systemOf = async (returns: Array<(system: string) => unknown>) => {
-      const filters: Array<number> = []
-      const prefilters: Array<unknown> = []
+    const systemOf = async (returns: ((system: string) => unknown)[]) => {
+      const filters: number[] = []
+      const prefilters: unknown[] = []
       const hooks = [
         ...returns.map((give, index) =>
           defineHook({
             hook: "after_system_message",
             id: `system_${index}`,
             execute: ((_state: ThreadState, system: string) => give(system)) as () => string,
-          }),
+          })
         ),
         defineHook({
           hook: "filter_messages",
@@ -446,7 +449,7 @@ export const M7b: Scenario = {
         { toolCalls: [{ id: "c1", name: "noop", arguments: {} }] },
         { text: "done" },
       ])
-      let systems: Array<unknown> = []
+      let systems: unknown[] = []
       await runTurn(
         driver,
         {
@@ -455,7 +458,7 @@ export const M7b: Scenario = {
           hooks,
           prompt: { hooks: [...returns.map((_, index) => `system_${index}`), "count", "mark"] },
         },
-        "go",
+        "go"
       )
       systems = provider.requests.map((request) => request.messages[0])
       expect(filters).toEqual([1, 3])

@@ -4,10 +4,12 @@ import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { callerOf, everyThread, type Policy, threadAccess } from "#runtime/server/auth.ts"
+import { callerOf, everyThread, threadAccess } from "#runtime/server/auth.ts"
+import type { Policy } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
-import { bestRoute, RESERVED, type Route, threadPath } from "#runtime/server/match.ts"
+import { bestRoute, RESERVED, threadPath } from "#runtime/server/match.ts"
+import type { Route } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -47,14 +49,14 @@ class Refused extends Data.TaggedError("Refused")<{ readonly code: Code }> {}
 class Rejected extends Data.TaggedError("Rejected") {}
 
 // Bootstrap fix round 2, F1: a POST that leaves names missing lists them, as GET would.
-const refusal = (code: Code, missing?: ReadonlyArray<string>) => {
+const refusal = (code: Code, missing?: readonly string[]) => {
   const [status, message] = REFUSALS[code]
   return HttpServerResponse.jsonUnsafe({ error: { code, message, ...(missing && { missing }) } }, { status })
 }
 
 // Section 2, rule 2: the runtime's exact routes, the bootstrap's GET and POST (server/bootstrap.ts).
 type Runtime = Route & { readonly access: "authenticated"; readonly runtime: true }
-const RUNTIME: ReadonlyArray<Runtime> = RESERVED.map((route) => ({ ...route, access: "authenticated", runtime: true }))
+const RUNTIME: readonly Runtime[] = RESERVED.map((route) => ({ ...route, access: "authenticated", runtime: true }))
 
 // Rule 4: the WHATWG parse of the request target resolves dot segments and reads \ as /.
 const urlOf = (request: HttpServerRequest.HttpServerRequest) => {
@@ -67,47 +69,65 @@ const urlOf = (request: HttpServerRequest.HttpServerRequest) => {
 
 // Rule 3 (a) and (b): the path, then the route for the method.
 const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* locate() {
     const url = urlOf(request)
-    if (url === undefined) return yield* new Refused({ code: "invalid_path" })
+    if (url === undefined) {
+      return yield* new Refused({ code: "invalid_path" })
+    }
     const path = threadPath(url.pathname, prefix)
-    if (path.kind === "outside") return yield* new Refused({ code: "route_not_found" })
-    if (path.kind === "invalid") return yield* new Refused({ code: "invalid_path" })
-    if (path.segments === undefined) return yield* new Refused({ code: "route_not_found" })
+    if (path.kind === "outside") {
+      return yield* new Refused({ code: "route_not_found" })
+    }
+    if (path.kind === "invalid") {
+      return yield* new Refused({ code: "invalid_path" })
+    }
+    if (path.segments === undefined) {
+      return yield* new Refused({ code: "route_not_found" })
+    }
     // Rule 2 and M4-3b fix round 1, F5: a runtime route that matches is the route, before any package specificity, so a
     // package route that overlaps one, a static leaf included, keeps only its other paths.
     const found =
       bestRoute<Endpoint | Runtime>(RUNTIME, request.method, path.segments) ??
       bestRoute<Endpoint | Runtime>((yield* Registry).endpoints, request.method, path.segments)
-    if (found === undefined) return yield* new Refused({ code: "route_not_found" })
+    if (found === undefined) {
+      return yield* new Refused({ code: "route_not_found" })
+    }
     return { url, threadId: path.threadId, ...found }
   })
 
 // Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
 // about thread ids. Rule 9: the policy decides thread access for a caller.
 const admit = (route: Endpoint | Runtime, threadId: string, authorization: string | undefined, policy: Policy) =>
-  Effect.gen(function* () {
+  Effect.gen(function* admit() {
     const caller = yield* callerOf(authorization)
-    if (route.access === "authenticated" && caller === null) return yield* new Refused({ code: "unauthenticated" })
+    if (route.access === "authenticated" && caller === null) {
+      return yield* new Refused({ code: "unauthenticated" })
+    }
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId)).pipe(
-      Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
+      Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" })))
     )
     const access = threadAccess(policy, caller, thread)
-    if (route.access === "authenticated" && !access) return yield* new Refused({ code: "forbidden" })
+    if (route.access === "authenticated" && !access) {
+      return yield* new Refused({ code: "forbidden" })
+    }
     return { thread, auth: { caller, threadAccess: access } }
   })
 
 // Rule 5: the whole body is read and counted against the cap before any package code runs. A declared length over the
 // cap is refused without reading, and a body that grows past it is no longer read.
 const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* intake() {
     const declared = request.headers["content-length"]
-    if (declared !== undefined && Number(declared) > max) return yield* new Refused({ code: "body_too_large" })
-    const chunks: Array<Uint8Array> = []
+    if (declared !== undefined && Number(declared) > max) {
+      return yield* new Refused({ code: "body_too_large" })
+    }
+    const chunks: Uint8Array[] = []
     let size = 0
     yield* Stream.runForEach(request.stream, (chunk) => {
       size += chunk.byteLength
-      if (size > max) return Effect.fail(new Refused({ code: "body_too_large" }))
+      if (size > max) {
+        return Effect.fail(new Refused({ code: "body_too_large" }))
+      }
       chunks.push(chunk)
       return Effect.void
     }).pipe(Effect.catchTag("HttpServerError", Effect.die))
@@ -126,13 +146,13 @@ const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
 // carries the request's absolute deadline and its signal, so a direct run the handle starts ends with the request.
 // M4-3b fix round 3: and the clock, so the token is live only while the clock is before that deadline.
 const owner = (deadlineNanos: bigint) =>
-  Effect.gen(function* () {
+  Effect.gen(function* owner() {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
     const signal = yield* Scope.provide(Effect.abortSignal, scope)
     const token = new Callback(deadlineNanos, signal, yield* Clock.Clock)
     yield* Scope.addFinalizer(
       scope,
-      Effect.sync(() => token.expire()),
+      Effect.sync(() => token.expire())
     )
     return { signal, token, close: Scope.close(scope, Exit.void) }
   })
@@ -156,7 +176,9 @@ const deadlined = (body: ReadableStream<Uint8Array>, past: () => boolean, overdu
     },
     pull: (controller) =>
       reader.read().then((next) => {
-        if (past()) return overdue()
+        if (past()) {
+          return overdue()
+        }
         return next.done ? controller.close() : controller.enqueue(next.value)
       }),
     cancel: (reason) => reader.cancel(reason),
@@ -187,7 +209,7 @@ const settled = (start: () => Promise<Response>, late: () => void) =>
     let waiting = true
     start().then(
       (response) => (waiting ? resume(Effect.succeed(response)) : cancelBody(response)),
-      () => (waiting ? resume(Effect.fail(new Rejected())) : late()),
+      () => (waiting ? resume(Effect.fail(new Rejected())) : late())
     )
     return Effect.sync(() => {
       waiting = false
@@ -204,10 +226,10 @@ const logged = (label: string, code: Code) =>
 // when the result is accepted, so a handler or controller that a timer settled after it, such as a direct tool's
 // inherited timer that fired before the request's own, answers 504, and its Response's body is cancelled unread. M4-3b
 // fix round 3: the wait ends when the monotonic clock reaches the deadline, never at an early platform alarm.
-const respond = Effect.fnUntraced(function* (
+const respond = Effect.fnUntraced(function* respond(
   invocation: Omit<Parameters<typeof invoke>[0], "token">,
   own: Effect.Success<ReturnType<typeof owner>>,
-  deadline: bigint,
+  deadline: bigint
 ) {
   const label = `endpoint ${invocation.endpoint.key} thread ${invocation.thread.id}`
   const services = yield* Effect.context<never>()
@@ -220,16 +242,20 @@ const respond = Effect.fnUntraced(function* (
   const outcome = yield* beforeDeadline(
     Effect.exit(settled(start, () => Effect.runForkWith(services)(lateLine))),
     deadline,
-    (late) => Effect.andThen(Effect.sync(timedOut), Exit.isSuccess(late) ? discard(late.value) : lateLine),
+    (late) => Effect.andThen(Effect.sync(timedOut), Exit.isSuccess(late) ? discard(late.value) : lateLine)
   ).pipe(Effect.ensuring(Effect.sync(() => own.token.expire())))
   if (Option.isNone(outcome)) {
     timedOut()
     yield* own.close
     return yield* logged(label, "endpoint_timeout")
   }
-  if (Exit.isFailure(outcome.value)) return yield* logged(label, "endpoint_failed")
+  if (Exit.isFailure(outcome.value)) {
+    return yield* logged(label, "endpoint_failed")
+  }
   const response = outcome.value.value
-  if (response.body === null) return passThrough(response, undefined)
+  if (response.body === null) {
+    return passThrough(response, undefined)
+  }
   // One wait for the whole body, which the body's end stops, and the request's scope too if the body is never sent. The
   // deadline's timer or a read that settles past it ends the wait.
   const clock = yield* Clock.Clock
@@ -237,20 +263,20 @@ const respond = Effect.fnUntraced(function* (
   const body = deadlined(
     response.body,
     () => clock.monotonicTimeNanosUnsafe() >= deadline,
-    () => Deferred.doneUnsafe(overdue, Exit.void),
+    () => Deferred.doneUnsafe(overdue, Exit.void)
   )
   const expiry = yield* Effect.forkScoped(
-    Effect.gen(function* () {
+    Effect.gen(function* expiry() {
       yield* Effect.raceFirst(sleepUntil(deadline), Deferred.await(overdue))
       yield* own.close
       yield* Effect.logWarning(`${label} status ${response.status} endpoint_timeout`)
       body.expire()
-    }),
+    })
   )
   return passThrough(response, Stream.ensuring(body.stream, Fiber.interrupt(expiry)))
 })
 
-const answered = (code: Code, missing?: ReadonlyArray<string>) => Effect.succeed(refusal(code, missing))
+const answered = (code: Code, missing?: readonly string[]) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
 const internal = Effect.andThen(Effect.logError("request status 500 internal_error"), answered("internal_error"))
@@ -261,7 +287,7 @@ export const requestApp = (options: RequestOptions = {}) => {
   // M4-3b fix round 2: Duration rounds a fractional number of milliseconds to whole nanoseconds before any bigint holds it.
   const timeout = Duration.toNanosUnsafe(Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS))
   const policy = options.policy ?? everyThread
-  return Effect.gen(function* () {
+  return Effect.gen(function* requestApp() {
     const request = yield* HttpServerRequest.HttpServerRequest
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
@@ -270,8 +296,12 @@ export const requestApp = (options: RequestOptions = {}) => {
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
-    if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-    if ("runtime" in found.route) return yield* variables(request.method, thread.id, found.params.id ?? "", bytes.value)
+    if (Option.isNone(bytes)) {
+      return yield* new Refused({ code: "body_timeout" })
+    }
+    if ("runtime" in found.route) {
+      return yield* variables(request.method, thread.id, found.params.id ?? "", bytes.value)
+    }
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
@@ -283,6 +313,6 @@ export const requestApp = (options: RequestOptions = {}) => {
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),
-    Effect.interruptible,
+    Effect.interruptible
   )
 }

@@ -1,15 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHandler,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-  type ToolArgs,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState, ToolArgs } from "@standardagents/spec"
 import { Effect, Fiber, FileSystem, Layer, Path } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
@@ -29,7 +20,8 @@ import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("Agent handoff tools (M2b-4)", () => {
@@ -68,8 +60,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           models: [defineModel({ name: "other", model: "other", provider: targetModel.factory })],
           prompt: { tools: [{ name: "target", initAttachmentsProperty: "file" }] },
           prompts: [{ ...worker, model: "other", requiredSchema: z.object({ file: z.string() }) }],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -95,14 +87,14 @@ describe("Agent handoff tools (M2b-4)", () => {
           yield* sendMessage(thread.id, "go")
         }
         expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe(
-          scenario === "authorized agent" ? name : "assistant",
+          scenario === "authorized agent" ? name : "assistant"
         )
         const { messages } = yield* storedMessages(thread.id)
         expect(messages.find((m) => m.role === "tool")?.tool_status).toBe(
-          scenario === "authorized agent" || scenario === "legacy name" ? "success" : "error",
+          scenario === "authorized agent" || scenario === "legacy name" ? "success" : "error"
         )
         expect(packed.requests.map((request) => request.model)).toEqual(
-          scenario === "authorized agent" ? ["entry"] : scenario === "legacy name" ? ["private"] : [],
+          scenario === "authorized agent" ? ["entry"] : scenario === "legacy name" ? ["private"] : []
         )
       }).pipe(
         Effect.provide(
@@ -118,12 +110,12 @@ describe("Agent handoff tools (M2b-4)", () => {
                   ...(scenario === "legacy agent only" ? [] : [{ ...worker, name: "target", model: "private" }]),
                 ],
                 models: ["entry", "private"].map((name) =>
-                  defineModel({ name, model: name, provider: packed.factory }),
+                  defineModel({ name, model: name, provider: packed.factory })
                 ),
               },
             ],
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -149,8 +141,11 @@ describe("Agent handoff tools (M2b-4)", () => {
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         const supervisor = yield* ThreadSupervisor
-        if (source === "handler") yield* Effect.forkChild(sendMessage(thread.id, "go"))
-        else (yield* stateAtRest(thread.id)).queueTool("route", {})
+        if (source === "handler") {
+          yield* Effect.forkChild(sendMessage(thread.id, "go"))
+        } else {
+          ;(yield* stateAtRest(thread.id)).queueTool("route", {})
+        }
         yield* Effect.promise(() => committed.opened)
         yield* TestClock.adjust("1 millis")
         expect(provider.requests).toHaveLength(1)
@@ -178,8 +173,8 @@ describe("Agent handoff tools (M2b-4)", () => {
                 },
               }),
             },
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -235,8 +230,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -250,8 +245,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           ...store,
           insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
             args[1].content === "hello" ? Effect.fail(refused) : store.insertMessage(...args),
-        }),
-      ),
+        })
+      )
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
@@ -268,9 +263,9 @@ describe("Agent handoff tools (M2b-4)", () => {
             agents: [target],
             prompts: [worker],
           },
-          { stores },
-        ),
-      ),
+          { stores }
+        )
+      )
     )
   })
 
@@ -284,7 +279,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
       expect(
-        (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "user").map((m) => m.content),
+        (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "user").map((m) => m.content)
       ).toEqual(["go", "hello"])
     }).pipe(
       Effect.provide(
@@ -293,12 +288,12 @@ describe("Agent handoff tools (M2b-4)", () => {
           prompt: { tools: [{ name: "target", initUserMessageProperty: "" }] },
           agents: [target],
           prompts: [worker],
-        }),
-      ),
+        })
+      )
     )
   })
 
-  for (const history of ["handoff argument", "user message"] as const)
+  for (const history of ["handoff argument", "user message"] as const) {
     it.effect(
       `redacts a historical ${history} on a fresh send with the previous owner still registered unchanged`,
       () => {
@@ -334,11 +329,12 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
               agents: [target],
               prompts: [{ ...worker, includeChat: true, includePastTools: pastTools }],
-            }),
-          ),
+            })
+          )
         )
-      },
+      }
     )
+  }
 
   it.effect(
     "redacts an agent default that an offered nested prompt declares secret on a fresh send after handoff",
@@ -356,7 +352,9 @@ describe("Agent handoff tools (M2b-4)", () => {
         const second = yield* sendMessage(thread.id, "follow up")
         expect(second.outcome?.reason).toBe("stop_on_response")
         expect(provider.requests).toHaveLength(3)
-        for (const request of provider.requests) expect(holding(request.messages, "ticket [redacted]")).not.toEqual([])
+        for (const request of provider.requests) {
+          expect(holding(request.messages, "ticket [redacted]")).not.toEqual([])
+        }
         expect(holding(provider.requests, token)).toEqual([])
       }).pipe(
         Effect.provide(
@@ -379,10 +377,10 @@ describe("Agent handoff tools (M2b-4)", () => {
                 variables: [{ name: "NAME", description: "Vault credential", type: "secret", required: false }],
               }),
             ],
-          }),
-        ),
+          })
+        )
       )
-    },
+    }
   )
 
   it.effect("redacts a handoff entry classified secret by the target's nested prompt across sends", () => {
@@ -403,8 +401,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       yield* sendMessage(thread.id, "follow up")
       expect(provider.requests).toHaveLength(3)
-      for (const { messages } of provider.requests)
+      for (const { messages } of provider.requests) {
         expect.soft(messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
+      }
       expect.soft(holding(provider.requests, token)).toEqual([])
       const { messages } = yield* storedMessages(thread.id)
       expect(messages.find((row) => row.role === "tool" && row.name === "echo")?.content).toBe("[redacted]")
@@ -436,8 +435,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               execute: async (_, { value }) => ok(value),
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -471,8 +470,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               execute: async (state: ThreadState) => state.invokeTool("vault", {}),
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -499,9 +498,9 @@ describe("Agent handoff tools (M2b-4)", () => {
               }),
             },
           },
-          { instanceEnv: { KEY: token } },
-        ),
-      ),
+          { instanceEnv: { KEY: token } }
+        )
+      )
     )
   })
 
@@ -541,8 +540,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           tools: {
             loose: { description: "Loose", args: null, execute: async () => ok(""), variables: {} } as never,
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -586,8 +585,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               variables: [{ name: "KEY", description: "Entry credential", type: "secret", required: true }],
             },
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -622,8 +621,8 @@ describe("Agent handoff tools (M2b-4)", () => {
       readReceipts = () =>
         runWith(
           Effect.map(storedMessages(thread.id), ({ messages }) =>
-            messages.filter((m) => m.depth === 1 && m.role === "tool").map((m) => [m.tool_call_id, m.tool_status]),
-          ),
+            messages.filter((m) => m.depth === 1 && m.role === "tool").map((m) => [m.tool_call_id, m.tool_status])
+          )
         )
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
@@ -666,8 +665,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -712,13 +711,13 @@ describe("Agent handoff tools (M2b-4)", () => {
           },
           agents: [target],
           prompts: [worker],
-        }),
-      ),
+        })
+      )
     )
   })
 
   it.effect("finishes the streamed call once when its start hook hands off", () => {
-    const done: Array<[string, string]> = []
+    const done: [string, string][] = []
     let ran = false
     const provider = new ScriptedProvider([
       { toolCalls: [{ id: "discarded", name: "source", arguments: {} }] },
@@ -764,8 +763,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           },
           agents: [target],
           prompts: [worker],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -785,7 +784,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       yield* sendMessage(thread.id, "go")
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       const invoke = invokeSaved
-      if (!invoke) throw new Error("Source handle was not saved")
+      if (!invoke) {
+        throw new Error("Source handle was not saved")
+      }
       expect(yield* Effect.promise(() => attempt(invoke))).toBe("HandleExpired")
     }).pipe(
       Effect.provide(
@@ -803,8 +804,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           },
           agents: [target],
           prompts: [worker],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -813,7 +814,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     const streaming = gate()
     const release = gate()
     const ran: string[] = []
-    let pending: Promise<ReadonlyArray<unknown>> | undefined
+    let pending: Promise<readonly unknown[]> | undefined
     const provider = new ScriptedProvider([
       {
         toolCalls: [
@@ -872,8 +873,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -913,12 +914,12 @@ describe("Agent handoff tools (M2b-4)", () => {
               ],
             }),
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
-  for (const cap of ["step", "session"] as const)
+  for (const cap of ["step", "session"] as const) {
     it.effect(`stores the handoff initial message once without starting the target handler at the ${cap} cap`, () => {
       const received: string[] = []
       const seen: string[][] = []
@@ -956,10 +957,11 @@ describe("Agent handoff tools (M2b-4)", () => {
                 },
               }),
             },
-          }),
-        ),
+          })
+        )
       )
     })
+  }
 
   it("preserves observed identifiers while redacting structured payloads", () => {
     const value = "assistant"
@@ -985,7 +987,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         tool_status: "error",
         attachments: [{ type: "file", id: value, path: value, name: value, mimeType: "text/plain", size: 1 }],
       },
-      redact,
+      redact
     )
     expect(message).toMatchObject({
       id: value,
@@ -1016,8 +1018,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         Effect.succeed({
           ...store,
           setAgent: () => Effect.fail(new SqlError({ reason: new UnknownError({ cause: "synthetic write failure" }) })),
-        }),
-      ),
+        })
+      )
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
@@ -1042,9 +1044,9 @@ describe("Agent handoff tools (M2b-4)", () => {
               }),
             },
           },
-          { stores },
-        ),
-      ),
+          { stores }
+        )
+      )
     )
   })
 
@@ -1059,12 +1061,12 @@ describe("Agent handoff tools (M2b-4)", () => {
         const { outcome } = yield* sendMessage(thread.id, "go")
         const status = binding === "sessionStatus"
         expect(outcome?.reason).toBe(
-          status ? "stop_on_response" : binding === "sessionStop" ? "session_stop" : "session_fail",
+          status ? "stop_on_response" : binding === "sessionStop" ? "session_stop" : "session_fail"
         )
         expect(outcome?.trace.filter((e) => e.phase === "session").map((e) => e.detail)).toEqual([`${binding} first`])
         expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe(status ? "target" : "assistant")
         expect(
-          (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "tool").map((m) => m.tool_status),
+          (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "tool").map((m) => m.tool_status)
         ).toEqual(["success", status ? "success" : "error"])
       }).pipe(
         Effect.provide(
@@ -1075,8 +1077,8 @@ describe("Agent handoff tools (M2b-4)", () => {
             prompt: { tools: ["signal", "target"] },
             side: { [binding]: { name: "signal", messageProperty: "note" } },
             tools: { signal: defineTool({ description: "signal", execute: async () => ok("ok") }) },
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -1109,14 +1111,14 @@ describe("Agent handoff tools (M2b-4)", () => {
           prompt: { tools: ["target", "signal"] },
           side: { sessionFail: { name: "signal" } },
           tools: { signal: defineTool({ description: "signal", execute: async () => ok("ran") }) },
-        }),
-      ),
+        })
+      )
     )
   })
 
   it.effect("forced recovery during handoff validation suppresses failure hooks on the displaced flow", () => {
-    const entered = gate(),
-      release = gate()
+    const entered = gate()
+    const release = gate()
     const failures: string[] = []
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }])
     const schema = z.object({}).refine(async () => {
@@ -1151,8 +1153,8 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             }),
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -1164,14 +1166,16 @@ describe("Agent handoff tools (M2b-4)", () => {
     ])
     return Effect.gen(function* () {
       const definition = (yield* Registry).definitions.find((d) => d.kind === "agent" && d.name === "target")
-      if (!definition) throw new Error("missing target fixture")
+      if (!definition) {
+        throw new Error("missing target fixture")
+      }
       unload = () => {
         Reflect.deleteProperty(definition, "value")
       }
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      const messages = (yield* storedMessages(thread.id)).messages
+      const { messages } = yield* storedMessages(thread.id)
       expect(messages.find((m) => m.role === "tool" && m.name === "target")).toMatchObject({
         tool_status: "error",
         content: expect.stringContaining("no longer defined"),
@@ -1193,10 +1197,11 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
+
   for (const malformed of [true, false]) {
     it.effect(`distinguishes malformed JSON from a schema error in a session call (malformed=${malformed})`, () => {
       let ran = false
@@ -1238,8 +1243,8 @@ describe("Agent handoff tools (M2b-4)", () => {
                 },
               }),
             },
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -1267,7 +1272,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect(holding(provider.requests[1], publicValue).length).toBeGreaterThan(0)
       expect(holding(provider.requests[1], targetSecret)).toEqual([])
       expect(holding(provider.requests[2], "public-mode").length).toBeGreaterThan(0)
-      for (const value of [oldSecret, targetSecret, publicValue]) expect(learned.has(value)).toBe(true)
+      for (const value of [oldSecret, targetSecret, publicValue]) {
+        expect(learned.has(value)).toBe(true)
+      }
       const errors = (yield* storedMessages(thread.id)).messages.filter((m) => m.tool_status === "error")
       expect(errors[0]?.content).toContain("[redacted]")
       expect(errors[0]?.content).not.toContain(targetSecret)
@@ -1291,12 +1298,12 @@ describe("Agent handoff tools (M2b-4)", () => {
               requiredSchema: z.object({ ticket: z.string() }),
             },
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
-  for (const problem of ["agent hook", "prompt hook", "provider slot"])
+  for (const problem of ["agent hook", "prompt hook", "provider slot"]) {
     it.effect(`rejects a missing target ${problem} before changing owner`, () => {
       const broken = new ScriptedProvider([])
       Object.assign(broken.factory, { configSlots: { missing: { type: "secret", required: true } } })
@@ -1324,10 +1331,11 @@ describe("Agent handoff tools (M2b-4)", () => {
               },
             ],
             models: [defineModel({ name: "broken", model: "broken", provider: broken.factory })],
-          }),
-        ),
+          })
+        )
       )
     })
+  }
 
   it.effect(
     "a transfer in the target initialization hook sees the target path and retires its buffered delivery",
@@ -1376,10 +1384,10 @@ describe("Agent handoff tools (M2b-4)", () => {
                 },
               }),
             ],
-          }),
-        ),
+          })
+        )
       )
-    },
+    }
   )
 
   for (const cap of ["session", "execution"]) {
@@ -1403,8 +1411,8 @@ describe("Agent handoff tools (M2b-4)", () => {
             prompts: [worker],
             prompt: { tools: ["target"] },
             agent: cap === "session" ? { maxSessionTurns: 1 } : {},
-          }),
-        ),
+          })
+        )
       )
     })
 
@@ -1432,8 +1440,8 @@ describe("Agent handoff tools (M2b-4)", () => {
                 },
               }),
             },
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -1511,18 +1519,18 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect((yield* sendMessage(thread.id, "continue")).outcome?.reason).toBe("stop_on_response")
         expect(provider.requests).toHaveLength(3)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names",
     () => {
-      const billingObservations: Array<{
+      const billingObservations: {
         agentId: string
         promptPath: ReadonlyArray<string>
         historyLength: number
         args: Record<string, unknown>
-      }> = []
+      }[] = []
 
       const triageProvider = new ScriptedProvider([
         {
@@ -1626,7 +1634,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const params = billingTool?.function.parameters as {
           type?: string
           $schema?: string
-          required?: ReadonlyArray<string>
+          required?: readonly string[]
           properties?: Record<string, { type?: string; description?: string }>
         }
         expect(params.$schema).toBeUndefined()
@@ -1664,14 +1672,14 @@ describe("Agent handoff tools (M2b-4)", () => {
 
         const billingFirstHistory = history(billingProvider.requests[0])
         expect(
-          billingFirstHistory.some((msg) => msg.role === "user" && msg.content === "Please check my invoice"),
+          billingFirstHistory.some((msg) => msg.role === "user" && msg.content === "Please check my invoice")
         ).toBe(true)
 
         const storedThread = yield* ThreadStore.use((store) => store.getThread(thread.id))
         expect(storedThread.agentId).toBe("billing")
         expect(storedThread.arguments).toEqual({ accountId: "acct-42", priority: 2 })
 
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         for (const message of messages) {
           expect(message.depth).toBe(0)
           expect(message.parent_id).toBeNull()
@@ -1689,14 +1697,14 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(dupDelivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(dupDelivery.outcome?.error?.message).toContain("billing")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "supports packed entry agent handoffs, multi-hop chained handoffs with promptPath reset at each hop, and human-on-side-A handoffs",
     () => {
-      const seenPaths: Array<ReadonlyArray<string>> = []
-      const seenSides: Array<string | undefined> = []
+      const seenPaths: ReadonlyArray<string>[] = []
+      const seenSides: (string | undefined)[] = []
 
       const triageProvider = new ScriptedProvider([
         { toolCalls: [{ id: "c_pack", name: "specialist", arguments: {} }] },
@@ -1872,11 +1880,11 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(sideABillingProvider.requests).toHaveLength(3)
         const sideAMessages = (yield* storedMessages(sideAThread.id)).messages
         expect(sideAMessages.some((m) => m.role === "assistant" && m.content === "Second side-A human message")).toBe(
-          true,
+          true
         )
         expect(sideAMessages.some((m) => m.role === "user" && m.content === "Follow-up on side B.")).toBe(true)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -2028,7 +2036,7 @@ describe("Agent handoff tools (M2b-4)", () => {
             }),
           ],
         },
-        { instanceEnv: { BILLING_KEY: secret } },
+        { instanceEnv: { BILLING_KEY: secret } }
       )
 
       return Effect.gen(function* () {
@@ -2068,8 +2076,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(toolQueueProvider.requests).toHaveLength(1)
         expect(
           (yield* storedMessages(toolQueueThread.id)).messages.some(
-            (m) => m.content === "Billing handled tool queueTool handoff.",
-          ),
+            (m) => m.content === "Billing handled tool queueTool handoff."
+          )
         ).toBe(true)
 
         // 4. Hook-initiated invokeTool handoff inside active execution
@@ -2089,11 +2097,11 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(afterAtRest.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(
           (yield* storedMessages(atRestThread.id)).messages.some(
-            (m) => m.content === "Billing handled follow-up after at-rest invokeTool.",
-          ),
+            (m) => m.content === "Billing handled follow-up after at-rest invokeTool."
+          )
         ).toBe(true)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -2270,7 +2278,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(yield* Effect.promise(() => attempt(() => rest.queueTool("human_a_exposed", {})))).not.toBe("done")
         expect((yield* ThreadStore.use((s) => s.getThread(dynThread.id))).agentId).toBe("triage")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -2317,7 +2325,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         })
 
         // Session 1: create thread and hand off
-        const threadId = yield* Effect.gen(function* () {
+        const threadId = yield* Effect.gen(function* threadId() {
           const thread = yield* createThread("triage")
           const res = yield* sendMessage(thread.id, "Transfer me to billing")
           expect(res.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
@@ -2408,7 +2416,7 @@ describe("Agent handoff tools (M2b-4)", () => {
           yield* Effect.promise(() => attempted.opened)
           expect(lateError).toMatchObject({ _tag: "ExecutionEnded" })
         }).pipe(Effect.provide(fenceLayer))
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
 
   it.effect(
@@ -2461,9 +2469,9 @@ describe("Agent handoff tools (M2b-4)", () => {
         id: string,
         name: string,
         mimeType: string,
-        dimensions: { width?: number; height?: number } = {},
+        dimensions: { width?: number; height?: number } = {}
       ) =>
-        Effect.gen(function* () {
+        Effect.gen(function* seedFile() {
           const path = `/attachments/${name}`
           const state = yield* stateAtRest(id)
           yield* Effect.promise(() => state.writeFile(path, name, mimeType, dimensions))
@@ -2590,7 +2598,7 @@ describe("Agent handoff tools (M2b-4)", () => {
             }),
           ],
         },
-        { instanceEnv: { KNOWN_SECRET: secret } },
+        { instanceEnv: { KNOWN_SECRET: secret } }
       )
 
       return Effect.gen(function* () {
@@ -2610,7 +2618,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const delivery = yield* sendMessage(thread.id, "Check my receipts")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         const badResult = messages.find((m) => m.role === "tool" && m.tool_call_id === "c_bad_args")
         expect(badResult?.tool_status).toBe("error")
 
@@ -2651,13 +2659,13 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(singleInit?.parent_id).toBeNull()
         expect(singleInit?.attachments).toEqual([singleRef])
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "hands off to handler-backed target agents (with and without initUserMessageProperty, and human-on-side-A) and from handler-backed source agents",
     () => {
-      const handlerEvents: Array<{
+      const handlerEvents: {
         handler: string
         agentId: string
         side: string | undefined
@@ -2666,7 +2674,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         content: string | null
         attachmentPaths: ReadonlyArray<string>
         frozenArgs: boolean
-      }> = []
+      }[] = []
 
       const triageWithInit = new ScriptedProvider([
         {
@@ -2873,9 +2881,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(d4.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
         expect((yield* ThreadStore.use((s) => s.getThread(t4.id))).agentId).toBe("billing_prompt_agent")
         expect(
-          (yield* storedMessages(t4.id)).messages.some(
-            (m) => m.content === "Prompt took over from handler invokeTool.",
-          ),
+          (yield* storedMessages(t4.id)).messages.some((m) => m.content === "Prompt took over from handler invokeTool.")
         ).toBe(true)
 
         const t5 = yield* createThread("handler_router")
@@ -2883,18 +2889,18 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(d5.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
         expect((yield* ThreadStore.use((s) => s.getThread(t5.id))).agentId).toBe("billing_prompt_agent")
         expect(
-          (yield* storedMessages(t5.id)).messages.some((m) => m.content === "Prompt took over from handler queueTool."),
+          (yield* storedMessages(t5.id)).messages.some((m) => m.content === "Prompt took over from handler queueTool.")
         ).toBe(true)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "closes remaining sibling calls after handoff so tool groups stay complete, runs siblings after a failed handoff, and refreshes hooks and learnSecrets for the target agent",
     () => {
       const targetSecret = "TARGET_ONLY_SECRET_777"
-      const events: Array<string> = []
-      const hookLog: Array<string> = []
+      const events: string[] = []
+      const hookLog: string[] = []
 
       const triageProvider = new ScriptedProvider([
         // Step 1: failed handoff (invalid schema) -> sibling MUST still run
@@ -3007,7 +3013,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(events).toEqual(["after_tool:after-fail", "pre_tool"])
 
         // Verify complete tool group for step 2: assistant(c_pre, c_ok_handoff, c_post) followed by 3 tool results
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         const step2CallerIndex = messages.findIndex((m) => callsOf(m).some((c) => c.id === "c_ok_handoff"))
         expect(step2CallerIndex).toBeGreaterThan(-1)
         const groupResults = messages.slice(step2CallerIndex + 1, step2CallerIndex + 4)
@@ -3028,7 +3034,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(targetResult?.content).toBe("leaked=[redacted]")
         expect(holding(billingProvider.requests[1], targetSecret)).toEqual([])
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("sends an agent's own text row in plain text when an unrelated agent declares its name secret", () => {
@@ -3049,8 +3055,8 @@ describe("Agent handoff tools (M2b-4)", () => {
           prompt: { variables: variable("text"), prompt: [{ type: "env", property: "NAME" }] },
           agents: [{ ...target, name: "unrelated", exposeAsTool: false, sideA: { prompt: "unrelated" } }],
           prompts: [{ ...worker, name: "unrelated", variables: variable("secret") }],
-        }),
-      ),
+        })
+      )
     )
   })
 })

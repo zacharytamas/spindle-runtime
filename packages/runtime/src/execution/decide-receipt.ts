@@ -17,15 +17,21 @@ import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 // Fix round 3, F4 and F8: an object's own data, or undefined unless it is a plain object or array. A plain object's are
 // its enumerable data properties keyed by strings, and an array's are its indices, with no hole and nothing else.
-const dataOf = (item: object): ReadonlyArray<readonly [string, unknown]> | undefined => {
+const dataOf = (item: object): readonly (readonly [string, unknown])[] | undefined => {
   const proto: unknown = Object.getPrototypeOf(item)
   const array = Array.isArray(item) && proto === Array.prototype
-  if (!array && proto !== Object.prototype && proto !== null) return undefined
-  const entries: Array<readonly [string, unknown]> = []
+  if (!array && proto !== Object.prototype && proto !== null) {
+    return undefined
+  }
+  const entries: (readonly [string, unknown])[] = []
   for (const key of Reflect.ownKeys(item)) {
-    if (array && key === "length") continue
+    if (array && key === "length") {
+      continue
+    }
     const field = Reflect.getOwnPropertyDescriptor(item, key)
-    if (typeof key !== "string" || !field?.enumerable || !("value" in field)) return undefined
+    if (typeof key !== "string" || !field?.enumerable || !("value" in field)) {
+      return undefined
+    }
     entries.push([key, field.value])
   }
   const indexed = everyIndex(entries, ([key], index) => key === String(index))
@@ -39,12 +45,20 @@ const dataOf = (item: object): ReadonlyArray<readonly [string, unknown]> | undef
 export const plainJson = (value: unknown): unknown => {
   const seen = new Set<object>()
   const copy = (item: unknown): unknown => {
-    if (item === null || typeof item === "string" || typeof item === "boolean") return item
-    if (typeof item === "number") return Number.isFinite(item) ? item : undefined
-    if (typeof item !== "object" || seen.has(item)) return undefined
+    if (item === null || typeof item === "string" || typeof item === "boolean") {
+      return item
+    }
+    if (typeof item === "number") {
+      return Number.isFinite(item) ? item : undefined
+    }
+    if (typeof item !== "object" || seen.has(item)) {
+      return undefined
+    }
     seen.add(item)
     const members = dataOf(item)?.map(([key, member]) => [key, copy(member)] as const)
-    if (members === undefined || someIndex(members, ([, member]) => member === undefined)) return undefined
+    if (members === undefined || someIndex(members, ([, member]) => member === undefined)) {
+      return undefined
+    }
     return Array.isArray(item) ? members.map(([, member]) => member) : Object.fromEntries(members)
   }
   return copy(value)
@@ -58,17 +72,19 @@ interface Echo {
   readonly fields?: ReadonlyMap<string, Echo>
 }
 const NONE: Echo = {}
-const echoing = (entries: ReadonlyArray<readonly [string, Echo]>): Echo => ({ fields: new Map(entries) })
-const named = (names: ReadonlyArray<string>) => echoing(names.map((name) => [name, NONE] as const))
+const echoing = (entries: readonly (readonly [string, Echo])[]): Echo => ({ fields: new Map(entries) })
+const named = (names: readonly string[]) => echoing(names.map((name) => [name, NONE] as const))
 
 const indices = (count: number) => {
-  const ids: Array<string> = []
-  for (let index = 0; index < count; index++) ids.push(String(index))
+  const ids: string[] = []
+  for (let index = 0; index < count; index++) {
+    ids.push(String(index))
+  }
   return ids
 }
 
 // The option keys a choice answers with, or the level indices a score does. The request is in-process code's.
-const idsOf = (question: DecisionQuestion): ReadonlyArray<string> | undefined =>
+const idsOf = (question: DecisionQuestion): readonly string[] | undefined =>
   question.type === "choice" && Predicate.isObject(question.options)
     ? Object.keys(question.options)
     : question.type === "score" && Array.isArray(question.levels)
@@ -79,13 +95,16 @@ const idsOf = (question: DecisionQuestion): ReadonlyArray<string> | undefined =>
 // choice's choice is one of the option keys, and the keys of a choice's probabilities, or of a score's probabilities and
 // legend, are the option keys or level indices. A field of another kind is an extension and echoes nothing.
 const answerEcho = (question: DecisionQuestion): Echo => {
-  if (!Predicate.isObject(question)) return NONE
+  if (!Predicate.isObject(question)) {
+    return NONE
+  }
   const ids = idsOf(question) ?? []
   const type = ["type", { value: new Set([question.type]) }] as const
   switch (question.type) {
-    case "choice":
+    case "choice": {
       return echoing([type, ["choice", { value: new Set(ids) }], ["probabilities", named(ids)], ["confidence", NONE]])
-    case "score":
+    }
+    case "score": {
       return echoing([
         type,
         ["score", NONE],
@@ -93,10 +112,13 @@ const answerEcho = (question: DecisionQuestion): Echo => {
         ["legend", named(ids)],
         ["confidence", NONE],
       ])
-    case "boolean":
+    }
+    case "boolean": {
       return echoing([type, ["probability", NONE]])
-    default:
+    }
+    default: {
       return NONE
+    }
   }
 }
 
@@ -142,9 +164,9 @@ const Usage = specOf<ProviderUsage>()(
         inputPerMillion: optional(Schema.Finite),
         cachedInputPerMillion: optional(Schema.Finite),
         outputPerMillion: optional(Schema.Finite),
-      }),
+      })
     ),
-  }),
+  })
 )
 
 const Json: Schema.Codec<DecisionJson> = Schema.Union([
@@ -155,30 +177,30 @@ const Json: Schema.Codec<DecisionJson> = Schema.Union([
   Schema.mutable(Schema.Array(Schema.suspend(() => Json))),
   Schema.Record(
     Schema.String,
-    Schema.suspend(() => Json),
+    Schema.suspend(() => Json)
   ),
 ])
 const Context = specOf<DecisionContext>()(
-  Schema.Union([Schema.String, Schema.mutable(Schema.Array(Json)), Schema.Record(Schema.String, Json)]),
+  Schema.Union([Schema.String, Schema.mutable(Schema.Array(Json)), Schema.Record(Schema.String, Json)])
 )
 
 // A map keyed by the question's own option keys or level indices. Any of them may be absent, since a provider owns
 // whether its distribution is complete, and any other key is refused as an excess property.
-const keyedBy = <S extends Schema.Top>(ids: ReadonlyArray<string>, value: S) =>
+const keyedBy = <S extends Schema.Top>(ids: readonly string[], value: S) =>
   Schema.Record(Schema.String.check(Schema.makeFilter((key: string) => ids.includes(key))), value)
 
 const booleanAnswer = specOf<DecisionBooleanAnswer>()(open({ type: Schema.Literal("boolean"), probability: Unit }))
-const choiceAnswer = (ids: ReadonlyArray<string>) =>
+const choiceAnswer = (ids: readonly string[]) =>
   specOf<DecisionChoiceAnswer>()(
     open({
       type: Schema.Literal("choice"),
       choice: Schema.Literals(ids),
       probabilities: keyedBy(ids, Unit),
       confidence: optional(Unit),
-    }),
+    })
   )
 // A score weighs the zero-based level indices, so it lies between 0 and the top index.
-const scoreAnswer = (ids: ReadonlyArray<string>) =>
+const scoreAnswer = (ids: readonly string[]) =>
   specOf<DecisionScoreAnswer>()(
     open({
       type: Schema.Literal("score"),
@@ -186,7 +208,7 @@ const scoreAnswer = (ids: ReadonlyArray<string>) =>
       probabilities: keyedBy(ids, Unit),
       legend: keyedBy(ids, Context),
       confidence: optional(Unit),
-    }),
+    })
   )
 type AnswerSchema =
   | typeof booleanAnswer
@@ -195,10 +217,16 @@ type AnswerSchema =
   | typeof Schema.Never
 
 const answerSchema = (question: DecisionQuestion): AnswerSchema => {
-  if (!Predicate.isObject(question)) return Schema.Never
-  if (question.type === "boolean") return booleanAnswer
+  if (!Predicate.isObject(question)) {
+    return Schema.Never
+  }
+  if (question.type === "boolean") {
+    return booleanAnswer
+  }
   const ids = idsOf(question)
-  if (ids === undefined || ids.length === 0) return Schema.Never
+  if (ids === undefined || ids.length === 0) {
+    return Schema.Never
+  }
   return question.type === "choice" ? choiceAnswer(ids) : scoreAnswer(ids)
 }
 
@@ -208,7 +236,7 @@ const answerSchema = (question: DecisionQuestion): AnswerSchema => {
 const resultSchema = (questions: DecisionQuestions) => {
   // Own entries only: an assignment loop would hand a question named `__proto__` to the prototype setter.
   const answers: Record<string, AnswerSchema> = Object.fromEntries(
-    Object.entries(questions).map(([id, question]) => [id, answerSchema(question)]),
+    Object.entries(questions).map(([id, question]) => [id, answerSchema(question)])
   )
   return specOf<DecisionResult>()(
     open({
@@ -216,7 +244,7 @@ const resultSchema = (questions: DecisionQuestions) => {
       answers: Schema.Struct(answers),
       usage: Usage,
       metadata: optional(Schema.Record(Schema.String, Schema.Unknown)),
-    }),
+    })
   )
 }
 
@@ -234,7 +262,7 @@ type Expected = ReturnType<typeof expectedOf>
 export const screen = (
   plain: unknown,
   classified: (text: string, echoed?: Pick<ReadonlySet<string>, "has">) => boolean,
-  { echo }: Expected,
+  { echo }: Expected
 ): boolean => {
   const visit = (item: unknown, at?: Echo): boolean =>
     typeof item === "string"
@@ -244,7 +272,7 @@ export const screen = (
         : Predicate.isObject(item) &&
           someIndex(
             Object.entries(item),
-            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key)),
+            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key))
           )
   return visit(plain, echo)
 }
@@ -252,16 +280,18 @@ export const screen = (
 // F8: decoding validates only. The caller gets the plain copy it checked.
 // Final check: a struct with no fields accepts any object, so the answers' own keys must be exactly the questions asked,
 // the empty set included.
-const answersExactly = (plain: unknown, ids: ReadonlyArray<string>) => {
+const answersExactly = (plain: unknown, ids: readonly string[]) => {
   const answers = Predicate.isObject(plain) ? Reflect.get(plain, "answers") : undefined
-  if (!Predicate.isObject(answers)) return false
+  if (!Predicate.isObject(answers)) {
+    return false
+  }
   const keys = Object.keys(answers)
   return keys.length === ids.length && everyIndex(keys, (key) => ids.includes(key))
 }
 
 export const answersRequest = <Q extends DecisionQuestions>(
   plain: unknown,
-  { schema, ids }: Expected,
+  { schema, ids }: Expected
 ): plain is DecisionResult<Q> =>
   answersExactly(plain, ids) &&
   Result.isSuccess(Schema.decodeUnknownResult(schema, { onExcessProperty: "error" })(plain))

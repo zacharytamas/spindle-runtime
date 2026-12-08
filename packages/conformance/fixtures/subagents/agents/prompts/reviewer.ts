@@ -1,5 +1,6 @@
 import { definePrompt } from "@standardagents/spec"
 import { z } from "zod"
+
 export default definePrompt({
   name: "reviewer",
   model: "reviewer",

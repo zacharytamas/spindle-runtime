@@ -16,9 +16,9 @@ const lock = Semaphore.makeUnsafe(1)
 
 const listen = (seconds: number) => {
   const source = new AsyncLocalStorage<string>()
-  const faults: Array<Fault> = []
+  const faults: Fault[] = []
   const exits = new Map<unknown, string>()
-  const exit = process.exit
+  const { exit } = process
   const currentFile = () => source.getStore() ?? "agents"
   const onError = (cause: unknown) => {
     const file = exits.get(cause) ?? currentFile()
@@ -42,12 +42,12 @@ const listen = (seconds: number) => {
         // A propagated exit goes through the ordinary loader diagnostic. A caught exit is still a load fault.
         exits.delete(cause)
         return failure(cause)
-      },
+      }
     ).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(seconds),
         orElse: () => Effect.fail(failure(new Error(`Loading ${file} exceeded the ${seconds} second time limit`))),
-      }),
+      })
     )
   const restore = () => {
     process.exit = exit
@@ -62,16 +62,18 @@ const listen = (seconds: number) => {
 export const isolateDefinitionLoads = <A, E, R>(
   seconds: number,
   load: Effect.Effect<A, E, R>,
-  describe: (cause: unknown) => string,
+  describe: (cause: unknown) => string
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() => listen(seconds)),
     ({ evaluate, faults, exits }) =>
-      Effect.gen(function* () {
+      Effect.gen(function* isolateDefinitionLoads() {
         const value = yield* Effect.provideService(load, DefinitionLoad, evaluate)
         yield* Effect.promise(() => delay(0))
-        for (const [cause, file] of exits) faults.push({ file, cause })
+        for (const [cause, file] of exits) {
+          faults.push({ file, cause })
+        }
         return { value, faults: faults.map(({ file, cause }) => ({ file, reason: describe(cause) })) }
       }),
-    ({ restore }) => Effect.sync(restore),
+    ({ restore }) => Effect.sync(restore)
   ).pipe(Semaphore.withPermit(lock))

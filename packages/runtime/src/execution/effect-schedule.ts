@@ -9,7 +9,8 @@ import { isLoaded } from "#runtime/execution/turn.ts"
 import { namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
-import { InvalidArguments, invalid, ValueNotJson, type WriteOrigin } from "#runtime/store/model.ts"
+import { InvalidArguments, invalid, ValueNotJson } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -28,7 +29,9 @@ const isEffect = (value: unknown): value is EffectValue =>
 // handler's name resolves to nothing. A run resolves its stored qualified target whatever the thread's agent is now.
 export const effectNamed = (registry: Registry["Service"], name: string, from: NamespaceContext, visible = true) => {
   const found = registry.resolve("effect", name, from)
-  if (found._tag === "Missing" || (visible && found._tag === "Hidden")) return undefined
+  if (found._tag === "Missing" || (visible && found._tag === "Hidden")) {
+    return undefined
+  }
   const { definition } = found
   return isLoaded(definition, "effect") && isEffect(definition.value)
     ? { definition, value: definition.value }
@@ -59,28 +62,41 @@ const taken = (
   registry: Registry["Service"],
   name: unknown,
   args: unknown,
-  delay: unknown,
+  delay: unknown
 ): Schedule | Error => {
-  if (typeof name !== "string") return new InvalidArguments({ message: "scheduleEffect takes a string name" })
-  if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0)
+  if (typeof name !== "string") {
+    return new InvalidArguments({ message: "scheduleEffect takes a string name" })
+  }
+  if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0) {
     return new InvalidArguments({ message: "scheduleEffect takes a delay of zero or more milliseconds" })
+  }
   const snapshot = toPlainObject(args === undefined ? {} : args)
   // Fix round 2, F8: the path and the finding are the caller's keys and values, which this handle's set may not yet
   // classify, so the rejection names neither.
-  if (Result.isFailure(snapshot)) return new ValueNotJson({ field: "effect arguments", path: "$", found: "a value" })
+  if (Result.isFailure(snapshot)) {
+    return new ValueNotJson({ field: "effect arguments", path: "$", found: "a value" })
+  }
   const found = effectNamed(registry, name, callerNamespace(state))
   const target = found?.definition.qualifiedName ?? ""
-  if (holdsSecret(state.secrets.values, snapshot.success, name, target)) return new SecretInArguments()
-  if (found === undefined) return new QueueRefused({ message: unknownEffect })
+  if (holdsSecret(state.secrets.values, snapshot.success, name, target)) {
+    return new SecretInArguments()
+  }
+  if (found === undefined) {
+    return new QueueRefused({ message: unknownEffect })
+  }
   return { name, target, schema: found.value[1], args: snapshot.success, delay }
 }
 
 // F6: the schema validates its own copy, so a preprocessor that edits its input leaves the snapshot as it was taken. F8:
 // a validator that throws is refused as a mismatch, with nothing of its error.
 const validated = async ({ schema, args }: Schedule) => {
-  if (schema === null) return
+  if (schema === null) {
+    return
+  }
   const parsed = await schema.safeParseAsync(structuredClone(args)).catch(() => undefined)
-  if (parsed?.success !== true) throw new InvalidArguments({ message: mismatch })
+  if (parsed?.success !== true) {
+    throw new InvalidArguments({ message: mismatch })
+  }
 }
 
 interface Bridge {
@@ -93,7 +109,7 @@ interface Bridge {
 // Server rules 36 and 39 and defect 13: the members that schedule, inspect, and cancel the thread's effects.
 export const effectMethods = (
   state: StateContext,
-  bridge: Bridge,
+  bridge: Bridge
 ): Pick<ThreadState, "scheduleEffect" | "getScheduledEffects" | "removeScheduledEffect"> => {
   const runs = Context.get(state.services, RunStore)
   const registry = Context.get(state.services, Registry)
@@ -102,16 +118,20 @@ export const effectMethods = (
     scheduleEffect: async (name, args, delay = 0) => {
       bridge.check()
       const call = taken(state, registry, name, args, delay)
-      if (call instanceof Error) throw call
+      if (call instanceof Error) {
+        throw call
+      }
       // Fix round 3, F2: a validator that never settles holds no caller past the handle's deadline. The insert is its
       // own call, so it waits for the connection under the handle's bound as any write does. An aborted run's
       // interruption reaches here untagged, so only then does the handle name what ended it.
       const validation = withinCall(
         state,
-        Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
+        Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) })
       )
       await bridge.run(validation).catch((error: unknown) => {
-        if (!Predicate.hasProperty(error, "_tag")) bridge.check()
+        if (!Predicate.hasProperty(error, "_tag")) {
+          bridge.check()
+        }
         throw error
       })
       return bridge.run(runs.scheduleEffect(threadId, call, bridge.origin, state.secrets))

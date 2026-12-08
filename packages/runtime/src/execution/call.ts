@@ -8,7 +8,8 @@ import type {
   ProviderUsage,
   ResponseSummary,
 } from "@standardagents/spec"
-import { Data, Effect, Exit, type Fiber, Predicate, Schedule, Scope, Stream } from "effect"
+import { Data, Effect, Exit, Predicate, Schedule, Scope, Stream } from "effect"
+import type { Fiber } from "effect"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -63,7 +64,7 @@ interface Finish {
 export interface ModelResponse {
   content: string | null
   reasoning: string | null
-  reasoningDetails: Array<ProviderReasoningDetail> | undefined
+  reasoningDetails: ProviderReasoningDetail[] | undefined
   readonly calls: Map<string, StreamedCall>
   readonly images: Set<number>
   providerTools: number
@@ -82,42 +83,58 @@ const callOf = (response: ModelResponse, id: string): StreamedCall => {
 // One chunk at a time, so that a hook can observe a call as it starts and as its arguments arrive.
 const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): ProviderFailure | undefined => {
   switch (chunk.type) {
-    case "content-delta":
+    case "content-delta": {
       response.content = (response.content ?? "") + chunk.delta
       return
-    case "reasoning-delta":
+    }
+    case "reasoning-delta": {
       response.reasoning = (response.reasoning ?? "") + chunk.delta
       return
+    }
     case "tool-call-start": {
       const call = callOf(response, chunk.id)
-      if (call.name === "") call.name = chunk.name
-      if (chunk.extraContent !== undefined) call.extraContent = chunk.extraContent
+      if (call.name === "") {
+        call.name = chunk.name
+      }
+      if (chunk.extraContent !== undefined) {
+        call.extraContent = chunk.extraContent
+      }
       return
     }
-    case "tool-call-delta":
+    case "tool-call-delta": {
       callOf(response, chunk.id).argumentsText += chunk.argumentsDelta
       return
+    }
     case "tool-call-done": {
       const call = callOf(response, chunk.id)
-      if (Predicate.isObject(chunk.arguments)) call.arguments = chunk.arguments
-      if (chunk.extraContent !== undefined) call.extraContent = chunk.extraContent
+      if (Predicate.isObject(chunk.arguments)) {
+        call.arguments = chunk.arguments
+      }
+      if (chunk.extraContent !== undefined) {
+        call.extraContent = chunk.extraContent
+      }
       return
     }
-    case "image-done":
+    case "image-done": {
       response.images.add(chunk.index)
       return
+    }
     case "provider-tool-done":
-    case "web-search-done":
+    case "web-search-done": {
       response.providerTools += 1
       return
-    case "finish":
+    }
+    case "finish": {
       response.finish = { finishReason: chunk.finishReason, usage: chunk.usage }
       if (chunk.reasoningDetails !== undefined) response.reasoningDetails = chunk.reasoningDetails
       return
-    case "error":
+    }
+    case "error": {
       return new ProviderFailure({ message: chunk.error, code: providerErrorCode(chunk.code) })
-    default:
+    }
+    default: {
       return
+    }
   }
 }
 
@@ -132,7 +149,9 @@ export const argumentWatcher = (key: string) => {
   let start = 0
   let name: unknown
   const complete = (end: number) => {
-    if (name !== key) return undefined
+    if (name !== key) {
+      return undefined
+    }
     try {
       return { value: JSON.parse(text.slice(start, end)) as unknown }
     } catch {
@@ -145,9 +164,11 @@ export const argumentWatcher = (key: string) => {
     for (let index = from; index < text.length; index++) {
       const char = text[index] ?? ""
       if (inString) {
-        if (escaped) escaped = false
-        else if (char === "\\") escaped = true
-        else if (char === '"') {
+        if (escaped) {
+          escaped = false
+        } else if (char === "\\") {
+          escaped = true
+        } else if (char === '"') {
           inString = false
           if (depth === 1 && phase === "key") {
             try {
@@ -159,7 +180,9 @@ export const argumentWatcher = (key: string) => {
           } else if (depth === 1 && phase === "string") {
             phase = "after"
             const found = complete(index + 1)
-            if (found !== undefined) return found
+            if (found !== undefined) {
+              return found
+            }
           }
         }
         continue
@@ -167,14 +190,18 @@ export const argumentWatcher = (key: string) => {
       const space = char.trim() === ""
       if (depth === 1 && phase === "scalar" && (char === "," || char === "}" || space)) {
         const found = complete(index)
-        if (found !== undefined) return found
+        if (found !== undefined) {
+          return found
+        }
         phase = "after"
       }
       if (char === '"') {
         inString = true
         if (depth === 1 && (phase === "key" || phase === "value")) {
           start = index
-          if (phase === "value") phase = "string"
+          if (phase === "value") {
+            phase = "string"
+          }
         }
       } else if (char === "{" || char === "[") {
         if (depth === 1 && phase === "value") {
@@ -187,11 +214,15 @@ export const argumentWatcher = (key: string) => {
         if (depth === 1 && phase === "nested") {
           phase = "after"
           const found = complete(index + 1)
-          if (found !== undefined) return found
+          if (found !== undefined) {
+            return found
+          }
         }
-      } else if (depth === 1 && phase === "colon" && char === ":") phase = "value"
-      else if (depth === 1 && char === ",") phase = "key"
-      else if (depth === 1 && phase === "value" && !space) {
+      } else if (depth === 1 && phase === "colon" && char === ":") {
+        phase = "value"
+      } else if (depth === 1 && char === ",") {
+        phase = "key"
+      } else if (depth === 1 && phase === "value" && !space) {
         start = index
         phase = "scalar"
       }
@@ -213,48 +244,62 @@ const startCalls = (
   response: ModelResponse,
   chunk: ProviderStreamChunk,
   hooks: StreamedCalls,
-  started: Array<StreamedCall>,
-  watchers: Map<string, (delta: string) => { readonly value: unknown } | undefined>,
+  started: StreamedCall[],
+  watchers: Map<string, (delta: string) => { readonly value: unknown } | undefined>
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* startCalls() {
     const start = (call: StreamedCall, progress: unknown) => {
       started.push(call)
       return hooks.started(call, typeof progress === "string" ? progress : undefined)
     }
     if (chunk.type === "finish") {
-      for (const call of response.calls.values()) if (!started.includes(call)) yield* start(call, undefined)
+      for (const call of response.calls.values()) {
+        if (!started.includes(call)) yield* start(call, undefined)
+      }
       return
     }
-    if (chunk.type !== "tool-call-start" && chunk.type !== "tool-call-delta" && chunk.type !== "tool-call-done") return
+    if (chunk.type !== "tool-call-start" && chunk.type !== "tool-call-delta" && chunk.type !== "tool-call-done") {
+      return
+    }
     const call = response.calls.get(chunk.id)
-    if (call === undefined || call.name === "" || started.includes(call)) return
+    if (call === undefined || call.name === "" || started.includes(call)) {
+      return
+    }
     const argument = hooks.progressArgument(call.name)
-    if (argument === undefined) return yield* start(call, undefined)
-    if (chunk.type === "tool-call-done") return yield* start(call, call.arguments?.[argument])
+    if (argument === undefined) {
+      return yield* start(call, undefined)
+    }
+    if (chunk.type === "tool-call-done") {
+      return yield* start(call, call.arguments?.[argument])
+    }
     let watch = watchers.get(call.id)
     let found: { readonly value: unknown } | undefined
     if (watch === undefined) {
       watch = argumentWatcher(argument)
       watchers.set(call.id, watch)
       found = watch(call.argumentsText)
-    } else if (chunk.type === "tool-call-delta") found = watch(chunk.argumentsDelta)
-    if (found !== undefined) yield* start(call, found.value)
+    } else if (chunk.type === "tool-call-delta") {
+      found = watch(chunk.argumentsDelta)
+    }
+    if (found !== undefined) {
+      yield* start(call, found.value)
+    }
   })
 
 const streamResponse = (
   provider: LLMProviderInterface,
   request: ProviderRequest,
   hooks: StreamedCalls | undefined,
-  started: Array<StreamedCall>,
+  started: StreamedCall[]
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* streamResponse() {
     // Start closing the iterator first, but let the failed attempt abort even if return() is still pending.
     const attempt = yield* Effect.acquireRelease(
       Effect.sync(() => new AbortController()),
-      (controller, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.sync(() => controller.abort())),
+      (controller, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.sync(() => controller.abort()))
     )
     const cleanup = yield* Effect.acquireRelease(Scope.make(), (scope, exit) =>
-      Effect.forkDetach(Scope.close(scope, exit), { startImmediately: true }),
+      Effect.forkDetach(Scope.close(scope, exit), { startImmediately: true })
     )
     const scoped = attempt.signal
     const signal = request.signal === undefined ? scoped : AbortSignal.any([request.signal, scoped])
@@ -273,23 +318,27 @@ const streamResponse = (
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
     yield* Stream.runForEach(Stream.fromPull(Scope.provide(pull, cleanup)), (chunk) => {
       const failure = applyChunk(response, chunk)
-      if (failure !== undefined) return Effect.fail(failure)
+      if (failure !== undefined) {
+        return Effect.fail(failure)
+      }
       return hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
     })
     const { finish } = response
     // A stream cut off before its finish chunk is an incomplete response, retried like a server error.
-    if (finish === undefined)
+    if (finish === undefined) {
       return yield* new ProviderFailure({
         message: "The provider stream ended without a finish chunk",
         code: "server_error",
         origin: `provider:${provider.name}`,
       })
-    if (finish.finishReason === "error")
+    }
+    if (finish.finishReason === "error") {
       return yield* new ProviderFailure({
         message: "The provider finished the response with an error",
         code: "unknown",
         origin: `provider:${provider.name}`,
       })
+    }
     return { ...response, finish }
   }).pipe(Effect.scoped)
 
@@ -318,26 +367,31 @@ export interface CallContext {
   readonly provider: Effect.Effect<LLMProviderInterface, SetupError>
   readonly retries: number
   readonly toolChoice: "auto" | "none" | "required" | undefined
-  readonly calls: Array<ModelCall>
-  readonly pending: Array<Fiber.Fiber<void>>
+  readonly calls: ModelCall[]
+  readonly pending: Fiber.Fiber<void>[]
   readonly record: (detail: string) => Effect.Effect<void>
   readonly streamed?: StreamedCalls
 }
 
 const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"]) => {
-  if (toolChoice === "required" && response.calls.size === 0)
+  if (toolChoice === "required" && response.calls.size === 0) {
     return "The prompt requires a tool call and the model returned none"
-  if (toolChoice === "none" && response.calls.size > 0)
+  }
+  if (toolChoice === "none" && response.calls.size > 0) {
     return "The prompt sets toolChoice to none and the model called a tool"
-  if (response.calls.size === 0 && response.images.size === 0 && (response.content ?? "").trim() === "")
+  }
+  if (response.calls.size === 0 && response.images.size === 0 && (response.content ?? "").trim() === "") {
     return "The model returned nothing, with no text and no tool call,"
+  }
   return undefined
 }
 
 // getResponseMetadata runs beside the loop. The execution joins the fiber before it settles.
 const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary, log: ModelCall) => {
   const getResponseMetadata = provider.getResponseMetadata?.bind(provider)
-  if (getResponseMetadata === undefined) return Effect.void
+  if (getResponseMetadata === undefined) {
+    return Effect.void
+  }
   return Effect.tryPromise({
     try: (signal) => getResponseMetadata(summary, signal),
     catch: (cause) => describeCause(cause),
@@ -348,29 +402,36 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
         log.metadataError = message
       },
       onSuccess: (option) => {
-        if (option._tag === "Some") log.metadata = option.value
-        else log.metadataError = "getResponseMetadata did not settle within 30 seconds"
+        if (option._tag === "Some") {
+          log.metadata = option.value
+        } else {
+          log.metadataError = "getResponseMetadata did not settle within 30 seconds"
+        }
       },
-    }),
+    })
   )
 }
 
-export const callModel = Effect.fn("callModel")(function* (context: CallContext, request: ProviderRequest) {
-  const requestOnce = Effect.gen(function* () {
+export const callModel = Effect.fn("callModel")(function* callModel(context: CallContext, request: ProviderRequest) {
+  const requestOnce = Effect.gen(function* requestOnce() {
     const attempt = (yield* Schedule.CurrentMetadata).attempt + 1
-    if (context.stopped()) return undefined
+    if (context.stopped()) {
+      return undefined
+    }
     const provider = yield* context.provider
     yield* context.record(`${provider.name} ${request.model} attempt ${attempt}`)
-    if (context.stopped()) return undefined
+    if (context.stopped()) {
+      return undefined
+    }
     const log: ModelCall = { step: context.step, attempt, model: request.model }
     context.calls.push(log)
-    const started: Array<StreamedCall> = []
+    const started: StreamedCall[] = []
     const abandon = () =>
       started.length === 0 || context.streamed === undefined ? Effect.void : context.streamed.abandoned(started)
     const response = yield* streamResponse(provider, request, context.streamed, started).pipe(
       Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
-        Effect.gen(function* () {
+        Effect.gen(function* response() {
           yield* abandon()
           const { message, code, statusCode, origin, upstream } = failure
           log.error = {
@@ -380,14 +441,18 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
             ...(origin === undefined ? {} : { origin }),
             ...(upstream === undefined ? {} : { upstream }),
           }
-        }),
-      ),
+        })
+      )
     )
     const { finish } = response
     log.finishReason = finish.finishReason
     log.usage = finish.usage
-    if (response.images.size > 0) log.images = response.images.size
-    if (response.providerTools > 0) log.providerTools = response.providerTools
+    if (response.images.size > 0) {
+      log.images = response.images.size
+    }
+    if (response.providerTools > 0) {
+      log.providerTools = response.providerTools
+    }
     const summary: ResponseSummary = {
       model: request.model,
       finishReason: finish.finishReason,
@@ -400,7 +465,9 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
     const metadata = fetchMetadata(provider, summary, log)
     context.pending.push(yield* context.scope ? Effect.forkIn(metadata, context.scope) : Effect.forkChild(metadata))
     const rejected = violation(response, context.toolChoice)
-    if (rejected === undefined) return response
+    if (rejected === undefined) {
+      return response
+    }
     log.rejected = rejected
     yield* abandon()
     return yield* new ResponseRejected({ message: `${rejected} after ${attempt} requests` })
@@ -410,20 +477,22 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
     Schedule.while(
       ({ input }) =>
         !context.stopped() &&
-        (input instanceof ResponseRejected || (input instanceof ProviderFailure && input.retryable)),
+        (input instanceof ResponseRejected || (input instanceof ProviderFailure && input.retryable))
     ),
     Schedule.modifyDelay(({ input, duration }) => {
-      if (!(input instanceof ProviderFailure)) return Effect.succeed(0)
+      if (!(input instanceof ProviderFailure)) {
+        return Effect.succeed(0)
+      }
       const delay = input.retryAfter === undefined ? duration : Math.min(input.retryAfter, 60) * 1000
       // A graceful stop wakes the backoff, but lets a request already streaming reach its boundary.
       return Effect.as(Effect.timeoutOption(context.waitForStop, delay), 0)
-    }),
+    })
   )
   return yield* requestOnce.pipe(
     Effect.retry(policy),
     Effect.catchIf(
       (error) => error._tag !== "SetupError" && context.stopped(),
-      () => Effect.undefined,
-    ),
+      () => Effect.undefined
+    )
   )
 })

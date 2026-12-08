@@ -32,9 +32,9 @@ export const asOpened = <E, R>(stores: Layer.Layer<Stores | SqlClient, E, R>) =>
         MessageStore,
         RunStore,
         FileStore,
-        SubagentStore,
+        SubagentStore
       )(context).pipe(Context.add(SqlClient, blind))
-    }),
+    })
   )
 
 export const claim = { holder: "fixture", flowId: "fixture-flow" }
@@ -45,7 +45,7 @@ export const storedMessages = (threadId: string) =>
   MessageStore.use((store) => store.getMessages(threadId, { order: "asc", includeSilent: true }))
 
 export const withDatabaseFile = <A, E, R>(use: (filename: string) => Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* withDatabaseFile() {
     const fs = yield* FileSystem.FileSystem
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-store-" })
     return yield* use(`${dir}/spindle.db`)
@@ -57,5 +57,5 @@ export const user = (content: string, extra: Partial<NewMessage> = {}): NewMessa
   ...extra,
 })
 
-export const toolCalls = (...ids: Array<string>) =>
+export const toolCalls = (...ids: string[]) =>
   JSON.stringify(ids.map((id) => ({ id, type: "function", function: { name: "lookup", arguments: "{}" } })))

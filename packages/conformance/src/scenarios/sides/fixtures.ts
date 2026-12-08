@@ -1,13 +1,5 @@
-import {
-  type AgentDefinition,
-  defineAgent,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type PromptDefinition,
-  type PromptSide,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AgentDefinition, PromptDefinition, PromptSide, ThreadState } from "@standardagents/spec"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
 import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -63,7 +55,7 @@ export const usingDual = async <A>(
   driver: RuntimeDriver,
   setup: DualSetup,
   body: (session: RuntimeSession, thread: string) => Promise<A>,
-  options?: LoadOptions,
+  options?: LoadOptions
 ): Promise<A> => {
   const session = await driver.load(dualProject(setup), options)
   try {
@@ -77,7 +69,7 @@ export const usingDualPeer = async (
   driver: RuntimeDriver,
   setup: DualSetup,
   body: (session: RuntimeSession, thread: string, peer: RuntimeSession) => Promise<void>,
-  options: LoadOptions = {},
+  options: LoadOptions = {}
 ) => {
   const session = await driver.load(dualProject(setup), options)
   const peer = await session.peer()
@@ -89,7 +81,7 @@ export const usingDualPeer = async (
   }
 }
 
-export const probeTool = (probes: Array<unknown>, result: () => string) =>
+export const probeTool = (probes: unknown[], result: () => string) =>
   defineTool({
     description: "Record execution state counters",
     execute: async (state: ThreadState) => {

@@ -1,18 +1,9 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import {
-  callsOf,
-  gate,
-  history,
-  holding,
-  ok,
-  quiet,
-  type Scenario,
-  sideOf,
-  stubTool,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { callsOf, gate, history, holding, ok, quiet, sideOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { ref } from "#conformance/scenarios/queue/fixtures.ts"
@@ -22,7 +13,7 @@ export const Q17: Scenario = {
   requirements: [],
   run: async (driver) => {
     const token = "QUEUED-SECRET-81"
-    const received: Array<string> = []
+    const received: string[] = []
     const take = defineTool({
       description: "Return what it was given",
       args: z.object({ text: z.string() }),
@@ -56,7 +47,7 @@ export const Q17: Scenario = {
         expect(JSON.stringify(stored)).not.toContain(token)
         expect(JSON.stringify(provider.requests)).not.toContain(token)
         expect(
-          stored.map((m) => [m.role, m.tool_calls === null ? m.content : callsOf(m)[0]?.function.arguments]),
+          stored.map((m) => [m.role, m.tool_calls === null ? m.content : callsOf(m)[0]?.function.arguments])
         ).toEqual([
           ["user", "go"],
           ["assistant", "{}"],
@@ -68,7 +59,7 @@ export const Q17: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      },
+      }
     )
   },
 }
@@ -100,7 +91,7 @@ export const Q41: Scenario = {
         expect((await session.inspect(thread)).queue).toEqual([])
         expect(await session.messages(thread)).toEqual([])
       },
-      { instanceEnv: { UNDECLARED: "example-instance-value" } },
+      { instanceEnv: { UNDECLARED: "example-instance-value" } }
     )
   },
 }
@@ -112,8 +103,8 @@ export const Q28: Scenario = {
     const token = "QUEUED-SECRET-28"
     const tried = gate()
     const leave = gate()
-    const received: Array<unknown> = []
-    const refusals: Array<{ tag: string; message: string }> = []
+    const received: unknown[] = []
+    const refusals: { tag: string; message: string }[] = []
     const take = defineTool({
       description: "Record what it was given",
       execute: async () => {
@@ -131,7 +122,7 @@ export const Q28: Scenario = {
           { nested: { list: [{ deep: `before ${secret} after` }] } },
           { [secret]: 1 },
           { nested: [{ [`key ${secret}`]: true }] },
-        ])
+        ]) {
           try {
             state.queueTool("take", args)
             refusals.push({ tag: "accepted", message: "" })
@@ -139,6 +130,7 @@ export const Q28: Scenario = {
             const refused = error as { _tag?: string; message?: string }
             refusals.push({ tag: String(refused._tag), message: String(refused.message) })
           }
+        }
         tried.release()
         await leave.opened
         return ok("tried")
@@ -167,7 +159,7 @@ export const Q28: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      },
+      }
     )
   },
 }
@@ -213,8 +205,8 @@ export const Q29: Scenario = {
         expect(
           holding(
             whileHeld.map((entry) => JSON.parse(entry.payload) as unknown),
-            token,
-          ),
+            token
+          )
         ).toEqual([])
         const stored = await session.messages(thread)
         expect(stored.find((message) => message.content === "see the file")?.attachments).toEqual([
@@ -226,7 +218,7 @@ export const Q29: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: token },
-      },
+      }
     )
   },
 }
@@ -235,7 +227,7 @@ export const Q30: Scenario = {
   name: "Q30 keeps the id and the tool name of a queued call that a secret overlaps, and pairs its result with it",
   requirements: ["41278e5e"],
   run: async (driver) => {
-    const ran: Array<string> = []
+    const ran: string[] = []
     const worker = defineTool({
       description: "Record the run",
       execute: async () => {
@@ -246,7 +238,9 @@ export const Q30: Scenario = {
     const queue = defineTool({
       description: "Learn three secrets, then queue a tool",
       execute: async (state: ThreadState) => {
-        for (const name of ["ID_PREFIX", "TOOL_NAME", "FIELD_NAME"]) await state.instanceEnv?.(name)
+        for (const name of ["ID_PREFIX", "TOOL_NAME", "FIELD_NAME"]) {
+          await state.instanceEnv?.(name)
+        }
         state.queueTool("worker", {})
         return ok("queued")
       },
@@ -281,7 +275,7 @@ export const Q30: Scenario = {
       },
       {
         instanceEnv: { ID_PREFIX: "queued-", TOOL_NAME: "worker", FIELD_NAME: "arguments" },
-      },
+      }
     )
   },
 }
@@ -291,7 +285,7 @@ export const Q31: Scenario = {
   requirements: [],
   run: async (driver) => {
     const token = 'canary"quoted'
-    const received: Array<string> = []
+    const received: string[] = []
     const take = defineTool({
       description: "Record what it was given",
       args: z.object({ text: z.string() }),
@@ -332,7 +326,7 @@ export const Q31: Scenario = {
       },
       {
         instanceEnv: { LATE_TOKEN: token },
-      },
+      }
     )
   },
 }
@@ -341,7 +335,7 @@ export const Q32: Scenario = {
   name: "Q32 queues a tool whose arguments hold no secret from a tool that knows one, and runs it with those arguments",
   requirements: [],
   run: async (driver) => {
-    const received: Array<string> = []
+    const received: string[] = []
     const take = defineTool({
       description: "Record what it was given",
       args: z.object({ text: z.string() }),
@@ -374,7 +368,7 @@ export const Q32: Scenario = {
       },
       {
         instanceEnv: { QUEUE_TOKEN: "QUEUED-SECRET-32" },
-      },
+      }
     )
   },
 }

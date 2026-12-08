@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -20,10 +21,10 @@ const peer = Effect.map(Layer.build(supervisorLayer()), (context) => Context.get
 const contents = (id: string) => Effect.map(storedMessages(id), (stored) => stored.messages.map((m) => m.content))
 const replies = (id: string) =>
   Effect.map(storedMessages(id), (stored) =>
-    stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content),
+    stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content)
   )
 const childOf = (root: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* childOf() {
     const child = (yield* seedChild(root)).id
     yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${child}`)
     return child
@@ -53,7 +54,7 @@ describe("fix round 1, what a claim runs with", () => {
           yield* pendingWake(child, "go")
           yield* ThreadSupervisor.use((supervisor) => supervisor.control(child).wake)
           yield* settled(child)
-        }),
+        })
       )
       const stored = yield* contents(child)
       expect({ redacted: stored.includes("echo [redacted]"), leaked: stored.some((c) => c?.includes(value)) }).toEqual({
@@ -61,9 +62,7 @@ describe("fix round 1, what a claim runs with", () => {
         leaked: false,
       })
     }).pipe(
-      Effect.provide(
-        treeSetup({ byModel: { watcher: { responses: [held.reply] }, asker } }, { tools: { echo } }).layer,
-      ),
+      Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] }, asker } }, { tools: { echo } }).layer)
     )
   })
 
@@ -174,7 +173,7 @@ describe("fix round 2, what a claim runs with", () => {
       const sending = yield* Effect.forkChild(supervisor.send(root, "install", { secrets: printing }))
       yield* Effect.promise(() => entered.opened)
       const links = (marker: string) =>
-        Effect.gen(function* () {
+        Effect.gen(function* links() {
           const { state } = yield* atRest(child, supervisor.control(child.id), {
             learn: false,
             secrets: new Set([marker]),

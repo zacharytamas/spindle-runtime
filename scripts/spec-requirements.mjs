@@ -26,7 +26,7 @@ const FENCE = /^\s*(```|~~~)/
 const HEADING = /^#{1,6}\s+(.*)$/
 const ITEM = /^\s*([-*]|\d+\.)\s+/
 
-const normalize = (text) => text.replace(/\s+/g, " ").replace(/\*\*/g, "").trim()
+const normalize = (text) => text.replaceAll(/\s+/g, " ").replaceAll("**", "").trim()
 
 const requirementId = (page, section, text) =>
   `${page}:${createHash("sha1").update(`${section}\n${text}`).digest("hex").slice(0, 8)}`
@@ -34,7 +34,9 @@ const requirementId = (page, section, text) =>
 const walk = (dir) =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) return walk(full)
+    if (entry.isDirectory()) {
+      return walk(full)
+    }
     return entry.name.endsWith(".md") ? [full] : []
   })
 
@@ -64,14 +66,20 @@ const extract = (specDir) => {
     const emit = (line, text, { level, rfc2119 }) =>
       requirements.push({ id: requirementId(page, section, text), page, line, section, level, rfc2119, text })
     const closeLead = () => {
-      if (lead && !lead.used) emit(lead.line, lead.text, lead)
+      if (lead && !lead.used) {
+        emit(lead.line, lead.text, lead)
+      }
       lead = null
     }
     const flush = () => {
-      if (!block.length) return
+      if (!block.length) {
+        return
+      }
       const text = normalize(block.join(" "))
       block = []
-      if (blockKind === "row" && tableRow <= 2) return
+      if (blockKind === "row" && tableRow <= 2) {
+        return
+      }
       const own = classify(text)
       if (lead && (blockKind === "row" || (blockKind === "item" && !lead.rowsOnly))) {
         lead.used = true
@@ -79,9 +87,14 @@ const extract = (specDir) => {
         return
       }
       closeLead()
-      if (!own) return
-      if (blockKind === "row") emit(blockLine, text, own)
-      else lead = { ...own, line: blockLine, text, used: false, rowsOnly: !text.endsWith(":") }
+      if (!own) {
+        return
+      }
+      if (blockKind === "row") {
+        emit(blockLine, text, own)
+      } else {
+        lead = { ...own, line: blockLine, text, used: false, rowsOnly: !text.endsWith(":") }
+      }
     }
     fs.readFileSync(file, "utf8")
       .split(/\r?\n/)
@@ -93,7 +106,9 @@ const extract = (specDir) => {
           fenced = !fenced
           return
         }
-        if (fenced) return
+        if (fenced) {
+          return
+        }
         const heading = line.match(HEADING)
         if (heading) {
           flush()
@@ -103,14 +118,20 @@ const extract = (specDir) => {
         }
         const item = ITEM.test(line)
         const row = /^\s*\|/.test(line)
-        if (line.trim() === "" || item || row) flush()
-        if (line.trim() === "") return
+        if (line.trim() === "" || item || row) {
+          flush()
+        }
+        if (line.trim() === "") {
+          return
+        }
         if (!block.length) {
           blockLine = index + 1
           blockKind = item ? "item" : row ? "row" : "paragraph"
         }
         block.push(line.replace(ITEM, "").trim())
-        if (row) flush()
+        if (row) {
+          flush()
+        }
       })
     flush()
     closeLead()
@@ -127,9 +148,13 @@ const sections = (markdown) => {
       found.push({ section: found.at(-1).section, text: "", starts: [] })
     }
     const heading = !fenced && line.match(HEADING)
-    if (heading) found.push({ section: heading[1].trim(), text: "", starts: [] })
+    if (heading) {
+      found.push({ section: heading[1].trim(), text: "", starts: [] })
+    }
     const part = normalize(line.replace(ITEM, ""))
-    if (fenced || FENCE.test(line) || heading || part === "") return
+    if (fenced || FENCE.test(line) || heading || part === "") {
+      return
+    }
     const current = found.at(-1)
     current.starts.push({ at: current.text.length, line: index + 1 })
     current.text += `${part} `
@@ -175,8 +200,11 @@ const curate = (specDir) =>
       }
       const hits = locate(markdown, quote)
       const hit = hits.find(({ section }) => section === extra.section)
-      if (hits.length === 0) curationProblems.push(`${entry} is not on its page`)
-      else if (hit === undefined) curationProblems.push(`${entry} is under section "${hits[0].section}"`)
+      if (hits.length === 0) {
+        curationProblems.push(`${entry} is not on its page`)
+      } else if (hit === undefined) {
+        curationProblems.push(`${entry} is under section "${hits[0].section}"`)
+      }
       return hit?.line
     })
     return curated(extra, () => lines.at(-1))
@@ -207,7 +235,9 @@ const requirements = refresh
       ...extras.map((extra) => curated(extra, (id) => committedLines.get(id))),
     ]
 if (curationProblems.length) {
-  for (const problem of curationProblems) console.error(problem)
+  for (const problem of curationProblems) {
+    console.error(problem)
+  }
   process.exit(1)
 }
 const output = `${JSON.stringify(requirements, null, "\t")}\n`
@@ -215,7 +245,9 @@ const output = `${JSON.stringify(requirements, null, "\t")}\n`
 const seen = new Set()
 const duplicates = []
 for (const r of requirements) {
-  if (seen.has(r.id)) duplicates.push(r.id)
+  if (seen.has(r.id)) {
+    duplicates.push(r.id)
+  }
   seen.add(r.id)
 }
 if (duplicates.length) {
@@ -225,14 +257,20 @@ if (duplicates.length) {
 
 if (check && output !== committed) {
   const before = new Set(committedRequirements.map((r) => r.id))
-  for (const r of requirements) if (!before.has(r.id)) console.error(`added ${r.id}`)
-  for (const id of before) if (!seen.has(id)) console.error(`removed ${id}`)
+  for (const r of requirements) {
+    if (!before.has(r.id)) console.error(`added ${r.id}`)
+  }
+  for (const id of before) {
+    if (!seen.has(id)) console.error(`removed ${id}`)
+  }
   console.error(
-    "requirements.json differs from the extracted statements. Run node scripts/spec-requirements.mjs --refresh to rewrite it.",
+    "requirements.json differs from the extracted statements. Run node scripts/spec-requirements.mjs --refresh to rewrite it."
   )
   process.exitCode = 1
 }
-if (refresh && !check) fs.writeFileSync(requirementsFile, output)
+if (refresh && !check) {
+  fs.writeFileSync(requirementsFile, output)
+}
 
 const byPage = new Map()
 for (const r of requirements) {
@@ -240,12 +278,13 @@ for (const r of requirements) {
   row[r.curated ? "curated" : r.rfc2119 ? "rfc2119" : "lowercase"] += 1
   byPage.set(r.page, row)
 }
-if (!check)
+if (!check) {
   for (const [page, row] of byPage)
     console.log(
-      `${String(row.rfc2119).padStart(4)} ${String(row.lowercase).padStart(4)} ${String(row.curated).padStart(4)}  ${page}`,
+      `${String(row.rfc2119).padStart(4)} ${String(row.lowercase).padStart(4)} ${String(row.curated).padStart(4)}  ${page}`
     )
+}
 const count = (kind) => [...byPage.values()].reduce((sum, row) => sum + row[kind], 0)
 console.log(
-  `${count("rfc2119")} RFC 2119 statements, ${count("lowercase")} lowercase must or should statements, ${count("curated")} curated statements with no keyword, ${byPage.size} pages`,
+  `${count("rfc2119")} RFC 2119 statements, ${count("lowercase")} lowercase must or should statements, ${count("curated")} curated statements with no keyword, ${byPage.size} pages`
 )

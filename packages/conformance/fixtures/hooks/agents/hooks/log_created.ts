@@ -5,7 +5,7 @@ export default defineHook({
   id: "log_created",
   execute: async (state) => {
     console.log(
-      `[hook] after_thread_created ${state.threadId} execution=${state.execution === null ? "null" : "present"}`,
+      `[hook] after_thread_created ${state.threadId} execution=${state.execution === null ? "null" : "present"}`
     )
   },
 })

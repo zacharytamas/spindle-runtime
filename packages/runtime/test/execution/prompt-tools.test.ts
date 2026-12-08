@@ -1,16 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type SubpromptConfig,
-  type ThreadState,
-  type ToolArgs,
-  type ToolResult,
-} from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, SubpromptConfig, ThreadState, ToolArgs, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -99,7 +89,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const analyzerParams = analyzerTool?.function.parameters as {
           type?: string
           $schema?: string
-          required?: ReadonlyArray<string>
+          required?: readonly string[]
           properties?: Record<string, { type?: string; description?: string }>
         }
         expect(analyzerParams.$schema).toBeUndefined()
@@ -142,14 +132,14 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(dupDelivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(dupDelivery.outcome?.error?.message).toContain("plain_sub")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "requiredSchema validates inputs across model calls, invokeTool, and queueTool drain without calling the inner provider",
     () => {
       const subProvider = new ScriptedProvider([])
-      const invokeResults: Array<ToolResult> = []
+      const invokeResults: ToolResult[] = []
       const outerProvider = new ScriptedProvider([
         {
           chunks: [
@@ -223,22 +213,22 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const queuedResult = stored.find((m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-"))
         expect(queuedResult).toMatchObject({ name: "strict_sub", tool_status: "error", depth: 0 })
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "nested prompt ThreadState.arguments holds deep-frozen invocation arguments while { type: 'env' } interpolates validated output across includes, sanitizes BiDi/control chars, and refuses secret collisions or schemaless interpolation",
     () => {
-      const observedArgs: Array<{
+      const observedArgs: {
         readonly where: string
         readonly frozen: boolean
         readonly nestedFrozen: boolean
         readonly mutationThrew: boolean
         readonly value: Readonly<Record<string, unknown>>
-      }> = []
+      }[] = []
 
       const captureArgs = (where: string, args: Record<string, unknown>) => {
-        const nested = args.nested as { tags: Array<string> } | undefined
+        const nested = args.nested as { tags: string[] } | undefined
         let mutationThrew = false
         try {
           args.extra = "mutated"
@@ -265,7 +255,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             {
               id: "c_good",
               name: "templated_sub",
-              arguments: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+              arguments: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
             },
             { id: "c_no_schema", name: "schemaless_env_sub", arguments: { query: "ignored" } },
             { id: "c_secret_key", name: "secret_arg_sub", arguments: { API_KEY: "visible-attempt" } },
@@ -289,7 +279,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           hook: "after_system_message",
           id: "capture_inner_hook_args",
           execute: async (state, system) => {
-            if (observedArgs.every((entry) => entry.where !== "inner_hook")) captureArgs("inner_hook", state.arguments)
+            if (observedArgs.every((entry) => entry.where !== "inner_hook")) {
+              captureArgs("inner_hook", state.arguments)
+            }
             return system
           },
         }),
@@ -384,14 +376,14 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             frozen: true,
             nestedFrozen: true,
             mutationThrew: true,
-            value: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+            value: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
           },
           {
             where: "inner_tool",
             frozen: true,
             nestedFrozen: true,
             mutationThrew: true,
-            value: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+            value: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
           },
         ])
 
@@ -400,7 +392,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(stored.find((m) => m.tool_call_id === "c_no_schema")?.tool_status).toBe("error")
         expect(stored.find((m) => m.tool_call_id === "c_secret_key")?.tool_status).toBe("error")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("direct invokeTool and chained function-tool invokeTool reach prompt tools and enforce uses", () => {
@@ -548,7 +540,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       expect(outerCaller).toBeDefined()
       const nested = stored.filter((m) => m.depth === 1)
       expect(nested.length).toBeGreaterThanOrEqual(2)
-      for (const row of nested) expect(row.parent_id).toBe(outerCaller?.id)
+      for (const row of nested) {
+        expect(row.parent_id).toBe(outerCaller?.id)
+      }
 
       const packThread = yield* createThread("pack_sub/entry")
       const packDelivery = yield* sendMessage(packThread.id, "run pack")
@@ -630,7 +624,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             }),
           ],
         },
-        { instanceEnv: { Q_SECRET: queuedSecret } },
+        { instanceEnv: { Q_SECRET: queuedSecret } }
       )
 
       return Effect.gen(function* () {
@@ -645,9 +639,11 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(restSyntheticCaller).toBeDefined()
         const restNested = storedAfterRest.filter((m) => m.depth === 1)
         expect(restNested.length).toBeGreaterThanOrEqual(2)
-        for (const row of restNested) expect(row.parent_id).toBe(restSyntheticCaller?.id)
+        for (const row of restNested) {
+          expect(row.parent_id).toBe(restSyntheticCaller?.id)
+        }
         const restToolResult = storedAfterRest.find(
-          (m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-") && m.depth === 0,
+          (m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-") && m.depth === 0
         )
         expect(restToolResult).toMatchObject({
           tool_status: "success",
@@ -669,16 +665,16 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           expect(children.length).toBeGreaterThanOrEqual(2)
         }
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion",
     () => {
-      const promptPaths: Array<readonly [string, ReadonlyArray<string>]> = []
-      const deleteWhileOpen: Array<string> = []
-      const tamperInjectOutcomes: Array<string> = []
-      const logs: Array<string> = []
+      const promptPaths: (readonly [string, ReadonlyArray<string>])[] = []
+      const deleteWhileOpen: string[] = []
+      const tamperInjectOutcomes: string[] = []
+      const logs: string[] = []
 
       const levelOneProvider = new ScriptedProvider([
         {
@@ -731,7 +727,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             promptPaths.push(["tool_l1", [...(state.execution?.promptPath ?? [])]])
             deleteWhileOpen.push(await attempt(() => state.deleteMessage("custom-outer-caller-id")))
             tamperInjectOutcomes.push(
-              await attempt(() => state.injectMessage({ role: "user", content: "tamper-nested-inject" })),
+              await attempt(() => state.injectMessage({ role: "user", content: "tamper-nested-inject" }))
             )
             await state.injectMessage({ role: "user", content: "valid-nested-inject" })
             return ok("l1-probed")
@@ -779,7 +775,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             }),
           ],
         },
-        { logs },
+        { logs }
       )
 
       return Effect.gen(function* () {
@@ -810,10 +806,14 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(depth1.length).toBeGreaterThanOrEqual(4)
         expect(depth2.length).toBeGreaterThanOrEqual(3)
 
-        for (const row of depth1) expect(row.parent_id).toBe("custom-outer-caller-id")
+        for (const row of depth1) {
+          expect(row.parent_id).toBe("custom-outer-caller-id")
+        }
         const l1Caller = depth1.find((m) => m.role === "assistant" && m.tool_calls !== null)
         expect(l1Caller).toBeDefined()
-        for (const row of depth2) expect(row.parent_id).toBe(l1Caller?.id)
+        for (const row of depth2) {
+          expect(row.parent_id).toBe(l1Caller?.id)
+        }
 
         expect(all.some((m) => m.content === "tamper-nested-inject")).toBe(false)
         expect(all.find((m) => m.content === "valid-nested-inject")).toMatchObject({
@@ -842,12 +842,12 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(remaining.filter((m) => m.depth === 1)).toHaveLength(depth1.length)
         expect(remaining.filter((m) => m.depth === 2)).toHaveLength(depth2.length)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("nested isolation, includeChat scoping, prompt-local hooks, and shared execution context", () => {
-    const hookTrace: Array<string> = []
-    const contextReads: Array<unknown> = []
+    const hookTrace: string[] = []
+    const contextReads: unknown[] = []
 
     const isolatedProvider = new ScriptedProvider([
       { toolCalls: [{ id: "iso_c1", name: "ctx_tool", arguments: {} }] },
@@ -871,7 +871,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         id: "outer_only_hook",
         execute: async (state, system) => {
           hookTrace.push(`outer:${system.slice(0, 5)}`)
-          if (state.context.outerSeen === undefined) state.context.outerSeen = "from-outer"
+          if (state.context.outerSeen === undefined) {
+            state.context.outerSeen = "from-outer"
+          }
           contextReads.push(["outer", state.context.innerWrote ?? null])
           return system
         },
@@ -1005,10 +1007,10 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           { text: "FINAL-SUB-TEXT" },
         ])
 
-      const configs: ReadonlyArray<{
+      const configs: readonly {
         readonly name: string
         readonly config: string | SubpromptConfig
-      }> = [
+      }[] = [
         { name: "sub_default", config: "sub_default" },
         { name: "sub_no_text", config: { name: "sub_no_text", includeTextResponse: false } },
         { name: "sub_no_tools", config: { name: "sub_no_tools", includeToolCalls: false } },
@@ -1041,7 +1043,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       const live = makeLayer({
         provider: outerProvider,
         models: configs.map(({ name }) =>
-          defineModel({ name: `${name}_model`, provider: makeSubProvider().factory, model: `${name}-v1` }),
+          defineModel({ name: `${name}_model`, provider: makeSubProvider().factory, model: `${name}-v1` })
         ),
         tools,
         prompt: {
@@ -1062,7 +1064,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             model: `${name}_model`,
             prompt: "Run tools and reply.",
             tools: ["good_tool", "bad_tool"],
-          }),
+          })
         ),
       })
 
@@ -1107,7 +1109,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
         expect(contentOf("call_plain_fn")).toBe("PLAIN-FN-OUTPUT")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -1140,7 +1142,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
                 ? {
                     ...message,
                     attachments: message.attachments.map((ref) =>
-                      ref.path === note ? { ...ref, description: "sibling only" } : ref,
+                      ref.path === note ? { ...ref, description: "sibling only" } : ref
                     ),
                   }
                 : message,
@@ -1161,7 +1163,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             toolDescription: "Inspect files",
             hooks: name === "annotate" ? ["label"] : [],
             requiredSchema: z.object({ instruction: z.string(), files: z.union([z.string(), z.array(z.string())]) }),
-          }),
+          })
         ),
       })
       return Effect.gen(function* () {
@@ -1215,12 +1217,12 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           ["Inspect note", [txt]],
         ])
         expect(history(inner.requests[0]).find((m) => m.role === "user")?.content).toContain(
-          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg]",
+          "[Attachment photo.jpg (image/jpeg, 640x480) at /attachments/photo.jpg]"
         )
         expect(history(inner.requests[1]).find((m) => m.role === "user")?.content).toContain(report)
         expect(history(inner.requests[2]).find((m) => m.role === "user")?.content).toContain(note)
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -1269,9 +1271,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
                 requiredSchema: z.object({ files: z.union([z.string(), z.array(z.string())]) }),
               }),
             ],
-          }),
-        ),
+          })
+        )
       )
-    },
+    }
   )
 })

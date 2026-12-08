@@ -1,4 +1,5 @@
 import { defineHandler } from "@standardagents/spec"
+
 export default defineHandler({
   description: "Report the delivered message",
   execute: async (state, message) => {

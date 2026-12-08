@@ -32,7 +32,8 @@ import { startObligation } from "#runtime/store/database.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type NewMessage, tookThread, type WriteOrigin } from "#runtime/store/model.ts"
+import { external, tookThread } from "#runtime/store/model.ts"
+import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -117,7 +118,9 @@ const has = (name: string) => args.includes(`--${name}`)
 // Review finding 7: a lane refuses a round count that is not a positive integer, so it never passes with no rounds. Fix
 // round 2: a supplied flag needs a value, and the value must be a safe integer.
 const roundsOption = (fallback: number) => {
-  if (!has("rounds")) return fallback
+  if (!has("rounds")) {
+    return fallback
+  }
   const given = option("rounds")
   const rounds = given !== undefined && /^[1-9]\d*$/.test(given) ? Number(given) : Number.NaN
   return Number.isSafeInteger(rounds) ? rounds : fail("--rounds takes a positive integer")
@@ -137,7 +140,7 @@ const runtimeCommand = (runtime: "node" | "bun") => (runtime === platformName ? 
 
 interface Child {
   readonly pid: number | undefined
-  readonly lines: Array<string>
+  readonly lines: string[]
   readonly waitForLine: (predicate: (line: string) => boolean) => Promise<string>
   readonly exited: Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>
   readonly kill: (signal: NodeJS.Signals) => void
@@ -145,18 +148,18 @@ interface Child {
 
 const spawnProbe = (
   subcommand: string,
-  flags: Array<string>,
+  flags: string[],
   runtime = platformName,
   script = import.meta.filename,
   // A fixture's tools write into SPINDLE_GATE_DIR, so a lane gives each child a directory of its own.
-  gate?: string,
+  gate?: string
 ): Child => {
   const child = spawn(runtimeCommand(runtime), ["--conditions=spindle-source", script, subcommand, ...flags], {
     stdio: ["ignore", "pipe", "pipe"],
     ...(gate !== undefined && { cwd: gate, env: { ...process.env, SPINDLE_GATE_DIR: gate } }),
   })
-  const lines: Array<string> = []
-  const waiters: Array<() => void> = []
+  const lines: string[] = []
+  const waiters: (() => void)[] = []
   let buffer = ""
   let stderr = ""
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -164,7 +167,9 @@ const spawnProbe = (
     const parts = buffer.split("\n")
     buffer = parts.pop() ?? ""
     lines.push(...parts.filter((line) => line !== ""))
-    for (const wake of waiters.splice(0)) wake()
+    for (const wake of waiters.splice(0)) {
+      wake()
+    }
   })
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     stderr += chunk
@@ -173,31 +178,43 @@ const spawnProbe = (
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
     child.on("exit", (code, signal) => {
       done = true
-      for (const wake of waiters.splice(0)) wake()
+      for (const wake of waiters.splice(0)) {
+        wake()
+      }
       const problems = stderr
         .split("\n")
         .filter((line) => line.trim() !== "" && !/ExperimentalWarning|--trace-warnings/.test(line))
-      if (problems.length > 0) console.error(`[${runtime} ${subcommand} stderr] ${problems.join("\n")}`)
+      if (problems.length > 0) {
+        console.error(`[${runtime} ${subcommand} stderr] ${problems.join("\n")}`)
+      }
       resolve({ code, signal })
-    }),
+    })
   )
   const waitForLine = async (predicate: (line: string) => boolean): Promise<string> => {
     for (;;) {
       const found = lines.find(predicate)
-      if (found !== undefined) return found
-      if (done) throw new Error(`${subcommand} exited before it printed the expected line`)
+      if (found !== undefined) {
+        return found
+      }
+      if (done) {
+        throw new Error(`${subcommand} exited before it printed the expected line`)
+      }
       await new Promise<void>((wake) => waiters.push(wake))
     }
   }
   return { pid: child.pid, lines, waitForLine, exited, kill: (signal) => child.kill(signal) }
 }
 
-const runProbe = async (subcommand: string, flags: Array<string>, runtime = platformName) => {
+const runProbe = async (subcommand: string, flags: string[], runtime = platformName) => {
   const child = spawnProbe(subcommand, flags, runtime)
   const exit = await child.exited
-  if (exit.code !== 0) fail(`${runtime} ${subcommand} exited with ${exit.code ?? exit.signal}`)
+  if (exit.code !== 0) {
+    fail(`${runtime} ${subcommand} exited with ${exit.code ?? exit.signal}`)
+  }
   const last = child.lines.at(-1)
-  if (last === undefined) return fail(`${runtime} ${subcommand} printed nothing`)
+  if (last === undefined) {
+    return fail(`${runtime} ${subcommand} printed nothing`)
+  }
   return { pid: child.pid, output: JSON.parse(last) }
 }
 
@@ -205,15 +222,17 @@ const runProbe = async (subcommand: string, flags: Array<string>, runtime = plat
 const stayAlive = () => setInterval(() => {}, 60_000)
 
 const killedBySignal = (exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => {
-  if (exit.signal !== "SIGKILL") fail(`the child exited with ${JSON.stringify(exit)} instead of dying from SIGKILL`)
+  if (exit.signal !== "SIGKILL") {
+    fail(`the child exited with ${JSON.stringify(exit)} instead of dying from SIGKILL`)
+  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const toolCalls = (name: string, ...ids: Array<string>) =>
+const toolCalls = (name: string, ...ids: string[]) =>
   JSON.stringify(ids.map((id) => ({ id, type: "function", function: { name, arguments: "{}" } })))
 
-const stepRecords = (step: number): Array<NewMessage> => [
+const stepRecords = (step: number): NewMessage[] => [
   { role: "assistant", content: null, tool_calls: toolCalls("lookup", `s${step}-a`, `s${step}-b`), metadata: { step } },
   {
     role: "tool",
@@ -236,23 +255,23 @@ const stepRecords = (step: number): Array<NewMessage> => [
 const createThread = (filename: string) =>
   withStore(
     filename,
-    ThreadStore.use((store) => store.createThread({ agentId: "probe" })),
+    ThreadStore.use((store) => store.createThread({ agentId: "probe" }))
   )
 
 const readThread = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* readThread() {
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   })
 
-const median = (values: ReadonlyArray<number>) => {
+const median = (values: readonly number[]) => {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1
     ? (sorted[middle] ?? Number.NaN)
     : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }
-const quantile = (values: ReadonlyArray<number>, q: number) => {
+const quantile = (values: readonly number[], q: number) => {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN
 }
@@ -281,7 +300,7 @@ const probeFiles = [
   },
 ]
 
-const writeProbeFiles = Effect.gen(function* () {
+const writeProbeFiles = Effect.gen(function* writeProbeFiles() {
   const files = yield* FileStore
   const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: `files-by-${platformName}` }))
   const written = []
@@ -295,7 +314,7 @@ const writeProbeFiles = Effect.gen(function* () {
 })
 
 const readProbeFiles = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* readProbeFiles() {
     const files = yield* FileStore
     const read = []
     for (const { path } of probeFiles) {
@@ -303,8 +322,9 @@ const readProbeFiles = (threadId: string) =>
       const bytes = yield* files.readFile(threadId, at, external)
       const stream = yield* files.openStream(threadId, at, external)
       const hash = createHash("sha256")
-      for (let index = 0; stream !== null && index < stream.totalChunks; index++)
+      for (let index = 0; stream !== null && index < stream.totalChunks; index++) {
         hash.update(yield* files.readChunk(threadId, at, stream.contentId, index, external))
+      }
       read.push({
         record: yield* files.statFile(threadId, at, external),
         readSha256: bytes && sha256(bytes),
@@ -334,7 +354,9 @@ const filesAcross = async (db: string, writer: "node" | "bun", reader: "node" | 
       equalRecord: isDeepStrictEqual(got.record, sent.record),
     }
   })
-  for (const file of files) print({ writer, reader, ...file })
+  for (const file of files) {
+    print({ writer, reader, ...file })
+  }
   return { writer, reader, writerPid: written.pid, readerPid: read.pid, files }
 }
 
@@ -342,8 +364,9 @@ const filesAcross = async (db: string, writer: "node" | "bun", reader: "node" | 
 const holdAfterChunks = (after: number): Statement.Transformer => {
   let inserted = 0
   return (statement) => {
-    if (!/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0]) || ++inserted <= after)
+    if (!/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0]) || ++inserted <= after) {
       return Effect.succeed(statement)
+    }
     stayAlive()
     print({ runtime: platformName, pid: process.pid, insideTransaction: true, chunksWritten: after })
     return Effect.never
@@ -356,8 +379,12 @@ const holdBeforeResultInsert = (): Statement.Transformer => {
   let chunks = 0
   return (statement) => {
     const text = statement.compile()[0]
-    if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(text)) chunks++
-    if (chunks === 0 || !/^\s*insert\s+into\s+messages\b/i.test(text)) return Effect.succeed(statement)
+    if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(text)) {
+      chunks++
+    }
+    if (chunks === 0 || !/^\s*insert\s+into\s+messages\b/i.test(text)) {
+      return Effect.succeed(statement)
+    }
     stayAlive()
     print({ runtime: platformName, pid: process.pid, insideTransaction: true, chunksWritten: chunks })
     return Effect.never
@@ -368,21 +395,22 @@ const holdBeforeResultInsert = (): Statement.Transformer => {
 // transaction opens, as a wrong implementation would, so the lane must report failure at the insert cut point.
 const separateFileCommit = Layer.effect(
   MessageStore,
-  Effect.gen(function* () {
+  Effect.gen(function* separateFileCommit() {
     const messages = yield* MessageStore
     const files = yield* FileStore
     const insertMessage: typeof messages.insertMessage = (threadId, message, origin, link = {}) =>
-      Effect.gen(function* () {
-        for (const file of link.files ?? [])
+      Effect.gen(function* insertMessage() {
+        for (const file of link.files ?? []) {
           yield* files.writeFile(threadId, file.path, file.bytes, file.mimeType, undefined, origin).pipe(Effect.orDie)
+        }
         return yield* messages.insertMessage(threadId, message, origin, { ...link, files: undefined })
       })
     return { ...messages, insertMessage }
-  }),
+  })
 )
 
 // Kills one result-hold child at a cut point. True when the database kept no result, no new file, and every old file.
-const killMidResult = async (db: string, round: number, cut: "chunks" | "insert", mutations: Array<string>) => {
+const killMidResult = async (db: string, round: number, cut: "chunks" | "insert", mutations: string[]) => {
   // Files and chunks are counted before the child starts, so a file committed outside the result's transaction shows.
   const baseline = databaseSnapshot(db)
   // A 100 MiB file has 100 chunks. The first round kills after 50, later rounds after a random count.
@@ -429,12 +457,12 @@ const fileRows = (threadId: string) =>
     Effect.map(
       sql<{ path: string; content_id: string | null; updated_at: number }>`
         SELECT path, content_id, updated_at FROM files WHERE thread_id = ${threadId} ORDER BY path`,
-      (rows) => rows.map((row) => ({ ...row })),
-    ),
+      (rows) => rows.map((row) => ({ ...row }))
+    )
   )
 
 // Every file in the database, keyed by thread and path, with the sha256 of the bytes that it reads back as.
-const fileHashes = Effect.gen(function* () {
+const fileHashes = Effect.gen(function* fileHashes() {
   const sql = yield* SqlClient
   const files = yield* FileStore
   const rows = yield* sql<{ thread_id: string; path: string }>`
@@ -476,13 +504,17 @@ const databaseSnapshot = (db: string, thread = "") => {
     for (const row of chunks.iterate() as Iterable<{ thread_id: string; path: string; data: Uint8Array }>) {
       const next = `${row.thread_id} ${row.path}`
       if (next !== key) {
-        if (key !== undefined) hashes[key] = hash.digest("hex")
+        if (key !== undefined) {
+          hashes[key] = hash.digest("hex")
+        }
         key = next
         hash = createHash("sha256")
       }
       hash.update(row.data)
     }
-    if (key !== undefined) hashes[key] = hash.digest("hex")
+    if (key !== undefined) {
+      hashes[key] = hash.digest("hex")
+    }
     return { ...counts, sha256: hashes }
   } finally {
     sqlite.close()
@@ -508,10 +540,16 @@ const holdCreate = (cut: string): Statement.Transformer => {
     const text = statement.compile()[0]
     if (/^\s*insert\s+into\s+subagents\b/i.test(text)) {
       created = true
-      if (cut === "before-commit") return held()
+      if (cut === "before-commit") {
+        return held()
+      }
     }
-    if (cut === "after-commit" && created && /^\s*update\s+threads\s+set\s+run_state\b/i.test(text)) return held()
-    if (cut === "after-claim" && /^\s*update\s+threads\s+set\s+initialized_at\b/i.test(text)) return held()
+    if (cut === "after-commit" && created && /^\s*update\s+threads\s+set\s+run_state\b/i.test(text)) {
+      return held()
+    }
+    if (cut === "after-claim" && /^\s*update\s+threads\s+set\s+initialized_at\b/i.test(text)) {
+      return held()
+    }
     return Effect.succeed(statement)
   }
 }
@@ -526,14 +564,14 @@ const createRound = (db: string, lead: string, cut: string) => {
         (SELECT min(created_at) FROM messages WHERE thread_id = t.id) AS first_message,
         (SELECT count(*) FROM queue WHERE thread_id = t.id) AS queued
         FROM threads t WHERE t.parent_id = ?`)
-      .all(lead) as Array<{
+      .all(lead) as {
       id: string
       initialized_at: number | null
       registry: number
       taken: number
       first_message: number | null
       queued: number
-    }>
+    }[]
     const { obligations, integrity } = sqlite
       .prepare(`SELECT (SELECT count(*) FROM threads t WHERE (t.id = ? OR t.parent_id = ?) AND ${startObligation("t")})
         AS obligations, (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
@@ -589,10 +627,10 @@ const closeState = (db: string, child: string) => {
     const entries = sqlite
       .prepare(`SELECT json_extract(payload, '$.content') AS content FROM queue
         WHERE thread_id = ? AND json_extract(payload, '$.subagent_id') = ?`)
-      .all(row.parent_id, child) as Array<{ content: string }>
+      .all(row.parent_id, child) as { content: string }[]
     const messages = sqlite
       .prepare("SELECT content FROM messages WHERE thread_id = ? AND subagent_id = ?")
-      .all(row.parent_id, child) as Array<{ content: string }>
+      .all(row.parent_id, child) as { content: string }[]
     const { integrity } = sqlite.prepare("SELECT integrity_check AS integrity FROM pragma_integrity_check").get() as {
       integrity: string
     }
@@ -612,7 +650,9 @@ const holdClose = (db: string, cut: string): Statement.Transformer => {
       cut === "in-settlement"
         ? seen.run_state === "running"
         : seen.run_state === "idle" && seen.run_reason === "session_stop" && seen.entries.length === 1
-    if (!ready) fail(`a second connection saw ${JSON.stringify(seen)} at the ${cut} cut`)
+    if (!ready) {
+      fail(`a second connection saw ${JSON.stringify(seen)} at the ${cut} cut`)
+    }
     stayAlive()
     console.log(`held ${cut}`)
     return Effect.never
@@ -622,10 +662,18 @@ const holdClose = (db: string, cut: string): Statement.Transformer => {
     if (child === undefined && /^\s*insert\s+into\s+queue\b/i.test(text)) {
       const payload = params.find((param) => typeof param === "string" && param.includes('"subagent_id"'))
       child = typeof payload === "string" ? (JSON.parse(payload) as { subagent_id: string }).subagent_id : undefined
-      if (child !== undefined && cut === "in-settlement") return held(child)
+      if (child !== undefined && cut === "in-settlement") {
+        return held(child)
+      }
     }
-    if (cut === "after-commit" && child !== undefined && /run_state <> 'running'/.test(text) && params.includes(child))
+    if (
+      cut === "after-commit" &&
+      child !== undefined &&
+      /run_state <> 'running'/.test(text) &&
+      params.includes(child)
+    ) {
       return held(child)
+    }
     return Effect.succeed(statement)
   }
 }
@@ -644,7 +692,9 @@ const killMidClose = async (db: string, round: number, cut: string, gate: string
   sqlite.close()
   holder.kill("SIGKILL")
   killedBySignal(await holder.exited)
-  if (finisher === undefined) return fail(`round ${round} found no finisher under lead ${lead}`)
+  if (finisher === undefined) {
+    return fail(`round ${round} found no finisher under lead ${lead}`)
+  }
   const status = await spawnProbe("status", [finisher, "--db", db], platformName, cliMain, gate).exited
   const flags = ["--db", db, "--dir", subagentsProject, "--script", subagentScript("09-takeover.json")]
   const send = await spawnProbe("send", [lead, "-m", "tick", ...flags], platformName, cliMain, gate).exited
@@ -685,8 +735,13 @@ const resumeScript = JSON.stringify({
 // Holds the lead's subagent_create result insert, which follows the approver's committed close.
 const holdWaitResult = (): Statement.Transformer => (statement) => {
   const [text, params] = statement.compile()
-  if (!/^\s*insert\s+into\s+messages\b/i.test(text) || !params.includes("subagent_create") || !params.includes("tool"))
+  if (
+    !/^\s*insert\s+into\s+messages\b/i.test(text) ||
+    !params.includes("subagent_create") ||
+    !params.includes("tool")
+  ) {
     return Effect.succeed(statement)
+  }
   stayAlive()
   console.log("held answered")
   return Effect.never
@@ -700,7 +755,7 @@ const waitState = (db: string, lead: string) => {
       ?.id
     const results = sqlite
       .prepare("SELECT tool_status, content FROM messages WHERE thread_id = ? AND role = 'tool' AND name = ?")
-      .all(lead, "subagent_create") as Array<{ tool_status: string; content: string }>
+      .all(lead, "subagent_create") as { tool_status: string; content: string }[]
     const { waits, integrity } = sqlite
       .prepare(`SELECT (SELECT count(*) FROM subagent_waits) AS waits,
         (SELECT integrity_check FROM pragma_integrity_check) AS integrity`)
@@ -708,7 +763,7 @@ const waitState = (db: string, lead: string) => {
     const delivered = sqlite
       .prepare(`SELECT content FROM messages WHERE thread_id = ? AND subagent_id = ? UNION ALL
         SELECT json_extract(payload, '$.content') FROM queue WHERE thread_id = ? AND json_extract(payload, '$.subagent_id') = ?`)
-      .all(lead, child ?? "", lead, child ?? "") as Array<{ content: string }>
+      .all(lead, child ?? "", lead, child ?? "") as { content: string }[]
     return { child, results, waits, delivered: delivered.map((row) => row.content), integrity }
   } finally {
     sqlite.close()
@@ -782,7 +837,9 @@ const copyState = (db: string, lead: string) => {
     const hash = createHash("sha256")
     const chunks = sqlite.prepare(`SELECT c.data FROM files AS f JOIN file_chunks AS c ON c.content_id = f.content_id
       WHERE f.thread_id = ? AND f.path = ? ORDER BY c.idx`)
-    for (const row of chunks.iterate(lead, copySource) as Iterable<{ data: Uint8Array }>) hash.update(row.data)
+    for (const row of chunks.iterate(lead, copySource) as Iterable<{ data: Uint8Array }>) {
+      hash.update(row.data)
+    }
     return { ...counts, sha256: hash.digest("hex") }
   } finally {
     sqlite.close()
@@ -819,7 +876,9 @@ const holdSpawn = (cut: string): Statement.Transformer => {
       console.log(`held ${cut}`)
       return Effect.never
     }
-    if (/^\s*insert\s+into\s+["`]?subagents\b/i.test(text)) inserted = true
+    if (/^\s*insert\s+into\s+["`]?subagents\b/i.test(text)) {
+      inserted = true
+    }
     return Effect.succeed(statement)
   }
 }
@@ -853,14 +912,14 @@ const spawnState = (db: string) => {
           AS starts, (SELECT count(*) FROM queue WHERE thread_id = t.id) AS queued,
           (SELECT count(*) FROM messages WHERE thread_id = t.id) AS messages
         FROM tree JOIN threads t ON t.id = tree.id ORDER BY t.rowid`)
-      .all(hub ?? null) as unknown as Array<SpawnedChild>
+      .all(hub ?? null) as unknown as SpawnedChild[]
     return { ...counts, hub, children }
   } finally {
     sqlite.close()
   }
 }
 
-const startedOnce = (children: ReadonlyArray<SpawnedChild>) =>
+const startedOnce = (children: readonly SpawnedChild[]) =>
   children.length === 3 &&
   children.every(
     (child) =>
@@ -868,7 +927,7 @@ const startedOnce = (children: ReadonlyArray<SpawnedChild>) =>
       child.initialized_at !== null &&
       child.session_turns === 0 &&
       child.queued === 0 &&
-      child.messages === 0,
+      child.messages === 0
   )
 
 // After a kill between commit and claim, two sends to hub each take the tree over. Ownership decision 7: each child
@@ -877,8 +936,8 @@ const reopenSpawned = async (db: string, hub: string, gate: string) => {
   const script = path.join(gate, "quiet.json")
   fs.writeFileSync(script, JSON.stringify({ responses: [{ text: "quiet" }], repeat: true }))
   const flags = ["--db", db, "--dir", subagentsProject, "--script", script]
-  const sends: Array<number | null> = []
-  const once: Array<boolean> = []
+  const sends: (number | null)[] = []
+  const once: boolean[] = []
   for (const message of ["take over", "reopen"]) {
     sends.push((await spawnProbe("send", [hub, "-m", message, ...flags], platformName, cliMain, gate).exited).code)
     once.push(startedOnce(spawnState(db).children))
@@ -907,7 +966,7 @@ const killMidSpawn = async (db: string, round: number, cut: string, gate: string
     atCut.children.length === 3 &&
     atCut.children.every((child) => child.initialized_at === null && child.starts === null && child.queued === 0)
   const { sends, once } = atCut.hub === undefined ? { sends: [], once: [] } : await reopenSpawned(db, atCut.hub, gate)
-  const integrity = spawnState(db).integrity
+  const { integrity } = spawnState(db)
   const passed = waiting && sends.length === 2 && sends.every((code) => code === 0) && once.every(Boolean)
   print({ round, cut, holder: holder.pid, hub: atCut.hub, waiting, sends, once, integrity, passed })
   return passed && integrity === "ok"
@@ -916,7 +975,7 @@ const killMidSpawn = async (db: string, round: number, cut: string, gate: string
 // The holder of the immediate cuts reports the counts before it creates hub.
 const holdImmediate = (db: string, cut: string) =>
   Effect.runPromise(
-    Effect.gen(function* () {
+    Effect.gen(function* holdImmediate() {
       print({ runtime: platformName, pid: process.pid, ...spawnState(db), children: undefined })
       yield* startThread("hub").pipe(Effect.provideService(Statement.CurrentTransformer, holdSpawn(cut)))
       fail(`hub's creation finished without reaching the ${cut} cut`)
@@ -924,24 +983,25 @@ const holdImmediate = (db: string, cut: string) =>
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(subagentsProject),
-          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
-        ).pipe(Layer.provide(PlatformLive)),
-      ),
-    ),
+          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db })))
+        ).pipe(Layer.provide(PlatformLive))
+      )
+    )
   )
 
 // The setEnv perf rule: a tree whose levels have these widths, all of agent hub_leaf, and a tenth as many terminated
 // leaves under its root.
-const benchTree = (widths: ReadonlyArray<number>) =>
-  Effect.gen(function* () {
+const benchTree = (widths: readonly number[]) =>
+  Effect.gen(function* benchTree() {
     const threads = yield* ThreadStore
     const sql = yield* SqlClient
     const root = (yield* threads.createThread({ agentId: "hub_leaf" })).id
     let level = [root]
     for (const width of widths) {
-      const next: Array<string> = []
-      for (let i = 0; i < width; i++)
+      const next: string[] = []
+      for (let i = 0; i < width; i++) {
         next.push((yield* threads.createThread({ agentId: "hub_leaf", parentId: level[i % level.length] ?? root })).id)
+      }
       level = next
     }
     const live = widths.reduce((sum, width) => sum + width, 0)
@@ -954,17 +1014,20 @@ const benchTree = (widths: ReadonlyArray<number>) =>
 
 // One setEnv's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's walk and its index.
 const setEnvBench = (rounds: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* setEnvBench() {
     const sql = yield* SqlClient
     const trees = [yield* benchTree([2, 4, 4]), yield* benchTree([5, 25, 70])]
-    for (const { root } of trees) yield* setEnvInherited(root, "BENCH_WARM", "warm", "text", external)
-    const measured = new Map(trees.map(({ live }) => [live, [] as Array<number>]))
-    for (let n = 0; n < rounds; n++)
+    for (const { root } of trees) {
+      yield* setEnvInherited(root, "BENCH_WARM", "warm", "text", external)
+    }
+    const measured = new Map(trees.map(({ live }) => [live, [] as number[]]))
+    for (let n = 0; n < rounds; n++) {
       for (const { root, live } of trees) {
         const start = performance.now()
         yield* setEnvInherited(root, `BENCH_${n}`, `value-${n}`, "text", external)
         measured.get(live)?.push(performance.now() - start)
       }
+    }
     const written = new Map<number, number>()
     for (const { root, live } of trees) {
       const [row] = yield* sql<{ n: number }>`WITH RECURSIVE tree(id) AS (SELECT ${root}
@@ -977,7 +1040,7 @@ const setEnvBench = (rounds: number) =>
 
 // The perf metric: one crossing's whole transaction, from BEGIN IMMEDIATE through COMMIT, through the runtime's copy.
 const copyBench = (rounds: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* copyBench() {
     const sql = yield* SqlClient
     const files = yield* FileStore
     const threads = yield* ThreadStore
@@ -993,7 +1056,7 @@ const copyBench = (rounds: number) =>
         bytes,
         "application/octet-stream",
         undefined,
-        external,
+        external
       )
       hashes.set(mib, sha256(bytes))
     }
@@ -1001,14 +1064,14 @@ const copyBench = (rounds: number) =>
     const message: QueueMessageInput = { role: "user", content: "bench" }
     const copy = (mib: number) =>
       sql.withTransaction(
-        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child),
+        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child)
       )
     const chunks = Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([row]) => row?.n ?? 0)
     yield* copy(1)
     const before = yield* chunks
-    const measured = new Map<number, Array<number>>(sizes.map((mib) => [mib, []]))
-    const copies: Array<{ readonly mib: number; readonly path: string | undefined }> = []
-    for (let n = 0; n < rounds; n++)
+    const measured = new Map<number, number[]>(sizes.map((mib) => [mib, []]))
+    const copies: { readonly mib: number; readonly path: string | undefined }[] = []
+    for (let n = 0; n < rounds; n++) {
       for (const mib of sizes) {
         const start = performance.now()
         const crossed = yield* copy(mib)
@@ -1016,6 +1079,7 @@ const copyBench = (rounds: number) =>
         const copied = crossed.attachments?.[0]
         copies.push({ mib, path: copied && "path" in copied ? copied.path : undefined })
       }
+    }
     // Read back after the timed rounds, so a 100 MiB read does not run between two timed copies.
     const sameBytes = new Map<number, boolean>()
     for (const { mib, path } of copies) {
@@ -1035,7 +1099,7 @@ const commands: Record<string, () => Promise<void>> = {
     const db = required("db")
     const written = await withStore(
       db,
-      Effect.gen(function* () {
+      Effect.gen(function* written() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: `written-by-${platformName}` })
         const messages = yield* appendMessages(thread.id, [
@@ -1049,7 +1113,7 @@ const commands: Record<string, () => Promise<void>> = {
           { role: "tool", content: "42", name: "lookup", tool_call_id: "call-1", tool_status: "success" },
         ])
         return { thread: thread.id, messages }
-      }),
+      })
     )
     print({ runtime: platformName, pid: process.pid, ...written })
   },
@@ -1058,7 +1122,7 @@ const commands: Record<string, () => Promise<void>> = {
     const db = required("db")
     const written = await withStore(
       db,
-      Effect.gen(function* () {
+      Effect.gen(function* written() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "roundtrip" })
         yield* appendMessages(thread.id, [{ role: "user", content: "What is 6 times 7?" }])
@@ -1067,7 +1131,7 @@ const commands: Record<string, () => Promise<void>> = {
           { role: "tool", content: "42", name: "multiply", tool_call_id: "call-1", tool_status: "success" },
         ])
         return { thread: thread.id, messages: yield* readThread(thread.id) }
-      }),
+      })
     )
     print({ runtime: platformName, pid: process.pid, ...written })
     const second = await runProbe("read", ["--db", db, "--thread", written.thread])
@@ -1081,10 +1145,12 @@ const commands: Record<string, () => Promise<void>> = {
   append: async () => {
     const [message] = await withStore(
       required("db"),
-      appendMessages(required("thread"), [{ role: "user", content: option("content") ?? "appended" }]),
+      appendMessages(required("thread"), [{ role: "user", content: option("content") ?? "appended" }])
     )
     print({ runtime: platformName, pid: process.pid, appended: message })
-    if (has("hold")) stayAlive()
+    if (has("hold")) {
+      stayAlive()
+    }
   },
 
   "kill-after-append": async () => {
@@ -1109,11 +1175,11 @@ const commands: Record<string, () => Promise<void>> = {
     const threadId = required("thread")
     await withStore(
       db,
-      Effect.gen(function* () {
+      Effect.gen(function* step() {
         const store = yield* ThreadStore
         const oneStep = (step: number, hold: boolean) =>
           store.transaction(
-            Effect.gen(function* () {
+            Effect.gen(function* oneStep() {
               const [assistant, ...results] = stepRecords(step)
               yield* appendMessages(threadId, assistant === undefined ? [] : [assistant])
               yield* appendMessages(threadId, results)
@@ -1122,16 +1188,17 @@ const commands: Record<string, () => Promise<void>> = {
                 print({ runtime: platformName, pid: process.pid, insideTransaction: true, written: 3, step })
                 return yield* Effect.never
               }
-            }),
+            })
           )
-        if (has("loop"))
+        if (has("loop")) {
           for (let step = 1; ; step++) {
             yield* oneStep(step, false)
             if (step === 1) print({ runtime: platformName, pid: process.pid, looping: true })
           }
+        }
         yield* oneStep(1, has("hold"))
         print({ runtime: platformName, pid: process.pid, committed: 1 })
-      }),
+      })
     )
   },
 
@@ -1157,7 +1224,7 @@ const commands: Record<string, () => Promise<void>> = {
       killedBySignal(await looping.exited)
       const read = await runProbe("read", ["--db", db, "--thread", looped.id])
       const perStep = new Map<number, number>()
-      for (const m of read.output.messages as Array<Message>) {
+      for (const m of read.output.messages as Message[]) {
         const step = Number(m.metadata?.step)
         perStep.set(step, (perStep.get(step) ?? 0) + 1)
       }
@@ -1181,13 +1248,13 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-write": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "kv" })
         const value = { theme: "dark", locale: "en-US" }
         yield* store.setValue(thread.id, "preferences", value, external)
         return { thread: thread.id, key: "preferences", value }
-      }),
+      })
     )
     print({ runtime: platformName, pid: process.pid, ...result })
   },
@@ -1195,7 +1262,7 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-roundtrip": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "kv" })
         const value = { theme: "dark", locale: "en-US", recent: [1, 2, 3], nested: { on: true, none: null } }
@@ -1204,7 +1271,7 @@ const commands: Record<string, () => Promise<void>> = {
         yield* store.setValue(thread.id, "preferences", null, external)
         const second = yield* store.getValue(thread.id, "preferences")
         return { thread: thread.id, set: value, firstRead: first, secondRead: second }
-      }),
+      })
     )
     print({ ...result, firstEqualsSet: isDeepStrictEqual(result.firstRead, result.set) })
   },
@@ -1212,19 +1279,21 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-isolation": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const parent = yield* store.createThread({ agentId: "parent" })
         const child = yield* store.createThread({ agentId: "child", parentId: parent.id })
         const sibling = yield* store.createThread({ agentId: "sibling", parentId: parent.id })
         const threads = { parent, child, sibling }
-        for (const [name, thread] of Object.entries(threads))
+        for (const [name, thread] of Object.entries(threads)) {
           yield* store.setValue(thread.id, "shared_key", `${name} value`, external)
+        }
         const reads: Record<string, unknown> = {}
-        for (const [name, thread] of Object.entries(threads))
+        for (const [name, thread] of Object.entries(threads)) {
           reads[name] = yield* store.getValue(thread.id, "shared_key")
+        }
         return { threads: Object.fromEntries(Object.entries(threads).map(([k, t]) => [k, t.id])), reads }
-      }),
+      })
     )
     print({ ...result, eachReadsOwn: Object.entries(result.reads).every(([name, value]) => value === `${name} value`) })
   },
@@ -1232,11 +1301,11 @@ const commands: Record<string, () => Promise<void>> = {
   "kv-non-json": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const sql = yield* SqlClient
         const thread = yield* store.createThread({ agentId: "kv" })
-        const error = yield* Effect.flip(store.setValue(thread.id, "big_number", 12345678901234567890n, external))
+        const error = yield* Effect.flip(store.setValue(thread.id, "big_number", 12_345_678_901_234_567_890n, external))
         const rows = yield* sql<{
           n: number
         }>`SELECT count(*) AS n FROM kv WHERE thread_id = ${thread.id} AND key = 'big_number'`
@@ -1246,7 +1315,7 @@ const commands: Record<string, () => Promise<void>> = {
           kvRowsForKey: rows[0]?.n,
           getValue: yield* store.getValue(thread.id, "big_number"),
         }
-      }),
+      })
     )
     print(result)
   },
@@ -1256,10 +1325,10 @@ const commands: Record<string, () => Promise<void>> = {
     const count = Number(option("count") ?? 100)
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "queue" })
-        const labels: Array<string> = []
+        const labels: string[] = []
         for (let n = 0; n < count; n++) {
           if (n % 3 === 2) {
             yield* admitEntry(thread.id, { kind: "tool", toolName: "lookup", args: { n } }, claim)
@@ -1270,7 +1339,7 @@ const commands: Record<string, () => Promise<void>> = {
           }
         }
         return { thread: thread.id, enqueued: labels }
-      }),
+      })
     )
     print({ runtime: platformName, pid: process.pid, ...result })
   },
@@ -1283,15 +1352,17 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.gen(function* () {
           const threadId = required("thread")
           yield* store.recoverLost(threadId)
-          if (!tookThread(yield* store.claim(threadId, claim))) return []
+          if (!tookThread(yield* store.claim(threadId, claim))) {
+            return []
+          }
           const taken = yield* drainEntries(threadId, claim.flowId)
           yield* settleRun(threadId, claim, { state: "idle", reason: "awaiting_human" })
           return taken
-        }),
-      ),
+        })
+      )
     )
     const dequeued = taken.map((entry) =>
-      entry.kind === "tool" ? `tool:${entry.args.n}` : `message:${entry.message.content.replace("message ", "")}`,
+      entry.kind === "tool" ? `tool:${entry.args.n}` : `message:${entry.message.content.replace("message ", "")}`
     )
     print({ runtime: platformName, pid: process.pid, dequeued })
   },
@@ -1314,7 +1385,7 @@ const commands: Record<string, () => Promise<void>> = {
     const claim = newClaim()
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "status" })
         const initial = (yield* store.getThread(thread.id)).status
@@ -1326,7 +1397,7 @@ const commands: Record<string, () => Promise<void>> = {
         yield* startRun(thread.id, claim)
         const third = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_tool" })
         return { thread: thread.id, initial, first, second, third }
-      }),
+      })
     )
     print({
       ...result,
@@ -1338,7 +1409,7 @@ const commands: Record<string, () => Promise<void>> = {
   "silent-reads": async () => {
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const thread = yield* threadStore.createThread({ agentId: "silent" })
@@ -1351,7 +1422,7 @@ const commands: Record<string, () => Promise<void>> = {
           defaultRead: ordinary.messages.map((m) => m.content),
           includeSilentRead: all.messages.map((m) => m.content),
         }
-      }),
+      })
     )
     print({ ...result, defaultCount: result.defaultRead.length, includeSilentCount: result.includeSilentRead.length })
   },
@@ -1382,7 +1453,7 @@ const commands: Record<string, () => Promise<void>> = {
     const reads = Number(option("reads") ?? 50)
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const sql = yield* SqlClient
@@ -1391,14 +1462,14 @@ const commands: Record<string, () => Promise<void>> = {
             (SELECT journal_mode FROM pragma_journal_mode) AS journal,
             (SELECT synchronous FROM pragma_synchronous) AS synchronous`
         const thread = yield* threadStore.createThread({ agentId: "bench" })
-        const appendMs: Array<number> = []
+        const appendMs: number[] = []
         for (let n = 0; n < appends; n++) {
           const message: NewMessage = { role: n % 2 === 0 ? "user" : "assistant", content: `message ${n} `.repeat(8) }
           const start = performance.now()
           yield* appendMessages(thread.id, [message])
           appendMs.push(performance.now() - start)
         }
-        const readMs: Array<number> = []
+        const readMs: number[] = []
         let returned = 0
         for (let n = 0; n < reads; n++) {
           const start = performance.now()
@@ -1422,7 +1493,7 @@ const commands: Record<string, () => Promise<void>> = {
           read1000MedianMs: round(median(readMs)),
           read1000P95Ms: round(quantile(readMs, 0.95)),
         }
-      }),
+      })
     )
     print(result)
   },
@@ -1431,7 +1502,7 @@ const commands: Record<string, () => Promise<void>> = {
     const rounds = roundsOption(10)
     const dir = option("dir") ?? fs.mkdtempSync(path.join(os.tmpdir(), "spindle-bench-"))
     const flags = ["--appends", option("appends") ?? "2000", "--reads", option("reads") ?? "50"]
-    const results: Record<"node" | "bun", Array<{ appendMedianMs: number; read1000MedianMs: number }>> = {
+    const results: Record<"node" | "bun", { appendMedianMs: number; read1000MedianMs: number }[]> = {
       node: [],
       bun: [],
     }
@@ -1508,7 +1579,9 @@ const commands: Record<string, () => Promise<void>> = {
           const sql = yield* SqlClient
           const deleted = yield* sql`DELETE FROM file_chunks
             WHERE rowid = (SELECT min(rowid) FROM file_chunks) RETURNING content_id`
-          if (deleted.length === 0) fail("--corrupt-seed found no chunk to delete")
+          if (deleted.length === 0) {
+            fail("--corrupt-seed found no chunk to delete")
+          }
         }
         yield* FileStore.use((files) =>
           files.writeFile(
@@ -1517,10 +1590,10 @@ const commands: Record<string, () => Promise<void>> = {
             bytes,
             "application/octet-stream",
             undefined,
-            external,
-          ),
+            external
+          )
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdAfterChunks(Number(required("after")))))
-      }),
+      })
     )
   },
 
@@ -1528,7 +1601,7 @@ const commands: Record<string, () => Promise<void>> = {
     const threadId = required("thread")
     const snapshot = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* snapshot() {
         const sql = yield* SqlClient
         const [counts] = yield* sql<{
           threadFiles: number
@@ -1544,7 +1617,7 @@ const commands: Record<string, () => Promise<void>> = {
               (SELECT 1 FROM files AS f WHERE f.content_id = c.content_id)) AS orphanChunks,
             (SELECT integrity_check FROM pragma_integrity_check) AS integrity`
         return { ...counts, sha256: yield* fileHashes }
-      }),
+      })
     )
     print({ runtime: platformName, pid: process.pid, thread: threadId, ...snapshot })
   },
@@ -1612,7 +1685,7 @@ const commands: Record<string, () => Promise<void>> = {
         print({ runtime: platformName, pid: process.pid, thread: thread.id })
         // Hidden: --precommit-file commits a file of the attachment's size in its own transaction before the result's
         // transaction opens, as a wrong implementation would, so the lane must report failure.
-        if (has("precommit-file"))
+        if (has("precommit-file")) {
           yield* FileStore.use((files) =>
             files.writeFile(
               thread.id,
@@ -1620,9 +1693,10 @@ const commands: Record<string, () => Promise<void>> = {
               new Uint8Array(randomBytes(100 * MiB)),
               "image/png",
               undefined,
-              external,
-            ),
+              external
+            )
           )
+        }
         const cut = required("cut")
         const hold = cut === "insert" ? holdBeforeResultInsert() : holdAfterChunks(Number(required("after")))
         yield* sendMessage(thread.id, "go").pipe(Effect.provideService(Statement.CurrentTransformer, hold))
@@ -1632,11 +1706,11 @@ const commands: Record<string, () => Promise<void>> = {
             Registry.layer(filesProject),
             Layer.provideMerge(
               supervisorLayer({ provider }),
-              has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores,
-            ),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+              has("separate-file-commit") ? Layer.provideMerge(separateFileCommit, stores) : stores
+            )
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
   },
 
@@ -1654,23 +1728,25 @@ const commands: Record<string, () => Promise<void>> = {
         // The child runs beside the lead, so the probe waits for the lead's subtree, not only for the lead.
         yield* Effect.andThen(
           sendMessage(lead, "create"),
-          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead))
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdCreate(cut)))
         fail(`the create finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+            Layer.provideMerge(supervisorLayer({ provider }), stores)
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
   },
 
   "close-hold": async () => {
     const cut = required("cut")
-    if (!closeCuts.some((known) => known === cut)) fail(`--cut takes ${closeCuts.join(", ")}`)
+    if (!closeCuts.some((known) => known === cut)) {
+      fail(`--cut takes ${closeCuts.join(", ")}`)
+    }
     const db = required("db")
     const script = fs.readFileSync(subagentScript("m3b2-10-kill-mid-close.json"), "utf8")
     const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
@@ -1683,17 +1759,17 @@ const commands: Record<string, () => Promise<void>> = {
         // The lead parks in its hold, so the probe waits for the lead's subtree, where the finisher closes.
         yield* Effect.andThen(
           sendMessage(lead, "close"),
-          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead)),
+          ThreadSupervisor.use((supervisor) => supervisor.awaitQuiet(lead))
         ).pipe(Effect.provideService(Statement.CurrentTransformer, holdClose(db, cut)))
         fail(`the close finished without reaching the ${cut} cut`)
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+            Layer.provideMerge(supervisorLayer({ provider }), stores)
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
   },
 
@@ -1702,7 +1778,9 @@ const commands: Record<string, () => Promise<void>> = {
     const db = path.resolve(required("db"))
     const rounds = roundsOption(1)
     const fixed = option("cut")
-    if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) fail(`--cut takes ${closeCuts.join(", ")}`)
+    if (fixed !== undefined && !closeCuts.some((cut) => cut === fixed)) {
+      fail(`--cut takes ${closeCuts.join(", ")}`)
+    }
     const results = []
     // Review finding 2: each round's fixture writes go to its own directory under the lane's scratch directory.
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-close-"))
@@ -1717,12 +1795,16 @@ const commands: Record<string, () => Promise<void>> = {
       fs.rmSync(scratch, { recursive: true, force: true })
     }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
-    if (!results.every(Boolean)) process.exitCode = 1
+    if (!results.every(Boolean)) {
+      process.exitCode = 1
+    }
   },
 
   "wait-hold": async () => {
     const cut = required("cut")
-    if (!waitCuts.some((known) => known === cut)) fail(`--cut takes ${waitCuts.join(", ")}`)
+    if (!waitCuts.some((known) => known === cut)) {
+      fail(`--cut takes ${waitCuts.join(", ")}`)
+    }
     const db = required("db")
     const stores = Layer.provideMerge(settingsStores(db), SqliteLive({ filename: db }))
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
@@ -1740,9 +1822,11 @@ const commands: Record<string, () => Promise<void>> = {
         yield* Effect.forkChild(send)
         const parked = SqlClient.use(
           (sql) => sql`SELECT 1 FROM subagent_waits w JOIN threads t ON t.id = w.child
-          WHERE t.parent_id = ${lead} AND t.session_due = 'b' AND w.session_id = t.session_id`,
+          WHERE t.parent_id = ${lead} AND t.session_due = 'b' AND w.session_id = t.session_id`
         )
-        while ((yield* parked).length === 0) yield* Effect.sleep("20 millis")
+        while ((yield* parked).length === 0) {
+          yield* Effect.sleep("20 millis")
+        }
         stayAlive()
         console.log("held waiting")
         return yield* Effect.never
@@ -1750,10 +1834,10 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+            Layer.provideMerge(supervisorLayer({ provider }), stores)
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
   },
 
@@ -1761,7 +1845,9 @@ const commands: Record<string, () => Promise<void>> = {
     const db = path.resolve(required("db"))
     const rounds = roundsOption(1)
     const fixed = option("cut")
-    if (fixed !== undefined && !waitCuts.some((cut) => cut === fixed)) fail(`--cut takes ${waitCuts.join(", ")}`)
+    if (fixed !== undefined && !waitCuts.some((cut) => cut === fixed)) {
+      fail(`--cut takes ${waitCuts.join(", ")}`)
+    }
     const results = []
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-wait-"))
     try {
@@ -1774,21 +1860,28 @@ const commands: Record<string, () => Promise<void>> = {
       fs.rmSync(scratch, { recursive: true, force: true })
     }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
-    if (!results.every(Boolean)) process.exitCode = 1
+    if (!results.every(Boolean)) {
+      process.exitCode = 1
+    }
   },
 
   "subagent-kill-mid-create": async () => {
     const db = required("db")
     const rounds = roundsOption(1)
     const fixed = option("cut")
-    if (fixed !== undefined && !createCuts.some((cut) => cut === fixed)) fail(`--cut takes ${createCuts.join(", ")}`)
+    if (fixed !== undefined && !createCuts.some((cut) => cut === fixed)) {
+      fail(`--cut takes ${createCuts.join(", ")}`)
+    }
     const results = []
-    for (let round = 1; round <= rounds; round++)
+    for (let round = 1; round <= rounds; round++) {
       results.push(
-        await killMidCreate(db, round, fixed ?? createCuts[(round - 1) % createCuts.length] ?? "after-claim"),
+        await killMidCreate(db, round, fixed ?? createCuts[(round - 1) % createCuts.length] ?? "after-claim")
       )
+    }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
-    if (!results.every(Boolean)) process.exitCode = 1
+    if (!results.every(Boolean)) {
+      process.exitCode = 1
+    }
   },
 
   "files-kill-mid-result": async () => {
@@ -1796,10 +1889,13 @@ const commands: Record<string, () => Promise<void>> = {
     const rounds = roundsOption(1)
     const mutations = ["precommit-file", "separate-file-commit"].filter(has).map((name) => `--${name}`)
     const results = []
-    for (let round = 1; round <= rounds; round++)
+    for (let round = 1; round <= rounds; round++) {
       for (const cut of ["chunks", "insert"] as const) results.push(await killMidResult(db, round, cut, mutations))
+    }
     print({ rounds, kills: results.length, everyRoundLeftNoResultAndNoFile: results.every(Boolean) })
-    if (!results.every(Boolean)) process.exitCode = 1
+    if (!results.every(Boolean)) {
+      process.exitCode = 1
+    }
   },
 
   "files-fence": async () => {
@@ -1807,7 +1903,7 @@ const commands: Record<string, () => Promise<void>> = {
     const second = newClaim()
     const result = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const files = yield* FileStore
         const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: "fence" }))
         yield* startRun(thread.id, first)
@@ -1818,7 +1914,7 @@ const commands: Record<string, () => Promise<void>> = {
           Uint8Array.of(1),
           "text/plain",
           undefined,
-          stale,
+          stale
         )
         // Another holder takes the thread over, as `spindle recover --force` and a new claim do.
         yield* RunStore.use((store) => store.recoverThread(thread.id, true))
@@ -1843,9 +1939,11 @@ const commands: Record<string, () => Promise<void>> = {
         }
         const after = yield* fileRows(thread.id)
         return { thread: thread.id, firstFlow: first.flowId, secondFlow: second.flowId, kept, attempts, before, after }
-      }),
+      })
     )
-    for (const attempt of result.attempts) print({ thread: result.thread, staleFlow: result.firstFlow, ...attempt })
+    for (const attempt of result.attempts) {
+      print({ thread: result.thread, staleFlow: result.firstFlow, ...attempt })
+    }
     print({
       thread: result.thread,
       everyWriteFlowEnded: result.attempts.every((attempt) => attempt.tag === "FlowEnded"),
@@ -1856,8 +1954,12 @@ const commands: Record<string, () => Promise<void>> = {
 
   "copy-hold": async () => {
     const cut = required("cut")
-    if (!copyCuts.some((known) => known === cut)) fail(`--cut takes ${copyCuts.join(", ")}`)
-    if (cut !== "copy") return holdImmediate(required("db"), cut)
+    if (!copyCuts.some((known) => known === cut)) {
+      fail(`--cut takes ${copyCuts.join(", ")}`)
+    }
+    if (cut !== "copy") {
+      return holdImmediate(required("db"), cut)
+    }
     const mib = mibOption()
     const script = JSON.stringify({
       responses: [{ text: "Lead settled." }],
@@ -1886,7 +1988,7 @@ const commands: Record<string, () => Promise<void>> = {
         const lead = (yield* startThread("lead")).id
         const bytes = new Uint8Array(randomBytes(mib * MiB))
         yield* FileStore.use((store) =>
-          store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external),
+          store.writeFile(lead, parseFilePath(copySource), bytes, "application/octet-stream", undefined, external)
         )
         print({ runtime: platformName, pid: process.pid, thread: lead, ...copyState(db, lead) })
         yield* sendMessage(lead, "copy").pipe(Effect.provideService(Statement.CurrentTransformer, holdCopy()))
@@ -1895,17 +1997,19 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(supervisorLayer({ provider }), stores),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+            Layer.provideMerge(supervisorLayer({ provider }), stores)
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
   },
   "subagent-kill-mid-copy": async () => {
     const db = path.resolve(required("db"))
     const rounds = roundsOption(1)
     const fixed = option("cut")
-    if (fixed !== undefined && !copyCuts.some((cut) => cut === fixed)) fail(`--cut takes ${copyCuts.join(", ")}`)
+    if (fixed !== undefined && !copyCuts.some((cut) => cut === fixed)) {
+      fail(`--cut takes ${copyCuts.join(", ")}`)
+    }
     const results = []
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-kill-mid-copy-"))
     try {
@@ -1919,12 +2023,14 @@ const commands: Record<string, () => Promise<void>> = {
       fs.rmSync(scratch, { recursive: true, force: true })
     }
     print({ rounds, everyRoundPassed: results.every(Boolean) })
-    if (!results.every(Boolean)) process.exitCode = 1
+    if (!results.every(Boolean)) {
+      process.exitCode = 1
+    }
   },
   "copy-bench": async () => {
     const rounds = roundsOption(5)
     const { measured, before, after, sameBytes } = await withStore(required("db"), copyBench(rounds))
-    for (const [mib, times] of measured)
+    for (const [mib, times] of measured) {
       print({
         runtime: platformName,
         runtimeVersion: process.versions.bun ?? process.versions.node,
@@ -1935,8 +2041,11 @@ const commands: Record<string, () => Promise<void>> = {
         maxMs: round(Math.max(...times)),
         sameBytes: sameBytes.get(mib) ?? false,
       })
+    }
     print({ runtime: platformName, chunksBefore: before, chunksAfter: after, noChunkWritten: before === after })
-    if (before !== after || [...sameBytes.values()].some((same) => !same)) process.exitCode = 1
+    if (before !== after || [...sameBytes.values()].some((same) => !same)) {
+      process.exitCode = 1
+    }
   },
   "set-env-bench": async () => {
     const rounds = roundsOption(5)
@@ -1945,13 +2054,13 @@ const commands: Record<string, () => Promise<void>> = {
         Effect.provide(
           Layer.mergeAll(
             Registry.layer(subagentsProject),
-            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") })),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
     const medians = new Map([...measured].map(([live, times]) => [live, median(times)]))
-    for (const [live, times] of measured)
+    for (const [live, times] of measured) {
       print({
         runtime: platformName,
         runtimeVersion: process.versions.bun ?? process.versions.node,
@@ -1962,16 +2071,19 @@ const commands: Record<string, () => Promise<void>> = {
         maxMs: round(Math.max(...times)),
         rowsWritten: written.get(live),
       })
+    }
     const slope = ((medians.get(100) ?? Number.NaN) - (medians.get(10) ?? Number.NaN)) / 90
     print({ runtime: platformName, slopeUsPerDescendant: round(slope * 1000) })
-    if ([...written].some(([live, rows]) => rows !== live + 1)) process.exitCode = 1
+    if ([...written].some(([live, rows]) => rows !== live + 1)) {
+      process.exitCode = 1
+    }
   },
   "files-bench": async () => {
     const rounds = roundsOption(3)
     const mib = Number(option("mib") ?? 100)
     const runs = await withStore(
       required("db"),
-      Effect.gen(function* () {
+      Effect.gen(function* runs() {
         const files = yield* FileStore
         const measured = []
         for (let n = 0; n < rounds; n++) {
@@ -1989,7 +2101,7 @@ const commands: Record<string, () => Promise<void>> = {
           measured.push(round_)
         }
         return measured
-      }),
+      })
     )
     print({
       runtime: platformName,

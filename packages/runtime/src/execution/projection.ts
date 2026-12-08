@@ -11,7 +11,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 // secret set when it is read. The set is the thread's classified rows, the registry's declared values, and what its
 // tree's admissions classified. A value no source classifies any more is not redacted from history that echoed it.
 const currentSecrets = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* currentSecrets() {
     const known = newSecrets(new Set(yield* ThreadStore.use((store) => store.classified(threadId))))
     yield* learnRegistrySecrets(known)
     return (yield* loadThreadSecrets(threadId, known)).values
@@ -28,7 +28,7 @@ const KEPT: ReadonlySet<string> = new Set([
   "tool_status",
   "subagent_id",
   "subagent_spawn_group_id",
-] satisfies ReadonlyArray<keyof Message>)
+] satisfies readonly (keyof Message)[])
 
 // M4-3b fix round 2, F3: the ids the projection keeps stay canonical, so a caller's references stay stable. A hook may
 // choose a message's id (Hooks section 4.1), and a nested record's parent_id copies its caller's, so an id can hold a
@@ -41,10 +41,11 @@ const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message
     const id = message[field]
     return typeof id === "string" && redact(id) !== id
   }
-  if (someIndex(IDS, classified))
+  if (someIndex(IDS, classified)) {
     throw new Error("publicMessages cannot publish a message id that holds a classified value")
+  }
   const text = Object.entries(message).flatMap(([field, value]) =>
-    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : [],
+    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : []
   )
   return {
     ...message,
@@ -58,7 +59,9 @@ const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message
 // page's, and each record is projected as it is read.
 export const publicMessages = async (state: ThreadState, options?: GetMessagesOptions): Promise<MessagesResult> => {
   const services = servicesOf(state)
-  if (services === undefined) throw new TypeError("publicMessages takes a ThreadState that Spindle made")
+  if (services === undefined) {
+    throw new TypeError("publicMessages takes a ThreadState that Spindle made")
+  }
   const page = await state.getMessages(options)
   const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
   return { ...page, messages: page.messages.map((message) => projectMessage(message, secrets)) }

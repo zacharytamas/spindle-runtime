@@ -17,7 +17,8 @@ import type {
 import { isHandler, parseQualifiedName } from "@standardagents/spec"
 import { Data, Effect, Predicate } from "effect"
 import { pastSpan } from "#runtime/execution/abort-link.ts"
-import { type Definition, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Definition, Kind } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -36,8 +37,8 @@ export interface FunctionTool {
   readonly description: string
   readonly args: ToolArgs | null
   readonly execute: (state: ThreadState, args?: unknown) => Promise<unknown>
-  readonly variables?: ReadonlyArray<VariableDefinition>
-  readonly uses?: ReadonlyArray<string> | null
+  readonly variables?: readonly VariableDefinition[]
+  readonly uses?: readonly string[] | null
   readonly progressArgument?: string
 }
 
@@ -46,7 +47,7 @@ export interface FunctionTool {
 const LIFECYCLE_NAMES = ["subagents", "subagent_create", "subagent_message"] as const
 export type LifecycleName = (typeof LIFECYCLE_NAMES)[number]
 export const isLifecycleName = (name: string): name is LifecycleName =>
-  (LIFECYCLE_NAMES as ReadonlyArray<string>).includes(name)
+  (LIFECYCLE_NAMES as readonly string[]).includes(name)
 export interface LifecycleTool {
   readonly kind: "lifecycle"
   readonly name: LifecycleName
@@ -63,9 +64,8 @@ const isDeclaredRelationship = (entry: unknown): entry is SubagentRelationship =
 
 // Design note rule 6: a relationship is named by its as, or by the unqualified part of its agent. A definition is user
 // data, so a hole or a malformed entry declares nothing.
-export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): ReadonlyArray<Relationship> => {
-  const declared: ReadonlyArray<unknown> =
-    config === undefined || config.human ? [] : Array.from(config.subagents ?? [])
+export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): readonly Relationship[] => {
+  const declared: readonly unknown[] = config === undefined || config.human ? [] : [...(config.subagents ?? [])]
   return declared.flatMap((entry) =>
     isDeclaredRelationship(entry)
       ? [
@@ -74,7 +74,7 @@ export const relationshipsOf = (config: AgentDefinition["sideA"] | undefined): R
             declared: entry,
           },
         ]
-      : [],
+      : []
   )
 }
 
@@ -166,8 +166,10 @@ export interface AgentSides {
 export const otherSide = (side: Side): Side => (side === "a" ? "b" : "a")
 
 export const isFunctionTool = (definition: Definition | undefined): definition is Loaded<FunctionTool, "tool"> => {
-  if (definition?.kind !== "tool") return false
-  const value = definition.value
+  if (definition?.kind !== "tool") {
+    return false
+  }
+  const { value } = definition
   return (
     Predicate.isObject(value) &&
     Predicate.isFunction(value.execute) &&
@@ -234,30 +236,30 @@ const resolveRaw = <K extends Kind>(
   registry: Registry["Service"],
   kind: K,
   name: string,
-  from: Definition | undefined,
+  from: Definition | undefined
 ): Loaded<unknown, K> | undefined => {
   const resolution = registry.resolve(kind, name, namespaceOf(from))
   return resolution._tag === "Found" && hasValue(resolution.definition) ? resolution.definition : undefined
 }
 
-export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
+export const lookupRaw = Effect.fn("lookupRaw")(function* lookupRaw<K extends Kind>(
   kind: K,
   name: string,
-  from: Definition | undefined,
+  from: Definition | undefined
 ): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
   return resolveRaw(yield* Registry, kind, name, from)
 })
 
-export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
+export const lookup = Effect.fn("lookup")(function* lookup<K extends Kind>(
   kind: K,
   name: string,
-  from: Definition | undefined,
+  from: Definition | undefined
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
   const found = resolveRaw(yield* Registry, kind, name, from)
   return found !== undefined && isLoaded(found, kind) ? found : undefined
 })
 
-export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
+export const lookupCallable = Effect.fnUntraced(function* lookupCallable(name: string, from?: Definition) {
   const tool = yield* lookup("tool", name, from)
   return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
 })
@@ -269,23 +271,28 @@ export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition, "
   tool.kind === "agent" && Object.hasOwn(tool, "value") && isAgentValue(tool.value)
 
 function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
-  if (target.value.exposeAsTool !== true) return `Agent ${target.qualifiedName} does not set exposeAsTool`
+  if (target.value.exposeAsTool !== true) {
+    return `Agent ${target.qualifiedName} does not set exposeAsTool`
+  }
   if (!(
     (source.sideA?.human === true && target.value.sideA?.human === true) ||
     (source.sideB?.human === true && target.value.sideB?.human === true)
-  ))
+  )) {
     return `Handoff to ${target.qualifiedName} needs a matching human side`
+  }
 }
 
-const handoffPrompt = Effect.fnUntraced(function* (target: Loaded<AgentDefinition>) {
+const handoffPrompt = Effect.fnUntraced(function* handoffPrompt(target: Loaded<AgentDefinition>) {
   const side = target.value.sideA?.human ? target.value.sideB : target.value.sideA
-  if (typeof side?.prompt === "string") return yield* lookup("prompt", side.prompt, target)
+  if (typeof side?.prompt === "string") {
+    return yield* lookup("prompt", side.prompt, target)
+  }
 })
 
 export const resolveAssignedRaw = <K extends Kind>(
   registry: Pick<Registry["Service"], "resolve">,
   kind: K,
-  name: string,
+  name: string
 ): Loaded<unknown, K> | undefined => {
   const [packageId] = parseQualifiedName(name)
   const match = registry.resolve(kind, name, packageId ? { type: "packed", packageId } : { type: "global" })
@@ -293,16 +300,16 @@ export const resolveAssignedRaw = <K extends Kind>(
 }
 
 // Durable owners and admitted queue entries were resolved at their original visibility boundary.
-export const lookupAssignedRaw = Effect.fnUntraced(function* <K extends Kind>(
+export const lookupAssignedRaw = Effect.fnUntraced(function* lookupAssignedRaw<K extends Kind>(
   kind: K,
-  name: string,
+  name: string
 ): Effect.fn.Return<Loaded<unknown, K> | undefined, never, Registry> {
   return resolveAssignedRaw(yield* Registry, kind, name)
 })
 
-const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
+const lookupAssigned = Effect.fnUntraced(function* lookupAssigned<K extends Kind>(
   kind: K,
-  name: string,
+  name: string
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
   const found = resolveAssignedRaw(yield* Registry, kind, name)
   return found !== undefined && isLoaded(found, kind) ? found : undefined
@@ -310,35 +317,42 @@ const lookupAssigned = Effect.fnUntraced(function* <K extends Kind>(
 
 export const assignedAgent = (name: string) => lookupAssigned("agent", name)
 
-export const handoffFromThread = Effect.fnUntraced(function* (
+export const handoffFromThread = Effect.fnUntraced(function* handoffFromThread(
   ownerName: string,
   source: Loaded<AgentDefinition> | undefined,
-  target: Loaded<AgentDefinition>,
+  target: Loaded<AgentDefinition>
 ) {
   const owner = source?.qualifiedName === ownerName ? source : yield* assignedAgent(ownerName)
-  if (!owner) return "Handoff needs an assigned agent"
+  if (!owner) {
+    return "Handoff needs an assigned agent"
+  }
   return handoffProblem(owner.value, target) ?? (source && handoffProblem(source.value, target))
 })
 
 const hasBacking = (side: AgentDefinition["sideA"] | undefined) =>
   side && (side.human === true || typeof side.prompt === "string" || typeof side.handler === "string")
 
-export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, assigned = false) {
+export const loadAgent = Effect.fn("loadAgent")(function* loadAgent(agentName: string, assigned = false) {
   const raw = assigned ? yield* lookupAssignedRaw("agent", agentName) : yield* lookupRaw("agent", agentName, undefined)
-  if (raw === undefined) return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
-  if (!isLoaded(raw, "agent"))
+  if (raw === undefined) {
+    return yield* new SetupError({ message: `No agent named ${agentName} is defined` })
+  }
+  if (!isLoaded(raw, "agent")) {
     return yield* new SetupError({
       message: Predicate.isObject(raw.value)
         ? `Agent ${agentName} must define a backing for both sides`
         : `Agent ${agentName} is not a valid agent definition`,
     })
+  }
   const agent = raw
   for (const side of [agent.value.sideA, agent.value.sideB]) {
-    if (!hasBacking(side))
+    if (!hasBacking(side)) {
       return yield* new SetupError({ message: `Agent ${agentName} must define a backing for both sides` })
+    }
   }
-  if (agent.value.sideA.human && agent.value.sideB.human)
+  if (agent.value.sideA.human && agent.value.sideB.human) {
     return yield* new SetupError({ message: `Agent ${agentName} needs an automated side` })
+  }
   return agent
 })
 
@@ -346,15 +360,17 @@ export const loadAgent = Effect.fn("loadAgent")(function* (agentName: string, as
 export const senderSide = (agent: Loaded<AgentDefinition>): Side => (agent.value.sideA.human ? "a" : "b")
 
 const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
-  if (args === null) return { type: "object", properties: {} }
+  if (args === null) {
+    return { type: "object", properties: {} }
+  }
   const { $schema: _, ...schema } = args.toJSONSchema({ io: "input" })
   return schema
 }
 
-const exposedTools = Effect.fn("exposedTools")(function* (
+const exposedTools = Effect.fn("exposedTools")(function* exposedTools(
   prompt: Loaded<PromptDefinition>,
   model: Loaded<ModelDefinition>,
-  agent: Loaded<AgentDefinition>,
+  agent: Loaded<AgentDefinition>
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
@@ -369,12 +385,15 @@ const exposedTools = Effect.fn("exposedTools")(function* (
             : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. Spindle does not run provider tools.`,
       })
     }
-    if (tools.has(tool.name))
+    if (tools.has(tool.name)) {
       return yield* new SetupError({
         message: `Prompt ${prompt.qualifiedName} lists two tools named ${tool.name}`,
       })
+    }
     const problem = isAgentTool(tool) && handoffProblem(agent.value, tool)
-    if (problem) return yield* new SetupError({ message: problem })
+    if (problem) {
+      return yield* new SetupError({ message: problem })
+    }
     const schema = isFunctionTool(tool)
       ? tool.value.args
       : isAgentTool(tool)
@@ -407,21 +426,26 @@ const exposedTools = Effect.fn("exposedTools")(function* (
 
 // The model calls a tool by the name the prompt offers it under, the short name of its definition. A stopTool may be
 // a qualified name such as pack/finish, so the stop rule compares calls with the offered name of the tool it resolves to.
-const exposedStopTool = Effect.fn("exposedStopTool")(function* (
+const exposedStopTool = Effect.fn("exposedStopTool")(function* exposedStopTool(
   config: PromptSide,
   agent: Loaded<AgentDefinition>,
-  tools: ReadonlyMap<string, ExposedTool>,
+  tools: ReadonlyMap<string, ExposedTool>
 ) {
   const resolved = { ...config }
   for (const key of ["stopTool", "sessionStop", "sessionFail", "sessionStatus"] as const) {
     const binding = config[key]
-    if (!binding) continue
+    if (!binding) {
+      continue
+    }
     const target = yield* lookupCallable(typeof binding === "string" ? binding : binding.name, agent)
     const offered = [...tools.values()].find((tool) => tool.tool === target)
-    if (!offered && key !== "stopTool") delete resolved[key]
-    else if (offered && key === "stopTool") resolved.stopTool = offered.name
-    else if (offered && key !== "stopTool" && typeof binding !== "string")
+    if (!offered && key !== "stopTool") {
+      delete resolved[key]
+    } else if (offered && key === "stopTool") {
+      resolved.stopTool = offered.name
+    } else if (offered && key !== "stopTool" && typeof binding !== "string") {
       resolved[key] = { ...binding, name: offered.name }
+    }
   }
   return resolved
 })
@@ -434,57 +458,66 @@ export const requiredToolsProblem = (turn: PromptSideValue) =>
     ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
     : undefined
 
-export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
+export const prepareSideValue = Effect.fn("prepareSideValue")(function* prepareSideValue(
   agent: Loaded<AgentDefinition>,
   side: Side,
-  entryEnv?: PromptToolConfig["env"],
+  entryEnv?: PromptToolConfig["env"]
 ) {
   const config = side === "a" ? agent.value.sideA : agent.value.sideB
-  if (!hasBacking(config))
+  if (!hasBacking(config)) {
     return yield* new SetupError({ message: `Agent ${agent.qualifiedName} must define a backing for both sides` })
+  }
   const role = roleOf(side)
-  if (config.human) return { kind: "human", side, role, config } as const
+  if (config.human) {
+    return { kind: "human", side, role, config } as const
+  }
   if (config.handler !== undefined) {
     const handler = yield* lookup("handler", config.handler, agent)
-    if (!handler)
+    if (!handler) {
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} names handler ${config.handler}, which is not defined`,
       })
-    if (!isLoadedHandler(handler))
+    }
+    if (!isLoadedHandler(handler)) {
       return yield* new SetupError({
         message: `Agent ${agent.qualifiedName} needs a handler defined with defineHandler() for ${config.handler}`,
       })
+    }
     return { kind: "handler", agent, side, role, config, handler, entryEnv } satisfies HandlerSideValue
   }
   const rawPrompt = yield* lookupRaw("prompt", config.prompt, agent)
-  if (rawPrompt === undefined)
+  if (rawPrompt === undefined) {
     return yield* new SetupError({
       message: `Agent ${agent.qualifiedName} names prompt ${config.prompt}, which is not defined`,
     })
-  if (!isLoaded(rawPrompt, "prompt"))
+  }
+  if (!isLoaded(rawPrompt, "prompt")) {
     return yield* new SetupError({
       message: `Prompt ${rawPrompt.qualifiedName} is not a valid prompt definition`,
     })
+  }
   return yield* preparePrompt(agent, side, config, rawPrompt, entryEnv)
 })
 
-export const preparePrompt = Effect.fnUntraced(function* (
+export const preparePrompt = Effect.fnUntraced(function* preparePrompt(
   agent: Loaded<AgentDefinition>,
   side: Side,
   config: PromptSide,
   prompt: Loaded<PromptDefinition>,
-  entryEnv?: PromptToolConfig["env"],
+  entryEnv?: PromptToolConfig["env"]
 ) {
   const role = roleOf(side)
   const rawModel = yield* lookupRaw("model", prompt.value.model, prompt)
-  if (rawModel === undefined)
+  if (rawModel === undefined) {
     return yield* new SetupError({
       message: `Prompt ${prompt.qualifiedName} names model ${prompt.value.model}, which is not defined`,
     })
-  if (!isLoaded(rawModel, "model"))
+  }
+  if (!isLoaded(rawModel, "model")) {
     return yield* new SetupError({
       message: `Model ${rawModel.qualifiedName} is not a valid model definition`,
     })
+  }
   const model = rawModel
   const tools = yield* exposedTools(prompt, model, agent)
   return {

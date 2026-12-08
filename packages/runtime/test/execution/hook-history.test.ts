@@ -1,11 +1,11 @@
 import { defineHook } from "@standardagents/spec"
-import { expect, it } from "vitest"
+import { expect, test } from "vitest"
 import { history, runTurn } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { isRequestHistory } from "#runtime/execution/llm-history.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
-it.each(["messages", "attachments"] as const)("discards filter_messages edits with sparse %s", async (sparse) => {
+test.each(["messages", "attachments"] as const)("discards filter_messages edits with sparse %s", async (sparse) => {
   const provider = new ScriptedProvider([{ text: "done" }])
   const filter = defineHook({
     id: "sparse",
@@ -15,7 +15,9 @@ it.each(["messages", "attachments"] as const)("discards filter_messages edits wi
       if (sparse === "messages") {
         edited.length += 1
       } else {
-        for (const message of edited) message.attachments = new Array(1)
+        for (const message of edited) {
+          message.attachments = new Array(1)
+        }
       }
       return edited
     },
@@ -25,7 +27,7 @@ it.each(["messages", "attachments"] as const)("discards filter_messages edits wi
   expect(history(provider.requests[0])).toEqual([{ role: "user", content: "go" }])
 })
 
-it("dispatches the request when a hidden tool call has a malformed name", async () => {
+test("dispatches the request when a hidden tool call has a malformed name", async () => {
   const provider = new ScriptedProvider([{ text: "done" }])
   const filter = defineHook({
     id: "hidden_call",
@@ -42,7 +44,7 @@ it("dispatches the request when a hidden tool call has a malformed name", async 
   expect(provider.requests[0]?.messages.at(-1)).toEqual({ role: "user", content: "go" })
 })
 
-it("keeps shared call metadata shared inside a prefilter and isolates its failed edits from dispatch", async () => {
+test("keeps shared call metadata shared inside a prefilter and isolates its failed edits from dispatch", async () => {
   const shared = { text: "original" }
   const filter = defineHook({
     hook: "filter_messages",
@@ -78,20 +80,22 @@ it("keeps shared call metadata shared inside a prefilter and isolates its failed
   expect(seen).toEqual(["edited"])
   expect(
     provider.requests[0]?.messages.flatMap((m) =>
-      m.role === "assistant" ? (m.toolCalls?.map((c) => c.extraContent?.text) ?? []) : [],
-    ),
+      m.role === "assistant" ? (m.toolCalls?.map((c) => c.extraContent?.text) ?? []) : []
+    )
   ).toEqual(["original", "original"])
 })
 
 for (const defect of ["orphan", "hidden peer", "split"] as const) {
-  it(`rejects filter_messages history with a pairing defect (${defect})`, async () => {
+  test(`rejects filter_messages history with a pairing defect (${defect})`, async () => {
     const provider = new ScriptedProvider([{ text: "unexpected" }])
     const filter = defineHook({
       id: "break_group",
       hook: "filter_messages",
       execute: async (_state, messages) => {
         const result = { id: "result", role: "tool" as const, tool_call_id: "call", content: "ok", created_at: 0 }
-        if (defect === "orphan") return [...messages, result]
+        if (defect === "orphan") {
+          return [...messages, result]
+        }
         const holder = {
           id: "holder",
           role: "assistant" as const,
@@ -99,7 +103,9 @@ for (const defect of ["orphan", "hidden peer", "split"] as const) {
           created_at: 0,
           tool_calls: JSON.stringify([{ id: "call", function: { name: "tool", arguments: "{}" } }]),
         }
-        if (defect === "hidden peer") return [...messages, { ...holder, role: "user" as const }, result]
+        if (defect === "hidden peer") {
+          return [...messages, { ...holder, role: "user" as const }, result]
+        }
         return [...messages, holder, { id: "split", role: "user" as const, content: "between", created_at: 0 }, result]
       },
     })
@@ -109,12 +115,12 @@ for (const defect of ["orphan", "hidden peer", "split"] as const) {
   })
 }
 
-it("rejects prefilter history with invalid JSON in a tool call's arguments", () => {
+test("rejects prefilter history with invalid JSON in a tool call's arguments", () => {
   const call = { id: "one", function: { name: "echo", arguments: "{" } }
   expect(isRequestHistory([{ role: "assistant", tool_calls: [call] }])).toBe(false)
 })
 
-it("omits non-JSON tool metadata from a provider call", async () => {
+test("omits non-JSON tool metadata from a provider call", async () => {
   const filter = defineHook({
     hook: "filter_messages",
     id: "metadata",
@@ -139,7 +145,7 @@ it("omits non-JSON tool metadata from a provider call", async () => {
   ])
 })
 
-it("projects content parts and reasoning details onto their provider types without configured secrets", async () => {
+test("projects content parts and reasoning details onto their provider types without configured secrets", async () => {
   const filter = defineHook({
     hook: "prefilter_llm_history",
     id: "project",

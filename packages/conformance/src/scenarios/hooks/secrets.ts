@@ -1,6 +1,8 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { holding, ok, type Scenario, using } from "#conformance/scenarios/harness.ts"
+import { holding, ok, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds, noop } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -80,7 +82,7 @@ export const H22: Scenario = {
         expect(stored[1]?.metadata).toEqual({ m: "[redacted]" })
         expect(stored[2]?.metadata).toEqual({ by: "[redacted]" })
       },
-      { instanceEnv: { MARK: marker } },
+      { instanceEnv: { MARK: marker } }
     )
     const leak = defineHook({
       hook: "after_system_message",
@@ -96,7 +98,7 @@ export const H22: Scenario = {
         expect(outcome.reason).toBe("stop_on_response")
         expect(JSON.stringify(outcome)).not.toContain(marker)
       },
-      { instanceEnv: { MARK: marker } },
+      { instanceEnv: { MARK: marker } }
     )
     expect(masked.requests).toHaveLength(1)
     expect(masked.requests[0]?.messages[0]).toEqual({ role: "system", content: "You are a test assistant. [redacted]" })
@@ -114,8 +116,12 @@ export const H22b: Scenario = {
         hook: "before_create_message",
         id: "learn_on_create",
         execute: async (state, message) => {
-          if (message.content?.startsWith("note")) await state.env("LATE_A")
-          if (message.role === "tool") await state.env("LATE_C")
+          if (message.content?.startsWith("note")) {
+            await state.env("LATE_A")
+          }
+          if (message.role === "tool") {
+            await state.env("LATE_C")
+          }
           return message
         },
       }),
@@ -158,9 +164,11 @@ export const H22b: Scenario = {
           "done",
         ])
       },
-      { instanceEnv: instance },
+      { instanceEnv: instance }
     )
-    for (const secret of Object.values(instance)) expect(holding(provider.requests, secret)).toEqual([])
+    for (const secret of Object.values(instance)) {
+      expect(holding(provider.requests, secret)).toEqual([])
+    }
   },
 }
 
@@ -174,8 +182,12 @@ export const H22c: Scenario = {
         hook: "before_create_message",
         id: "choose_id",
         execute: async (_state, message) => {
-          if (message.content === "note") return { ...message, id: instance.OPTIONAL }
-          if (message.content === "done") return { ...message, id: instance.REQUIRED }
+          if (message.content === "note") {
+            return { ...message, id: instance.OPTIONAL }
+          }
+          if (message.content === "done") {
+            return { ...message, id: instance.REQUIRED }
+          }
           return message
         },
       }),
@@ -183,8 +195,12 @@ export const H22c: Scenario = {
         hook: "before_create_message",
         id: "learn_value",
         execute: async (state, message) => {
-          if (message.content === "note") await state.env("OPTIONAL")
-          if (message.content === "done") await state.env("REQUIRED")
+          if (message.content === "note") {
+            await state.env("OPTIONAL")
+          }
+          if (message.content === "done") {
+            await state.env("REQUIRED")
+          }
           return message
         },
       }),
@@ -215,10 +231,11 @@ export const H22c: Scenario = {
         expect(rows.at(-1)?.id).not.toContain(instance.REQUIRED)
         expect(rows.some((row) => row.content === "note")).toBe(false)
         expect(refusal).toContain("choose_id")
-        for (const value of Object.values(instance))
+        for (const value of Object.values(instance)) {
           expect([refusal, ...session.logs()].join("\n")).not.toContain(value)
+        }
       },
-      { instanceEnv: instance },
+      { instanceEnv: instance }
     )
   },
 }
@@ -245,7 +262,7 @@ export const H22d: Scenario = {
         expect(outcome.reason).toBe("stop_on_response")
         expect(provider.requests[0]?.messages[0]).toEqual({ role: "system", content: "[redacted]" })
       },
-      { instanceEnv: { LATE: marker } },
+      { instanceEnv: { LATE: marker } }
     )
   },
 }

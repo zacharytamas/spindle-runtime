@@ -10,5 +10,5 @@ export default defineThreadEndpoint(
     headers.append("x-multi", "b")
     return new Response(new Uint8Array([1]), { headers })
   },
-  { access: "public" },
+  { access: "public" }
 )

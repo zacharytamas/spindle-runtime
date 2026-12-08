@@ -1,15 +1,8 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import {
-  attempt,
-  gate,
-  ok,
-  quiet,
-  type Scenario,
-  statusOf,
-  usingPeer,
-  waitForAdmission,
-} from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, quiet, statusOf, usingPeer, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { all, contents } from "#conformance/scenarios/ownership/fixtures.ts"
@@ -47,10 +40,11 @@ export const O05: Scenario = {
         const run = quiet(session.send(thread, "go"))
         await held.opened
         const observer = await peer.state(thread)
-        const seen: Array<string> = []
+        const seen: string[] = []
         try {
-          for (const shift of [YEAR_MS, -YEAR_MS])
+          for (const shift of [YEAR_MS, -YEAR_MS]) {
             seen.push(await withClockShift(shift, async () => (await observer.status()).state))
+          }
           seen.push((await observer.status()).state)
         } finally {
           release.release()
@@ -59,7 +53,7 @@ export const O05: Scenario = {
         expect(await run).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(await contents(session, thread)).toEqual(["go", "the real reply"])
       },
-      {},
+      {}
     )
   },
 }
@@ -71,7 +65,7 @@ export const O06: Scenario = {
     const entered = gate()
     const aborted = gate()
     const leave = gate()
-    const order: Array<string> = []
+    const order: string[] = []
     let lateWrite: Promise<string> | undefined
     const stubborn = defineTool({
       description: "Wait for the test and ignore the abort",
@@ -226,9 +220,13 @@ export const O21 = (["send", "queueMessage"] as const).map((method): Scenario =>
     await usingPeer(driver, { provider }, async (session, thread, peer) => {
       const state = await session.state(thread)
       const first = method === "send" ? quiet(session.send(thread, "A")) : undefined
-      if (!first) await state.queueMessage({ role: "user", content: "A" })
+      if (!first) {
+        await state.queueMessage({ role: "user", content: "A" })
+      }
       expect(await session.abort(thread)).toBe(true)
-      if (first) expect(await first).toMatchObject({ status: "idle", reason: "aborted_by_user" })
+      if (first) {
+        expect(await first).toMatchObject({ status: "idle", reason: "aborted_by_user" })
+      }
       await session.settled(thread)
       expect(await session.send(thread, "B")).toMatchObject({ status: "idle" })
       expect(await peer.inspect(thread)).toMatchObject({ claim: null, status: { state: "idle" } })
@@ -247,7 +245,9 @@ export const O22: Scenario = {
       hook: "after_create_message",
       id: "hang",
       execute: async (_state, message) => {
-        if (message.content === "A") await new Promise<void>(() => {})
+        if (message.content === "A") {
+          await new Promise<void>(() => {})
+        }
       },
     })
     const provider = new ScriptedProvider([
@@ -270,7 +270,7 @@ export const O22: Scenario = {
         expect(await peer.inspect(thread)).toMatchObject({ claim: null })
         expect(await session.send(thread, "B")).toMatchObject({ status: "idle" })
       },
-      { hookTimeoutMs: 50 },
+      { hookTimeoutMs: 50 }
     )
   },
 }

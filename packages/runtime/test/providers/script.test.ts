@@ -1,6 +1,6 @@
 import type { ProviderStreamChunk } from "@standardagents/spec"
 import { Effect, Exit } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, test } from "vitest"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 
 const request = { model: "m", messages: [] }
@@ -12,17 +12,19 @@ describe("scriptedProvider", () => {
   })
 
   it("returns from generate the text, calls, finish, and usage that stream yields for the same response", async () => {
-    const chunks: Array<ProviderStreamChunk> = [
+    const chunks: ProviderStreamChunk[] = [
       { type: "content-delta", delta: "Looking." },
       { type: "tool-call-start", id: "c1", name: "lookup" },
       { type: "tool-call-done", id: "c1", arguments: { q: "rain" } },
       { type: "finish", finishReason: "tool_calls", usage: { promptTokens: 6, completionTokens: 3, totalTokens: 9 } },
     ]
     const provider = scriptedProvider({ responses: [{ chunks }], repeat: true })
-    const streamed: Array<ProviderStreamChunk> = []
-    for await (const chunk of await provider.stream(request)) streamed.push(chunk)
+    const streamed: ProviderStreamChunk[] = []
+    for await (const chunk of await provider.stream(request)) {
+      streamed.push(chunk)
+    }
     expect(streamed).toEqual(chunks)
-    expect(await provider.generate(request)).toEqual({
+    await expect(provider.generate(request)).resolves.toEqual({
       content: "Looking.",
       toolCalls: [{ id: "c1", name: "lookup", arguments: { q: "rain" } }],
       finishReason: "tool_calls",
@@ -38,8 +40,8 @@ describe("scriptedProvider", () => {
       ],
     })
     const failures = [
-      await provider.generate(request).catch((cause) => cause),
-      await provider.generate(request).catch((cause) => cause),
+      await provider.generate(request).catch((error) => error),
+      await provider.generate(request).catch((error) => error),
     ]
     expect(failures.map((error) => [error.constructor.name, error.code, error.isRetryable])).toEqual([
       ["ProviderError", "server_error", true],
@@ -48,7 +50,7 @@ describe("scriptedProvider", () => {
   })
 })
 
-it("section 13 routes stream and generate by model with independent repeat, shared call ids and a model-specific exhaustion error", async () => {
+test("section 13 routes stream and generate by model with independent repeat, shared call ids and a model-specific exhaustion error", async () => {
   const call = (name: string) => ({ toolCalls: [{ name, arguments: {} }] })
   const script = await Effect.runPromise(
     decodeScript(
@@ -58,14 +60,16 @@ it("section 13 routes stream and generate by model with independent repeat, shar
           lead: { responses: [call("parent")] },
           researcher: { responses: [call("child")], repeat: true },
         },
-      }),
-    ),
+      })
+    )
   )
   const provider = scriptedProvider(script)
   const first = await provider.generate({ ...request, model: "lead" })
   expect(first.toolCalls?.[0]?.name).toBe("parent")
   const chunks = []
-  for await (const chunk of await provider.stream({ ...request, model: "researcher" })) chunks.push(chunk)
+  for await (const chunk of await provider.stream({ ...request, model: "researcher" })) {
+    chunks.push(chunk)
+  }
   const start = chunks.find((c) => c.type === "tool-call-start")
   expect(start?.name).toBe("child")
   const again = await provider.generate({ ...request, model: "researcher" })
@@ -73,9 +77,9 @@ it("section 13 routes stream and generate by model with independent repeat, shar
   const fallback = await provider.generate({ ...request, model: "other" })
   expect(fallback.toolCalls?.[0]?.name).toBe("fallback")
   expect(
-    new Set([first.toolCalls?.[0]?.id, start?.id, again.toolCalls?.[0]?.id, fallback.toolCalls?.[0]?.id]).size,
+    new Set([first.toolCalls?.[0]?.id, start?.id, again.toolCalls?.[0]?.id, fallback.toolCalls?.[0]?.id]).size
   ).toBe(4)
   await expect(provider.generate({ ...request, model: "lead" })).rejects.toThrow(
-    "The script has no response left for request 2 of model lead",
+    "The script has no response left for request 2 of model lead"
   )
 })

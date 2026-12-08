@@ -26,7 +26,7 @@ describe("bootstrap expiry", () => {
       const post = yield* app.call(path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect([get.status, yield* json(get), post.status, yield* json(post)]).toEqual([404, missing, 410, gone])
       expect(yield* children(app.id)).toEqual([])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -52,17 +52,22 @@ describe("bootstrap owner changes", () => {
           yield* runs.claimDirect(app.id, { holder: "replacement", flowId: crypto.randomUUID() })
         } else if (event === "completion") {
           yield* settleRun(app.id, holder, { state: "idle", reason: "session_stop" })
-        } else yield* runs.terminate(app.id, external)
+        } else {
+          yield* runs.terminate(app.id, external)
+        }
         const post = yield* app.call(path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
         const later = yield* app.call(path, { headers })
         expect(yield* requestStatus(row.id)).toEqual([{ status: "expired", sealed_values: null }])
         expect([get.status, yield* json(get)]).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
-        if (event === "handoff" || event === "replacement") expect(post.status).toBe(409)
-        else expect([409, 410]).toContain(post.status)
+        if (event === "handoff" || event === "replacement") {
+          expect(post.status).toBe(409)
+        } else {
+          expect([409, 410]).toContain(post.status)
+        }
         expect(yield* json(post)).toEqual(post.status === 409 ? conflict : gone)
         expect([later.status, yield* json(later)]).toEqual([404, missing])
         expect(yield* children(app.id)).toEqual([])
-      }).pipe(Effect.provide(appLayer())),
+      }).pipe(Effect.provide(appLayer()))
     )
   }
 
@@ -86,6 +91,6 @@ describe("bootstrap owner changes", () => {
         [{ status: "pending", sealed_values: atRest.envelope }],
         [{ status: "expired", sealed_values: null }],
       ])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })

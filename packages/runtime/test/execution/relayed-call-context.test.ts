@@ -1,13 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHandler,
-  defineHook,
-  definePrompt,
-  defineTool,
-  type ToolResult,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ToolResult } from "@standardagents/spec"
 import { Clock, ConfigProvider, Duration, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
@@ -34,8 +27,8 @@ import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 it.effect("control C29: recovering a caller releases a target-owned blocking wait on the next poll", () =>
   withDatabaseFile((filename) => {
-    const entered = gate(),
-      finish = gate()
+    const entered = gate()
+    const finish = gate()
     const hold = defineHandler({
       execute: async () => {
         entered.release()
@@ -55,7 +48,7 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
           ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes", blocking: true }] } })
           : a.name === "notes"
             ? defineAgent({ ...a, sideA: { handler: "hold" } })
-            : a,
+            : a
       ),
     }
     return Effect.gen(function* () {
@@ -81,14 +74,14 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
         yield* Effect.promise(() => outer)
       }
     }).pipe(Effect.provide(makeLayer(project, { filename })))
-  }),
+  })
 )
 
 it.effect(
   "control C29: aborting the middle of three claimed threads signals its target and settles all registrations",
   () => {
-    const entered = gate(),
-      finish = gate()
+    const entered = gate()
+    const finish = gate()
     let signalled = false
     const end = defineTool({
       description: "Observe cancellation",
@@ -99,7 +92,7 @@ it.effect(
             signalled = true
             finish.release()
           },
-          { once: true },
+          { once: true }
         )
         entered.release()
         await finish.opened
@@ -127,9 +120,11 @@ it.effect(
         finish.release()
         yield* Effect.promise(() => outer)
       }
-      for (const thread of [id, ref, grand]) expect((yield* row(thread))?.flow_id).toBeNull()
+      for (const thread of [id, ref, grand]) {
+        expect((yield* row(thread))?.flow_id).toBeNull()
+      }
     }).pipe(Effect.provide(treeSetup({}, { tools: { outerTool, inner, end } }).layer))
-  },
+  }
 )
 
 it.effect("C43: a direct setup timeout after caller expiry refuses the return", () => {
@@ -145,7 +140,7 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
       const child = await firstChild(s)
       outcome = await child.invokeTool("work", {}).then(
         (r) => r.error ?? r.status,
-        (e: Error) => e.name,
+        (error: Error) => error.name
       )
       received.release()
       return ok("done")
@@ -153,7 +148,7 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
   })
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const store = yield* ThreadStore
       return {
         ...store,
@@ -165,10 +160,10 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
                   reading.release()
                   return resume.opened
                 }),
-                store.listEnv(...args),
+                store.listEnv(...args)
               ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, own, ref } = yield* family
@@ -190,8 +185,8 @@ it.effect("C43: a direct setup timeout after caller expiry refuses the return", 
       makeLayer(treeSetup({}, { tools: { work, relay } }).setup, {
         stores,
         toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -209,24 +204,24 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
     SqlClient.use(
       (sql) => sql<{ path: string; content_id: string | null }>`
     SELECT path,content_id FROM files WHERE thread_id=${id}
-      AND (path='/attachments' OR path LIKE '/attachments/%') ORDER BY path`,
+      AND (path='/attachments' OR path LIKE '/attachments/%') ORDER BY path`
     )
-  const published: Array<Effect.Success<ReturnType<typeof paths>>> = []
+  const published: Effect.Success<ReturnType<typeof paths>>[] = []
   const stores = Layer.effect(
     RunStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const sql = yield* SqlClient
       const runs = yield* RunStore
       return {
         ...runs,
         returnResult: (...args: Parameters<typeof runs.returnResult>) =>
           Effect.onExit(runs.returnResult(...args), () =>
-            Effect.gen(function* () {
+            Effect.gen(function* returnResult() {
               published.push(yield* paths(args[2]).pipe(Effect.provideService(SqlClient, sql), Effect.orDie))
-            }),
+            })
           ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { root, own, ref, id } = yield* family
@@ -252,7 +247,7 @@ it.effect("C43: an occupied attachment destination needs no writable receiver", 
 it.effect("C41: queueTool admits synchronously on the first call after handoff", () => {
   let asynchronous = false
   const config = ConfigProvider.make((path) =>
-    asynchronous && path.includes("BANNER") ? Effect.promise(() => Promise.resolve(undefined)) : Effect.undefined,
+    asynchronous && path.includes("BANNER") ? Effect.promise(() => Promise.resolve(undefined)) : Effect.undefined
   )
   const noop = defineTool({ description: "Acknowledge", execute: async () => ok("acknowledged") })
   const { setup } = treeSetup({}, { tools: { noop } })
@@ -266,7 +261,7 @@ it.effect("C41: queueTool admits synchronously on the first call after handoff",
             ...p,
             variables: [{ name: "BANNER", type: "text", required: false, description: "Optional heading" }],
           })
-        : p,
+        : p
     ) ?? []
   return Effect.gen(function* () {
     const { own, live, ref } = yield* family
@@ -302,23 +297,25 @@ for (const stage of [
   "a tool variable read between setup and entry",
 ] as const) {
   it.effect(`${stage === "the preclaim agent read" ? "" : "control "}C42: the deadline covers ${stage}`, () => {
-    const hasHandle = gate(),
-      start = gate(),
-      reading = gate(),
-      resume = gate()
+    const hasHandle = gate()
+    const start = gate()
+    const reading = gate()
+    const resume = gate()
     let armed = false,
-      childId = "",
       calls = 0,
+      childId = "",
       receipt = "pending"
     let childCall: Promise<string> | undefined
     function holdOnce<A, E, R>(read: Effect.Effect<A, E, R>) {
       return Effect.suspend(() => {
-        if (!armed) return read
+        if (!armed) {
+          return read
+        }
         armed = false
         reading.release()
         return Effect.andThen(
           Effect.promise(() => resume.opened),
-          read,
+          read
         )
       })
     }
@@ -345,11 +342,11 @@ for (const stage of [
     })
     const { setup } = treeSetup({}, { tools: { worker, relay } })
     const agents = (setup.agents ?? []).map((a) =>
-      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
+      a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
     )
     const services = Layer.effect(
       ThreadStore,
-      Effect.gen(function* () {
+      Effect.gen(function* services() {
         const threads = yield* ThreadStore
         return {
           ...threads,
@@ -368,7 +365,7 @@ for (const stage of [
               ? holdOnce(threads.getEnv(...args))
               : threads.getEnv(...args),
         }
-      }),
+      })
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { ref, own, root } = yield* family
@@ -379,14 +376,15 @@ for (const stage of [
       let atDeadline: { state: unknown; flow: unknown; receipt: string; retry: ToolResult | string }
       try {
         yield* Effect.promise(() => reached(hasHandle, pending, "obtained child handle"))
-        if (stage === "the preclaim agent read")
+        if (stage === "the preclaim agent read") {
           expect((yield* Effect.promise(() => own.invokeTool("successor", {}))).status).toBe("success")
+        }
         start.release()
         yield* Effect.promise(() => reached(reading, pending, stage))
         expect((yield* row(ref))?.run_state).toBe(stage === "the preclaim agent read" ? "idle" : "running")
         yield* TestClock.adjust("101 millis")
         const state = yield* row(ref)
-        const retry = yield* Effect.promise(() => own.invokeTool("worker", {}).catch((e: Error) => e.name))
+        const retry = yield* Effect.promise(() => own.invokeTool("worker", {}).catch((error: Error) => error.name))
         atDeadline = { state: state?.run_state, flow: state?.flow_id, receipt, retry }
       } finally {
         start.release()
@@ -413,18 +411,18 @@ for (const stage of [
           {
             stores: services,
             toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-          },
-        ),
-      ),
+          }
+        )
+      )
     )
   })
 }
 
 it.effect("C42: initialization finishes and releases its claim when the caller deadline passes", () => {
-  const entered = gate(),
-    release = gate()
-  let calls = 0,
-    receipt: Promise<string> | undefined
+  const entered = gate()
+  const release = gate()
+  let calls = 0
+  let receipt: Promise<string> | undefined
   const birth = defineHook({
     id: "birth",
     hook: "after_thread_created",
@@ -477,14 +475,14 @@ it.effect("C42: initialization finishes and releases its claim when the caller d
     Effect.provide(
       makeLayer(withAgentHooks(setup, { asker: ["birth"] }), {
         toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-      }),
-    ),
+      })
+    )
   )
 })
 
 it.effect("control C42: a pending tool releases its claim at its own limit", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   let calls = 0
   const work = defineTool({
     description: "Wait on the first call",
@@ -514,7 +512,7 @@ it.effect("control C42: a pending tool releases its claim at its own limit", () 
       release.release()
     }
   }).pipe(
-    Effect.provide(makeLayer(treeSetup({}, { tools: { work } }).setup, { toolTimeout: () => Duration.millis(100) })),
+    Effect.provide(makeLayer(treeSetup({}, { tools: { work } }).setup, { toolTimeout: () => Duration.millis(100) }))
   )
 })
 
@@ -522,12 +520,12 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
   it.effect(
     `${stage === "before the first hook" ? "" : "control "}C42: a message deadline ${stage} respects the insert's outcome`,
     () => {
-      const entered = gate(),
-        release = gate()
+      const entered = gate()
+      const release = gate()
       let childId = "",
-        once = false,
         delayed = true,
-        hooks = 0
+        hooks = 0,
+        once = false
       let acknowledgment: string | undefined
       const suspend = () =>
         Effect.promise(() => {
@@ -559,7 +557,7 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
           once = true
           acknowledgment = await child.injectMessage({ role: "user", content: "deadline fixture" }).then(
             (m) => m.id,
-            (e: Error) => e.name,
+            (error: Error) => error.name
           )
           return ok("done")
         },
@@ -567,36 +565,40 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
       const stores = Layer.merge(
         Layer.effect(
           RunStore,
-          Effect.gen(function* () {
+          Effect.gen(function* stores() {
             const runs = yield* RunStore
             return {
               ...runs,
               precheck: (...args: Parameters<typeof runs.precheck>) =>
                 Effect.suspend(() => {
-                  if (!once || stage !== "before the first hook" || args[0] !== childId) return runs.precheck(...args)
+                  if (!once || stage !== "before the first hook" || args[0] !== childId) {
+                    return runs.precheck(...args)
+                  }
                   once = false
                   return Effect.andThen(suspend(), runs.precheck(...args))
                 }),
             }
-          }),
+          })
         ),
         Layer.effect(
           MessageStore,
-          Effect.gen(function* () {
+          Effect.gen(function* stores() {
             const messages = yield* MessageStore
             const sql = yield* SqlClient
             return {
               ...messages,
               insertMessage: (...args: Parameters<typeof messages.insertMessage>) => {
                 const insert = messages.insertMessage(...args)
-                if (stage !== "inside the insert transaction" || !once || args[0] !== childId) return insert
+                if (stage !== "inside the insert transaction" || !once || args[0] !== childId) {
+                  return insert
+                }
                 once = false
                 // The INSERT has run inside this outer transaction. Its COMMIT is still pending.
                 return sql.withTransaction(Effect.tap(insert, suspend))
               },
             }
-          }),
-        ),
+          })
+        )
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup({}, { tools: { relay }, hooks: [before, after] })
       return Effect.gen(function* () {
@@ -608,18 +610,22 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
           yield* Effect.promise(() => reached(entered, pending, stage))
           yield* TestClock.adjust("101 millis")
           atDeadline = acknowledgment
-          if (stage === "inside the insert transaction") expect(atDeadline).toBeUndefined()
+          if (stage === "inside the insert transaction") {
+            expect(atDeadline).toBeUndefined()
+          }
         } finally {
           delayed = false
           release.release()
         }
         yield* Effect.promise(() => pending)
-        const messages = (yield* Effect.promise(() => own.getMessages())).messages
+        const { messages } = yield* Effect.promise(() => own.getMessages())
         if (stage === "before the first hook") {
           expect({ atDeadline, hooks, rows: messages }).toEqual({ atDeadline: "HandleExpired", hooks: 0, rows: [] })
         } else {
           expect(messages).toMatchObject([{ content: "deadline fixture", id: acknowledgment }])
-          if (stage === "during the after hook") expect(atDeadline).toBe(acknowledgment)
+          if (stage === "during the after hook") {
+            expect(atDeadline).toBe(acknowledgment)
+          }
         }
         expect(yield* Effect.promise(() => own.injectMessage({ role: "user", content: "retry" }))).toMatchObject({
           content: "retry",
@@ -629,10 +635,10 @@ for (const stage of ["before the first hook", "inside the insert transaction", "
           makeLayer(withAgentHooks(setup, { asker: ["before", "after"] }), {
             stores,
             toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-          }),
-        ),
+          })
+        )
       )
-    },
+    }
   )
 }
 
@@ -657,16 +663,19 @@ const shiftedClock = (base: Clock.Clock) => {
 // sits on a sibling of the invoked tool or on the invoked tool itself. The tool is never entered, and the child stays
 // usable.
 const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
-  Effect.gen(function* () {
+  Effect.gen(function* defaultCrossesDeadline() {
     const { clock, shift } = shiftedClock(yield* Clock.Clock)
-    let active = false,
-      afterDeadline = 0,
-      calls = 0
+    let active = false
+    let afterDeadline = 0
+    let calls = 0
     const args = z.object({
       heading: z.string().default(() => {
         if (active) {
-          if (shift.offset > 0n) afterDeadline++
-          else shift.offset = 101_000_000n
+          if (shift.offset > 0n) {
+            afterDeadline++
+          } else {
+            shift.offset = 101_000_000n
+          }
         }
         return "heading"
       }),
@@ -695,7 +704,7 @@ const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
       },
     })
     const tools = installedOn === "sibling" ? { sibling, work, relay } : { work, relay }
-    yield* Effect.gen(function* () {
+    yield* Effect.gen(function* defaultCrossesDeadline() {
       const { root, ref, own } = yield* family
       expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("done"))
       yield* Effect.promise(() => root.invokeTool("relay", {}))
@@ -710,36 +719,37 @@ const defaultCrossesDeadline = (installedOn: "sibling" | "invoked tool") =>
       Effect.provide(
         makeLayer(treeSetup({}, { tools }).setup, {
           toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined),
-        }),
+        })
       ),
-      Effect.provideService(Clock.Clock, clock),
+      Effect.provideService(Clock.Clock, clock)
     )
   })
 
 it.effect("C42: setup stops after a synchronous schema default crosses the deadline", () =>
-  defaultCrossesDeadline("sibling"),
+  defaultCrossesDeadline("sibling")
 )
 
 it.effect("C42: a tool-argument default that fires during setup and crosses the deadline prevents tool entry", () =>
-  defaultCrossesDeadline("invoked tool"),
+  defaultCrossesDeadline("invoked tool")
 )
 
 const promiseExit = (pending: Promise<ToolResult>) =>
   pending.then(
     (result) => ({ kind: "fulfilled" as const, result }),
-    (error: Error) => ({ kind: "rejected" as const, tag: error.name }),
+    (error: Error) => ({ kind: "rejected" as const, tag: error.name })
   )
 
 for (const end of ["success", "error result", "timeout", "abort", "termination", "recovery"] as const) {
   for (const caller of ["live", "expired"] as const) {
     const control = caller === "live" || end === "success" || end === "error result" || end === "timeout"
+
     it.effect(`${control ? "control " : ""}C43: ${caller} caller receives the ${end} outcome`, () => {
       const exercise = (filename?: string) => {
-        const entered = gate(),
-          release = gate(),
-          leaveCaller = gate()
-        let calls = 0,
-          receipt: ReturnType<typeof promiseExit> | undefined
+        const entered = gate()
+        const release = gate()
+        const leaveCaller = gate()
+        let calls = 0
+        let receipt: ReturnType<typeof promiseExit> | undefined
         const work = defineTool({
           description: "Finish the requested operation",
           execute: async () => {
@@ -756,13 +766,15 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
             if (m.content === "request") {
               receipt = promiseExit((await firstChild(s)).invokeTool("work", {}))
               await leaveCaller.opened
-              if (caller === "live") await receipt
+              if (caller === "live") {
+                await receipt
+              }
             }
             return m
           },
         })
         const { setup } = treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { work } })
-        return Effect.gen(function* () {
+        return Effect.gen(function* exercise() {
           const { root, own, ref } = yield* family
           const write = root.injectMessage({ role: "user", content: "request" })
           try {
@@ -770,10 +782,18 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
             expect((yield* row(ref))?.run_state).toBe("running")
             expect.assert(receipt)
             leaveCaller.release()
-            if (caller === "expired") yield* Effect.promise(() => write)
-            if (end === "timeout") yield* TestClock.adjust("100 millis")
-            if (end === "abort") yield* ThreadSupervisor.use((s) => s.abort(ref))
-            if (end === "termination") yield* Effect.promise(() => own.terminate())
+            if (caller === "expired") {
+              yield* Effect.promise(() => write)
+            }
+            if (end === "timeout") {
+              yield* TestClock.adjust("100 millis")
+            }
+            if (end === "abort") {
+              yield* ThreadSupervisor.use((s) => s.abort(ref))
+            }
+            if (end === "termination") {
+              yield* Effect.promise(() => own.terminate())
+            }
             if (end === "recovery") {
               expect.assert(filename)
               yield* recover(filename, ref)
@@ -796,8 +816,9 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
               run_state: end === "recovery" ? "failed" : "idle",
               run_reason: reasons[end],
             })
-            if (caller === "expired") expect(actual).toEqual({ kind: "rejected", tag: "HandleExpired" })
-            else {
+            if (caller === "expired") {
+              expect(actual).toEqual({ kind: "rejected", tag: "HandleExpired" })
+            } else {
               const results = {
                 success: ok("complete"),
                 "error result": { status: "error", error: "ordinary tool error" },
@@ -818,8 +839,8 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
             makeLayer(setup, {
               ...(filename && { filename }),
               toolTimeout: (name) => (end === "timeout" && name === "work" ? Duration.millis(100) : undefined),
-            }),
-          ),
+            })
+          )
         )
       }
       return end === "recovery" ? withDatabaseFile(exercise) : exercise()
@@ -830,13 +851,13 @@ for (const end of ["success", "error result", "timeout", "abort", "termination",
 for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) {
   for (const caller of ["live", "expired"] as const) {
     it.effect(`${caller === "live" ? "control " : ""}C43: ${caller} caller receives the ${reason} outcome`, () => {
-      const reachedExit = gate(),
-        resume = gate(),
-        callerDone = gate()
+      const reachedExit = gate()
+      const resume = gate()
+      const callerDone = gate()
       let armed = false,
-        target = "",
         calls = 0,
-        receipt: ReturnType<typeof promiseExit> | undefined
+        receipt: ReturnType<typeof promiseExit> | undefined,
+        target = ""
       const wait = () =>
         Effect.promise(() => {
           reachedExit.release()
@@ -859,14 +880,16 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
           cyclic.self = cyclic
           receipt = promiseExit(child.invokeTool("work", reason === "invalid input" ? cyclic : {}))
           await reached(reachedExit, receipt, reason)
-          if (caller === "live") await receipt
+          if (caller === "live") {
+            await receipt
+          }
           return ok("requested")
         },
       })
       const stores = Layer.merge(
         Layer.effect(
           RunStore,
-          Effect.gen(function* () {
+          Effect.gen(function* stores() {
             const runs = yield* RunStore
             return {
               ...runs,
@@ -880,11 +903,11 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
                   ? Effect.andThen(wait(), runs.fullSet(...args))
                   : runs.fullSet(...args),
             }
-          }),
+          })
         ),
         Layer.effect(
           ThreadStore,
-          Effect.gen(function* () {
+          Effect.gen(function* stores() {
             const threads = yield* ThreadStore
             const failure = new SqlError({
               reason: new UnknownError({ cause: new Error("unavailable"), message: "setup read failed" }),
@@ -896,12 +919,12 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
                   ? Effect.andThen(wait(), Effect.fail(failure))
                   : threads.listEnv(...args),
             }
-          }),
-        ),
+          })
+        )
       ).pipe(Layer.provideMerge(inMemory))
       const { setup } = treeSetup(
         { byModel: { lead: { responses: [{ toolCalls: [toolCall("relay")] }, { text: "done" }] } } },
-        { tools: { relay, work } },
+        { tools: { relay, work } }
       )
       return Effect.gen(function* () {
         const { id, ref } = yield* family
@@ -913,11 +936,13 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
             .send(id, "request", {
               onHold: () => Effect.sync(callerDone.release),
             })
-            .pipe(Effect.ensuring(Effect.sync(callerDone.release))),
+            .pipe(Effect.ensuring(Effect.sync(callerDone.release)))
         )
         try {
           yield* Effect.promise(() => reached(reachedExit, callerDone.opened, "producer decision"))
-          if (caller === "expired") yield* Effect.promise(() => callerDone.opened)
+          if (caller === "expired") {
+            yield* Effect.promise(() => callerDone.opened)
+          }
           expect.assert(receipt)
           resume.release()
           const exit = yield* Effect.promise(() => Promise.resolve(receipt))
@@ -928,14 +953,16 @@ for (const reason of ["invalid input", "outside uses", "fatal setup"] as const) 
             run_state: reason === "fatal setup" ? "failed" : before?.run_state,
             run_reason: reason === "fatal setup" ? "fatal_error" : before?.run_reason,
           })
-          if (caller === "expired") expect(exit).toEqual({ kind: "rejected", tag: "HandleExpired" })
-          else if (reason === "outside uses")
+          if (caller === "expired") {
+            expect(exit).toEqual({ kind: "rejected", tag: "HandleExpired" })
+          } else if (reason === "outside uses") {
             expect(exit).toEqual({
               kind: "fulfilled",
               result: { status: "error", error: expect.stringContaining("does not list work in uses") },
             })
-          else
+          } else {
             expect(exit).toEqual({ kind: "rejected", tag: reason === "invalid input" ? "ValueNotJson" : "SetupError" })
+          }
         } finally {
           resume.release()
         }
@@ -948,13 +975,13 @@ for (const handles of ["one handle", "two handles"] as const) {
   it.effect(
     `${handles === "two handles" ? "control " : ""}C39: opposite-order gate completions on ${handles} keep each call's commit policy`,
     () => {
-      const gateRead = gate(),
-        finishGate = gate(),
-        olderAtCommit = gate(),
-        newerAtCommit = gate(),
-        commit = gate()
-      const older = { name: "OLDER_LABEL", value: "first label" },
-        newer = { name: "NEWER_LABEL", value: "second label" }
+      const gateRead = gate()
+      const finishGate = gate()
+      const olderAtCommit = gate()
+      const newerAtCommit = gate()
+      const commit = gate()
+      const older = { name: "OLDER_LABEL", value: "first label" }
+      const newer = { name: "NEWER_LABEL", value: "second label" }
       let armed = false
       const { setup } = treeSetup()
       const prompts = (setup.prompts ?? []).map((prompt) => {
@@ -970,28 +997,30 @@ for (const handles of ["one handle", "two handles"] as const) {
       // identifier even when there is no row to change.
       const readGates = Layer.effect(
         RunStore,
-        Effect.gen(function* () {
+        Effect.gen(function* readGates() {
           const runs = yield* RunStore
           return {
             ...runs,
             readGate: (...args: Parameters<typeof runs.readGate>) =>
               Effect.tap(runs.readGate(...args), () => {
-                if (!armed) return Effect.void
+                if (!armed) {
+                  return Effect.void
+                }
                 armed = false
                 gateRead.release()
                 return Effect.promise(() => finishGate.opened)
               }),
           }
-        }),
+        })
       )
       const writes = Layer.effect(
         ThreadStore,
-        Effect.gen(function* () {
+        Effect.gen(function* writes() {
           const threads = yield* ThreadStore
           return {
             ...threads,
             setValue: (thread, key, _value, origin) =>
-              Effect.gen(function* () {
+              Effect.gen(function* setValue() {
                 const first = key === "older"
                 const point = first ? olderAtCommit : newerAtCommit
                 point.release()
@@ -999,7 +1028,7 @@ for (const handles of ["one handle", "two handles"] as const) {
                 return yield* threads.setValue(thread, first ? older.value : newer.value, null, origin)
               }),
           } satisfies typeof threads
-        }),
+        })
       )
       const stores = Layer.mergeAll(readGates, writes).pipe(Layer.provideMerge(inMemory))
       return Effect.gen(function* () {
@@ -1037,20 +1066,20 @@ for (const handles of ["one handle", "two handles"] as const) {
         const verdicts = yield* Effect.promise(() => Promise.all([firstCall, secondCall]))
         expect(verdicts).toEqual(["SecretInValue", "SecretInValue"])
       }).pipe(Effect.provide(makeLayer({ ...setup, prompts }, { stores })))
-    },
+    }
   )
 }
 
 for (const timing of ["before the gate", "before the commit"] as const) {
   it.effect(`C41: retained and fresh handles apply the source handoff ${timing}`, () => {
     const marker = "source declaration sample"
-    const atWrite = gate(),
-      proceed = gate()
+    const atWrite = gate()
+    const proceed = gate()
     const base = treeSetup().setup
     const setup = {
       ...base,
       agents: (base.agents ?? []).map((a) =>
-        a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a,
+        a.name === "notes" ? defineAgent({ ...a, name: "successor", exposeAsTool: true }) : a
       ),
       prompts: (base.prompts ?? []).map((p) =>
         p.name === "notes"
@@ -1058,43 +1087,47 @@ for (const timing of ["before the gate", "before the commit"] as const) {
               ...p,
               variables: [{ name: "REVIEW_LABEL", type: "secret", required: false, description: "Source label" }],
             })
-          : p,
+          : p
       ),
     }
     // Deleting an absent fixture key checks the identifier in the write transaction. The
     // acknowledgement is the only data that transaction can persist.
     const stores = Layer.effect(
       ThreadStore,
-      Effect.gen(function* () {
+      Effect.gen(function* stores() {
         const threads = yield* ThreadStore
         return {
           ...threads,
           setValue: (...args: Parameters<typeof threads.setValue>) =>
-            Effect.gen(function* () {
+            Effect.gen(function* setValue() {
               if (args[1] === "retained") {
                 atWrite.release()
                 yield* Effect.promise(() => proceed.opened)
               }
               return yield* threads.transaction(
-                Effect.andThen(threads.setValue(args[0], marker, null, args[3]), threads.setValue(...args)),
+                Effect.andThen(threads.setValue(args[0], marker, null, args[3]), threads.setValue(...args))
               )
             }),
         }
-      }),
+      })
     ).pipe(Layer.provideMerge(inMemory))
     return Effect.gen(function* () {
       const { id, ref, root, own, live } = yield* family
-      const handoff = Effect.gen(function* () {
+      const handoff = Effect.gen(function* handoff() {
         expect(yield* Effect.promise(() => root.invokeTool("successor", {}))).toMatchObject({ status: "success" })
         expect((yield* row(id))?.agent_id).toBe("successor")
         const current = yield* stateAtRest(id)
         yield* Effect.promise(() => current.setEnv("REVIEW_LABEL", marker, { type: "text" }))
       })
-      if (timing === "before the gate") yield* handoff
+      if (timing === "before the gate") {
+        yield* handoff
+      }
       const retained = attempt(() => live.setValue("retained", "acknowledged"))
       try {
         yield* Effect.promise(() => reached(atWrite, retained, "retained write"))
-        if (timing === "before the commit") yield* handoff
+        if (timing === "before the commit") {
+          yield* handoff
+        }
       } finally {
         proceed.release()
       }
@@ -1114,8 +1147,8 @@ for (const timing of ["before the gate", "before the commit"] as const) {
 }
 
 it.effect("C41: the same source agent's current handoff entry supplies its commit-time default", () => {
-  const atCommit = gate(),
-    proceed = gate()
+  const atCommit = gate()
+  const proceed = gate()
   const secondLabel = "second entry sample"
   const entry = (name: string, env: Record<string, string>) =>
     definePrompt({
@@ -1146,12 +1179,12 @@ it.effect("C41: the same source agent's current handoff entry supplies its commi
   }
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const threads = yield* ThreadStore
       return {
         ...threads,
         setValue: (thread, key, _value, origin) =>
-          Effect.gen(function* () {
+          Effect.gen(function* setValue() {
             if (key === "pending") {
               atCommit.release()
               yield* Effect.promise(() => proceed.opened)
@@ -1159,7 +1192,7 @@ it.effect("C41: the same source agent's current handoff entry supplies its commi
             return yield* threads.setValue(thread, secondLabel, null, origin)
           }),
       } satisfies typeof threads
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { id, ref } = yield* family
@@ -1201,9 +1234,9 @@ it.effect("control C41: same-named agents in separate registries apply their own
               { name: publicName, type: "text", required: false, description: "This registry's display label" },
             ],
           })
-        : p,
+        : p
     )
-    return Effect.gen(function* () {
+    return Effect.gen(function* checkRegistry() {
       const { live, own } = yield* family
       // Both stores contain the same text-typed names and values. Only the registry distinguishes them.
       yield* Effect.promise(async () => {
@@ -1214,7 +1247,7 @@ it.effect("control C41: same-named agents in separate registries apply their own
       const publicValue = text(publicName)
       yield* Effect.promise(() => live.setValue("display", publicValue))
       expect(yield* Effect.promise(() => attempt(() => live.setValue("display", text(privateName))))).toBe(
-        "SecretInValue",
+        "SecretInValue"
       )
       expect(yield* Effect.promise(() => own.getValue("display"))).toBe(publicValue)
     }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))

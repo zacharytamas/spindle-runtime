@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import {
-  type Child,
   entries,
   exists,
   lines,
@@ -18,6 +17,7 @@ import {
   until,
   whileFrozen,
 } from "#runtime/test/cli/processes.ts"
+import type { Child } from "#runtime/test/cli/processes.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const handlerFixture = ["--dir", new URL("../../../conformance/fixtures/handlers-crash", import.meta.url).pathname]
@@ -36,17 +36,17 @@ const lostThread = (thread: string) =>
   `spindle: lost thread ${thread}: another process recovered it by force, so this process stopped working on it`
 
 const status = (gate: string, db: string, thread: string, clockShiftMs?: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* status() {
     const child = yield* spindle(
       gate,
       ["status", thread, "--db", db],
-      clockShiftMs === undefined ? {} : { clockShiftMs },
+      clockShiftMs === undefined ? {} : { clockShiftMs }
     )
     return { exit: yield* child.exit, out: child.out }
   })
 
 const takeFromLiveProcess = (gate: string, db: string, thread: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* takeFromLiveProcess() {
     const recover = yield* spindle(gate, ["recover", thread, "--force", "--db", db])
     expect(yield* recover.exit).toBe(0)
     const after = yield* status(gate, db, thread)
@@ -59,8 +59,9 @@ describe("spindle ownership across processes", () => {
       const { gate, db } = yield* setup
       const child = yield* spindle(gate, ["recover", "absent", "--db", db])
       expect([yield* child.exit, child.out, child.err]).toEqual([1, [], [`spindle: no thread absent in ${db}`]])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   )
+
   it.live(
     "a status read settles a thread whose process was killed as lost at once, even with a clock that is a day behind",
     () =>
@@ -71,7 +72,7 @@ describe("spindle ownership across processes", () => {
         const thread = yield* threadIn(lost)
         yield* until(
           "the process to enter the model",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
         )
         yield* lost.signal("SIGKILL")
         yield* lost.exit
@@ -81,7 +82,7 @@ describe("spindle ownership across processes", () => {
         const again = yield* spindle(gate, ["send", thread, "-m", "again", ...project, "--db", db])
         expect([yield* again.exit, again.out]).toEqual([0, ["ack: first | again"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -94,7 +95,7 @@ describe("spindle ownership across processes", () => {
         const thread = yield* threadIn(lost)
         yield* until(
           "the process to enter the model",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
         )
         yield* lost.signal("SIGKILL")
         yield* lost.exit
@@ -109,7 +110,7 @@ describe("spindle ownership across processes", () => {
         const again = yield* spindle(gate, ["send", thread, "-m", "again", ...project, "--db", db])
         expect([yield* again.exit, again.out]).toEqual([0, ["ack: first | again"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -122,7 +123,7 @@ describe("spindle ownership across processes", () => {
         const thread = yield* threadIn(run)
         yield* until(
           "the process to enter the model",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
         )
         const alive = yield* status(gate, db, thread, DAY_MS)
         // Process 1 belongs to the system, so a probe of it from a test gets a permission error or finds it alive.
@@ -135,7 +136,7 @@ describe("spindle ownership across processes", () => {
         yield* touch(at("release-model"))
         expect([yield* run.exit, run.out]).toEqual([0, ["ack: first"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -172,7 +173,7 @@ describe("spindle ownership across processes", () => {
         yield* touch(at("release-a"))
         yield* run.exit
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -190,7 +191,7 @@ describe("spindle ownership across processes", () => {
         }
         expect(yield* stored(db, thread)).toEqual(before)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -211,14 +212,14 @@ describe("spindle ownership across processes", () => {
         yield* until("the tool to start", exists(at("tool-entered-l")))
         const before = yield* whileFrozen(
           old,
-          Effect.gen(function* () {
+          Effect.gen(function* before() {
             yield* takeFromLiveProcess(gate, db, thread)
             const successor = yield* spindle(gate, ["send", thread, "-m", "second", ...project, "--db", db])
             expect([yield* successor.exit, successor.out]).toEqual([0, ["ack: second"]])
             const snapshot = yield* stored(db, thread)
             yield* touch(at("release-l"))
             return snapshot
-          }),
+          })
         )
         const code = yield* old.exit
         const outcomes = (yield* exists(at("late-l.log"))) ? yield* lines(at("late-l.log")) : []
@@ -240,7 +241,7 @@ describe("spindle ownership across processes", () => {
           reportedAnOutcome: [],
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -253,10 +254,10 @@ describe("spindle ownership across processes", () => {
         const thread = yield* threadIn(run)
         yield* until(
           "the process to enter the model",
-          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+          Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
         )
-        const queue = (args: ReadonlyArray<string>) =>
-          Effect.gen(function* () {
+        const queue = (args: readonly string[]) =>
+          Effect.gen(function* queue() {
             const child = yield* spawn(gate, probe, [...args, "--thread", thread, ...project, "--db", db])
             expect(yield* child.exit).toBe(0)
           })
@@ -279,14 +280,14 @@ describe("spindle ownership across processes", () => {
           ["tool", "message"],
         ])
         expect(String(cut.queue[1]?.[1])).toContain("M2")
-        const read = (child: { readonly out: ReadonlyArray<string> }) => child.out[0] ?? ""
+        const read = (child: { readonly out: readonly string[] }) => child.out[0] ?? ""
         yield* until(
           "an observer to settle the run as lost",
           Effect.gen(function* () {
             const child = yield* spindle(gate, ["status", thread, "--db", db])
             yield* child.exit
             return read(child).startsWith("failed execution_lost")
-          }),
+          })
         )
         const after = yield* spindle(gate, ["send", thread, "-m", "after", ...project, "--db", db])
         expect([yield* after.exit, after.out]).toEqual([
@@ -311,7 +312,7 @@ describe("spindle ownership across processes", () => {
         ])
         expect(yield* lines(at("tool-log"))).toEqual(["k", "echo durable"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -333,7 +334,7 @@ describe("spindle ownership across processes", () => {
         const waiting: Child = yield* spindle(gate, ["send", thread, "-m", "waiting", ...project, "--db", db])
         yield* until(
           "the send to queue",
-          Effect.sync(() => waiting.err.some((line) => line.includes("waits in its queue"))),
+          Effect.sync(() => waiting.err.some((line) => line.includes("waits in its queue")))
         )
         const terminate = yield* spawn(gate, probe, ["terminate", "--thread", thread, ...project, "--db", db])
         expect(yield* terminate.exit).toBe(0)
@@ -345,7 +346,7 @@ describe("spindle ownership across processes", () => {
         yield* run.exit
         expect((yield* stored(db, thread)).messages.map((message) => message[0])).toEqual(["user", "assistant", "tool"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -359,8 +360,8 @@ describe("spindle ownership across processes", () => {
         yield* Effect.raceFirst(
           until("the handler to start", exists(at("handler-entered-first"))),
           Effect.flatMap(run.exit, (code) =>
-            Effect.die(new Error(`spindle run exited (${code}) before entering handler: ${run.err.join(" | ")}`)),
-          ),
+            Effect.die(new Error(`spindle run exited (${code}) before entering handler: ${run.err.join(" | ")}`))
+          )
         )
         const queueSecond = yield* spawn(gate, probe, [
           "queue-message",
@@ -390,7 +391,7 @@ describe("spindle ownership across processes", () => {
         expect(yield* after.exit).toBe(0)
         expect(yield* lines(at("handler-log"))).toEqual(["first", "second", "third"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -420,10 +421,10 @@ describe("spindle ownership across processes", () => {
           Effect.flatMap(direct.exit, (code) =>
             Effect.die(
               new Error(
-                `invoke-tool exited (${code}) before entering tool: ${[...direct.out, ...direct.err].join(" | ")}`,
-              ),
-            ),
-          ),
+                `invoke-tool exited (${code}) before entering tool: ${[...direct.out, ...direct.err].join(" | ")}`
+              )
+            )
+          )
         )
         const queued = yield* spawn(gate, probe, [
           "queue-message",
@@ -453,7 +454,7 @@ describe("spindle ownership across processes", () => {
         // The lost direct tool ran once and was never replayed.
         expect(yield* lines(at("tool-log"))).toEqual(["direct-kill"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -479,15 +480,15 @@ describe("spindle ownership across processes", () => {
         yield* Effect.raceFirst(
           until(
             "runAgent target model to start",
-            Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-"))),
+            Effect.map(entries(gate), (names) => names.some((name) => name.startsWith("model-entered-")))
           ),
           Effect.flatMap(triggered.exit, (code) =>
             Effect.die(
               new Error(
-                `run-agent exited (${code}) before entering model: ${[...triggered.out, ...triggered.err].join(" | ")}`,
-              ),
-            ),
-          ),
+                `run-agent exited (${code}) before entering model: ${[...triggered.out, ...triggered.err].join(" | ")}`
+              )
+            )
+          )
         )
         yield* triggered.signal("SIGKILL")
         yield* triggered.exit
@@ -504,14 +505,14 @@ describe("spindle ownership across processes", () => {
         const replies = yield* query(
           db,
           "SELECT content, prompt FROM messages WHERE thread_id = ? AND role = 'assistant' ORDER BY seq",
-          [thread],
+          [thread]
         )
         expect(replies.map((r) => [r.content, r.prompt])).toEqual([
           ["ack: seed", "assistant"],
           ["ack: after-kill", "assistant"],
         ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -561,13 +562,13 @@ describe("spindle ownership across processes", () => {
         const replies = yield* query(
           db,
           "SELECT content, prompt FROM messages WHERE thread_id = ? AND role = 'assistant' AND content IS NOT NULL ORDER BY seq",
-          [thread],
+          [thread]
         )
         expect(replies.at(-1)).toEqual({ content: "ack: wake-secondary", prompt: "secondary" })
         const [row] = yield* query(db, "SELECT agent_id FROM threads WHERE id = ?", [thread])
         expect(row?.agent_id).toBe("assistant")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 })
 
@@ -576,7 +577,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
   const queuedAt = 1_700_000_000_000_000
   const at = `2023-11-14T22:13:20.000Z (${queuedAt})`
   // A thread at rest with two failed entries whose bytes no decoder reads, one of them with a terminal control code.
-  const withFailedEntries = Effect.gen(function* () {
+  const withFailedEntries = Effect.gen(function* withFailedEntries() {
     const { gate, db } = yield* setup
     const first = yield* spindle(gate, ["run", "assistant", "-m", "setup", ...project, "--db", db])
     expect(yield* first.exit).toBe(0)
@@ -586,11 +587,11 @@ describe("spindle and a queue entry that could not be delivered", () => {
         query(
           db,
           "INSERT INTO queue (thread_id, kind, payload, queued_at, disposition) VALUES (?, ?, ?, ?, 'failed_delivery') RETURNING seq",
-          [thread, kind, payload, queuedAt],
+          [thread, kind, payload, queuedAt]
         ),
-        (rows) => Number(rows[0]?.seq),
+        (rows) => Number(rows[0]?.seq)
       )
-    const message = yield* failed("message", "private words \u001b[2J")
+    const message = yield* failed("message", "private words \u001B[2J")
     const tool = yield* failed("tool", "{not json")
     return { gate, db, thread, message, tool }
   })
@@ -613,7 +614,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
         expect(read.out.join("\n")).not.toMatch(/private words|not json/)
         expect(read.out.join("\n").includes(String.fromCharCode(27))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -632,7 +633,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
         const remaining = yield* query(db, "SELECT seq, disposition FROM queue WHERE thread_id = ?", [thread])
         expect(remaining).toEqual([{ seq: tool, disposition: "failed_delivery" }])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 
   it.live(
@@ -643,7 +644,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
         const [pending] = yield* query(
           db,
           "INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES (?, 'message', ?, ?) RETURNING seq",
-          [thread, JSON.stringify({ role: "user", content: "waiting" }), queuedAt],
+          [thread, JSON.stringify({ role: "user", content: "waiting" }), queuedAt]
         )
         const before = yield* stored(db, thread)
         const notFailed = yield* spindle(gate, [
@@ -670,7 +671,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
         ])
         expect(yield* stored(db, thread)).toEqual(terminated)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60_000,
+    60_000
   )
 })
 
@@ -697,6 +698,6 @@ describe("spindle status and recover on an in-memory database", () => {
           files: [],
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30_000,
+    30_000
   )
 })

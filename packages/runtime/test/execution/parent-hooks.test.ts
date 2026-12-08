@@ -1,14 +1,6 @@
-import { expect, it } from "@effect/vitest"
-import {
-  defineHandler,
-  defineHook,
-  defineModel,
-  defineTool,
-  type HookExecutionSource,
-  type SubagentRelationship,
-  type ThreadHookName,
-  type ThreadState,
-} from "@standardagents/spec"
+import { expect, it, test } from "@effect/vitest"
+import { defineHandler, defineHook, defineModel, defineTool } from "@standardagents/spec"
+import type { HookExecutionSource, SubagentRelationship, ThreadHookName, ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -47,7 +39,7 @@ const traceMessages = (calls: string[]) =>
     },
   })
 
-for (const sources of ["both sides", "handoffs"] as const)
+for (const sources of ["both sides", "handoffs"] as const) {
   it.effect(`orders ${sources} around the prompt in declaration and stage order`, () => {
     const seen: string[] = []
     const transform = (id: string) =>
@@ -86,10 +78,11 @@ for (const sources of ["both sides", "handoffs"] as const)
         provider.requests[0]?.messages
           .filter((m) => m.role === "system")
           .map((m) => m.content)
-          .join(" "),
+          .join(" ")
       ).toContain(expected.join(" "))
     }).pipe(Effect.provide(layer))
   })
+}
 
 it.effect("gives each alias, default relationship, base and handoff its own full provenance", () => {
   const seen: HookExecutionSource[] = []
@@ -100,7 +93,9 @@ it.effect("gives each alias, default relationship, base and handoff its own full
       seen.push(structuredClone(source))
       if (source.kind === "child") {
         source.relationshipName = "changed"
-        if (source.package) source.package.packageId = "changed"
+        if (source.package) {
+          source.package.packageId = "changed"
+        }
       }
       return text
     },
@@ -159,8 +154,8 @@ it.effect("activates an enabled unspawned child and leaves an unreferenced insta
       setup({
         packages: [pack("enabled_pack"), pack("unused_pack")],
         side: { subagents: [{ agent: "enabled_pack/gate", as: "enabled" }] },
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -173,9 +168,13 @@ it.effect(
         id,
         hook: "before_create_message",
         execute: async (_s, m) => {
-          if (!m.content?.startsWith("reply") && !m.content?.startsWith("veto")) return m
+          if (!m.content?.startsWith("reply") && !m.content?.startsWith("veto")) {
+            return m
+          }
           events.push(`${id}:${m.content}`)
-          if (id === "broken") throw Error("refused")
+          if (id === "broken") {
+            throw Error("refused")
+          }
           return { ...m, content: `${m.content} ${id}` }
         },
       })
@@ -184,9 +183,13 @@ it.effect(
         id,
         hook: "after_create_message",
         execute: async (_s, m) => {
-          if (!m.content?.startsWith("reply")) return
+          if (!m.content?.startsWith("reply")) {
+            return
+          }
           events.push(id)
-          if (id === "throws") throw Error("observer failed")
+          if (id === "throws") {
+            throw Error("observer failed")
+          }
         },
       })
     let veto: string | undefined
@@ -220,7 +223,7 @@ it.effect(
         "survivor",
       ])
     }).pipe(Effect.provide(layer))
-  },
+  }
 )
 
 for (const side of ["a", "b"] as const) {
@@ -255,8 +258,9 @@ for (const side of ["a", "b"] as const) {
         trace.filter((e) => e.position === position && (!detail || e.detail === detail)).map((e) => e.source)
       expect((yield* results(id)).map((m) => m.tool_status)).toEqual(["success", "error"])
       expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("edited")
-      for (const pos of ["after_system_message", "filter_messages", "prefilter_llm_history"] as const)
+      for (const pos of ["after_system_message", "filter_messages", "prefilter_llm_history"] as const) {
         expect(marks(pos), pos).toEqual(Array.from({ length: 3 }, () => ["gate", "prompt"]).flat())
+      }
       for (const pos of ["before_create_message", "after_create_message"] as const) {
         expect(marks(pos, "go"), pos).toEqual(["gate", "agent"])
         expect(marks(pos, "reply"), pos).toEqual(["gate", "prompt"])
@@ -268,8 +272,9 @@ for (const side of ["a", "b"] as const) {
         ["fail", "after_tool_call_failure"],
       ] as const) {
         expect(marks("tool_call_started", name)).toEqual(["gate"])
-        for (const pos of [result, "before_store_tool_result", "tool_call_done"] as const)
+        for (const pos of [result, "before_store_tool_result", "tool_call_done"] as const) {
           expect(marks(pos, name), pos).toEqual(["gate", "prompt"])
+        }
       }
     }).pipe(Effect.provide(layer))
   })
@@ -341,7 +346,9 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
     hook: "after_system_message",
     execute: async (s, text, c) => {
       mark("system", c.source)
-      if (c.source.kind === "prompt") await s.setEnv("ON", "yes", { type: "text" })
+      if (c.source.kind === "prompt") {
+        await s.setEnv("ON", "yes", { type: "text" })
+      }
       return text
     },
   })
@@ -350,7 +357,9 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
     hook: "filter_messages",
     execute: async (s, m, c) => {
       mark("filter", c.source)
-      if (c.source.kind === "prompt") await s.setEnv("ON", "no", { type: "text" })
+      if (c.source.kind === "prompt") {
+        await s.setEnv("ON", "no", { type: "text" })
+      }
       return m
     },
   })
@@ -388,7 +397,7 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
   }).pipe(Effect.provide(layer))
 })
 
-it("sees another connection enable an observer when the child supplies the only streaming hooks", async () => {
+test("sees another connection enable an observer when the child supplies the only streaming hooks", async () => {
   const events: string[] = []
   let remote: ThreadState
   const enable = defineHook({
@@ -431,9 +440,9 @@ it("sees another connection enable an observer when the child supplies the only 
     async (session, id, peer) => {
       remote = await peer.state(id)
       await session.send(id, "go")
-      expect(await (await session.state(id)).env("ON")).toBe("yes")
+      await expect((await session.state(id)).env("ON")).resolves.toBe("yes")
       expect(events).toEqual(["start ping", "body", "done ping"])
-    },
+    }
   )
 })
 
@@ -531,10 +540,10 @@ it.effect(
           `${id}:${c}:branch`,
           `${id}:${c}:agent`,
           `${id}:${c}:peer`,
-        ]),
+        ])
       )
     }).pipe(Effect.provide(layer))
-  },
+  }
 )
 
 it.effect("binds a packed birth hook to its private helper, the parent's storage, secrets and hook lifetime", () => {
@@ -587,7 +596,7 @@ it.effect("keeps a root and an announced child after observer throws but fails a
     hook: "after_thread_created",
     execute: async (s) => {
       calls.push(`birth ${s.threadId}`)
-      throw Error("birth callback failed")
+      throw new Error("birth callback failed")
     },
   })
   const announce = defineHook({
@@ -595,7 +604,7 @@ it.effect("keeps a root and an announced child after observer throws but fails a
     hook: "after_subagent_created",
     execute: async (_s, c) => {
       calls.push(`announce ${c.threadId}`)
-      throw Error("announcement failed")
+      throw new Error("announcement failed")
     },
   })
   const layer = setup({
@@ -689,7 +698,7 @@ for (const kind of ["root", "manual child"] as const) {
         expect(refusal).toContain("missing")
         expect(births).toEqual([])
       }).pipe(Effect.provide(layer))
-    },
+    }
   )
 }
 
@@ -706,9 +715,9 @@ for (const [name, alias, broken] of [
               ? fixtureInstallation(filename, "subagents")
               : makeLayer(
                   { provider: new ScriptedProvider([]), agents: [child(name)], prompts: [page("worker")] },
-                  { filename },
-                ),
-          ),
+                  { filename }
+                )
+          )
         )
         yield* Effect.gen(function* () {
           const { outcome } = yield* sendMessage(id, "go")
@@ -720,8 +729,8 @@ for (const [name, alias, broken] of [
           expect(yield* Effect.promise(() => s.getValue("handler_ran"))).toBeNull()
           expect((yield* storedMessages(id)).messages).toEqual([])
         }).pipe(Effect.provide(fixtureInstallation(filename)))
-      }),
-    ),
+      })
+    )
   )
 }
 
@@ -745,14 +754,16 @@ it.effect("releases a blocking caller once when its committed child fails before
       // The first worker admits the real call and wait. A second worker owns the child's first claim.
       const stores = Layer.effect(
         RunStore,
-        RunStore.use((store) => Effect.succeed({ ...store, claimStart: () => Effect.succeed(false) })),
+        RunStore.use((store) => Effect.succeed({ ...store, claimStart: () => Effect.succeed(false) }))
       ).pipe(Layer.provideMerge(storeAt(filename)))
       yield* Effect.gen(function* () {
         const { id } = yield* root()
         const run = yield* Effect.forkScoped(sendMessage(id, "create"))
         const sql = yield* SqlClient
         const pending = () => sql<{ child: string; entry_seq: number }>`SELECT child,entry_seq FROM subagent_waits`
-        while (!(yield* pending()).length && !run.pollUnsafe()) yield* Effect.yieldNow
+        while (!(yield* pending()).length && !run.pollUnsafe()) {
+          yield* Effect.yieldNow
+        }
         const [wait] = yield* pending()
         expect.assert(wait)
         yield* verifyFirstStart(wait.child, wait.entry_seq).pipe(Effect.provide(fixtureInstallation(filename)))
@@ -774,14 +785,14 @@ it.effect("releases a blocking caller once when its committed child fails before
             prompts: project.prompts,
             handlers: { serve: idle },
           },
-          { filename },
+          { filename }
         )
         yield* sendMessage(wait.child, "new admission").pipe(Effect.provide(repaired))
         expect((yield* row(wait.child))?.initialized_at).toEqual(expect.any(Number))
         expect((yield* storedMessages(wait.child)).messages.map((m) => m.content)).toContain("new admission")
       }).pipe(Effect.scoped, Effect.provide(makeLayer(project, { stores })))
-    }),
-  ),
+    })
+  )
 )
 
 for (const source of ["relationship", "entry handoff"] as const) {
@@ -907,8 +918,8 @@ it.effect("fails the run when a handler catches the composition refusal of its o
         handlers: { answer },
         agent: { sideA: { handler: "answer", subagents: [{ agent: "gate", optional: "ON" }] } },
         agents: [child("gate", [need("missing")])],
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -947,8 +958,8 @@ it.effect("fails a child's start when its birth hook enables a broken relationsh
         agents: [branch, child("good"), child("gate", [need("missing")])],
         side: { subagents: [{ agent: "branch", immediate: true }] },
         handlers: { idle },
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -996,8 +1007,8 @@ it.effect("returns a nested streaming refusal as the nested prompt's error and l
         prompts: [page("worker"), page("nested", { model: "nested", tools: ["noop"] })],
         models: [defineModel({ name: "nested", model: "nested", provider: nested.factory })],
         tools: { wrapper, noop: fnTool(async () => {}) },
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -1009,7 +1020,9 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     id: "child_done",
     hook: "tool_call_done",
     execute: async (s, call) => {
-      if (call.id !== "inner") return
+      if (call.id !== "inner") {
+        return
+      }
       events.push("child")
       await s.setEnv("ON", "no", { type: "text" })
       entered.release()
@@ -1020,7 +1033,9 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     id: "base_done",
     hook: "tool_call_done",
     execute: async (_s, call) => {
-      if (call.id === "inner") events.push("base")
+      if (call.id === "inner") {
+        events.push("base")
+      }
     },
   })
   const nested = new ScriptedProvider([{ toolCalls: [{ id: "inner", name: "ok", arguments: {} }] }, { text: "done" }])
@@ -1045,9 +1060,7 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     expect(events).toEqual(["child", "base"])
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(
-      makeLayer(project, { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }),
-    ),
+    Effect.provide(makeLayer(project, { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }))
   )
 })
 
@@ -1069,8 +1082,8 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
         Effect.succeed({
           ...store,
           project: (rows) => store.project(rows).pipe(Effect.tap(() => Effect.sync(() => sizes.push(rows.length)))),
-        }),
-      ),
+        })
+      )
     ).pipe(Layer.provideMerge(inMemory))
     const project = {
       provider: new ScriptedProvider([{ text: "done" }]),
@@ -1079,10 +1092,12 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
       agents: [child("gate", required ? [need("filter")] : [])],
       hooks: [filter],
     }
-    return Effect.gen(function* () {
+    return Effect.gen(function* projected() {
       const { id } = yield* root()
       const s = yield* stateAtRest(id)
-      for (let i = 0; i < 20; i++) yield* Effect.promise(() => s.injectMessage({ role: "user", content: "past" }))
+      for (let i = 0; i < 20; i++) {
+        yield* Effect.promise(() => s.injectMessage({ role: "user", content: "past" }))
+      }
       sizes.length = 0
       yield* sendMessage(id, "go")
       expect(filtered).toBe(0)
@@ -1094,7 +1109,7 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
   })
 })
 
-for (const kind of ["root", "manual child"] as const)
+for (const kind of ["root", "manual child"] as const) {
   it.effect(`refuses a ${kind} whose own hook list names an undefined hook before any row commits`, () => {
     const hub = { hooks: ["absent_base"], sideA: { handler: "idle", subagents: [{ agent: "good", immediate: true }] } }
     const manual = kind === "manual child"
@@ -1113,10 +1128,11 @@ for (const kind of ["root", "manual child"] as const)
           agent: manual ? { sideA: { handler: "idle", subagents: [{ agent: "hub" }] } } : hub,
           agents: [child("hub", [], hub), child("good")],
           handlers: { idle },
-        }),
-      ),
+        })
+      )
     )
   })
+}
 
 it.effect("refuses a lead whose relationship names an entry agent of a package that failed to import", () => {
   const registry = Registry.layer(fixture("subagents-parent-hooks-package-import")).pipe(Layer.provide(PlatformLive))
@@ -1126,7 +1142,7 @@ it.effect("refuses a lead whose relationship names an entry agent of a package t
       expect.objectContaining({
         code: "definition_load_failed",
         file: expect.stringContaining("standardagent-gate/index.js"),
-      }),
+      })
     )
     const initial = yield* treeCounts
     const refusal = yield* Effect.flip(createThread("lead"))
@@ -1155,8 +1171,8 @@ it.effect("prepares the parent's prompt declarations for a root's composed birth
         prompt: { variables: [{ name: "SECRET", type: "secret", description: "Private token", required: false }] },
         side: { subagents: [gateRef] },
         agents: [child("gate", [need("birth")])],
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -1186,8 +1202,8 @@ it.effect("redacts a value another handle classified mid-step from a composition
         prompt: { hooks: ["enable"] },
         side: { stopOnResponse: true, subagents: [{ agent: "gate", optional: "ON" }] },
         agents: [child("gate", [need(token)])],
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -1218,8 +1234,8 @@ it.effect("runs a packed requirement from its own package when the host defines 
             hooks: [birth("package")],
           },
         ],
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -1230,12 +1246,16 @@ it.effect("gives a second requirement on one relationship a source the first cal
       id,
       hook: "after_thread_created",
       execute: async (_s, { source }) => {
-        if (source.kind !== "child") return
+        if (source.kind !== "child") {
+          return
+        }
         seen.push(`${id}:${source.relationshipName}:${source.package?.packageId}`)
         source.relationshipName = "edited"
-        if (source.package) source.package.packageId = "edited"
+        if (source.package) {
+          source.package.packageId = "edited"
+        }
       },
-    }),
+    })
   )
   return Effect.gen(function* () {
     yield* root()
@@ -1253,8 +1273,8 @@ it.effect("gives a second requirement on one relationship a source the first cal
             hooks,
           },
         ],
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -1262,7 +1282,7 @@ const treeCounts = SqlClient.use(
   (sql) => sql`SELECT
   (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
   (SELECT count(*) FROM thread_env) env, (SELECT count(*) FROM files) files, (SELECT count(*) FROM file_chunks) chunks,
-  (SELECT count(*) FROM queue) queued, (SELECT count(*) FROM subagent_waits) waits`,
+  (SELECT count(*) FROM queue) queued, (SELECT count(*) FROM subagent_waits) waits`
 )
 
 function fixtureInstallation(filename: string, directory = "subagents-parent-hooks-load-failure") {
@@ -1272,7 +1292,7 @@ function fixtureInstallation(filename: string, directory = "subagents-parent-hoo
 }
 
 const verifyFirstStart = (id: string, seq: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* verifyFirstStart() {
     const supervisor = yield* ThreadSupervisor
     yield* supervisor.control(id).wake
     yield* supervisor.settled(id)

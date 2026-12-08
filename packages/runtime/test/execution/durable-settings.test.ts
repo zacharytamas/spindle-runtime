@@ -14,7 +14,7 @@ import { exists, probe, query, queueFixtureArgs, setup, spawn } from "#runtime/t
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
-const family = Effect.gen(function* () {
+const family = Effect.gen(function* family() {
   const threads = yield* ThreadStore
   const sql = yield* SqlClient
   const { id } = yield* threads.createThread({ agentId: "assistant" })
@@ -28,8 +28,8 @@ const family = Effect.gen(function* () {
 // Delay only the return of the first committed admission. A second SQLite connection below
 // verifies the first queue row is already visible while the older sender is suspended.
 const pauseAfterCommit = (db: string) => {
-  const committed = barrier(),
-    resume = barrier()
+  const committed = barrier()
+  const resume = barrier()
   let first = true
   const paused = Layer.effect(
     RunStore,
@@ -40,15 +40,17 @@ const pauseAfterCommit = (db: string) => {
           store.admit(...args).pipe(
             Effect.tap(() =>
               Effect.suspend(() => {
-                if (!first) return Effect.void
+                if (!first) {
+                  return Effect.void
+                }
                 first = false
                 committed.release()
                 return Effect.promise(() => resume.opened)
-              }),
-            ),
+              })
+            )
           ),
-      }),
-    ),
+      })
+    )
   ).pipe(Layer.provideMerge(storeAt(db)))
   return { paused, committed, resume }
 }
@@ -57,7 +59,7 @@ const settingsRuntime = (db: string, stores = storeAt(db)) =>
   supervisorLayer({ stepCap: 4 }).pipe(Layer.provideMerge(Layer.merge(stores, Registry.layer(fixture("queue")))))
 const oneTool = call("echo", { text: "cap witness" })
 const fromPeer = (gate: string, db: string, id: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* fromPeer() {
     const proc = yield* spawn(gate, probe, [
       "queue-message",
       "--thread",
@@ -75,18 +77,18 @@ const fromPeer = (gate: string, db: string, id: string) =>
   })
 const resultOf = (threadId: string) =>
   SqlClient.use((sql) =>
-    Effect.gen(function* () {
+    Effect.gen(function* resultOf() {
       const roles = yield* sql<{ role: string }>`SELECT role FROM messages WHERE thread_id=${threadId} ORDER BY seq`
       return { reason: (yield* row(threadId))?.run_reason, roles: roles.map((m) => m.role) }
-    }),
+    })
   )
 const capped = { reason: "max_total_steps", roles: ["user", "assistant", "tool"] }
 
 const claimSiblings = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* claimSiblings() {
     const { gate, db, at } = yield* setup
     vi.stubEnv("SPINDLE_GATE_DIR", gate)
-    yield* Effect.gen(function* () {
+    yield* Effect.gen(function* claimSiblings() {
       const { root, first, second } = yield* family
       const supervisor = yield* ThreadSupervisor
       yield* supervisor.send(root, "set the cap", { stepCap: 1, turnCap: 7, retries: 2 })
@@ -100,9 +102,11 @@ const claimSiblings = () =>
         remote: capped,
       })
       const settings = (yield* row(root))?.settings_json
-      expect(typeof settings).toBe("string")
+      expect(settings).toBeTypeOf("string")
       expect(JSON.parse(String(settings))).toMatchObject({ stepCap: 1, turnCap: 7, retries: 2 })
-      for (const id of [first, second]) expect((yield* row(id))?.settings_json).toBeNull()
+      for (const id of [first, second]) {
+        expect((yield* row(id))?.settings_json).toBeNull()
+      }
     }).pipe(Effect.provide(settingsRuntime(db)), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
@@ -110,7 +114,7 @@ describe("durable tree settings", () => {
   it.live(
     "two processes with different defaults claim siblings with the step cap stored by the root send",
     claimSiblings,
-    30000,
+    30_000
   )
 
   it.live(
@@ -131,7 +135,7 @@ describe("durable tree settings", () => {
             const [old] = yield* query(
               db,
               "SELECT q.seq,t.* FROM queue q JOIN threads t ON t.id=q.thread_id WHERE t.id=?",
-              [root],
+              [root]
             )
             expect(old?.seq).toEqual(expect.any(Number))
             visible = old
@@ -156,6 +160,6 @@ describe("durable tree settings", () => {
           expect(visible?.settings_seq).toBe(visible?.seq)
         }).pipe(Effect.provide(settingsRuntime(db, paused)), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000
   )
 })

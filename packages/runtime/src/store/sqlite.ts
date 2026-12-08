@@ -1,7 +1,8 @@
 import { Clock, Context, Data, Effect, Layer, Schedule } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { type Database, database, marked } from "#runtime/store/database.ts"
+import { database, marked } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
@@ -42,7 +43,7 @@ const migrate = Effect.suspend(() => {
         threads,
         Effect.sync(() => {
           created = true
-        }),
+        })
       ),
       "0002_revision": revisions,
       "0003_claims": claims,
@@ -76,12 +77,13 @@ const migrate = Effect.suspend(() => {
 // by a pre-M4 CLI that failed on a moved database stays where it is.
 const moveRecord = (sql: SqlClient) =>
   sql.withTransaction(
-    Effect.gen(function* () {
+    Effect.gen(function* moveRecord() {
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema
         WHERE type = 'table' AND name IN ('effect_sql_migrations', 'spindle_migrations')`
-      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations")
+      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations") {
         yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
-    }),
+      }
+    })
   )
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
@@ -98,12 +100,16 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
 // Fix round 2, item A: 0017 commits a file its own migrator run created as scrubbed, so a peer that reads during that
 // file's first open does not make it refuse. Every upgraded file scrubs, even with no environment row.
 const scrub = (sql: SqlClient) =>
-  Effect.gen(function* () {
+  Effect.gen(function* scrub() {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
-    if (binding?.scrubbed !== 0) return
+    if (binding?.scrubbed !== 0) {
+      return
+    }
     yield* sql`VACUUM`
     const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
-    if (checkpoint?.busy !== 0) return yield* new ScrubUnfinished()
+    if (checkpoint?.busy !== 0) {
+      return yield* new ScrubUnfinished()
+    }
     yield* sql`UPDATE binding SET scrubbed = 1`
   })
 
@@ -113,7 +119,7 @@ const scrub = (sql: SqlClient) =>
 // native busy wait share one monotonic deadline, the connection's busy timeout. Quality review, finding 4: the timeout is
 // restored however the switch ends, so a caller that supplied the connection keeps its own.
 const walMode = (sql: SqlClient) =>
-  Effect.gen(function* () {
+  Effect.gen(function* walMode() {
     const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
     const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(timeout) * 1_000_000n
     const remaining = Effect.map(Clock.monotonicTimeNanos, (now) => Math.max(0, Number((deadline - now) / 1_000_000n)))
@@ -124,7 +130,7 @@ const walMode = (sql: SqlClient) =>
         while: (error) => error.reason._tag === "LockTimeoutError" && Effect.map(remaining, (millis) => millis > 0),
         schedule: Schedule.spaced("10 millis"),
       }),
-      Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`))),
+      Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)))
     )
   })
 
@@ -135,7 +141,7 @@ const stores = (db: Database) =>
     Context.add(MessageStore, makeMessageStore(db)),
     Context.add(RunStore, makeRunStore(db)),
     Context.add(FileStore, makeFileStore(db)),
-    Context.add(SubagentStore, makeSubagentStore(db)),
+    Context.add(SubagentStore, makeSubagentStore(db))
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so
@@ -151,7 +157,7 @@ export class ProjectBinding extends Context.Service<
 // after migrating, and binds it through ProjectBinding.
 export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
   Layer.effectContext(
-    Effect.gen(function* () {
+    Effect.gen(function* sealedLayer() {
       const sql = keyed(yield* SqlClient, key)
       // Both pragmas are per connection, and both SQLite clients hold one connection.
       yield* sql`PRAGMA foreign_keys = ON`
@@ -166,7 +172,7 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
-    }),
+    })
   )
 
 // A database opened without settings, as a :memory: database is, seals with the process's own key (rule 33).

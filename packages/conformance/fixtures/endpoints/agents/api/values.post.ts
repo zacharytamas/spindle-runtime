@@ -1,4 +1,5 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
+
 export default defineThreadEndpoint(
   async (req, state) => {
     const prior = await state.getValue("current")
@@ -14,5 +15,5 @@ export default defineThreadEndpoint(
       after: await state.getValue("current"),
     })
   },
-  { access: "public" },
+  { access: "public" }
 )

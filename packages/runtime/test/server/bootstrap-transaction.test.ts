@@ -15,9 +15,9 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 function blockingFixture(db: string) {
-  const announced = gate(),
-    waiting = gate(),
-    release = gate()
+  const announced = gate()
+  const waiting = gate()
+  const release = gate()
   const observed: Record<string, unknown>[][] = []
   const snapshot = (child: string) =>
     Effect.runPromise(
@@ -27,8 +27,8 @@ function blockingFixture(db: string) {
         FROM env_requests r JOIN threads t ON t.parent_id=r.parent_id
         JOIN subagents s ON s.reference=t.id JOIN subagent_waits w ON w.child=s.reference
         WHERE t.id=? AND w.outcome IS NULL`,
-        [child],
-      ),
+        [child]
+      )
     )
   const hook = defineHook({
     id: "observe",
@@ -66,7 +66,7 @@ function blockingFixture(db: string) {
   const worker = defineAgent({ name: "bootstrap_worker", sideA: { handler: "handle" }, sideB: { human: true } })
   const layer = makeLayer(
     { provider: new ScriptedProvider([]), agents: [parent, worker], hooks: [hook], handlers: { handle } },
-    { filename: db },
+    { filename: db }
   )
   return { announced, waiting, release, observed, layer }
 }
@@ -80,14 +80,14 @@ describe("blocking bootstrap", () => {
         return Effect.gen(function* () {
           const app = yield* open({}, "bootstrap_parent")
           const runs = yield* RunStore
-          const holder = crypto.randomUUID(),
-            flowId = crypto.randomUUID()
+          const holder = crypto.randomUUID()
+          const flowId = crypto.randomUUID()
           yield* runs.acquireHolder({ id: holder, pid: processId })
           yield* runs.claimDirect(app.id, { holder, flowId })
           const row = yield* seedPending(app.id, flowId)
           const { headers } = yield* credential
           const send = yield* Effect.forkScoped(
-            app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() })),
+            app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
           )
           yield* Effect.addFinalizer(() => Effect.sync(release.release))
           const both = Effect.promise(() => Promise.all([announced.opened, waiting.opened]))
@@ -105,7 +105,7 @@ describe("blocking bootstrap", () => {
           expect([done.status, yield* json(done)]).toEqual([201, { reference: child.id }])
         }).pipe(Effect.provide(layer))
       }),
-    15000,
+    15_000
   )
 })
 
@@ -130,9 +130,9 @@ const hookedLayer = (hook: ReturnType<typeof defineHook>, options?: Parameters<t
 
 describe("bootstrap deadline", () => {
   it.live("answers at the commit within the request deadline while the creation hook still runs", () => {
-    const entered = gate(),
-      release = gate(),
-      finished = gate()
+    const entered = gate()
+    const release = gate()
+    const finished = gate()
     const hook = defineHook({
       id: "slow",
       hook: "after_subagent_created",
@@ -178,9 +178,10 @@ describe("bootstrap deadline", () => {
       const boot = yield* app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect(boot.status).toBe(201)
       const limit = `did not settle within ${Duration.format(Duration.millis(50))}`
-      const cut = Effect.gen(function* () {
-        while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit)))
+      const cut = Effect.gen(function* cut() {
+        while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit))) {
           yield* Effect.sleep("20 millis")
+        }
       })
       // The default limit is 30 seconds, so a hook cut well before that ran under the configured one.
       const seen = yield* Effect.timeoutOption(cut, "3 seconds")

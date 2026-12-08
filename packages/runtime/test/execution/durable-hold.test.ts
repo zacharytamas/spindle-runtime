@@ -23,7 +23,7 @@ import { pending, pendingWake, polls, server } from "#runtime/test/execution/dur
 import { row, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
-const stoppedTree = Effect.gen(function* () {
+const stoppedTree = Effect.gen(function* stoppedTree() {
   const { gate, db, at } = yield* setup
   const run = yield* spindle(gate, [
     "run",
@@ -39,7 +39,7 @@ const stoppedTree = Effect.gen(function* () {
   yield* run.signal("SIGINT")
   yield* until(
     "first Ctrl-C acknowledged",
-    Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again"))),
+    Effect.sync(() => run.err.some((line) => line.includes("Press Ctrl-C again")))
   )
   const child = yield* Effect.gen(function* () {
     const child = yield* seedChild(id)
@@ -54,14 +54,14 @@ const stoppedTree = Effect.gen(function* () {
   return { id, db, child, holdAtStop }
 })
 
-const scriptOwner = Effect.gen(function* () {
+const scriptOwner = Effect.gen(function* scriptOwner() {
   const { gate, db, at } = yield* setup
   yield* (yield* FileSystem.FileSystem).writeFileString(
     at("local.json"),
     JSON.stringify({
       responses: [{ text: "installed locally" }],
       repeat: true,
-    }),
+    })
   )
   const owner = yield* chat(gate, ["assistant", "--db", db, ...queueFixtureArgs, "--script", at("local.json")])
   const id = yield* threadOf(owner)
@@ -73,12 +73,12 @@ const scriptOwner = Effect.gen(function* () {
 })
 
 const resumeStoppedChild = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* resumeStoppedChild() {
     const { id, db, child, holdAtStop } = yield* stoppedTree
     const fixture = treeSetup({
       byModel: { asker: { responses: [{ text: "child reply" }] }, lead: { responses: [{ text: "root reply" }] } },
     })
-    yield* Effect.gen(function* () {
+    yield* Effect.gen(function* resumeStoppedChild() {
       const supervisor = yield* ThreadSupervisor
       const sql = yield* SqlClient
       supervisor.control(id)
@@ -116,10 +116,10 @@ const resumeStoppedChild = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const checkScriptOwner = (ending: "orderly exit" | "process death") =>
-  Effect.gen(function* () {
+  Effect.gen(function* checkScriptOwner() {
     const { db, owner, id } = yield* scriptOwner
     const foreign = new ScriptedProvider(Array.from({ length: 4 }, () => ({ text: "foreign reply" })))
-    yield* Effect.gen(function* () {
+    yield* Effect.gen(function* checkScriptOwner() {
       const supervisor = yield* ThreadSupervisor
       const { child, whileLive } = yield* whileFrozen(
         owner,
@@ -140,10 +140,13 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
               hold: (yield* row(id))?.work_held,
             },
           }
-        }),
+        })
       )
-      if (ending === "orderly exit") yield* owner.end
-      else yield* owner.signal("SIGKILL")
+      if (ending === "orderly exit") {
+        yield* owner.end
+      } else {
+        yield* owner.signal("SIGKILL")
+      }
       const exit = yield* owner.exit
       expect(exit).toBe(ending === "orderly exit" ? 0 : -1)
       const atExit = (yield* row(id))?.work_held
@@ -161,7 +164,9 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
         whileLive: { calls: 0, hold: 0, pending: [{ content: "while alive", wake: 1 }] },
         after: { calls: 0, pending: expect.arrayContaining([{ content: "after exit", wake: 1 }]), hold: 1 },
       })
-      if (ending === "orderly exit") expect(atExit).toBe(1)
+      if (ending === "orderly exit") {
+        expect(atExit).toBe(1)
+      }
       yield* supervisor.send(id, "resume with this provider")
       yield* polls
       yield* settled(child)
@@ -174,14 +179,14 @@ describe("durable tree hold", () => {
   it.live(
     "a foreign scanner leaves the stopped root's child queued until a human sends to the tree",
     resumeStoppedChild,
-    30000,
+    30_000
   )
 
   for (const ending of ["orderly exit", "process death"] as const) {
     it.live(
       `a live --script tree refuses a foreign claim and is held after ${ending}`,
       () => checkScriptOwner(ending),
-      30000,
+      30_000
     )
   }
 })

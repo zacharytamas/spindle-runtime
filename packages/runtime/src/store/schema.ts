@@ -20,7 +20,7 @@ const loneSurrogates = /[\uD800-\uDFFF]/gu
 export function stored(value: string): string
 export function stored(value: string | null): string | null
 export function stored(value: string | null) {
-  return value === null ? null : value.replace(loneSurrogates, "\ufffd")
+  return value === null ? null : value.replaceAll(loneSurrogates, "\uFFFD")
 }
 
 // node:sqlite cuts a TEXT value at its first NUL when it reads it, so such a value is read as its bytes.
@@ -204,7 +204,7 @@ export const messageRow = (
   id: string,
   createdAt: number,
   message: NewMessage,
-  json: Pick<MessageRow, "attachments" | "metadata">,
+  json: Pick<MessageRow, "attachments" | "metadata">
 ): MessageRow & { readonly thread_id: string } => ({
   thread_id: threadId,
   id,
@@ -227,9 +227,11 @@ export const messageRow = (
   subagent_id: message.subagent_id ?? null,
 })
 
-export const callsIn = (toolCalls: Text): Array<{ readonly id: string; readonly name: string }> => {
+export const callsIn = (toolCalls: Text): { readonly id: string; readonly name: string }[] => {
   const parsed = Option.getOrUndefined(parsePayload(text(toolCalls)))
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(parsed)) {
+    return []
+  }
   return parsed.flatMap((entry: unknown) =>
     Predicate.isObject(entry) && typeof entry.id === "string"
       ? [
@@ -239,7 +241,7 @@ export const callsIn = (toolCalls: Text): Array<{ readonly id: string; readonly 
               Predicate.isObject(entry.function) && typeof entry.function.name === "string" ? entry.function.name : "",
           },
         ]
-      : [],
+      : []
   )
 }
 
@@ -293,7 +295,7 @@ const matchesMessage = Schema.is(
     metadata: Schema.optional(record),
     attachments: Schema.optional(Schema.mutable(Schema.Array(attachment))),
     subagent_id: Schema.optional(Schema.String),
-  }),
+  })
 )
 const isQueueMessage = (value: unknown): value is QueuedMessage => matchesMessage(value)
 const isQueueTool = Schema.is(
@@ -302,7 +304,7 @@ const isQueueTool = Schema.is(
     toolKind: Schema.optionalKey(Schema.Literals(["tool", "prompt", "agent", "lifecycle"])),
     args: record,
     side: Schema.optionalKey(Schema.NullOr(Schema.Literals(["a", "b"]))),
-  }),
+  })
 )
 const parsePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
@@ -314,10 +316,13 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
     Predicate.isObject(payload) &&
     typeof payload.agentName === "string" &&
     payload.agentName.length > 0
-  )
+  ) {
     return { ...position, kind: "agent", agentName: payload.agentName }
-  if (row.kind === "message" && isQueueMessage(payload)) return { ...position, kind: "message", message: payload }
-  if (row.kind === "tool" && isQueueTool(payload))
+  }
+  if (row.kind === "message" && isQueueMessage(payload)) {
+    return { ...position, kind: "message", message: payload }
+  }
+  if (row.kind === "tool" && isQueueTool(payload)) {
     return {
       ...position,
       kind: "tool",
@@ -326,4 +331,5 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
       args: payload.args,
       ...(payload.side !== undefined && { side: payload.side }),
     }
+  }
 }

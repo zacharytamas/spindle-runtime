@@ -11,26 +11,33 @@ const damaged = (caseName: string, key: string, otherKey: string, id: string) =>
     const good = await referenceSeal(caseName === "wrong key" ? otherKey : key, id, "TOKEN", token)
     const body = bytesOf(good.slice(3))
     switch (caseName) {
-      case "missing envelope":
+      case "missing envelope": {
         return token
-      case "malformed base64":
+      }
+      case "malformed base64": {
         return `v1.!${token}!`
-      case "malformed authenticated base64":
+      }
+      case "malformed authenticated base64": {
         return `v1.!${good.slice(3)}`
-      case "unknown version":
+      }
+      case "unknown version": {
         return `v2.${good.slice(3)}`
-      case "truncated tag":
+      }
+      case "truncated tag": {
         return `v1.${base64(body.slice(0, -1))}`
-      case "modified ciphertext":
+      }
+      case "modified ciphertext": {
         body[12] = (body[12] ?? 0) ^ 1
         return `v1.${base64(body)}`
-      default:
+      }
+      default: {
         return good
+      }
     }
   })
 
 const rejectsRow = <A, E extends Error>(read: Effect.Effect<A, E>, forbidden: readonly string[]) =>
-  Effect.gen(function* () {
+  Effect.gen(function* rejectsRow() {
     const result = yield* Effect.result(read)
     expect(result._tag, "row decoder returned unauthenticated text").toBe("Failure")
     if (Result.isFailure(result)) {
@@ -54,8 +61,8 @@ describe("authenticated thread_env reads", () => {
   ]) {
     it.effect(`rejects ${kind} in both row decoders with a value-free typed error`, () =>
       withDatabaseFile((db) => {
-        const key = randomKey(),
-          otherKey = randomKey()
+        const key = randomKey()
+        const otherKey = randomKey()
         return Effect.gen(function* () {
           const id = yield* seed(token)
           const store = yield* ThreadStore
@@ -65,7 +72,7 @@ describe("authenticated thread_env reads", () => {
           yield* rejectsRow(store.getEnv(id, "TOKEN"), forbidden)
           yield* rejectsRow(store.listEnv(id), forbidden)
         }).pipe(Effect.provide(opened(db, key)))
-      }),
+      })
     )
   }
 
@@ -83,12 +90,12 @@ describe("authenticated thread_env reads", () => {
             db,
             (sql) => sql`UPDATE thread_env
               SET sealed=(SELECT sealed FROM thread_env WHERE thread_id=${id} AND name='TOKEN')
-              WHERE thread_id=${target} AND name=${name}`,
+              WHERE thread_id=${target} AND name=${name}`
           )
           expect((yield* store.getEnv(id, "TOKEN"))?.value).toBe(token)
           yield* rejectsRow(store.getEnv(target, name), [token, key])
         }).pipe(Effect.provide(opened(db, key)))
-      }),
+      })
     )
   }
 })

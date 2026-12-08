@@ -1,16 +1,17 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   attempt,
   gate,
   ok,
   quiet,
-  type Scenario,
   shape,
   toolResults,
   using,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { echo } from "#conformance/scenarios/queue/fixtures.ts"
@@ -76,7 +77,9 @@ export const Q14: Scenario = {
       expect(await session.send(thread, "first")).toMatchObject({ status: "idle" })
       const handles = [await session.state(thread), await session.state(fresh)]
       const settled = await handles[0]?.status()
-      for (const handle of handles) expect(await handle.terminate()).toBeUndefined()
+      for (const handle of handles) {
+        expect(await handle.terminate()).toBeUndefined()
+      }
       const peer = await session.peer()
       try {
         const reopened = await peer.state(thread)
@@ -134,7 +137,7 @@ export const Q16: Scenario = {
         toolState = state
         injection = state.injectMessage({ role: "user", content: "from the tool" }).then(
           () => "stored",
-          (error: Error) => `rejected: ${error.message}`,
+          (error: Error) => `rejected: ${error.message}`
         )
         toolStarted.release()
         await new Promise(() => {})
@@ -154,7 +157,7 @@ export const Q16: Scenario = {
         expect(await injection).toMatch(/^rejected: /)
         await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/)
         expect((await session.messages(thread)).map((m) => m.content)).not.toContain("from the tool")
-      },
+      }
     )
   },
 }
@@ -209,7 +212,7 @@ export const Q35: Scenario = {
       await session.breakSettlement(thread)
       const reported = await session.send(thread, "go").then(
         (outcome) => outcome.status,
-        () => "rejected",
+        () => "rejected"
       )
       const stored = await session.inspect(thread)
       expect([stored.status.state, reported === "idle" ? "idle" : "a failure"]).toEqual(["running", "a failure"])
@@ -239,7 +242,7 @@ export const Q39: Scenario = {
   run: async (driver) => {
     const entered = gate()
     const leave = gate()
-    const ran: Array<string> = []
+    const ran: string[] = []
     const hold = defineTool({
       description: "Wait for the test",
       execute: async () => {
@@ -285,7 +288,7 @@ export const Q39: Scenario = {
           ])
           for (const result of results) {
             expect(result.content).toBe(
-              "Spindle lost the execution before it stored a result for this call. It does not know whether the tool ran, and it did not run the tool again.",
+              "Spindle lost the execution before it stored a result for this call. It does not know whether the tool ran, and it did not run the tool again."
             )
             expect(result.content).not.toContain("whether the tool finished")
           }
@@ -294,7 +297,7 @@ export const Q39: Scenario = {
           await peer.close()
         }
       },
-      {},
+      {}
     )
   },
 }

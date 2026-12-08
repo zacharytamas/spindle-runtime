@@ -1,5 +1,6 @@
-import { describe, expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { describe, expect, it, test } from "@effect/vitest"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Exit, Fiber, Latch, Layer, Scope } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -29,7 +30,7 @@ it.effect("the control poll settles a claim of its live holder with no execution
       id,
       { kind: "message", message: { role: "user", content: "queued" } },
       { holder: supervisor.holderId, flowId: "orphan" },
-      external,
+      external
     )
     expect((yield* supervisor.status(id)).state).toBe("running")
     yield* TestClock.adjust("250 millis")
@@ -40,19 +41,19 @@ it.effect("the control poll settles a claim of its live holder with no execution
     Effect.provide(
       Layer.merge(
         registryOf(project({ provider: new ScriptedProvider([]) })),
-        Layer.provideMerge(supervisorLayer(), inMemory),
-      ),
-    ),
-  ),
+        Layer.provideMerge(supervisorLayer(), inMemory)
+      )
+    )
+  )
 )
 
 const holderRows = SqlClient.use((sql) =>
-  Effect.map(sql<{ id: string }>`SELECT id FROM holders ORDER BY id`, (rows) => rows.map((row) => row.id)),
+  Effect.map(sql<{ id: string }>`SELECT id FROM holders ORDER BY id`, (rows) => rows.map((row) => row.id))
 )
 
 const withSupervisor = Layer.merge(
   registryOf(project({ provider: new ScriptedProvider([]) })),
-  Layer.provideMerge(supervisorLayer(), inMemory),
+  Layer.provideMerge(supervisorLayer(), inMemory)
 )
 
 // M1c-4 rule 2: a killed process that held no claim, such as an idle spindle chat, leaves a row the poll removes.
@@ -62,7 +63,7 @@ it.effect("the control poll removes the holder row of a dead process that holds 
     yield* SqlClient.use((sql) => sql`INSERT INTO holders (id, pid) VALUES ('dead', 2147483647)`)
     yield* TestClock.adjust("250 millis")
     expect(yield* holderRows).toEqual([supervisor.holderId])
-  }).pipe(Effect.provide(withSupervisor)),
+  }).pipe(Effect.provide(withSupervisor))
 )
 
 // The neighbor of rule 2 that passes today: the poll never removes a row whose process probes alive.
@@ -73,10 +74,10 @@ it.effect("the control poll keeps its own holder row and the row of a live pid w
     yield* SqlClient.use((sql) => sql`INSERT INTO holders (id, pid) VALUES ('reused', 1)`)
     yield* TestClock.adjust("250 millis")
     expect(yield* holderRows).toEqual([supervisor.holderId, "reused"].sort())
-  }).pipe(Effect.provide(withSupervisor)),
+  }).pipe(Effect.provide(withSupervisor))
 )
 
-for (const mode of ["control poll", "local replacement", "local termination", "supervisor close"] as const)
+for (const mode of ["control poll", "local replacement", "local termination", "supervisor close"] as const) {
   it.effect(`releases the outstanding callback on ${mode} before it returns`, () => {
     const entered = gate()
     const leave = gate()
@@ -114,17 +115,18 @@ for (const mode of ["control poll", "local replacement", "local termination", "s
         expect(sent.pollUnsafe(), "the sender settled while the tool was still blocked").toBeDefined()
         const delivery = yield* Fiber.join(sent)
         expect(delivery.outcome?.reason).toBe(
-          mode === "supervisor close" ? "aborted_by_user" : mode === "local termination" ? "aborted" : "execution_lost",
+          mode === "supervisor close" ? "aborted_by_user" : mode === "local termination" ? "aborted" : "execution_lost"
         )
       }).pipe(
         Effect.provideContext(service),
         Effect.ensuring(Effect.sync(leave.release)),
-        Effect.ensuring(Scope.close(scope, Exit.void)),
+        Effect.ensuring(Scope.close(scope, Exit.void))
       )
     }).pipe(Effect.provide(Layer.merge(registry, inMemory)))
   })
+}
 
-it("preserves the result prompt when termination closes a queued call", async () => {
+test("preserves the result prompt when termination closes a queued call", async () => {
   const entered = gate()
   const leave = gate()
   const wait = defineTool({
@@ -158,7 +160,7 @@ it("preserves the result prompt when termination closes a queued call", async ()
       } finally {
         leave.release()
       }
-    },
+    }
   )
 })
 
@@ -167,16 +169,16 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
     SqlClient.use((sql) =>
       Effect.map(
         sql<{ session_turns: number }>`SELECT session_turns FROM threads WHERE id = ${threadId}`,
-        (rows) => rows[0]?.session_turns,
-      ),
+        (rows) => rows[0]?.session_turns
+      )
     )
 
   const awaitLatchOrExit = <A, E>(latch: Latch.Latch, fiber: Fiber.Fiber<A, E>, label: string) =>
     Effect.raceFirst(
       latch.await,
       Effect.flatMap(Fiber.await(fiber), (exit) =>
-        Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.die(`execution settled before ${label}`),
-      ),
+        Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.die(`execution settled before ${label}`)
+      )
     )
 
   it.effect(
@@ -208,7 +210,7 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
             id,
             { kind: "message", message: { role: "user", content: "still queued" } },
             { holder: "other", flowId: "other" },
-            external,
+            external
           )
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-between', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-between' WHERE id = ${id}`
@@ -224,9 +226,9 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
           yield* Fiber.join(running)
         }).pipe(
           Effect.ensuring(Effect.sync(releaseB.release)),
-          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
         )
-      }),
+      })
   )
 
   it.effect(
@@ -285,7 +287,7 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
               r.message.prompt,
               r.message.content,
               r.callerSeq,
-            ]),
+            ])
           ).toEqual([
             ["b1", "success", "reviewer", "finished", bCaller?.seq],
             ["b2", "error", "reviewer", CLOSING.lost, bCaller?.seq],
@@ -294,9 +296,9 @@ describe("crash between turns and mid-step on side B (rules 12, §3)", () => {
           yield* Fiber.join(running)
         }).pipe(
           Effect.ensuring(Effect.sync(releaseOpen.release)),
-          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
         )
-      }),
+      })
   )
 })
 
@@ -306,16 +308,16 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
       Effect.map(
         sql<{ side_a_delivered_seq: number; side_b_delivered_seq: number; session_turns: number }>`
           SELECT side_a_delivered_seq, side_b_delivered_seq, session_turns FROM threads WHERE id = ${threadId}`,
-        (rows) => rows[0],
-      ),
+        (rows) => rows[0]
+      )
     )
 
   const awaitLatchOrExit = <A, E>(latch: Latch.Latch, fiber: Fiber.Fiber<A, E>, label: string) =>
     Effect.raceFirst(
       latch.await,
       Effect.flatMap(Fiber.await(fiber), (exit) =>
-        Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.die(`execution settled before ${label}`),
-      ),
+        Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.die(`execution settled before ${label}`)
+      )
     )
 
   it.effect(
@@ -324,7 +326,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
       Effect.gen(function* () {
         const entered = Latch.makeUnsafe()
         const release = gate()
-        const delivered: Array<string | null> = []
+        const delivered: (string | null)[] = []
         const gated = handlerOf(async (_state, message) => {
           delivered.push(message.content)
           if (message.content === "lost-turn") {
@@ -355,7 +357,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             id,
             { kind: "message", message: { role: "user", content: "still-queued" } },
             { holder: "other", flowId: "other" },
-            external,
+            external
           )
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-handler', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-handler' WHERE id = ${id}`
@@ -379,16 +381,16 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           expect(delivered).toEqual(["turn-1", "lost-turn", "still-queued", "after-crash"])
         }).pipe(
           Effect.ensuring(Effect.sync(release.release)),
-          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+          Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
         )
-      }),
+      })
   )
 
   it.effect(
     "rules 20, §3: crash before handler dequeue leaves the queue entry pending and delivered_seq at 0 so the next trigger delivers it once",
     () =>
       Effect.gen(function* () {
-        const delivered: Array<string | null> = []
+        const delivered: (string | null)[] = []
         const record = handlerOf(async (_state, message) => {
           delivered.push(message.content)
         })
@@ -407,7 +409,7 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             id,
             { kind: "message", message: { role: "user", content: "pre-dequeue" } },
             { holder: "dead-pre-dequeue", flowId: "lost-before-dequeue" },
-            external,
+            external
           )
           // Server rule 22: an external admission wakes its target, so the claim that takes it is a start claim.
           expect(admitted.claimed).toBe("start")
@@ -423,10 +425,10 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           expect((yield* sendMessage(id, "next")).outcome).toMatchObject({ status: "idle", reason: "handler_idle" })
           expect(delivered).toEqual(["pre-dequeue", "next"])
         }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
-      }),
+      })
   )
 
-  for (const mode of ["control poll", "local replacement", "local termination", "supervisor close"] as const)
+  for (const mode of ["control poll", "local replacement", "local termination", "supervisor close"] as const) {
     it.effect(`§3: releases a blocked handler callback on ${mode} before it returns`, () => {
       const entered = Latch.makeUnsafe()
       const leave = gate()
@@ -475,15 +477,16 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
               ? "aborted_by_user"
               : mode === "local termination"
                 ? "aborted"
-                : "execution_lost",
+                : "execution_lost"
           )
         }).pipe(
           Effect.provideContext(service),
           Effect.ensuring(Effect.sync(leave.release)),
-          Effect.ensuring(Scope.close(scope, Exit.void)),
+          Effect.ensuring(Scope.close(scope, Exit.void))
         )
       }).pipe(Effect.provide(Layer.merge(registry, inMemory)))
     })
+  }
 })
 
 describe("direct execution lifetimes, control poll, and crash recovery (rules 45, 50-53, 60)", () => {
@@ -493,25 +496,25 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
       Effect.flatMap(Fiber.await(fiber), (exit) =>
         Exit.isFailure(exit)
           ? Effect.failCause(exit.cause)
-          : Effect.die(`execution settled before ${label}: ${JSON.stringify(exit.value)}`),
-      ),
+          : Effect.die(`execution settled before ${label}: ${JSON.stringify(exit.value)}`)
+      )
     )
 
   const delayClaimDirect = (entered: Latch.Latch, release: Latch.Latch) =>
     Layer.effect(
       RunStore,
-      Effect.gen(function* () {
+      Effect.gen(function* delayClaimDirect() {
         const store = yield* RunStore
         const wrapped = { ...store } as Record<string, unknown>
         const original = wrapped.claimDirect
         if (typeof original === "function") {
-          wrapped.claimDirect = (...args: ReadonlyArray<unknown>) =>
+          wrapped.claimDirect = (...args: readonly unknown[]) =>
             Effect.tap(Reflect.apply(original, store, args) as Effect.Effect<unknown, unknown>, () =>
-              Effect.andThen(entered.open, release.await),
+              Effect.andThen(entered.open, release.await)
             )
         }
         return RunStore.of(wrapped as unknown as RunStore["Service"])
-      }),
+      })
     )
 
   it.effect(
@@ -557,11 +560,11 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]), tools: { work } })),
-              Layer.provideMerge(supervisorLayer(), storeWithDelay),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), storeWithDelay)
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -613,11 +616,11 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]), tools: { slow } })),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -662,11 +665,11 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]), tools: { validated } })),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -730,7 +733,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
             Effect.sync(() => {
               releaseHook.release()
               releaseTool.release()
-            }),
+            })
           ),
           Effect.provide(
             Layer.merge(
@@ -740,13 +743,13 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
                   tools: { stubborn },
                   hooks: [pauseHook],
                   agent: { hooks: ["pause_direct_write"] },
-                }),
+                })
               ),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -780,7 +783,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
             id,
             { kind: "message", message: { role: "user", content: "queued-during-direct" } },
             { holder: "other", flowId: "other" },
-            external,
+            external
           )
           yield* sql`INSERT INTO holders (id, pid) VALUES ('dead-direct', 2147483647)`
           yield* sql`UPDATE threads SET holder_id = 'dead-direct' WHERE id = ${id}`
@@ -805,11 +808,11 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([{ text: "recovered" }]), tools: { gated } })),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -853,7 +856,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           expect(yield* runs.recoverLost(id)).toEqual([id])
           expect(yield* runs.queueLength(id)).toBe(0)
           const results = (yield* messages.getMessages(id, { order: "asc", includeSilent: true })).messages.filter(
-            (m) => m.role === "tool",
+            (m) => m.role === "tool"
           )
           expect(results).toEqual([
             expect.objectContaining({
@@ -869,7 +872,7 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
           expect((yield* sendMessage(id, "next")).outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           expect(helperRuns).toBe(1)
           expect((yield* messages.getMessages(id, { order: "asc" })).messages.at(-1)?.content).toBe(
-            "primary-after-crash",
+            "primary-after-crash"
           )
         }).pipe(
           Effect.ensuring(Effect.sync(release.release)),
@@ -891,11 +894,11 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
                     helper.prompt,
                   ],
                   agents: [helper.agent],
-                }),
+                })
               ),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
 
         // Part 2: Crash BEFORE consumeQueued leaves kind='agent' pending so next trigger runs target agent.
@@ -938,12 +941,12 @@ describe("direct execution lifetimes, control poll, and crash recovery (rules 45
                     preHelper.prompt,
                   ],
                   agents: [preHelper.agent],
-                }),
+                })
               ),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
-      }),
+      })
   )
 })

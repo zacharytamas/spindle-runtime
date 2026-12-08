@@ -14,7 +14,9 @@ type Durable = Pick<ExecutionOptions, (typeof DURABLE)[number]>
 // provider, callbacks, loggers, and secrets stay in the process that holds them.
 const storedSettings = (settings: ExecutionOptions, local: string | undefined) => {
   const stored: Record<string, unknown> = {}
-  for (const key of DURABLE) if (settings[key] !== undefined) stored[key] = settings[key]
+  for (const key of DURABLE) {
+    if (settings[key] !== undefined) stored[key] = settings[key]
+  }
   return JSON.stringify(local === undefined ? stored : { ...stored, local })
 }
 
@@ -47,7 +49,9 @@ interface Printing {
 const once = (release: () => void) => {
   let done = false
   return () => {
-    if (done) return
+    if (done) {
+      return
+    }
     done = true
     release()
   }
@@ -61,13 +65,17 @@ const printingSets = () => {
   const lease = (root: string, entry: Printing) => {
     entry.live++
     return once(() => {
-      if (--entry.live === 0 && roots.get(root) === entry) roots.delete(root)
+      if (--entry.live === 0 && roots.get(root) === entry) {
+        roots.delete(root)
+      }
     })
   }
   return {
     install: (root: string, seq: number, secrets: Set<string> | undefined) => {
       const entry = roots.get(root) ?? { seq: -1, secrets, live: 0 }
-      if (entry.seq < seq) Object.assign(entry, { seq, secrets })
+      if (entry.seq < seq) {
+        Object.assign(entry, { seq, secrets })
+      }
       roots.set(root, entry)
       return lease(root, entry)
     },
@@ -127,20 +135,24 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string, per
 // its tree's printing set, and the set starts with every value its tree's admissions classified.
 export const runSecrets = (
   settings: ExecutionOptions,
-  { secrets, classified = [] }: { readonly secrets?: Set<string>; readonly classified?: ReadonlyArray<string> },
+  { secrets, classified = [] }: { readonly secrets?: Set<string>; readonly classified?: readonly string[] }
 ) => {
   const set =
     secrets && settings.secrets && secrets !== settings.secrets
       ? new LinkedSecrets(secrets, settings.secrets)
       : (secrets ?? settings.secrets ?? new Set())
-  for (const value of classified) set.add(value)
+  for (const value of classified) {
+    set.add(value)
+  }
   return set
 }
 
 // The settings a run reads: stored tool limits become the lookup the tools call.
 export const runSettings = (settings: ExecutionOptions): ExecutionOptions => {
   const limits = settings.toolLimits
-  if (limits === undefined) return settings
+  if (limits === undefined) {
+    return settings
+  }
   const named = new Map(Object.entries(limits.named ?? {}))
   return {
     ...settings,
@@ -165,6 +177,6 @@ export const withRunContext =
   }
 
 // The loggers of the command that runs this, and the console they write to.
-export const commandLogging = Effect.gen(function* () {
+export const commandLogging = Effect.gen(function* commandLogging() {
   return { loggers: yield* Effect.service(Logger.CurrentLoggers), console: yield* Effect.service(Console.Console) }
 })

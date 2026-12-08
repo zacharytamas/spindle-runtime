@@ -18,15 +18,21 @@ const changed = `SELECT EXISTS(SELECT 1 FROM threads WHERE parent_id = ?)
 
 prototype[method] = function (sql, ...args) {
   const statement = prepare.call(this, sql, ...args)
-  if (sql.trim().toUpperCase() !== "COMMIT" || seen.has(statement)) return statement
+  if (sql.trim().toUpperCase() !== "COMMIT" || seen.has(statement)) {
+    return statement
+  }
   seen.add(statement)
   const all = statement.all.bind(statement)
   statement.all = (...params) => {
     // A fresh child or a consumed request is enough: a split transaction must be visible to the test.
-    const touched = prepare.call(this, changed).get(parent, request).touched
-    if (touched && boundary === "before-commit") die()
+    const { touched } = prepare.call(this, changed).get(parent, request)
+    if (touched && boundary === "before-commit") {
+      die()
+    }
     const result = all(...params)
-    if (touched && boundary === "after-commit") die()
+    if (touched && boundary === "after-commit") {
+      die()
+    }
     return result
   }
   return statement

@@ -30,7 +30,7 @@ export const isDetail = Schema.is(
     text: optionalString,
     data: optionalString,
     format: optionalString,
-  }),
+  })
 )
 const unchanged = (text: string) => text
 
@@ -38,17 +38,22 @@ const unchanged = (text: string) => text
 // The URL is read as a URL parser reads it, and is sent in that form.
 const redactDataUrl = (text: string, redact: (text: string) => string) => {
   const url = parsedDataUrl(text)
-  if (url === undefined) return undefined
-  if (url.payload === undefined)
+  if (url === undefined) {
+    return undefined
+  }
+  if (url.payload === undefined) {
     return redact(url.fragment === undefined ? url.header : `${url.header}#${url.fragment}`)
+  }
   const fragment = url.fragment === undefined ? "" : `#${redact(url.fragment)}`
   return `${redact(url.header)},${url.payload}${fragment}`
 }
 
 export function projectPart<P extends ContentPart>(part: P, redact?: (text: string) => string): P
 export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
-  const type = part.type
-  if (type === "text") return { type, text: redact(part.text) }
+  const { type } = part
+  if (type === "text") {
+    return { type, text: redact(part.text) }
+  }
   if (type === "image_url") {
     const { url, detail } = part.image_url
     return {
@@ -58,13 +63,15 @@ export function projectPart(part: ContentPart, redact = unchanged): ContentPart 
   }
   const mediaType = redact(part.mediaType)
   const data = redactDataUrl(part.data, redact) ?? part.data
-  if (type === "image") return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+  if (type === "image") {
+    return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+  }
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }
 
 export function projectDetail(
   { type, text, data, id, format }: ProviderReasoningDetail,
-  redact = unchanged,
+  redact = unchanged
 ): ProviderReasoningDetail {
   return {
     type,
@@ -85,19 +92,19 @@ type ErrorPart = TextPart | ImagePart | ImageUrlPart
 // the images out, so no hook and no provider sees a field outside the package's types.
 export interface ErrorParts {
   readonly type: "error"
-  readonly parts: ReadonlyArray<ErrorPart>
+  readonly parts: readonly ErrorPart[]
 }
 export type AssembledMessage =
   | Exclude<ProviderMessage, ProviderToolMessage>
   | (Omit<ProviderToolMessage, "content"> & { readonly content: ProviderToolResultContent | ErrorParts })
 
-export const errorContent = (content: string | ReadonlyArray<ErrorPart>) =>
+export const errorContent = (content: string | readonly ErrorPart[]) =>
   typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
 
 const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
 const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
-  (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
+  (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string"
 )
 const objectText = Schema.declare((u): u is string => typeof u === "string" && Predicate.isObject(parseJson(u)))
 const call = Schema.Struct({
@@ -115,7 +122,7 @@ const message = Schema.Union([
     tool_calls: Schema.optional(Schema.Array(call)),
     reasoning_content: optionalString,
     reasoning_details: Schema.optional(
-      Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
+      Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u))))
     ),
   }),
   Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),
@@ -129,11 +136,13 @@ export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(message)))
 // gives its error as the first text part.
 export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
   switch (message.role) {
-    case "system":
+    case "system": {
       return { role: "system", content: message.content }
-    case "user":
+    }
+    case "user": {
       return { role: message.role, content: message.content }
-    case "assistant":
+    }
+    case "assistant": {
       return {
         role: "assistant",
         content: message.content ?? null,
@@ -150,11 +159,16 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
         ...(message.reasoning == null ? {} : { reasoning_content: message.reasoning }),
         ...(message.reasoningDetails === undefined ? {} : { reasoning_details: message.reasoningDetails }),
       }
+    }
     case "tool": {
-      const content = message.content
+      const { content } = message
       const link = { tool_call_id: message.toolCallId, name: message.toolName }
-      if (typeof content === "string" || Array.isArray(content)) return { role: "tool", ...link, content }
-      if (content.type === "text") return { role: "tool", ...link, content: content.text }
+      if (typeof content === "string" || Array.isArray(content)) {
+        return { role: "tool", ...link, content }
+      }
+      if (content.type === "text") {
+        return { role: "tool", ...link, content: content.text }
+      }
       return {
         role: "tool",
         ...link,
@@ -175,11 +189,13 @@ const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
 
 export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
   switch (message.role) {
-    case "system":
+    case "system": {
       return { role: "system", content: message.content }
-    case "user":
+    }
+    case "user": {
       return { role: "user", content: projectContent(message.content) }
-    case "assistant":
+    }
+    case "assistant": {
       return {
         role: "assistant",
         content: message.content ?? null,
@@ -189,7 +205,8 @@ export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
           ? { reasoningDetails: message.reasoning_details.map((d) => projectDetail(d)) }
           : {}),
       }
-    default:
+    }
+    default: {
       return {
         role: "tool",
         toolCallId: message.tool_call_id,
@@ -199,5 +216,6 @@ export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
             ? errorContent(projectContent(message.content))
             : projectContent(message.content),
       }
+    }
   }
 }

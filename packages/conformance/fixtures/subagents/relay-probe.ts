@@ -7,7 +7,9 @@ const kept = new Map<string, ThreadState>()
 export async function startProbe(parent: ThreadState) {
   const entry = parent.children[0]
   const child = entry && (await parent.getChildThread(entry.reference))
-  if (!child) throw new Error("Create a child before probing its handle")
+  if (!child) {
+    throw new Error("Create a child before probing its handle")
+  }
   await child.queueMessage({ role: "user", content: "admitted before hook expiry" })
   kept.set(parent.threadId, child)
 }

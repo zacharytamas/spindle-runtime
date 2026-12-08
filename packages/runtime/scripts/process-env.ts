@@ -7,8 +7,11 @@ export const processVariable = (name: string) => {
       process.env[name] = value
     },
     restore: () => {
-      if (saved === undefined) delete process.env[name]
-      else process.env[name] = saved
+      if (saved === undefined) {
+        delete process.env[name]
+      } else {
+        process.env[name] = saved
+      }
     },
   }
 }

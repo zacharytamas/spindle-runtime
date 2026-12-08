@@ -1,24 +1,16 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import {
-  callsOf,
-  counter,
-  history,
-  ok,
-  type Scenario,
-  sideOf,
-  stubTool,
-  toolResults,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { callsOf, counter, history, ok, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S12: Scenario = {
   name: "S12 validates arguments against the tool schema and runs execute only with the parsed values",
   requirements: ["f3a1cf30", "e2a1037e", "5522b4f9", "2cf0753e"],
   run: async (driver) => {
-    const received: Array<unknown> = []
+    const received: unknown[] = []
     const tools = {
       book: defineTool({
         description: "Book a room",
@@ -84,7 +76,7 @@ export const S13: Scenario = {
   name: "S13 never runs a call whose streamed arguments are not a JSON object and still runs its sibling",
   requirements: ["732b2d4b", "6a7975b1"],
   run: async (driver) => {
-    const seen: Array<string> = []
+    const seen: string[] = []
     const tools = {
       lookup: defineTool({
         description: "Look up",
@@ -314,7 +306,7 @@ export const S14b: Scenario = {
           ["c_prickly", "prickly", "error", "Reading the result of tool prickly threw: no result", null, {}],
           ["c_thrower", "thrower", "error", 'Tool thrower threw: {"reason":"quota","retry":false}', null, {}],
           ["c_fine", "fine", "success", "fine", null, {}],
-        ],
+        ]
       )
     })
     expect(history(provider.requests[1]).map(sideOf)).toEqual([
@@ -370,7 +362,7 @@ export const S14c: Scenario = {
       execute: async (_state, _call, result) => result,
     })
     // Hooks sections 5.3 and 5.4: the tool's own status picks the branch, whatever becomes of its data.
-    const branches: Array<unknown> = []
+    const branches: unknown[] = []
     const branch = (hook: "after_tool_call_success" | "after_tool_call_failure") =>
       defineHook({
         hook,
@@ -406,7 +398,7 @@ export const S14c: Scenario = {
           }
           expect(results[3]?.tool_status).toBe("error")
           expect(results[3]?.content).toContain("Spindle dropped the error data")
-        },
+        }
       )
     }
     expect(branches).toEqual([
@@ -472,12 +464,12 @@ export const S15: Scenario = {
       }),
       inspect: defineTool({
         description: "Invokes shape directly",
-        uses: ["shape"] as Array<string>,
+        uses: ["shape"] as string[],
         execute: async (state: ThreadState) =>
           ok(
             JSON.stringify(
-              await Promise.all(["structured", "refs"].map((variant) => state.invokeTool("shape", { variant }))),
-            ),
+              await Promise.all(["structured", "refs"].map((variant) => state.invokeTool("shape", { variant })))
+            )
           ),
       }),
     }
@@ -549,12 +541,12 @@ export const S16: Scenario = {
       hidden: defineTool({ description: "Not offered", execute: async () => hidden.tick(ok("hidden ran")) }),
       limited: defineTool({
         description: "Uses only visible",
-        uses: ["visible"] as Array<string>,
+        uses: ["visible"] as string[],
         execute: async (state) => ok(JSON.stringify(await asState(state).invokeTool("hidden", {}))),
       }),
       closed: defineTool({
         description: "Uses nothing",
-        uses: [] as Array<string>,
+        uses: [] as string[],
         execute: async (state) => ok(JSON.stringify(await asState(state).invokeTool("visible", {}))),
       }),
       open: defineTool({
@@ -595,7 +587,7 @@ export const S16: Scenario = {
         expect(JSON.parse(results.c_limited?.content ?? "{}").error).toContain("uses")
         expect(JSON.parse(results.c_closed?.content ?? "{}")).toMatchObject({ status: "error" })
         expect(JSON.parse(results.c_open?.content ?? "{}")).toEqual({ status: "success", result: "hidden ran" })
-      },
+      }
     )
     expect(provider.requests[0]?.tools?.map((tool) => tool.function.name)).toEqual([
       "visible",
@@ -625,7 +617,7 @@ export const S23: Scenario = {
           execute: async (_state, { text }) => ok(text),
         }),
       }
-      let stored: Array<unknown> = []
+      let stored: unknown[] = []
       await using(driver, { provider, tools }, async (session, thread) => {
         await session.send(thread, "go")
         stored = (await session.messages(thread)).map((m) => [m.role, m.content, m.tool_status, m.tool_calls])

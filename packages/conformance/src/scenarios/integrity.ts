@@ -1,4 +1,5 @@
-import { defineHook, defineTool, type LLMMessage, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { LLMMessage, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   callsOf,
@@ -6,22 +7,22 @@ import {
   history,
   holding,
   ok,
-  type Scenario,
   shape,
   sideOf,
   stubTool,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const CANARY = "sk-canary-0042"
 
-export const integrityScenarios: ReadonlyArray<Scenario> = [
+export const integrityScenarios: readonly Scenario[] = [
   {
     name: "I1 fails a before_create_message hook that changes an assistant message's tool calls and runs the calls the model returned",
     requirements: [],
     run: async (driver) => {
-      const ran: Array<string> = []
+      const ran: string[] = []
       const hooks = [
         defineHook({
           hook: "before_create_message",
@@ -113,22 +114,28 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
     name: "I4 fails a create hook that picks an id with a control character, over 255 characters, or holding a secret",
     requirements: [],
     run: async (driver) => {
-      const outcomes: Array<unknown> = []
+      const outcomes: unknown[] = []
       const idFor = async (state: ThreadState, content: string | null) => {
         switch (content) {
-          case "nul":
+          case "nul": {
             return "pre\u0000post"
-          case "delete":
+          }
+          case "delete": {
             return "pre\u007fpost"
-          case "long":
+          }
+          case "long": {
             return "x".repeat(256)
-          case "longest":
+          }
+          case "longest": {
             return "y".repeat(255)
+          }
           case "secret":
-          case "injected":
+          case "injected": {
             return `row-${await state.instanceEnv?.("CANARY")}`
-          default:
+          }
+          default: {
             return undefined
+          }
         }
       }
       const hooks = [
@@ -145,13 +152,14 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
         inject: defineTool({
           description: "Inject one message per kind of id",
           execute: async (state: ThreadState) => {
-            for (const content of ["nul", "delete", "long", "secret", "longest"])
+            for (const content of ["nul", "delete", "long", "secret", "longest"]) {
               outcomes.push(
                 await state.injectMessage({ role: "user", content }).then(
                   async (message) => [content, (await state.getMessage(message.id))?.id === message.id],
-                  (error: Error) => [content, error.message],
-                ),
+                  (error: Error) => [content, error.message]
+                )
               )
+            }
             return ok("injected")
           },
         }),
@@ -170,7 +178,7 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
           expect(stored.map((m) => m.id)).toContain("y".repeat(255))
           expect(shape(stored).filter(([role]) => role === "tool")).toEqual([["tool", "c1"]])
         },
-        { instanceEnv: { CANARY } },
+        { instanceEnv: { CANARY } }
       )
       const refused = (content: string) => [
         content,
@@ -223,7 +231,7 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
           })
           expect(firstToolResult(stored)?.metadata).toMatchObject({ error_code: "E_FAIL" })
         },
-        { instanceEnv: { CANARY } },
+        { instanceEnv: { CANARY } }
       )
     },
   },
@@ -265,7 +273,7 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
             expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
             expect(holding(outcome, CANARY)).toEqual([])
           },
-          { instanceEnv: { CANARY } },
+          { instanceEnv: { CANARY } }
         )
         expect(provider.requests).toHaveLength(1)
         expect(provider.requests[0]?.messages.at(-1)).toEqual({ role: "system", content: "key [redacted]" })
@@ -277,14 +285,14 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
     name: "I7 counts a prefilter_llm_history return with a hole or a reasoning detail of no provider shape as a failed hook",
     requirements: [],
     run: async (driver) => {
-      const returns: Array<(messages: Array<LLMMessage>) => Array<LLMMessage>> = [
+      const returns: ((messages: Array<LLMMessage>) => Array<LLMMessage>)[] = [
         (messages) => {
           const holed = [...messages]
           holed.length += 1
           return holed
         },
         (messages) => {
-          const parts: Array<unknown> = [{ type: "text", text: "a" }]
+          const parts: unknown[] = [{ type: "text", text: "a" }]
           parts.length += 1
           return [...messages, { role: "user", content: parts } as LLMMessage]
         },
@@ -332,7 +340,9 @@ export const integrityScenarios: ReadonlyArray<Scenario> = [
           hook: "before_create_message",
           id: "always_inject",
           execute: async (state, message) => {
-            if (message.role === "user") await state.injectMessage({ role: "user", content: "again" })
+            if (message.role === "user") {
+              await state.injectMessage({ role: "user", content: "again" })
+            }
             return message
           },
         }),

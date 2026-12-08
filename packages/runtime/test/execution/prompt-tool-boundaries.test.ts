@@ -5,20 +5,23 @@ import {
   definePrompt,
   defineProvider,
   defineTool,
-  type LLMMessage,
-  type LLMProviderInterface,
   ProviderError,
-  type ProviderRequest,
-  type ProviderStreamChunk,
   providerEnv,
-  type ThreadState,
-  type ToolResult,
+} from "@standardagents/spec"
+import type {
+  LLMMessage,
+  LLMProviderInterface,
+  ProviderRequest,
+  ProviderStreamChunk,
+  ThreadState,
+  ToolResult,
 } from "@standardagents/spec"
 import { ConfigProvider, Duration, Effect, Fiber, Layer } from "effect"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { attempt, gate, holding, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, holding, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { MaxPromptDepth } from "#runtime/execution/prompt-tool.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
@@ -39,7 +42,7 @@ const makeLayer = (
     readonly observe?: (event: ExecutionEvent) => Effect.Effect<void>
     readonly stores?: typeof inMemory
     readonly stepCap?: number
-  } = {},
+  } = {}
 ) =>
   Layer.mergeAll(
     registryOf(project(setup)),
@@ -47,31 +50,31 @@ const makeLayer = (
       supervisorLayer({
         ...(options.observe && { observe: options.observe }),
         ...(options.toolTimeout ? { toolTimeout: options.toolTimeout } : {}),
-        ...(options.stepCap !== undefined ? { stepCap: options.stepCap } : {}),
+        ...(options.stepCap === undefined ? {} : { stepCap: options.stepCap }),
       }),
-      options.stores ?? inMemory,
-    ),
+      options.stores ?? inMemory
+    )
   ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {}))))
 
 const waitForOrSettled = <A, E>(entered: ReturnType<typeof gate>, fiber: Fiber.Fiber<A, E>, label: string) =>
   Effect.raceFirst(
     Effect.as(
       Effect.promise(() => entered.opened),
-      true as const,
+      true as const
     ),
-    Effect.as(Fiber.await(fiber), false as const),
+    Effect.as(Fiber.await(fiber), false as const)
   ).pipe(
     Effect.tap((reached) =>
       Effect.sync(() => {
         expect(reached, `Execution settled before reaching ${label}`).toBe(true)
-      }),
+      })
     ),
-    Effect.asVoid,
+    Effect.asVoid
   )
 
 const stallingStreamProvider = (
   onStart: (signal: AbortSignal | undefined, request: ProviderRequest) => void,
-  initialChunks: ReadonlyArray<ProviderStreamChunk> = [],
+  initialChunks: readonly ProviderStreamChunk[] = []
 ): LLMProviderInterface => {
   const scripted = new ScriptedProvider([])
   return {
@@ -79,11 +82,16 @@ const stallingStreamProvider = (
     generate: scripted.generate.bind(scripted),
     stream: async (request) => {
       onStart(request.signal, request)
-      return (async function* (): AsyncGenerator<ProviderStreamChunk> {
-        for (const chunk of initialChunks) yield chunk
+      return (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
+        for (const chunk of initialChunks) {
+          yield chunk
+        }
         await new Promise<void>((resolve) => {
-          if (request.signal?.aborted) resolve()
-          else request.signal?.addEventListener("abort", () => resolve(), { once: true })
+          if (request.signal?.aborted) {
+            resolve()
+          } else {
+            request.signal?.addEventListener("abort", () => resolve(), { once: true })
+          }
         })
         throw new Error("aborted")
       })()
@@ -141,12 +149,12 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
-  for (const target of ["child", "wrapper"])
+  for (const target of ["child", "wrapper"]) {
     it.effect(`nested persistence failure escapes a ${target} call`, () => {
       let continued = false
       const failures: string[] = []
@@ -165,11 +173,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 ? Effect.fail(
                     target === "child"
                       ? new ThreadNotFound({ threadId: args[0] })
-                      : new SqlError({ reason: new UnknownError({ cause: "synthetic nested insert failure" }) }),
+                      : new SqlError({ reason: new UnknownError({ cause: "synthetic nested insert failure" }) })
                   )
                 : store.insertMessage(...args),
-          }),
-        ),
+          })
+        )
       ).pipe(Layer.provideMerge(inMemory))
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
@@ -212,16 +220,17 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 definePrompt({ name: "child", toolDescription: "run child", model: "scripted", prompt: "answer" }),
               ],
             },
-            { stores },
-          ),
-        ),
+            { stores }
+          )
+        )
       )
     })
+  }
 
   it.effect("termination at the store rejects an in-flight direct prompt before the control poll", () => {
-    const entered = gate(),
-      release = gate(),
-      returned = gate()
+    const entered = gate()
+    const release = gate()
+    const returned = gate()
     let invocation: string | undefined
     const provider = new ScriptedProvider([
       { toolCalls: [{ id: "parent", name: "wrapper", arguments: {} }] },
@@ -259,8 +268,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -295,7 +304,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               wrapper: defineTool({
                 description: "run child",
                 execute: async (state: ThreadState) => {
-                  if (entry === "invoked") return state.invokeTool("child", {})
+                  if (entry === "invoked") {
+                    return state.invokeTool("child", {})
+                  }
                   state.queueTool("child", {})
                   return ok("queued")
                 },
@@ -310,8 +321,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 env: { HOST: childDefault },
               }),
             ],
-          }),
-        ),
+          })
+        )
       )
     })
   }
@@ -348,8 +359,8 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               variables: [publicVariable("OUTER")],
             }),
           ],
-        }),
-      ),
+        })
+      )
     )
   })
 
@@ -367,7 +378,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       return Effect.gen(function* () {
         const registry = yield* Registry
         const broken = registry.definitions.find((definition) => definition.name === "broken")
-        if (!broken) throw new Error("missing fixture")
+        if (!broken) {
+          throw new Error("missing fixture")
+        }
         breakPrompt = () => {
           Reflect.deleteProperty(broken, "value")
         }
@@ -410,10 +423,10 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 },
               }),
             },
-          }),
-        ),
+          })
+        )
       )
-    },
+    }
   )
 
   it.effect("MaxPromptDepth zero refuses the first child before dispatch", () => {
@@ -434,17 +447,17 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       expect(rows.every((row) => row.depth === 0)).toBe(true)
     }).pipe(
       Effect.provide(makeLayer({ provider: outer, prompt: { tools: ["assistant"] } })),
-      Effect.provideService(MaxPromptDepth, 0),
+      Effect.provideService(MaxPromptDepth, 0)
     )
   })
 
   it.effect("timeout closes exactly its own call group before the sibling or outer run settles", () => {
-    const slow = gate(),
-      startSibling = gate(),
-      sibling = gate(),
-      finishSibling = gate(),
-      finishSlow = gate()
-    const done: Array<[string, string]> = []
+    const slow = gate()
+    const startSibling = gate()
+    const sibling = gate()
+    const finishSibling = gate()
+    const finishSlow = gate()
+    const done: [string, string][] = []
     const sub = new ScriptedProvider([
       {
         toolCalls: [
@@ -495,7 +508,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
       expect(done.slice(3)).toEqual([["shared", "success"]])
       expect(
-        (yield* storedMessages(thread.id)).messages.filter((m) => m.depth === 1 && m.role === "tool"),
+        (yield* storedMessages(thread.id)).messages.filter((m) => m.depth === 1 && m.role === "tool")
       ).toHaveLength(4)
     }).pipe(
       Effect.ensuring(
@@ -503,7 +516,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           startSibling.release()
           finishSibling.release()
           finishSlow.release()
-        }),
+        })
       ),
       Effect.provide(
         makeLayer(
@@ -545,16 +558,16 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               }),
             },
           },
-          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
-        ),
-      ),
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }
+        )
+      )
     )
   })
 
   it.effect("a nested provider handle passes the prompt deadline to a write hook and an invoked tool", () => {
-    const hookEntered = gate(),
-      toolEntered = gate(),
-      release = gate()
+    const hookEntered = gate()
+    const toolEntered = gate()
+    const release = gate()
     let write: Promise<string> | undefined
     let invoked: Promise<ToolResult> | undefined
     const outer = new ScriptedProvider([
@@ -566,7 +579,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       name: "captured",
       baseProvider: () => inner,
       createFetch: ({ state }) => {
-        if (!state) throw new Error("missing provider state")
+        if (!state) {
+          throw new Error("missing provider state")
+        }
         write = attempt(() => state.injectMessage({ role: "user", content: "write under deadline" }))
         invoked = state.invokeTool("slow_tool", {})
         return globalThis.fetch
@@ -626,9 +641,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               }),
             },
           },
-          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
-        ),
-      ),
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }
+        )
+      )
     )
   })
 
@@ -672,7 +687,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 ...(await Promise.all([
                   state.invokeTool("worker", { note: "initial" }),
                   state.invokeTool("worker", { note: "initial" }),
-                ])),
+                ]))
               )
               retained = await attempt(() => providerState?.getMessages())
               metadata.release()
@@ -685,9 +700,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         stepCap: 2,
         observe: (event) =>
           Effect.sync(() => {
-            if (event.type === "message") observed.push(event.message.id)
+            if (event.type === "message") {
+              observed.push(event.message.id)
+            }
           }),
-      },
+      }
     )
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
@@ -727,7 +744,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 ? errTool.content
                 : "unwound"
           return { text: summary }
-        }),
+        })
       )
       const directOuterProvider = new ScriptedProvider([
         { toolCalls: [{ id: "start_rec", name: "recur", arguments: { n: 1 } }] },
@@ -760,7 +777,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             return { toolCalls: [{ id: `mut_${mutualCalls}`, name: nextTool, arguments: {} }] }
           }
           return { text: `unwind-${mutualCalls}` }
-        }),
+        })
       )
       const mutualOuterProvider = new ScriptedProvider([
         { toolCalls: [{ id: "start_mut", name: "ping", arguments: {} }] },
@@ -827,7 +844,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           expect(depth8Err?.content ?? "").toMatch(/depth|recursion|limit/i)
         }).pipe(Effect.provide(mutualLive))
       })
-    },
+    }
   )
 
   it.effect(
@@ -860,7 +877,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             }),
           ],
         },
-        { stepCap: 3 },
+        { stepCap: 3 }
       )
 
       const abortEntered = gate()
@@ -957,7 +974,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             }),
           ],
         },
-        { instanceEnv: { AUTH_SEC: leakedSecret } },
+        { instanceEnv: { AUTH_SEC: leakedSecret } }
       )
 
       return Effect.gen(function* () {
@@ -995,7 +1012,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           expect(holding(resilientOuterProvider.requests, leakedSecret)).toEqual([])
         }).pipe(Effect.provide(resilientLive))
       })
-    },
+    }
   )
 
   it.effect(
@@ -1059,7 +1076,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           description: "Verifies outer execution knows secrets learned inside nested prompt",
           execute: async (state: ThreadState) => {
             checks.outerQueueSecret = await attempt(() =>
-              state.queueTool("verify_outer_learned", { leak: innerRuntimeSecret }),
+              state.queueTool("verify_outer_learned", { leak: innerRuntimeSecret })
             )
             return ok(`outer-echo ${innerRuntimeSecret} ${providerSecret}`)
           },
@@ -1118,7 +1135,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             SUB_PROVIDER_KEY: providerSecret,
             INST_TEXT: instanceTextVal,
           },
-        },
+        }
       )
 
       return Effect.gen(function* () {
@@ -1151,14 +1168,14 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(stored.find((m) => m.tool_call_id === "c_short_env")?.tool_status).toBe("error")
         expect(stored.find((m) => m.tool_call_id === "c_inst_env")?.tool_status).toBe("error")
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
     "secrets.md §3.5 rules 2 & 13: final check redacts all four roles on nested prompt requests and refuses broken nested tool groups with a redacted error ToolResult without calling the inner provider or failing the outer run",
     () => {
       const secret = "sk-nested-final-987654"
-      const observedRequests: Array<ProviderRequest> = []
+      const observedRequests: ProviderRequest[] = []
       const validSubProvider = new ScriptedProvider([{ text: "nested valid done" }])
       const brokenSubProvider = new ScriptedProvider([])
       const outerProvider = new ScriptedProvider([
@@ -1184,7 +1201,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           id: "nested_all_roles_secret",
           execute: async (state, messages) => {
             const s = await state.env("NESTED_SEC")
-            const extra: Array<LLMMessage> = [
+            const extra: LLMMessage[] = [
               ...messages,
               { role: "user", content: `u=${s}` },
               {
@@ -1263,7 +1280,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             }),
           ],
         },
-        { instanceEnv: { NESTED_SEC: secret } },
+        { instanceEnv: { NESTED_SEC: secret } }
       )
 
       return Effect.gen(function* () {
@@ -1312,7 +1329,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(invokedBrokenResult?.error ?? "").toMatch(/missing tool result|Invalid model request/i)
         expect(holding(invokedBrokenResult, secret)).toEqual([])
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect(
@@ -1322,13 +1339,13 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         const directEntered = gate()
         let directSignal: AbortSignal | undefined
         let cleanupRead = false
-        const directDoneEvents: Array<ToolResult> = []
+        const directDoneEvents: ToolResult[] = []
         const directStallProvider = stallingStreamProvider(
           (signal) => {
             directSignal = signal
             directEntered.release()
           },
-          [{ type: "tool-call-start", id: "streamed_inner_1", name: "inner_noop" }],
+          [{ type: "tool-call-start", id: "streamed_inner_1", name: "inner_noop" }]
         )
         const directOuterProvider = new ScriptedProvider([
           { toolCalls: [{ id: "c_slow_sub", name: "slow_sub", arguments: {} }] },
@@ -1388,9 +1405,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                   }),
                 ],
               },
-              { toolTimeout: (name) => (name === "slow_sub" ? Duration.millis(50) : undefined) },
-            ),
-          ),
+              { toolTimeout: (name) => (name === "slow_sub" ? Duration.millis(50) : undefined) }
+            )
+          )
         )
 
         const parentEntered = gate()
@@ -1416,11 +1433,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           yield* waitForOrSettled(innerToolEntered, sent, "inner_waiter inside inherited sub")
           yield* TestClock.adjust("39 millis")
           expect(
-            yield* Effect.promise(() => innerToolState?.getValue("live-check") ?? Promise.resolve("missing")),
+            yield* Effect.promise(() => innerToolState?.getValue("live-check") ?? Promise.resolve("missing"))
           ).toBeNull()
           yield* TestClock.adjust("1 millis")
           expect(yield* Effect.promise(() => attempt(() => innerToolState?.setValue("late-inner", true)))).toBe(
-            "HandleExpired",
+            "HandleExpired"
           )
           innerToolLeave.release()
           const delivery = yield* Fiber.join(sent)
@@ -1437,7 +1454,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             Effect.sync(() => {
               parentContinue.release()
               innerToolLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeLayer(
@@ -1474,9 +1491,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                   }),
                 ],
               },
-              { toolTimeout: (name) => (name === "bounded_parent" ? Duration.millis(100) : undefined) },
-            ),
-          ),
+              { toolTimeout: (name) => (name === "bounded_parent" ? Duration.millis(100) : undefined) }
+            )
+          )
         )
 
         const shorterEntered = gate()
@@ -1538,11 +1555,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                     : name === "fast_cap_sub"
                       ? Duration.millis(40)
                       : undefined,
-              },
-            ),
-          ),
+              }
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -1628,7 +1645,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
           expect(result, `${label} should return an error ToolResult`).toMatchObject({ status: "error" })
           expect(result?.error ?? "", `${label} should name the caller/parent limit`).toMatch(/caller|parent/i)
           expect(result?.error ?? "", `${label} should not return the old function-tools-only stub`).not.toMatch(
-            /function tools only/i,
+            /function tools only/i
           )
         }
 
@@ -1644,9 +1661,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         })
         const nested = stored.filter((m) => m.depth === 1)
         expect(nested.length).toBeGreaterThanOrEqual(1)
-        for (const row of nested) expect(row.parent_id).toBe(modelCaller?.id)
+        for (const row of nested) {
+          expect(row.parent_id).toBe(modelCaller?.id)
+        }
       }).pipe(Effect.provide(live))
-    },
+    }
   )
 
   it.effect("a prompt tool result redacts a secret that needs escaping inside its tool-call arguments", () => {
@@ -1689,17 +1708,17 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             ],
             tools: { echo: defineTool({ description: "echo", execute: async () => ok("echoed") }) },
           },
-          { instanceEnv: { SUB_SEC: secret } },
-        ),
-      ),
+          { instanceEnv: { SUB_SEC: secret } }
+        )
+      )
     )
   })
 
   it.effect("timeout cleanup delivers tool_call_done once to each done hook a stalled one kept waiting", () => {
-    const stalled = gate(),
-      release = gate()
+    const stalled = gate()
+    const release = gate()
     const first: string[] = []
-    const second: Array<[string, string]> = []
+    const second: [string, string][] = []
     const sub = new ScriptedProvider([
       { toolCalls: [{ id: "inner", name: "ok", arguments: {} }] },
       { text: "worker done" },
@@ -1756,9 +1775,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             ],
             tools: { ok: defineTool({ description: "ok", execute: async () => ok("completed") }) },
           },
-          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) },
-        ),
-      ),
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(50) : undefined) }
+        )
+      )
     )
   })
 
@@ -1824,11 +1843,11 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 }),
               },
             },
-            { instanceEnv: { SUB_SEC: secret } },
-          ),
-        ),
+            { instanceEnv: { SUB_SEC: secret } }
+          )
+        )
       )
-    },
+    }
   )
 
   it.effect("a message a tool queues inside a nested prompt is stored after the outer tool result at depth 0", () => {
@@ -1874,13 +1893,13 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
               },
             }),
           },
-        }),
-      ),
+        })
+      )
     )
   })
 
   it.live("a nested prompt past its deadline sends no further model request", () => {
-    const done: Array<[string, string]> = []
+    const done: [string, string][] = []
     const sub = new ScriptedProvider([
       {
         toolCalls: [
@@ -1936,15 +1955,17 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 execute: async (_state, call, result) => {
                   done.push([call.id, result.status])
                   const until = Date.now() + 650
-                  if (call.id === "first") while (Date.now() < until);
+                  if (call.id === "first") {
+                    while (Date.now() < until);
+                  }
                 },
               }),
             ],
             tools: { ok: defineTool({ description: "ok", execute: async () => ok("completed") }) },
           },
-          { toolTimeout: (name) => (name === "worker" ? Duration.millis(500) : undefined) },
-        ),
-      ),
+          { toolTimeout: (name) => (name === "worker" ? Duration.millis(500) : undefined) }
+        )
+      )
     )
   })
 })

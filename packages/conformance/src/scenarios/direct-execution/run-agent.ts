@@ -1,4 +1,5 @@
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
 import {
@@ -9,16 +10,8 @@ import {
   usingDirectPeer,
 } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
-import {
-  attempt,
-  gate,
-  history,
-  ok,
-  quiet,
-  type Scenario,
-  sideOf,
-  waitForAdmission,
-} from "#conformance/scenarios/harness.ts"
+import { attempt, gate, history, ok, quiet, sideOf, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const runValidationAndTermination = async (driver: RuntimeDriver) => {
@@ -90,7 +83,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
       expect(await peer.inspect(thread)).toEqual(snapshot)
       expect(snapshot.queue).toEqual([])
     },
-    { hookTimeoutMs: 60 },
+    { hookTimeoutMs: 60 }
   )
 }
 
@@ -173,7 +166,7 @@ const runAtRestAndPackedNamespace = async (driver: RuntimeDriver) => {
         content: "primary-2",
         prompt: "assistant",
       })
-    },
+    }
   )
 
   // Rule 54: packed entry agent resolves from global, internal agent rejects with SetupError from global.
@@ -221,7 +214,7 @@ export const DE09: Scenario = {
   requirements: [],
   run: async (driver) => {
     // Part 1: Tool queues a message, then runAgent("one"), then runAgent("two") -> strict FIFO, pause before agent entry.
-    const order: Array<string> = []
+    const order: string[] = []
     const primaryProvider = new ScriptedProvider([
       { toolCalls: [{ id: "c_sched", name: "schedule_agents", arguments: {} }] },
       (req) => {
@@ -282,7 +275,7 @@ export const DE09: Scenario = {
         expect((await session.state(thread)).agentId).toBe("assistant")
         expect(await session.send(thread, "next")).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(order.at(-1)).toBe("primary-next-send")
-      },
+      }
     )
 
     // Part 2: External peer calls runAgent while primary run holds the thread -> queues without concurrent flow.
@@ -290,7 +283,7 @@ export const DE09: Scenario = {
     const release = gate()
     let inFlight = 0
     let overlapped = false
-    const extOrder: Array<string> = []
+    const extOrder: string[] = []
     const hold = gatedTool(entered, release, () => {
       inFlight += 1
       extOrder.push("primary-tool-start")
@@ -305,7 +298,9 @@ export const DE09: Scenario = {
     ])
     const extTargetProvider = new ScriptedProvider([
       () => {
-        if (inFlight > 0) overlapped = true
+        if (inFlight > 0) {
+          overlapped = true
+        }
         extOrder.push("target-ran")
         return { text: "target-finished" }
       },
@@ -345,7 +340,7 @@ export const DE09: Scenario = {
         expect(overlapped).toBe(false)
         expect(extOrder).toEqual(["primary-tool-start", "primary-reply", "target-ran"])
         expect((await peer.state(thread)).agentId).toBe("assistant")
-      },
+      }
     )
   },
 }
@@ -354,8 +349,8 @@ export const DE10: Scenario = {
   name: "DE10 (rule 59) runAgent targeting a handler-only agent settles handler_idle on empty queue and keeps the override active for a following queued message",
   requirements: [],
   run: async (driver) => {
-    const receivedSingle: Array<string | null> = []
-    const receivedDual: Array<string> = []
+    const receivedSingle: (string | null)[] = []
+    const receivedDual: string[] = []
     const single_handler = handlerOf(async (state, message) => {
       receivedSingle.push(message.content)
       await state.setValue("handled_by", "single_handler")
@@ -413,7 +408,7 @@ export const DE10: Scenario = {
         await running
         await waitForAdmission(
           async () =>
-            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0,
+            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0
         )
         expect(receivedSingle).toEqual(["for-single"])
         expect(receivedDual).toEqual(["a:for-dual", "b:from-dual-a"])
@@ -423,7 +418,7 @@ export const DE10: Scenario = {
         // Next send returns to primary agent.
         expect(await session.send(thread, "check-owner")).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect((await session.messages(thread)).at(-1)?.content).toBe("primary-still-owner")
-      },
+      }
     )
   },
 }

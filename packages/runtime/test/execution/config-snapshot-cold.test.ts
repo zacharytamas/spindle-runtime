@@ -7,7 +7,8 @@ import { cross } from "#runtime/execution/authority.ts"
 import { originOf, synchronously } from "#runtime/execution/call-context.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { external, type Thread } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { entries, fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
@@ -55,7 +56,7 @@ const coldSetup = (births: string[]) => ({
   ],
 })
 
-const persisted = Effect.gen(function* () {
+const persisted = Effect.gen(function* persisted() {
   const store = yield* ThreadStore
   const threads: Thread[] = []
   for (const [agentId, prompt] of [
@@ -66,7 +67,9 @@ const persisted = Effect.gen(function* () {
     ["recipient", "other"],
   ] as const) {
     const thread = yield* store.createThread({ agentId })
-    if (prompt) yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })
+    if (prompt) {
+      yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })
+    }
     yield* store.setEnv(thread.id, "TARGET_POLICY", `row-${agentId}-${prompt ?? "alone"}`, "text", external)
     threads.push(thread)
   }
@@ -76,7 +79,7 @@ const persisted = Effect.gen(function* () {
 })
 
 const firstWrite = (prior: Effect.Success<typeof persisted>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* firstWrite() {
     const { removed, threads } = prior
     // Only the unregistered target is visited before the write. All five registered identities belong to its chain.
     const [source, ...others] = threads
@@ -89,12 +92,12 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         names: new Set(),
         chain: others.map((t) => ({ threadId: t.id, origin: external })),
       },
-      removed,
+      removed
     )
     const store = yield* ThreadStore
     const origin = originOf(authority)
     expect.assert(origin.kind === "handle" && origin.fullSet)
-    const fullSet = origin.fullSet
+    const { fullSet } = origin
     let classified: string[] = []
     const resolve = vi.spyOn(yield* Registry, "resolve")
     try {
@@ -106,9 +109,9 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
             Effect.tap(fullSet(sql), (values) =>
               Effect.sync(() => {
                 classified = [...values].sort()
-              }),
+              })
             ),
-        }),
+        })
       )
       expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toEqual([])
     } finally {
@@ -125,11 +128,11 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         "row-recipient-alone",
         "row-recipient-assistant",
         "row-recipient-other",
-      ].sort(),
+      ].sort()
     )
   })
 
-for (const entry of entries)
+for (const entry of entries) {
   describe(entry, () => {
     it.effect("the first write classifies every plain and handoff identity in one commit", () =>
       Effect.gen(function* () {
@@ -137,7 +140,7 @@ for (const entry of entries)
         const prior = yield* Effect.provide(persisted, database)
         const births: string[] = []
         const config = ConfigProvider.make((path) =>
-          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
+          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined
         )
         yield* fromRegistry(
           entry,
@@ -149,8 +152,9 @@ for (const entry of entries)
             const root = yield* createThread("assistant")
             expect(births).toEqual([root.id])
           }),
-          Layer.succeedContext(database),
+          Layer.succeedContext(database)
         )
-      }),
+      })
     )
   })
+}

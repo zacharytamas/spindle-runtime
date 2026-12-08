@@ -6,19 +6,19 @@ const directive = new RegExp(`(?:^|[^\\w])${"@effect"}-diagnostics(?:-next-line)
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 
-const suppressionLines = (source: string): ReadonlyArray<number> =>
+const suppressionLines = (source: string): readonly number[] =>
   source.split("\n").flatMap((line, index) => (directive.test(line) ? [index + 1] : []))
 
-const collectSources = (
-  root: string,
-): Effect.Effect<ReadonlyArray<string>, unknown, FileSystem.FileSystem | Path.Path> =>
+const collectSources = (root: string): Effect.Effect<readonly string[], unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const entries = yield* fs.readDirectory(root)
-    const found: Array<string> = []
+    const found: string[] = []
     for (const entry of entries) {
-      if (skippedDirectories.has(entry)) continue
+      if (skippedDirectories.has(entry)) {
+        continue
+      }
       const full = path.join(root, entry)
       const info = yield* fs.stat(full)
       if (info.type === "Directory") {
@@ -39,7 +39,9 @@ describe("Effect diagnostic suppression ban", () => {
       `/* ${tag} returnEffectInGen:warning */`,
       `/** ${tag} globalDateInEffect:off */`,
     ]
-    for (const sample of samples) expect(suppressionLines(sample)).toEqual([1])
+    for (const sample of samples) {
+      expect(suppressionLines(sample)).toEqual([1])
+    }
     expect(suppressionLines("const clean = Effect.succeed(1)")).toEqual([])
   })
 
@@ -53,11 +55,11 @@ describe("Effect diagnostic suppression ban", () => {
         files,
         (file) =>
           Effect.map(fs.readFileString(file), (source) =>
-            suppressionLines(source).map((line) => `${path.relative(root, file)}:${line}`),
+            suppressionLines(source).map((line) => `${path.relative(root, file)}:${line}`)
           ),
-        { concurrency: "unbounded" },
+        { concurrency: "unbounded" }
       )
       expect(findings.flat()).toEqual([])
-    }).pipe(Effect.provide(PlatformLive)),
+    }).pipe(Effect.provide(PlatformLive))
   )
 })

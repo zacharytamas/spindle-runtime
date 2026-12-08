@@ -1,6 +1,8 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, ok, rolesFor, type Scenario, SIDES, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, rolesFor, SIDES, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { contents } from "#conformance/scenarios/messages/fixtures.ts"
@@ -12,13 +14,15 @@ export const M8: Scenario = {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
       let elsewhere: ThreadState | undefined
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const hooks = [
         defineHook({
           hook: "after_system_message",
           id: "write_elsewhere",
           execute: async (state) => {
-            if (seen.length === 0) await elsewhere?.injectMessage({ role: human, content: "before the snapshot" })
+            if (seen.length === 0) {
+              await elsewhere?.injectMessage({ role: human, content: "before the snapshot" })
+            }
             seen.push(["system hook", contents(state.execution?.messageHistory ?? [])])
             return null
           },
@@ -67,7 +71,7 @@ export const M8: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toEqual(["go", "before the snapshot"])
           expect(contents(history(provider.requests[1]))).toContain("during the tool")
-        },
+        }
       )
     }
   },
@@ -80,13 +84,15 @@ export const M8b: Scenario = {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
       let writeElsewhere = async (_content: string) => {}
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const hooks = [
         defineHook({
           hook: "after_system_message",
           id: "write_elsewhere",
           execute: async () => {
-            if (seen.length === 0) await writeElsewhere("before the snapshot")
+            if (seen.length === 0) {
+              await writeElsewhere("before the snapshot")
+            }
             return null
           },
         }),
@@ -126,7 +132,7 @@ export const M8b: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toEqual(["go", "before the snapshot"])
           expect(contents(history(provider.requests[1]))).toContain("during the tool")
-        },
+        }
       )
     }
   },
@@ -138,7 +144,7 @@ export const M8c: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       let elsewhere: ThreadState | undefined
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const edit = async (content: string) => {
         const first = (await elsewhere?.getMessages({ order: "asc" }))?.messages[0]
         await elsewhere?.updateMessage(first?.id ?? "", { content })
@@ -148,7 +154,9 @@ export const M8c: Scenario = {
           hook: "after_system_message",
           id: "edit_elsewhere",
           execute: async (state) => {
-            if (state.execution?.stepCount === 1) await edit("go, edited before the snapshot")
+            if (state.execution?.stepCount === 1) {
+              await edit("go, edited before the snapshot")
+            }
             return null
           },
         }),
@@ -195,7 +203,7 @@ export const M8c: Scenario = {
             ["filter", ["go, edited before the snapshot", null, "observed"]],
           ])
           expect(contents(history(provider.requests[1]))).toContain("go, edited before the snapshot")
-        },
+        }
       )
     }
   },
@@ -208,7 +216,7 @@ export const M8d: Scenario = {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
       let elsewhere: ThreadState | undefined
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const remove = async (content: string) => {
         const found = (await elsewhere?.getMessages({ order: "asc" }))?.messages.find((m) => m.content === content)
         await elsewhere?.deleteMessage(found?.id ?? "")
@@ -218,7 +226,9 @@ export const M8d: Scenario = {
           hook: "after_system_message",
           id: "delete_elsewhere",
           execute: async (state) => {
-            if (state.execution?.stepCount === 1) await remove("deleted before the snapshot")
+            if (state.execution?.stepCount === 1) {
+              await remove("deleted before the snapshot")
+            }
             return null
           },
         }),
@@ -268,7 +278,7 @@ export const M8d: Scenario = {
           ])
           expect(contents(history(provider.requests[0]))).toContain("deleted before the snapshot")
           expect(contents(history(provider.requests[1]))).toEqual(["go", null, "observed"])
-        },
+        }
       )
     }
   },

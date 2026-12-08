@@ -2,7 +2,8 @@ import { Data, Effect, FileSystem, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { keyId, open, openClassifications, openFor, seal, sealClassifications, sealFor } from "#platform"
 import type { ThreadEnv } from "#runtime/store/model.ts"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
 // Design note section 8, rules 31 to 35: every thread_env value is sealed in its own row. This module is the only code
@@ -69,12 +70,15 @@ const setting = (settings: KeySettings, name: string) => {
 // Rule 33: the key the settings name, undefined when neither is set. A file may end in one newline. Audit fix round 1,
 // findings 3 and 5: the refusal never names the setting's value, which may be a key pasted there, and the file's bytes
 // are decoded with any byte order mark kept, so a mark fails the canonical check.
-const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
+const decodeKey = Effect.fnUntraced(function* decodeKey(settings: KeySettings) {
   const inline = yield* setting(settings, DIRECT)
   const file = yield* setting(settings, FROM_FILE)
-  if (inline !== undefined && file !== undefined)
+  if (inline !== undefined && file !== undefined) {
     return yield* new InvalidEncryptionKey({ reason: `set ${DIRECT} or ${FROM_FILE}, not both` })
-  if (file === undefined) return inline === undefined ? undefined : yield* parsed(inline, DIRECT)
+  }
+  if (file === undefined) {
+    return inline === undefined ? undefined : yield* parsed(inline, DIRECT)
+  }
   const fs = yield* FileSystem.FileSystem
   const bytes = yield* fs
     .readFile(file)
@@ -89,7 +93,9 @@ export const processKey = crypto.getRandomValues(new Uint8Array(32))
 // Rule 33: settings that are not a key refuse whatever the database. A file database needs one.
 export const databaseKey = (filename: string, settings: KeySettings) =>
   Effect.flatMap(decodeKey(settings), (key) => {
-    if (filename === ":memory:") return Effect.succeed(processKey)
+    if (filename === ":memory:") {
+      return Effect.succeed(processKey)
+    }
     return key === undefined
       ? Effect.fail(new InvalidEncryptionKey({ reason: `a file database needs ${DIRECT} or ${FROM_FILE}` }))
       : Effect.succeed(key)
@@ -104,7 +110,9 @@ export const keyed = (sql: SqlClient, key: Uint8Array) => {
 }
 const keyOf = (sql: SqlClient) => {
   const key = keys.get(sql)
-  if (key === undefined) throw new Error("Spindle used thread_env through a client that no store opened")
+  if (key === undefined) {
+    throw new Error("Spindle used thread_env through a client that no store opened")
+  }
   return key
 }
 
@@ -114,14 +122,15 @@ export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: s
 
 // Follow-up items 10 and 16: the classifications a tree's outstanding work needs, sealed on its root for their own
 // purpose (M4-3b fix round 1, F4), so neither this envelope nor a thread_env row's opens in the other's place.
-export const sealClassified = (sql: SqlClient, rootId: string, values: ReadonlyArray<string>) =>
+export const sealClassified = (sql: SqlClient, rootId: string, values: readonly string[]) =>
   sealClassifications(keyOf(sql), rootId, JSON.stringify(values))
 
 // A root's classifications that do not open are a defect: the run that needs them must not start without them.
-export const openClassified = (sql: SqlClient, rootId: string, envelope: string): ReadonlyArray<string> => {
+export const openClassified = (sql: SqlClient, rootId: string, envelope: string): readonly string[] => {
   const values: unknown = JSON.parse(openClassifications(keyOf(sql), rootId, envelope))
-  if (!Array.isArray(values) || !everyIndex(values, (value) => typeof value === "string"))
+  if (!Array.isArray(values) || !everyIndex(values, (value) => typeof value === "string")) {
     throw new Error(`the classifications of thread ${rootId} are not a list of strings`)
+  }
   return values
 }
 
@@ -140,7 +149,7 @@ export const sealRequestScope = (
   sql: SqlClient,
   requestId: string,
   part: string,
-  record: Readonly<Record<string, string>>,
+  record: Readonly<Record<string, string>>
 ) => sealFor(keyOf(sql), requestScope(requestId, part), JSON.stringify(record))
 export const openRequestScope = (sql: SqlClient, requestId: string, part: string, envelope: string) =>
   stringsOf(openFor(keyOf(sql), requestScope(requestId, part), envelope), requestId)
@@ -148,22 +157,26 @@ export const openRequestScope = (sql: SqlClient, requestId: string, part: string
 // Fix round 1, F8: the attachment selector of a refused create as its caller named it, which may hold a classified
 // value, so a POST resolves the files the caller named and never a redacted spelling.
 const requestFiles = (requestId: string) => ["spindle/env-request-files/v1", requestId]
-export const sealRequestFiles = (sql: SqlClient, requestId: string, files: ReadonlyArray<unknown>) =>
+export const sealRequestFiles = (sql: SqlClient, requestId: string, files: readonly unknown[]) =>
   sealFor(keyOf(sql), requestFiles(requestId), JSON.stringify(files))
-export const openRequestFiles = (sql: SqlClient, requestId: string, envelope: string): ReadonlyArray<unknown> => {
+export const openRequestFiles = (sql: SqlClient, requestId: string, envelope: string): readonly unknown[] => {
   const files: unknown = JSON.parse(openFor(keyOf(sql), requestFiles(requestId), envelope))
-  if (!Array.isArray(files)) throw new Error(`the sealed files of request ${requestId} are not an array`)
+  if (!Array.isArray(files)) {
+    throw new Error(`the sealed files of request ${requestId} are not an array`)
+  }
   return files
 }
 
 // An envelope that opens to anything but an object of strings is a defect, so no partial map reaches a transfer.
 const stringsOf = (plaintext: string, requestId: string): Readonly<Record<string, string>> => {
   const values: unknown = JSON.parse(plaintext)
-  if (typeof values !== "object" || values === null || Array.isArray(values))
+  if (typeof values !== "object" || values === null || Array.isArray(values)) {
     throw new Error(`the sealed values of request ${requestId} are not an object`)
+  }
   const entries = Object.entries(values)
-  if (!everyIndex(entries, ([, value]) => typeof value === "string"))
+  if (!everyIndex(entries, ([, value]) => typeof value === "string")) {
     throw new Error(`the sealed values of request ${requestId} are not all strings`)
+  }
   return Object.fromEntries(entries)
 }
 
@@ -195,43 +208,53 @@ export const envRows = (sql: SqlClient, threadId: string, name?: string) =>
     sql<SealedRow>`SELECT ${sql.literal(columns)} FROM thread_env
       WHERE ${name === undefined ? sql`thread_id = ${threadId}` : sql`thread_id = ${threadId} AND name = ${name}`}
       ORDER BY name`,
-    (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 }),
+    (rows) => Effect.forEach(rows, (row) => Effect.fromResult(openRow(keyOf(sql), row)), { concurrency: 1 })
   )
 
 // Rule 33: the identifier binding records, and the check of the key against it. Before migrating, a database without
 // binding has nothing to compare. After migrating, binding must name this key.
 export const boundId = (sql: SqlClient) => keyId(keyOf(sql))
 export const checkBinding = (sql: SqlClient, when: "before" | "after") =>
-  Effect.gen(function* () {
+  Effect.gen(function* checkBinding() {
     if (
       when === "before" &&
       (yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0
-    )
+    ) {
       return
+    }
     const rows = yield* sql<{ key_id: string }>`SELECT key_id FROM binding`
-    if (rows.length !== 1 || rows[0]?.key_id !== boundId(sql)) return yield* new EncryptionKeyMismatch()
+    if (rows.length !== 1 || rows[0]?.key_id !== boundId(sql)) {
+      return yield* new EncryptionKeyMismatch()
+    }
   })
 
 // Server rule 23: a database belongs to the project whose canonical root first opened it. A recorded root refuses
 // another, read before migrating and again after, so nothing is written for a refused open. A command that loads no
 // project passes no root.
 export const checkProject = (sql: SqlClient, root: string | undefined) =>
-  Effect.gen(function* () {
-    if (root === undefined) return
-    if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) return
+  Effect.gen(function* checkProject() {
+    if (root === undefined) {
+      return
+    }
+    if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) {
+      return
+    }
     // A binding from before 0018 has no project_root column, so the row is read whole.
     const recorded = (yield* sql<Record<string, unknown>>`SELECT * FROM binding`)[0]?.project_root
-    if (typeof recorded === "string" && recorded !== root) return yield* new ProjectMismatch({ recorded })
+    if (typeof recorded === "string" && recorded !== root) {
+      return yield* new ProjectMismatch({ recorded })
+    }
   })
 
 // Audit finding 9: the first project records its root only once the command has loaded it. Of two first opens that
 // race, the one whose transaction waited reads the other's root and refuses.
 export const bindProject = (sql: SqlClient, root: string) =>
   sql.withTransaction(
-    Effect.gen(function* () {
+    Effect.gen(function* bindProject() {
       yield* sql`UPDATE binding SET project_root = ${root} WHERE project_root IS NULL`
       const [row] = yield* sql<{ project_root: string }>`SELECT project_root FROM binding`
-      if (row !== undefined && row.project_root !== root)
+      if (row !== undefined && row.project_root !== root) {
         return yield* new ProjectMismatch({ recorded: row.project_root })
-    }),
+      }
+    })
   )

@@ -11,16 +11,16 @@ const allowed = new Set([
   "packages/runtime/test/cli/queue.test.ts",
 ])
 
-const collectSources = (
-  root: string,
-): Effect.Effect<ReadonlyArray<string>, unknown, FileSystem.FileSystem | Path.Path> =>
+const collectSources = (root: string): Effect.Effect<readonly string[], unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const entries = yield* fs.readDirectory(root)
-    const found: Array<string> = []
+    const found: string[] = []
     for (const entry of entries) {
-      if (skippedDirectories.has(entry)) continue
+      if (skippedDirectories.has(entry)) {
+        continue
+      }
       const full = path.join(root, entry)
       const info = yield* fs.stat(full)
       if (info.type === "Directory") {
@@ -32,7 +32,7 @@ const collectSources = (
     return found
   })
 
-const localSites = (source: string): ReadonlyArray<string> =>
+const localSites = (source: string): readonly string[] =>
   source.split("\n").flatMap((line, index) => {
     const match = localLayer.exec(line)
     return match ? [`${index + 1}:${match[1]}`] : []
@@ -42,11 +42,11 @@ describe("shared storeAt and inMemory layers", () => {
   it("detects a local storeAt or inMemory layer helper", () => {
     expect(
       localSites(
-        "const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))",
-      ),
+        "const storeAt = (filename: string) => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename }))))"
+      )
     ).toEqual(["1:storeAt"])
     expect(
-      localSites('const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))'),
+      localSites('const inMemory = () => Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))')
     ).toEqual(["1:inMemory"])
     expect(localSites('import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"')).toEqual([])
   })
@@ -62,12 +62,14 @@ describe("shared storeAt and inMemory layers", () => {
         (file) =>
           Effect.map(fs.readFileString(file), (source) => {
             const relative = path.relative(root, file)
-            if (allowed.has(relative)) return []
+            if (allowed.has(relative)) {
+              return []
+            }
             return localSites(source).map((site) => `${relative}:${site}`)
           }),
-        { concurrency: "unbounded" },
+        { concurrency: "unbounded" }
       )
       expect(findings.flat()).toEqual([])
-    }).pipe(Effect.provide(PlatformLive)),
+    }).pipe(Effect.provide(PlatformLive))
   )
 })

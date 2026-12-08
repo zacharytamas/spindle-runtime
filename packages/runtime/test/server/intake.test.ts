@@ -9,12 +9,12 @@ import { appLayer, body, failed, json, open } from "#runtime/test/server/app.ts"
 const invoked = (id: string) => ThreadStore.use((s) => s.getValue(id, "invoked"))
 const runState = (id: string) =>
   SqlClient.use((sql) =>
-    Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state),
+    Effect.map(sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id=${id}`, ([row]) => row?.run_state)
   )
 const streamRequest = (
   url: string,
   pull: (c: ReadableStreamDefaultController<Uint8Array>) => void,
-  headers?: Record<string, string>,
+  headers?: Record<string, string>
 ) => {
   const init = {
     method: "POST",
@@ -37,11 +37,15 @@ describe("request intake", () => {
             `http://test/threads/${app.id}/input`,
             (c) => {
               pulls++
-              if (declared) return
+              if (declared) {
+                return
+              }
               c.enqueue(new Uint8Array(pulls === 1 ? [1, 2, 3, 4] : [5]))
-              if (pulls > 2) c.close()
+              if (pulls > 2) {
+                c.close()
+              }
             },
-            declared ? { "content-length": "5" } : {},
+            declared ? { "content-length": "5" } : {}
           )
           const r = yield* Effect.promise(() => app.handle(req))
           expect([r.status, yield* json(r), yield* invoked(app.id), pulls]).toEqual([
@@ -50,7 +54,7 @@ describe("request intake", () => {
             null,
             declared ? 0 : 2,
           ])
-        }).pipe(Effect.provide(appLayer())),
+        }).pipe(Effect.provide(appLayer()))
     )
   }
 
@@ -61,17 +65,19 @@ describe("request intake", () => {
       const r = yield* Effect.promise(() =>
         app.handle(
           streamRequest(`http://test/threads/${app.id}/input`, (c) => {
-            if (!sent) c.enqueue(new Uint8Array([1]))
+            if (!sent) {
+              c.enqueue(new Uint8Array([1]))
+            }
             sent = true
-          }),
-        ),
+          })
+        )
       )
       expect([r.status, yield* json(r), yield* invoked(app.id)]).toEqual([
         408,
         body("body_timeout", "Request body timed out."),
         null,
       ])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -89,7 +95,7 @@ describe("accepted request bodies", () => {
         { bytes: [0, 255, 128, 1], method: "POST", header: "opaque" },
         true,
       ])
-    }).pipe(Effect.provide(appLayer())),
+    }).pipe(Effect.provide(appLayer()))
   )
 })
 
@@ -110,15 +116,16 @@ describe("request ownership", () => {
         yield* until("late settlement", exists(at("settling")))
         expect(yield* (yield* FileSystem.FileSystem).readFileString(at("settling"))).toBe("true")
         // M4-3b fix round 1, F13: the late line holds the route key, the thread and the status the caller got.
-        if (mode === "reject")
+        if (mode === "reject") {
           yield* until(
             "fixed late rejection log",
             Effect.sync(() =>
               logs.some((line) =>
-                ["GET /fault/[]", app.id, "status 504", "late_endpoint_rejection"].every((s) => line.includes(s)),
-              ),
-            ),
+                ["GET /fault/[]", app.id, "status 504", "late_endpoint_rejection"].every((s) => line.includes(s))
+              )
+            )
           )
+        }
         const next = yield* app.call("public")
         expect([next.status, yield* json(next)]).toEqual([200, { caller: null, threadAccess: false }])
         expect(logs.join("\n")).not.toContain(marker)
@@ -143,7 +150,7 @@ describe("request ownership", () => {
       yield* touch(at("release"))
       yield* until(
         "the late line",
-        Effect.sync(() => logs.some((line) => line.includes("late_endpoint_rejection"))),
+        Effect.sync(() => logs.some((line) => line.includes("late_endpoint_rejection")))
       )
       const line = logs.find((line) => line.includes("late_endpoint_rejection")) ?? ""
       expect([line.includes(`GET /fault/[] thread ${app.id} disconnected`), line.includes("status")]).toEqual([
@@ -166,8 +173,9 @@ describe("request ownership", () => {
         const request = new Request(`http://test/threads/${app.id}/fault/stream`, { signal: leave.signal })
         const response = yield* Effect.forkChild(Effect.promise(() => app.handle(request)))
         yield* until("the handler", exists(at("entered")))
-        if (ending === "disconnect") leave.abort()
-        else {
+        if (ending === "disconnect") {
+          leave.abort()
+        } else {
           const r = yield* Fiber.join(response)
           expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         }
@@ -180,7 +188,7 @@ describe("request ownership", () => {
           cancelled = yield* exists(at("cancelled"))
         }
         expect(cancelled).toBe(true)
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
     )
   }
 
@@ -194,7 +202,7 @@ describe("request ownership", () => {
         expect([r.status, yield* json(r)]).toEqual([500, failed])
       }
       const line = logs.find((line) =>
-        ["GET /fault/[]", app.id, "500", "endpoint_failed"].every((s) => line.includes(s)),
+        ["GET /fault/[]", app.id, "500", "endpoint_failed"].every((s) => line.includes(s))
       )
       expect(line).toBeDefined()
       expect(logs.join("\n")).not.toContain(marker)
@@ -216,8 +224,9 @@ describe("request ownership", () => {
         const response = yield* Effect.forkChild(Effect.promise(() => app.handle(request)))
         yield* until("the tool to start", exists(at("tool-entered")))
         expect(yield* runState(app.id)).toBe("running")
-        if (ending === "disconnect") leave.abort()
-        else {
+        if (ending === "disconnect") {
+          leave.abort()
+        } else {
           const r = yield* Fiber.join(response)
           expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
         }
@@ -229,7 +238,7 @@ describe("request ownership", () => {
         expect({ state, released: yield* exists(at("tool-release")) }).toEqual({ state: "idle", released: false })
         yield* touch(at("tool-release"))
         yield* until("the tool to finish", exists(at("tool-done")))
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer()))
     )
   }
 })

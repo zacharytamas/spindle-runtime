@@ -1,14 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool, type HandlerDefinition, type ThreadState } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { HandlerDefinition, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
-import {
-  type HandlerRunOutcome,
-  type HandlerSetup,
-  handlerOf,
-  handlerProject,
-} from "#conformance/scenarios/handlers/fixtures.ts"
+import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import type { HandlerRunOutcome, HandlerSetup } from "#conformance/scenarios/handlers/fixtures.ts"
 import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
@@ -24,7 +21,7 @@ type HandlerExecutionOptions = ExecutionOptions & { readonly turnCap?: number }
 const countingStore = (reads: { count: number }) =>
   Layer.effect(
     MessageStore,
-    Effect.gen(function* () {
+    Effect.gen(function* countingStore() {
       const store = yield* MessageStore
       return MessageStore.of({
         ...store,
@@ -34,16 +31,16 @@ const countingStore = (reads: { count: number }) =>
             return store.history(threadId)
           }),
       })
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
 
 const runHandler = (
   setup: HandlerSetup,
   content: string,
   options?: HandlerExecutionOptions,
-  defaults?: HandlerExecutionOptions,
+  defaults?: HandlerExecutionOptions
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* runHandler() {
     const thread = yield* createThread(setup.agent?.name ?? "relay")
     const delivery = yield* sendMessage(thread.id, content, options as ExecutionOptions)
     return { threadId: thread.id, delivery, outcome: delivery.outcome as HandlerRunOutcome | undefined }
@@ -51,9 +48,9 @@ const runHandler = (
     Effect.provide(
       Layer.merge(
         registryOf(handlerProject(setup)),
-        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory),
-      ),
-    ),
+        Layer.provideMerge(supervisorLayer(defaults as ExecutionOptions), inMemory)
+      )
+    )
   )
 
 describe("handler runtime loading, turnCap, stopSession, and performance guard", () => {
@@ -74,13 +71,13 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             sideB: { human: true },
             handlers: { plain: unbranded },
           },
-          "go",
+          "go"
         )
         expect(called).toBe(false)
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
         expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/i)
         expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/i)
-      }),
+      })
   )
 
   it.effect("rule 13: validates turnCap options and enforces supervisor default turnCap on handler x handler", () =>
@@ -107,14 +104,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           })
         }
       }).pipe(
-        Effect.provide(Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory))),
+        Effect.provide(Layer.merge(registryOf(handlerProject(setup)), Layer.provideMerge(supervisorLayer(), inMemory)))
       )
 
       // Supervisor default turnCap stops uncapped handler x handler ping-pong with max_total_turns.
       const { outcome } = yield* runHandler(setup, "go", undefined, { turnCap: 4 })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_total_turns", steps: 0, modelCalls: [] })
       expect(outcome?.handlerCalls).toHaveLength(4)
-    }),
+    })
   )
 
   it.effect(
@@ -128,8 +125,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           const restMessage = yield* Effect.promise(() =>
             rest.stopSession().then(
               () => "resolved",
-              (error: unknown) => (error instanceof Error ? error.message : String(error)),
-            ),
+              (error: unknown) => (error instanceof Error ? error.message : String(error))
+            )
           )
           expect(restMessage).not.toBe("resolved")
           expect(restMessage).not.toMatch(/not available in this version/i)
@@ -137,9 +134,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider: new ScriptedProvider([]) })),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
 
         // Invalid options passed to stopSession() during an active execution reject cleanly.
@@ -173,9 +170,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           Effect.provide(
             Layer.merge(
               registryOf(project({ provider, tools: { check_stop } })),
-              Layer.provideMerge(supervisorLayer(), inMemory),
-            ),
-          ),
+              Layer.provideMerge(supervisorLayer(), inMemory)
+            )
+          )
         )
 
         // Rule 14.1 vs 14.2: cooperative stop() called before stopSession() settles aborted, not state_stop_session.
@@ -189,10 +186,10 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             sideB: { human: true },
             handlers: { stop_then_session },
           },
-          "go",
+          "go"
         )
         expect(outcome).toMatchObject({ status: "idle", reason: "aborted", steps: 0 })
-      }),
+      })
   )
 
   it.effect(
@@ -200,14 +197,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     () =>
       Effect.gen(function* () {
         const measure = (seedCount: number) =>
-          Effect.gen(function* () {
+          Effect.gen(function* measure() {
             const reads = { count: 0 }
             let totalSql = 0
             const observeSql: Statement.Transformer = (statement) => {
               totalSql += 1
               return Effect.succeed(statement)
             }
-            const seen: Array<string | null> = []
+            const seen: (string | null)[] = []
             const fast_handler = handlerOf(async (_state, message) => {
               seen.push(message.content)
             })
@@ -223,16 +220,16 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
                 Array.from({ length: seedCount }, (_, index) => ({
                   role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
                   content: `seeded ${index}`,
-                })),
+                }))
               )
               const { outcome } = yield* sendMessage(thread.id, "live").pipe(
-                Effect.provideService(Statement.CurrentTransformer, observeSql),
+                Effect.provideService(Statement.CurrentTransformer, observeSql)
               )
               return outcome
             }).pipe(
               Effect.provide(
-                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads))),
-              ),
+                Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), countingStore(reads)))
+              )
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
             expect(seen).toEqual(["live"])
@@ -244,11 +241,11 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(short.totalSql).toBeGreaterThan(0)
         expect(long.totalSql).toBe(short.totalSql)
         expect([short.historyReads, long.historyReads]).toEqual([0, 0])
-      }),
+      })
   )
 
   it.effect("intra-execution updateMessage and deleteMessage keep buffered peer-handler deliveries in sync", () => {
-    const received: Array<{ id: string; content: string | null; metadata: unknown }> = []
+    const received: { id: string; content: string | null; metadata: unknown }[] = []
     let secondId = ""
     let deletedId = ""
     const writer = handlerOf(async (state) => {
@@ -287,14 +284,17 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   it.effect(
     "after_create_message edits and deletes on a queued inbound message take effect before handler delivery",
     () => {
-      const received: Array<{ content: string | null; metadata: unknown }> = []
+      const received: { content: string | null; metadata: unknown }[] = []
       const revise = defineHook({
         hook: "after_create_message",
         id: "revise_inbound",
         execute: async (state, message) => {
-          if (message.content === "edit-me")
+          if (message.content === "edit-me") {
             await state.updateMessage(message.id, { content: "edited", metadata: { fromHook: true } })
-          if (message.content === "delete-me") await state.deleteMessage(message.id)
+          }
+          if (message.content === "delete-me") {
+            await state.deleteMessage(message.id)
+          }
         },
       })
       const receiver = handlerOf(async (_state, message) => {
@@ -321,7 +321,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         })
         expect(received).toEqual([{ content: "edited", metadata: { fromHook: true } }])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
-    },
+    }
   )
 
   describe("a replacement that reuses a deleted message's id is not delivered in its place", () => {
@@ -333,12 +333,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     })
 
     it.effect("on a queued inbound message", () => {
-      const received: Array<string | null> = []
+      const received: (string | null)[] = []
       const swap = defineHook({
         hook: "after_create_message",
         id: "swap_inbound",
         execute: async (state, message) => {
-          if (message.content !== "swap-me") return
+          if (message.content !== "swap-me") {
+            return
+          }
           freed = message.id
           await state.deleteMessage(message.id)
           await state.injectMessage({ role: "assistant", content: "replacement" })
@@ -364,7 +366,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     })
 
     it.effect("on a buffered peer message", () => {
-      const received: Array<string | null> = []
+      const received: (string | null)[] = []
       const firstReady = gate()
       const firstDone = gate()
       let secondId = ""
@@ -403,13 +405,13 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toEqual(["first"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => firstDone.release())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
       )
     })
   })
 
   it.effect("external stateAtRest edits and deletes on buffered peer messages take effect before dispatch", () => {
-    const received: Array<{ content: string | null; metadata: unknown }> = []
+    const received: { content: string | null; metadata: unknown }[] = []
     let secondId = ""
     let thirdId = ""
     let onFirstReady: (() => void) | undefined
@@ -453,7 +455,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       ])
     }).pipe(
       Effect.ensuring(Effect.sync(() => releaseFirst?.())),
-      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+      Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
     )
   })
 
@@ -488,7 +490,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   it.effect(
     "external stateAtRest edits and deletes while after_create_message pauses take effect before queued handler dispatch",
     () => {
-      const received: Array<{ content: string | null; metadata: unknown }> = []
+      const received: { content: string | null; metadata: unknown }[] = []
       let pausedId = ""
       let onHookPaused: (() => void) | undefined
       let releaseHook: (() => void) | undefined
@@ -538,9 +540,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(received).toEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
       }).pipe(
         Effect.ensuring(Effect.sync(() => releaseHook?.())),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
       )
-    },
+    }
   )
 
   it.effect("handler-owned queued tool redacts declared agent-env secret in synthetic caller arguments", () => {
@@ -577,7 +579,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("unawaited invokeTool inside a handler finishes before turn output is handed to the peer", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
@@ -606,7 +608,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool finishes before handler deliveries publish", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
@@ -649,7 +651,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool can forceTurn before the boundary is chosen", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Forces another prompt turn after a delay",
       execute: async (state: ThreadState) => {
@@ -702,8 +704,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const entered = gate()
       const release = gate()
       const launcherDone = gate()
-      const deliveries: Array<{ content: string | null; childMessageVisible: boolean }> = []
-      const peerReceived: Array<string | null> = []
+      const deliveries: { content: string | null; childMessageVisible: boolean }[] = []
+      const peerReceived: (string | null)[] = []
       const delayed = defineTool({
         description: "Writes an own-role message once released",
         execute: async (state: ThreadState) => {
@@ -725,7 +727,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         id: "launcher_done",
         hook: "tool_call_done",
         execute: async (_state, call) => {
-          if (call.function.name === "queued_launcher") launcherDone.release()
+          if (call.function.name === "queued_launcher") {
+            launcherDone.release()
+          }
         },
       })
       const sideA = handlerOf(async (state, message) => {
@@ -760,8 +764,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         expect(peerReceived).toEqual([])
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
-        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
+        Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)))
       )
-    },
+    }
   )
 })

@@ -26,7 +26,7 @@ import { row, settled } from "#runtime/test/execution/tree-fixtures.ts"
 const thread = ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
 
 const recoverOutsideAdmission = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* recoverOutsideAdmission() {
     const { gate, db, at } = yield* setup
     const flags = [...queueFixtureArgs, "--db", db]
     yield* touch(at("hold-model"))
@@ -45,7 +45,7 @@ const recoverOutsideAdmission = () =>
     ])
     expect(yield* admit.exit, admit.err.join("\n")).toBe(0)
     const provider = new ScriptedProvider([{ text: "successor reply" }])
-    yield* Effect.gen(function* () {
+    yield* Effect.gen(function* recoverOutsideAdmission() {
       const sql = yield* SqlClient
       yield* sql`CREATE TEMP TABLE successor_claims(flow_id TEXT)`
       yield* sql`CREATE TEMP TRIGGER count_claims AFTER UPDATE OF flow_id ON threads
@@ -87,7 +87,7 @@ const parkAtCap = () => {
     },
   })
   const provider = new ScriptedProvider([{ toolCalls: [{ name: "queue", arguments: {} }] }, { text: "outside reply" }])
-  return Effect.gen(function* () {
+  return Effect.gen(function* parkAtCap() {
     const { id } = yield* thread
     const peer = yield* thread
     const supervisor = yield* ThreadSupervisor
@@ -115,15 +115,15 @@ describe("durable wake", () => {
   it.live(
     "a database poll delivers an at-rest admission behind a killed holder to exactly one successor",
     recoverOutsideAdmission,
-    45000,
+    45_000
   )
 
   it.effect("a database poll starts outside work and leaves the capped flow's own queueMessage parked", parkAtCap)
 
   it.effect("a provider outage fails each woken admission once and no poll runs it again", () => {
     const down = { reject: new Error("provider unavailable") }
-    const entered = gate(),
-      release = gate()
+    const entered = gate()
+    const release = gate()
     const provider = new ScriptedProvider([
       down,
       async () => {
@@ -136,7 +136,7 @@ describe("durable wake", () => {
       const { id } = yield* thread
       const state = yield* stateAtRest(id)
       const sql = yield* SqlClient
-      const failure = Effect.gen(function* () {
+      const failure = Effect.gen(function* failure() {
         yield* settled(id)
         const failed = yield* row(id)
         yield* polls

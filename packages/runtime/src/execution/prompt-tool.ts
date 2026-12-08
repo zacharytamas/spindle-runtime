@@ -1,11 +1,13 @@
 import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
 import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
-import { callModel, type ModelResponse } from "#runtime/execution/call.ts"
+import { callModel } from "#runtime/execution/call.ts"
+import type { ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
-import { observeHooks, type Progress } from "#runtime/execution/hooks.ts"
+import { observeHooks } from "#runtime/execution/hooks.ts"
+import type { Progress } from "#runtime/execution/hooks.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
@@ -21,16 +23,10 @@ import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/executio
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
 import { completeCall, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
-import {
-  failed,
-  resultOf,
-  runToolCall,
-  storedResult,
-  type ToolCall,
-  type ToolContext,
-  toolFailure,
-} from "#runtime/execution/tools.ts"
-import { type AutomatedSide, otherSide, type PromptSideValue, roleOf, SetupError } from "#runtime/execution/turn.ts"
+import { failed, resultOf, runToolCall, storedResult, toolFailure } from "#runtime/execution/tools.ts"
+import type { ToolCall, ToolContext } from "#runtime/execution/tools.ts"
+import { otherSide, roleOf, SetupError } from "#runtime/execution/turn.ts"
+import type { AutomatedSide, PromptSideValue } from "#runtime/execution/turn.ts"
 import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { HistoryRow } from "#runtime/store/model.ts"
@@ -45,7 +41,7 @@ function invocationHistory(
   turn: PromptSideValue,
   caller: HistoryRow,
   rows: readonly HistoryRow[],
-  depth: number,
+  depth: number
 ) {
   const durable = outer.durableHistory ?? outer.history
   const source = outer.history
@@ -54,10 +50,10 @@ function invocationHistory(
       ? rows
           .filter(
             (row) =>
-              row.seq !== caller.seq && row.callerSeq !== caller.seq && (outer.durableHistory || !row.message.depth),
+              row.seq !== caller.seq && row.callerSeq !== caller.seq && (outer.durableHistory || !row.message.depth)
           )
           .map((row) => row.seq)
-      : [],
+      : []
   )
   const ownRows = new Set<number>()
   const read = Effect.map(durable.read, (snapshot) => ({
@@ -70,22 +66,26 @@ function invocationHistory(
     since: (seq) =>
       Effect.map(read, ({ rows }) => ({ rows: rows.filter((row) => row.seq >= seq), total: rows.length })),
     inserted: (row) => {
-      if (row.message.depth === depth) ownRows.add(row.seq)
+      if (row.message.depth === depth) {
+        ownRows.add(row.seq)
+      }
       source.inserted(row)
     },
   }
   return history
 }
 
-export const initMessage = Effect.fnUntraced(function* (
+export const initMessage = Effect.fnUntraced(function* initMessage(
   side: Pick<import("#runtime/execution/step.ts").ToolScope, "write" | "turn">,
   thread: ThreadScope,
   entry: SubpromptConfig | undefined,
   input: Readonly<Record<string, unknown>>,
-  attachments: ReadonlyArray<AttachmentRef>,
+  attachments: readonly AttachmentRef[]
 ) {
   const content = entry?.initUserMessageProperty === undefined ? undefined : input[entry.initUserMessageProperty]
-  if (typeof content !== "string" && !attachments.length) return
+  if (typeof content !== "string" && !attachments.length) {
+    return
+  }
   const { message } = yield* commitMessage(
     side.write,
     {
@@ -94,7 +94,7 @@ export const initMessage = Effect.fnUntraced(function* (
       attachments: attachments.length ? [...attachments] : null,
       status: "completed",
     },
-    { fields: ["content", "attachments"] },
+    { fields: ["content", "attachments"] }
   )
   yield* thread.observe({ type: "message", message })
 })
@@ -102,16 +102,22 @@ export const initMessage = Effect.fnUntraced(function* (
 // Stored arguments sit two JSON escape layers deep, so they are decoded and redacted as the final check does.
 const redactedCalls = (toolCalls: string, redact: (text: string) => string) => {
   const calls = parseJson(toolCalls)
-  if (!Array.isArray(calls)) return toolCalls
+  if (!Array.isArray(calls)) {
+    return toolCalls
+  }
   return JSON.stringify(
     calls.map((call: unknown) => {
-      if (!Predicate.isObject(call) || !Predicate.isObject(call.function)) return call
+      if (!Predicate.isObject(call) || !Predicate.isObject(call.function)) {
+        return call
+      }
       const text = call.function.arguments
-      if (typeof text !== "string") return call
+      if (typeof text !== "string") {
+        return call
+      }
       const args = parseJson(text)
       const redacted = args === undefined ? redact(text) : JSON.stringify(mapStrings(args, redact, redact))
       return { ...call, function: { ...call.function, arguments: redacted } }
-    }),
+    })
   )
 }
 
@@ -122,35 +128,48 @@ function serialize(messages: readonly Message[], redact: (text: string) => strin
   const includeText = entry?.includeTextResponse !== false
   for (const message of messages) {
     if (message.role === "tool") {
-      if (!includeResult[message.tool_status ?? "success"]) continue
+      if (!includeResult[message.tool_status ?? "success"]) {
+        continue
+      }
       const { attachments, error_code, error_data } = resultOf(message)
       parts.push(message.content ?? "")
-      if (attachments || error_code || error_data) parts.push(JSON.stringify({ attachments, error_code, error_data }))
+      if (attachments || error_code || error_data) {
+        parts.push(JSON.stringify({ attachments, error_code, error_data }))
+      }
       continue
     }
-    if (includeText && message.content && message.prompt) parts.push(message.content)
-    if (includeCalls && message.tool_calls) parts.push(redactedCalls(message.tool_calls, redact))
+    if (includeText && message.content && message.prompt) {
+      parts.push(message.content)
+    }
+    if (includeCalls && message.tool_calls) {
+      parts.push(redactedCalls(message.tool_calls, redact))
+    }
   }
   return redact(parts.join("\n"))
 }
 
 const runNestedSteps = Effect.fnUntraced(
-  function* (
+  function* runNestedSteps(
     side: SideScope,
     thread: ThreadScope,
     options: ExecutionOptions,
     entry: SubpromptConfig | undefined,
-    initialize: ReturnType<typeof initMessage> | undefined,
+    initialize: ReturnType<typeof initMessage> | undefined
   ) {
     while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
       thread.counter.step++
       const step = yield* promptStep(side, thread, options, initialize)
       initialize = undefined
-      if (step === "max_total_steps") return toolFailure("Execution reached its shared step limit")
-      if (!step?.calls.length) break
+      if (step === "max_total_steps") {
+        return toolFailure("Execution reached its shared step limit")
+      }
+      if (!step?.calls.length) {
+        break
+      }
     }
-    if (thread.run.stopAtBoundary() || thread.run.signal.aborted)
+    if (thread.run.stopAtBoundary() || thread.run.signal.aborted) {
       return toolFailure(thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} was stopped before it finished.`))
+    }
     const { rows } = yield* thread.history.since(thread.executionStartSeq)
     const messages = rows
       .filter((row) => row.message.parent_id === thread.delivery.parent?.parent_id)
@@ -161,7 +180,7 @@ const runNestedSteps = Effect.fnUntraced(
     }
   },
   // Decision D7 and fix rule F1: a composition refusal anywhere in the nested prompt ends it with that refusal.
-  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps),
+  (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps)
 )
 
 export function promptRunner(
@@ -169,23 +188,29 @@ export function promptRunner(
   owner: AutomatedSide,
   options: ExecutionOptions,
   path: readonly string[],
-  scope: Scope.Scope,
+  scope: Scope.Scope
 ): NonNullable<ToolContext["runPrompt"]> {
-  const generation = outer.run.turns.generation
+  const { generation } = outer.run.turns
   return (prompt, entry, args, caller, inherited) =>
     Effect.gen(function* () {
-      if (generation !== outer.run.turns.generation) return undefined
+      if (generation !== outer.run.turns.generation) {
+        return undefined
+      }
       const depth = (caller.depth ?? 0) + 1
       const limit = yield* MaxPromptDepth
-      if (depth > limit) return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
+      if (depth > limit) {
+        return toolFailure(`Prompt depth ${depth} exceeds the limit of ${limit}`)
+      }
       const callback = new Callback(inherited)
-      const work = Effect.gen(function* () {
+      const work = Effect.gen(function* work() {
         const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
         const parsed = yield* validatedArguments(prompt, args)
         const attachments = yield* attachmentRefs(outer.thread.id, outer.delivery.origin, entry, parsed ?? args)
         const { rows } = yield* outer.history.read
         const parentRow = rows.find((row) => row.message.id === caller.id)
-        if (!parentRow) return toolFailure("The prompt tool caller is no longer stored")
+        if (!parentRow) {
+          return toolFailure("The prompt tool caller is no longer stored")
+        }
         const history = invocationHistory(outer, turn, parentRow, rows, depth)
         const thread: ThreadScope = {
           ...outer,
@@ -209,29 +234,29 @@ export function promptRunner(
         .within(
           work.pipe(
             Effect.catchTag(["SetupError", "ProviderFailure", "ResponseRejected", "FileRefused"], (error) =>
-              Effect.succeed(toolFailure(outer.redact(error.message))),
+              Effect.succeed(toolFailure(outer.redact(error.message)))
             ),
-            Effect.tapError((error) => Effect.sync(() => outer.run.failPrompt(error))),
+            Effect.tapError((error) => Effect.sync(() => outer.run.failPrompt(error)))
           ),
           options.toolTimeout?.(prompt.qualifiedName) ?? Duration.infinity,
-          () => new SetupError({ message: `Prompt tool ${prompt.qualifiedName} timed out` }),
+          () => new SetupError({ message: `Prompt tool ${prompt.qualifiedName} timed out` })
         )
         .pipe(
           Effect.catchTag("SetupError", (e) => Effect.succeed(toolFailure(outer.redact(e.message)))),
           Effect.raceFirst(Effect.as(generation.retired.await, toolFailure("The source agent handed off the thread."))),
           Effect.ensuring(Effect.sync(release)),
-          Effect.ensuring(Effect.sync(() => callback.expire())),
+          Effect.ensuring(Effect.sync(() => callback.expire()))
         )
     })
 }
 
-export const prepareSide = Effect.fnUntraced(function* (
+export const prepareSide = Effect.fnUntraced(function* prepareSide(
   thread: ThreadScope,
   turn: PromptSideValue,
-  options: ExecutionOptions,
+  options: ExecutionOptions
 ) {
   const { run, history, secrets } = thread
-  const parent = thread.delivery.parent
+  const { parent } = thread.delivery
   const path = [...(thread.promptPath ?? []), turn.prompt.qualifiedName]
   const { hooks, toolContext } = yield* makeToolScope(
     thread,
@@ -243,7 +268,7 @@ export const prepareSide = Effect.fnUntraced(function* (
       deadlineNanos: thread.deadlineNanos,
       promptPath: path,
     },
-    parent,
+    parent
   )
   const write = { ...thread.delivery, hooks }
   const promptState = makeThreadState({
@@ -290,25 +315,25 @@ function historyView(turn: PromptSideValue, turnStartSeq: number) {
 // share the same parent message, depth, and provider call IDs. The first pending call
 // may already have invoked some of its tool_call_done hooks, and those never run twice:
 // cleanup resumes the list that position selected (fix rule F2).
-const closeTimedOutCalls = Effect.fnUntraced(function* (
+const closeTimedOutCalls = Effect.fnUntraced(function* closeTimedOutCalls(
   side: SideScope,
   thread: ThreadScope,
   seq: number,
   pending: readonly ToolCall[],
-  done: Progress,
+  done: Progress
 ) {
   const { rows } = yield* (thread.durableHistory ?? thread.history).read
   for (const [index, call] of pending.entries()) {
     const stored = rows.find((row) => row.callerSeq === seq && row.message.tool_call_id === call.id)
     let message = stored?.message
     if (!message) {
-      const reason = side.toolContext.generation !== thread.run.turns.generation ? "handed off" : "timed out"
+      const reason = side.toolContext.generation === thread.run.turns.generation ? "timed out" : "handed off"
       const result = failed(
-        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`),
+        thread.redact(`Prompt tool ${side.turn.prompt.qualifiedName} ${reason} before this call's result was stored.`)
       )
       const inserted = yield* commitMessage(
         { ...side.write, callerSeq: seq },
-        storedResult(side.turn, call, result).message,
+        storedResult(side.turn, call, result).message
       )
       message = inserted.message
       yield* thread.observe({ type: "message", message })
@@ -324,12 +349,14 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
 // stored, so the result's insert and tool_call_done see it. A call kept from entering writes none.
 const sessionCall = (
   thread: ThreadScope,
-  updates: ReadonlyArray<{ readonly key: string; readonly text?: string | undefined }>,
+  updates: readonly { readonly key: string; readonly text?: string | undefined }[],
   context: ToolContext<PromptSideValue>,
-  call: ToolCall,
+  call: ToolCall
 ) => {
   const labels = updates.flatMap((update) => (update.key === "sessionStatus" && update.text ? [update.text] : []))
-  if (labels.length === 0 || thread.thread.parentId === null) return runToolCall(context, call)
+  if (labels.length === 0 || thread.thread.parentId === null) {
+    return runToolCall(context, call)
+  }
   let entered = false
   const onEnter = () => {
     entered = true
@@ -338,33 +365,38 @@ const sessionCall = (
   const label = (text: string) =>
     SubagentStore.use((store) => store.setStatusText(thread.thread.id, text, origin, thread.secrets))
   const write = Effect.suspend(() =>
-    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void,
+    entered ? Effect.forEach(labels, label, { concurrency: 1, discard: true }) : Effect.void
   )
   // Review finding 4: an abort interrupts an entered call, whose label still commits before the result is synthesized.
   // Fix round 2: the fence's refusal of an ended flow is that flow's outcome, and a storage failure fails the run.
   const interrupted = write.pipe(
     Effect.catchTag("FlowEnded", () => Effect.void),
-    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error))),
+    Effect.catch((error) => Effect.sync(() => thread.run.recordFailure(error)))
   )
   return runToolCall({ ...context, onEnter }, call).pipe(
     Effect.tap(() => write),
-    Effect.onInterrupt(() => interrupted),
+    Effect.onInterrupt(() => interrupted)
   )
 }
 
 // Review finding 6: the run records its side A reply as it stores it, so a limit message never infers who wrote a reply.
 const persisted = (side: SideScope, thread: ThreadScope, assistant: Message, seq: number, calls: number) => {
-  if (side.turn.side === "a" && !thread.promptCallback && assistant.content)
+  if (side.turn.side === "a" && !thread.promptCallback && assistant.content) {
     thread.run.recordReply({ seq, text: assistant.content })
+  }
   return thread.record("persist-response", `${assistant.id}, ${calls} tool calls`)
 }
 
-const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: ThreadScope, response: ModelResponse) {
+const storeResponse = Effect.fnUntraced(function* storeResponse(
+  side: SideScope,
+  thread: ThreadScope,
+  response: ModelResponse
+) {
   const calls = responseCalls(response)
   let completed = 0
   let done: Progress = { invoked: 0 }
   let callerSeq: number | undefined
-  const work = Effect.gen(function* () {
+  const work = Effect.gen(function* work() {
     const { toolContext, turn, write } = side
     const { run, record, observe } = thread
     const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls), {
@@ -381,18 +413,22 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       yield* record("tools", "none")
       yield* record("persist-results", "none")
     }
-    const results: Array<ToolResult> = []
+    const results: ToolResult[] = []
     for (const call of calls) {
       // A call after a stop request never runs. It still gets a result, so that the next request is valid.
       const skipped = !!(run.stopAtBoundary() || run.turns.handoff)
       const updates = skipped ? [] : [...sessionUpdates(turn, call)]
-      for (const update of updates) if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
+      for (const update of updates) {
+        if (update.key !== "sessionStatus") run.turns.sessionTerminal = true
+      }
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
       results.push(yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done))
       completed++
       done = { invoked: 0 }
-      if (!run.stopAtBoundary()) for (const update of updates) yield* record("session", update.detail)
+      if (!run.stopAtBoundary()) {
+        for (const update of updates) yield* record("session", update.detail)
+      }
     }
     return { calls, results }
   })
@@ -402,30 +438,38 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       completed < calls.length &&
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
-            Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
+            Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error)))
           )
-        : Effect.void,
-    ),
+        : Effect.void
+    )
   )
 })
 
-export const promptStep = Effect.fnUntraced(function* (
+export const promptStep = Effect.fnUntraced(function* promptStep(
   side: SideScope,
   thread: ThreadScope,
   options: ExecutionOptions,
-  initialize?: ReturnType<typeof initMessage>,
+  initialize?: ReturnType<typeof initMessage>
 ) {
   const { turn, provider, streamed } = side
   const { run, counter, record } = thread
   // Concurrent direct calls share slots with the outer loop. A rejected request
   // releases its reservation, and an accepted response counts before its tools run.
-  if (run.steps + counter.inFlight >= thread.stepCap) return "max_total_steps" as const
+  if (run.steps + counter.inFlight >= thread.stepCap) {
+    return "max_total_steps" as const
+  }
   counter.inFlight++
-  const response = yield* Effect.gen(function* () {
-    if (initialize) yield* initialize
-    if (thread.promptCallback?.pastDeadline) return undefined
+  const response = yield* Effect.gen(function* response() {
+    if (initialize) {
+      yield* initialize
+    }
+    if (thread.promptCallback?.pastDeadline) {
+      return undefined
+    }
     const request = yield* assembleRequest(side, thread)
-    if (!request || side.toolContext.generation !== run.turns.generation) return undefined
+    if (!request || side.toolContext.generation !== run.turns.generation) {
+      return undefined
+    }
     const completed = yield* callModel(
       {
         provider,
@@ -443,21 +487,27 @@ export const promptStep = Effect.fnUntraced(function* (
         toolChoice: turn.prompt.value.toolChoice,
         ...(streamed && { streamed }),
       },
-      request,
+      request
     )
     if (side.toolContext.generation !== run.turns.generation) {
-      if (completed && streamed) yield* streamed.abandoned(completed.calls.values())
+      if (completed && streamed) {
+        yield* streamed.abandoned(completed.calls.values())
+      }
       return undefined
     }
-    if (completed) run.recordStep(turn.side)
+    if (completed) {
+      run.recordStep(turn.side)
+    }
     return completed
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
         counter.inFlight--
-      }),
-    ),
+      })
+    )
   )
-  if (!response) return undefined
+  if (!response) {
+    return undefined
+  }
   return { response, ...(yield* storeResponse(side, thread, response)) }
 })

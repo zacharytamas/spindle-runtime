@@ -18,7 +18,7 @@ describe("server keys", () => {
         keys.push(columns.map((c) => c.name))
       }
       expect(keys).toEqual(expect.arrayContaining([["hash"], ["name"]]))
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 
   it.live(
@@ -30,7 +30,7 @@ describe("server keys", () => {
         for (const name of ["one", "two"]) {
           const added = yield* keyCommand(files, "add", name)
           expect(yield* added.exit, added.err.join("\n")).toBe(0)
-          expect(added.out.length).toBe(1)
+          expect(added.out).toHaveLength(1)
           const key = added.out[0] ?? ""
           expect(/^[\da-f]{64}$/.test(key)).toBe(true)
           expect(added.err.join("\n").includes(key)).toBe(false)
@@ -40,13 +40,15 @@ describe("server keys", () => {
         const revoke = yield* keyCommand(files, "revoke", "two")
         expect(yield* revoke.exit, revoke.err.join("\n")).toBe(0)
         expect(
-          yield* query(files.db, "SELECT name, revoked_at IS NOT NULL AS revoked FROM api_keys ORDER BY name"),
+          yield* query(files.db, "SELECT name, revoked_at IS NOT NULL AS revoked FROM api_keys ORDER BY name")
         ).toEqual([
           { name: "one", revoked: 0 },
           { name: "two", revoked: 1 },
         ])
-        for (const key of keys) expect([...revoke.out, ...revoke.err].join("\n").includes(key)).toBe(false)
+        for (const key of keys) {
+          expect([...revoke.out, ...revoke.err].join("\n").includes(key)).toBe(false)
+        }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20000,
+    20_000
   )
 })

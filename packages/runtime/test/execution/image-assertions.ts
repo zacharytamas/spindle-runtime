@@ -32,7 +32,9 @@ export function groupsAreContiguous(messages: unknown) {
 }
 
 export function lastHistory(provider: ScriptedProvider) {
-  for (const request of provider.requests) groupsAreContiguous(request.messages)
+  for (const request of provider.requests) {
+    groupsAreContiguous(request.messages)
+  }
   const last = provider.requests.at(-1)
   expect.assert(last, "expected a provider request")
   return last.messages.slice(1)

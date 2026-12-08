@@ -12,8 +12,8 @@ import { server } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { settled } from "#runtime/test/execution/tree-fixtures.ts"
 
 const blockedCall = (kind: "tool" | "hook") => {
-  const entered = gate(),
-    leave = gate()
+  const entered = gate()
+  const leave = gate()
   const wait = async () => {
     entered.release()
     await leave.opened
@@ -29,7 +29,9 @@ const blockedCall = (kind: "tool" | "hook") => {
     id: "hold_inbound",
     hook: "after_create_message",
     execute: async (_state, m) => {
-      if (kind === "hook" && m.content === "deadline") await wait()
+      if (kind === "hook" && m.content === "deadline") {
+        await wait()
+      }
     },
   })
   const provider = new ScriptedProvider([
@@ -86,11 +88,11 @@ describe("durable CLI timeouts", () => {
             expect(atDeadline).toEqual(
               kind === "hook"
                 ? [{ content: "completed" }]
-                : [{ content: "Tool hold timed out after 1s", tool_status: "error" }],
+                : [{ content: "Tool hold timed out after 1s", tool_status: "error" }]
             )
           }).pipe(Effect.provide(server(db, block.setup).pipe(Layer.provideMerge(TestClock.layer()))))
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      15000,
+      15_000
     )
   }
 })

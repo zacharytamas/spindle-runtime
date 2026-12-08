@@ -66,7 +66,9 @@ const RULES = [
 
 const seed = ({ page, section }) => {
   const rule = RULES.find(([p, pattern]) => p === page && (pattern === undefined || pattern.test(section)))
-  if (rule === undefined) throw new Error(`No milestone rule matches ${page} section "${section}"`)
+  if (rule === undefined) {
+    throw new Error(`No milestone rule matches ${page} section "${section}"`)
+  }
   const [, , milestone, status = "planned", reason = ""] = rule
   return { status, milestone, tests: [], reason }
 }
@@ -75,6 +77,8 @@ const requirements = JSON.parse(fs.readFileSync(requirementsFile, "utf8"))
 const current = fs.existsSync(ledgerFile) ? JSON.parse(fs.readFileSync(ledgerFile, "utf8")) : {}
 const ledger = Object.fromEntries(requirements.map((r) => [r.id, current[r.id] ?? seed(r)]))
 const added = requirements.filter((r) => current[r.id] === undefined).length
-for (const [id, entry] of Object.entries(current)) ledger[id] ??= entry
+for (const [id, entry] of Object.entries(current)) {
+  ledger[id] ??= entry
+}
 fs.writeFileSync(ledgerFile, `${JSON.stringify(ledger, null, "\t")}\n`)
 console.log(`added ${added} ledger entries, ${Object.keys(ledger).length} total`)

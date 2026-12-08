@@ -2,21 +2,22 @@ import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from 
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
-import { type Database, first, fullSetOf, json, pendingIn, refuseHeld, unyielding } from "#runtime/store/database.ts"
-import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { first, fullSetOf, json, pendingIn, refuseHeld, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
+import { pendingFiles } from "#runtime/store/FileStore.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import {
   CallerHasOpenCalls,
-  type IdentifiedMessage,
   InvalidMessagesQuery,
   MessageIdTaken,
   MessageNotFound,
   originFlow,
   QueueEntryGone,
   SecretInValue,
-  type ThreadHistory,
-  type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
+import type { IdentifiedMessage, ThreadHistory, WriteOrigin } from "#runtime/store/model.ts"
+import { messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
+import type { MessageRow } from "#runtime/store/schema.ts"
 import { projected } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 
@@ -30,17 +31,19 @@ export const makeMessageStore = (db: Database) => {
   // Design note rule 24: every message the store hands out carries the registry's projection as of that read.
   const projectOne = (row: MessageRow) =>
     Effect.map(project([toMessage(row)]), ([message]) => message ?? toMessage(row))
-  const one = (rows: ReadonlyArray<MessageRow>) => (rows[0] === undefined ? Effect.succeed(null) : projectOne(rows[0]))
+  const one = (rows: readonly MessageRow[]) => (rows[0] === undefined ? Effect.succeed(null) : projectOne(rows[0]))
   const messageIdTaken = (id: string) =>
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
 
   const guardWrite = (threadId: string, origin: WriteOrigin) =>
-    Effect.gen(function* () {
+    Effect.gen(function* guardWrite() {
       const [row] = yield* runRows(threadId)
       if (row) {
         const refusal = yield* fence(threadId, row, origin)
-        if (refusal) return yield* refusal
+        if (refusal) {
+          return yield* refusal
+        }
       }
       return row
     })
@@ -49,7 +52,7 @@ export const makeMessageStore = (db: Database) => {
     sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages WHERE ${where}`
 
   return {
-    insertMessage: Effect.fn("MessageStore.insertMessage")(function* (
+    insertMessage: Effect.fn("MessageStore.insertMessage")(function* insertMessage(
       threadId: string,
       given: IdentifiedMessage,
       origin: WriteOrigin,
@@ -59,9 +62,9 @@ export const makeMessageStore = (db: Database) => {
         readonly deliveredTo?: "a" | "b" | undefined
         readonly resultPrompt?: string | undefined
         // Rule 20: the new files of a tool result, written only where a final reference names their path.
-        readonly files?: ReadonlyArray<PendingFile> | undefined
+        readonly files?: readonly PendingFile[] | undefined
         // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
-        readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+        readonly stored?: readonly AttachmentRef[] | undefined
         // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
         readonly redact?: ((text: string) => string) | undefined
         // Design note rule C36: a crossing's message, redacted with the full set its transaction reads.
@@ -70,27 +73,35 @@ export const makeMessageStore = (db: Database) => {
           | undefined
         // Fix round 2, T4: the id is a hook's choice, which that full set refuses and never redacts.
         readonly chosenId?: boolean | undefined
-      } = {},
+      } = {}
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
       return yield* sql.withTransaction(
-        Effect.gen(function* () {
+        Effect.gen(function* insertMessage() {
           const thread = yield* selectRun(threadId)
           const flowId = originFlow(origin)
           const { callerSeq, dequeue, resultPrompt, deliveredTo } = flowId === null ? {} : link
           const refusal = yield* fence(threadId, thread, origin, "insert")
-          if (refusal) return yield* refusal
+          if (refusal) {
+            return yield* refusal
+          }
           if (dequeue !== undefined && flowId !== null) {
             const removed =
               yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
-            if (removed.length === 0) return yield* new QueueEntryGone({ seq: dequeue })
+            if (removed.length === 0) {
+              return yield* new QueueEntryGone({ seq: dequeue })
+            }
             yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
           }
           const full = link.atCommit && (yield* fullSetOf(sql, origin))
           const message = full && link.atCommit ? link.atCommit(full)(given) : given
-          if (full && link.chosenId && holdsSecret(full, undefined, message.id)) return yield* new SecretInValue()
+          if (full && link.chosenId && holdsSecret(full, undefined, message.id)) {
+            return yield* new SecretInValue()
+          }
           // Message ids are unique across threads, so an id that another thread holds is taken too.
-          if (yield* messageIdTaken(message.id)) return yield* new MessageIdTaken({ messageId: message.id })
+          if (yield* messageIdTaken(message.id)) {
+            return yield* new MessageIdTaken({ messageId: message.id })
+          }
           const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
           const kept = message.attachments?.length
             ? {
@@ -99,7 +110,7 @@ export const makeMessageStore = (db: Database) => {
                   threadId,
                   { content: message.content ?? null, attachments: message.attachments },
                   link.files ?? [],
-                  writer,
+                  writer
                 )),
               }
             : message
@@ -117,13 +128,18 @@ export const makeMessageStore = (db: Database) => {
           const [inserted] = yield* sql<{
             seq: number
           }>`INSERT INTO messages ${sql.insert({ ...row, ...facts })} RETURNING seq`
-          if (!inserted) return yield* Effect.die("Message insert returned no sequence")
+          if (!inserted) {
+            return yield* Effect.die("Message insert returned no sequence")
+          }
           yield* wait.acknowledgeResult(flowId, callerSeq, message)
-          if (deliveredTo)
+          if (deliveredTo) {
             yield* sql`UPDATE threads SET ${deliveryCursor(deliveredTo)} = ${inserted.seq} WHERE id = ${threadId}`
+          }
           // K2 and R4: an origin that ended during the work rolls the whole write back.
           const late = yield* fence(threadId, yield* selectRun(threadId), origin, "insert")
-          if (late) return yield* late
+          if (late) {
+            return yield* late
+          }
           // The insert trigger added one, and BEGIN IMMEDIATE kept every other writer out since the read.
           return {
             message: yield* projectOne(row),
@@ -131,7 +147,7 @@ export const makeMessageStore = (db: Database) => {
             callerSeq: facts.caller_seq,
             revision: nested ? null : thread.revision + 1,
           }
-        }),
+        })
       )
     }, unyielding),
 
@@ -139,7 +155,7 @@ export const makeMessageStore = (db: Database) => {
     // child's change does not move, so its reader projects each read with project.
     history: Effect.fn("MessageStore.history")(
       (threadId: string) =>
-        Effect.gen(function* () {
+        Effect.gen(function* history() {
           const current = yield* revision(threadId)
           const rows = yield* sql<
             MessageRow & { seq: number; caller_seq: number | null }
@@ -150,22 +166,22 @@ export const makeMessageStore = (db: Database) => {
           }
         }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), (read) =>
           Effect.zipWith(Effect.serviceOption(sql.transactionService), read, (outer, history): ThreadHistory =>
-            Option.isSome(outer) ? { ...history, revision: null } : history,
-          ),
+            Option.isSome(outer) ? { ...history, revision: null } : history
+          )
         ),
-      unyielding,
+      unyielding
     ),
 
     latestMessageSeq: Effect.fn("MessageStore.latestMessageSeq")(
       (threadId: string) =>
         Effect.map(
           sql<{ latest: number }>`SELECT coalesce(max(seq), 0) AS latest FROM messages WHERE thread_id = ${threadId}`,
-          (rows) => rows[0]?.latest ?? 0,
+          (rows) => rows[0]?.latest ?? 0
         ),
-      unyielding,
+      unyielding
     ),
 
-    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* (threadId: string, seq: number) {
+    messagesAfter: Effect.fn("MessageStore.messagesAfter")(function* messagesAfter(threadId: string, seq: number) {
       const rows = yield* sql<MessageRow & { seq: number; admission_seq: number | null }>`
           SELECT ${sql.literal(messageColumns)}, admission_seq FROM messages
           WHERE thread_id = ${threadId} AND seq > ${seq} ORDER BY seq`
@@ -179,13 +195,17 @@ export const makeMessageStore = (db: Database) => {
 
     getMessages: Effect.fn("MessageStore.getMessages")(
       (threadId: string, options: GetMessagesOptions = {}) =>
-        Effect.gen(function* () {
+        Effect.gen(function* getMessages() {
           const { limit, offset = 0, order = "desc", includeSilent = false, maxDepth } = options
-          if (limit !== undefined && !isCount(limit))
+          if (limit !== undefined && !isCount(limit)) {
             return yield* new InvalidMessagesQuery({ option: "limit", value: limit })
-          if (!isCount(offset)) return yield* new InvalidMessagesQuery({ option: "offset", value: offset })
-          if (maxDepth !== undefined && !isCount(maxDepth))
+          }
+          if (!isCount(offset)) {
+            return yield* new InvalidMessagesQuery({ option: "offset", value: offset })
+          }
+          if (maxDepth !== undefined && !isCount(maxDepth)) {
             return yield* new InvalidMessagesQuery({ option: "maxDepth", value: maxDepth })
+          }
           const where = sql.and([
             sql`thread_id = ${threadId}`,
             ...(includeSilent ? [] : [sql`silent = 0`]),
@@ -199,31 +219,31 @@ export const makeMessageStore = (db: Database) => {
         }).pipe(
           sql.withTransaction,
           // The client's BEGIN IMMEDIATE would block writers. A deferred BEGIN gives both reads one snapshot without it.
-          Effect.provideService(BeginTransaction, "BEGIN"),
+          Effect.provideService(BeginTransaction, "BEGIN")
         ),
-      unyielding,
+      unyielding
     ),
 
     getMessage: Effect.fn("MessageStore.getMessage")(
       (threadId: string, messageId: string) =>
         Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])), one),
-      unyielding,
+      unyielding
     ),
 
     messageAt: Effect.fn("MessageStore.messageAt")(
       (threadId: string, seq: number) =>
         Effect.flatMap(selectMessages(sql.and([sql`thread_id = ${threadId}`, sql`seq = ${seq}`])), one),
-      unyielding,
+      unyielding
     ),
 
     updateMessage: Effect.fn("MessageStore.updateMessage")(
-      function* (
+      function* updateMessage(
         threadId: string,
         messageId: string,
         given: MessageUpdates,
         origin: WriteOrigin,
         // Design note rule C36: a crossing's patch, redacted with the full set its transaction reads.
-        atCommit?: (full: ReadonlySet<string>) => (updates: MessageUpdates) => MessageUpdates,
+        atCommit?: (full: ReadonlySet<string>) => (updates: MessageUpdates) => MessageUpdates
       ) {
         yield* guardWrite(threadId, origin)
         // Design note rule C36: a crossing's message id is an identifier.
@@ -233,7 +253,9 @@ export const makeMessageStore = (db: Database) => {
         const where = sql.and([sql`thread_id = ${threadId}`, sql`id = ${messageId}`])
         const current = yield* first(yield* selectMessages(where), () => new MessageNotFound({ threadId, messageId }))
         const changes: { content?: string | null; metadata?: string } = {}
-        if (updates.content !== undefined) changes.content = stored(updates.content)
+        if (updates.content !== undefined) {
+          changes.content = stored(updates.content)
+        }
         if (updates.metadata !== undefined) {
           const patch = yield* json("the message metadata", updates.metadata)
           changes.metadata = yield* json("the message metadata", {
@@ -241,7 +263,9 @@ export const makeMessageStore = (db: Database) => {
             ...JSON.parse(patch),
           })
         }
-        if (Object.keys(changes).length === 0) return yield* projectOne(current)
+        if (Object.keys(changes).length === 0) {
+          return yield* projectOne(current)
+        }
         const updated =
           yield* sql<MessageRow>`UPDATE messages SET ${sql.update(changes)} WHERE ${where} RETURNING ${sql.literal(messageColumns)}`
         const row = yield* first(updated, () => new MessageNotFound({ threadId, messageId }))
@@ -250,21 +274,25 @@ export const makeMessageStore = (db: Database) => {
         return yield* projectOne(row)
       },
       sql.withTransaction,
-      unyielding,
+      unyielding
     ),
 
     deleteMessage: Effect.fn("MessageStore.deleteMessage")(
-      function* (threadId: string, messageId: string, origin: WriteOrigin) {
+      function* deleteMessage(threadId: string, messageId: string, origin: WriteOrigin) {
         const run = yield* guardWrite(threadId, origin)
         // Design note rule C36: a crossing's message id is an identifier.
         yield* refuseHeld(sql, origin, Effect.succeed([messageId]))
         const [active] = yield* sql<{ seq: number; tool_calls: string }>`
               SELECT seq,tool_calls FROM messages WHERE thread_id = ${threadId} AND id = ${messageId} AND flow_id = ${run?.flow_id ?? null} AND tool_calls IS NOT NULL`
-        if (active && (yield* openCalls(active)).length) return yield* new CallerHasOpenCalls({ messageId })
+        if (active && (yield* openCalls(active)).length) {
+          return yield* new CallerHasOpenCalls({ messageId })
+        }
         const deleted = yield* sql<MessageRow & { seq: number }>`
               DELETE FROM messages WHERE thread_id = ${threadId} AND id = ${messageId}
               RETURNING ${sql.literal(messageColumns)}`
-        if (deleted[0] === undefined) return false
+        if (deleted[0] === undefined) {
+          return false
+        }
         const parent = { ...toMessage(deleted[0]), seq: deleted[0].seq }
         // A message owns the results of the calls it lists, whatever its role, because a side B model
         // turn is stored as user. A provider may reuse a call id in a later turn or under another parent
@@ -289,17 +317,17 @@ export const makeMessageStore = (db: Database) => {
         return true
       },
       sql.withTransaction,
-      unyielding,
+      unyielding
     ),
 
     revision: Effect.fn("MessageStore.revision")(revision, unyielding),
 
-    project: <M extends Message>(messages: ReadonlyArray<M>) => unyielding(project(messages)),
+    project: <M extends Message>(messages: readonly M[]) => unyielding(project(messages)),
 
     messageIdTaken: Effect.fn("MessageStore.messageIdTaken")(messageIdTaken, unyielding),
   }
 }
 
 export class MessageStore extends Context.Service<MessageStore, ReturnType<typeof makeMessageStore>>()(
-  "spindle/MessageStore",
+  "spindle/MessageStore"
 ) {}

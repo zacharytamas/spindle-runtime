@@ -15,7 +15,7 @@ const dummyModel = () =>
     model: "test-v1",
   })
 
-const errorsOf = (issues: ReadonlyArray<Issue>) => issues.filter((issue) => issue.severity === "error")
+const errorsOf = (issues: readonly Issue[]) => issues.filter((issue) => issue.severity === "error")
 
 describe("Handoff and session tool validation (M2b-4)", () => {
   it.effect(
@@ -109,7 +109,7 @@ describe("Handoff and session tool validation (M2b-4)", () => {
         expect(errors.filter((i) => i.file.includes("standardagent-installed"))).toEqual([])
 
         expect(
-          errors.filter((i) => i.file.includes("bad_backing") && i.path === "sideB.sessionStatus").map((i) => i.code),
+          errors.filter((i) => i.file.includes("bad_backing") && i.path === "sideB.sessionStatus").map((i) => i.code)
         ).toEqual(["agent_side_option_invalid_for_backing"])
 
         // Missing package on sessionStop, sessionFail, and sessionStatus each produce an error
@@ -118,7 +118,7 @@ describe("Handoff and session tool validation (M2b-4)", () => {
         expect(missingErrors.some((i) => i.path.startsWith("sideA.sessionFail"))).toBe(true)
         expect(missingErrors.some((i) => i.path.startsWith("sideA.sessionStatus"))).toBe(true)
       }).pipe(Effect.provide(registryOf(proj)))
-    },
+    }
   )
 
   it.effect(
@@ -127,7 +127,7 @@ describe("Handoff and session tool validation (M2b-4)", () => {
       const validateProject = (proj: Project) =>
         validate.pipe(
           Effect.map(({ issues }) => errorsOf(issues)),
-          Effect.provide(registryOf(proj)),
+          Effect.provide(registryOf(proj))
         )
 
       const baseHandlers = {
@@ -317,6 +317,6 @@ describe("Handoff and session tool validation (M2b-4)", () => {
         } as Project)
         expect(unexposedErrors.map((e) => e.code)).toContain("prompt_tool_agent_not_exposed")
       })
-    },
+    }
   )
 })

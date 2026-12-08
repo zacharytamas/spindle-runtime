@@ -1,6 +1,8 @@
-import { defineTool, ProviderError, type ThreadState } from "@standardagents/spec"
+import { defineTool, ProviderError } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, ok, type Scenario, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { probeTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -17,7 +19,7 @@ export const T01: Scenario = {
   name: "T01 (rules 1, 2, 4, 5, 32) alternates prompt x prompt A to B to A with reused tool call IDs and independent step counts",
   requirements: ["b8f7cd7e", "853d2427", "ffcb95d1", "77517ef7", "5c3c3e89", "0700c380", "903da2e2", "7d581abd"],
   run: async (driver) => {
-    const probes: Array<unknown> = []
+    const probes: unknown[] = []
     let workRuns = 0
     const tools = {
       work_tool: probeTool(probes, () => `work-${++workRuns}`),
@@ -70,12 +72,12 @@ export const T01: Scenario = {
           callers[2]?.seq,
           callers[4]?.seq,
         ])
-      },
+      }
     )
-    const flows = probes.map((p) => (p as Array<unknown>)[0])
+    const flows = probes.map((p) => (p as unknown[])[0])
     expect(typeof flows[0]).toBe("string")
     expect(flows).toEqual([flows[0], flows[0], flows[0]])
-    expect(probes.map((p) => (p as Array<unknown>).slice(1))).toEqual([
+    expect(probes.map((p) => (p as unknown[]).slice(1))).toEqual([
       ["a", ["worker"], 1, 1, 0],
       ["b", ["reviewer"], 3, 2, 1],
       ["a", ["worker"], 5, 3, 2],
@@ -144,7 +146,7 @@ export const T02: Scenario = {
           { role: "tool", content: "seed att", name: "work", tool_call_id: "seed_att", tool_status: "success" },
         ])
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "max_session_turns" })
-      },
+      }
     )
     expect(history(providerB.requests[0]).map(sideOf)).toEqual([
       ["user", "[Attachment a.txt (text/plain) at /notes/a.txt]"],
@@ -156,8 +158,9 @@ export const T02: Scenario = {
       ["assistant", "A done", []],
       ["user", "B done"],
     ])
-    for (const request of [...providerA.requests, ...providerB.requests])
+    for (const request of [...providerA.requests, ...providerB.requests]) {
       expect(history(request).filter((m) => m.role === "user" && m.content === "")).toEqual([])
+    }
     // Also verify opposite-side tool-call-only omission on a single-prompt agent with seeded human-side tool calls.
     const single = new ScriptedProvider([{ text: "ok" }])
     await using(driver, { provider: single, prompt: { includeChat: true } }, async (session, thread) => {
@@ -207,10 +210,10 @@ export const T03: Scenario = {
           steps: 3,
         })
         const remaining = (await session.inspect(thread)).queue.map(
-          (entry) => (JSON.parse(entry.payload) as { content?: string }).content,
+          (entry) => (JSON.parse(entry.payload) as { content?: string }).content
         )
         expect(remaining).toEqual(["after B"])
-      },
+      }
     )
     expect(history(providerA.requests[1]).map(sideOf)).toEqual([
       ["user", "start"],
@@ -265,7 +268,7 @@ export const T04: Scenario = {
           ["assistant", "A2"],
           ["user", "B2"],
         ])
-      },
+      }
     )
   },
 }

@@ -23,7 +23,7 @@ it.effect(
     const fresh = "fixture-new-value"
     let hookClass: string | undefined
     let activeClassified: boolean | undefined
-    let observed: Array<string> | undefined
+    let observed: string[] | undefined
     const init = defineHook({
       id: "initialize",
       hook: "after_thread_created",
@@ -36,21 +36,22 @@ it.effect(
     })
     const wrapper = Layer.effect(
       RunStore,
-      Effect.gen(function* () {
+      Effect.gen(function* wrapper() {
         const store = yield* RunStore
         const sql = yield* SqlClient
         const settle: typeof store.settle = (...args) => {
           const facts = args[3].upward
-          if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined)
+          if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined) {
             return store.settle(...args)
-          observed = Array.from(facts.secrets.names)
+          }
+          observed = [...facts.secrets.names]
           return Effect.flatMap(classifiedAt(sql, args[0], facts.secrets), (set) => {
             activeClassified = set.has(fresh)
             return store.settle(...args)
           })
         }
         return RunStore.of({ ...store, settle })
-      }),
+      })
     )
     const declared = defineTool({
       description: "Tool with a declared name",
@@ -85,10 +86,10 @@ it.effect(
       expect(observed).toContain(declaration)
       expect(activeClassified).toBe(true)
     }).pipe(Effect.provide(env.layer))
-  },
+  }
 )
 
-for (const refuse of [true, false])
+for (const refuse of [true, false]) {
   it.effect(
     `rule 41 an abort keeps holding an entered status tool's callback when its label write ${refuse ? "fails" : "succeeds"}`,
     () => {
@@ -129,5 +130,6 @@ for (const refuse of [true, false])
         leave.release()
         yield* Fiber.join(run)
       }).pipe(Effect.provide(env.layer))
-    },
+    }
   )
+}

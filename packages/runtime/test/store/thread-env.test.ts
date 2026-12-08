@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -17,7 +18,8 @@ import waitingSendersMigration from "#runtime/store/migrations/0006_waiting_send
 import sessionTurnsMigration from "#runtime/store/migrations/0007_session_turns.ts"
 import handlerDeliveryMigration from "#runtime/store/migrations/0008_handler_delivery.ts"
 import queueAgentMigration from "#runtime/store/migrations/0009_queue_agent.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
@@ -48,7 +50,7 @@ describe("thread_env store and migration 0010", () => {
         const row = yield* threads.setEnv(id, "TOKEN", "synthetic-store-token", "secret", external)
         yield* runs.claimDirect(id, claim)
         const rest = { kind: "handle", flowId: null, expired: () => false, terminated: null } as const
-        const refused: Array<[WriteOrigin, string]> = [
+        const refused: [WriteOrigin, string][] = [
           [{ ...rest, flowId: claim.flowId, expired: () => true }, "HandleExpired"],
           [{ kind: "flow", flowId: "previous-flow" }, "FlowEnded"],
         ]
@@ -59,7 +61,7 @@ describe("thread_env store and migration 0010", () => {
         yield* runs.terminate(id, external)
         expect(yield* threads.getEnv(id, "TOKEN", rest)).toEqual(row)
         expect(yield* threads.listEnv(id, rest)).toEqual([row])
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
   )
 
   it.effect(
@@ -111,7 +113,7 @@ describe("thread_env store and migration 0010", () => {
             for (const badType of ["plain", "SECRET", "TEXT", ""]) {
               const checkError = yield* Effect.flip(
                 sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`,
+                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`
               )
               expect(checkError._tag).toBe("SqlError")
             }
@@ -119,12 +121,12 @@ describe("thread_env store and migration 0010", () => {
             // Foreign key rejects a thread_id that does not exist in threads(id).
             const fkError = yield* Effect.flip(
               sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`,
+                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`
             )
             expect(fkError._tag).toBe("SqlError")
           }).pipe(Effect.provide(storeAt(filename)))
-        }),
-      ),
+        })
+      )
   )
 
   it.effect(
@@ -139,11 +141,11 @@ describe("thread_env store and migration 0010", () => {
           const runtimeFor = (provider: ScriptedProvider, tools: Record<string, ReturnType<typeof defineTool>> = {}) =>
             Layer.merge(
               registryOf(project({ provider, tools })),
-              Layer.provideMerge(supervisorLayer(), storeAt(filename)),
+              Layer.provideMerge(supervisorLayer(), storeAt(filename))
             )
 
           // Session 1: write thread_env rows and a same-named kv entry, then close the DB layer.
-          const threadId = yield* Effect.gen(function* () {
+          const threadId = yield* Effect.gen(function* threadId() {
             const thread = yield* createThread("assistant")
             const state = yield* stateAtRest(thread.id)
             yield* Effect.promise(async () => {
@@ -202,7 +204,7 @@ describe("thread_env store and migration 0010", () => {
             loneSurr: "head\uFFFDmid\uFFFDtail",
             emoji: emojiValue,
           })
-        }),
-      ),
+        })
+      )
   )
 })

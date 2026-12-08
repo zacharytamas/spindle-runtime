@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type Message, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState, ToolResult } from "@standardagents/spec"
 import { Clock, Duration, Effect, Fiber, Layer, Logger } from "effect"
 import { TestClock } from "effect/testing"
-import { attempt, gate, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
@@ -17,8 +20,8 @@ const makeFixture = (
   options: {
     readonly hookTimeout?: Duration.Duration
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
-    readonly logs?: Array<string>
-  } = {},
+    readonly logs?: string[]
+  } = {}
 ) =>
   Layer.mergeAll(
     registryOf(project(setup)),
@@ -26,7 +29,7 @@ const makeFixture = (
     options.hookTimeout ? Layer.succeed(HookTimeout, options.hookTimeout) : Layer.empty,
     options.logs
       ? Logger.layer([Logger.make((entry) => options.logs?.push(Logger.formatSimple.log(entry)))])
-      : Layer.empty,
+      : Layer.empty
   )
 
 describe("Inherited monotonic deadlines (M2b-2)", () => {
@@ -90,14 +93,14 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             content: "You are a test assistant. [kept]",
           })
           expect((yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")?.content).toBe(
-            "tool-survived",
+            "tool-survived"
           )
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               forwardLeave.release()
               toolLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -107,10 +110,10 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [forwardHook],
                 prompt: { hooks: ["wall_forward"] },
               },
-              { hookTimeout: Duration.millis(100), toolTimeout: () => Duration.millis(100) },
-            ),
+              { hookTimeout: Duration.millis(100), toolTimeout: () => Duration.millis(100) }
+            )
           ),
-          Effect.provideService(Clock.Clock, skewedClock),
+          Effect.provideService(Clock.Clock, skewedClock)
         )
 
         wallOffsetMs = 0
@@ -144,12 +147,12 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           Effect.provide(
             makeFixture(
               { provider: backProvider, hooks: [backHook], prompt: { hooks: ["wall_backward"] } },
-              { hookTimeout: Duration.millis(100) },
-            ),
+              { hookTimeout: Duration.millis(100) }
+            )
           ),
-          Effect.provideService(Clock.Clock, skewedClock),
+          Effect.provideService(Clock.Clock, skewedClock)
         )
-      }),
+      })
   )
 
   it.effect(
@@ -197,7 +200,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           yield* waitFor(innerEntered)
           yield* TestClock.adjust("29 millis")
           expect(
-            yield* Effect.promise(() => innerState?.getValue("live-check") ?? Promise.resolve("missing")),
+            yield* Effect.promise(() => innerState?.getValue("live-check") ?? Promise.resolve("missing"))
           ).toBeNull()
           yield* TestClock.adjust("1 millis")
           expect(yield* Effect.promise(() => attempt(() => innerState?.setValue("late", true)))).toBe("HookExpired")
@@ -211,14 +214,14 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               outerStartWrite.release()
               innerLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
               { provider, hooks, prompt: { hooks: ["outer_filter", "inner_create"] } },
-              { hookTimeout: Duration.millis(100) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(100) }
+            )
+          )
         )
 
         const restOuterEntered = gate()
@@ -265,7 +268,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               restStartWrite.release()
               restInnerLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -274,9 +277,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: restHooks,
                 agent: { hooks: ["rest_outer", "rest_inner"] },
               },
-              { hookTimeout: Duration.millis(100) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(100) }
+            )
+          )
         )
 
         const toolEntered = gate()
@@ -326,7 +329,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               toolStartWrite.release()
               toolHookLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -336,9 +339,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [toolWriteHook],
                 prompt: { hooks: ["slow_write_hook"] },
               },
-              { hookTimeout: Duration.seconds(30), toolTimeout: () => Duration.millis(50) },
-            ),
-          ),
+              { hookTimeout: Duration.seconds(30), toolTimeout: () => Duration.millis(50) }
+            )
+          )
         )
 
         const unboundedToolEntered = gate()
@@ -396,7 +399,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               unboundedToolWrite.release()
               depth1Write.release()
               depth2Leave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -409,11 +412,11 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: depthHooks,
                 prompt: { hooks: ["nested_depth_hook"] },
               },
-              { hookTimeout: Duration.millis(100) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(100) }
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -462,7 +465,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             yield* Effect.promise(() => childState?.setValue("before-expiry", true) ?? Promise.reject())
             yield* TestClock.adjust("1 millis")
             expect(yield* Effect.promise(() => attempt(() => childState?.setValue("after-expiry", true)))).toBe(
-              "HandleExpired",
+              "HandleExpired"
             )
             childLeave.release()
             yield* Fiber.join(sent)
@@ -474,7 +477,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               Effect.sync(() => {
                 hookInvoke.release()
                 childLeave.release()
-              }),
+              })
             ),
             Effect.provide(
               makeFixture(
@@ -487,9 +490,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 {
                   hookTimeout: Duration.millis(100),
                   ...(childLimit ? { toolTimeout: () => childLimit } : {}),
-                },
-              ),
-            ),
+                }
+              )
+            )
           )
         }
 
@@ -527,7 +530,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           yield* waitFor(nestedEntered)
           yield* TestClock.adjust("60 millis")
           expect(yield* Effect.promise(() => attempt(() => nestedState?.setValue("late-inner", true)))).toBe(
-            "HandleExpired",
+            "HandleExpired"
           )
           nestedLeave.release()
           yield* Fiber.join(sent)
@@ -537,7 +540,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               parentInvoke.release()
               nestedLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -548,9 +551,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 ]),
                 tools: toolChain,
               },
-              { toolTimeout: (name) => (name === "outer" ? Duration.millis(100) : undefined) },
-            ),
-          ),
+              { toolTimeout: (name) => (name === "outer" ? Duration.millis(100) : undefined) }
+            )
+          )
         )
 
         const hopHookEntered = gate()
@@ -620,7 +623,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           yield* waitFor(hopWriteHookEntered)
           yield* TestClock.adjust("40 millis")
           expect(yield* Effect.promise(() => attempt(() => hopWriteHookState?.setValue("late-leaf", true)))).toBe(
-            "HookExpired",
+            "HookExpired"
           )
           hopWriteHookLeave.release()
           yield* Fiber.join(sent)
@@ -632,7 +635,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               hopAProceed.release()
               hopBProceed.release()
               hopWriteHookLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -642,9 +645,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: hopHooks,
                 prompt: { hooks: ["hop_root", "hop_leaf_hook"] },
               },
-              { hookTimeout: Duration.millis(100) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(100) }
+            )
+          )
         )
 
         const atRestHookEntered = gate()
@@ -678,7 +681,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           yield* waitFor(atRestToolEntered)
           yield* TestClock.adjust("50 millis")
           expect(yield* Effect.promise(() => attempt(() => atRestToolState?.setValue("late-direct", true)))).toBe(
-            "HandleExpired",
+            "HandleExpired"
           )
           atRestToolLeave.release()
           const thread = yield* Fiber.join(creating)
@@ -688,7 +691,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               atRestHookStart.release()
               atRestToolLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -698,11 +701,11 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [atRestHook],
                 agent: { hooks: ["rest_invoke_hook"] },
               },
-              { hookTimeout: Duration.millis(100) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(100) }
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -745,7 +748,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           yield* waitFor(fastChildEntered)
           yield* TestClock.adjust("20 millis")
           expect(yield* Effect.promise(() => attempt(() => fastChildState?.setValue("late-child", true)))).toBe(
-            "HandleExpired",
+            "HandleExpired"
           )
           fastChildLeave.release()
           const delivery = yield* Fiber.join(sent)
@@ -758,7 +761,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             Effect.sync(() => {
               hookInvoke.release()
               fastChildLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -771,9 +774,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               {
                 hookTimeout: Duration.millis(100),
                 toolTimeout: (name) => (name === "short_child" ? Duration.millis(20) : undefined),
-              },
-            ),
-          ),
+              }
+            )
+          )
         )
 
         const parentToolEntered = gate()
@@ -816,14 +819,14 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           expect(parentCaught).toBe("HookFailed")
           expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "tool-survived-hook-timeout"))).toBe(true)
           expect((yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")?.content).toBe(
-            "parent-recovered",
+            "parent-recovered"
           )
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               parentToolWrite.release()
               slowHookLeave.release()
-            }),
+            })
           ),
           Effect.provide(
             makeFixture(
@@ -836,11 +839,11 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [stallingHook],
                 prompt: { hooks: ["short_hook"] },
               },
-              { hookTimeout: Duration.millis(30), toolTimeout: () => Duration.millis(200) },
-            ),
-          ),
+              { hookTimeout: Duration.millis(30), toolTimeout: () => Duration.millis(200) }
+            )
+          )
         )
-      }),
+      })
   )
 
   it.effect(
@@ -885,7 +888,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           hook: "before_create_message",
           id: "must_not_enter",
           execute: async (_state, message) => {
-            if (message.content === "never-enter-hook") childHookEntered += 1
+            if (message.content === "never-enter-hook") {
+              childHookEntered += 1
+            }
             return message
           },
         })
@@ -910,10 +915,10 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [childHook],
                 prompt: { hooks: ["must_not_enter"] },
               },
-              { hookTimeout: Duration.millis(50), toolTimeout: () => Duration.millis(50) },
-            ),
+              { hookTimeout: Duration.millis(50), toolTimeout: () => Duration.millis(50) }
+            )
           ),
-          Effect.provideService(Clock.Clock, controllableClock),
+          Effect.provideService(Clock.Clock, controllableClock)
         )
 
         let hookChildToolEntered = 0
@@ -927,7 +932,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             monoOffsetNanos += 60_000_000n
             hookChildToolOutcome = await attempt(() => state.invokeTool("hook_child", {}))
             hookChildWriteOutcome = await attempt(() =>
-              state.injectMessage({ role: "user", content: "never-enter-from-hook" }),
+              state.injectMessage({ role: "user", content: "never-enter-from-hook" })
             )
             return messages
           },
@@ -936,7 +941,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           hook: "before_create_message",
           id: "hook_child_create",
           execute: async (_state, message) => {
-            if (message.content === "never-enter-from-hook") hookChildCreateEntered += 1
+            if (message.content === "never-enter-from-hook") {
+              hookChildCreateEntered += 1
+            }
             return message
           },
         })
@@ -964,12 +971,12 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
                 hooks: [elapsedOuterHook, hookChildCreate],
                 prompt: { hooks: ["elapsed_outer_hook", "hook_child_create"] },
               },
-              { hookTimeout: Duration.millis(50) },
-            ),
+              { hookTimeout: Duration.millis(50) }
+            )
           ),
-          Effect.provideService(Clock.Clock, controllableClock),
+          Effect.provideService(Clock.Clock, controllableClock)
         )
-      }),
+      })
   )
 
   it.effect("rule 7: re-checks monotonic deadline after synchronous return validation and result getter reads", () =>
@@ -987,13 +994,15 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         sleep: (duration) => baseClock.sleep(duration),
       }
 
-      const logs: Array<string> = []
+      const logs: string[] = []
       let hookState: ThreadState | undefined
       const slowGetterHook = defineHook({
         hook: "before_create_message",
         id: "slow_getter_hook",
         execute: async (state, message) => {
-          if (message.role !== "assistant") return message
+          if (message.role !== "assistant") {
+            return message
+          }
           hookState = state
           return Object.defineProperty({ ...message }, "content", {
             enumerable: true,
@@ -1058,7 +1067,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         const stored = (yield* storedMessages(thread.id)).messages
         const toolRows = stored.filter((m) => m.role === "tool")
         expect(toolRows.map((row) => [row.tool_status, row.content])).toEqual(
-          ["slow_getter", "nested", "attachment"].map((name) => ["error", `Tool ${name} timed out after 50ms`]),
+          ["slow_getter", "nested", "attachment"].map((name) => ["error", `Tool ${name} timed out after 50ms`])
         )
 
         const asstRow = stored.find((m) => m.role === "assistant" && m.content !== null)
@@ -1081,12 +1090,12 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               hooks: [slowGetterHook],
               prompt: { hooks: ["slow_getter_hook"] },
             },
-            { hookTimeout: Duration.millis(50), toolTimeout: () => Duration.millis(50), logs },
-          ),
+            { hookTimeout: Duration.millis(50), toolTimeout: () => Duration.millis(50), logs }
+          )
         ),
-        Effect.provideService(Clock.Clock, controllableClock),
+        Effect.provideService(Clock.Clock, controllableClock)
       )
-    }),
+    })
   )
 
   it.effect("rule 7: a result read that reaches the deadline exactly counts as timed out", () =>
@@ -1118,7 +1127,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         const tool = (yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")
         expect([tool?.tool_status, tool?.content]).toEqual(["error", "Tool exact timed out after 50ms"])
         expect(yield* Effect.promise(() => attempt(() => toolState?.setValue("at-deadline", true)))).toBe(
-          "HandleExpired",
+          "HandleExpired"
         )
       }).pipe(
         Effect.provide(
@@ -1130,12 +1139,12 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
               ]),
               tools: { exact },
             },
-            { toolTimeout: () => Duration.millis(50) },
-          ),
+            { toolTimeout: () => Duration.millis(50) }
+          )
         ),
-        Effect.provideService(Clock.Clock, controllableClock),
+        Effect.provideService(Clock.Clock, controllableClock)
       )
-    }),
+    })
   )
 
   it.effect("rule 8: sequential writes inside a hook have no write-count cap within the deadline", () => {
@@ -1160,7 +1169,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         hooks: [hook],
         prompt: { hooks: ["many_sequential_writes"] },
       },
-      { hookTimeout: Duration.seconds(10) },
+      { hookTimeout: Duration.seconds(10) }
     )
     return Effect.gen(function* () {
       const thread = yield* createThread("assistant")
@@ -1209,7 +1218,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           },
         }),
       }
-      const steps: Array<ScriptStep> = [
+      const steps: ScriptStep[] = [
         { toolCalls: [{ id: "c1", name: "enqueuer", arguments: {} }] },
         { text: "done-after-queue" },
       ]
@@ -1223,7 +1232,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         {
           hookTimeout: Duration.millis(20),
           toolTimeout: (name) => (name === "enqueuer" ? Duration.millis(20) : undefined),
-        },
+        }
       )
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
@@ -1238,6 +1247,6 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         expect(stored.some((m) => m.content === "queued-by-short-hook")).toBe(true)
         expect(stored.some((m) => m.role === "tool" && m.content === "queued-tool-succeeded")).toBe(true)
       }).pipe(Effect.ensuring(Effect.sync(slowQueuedLeave.release)), Effect.provide(live))
-    },
+    }
   )
 })

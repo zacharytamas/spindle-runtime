@@ -26,21 +26,20 @@ describe("ThreadStore", () => {
         yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
         yield* store.setAgent(id, "target", { ticket: 42 }, owner, entry)
         expect((yield* Effect.flip(store.setAgent(id, "stale", {}, { ...owner, flowId: "other" }, null)))._tag).toBe(
-          "FlowEnded",
+          "FlowEnded"
         )
         expect(
-          (yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true }, null)))._tag,
+          (yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true }, null)))._tag
         ).toBe("HandleExpired")
-        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: BigInt(0) }, owner, null)))._tag).toBe(
-          "ValueNotJson",
-        )
+        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: 0n }, owner, null)))._tag).toBe("ValueNotJson")
         expect(yield* store.getThread(id)).toMatchObject({
           agentId: "target",
           arguments: { ticket: 42 },
           handoffEntry: entry,
         })
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
+
     it.effect("createThread stores the agent, the parent, and the arguments, and starts idle with since 0", () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore
@@ -63,7 +62,7 @@ describe("ThreadStore", () => {
           initializedAt: null,
         })
         expect(parent.id).not.toBe(child.id)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("createThread fails with ThreadNotFound when the parent does not exist", () =>
@@ -71,7 +70,7 @@ describe("ThreadStore", () => {
         const store = yield* ThreadStore
         const error = yield* Effect.flip(store.createThread({ agentId: "billing", parentId: "missing" }))
         expect(error._tag).toBe("ThreadNotFound")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("getThread fails with ThreadNotFound for an unknown id", () =>
@@ -79,7 +78,7 @@ describe("ThreadStore", () => {
         const store = yield* ThreadStore
         const error = yield* Effect.flip(store.getThread("missing"))
         expect(error).toMatchObject({ _tag: "ThreadNotFound", threadId: "missing" })
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("terminate sets the terminated time once and keeps it on a second call", () =>
@@ -92,7 +91,7 @@ describe("ThreadStore", () => {
         yield* TestClock.adjust("1 second")
         expect(yield* runStore.terminate(thread.id, external)).toBe(terminated)
         expect((yield* threadStore.getThread(thread.id)).terminated).toBe(1_000_000)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
   })
 
@@ -105,7 +104,7 @@ describe("ThreadStore", () => {
         expect(yield* store.getValue(thread.id, "invocation_count")).toBe(1)
         yield* store.setValue(thread.id, "invocation_count", 2, external)
         expect(yield* store.getValue(thread.id, "invocation_count")).toBe(2)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("values round-trip with JSON structure", () =>
@@ -121,9 +120,13 @@ describe("ThreadStore", () => {
           boolean: false,
           empty: "",
         }
-        for (const [key, value] of Object.entries(values)) yield* store.setValue(thread.id, key, value, external)
-        for (const [key, value] of Object.entries(values)) expect(yield* store.getValue(thread.id, key)).toEqual(value)
-      }).pipe(Effect.provide(inMemory)),
+        for (const [key, value] of Object.entries(values)) {
+          yield* store.setValue(thread.id, key, value, external)
+        }
+        for (const [key, value] of Object.entries(values)) {
+          expect(yield* store.getValue(thread.id, key)).toEqual(value)
+        }
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("getValue returns null for a key that was never set, on a thread whose store was never written", () =>
@@ -133,7 +136,7 @@ describe("ThreadStore", () => {
         expect(yield* store.getValue(thread.id, "never")).toBeNull()
         yield* store.setValue(thread.id, "other", 1, external)
         expect(yield* store.getValue(thread.id, "never")).toBeNull()
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue with null or undefined deletes the key", () =>
@@ -148,7 +151,7 @@ describe("ThreadStore", () => {
         expect(yield* store.getValue(thread.id, "b")).toBeNull()
         yield* store.setValue(thread.id, "a", "again", external)
         expect(yield* store.getValue(thread.id, "a")).toBe("again")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("a thread reads only its own keys, not those of its parent, child, or sibling", () =>
@@ -158,15 +161,16 @@ describe("ThreadStore", () => {
         const child = yield* store.createThread({ agentId: "billing", parentId: parent.id })
         const sibling = yield* store.createThread({ agentId: "support", parentId: parent.id })
         const lonely = yield* store.createThread({ agentId: "support", parentId: parent.id })
-        for (const thread of [parent, child, sibling])
+        for (const thread of [parent, child, sibling]) {
           yield* store.setValue(thread.id, "owner", thread.agentId, external)
+        }
         expect(yield* store.getValue(parent.id, "owner")).toBe("triage")
         expect(yield* store.getValue(child.id, "owner")).toBe("billing")
         expect(yield* store.getValue(sibling.id, "owner")).toBe("support")
         expect(yield* store.getValue(lonely.id, "owner")).toBeNull()
         yield* store.setValue(child.id, "owner", null, external)
         expect(yield* store.getValue(parent.id, "owner")).toBe("triage")
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -199,7 +203,7 @@ describe("ThreadStore", () => {
           yield* store.setValue(thread.id, "kept", 1, external)
           yield* Effect.flip(store.setValue(thread.id, "kept", 10n, external))
           expect(yield* store.getValue(thread.id, "kept")).toBe(1)
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue accepts a plain object that carries a Symbol.toStringTag", () =>
@@ -208,7 +212,7 @@ describe("ThreadStore", () => {
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* store.setValue(thread.id, "tagged", { a: 1, [Symbol.toStringTag]: "Sample" }, external)
         expect(yield* store.getValue(thread.id, "tagged")).toEqual({ a: 1 })
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue rejects an object whose prototype could serialize it differently from its members", () =>
@@ -226,7 +230,7 @@ describe("ThreadStore", () => {
           Object.create(Object.assign(Object.create(null), { toJSON: () => "ok" })),
           {
             a: 1,
-          },
+          }
         )
         const throwingPrototype = Object.create(
           new Proxy(
@@ -235,15 +239,15 @@ describe("ThreadStore", () => {
               get: () => {
                 throw new Error("trap")
               },
-            },
-          ),
+            }
+          )
         )
         for (const value of [new Money(), inherited, epochDate, new Map(), rootWithToJson, throwingPrototype]) {
           const error = yield* Effect.flip(store.setValue(thread.id, "odd", value, external))
           expect(error._tag).toBe("ValueNotJson")
         }
         expect(yield* store.getValue(thread.id, "odd")).toBe(null)
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue accepts a plain object whose prototype is not this realm's Object.prototype", () =>
@@ -257,7 +261,7 @@ describe("ThreadStore", () => {
         yield* store.setValue(thread.id, "bare", bare, external)
         expect(yield* store.getValue(thread.id, "foreign")).toEqual({ x: 1, nested: [{ y: "z" }] })
         expect(yield* store.getValue(thread.id, "bare")).toEqual({ x: 2 })
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue stores the value it validated, even when the caller changes it before the write runs", () =>
@@ -269,7 +273,7 @@ describe("ThreadStore", () => {
         value.x = Number.POSITIVE_INFINITY
         expect(yield* Effect.flip(write)).toMatchObject({ _tag: "ValueNotJson", path: "$.x", found: "Infinity" })
         expect(yield* store.getValue(thread.id, "changed")).toBeNull()
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect(
@@ -280,7 +284,9 @@ describe("ThreadStore", () => {
           const thread = yield* store.createThread({ agentId: "assistant" })
           const nest = (levels: number) => {
             let value: unknown = "leaf"
-            for (let n = 0; n < levels; n++) value = { a: value }
+            for (let n = 0; n < levels; n++) {
+              value = { a: value }
+            }
             return value
           }
           const throwing = {
@@ -308,7 +314,7 @@ describe("ThreadStore", () => {
           expect(yield* Effect.flip(store.setValue(thread.id, "too deep", nest(1001), external))).toMatchObject({
             _tag: "ValueNotJson",
           })
-        }).pipe(Effect.provide(inMemory)),
+        }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("values survive the exit of the process that wrote them", () =>
@@ -316,18 +322,18 @@ describe("ThreadStore", () => {
         Effect.gen(function* () {
           const spawner = yield* ChildProcessSpawner
           const output = yield* spawner.lines(
-            ChildProcess.make(platformName, ["--conditions=spindle-source", storeProbe, "kv-write", "--db", filename]),
+            ChildProcess.make(platformName, ["--conditions=spindle-source", storeProbe, "kv-write", "--db", filename])
           )
           const written = JSON.parse(output.at(-1) ?? "null")
           expect(written).toMatchObject({ runtime: platformName, key: "preferences" })
-          const value = yield* Effect.gen(function* () {
+          const value = yield* Effect.gen(function* value() {
             const store = yield* ThreadStore
             return yield* store.getValue(written.thread, written.key)
           }).pipe(Effect.provide(storeAt(filename)))
           expect(value).toEqual({ theme: "dark", locale: "en-US" })
           expect(value).toEqual(written.value)
-        }),
-      ),
+        })
+      )
     )
 
     it.effect(
@@ -338,24 +344,24 @@ describe("ThreadStore", () => {
             const writer = yield* ThreadStore
             const thread = yield* writer.createThread({ agentId: "assistant" })
             yield* writer.setValue(thread.id, "count", 1, external)
-            const read = Effect.gen(function* () {
+            const read = Effect.gen(function* read() {
               const reader = yield* ThreadStore
               return yield* reader.getValue(thread.id, "count")
             }).pipe(Effect.provide(storeAt(filename)))
             expect(yield* read).toBe(1)
             yield* writer.setValue(thread.id, "count", null, external)
             expect(yield* read).toBeNull()
-          }).pipe(Effect.provide(storeAt(filename))),
-        ),
+          }).pipe(Effect.provide(storeAt(filename)))
+        )
     )
 
     it.effect("a key that is not well-formed Unicode fails with KeyNotWellFormed and never aliases another key", () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "assistant" })
-        yield* store.setValue(thread.id, "\ufffd", "replacement character", external)
-        yield* store.setValue(thread.id, "\ud83d\ude00", "emoji", external)
-        for (const key of ["\ud800", "\udc00", "a\ud801b"]) {
+        yield* store.setValue(thread.id, "\uFFFD", "replacement character", external)
+        yield* store.setValue(thread.id, "\uD83D\uDE00", "emoji", external)
+        for (const key of ["\uD800", "\uDC00", "a\uD801b"]) {
           for (const call of [
             store.setValue(thread.id, key, 1, external),
             store.setValue(thread.id, key, null, external),
@@ -366,9 +372,9 @@ describe("ThreadStore", () => {
             expect(error.message).toContain("lone surrogate")
           }
         }
-        expect(yield* store.getValue(thread.id, "\ufffd")).toBe("replacement character")
-        expect(yield* store.getValue(thread.id, "\ud83d\ude00")).toBe("emoji")
-      }).pipe(Effect.provide(inMemory)),
+        expect(yield* store.getValue(thread.id, "\uFFFD")).toBe("replacement character")
+        expect(yield* store.getValue(thread.id, "\uD83D\uDE00")).toBe("emoji")
+      }).pipe(Effect.provide(inMemory))
     )
 
     it.effect("setValue fails with ThreadNotFound for an unknown thread, whether it writes or deletes", () =>
@@ -378,7 +384,7 @@ describe("ThreadStore", () => {
           const error = yield* Effect.flip(store.setValue("missing", "k", value, external))
           expect(error).toMatchObject({ _tag: "ThreadNotFound", threadId: "missing" })
         }
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(inMemory))
     )
   })
 })

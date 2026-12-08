@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type FileChunk, type ThreadState, type ToolDefinition } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { FileChunk, ThreadState, ToolDefinition } from "@standardagents/spec"
 import { Effect, Layer, Path } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
@@ -20,10 +21,11 @@ const fullPath = `/${Array(15).fill("x".repeat(255)).join("/")}/${"x".repeat(252
 
 // A tool's exception becomes a tool result. Rethrow that exception to Vitest with its original stack.
 async function withHandle(context: "tool" | "at rest", check: (state: ThreadState) => Promise<void>) {
-  if (context === "at rest")
+  if (context === "at rest") {
     return using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, id) =>
-      check(await session.state(id)),
+      check(await session.state(id))
     )
+  }
   let finished = false
   let failure: unknown
   const probe = defineTool({
@@ -41,7 +43,9 @@ async function withHandle(context: "tool" | "at rest", check: (state: ThreadStat
   const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
   await using(spindleDriver, { provider, tools: { probe } }, async (session, id) => {
     await session.send(id, "probe")
-    if (failure !== undefined) throw failure
+    if (failure !== undefined) {
+      throw failure
+    }
     expect(finished).toBe(true)
   })
 }
@@ -63,28 +67,30 @@ for (const context of ["at rest", "tool"] as const) {
         for (const path of [`/${longestSegment}`, longestPath, "/literal\\name/🚀"]) {
           const record = await state.writeFile(`${path.slice(1)}/`, "ok", text)
           expect(record.path).toBe(path)
-          expect(await state.statFile(path)).toEqual(record)
+          await expect(state.statFile(path)).resolves.toEqual(record)
         }
-        const invalid: Array<[string, RegExp]> = [
+        const invalid: [string, RegExp][] = [
           ["a/./b", /segment|component|\./i],
           ["../b", /segment|component|\.\./i],
           ["/a//b", /empty|segment/i],
           ["//a", /empty|segment/i],
           ["/a//", /empty|segment/i],
           ["a\0b", /NUL|zero byte|U\+0000/i],
-          ["\ud800", /surrogate|UTF-?16|well.formed/i],
-          ["a\udfff", /surrogate|UTF-?16|well.formed/i],
+          ["\uD800", /surrogate|UTF-?16|well.formed/i],
+          ["a\uDFFF", /surrogate|UTF-?16|well.formed/i],
           [`/${"é".repeat(128)}`, /255|segment.*long/i],
           ["/".concat("x".repeat(240)).repeat(17), /is longer than 4096 UTF-8 bytes/],
         ]
-        for (const [path, reason] of invalid) await expect(state.writeFile(path, "bad", text)).rejects.toThrow(reason)
+        for (const [path, reason] of invalid) {
+          await expect(state.writeFile(path, "bad", text)).rejects.toThrow(reason)
+        }
         expect((await state.getFileStats()).fileCount).toBe(3)
       }))
 
     it("path rule 3: root exists, is not counted, and cannot be replaced, removed or moved", () =>
       check(async (state) => {
-        expect(await state.statFile("/")).toMatchObject({ path: "/", isDirectory: true })
-        expect(await state.getFileStats()).toEqual({ fileCount: 0, directoryCount: 0, totalSize: 0 })
+        await expect(state.statFile("/")).resolves.toMatchObject({ path: "/", isDirectory: true })
+        await expect(state.getFileStats()).resolves.toEqual({ fileCount: 0, directoryCount: 0, totalSize: 0 })
         const operations = [
           () => state.writeFile("/", "x", text),
           () => state.unlinkFile("/"),
@@ -92,8 +98,10 @@ for (const context of ["at rest", "tool"] as const) {
           () => state.moveFile("/", "/elsewhere"),
           () => state.renameFile("/", "elsewhere"),
         ]
-        for (const operation of operations) await expect(operation()).rejects.toThrow(/root|directory|itself/i)
-        expect(await state.readdirFile("/")).toEqual({ entries: [] })
+        for (const operation of operations) {
+          await expect(operation()).rejects.toThrow(/root|directory|itself/i)
+        }
+        await expect(state.readdirFile("/")).resolves.toEqual({ entries: [] })
       }))
 
     it("rules 1–6: creation, replacement, metadata, missing parents and directory collisions", () =>
@@ -111,18 +119,18 @@ for (const context of ["at rest", "tool"] as const) {
           updatedAt: expect.any(Number),
           ...options,
         })
-        expect(await state.statFile("/d/image")).toEqual(first)
+        await expect(state.statFile("/d/image")).resolves.toEqual(first)
         const dir = await state.statFile("/d")
         expect(dir).toMatchObject({ isDirectory: true, name: "d" })
-        expect(await state.mkdirFile("d/")).toEqual(dir)
+        await expect(state.mkdirFile("d/")).resolves.toEqual(dir)
         const leaf = await state.mkdirFile("tree/branch/leaf")
         expect(leaf).toMatchObject({ path: "/tree/branch/leaf", name: "leaf", isDirectory: true })
-        expect(await state.statFile("tree/branch")).toMatchObject({ isDirectory: true })
+        await expect(state.statFile("tree/branch")).resolves.toMatchObject({ isDirectory: true })
         const replacement = await state.writeFile("d/image", "new", text)
         expect(replacement).toMatchObject({ size: 3, mimeType: text, createdAt: first.createdAt, metadata: {} })
         expect(replacement).not.toHaveProperty("width")
         expect(replacement).not.toHaveProperty("height")
-        expect(await state.readFile("d/image")).toEqual(utf8.encode("new").buffer)
+        await expect(state.readFile("d/image")).resolves.toEqual(utf8.encode("new").buffer)
         await expect(state.writeFile("d", "x", text)).rejects.toThrow(/directory/i)
         await expect(state.writeFile("d/image/child", "x", text)).rejects.toThrow(/file|not a directory/i)
         await expect(state.mkdirFile("d/image")).rejects.toThrow(/file|not a directory/i)
@@ -147,7 +155,7 @@ for (const context of ["at rest", "tool"] as const) {
           expect.assert(read instanceof ArrayBuffer)
           expect(new Uint8Array(read)).toEqual(expected)
           new Uint8Array(read).fill(55)
-          expect(await state.readFile(kind)).toEqual(expected.buffer)
+          await expect(state.readFile(kind)).resolves.toEqual(expected.buffer)
         }
       }))
 
@@ -156,7 +164,7 @@ for (const context of ["at rest", "tool"] as const) {
         const bytes = Uint8Array.of(3, 0, 255)
         Object.setPrototypeOf(bytes.buffer, Object.create(null))
         await state.writeFile("foreign", bytes.buffer, mime)
-        expect(await state.readFile("foreign")).toEqual(Uint8Array.of(3, 0, 255).buffer)
+        await expect(state.readFile("foreign")).resolves.toEqual(Uint8Array.of(3, 0, 255).buffer)
       }))
 
     for (const [kind, makeView] of [
@@ -175,7 +183,7 @@ for (const context of ["at rest", "tool"] as const) {
           const view = makeView(Uint8Array.of(99, 8, 7, 42))
           await Reflect.apply(state.writeFile, state, ["view", view, mime])
           const stored = await state.readFile("view")
-          expect(stored && Array.from(new Uint8Array(stored))).toEqual([8, 7])
+          expect(stored && [...new Uint8Array(stored)]).toEqual([8, 7])
         }))
     }
 
@@ -197,7 +205,7 @@ for (const context of ["at rest", "tool"] as const) {
           expect(refusal).toMatch(/256\s*MiB|268435456/i)
           expect(file).toBeNull()
           expect(growthKiB, "peak RSS growth in KiB during the refused write").toBeLessThan(128 * 1024)
-        }).pipe(Effect.provide(PlatformLive)),
+        }).pipe(Effect.provide(PlatformLive))
       )
     }
 
@@ -215,21 +223,23 @@ for (const context of ["at rest", "tool"] as const) {
             return { revision: ++reads.metadata }
           },
         })
-        expect(await state.statFile("image")).toMatchObject({ width: 4, height: 3, metadata: { revision: 1 } })
+        await expect(state.statFile("image")).resolves.toMatchObject({ width: 4, height: 3, metadata: { revision: 1 } })
         expect(reads).toEqual({ width: 1, height: 1, metadata: 1 })
       }))
 
     it("rules 1 and 7: an empty file is stored, read and streamed as zero bytes", () =>
       check(async (state) => {
-        expect(await state.writeFile("empty", "", text)).toMatchObject({ size: 0 })
-        expect(await state.writeFile("empty-bytes", new ArrayBuffer(0), text)).toMatchObject({ size: 0 })
-        expect(await state.readFile("empty")).toEqual(new ArrayBuffer(0))
+        await expect(state.writeFile("empty", "", text)).resolves.toMatchObject({ size: 0 })
+        await expect(state.writeFile("empty-bytes", new ArrayBuffer(0), text)).resolves.toMatchObject({ size: 0 })
+        await expect(state.readFile("empty")).resolves.toEqual(new ArrayBuffer(0))
         const stream = await state.readFileStream("empty-bytes")
         expect.assert(stream, "expected a stream for a stored file")
         const chunks = []
-        for await (const chunk of stream) chunks.push(chunk)
+        for await (const chunk of stream) {
+          chunks.push(chunk)
+        }
         expect(
-          chunks.map(({ data, index, totalChunks, isLast }) => ({ size: data.byteLength, index, totalChunks, isLast })),
+          chunks.map(({ data, index, totalChunks, isLast }) => ({ size: data.byteLength, index, totalChunks, isLast }))
         ).toEqual([{ size: 0, index: 0, totalChunks: 1, isLast: true }])
       }))
 
@@ -241,24 +251,24 @@ for (const context of ["at rest", "tool"] as const) {
         }
         await expect(state.writeFile("kept", "no", text, { metadata: { inner: [1n] } })).rejects.toThrow(/JSON|BigInt/i)
         await expect(
-          Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }]),
+          Reflect.apply(state.writeFile, state, ["kept", "no", text, { metadata: ["label"] }])
         ).rejects.toThrow(/metadata/i)
         await expect(state.writeFile("kept", "no", "")).rejects.toThrow(/mime/i)
-        expect(await state.statFile("kept")).toEqual(original)
-        expect(await state.readFile("kept")).toEqual(utf8.encode("kept").buffer)
+        await expect(state.statFile("kept")).resolves.toEqual(original)
+        await expect(state.readFile("kept")).resolves.toEqual(utf8.encode("kept").buffer)
       }))
 
     it("rules 7–9: missing reads are empty; listings contain direct children in code-point order", () =>
       check(async (state) => {
-        expect(await state.readFile("none")).toBeNull()
-        expect(await state.statFile("none")).toBeNull()
-        expect(await state.readdirFile("none")).toEqual({ entries: [] })
+        await expect(state.readFile("none")).resolves.toBeNull()
+        await expect(state.statFile("none")).resolves.toBeNull()
+        await expect(state.readdirFile("none")).resolves.toEqual({ entries: [] })
         const last = await state.writeFile("d/𐀀", "é", text)
-        const middle = await state.writeFile("d/\ue000", "x", text)
+        const middle = await state.writeFile("d/\uE000", "x", text)
         await state.writeFile("d/a/nested", "hidden", text)
         const first = await state.statFile("d/a")
-        expect(await state.readdirFile("d")).toEqual({ entries: [first, middle, last] })
-        expect(await state.readFile("d/𐀀")).toEqual(utf8.encode("é").buffer)
+        await expect(state.readdirFile("d")).resolves.toEqual({ entries: [first, middle, last] })
+        await expect(state.readFile("d/𐀀")).resolves.toEqual(utf8.encode("é").buffer)
         await expect(state.readFile("d")).rejects.toThrow(/directory/i)
         await expect(state.readdirFile("d/𐀀")).rejects.toThrow(/file|not a directory/i)
       }))
@@ -267,7 +277,7 @@ for (const context of ["at rest", "tool"] as const) {
   describe(`Thread file streams ${context}`, () => {
     it("rule 10: missing streams return null and a small file yields one final chunk", () =>
       check(async (state) => {
-        expect(await state.readFileStream("none")).toBeNull()
+        await expect(state.readFileStream("none")).resolves.toBeNull()
         await state.writeFile("small", "é", text)
         const stream = await iterator(state, "small")
         expect((await stream.next()).value).toEqual({ data: utf8.encode("é"), index: 0, totalChunks: 1, isLast: true })
@@ -277,7 +287,9 @@ for (const context of ["at rest", "tool"] as const) {
     it("rule 10: five MiB arrive in five ordered chunks with exact bytes", () =>
       check(async (state) => {
         const bytes = new Uint8Array(5 * MiB)
-        for (let i = 0; i < bytes.length; i++) bytes[i] = ((i >>> 20) * 13 + (i % 251)) & 255
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = ((i >>> 20) * 13 + (i % 251)) & 255
+        }
         await state.writeFile("big", bytes.buffer, mime)
         const stream = await iterator(state, "big")
         for (let i = 0; i < 5; i++) {
@@ -286,7 +298,7 @@ for (const context of ["at rest", "tool"] as const) {
           const { data, ...fields } = item.value
           expect(fields).toEqual({ index: i, totalChunks: 5, isLast: i === 4 })
           expect(data).toBeInstanceOf(Uint8Array)
-          expect(data.length).toBe(MiB)
+          expect(data).toHaveLength(MiB)
           expect(data.every((byte, n) => byte === bytes[i * MiB + n])).toBe(true)
         }
         expect((await stream.next()).done).toBe(true)
@@ -302,7 +314,7 @@ for (const context of ["at rest", "tool"] as const) {
         expect.assert(!first.done)
         abort.abort()
         expect((await stream.next()).done).toBe(true)
-        expect(first.value.data.length).toBe(MiB)
+        expect(first.value.data).toHaveLength(MiB)
         expect(first.value.data.every((byte) => byte === 97)).toBe(true)
       }))
 
@@ -324,11 +336,15 @@ for (const context of ["at rest", "tool"] as const) {
           const stream = await iterator(state, "big")
           const first = await stream.next()
           expect.assert(!first.done)
-          if (change === "replace") await state.writeFile("big", bytes.buffer, mime)
-          else if (change === "move") await state.moveFile("big", "elsewhere")
-          else await state.unlinkFile("big")
+          if (change === "replace") {
+            await state.writeFile("big", bytes.buffer, mime)
+          } else if (change === "move") {
+            await state.moveFile("big", "elsewhere")
+          } else {
+            await state.unlinkFile("big")
+          }
           await expect(stream.next()).rejects.toThrow(/changed while it was being read/i)
-          expect(first.value.data.length).toBe(MiB)
+          expect(first.value.data).toHaveLength(MiB)
           expect(first.value.data.every((byte) => byte === 53)).toBe(true)
         }))
     }
@@ -341,13 +357,13 @@ for (const context of ["at rest", "tool"] as const) {
         await expect(state.rmdirFile("d/f")).rejects.toThrow(/file|not a directory/i)
         await expect(state.rmdirFile("d")).rejects.toThrow(/not empty|non.empty/i)
         await expect(state.unlinkFile("d")).rejects.toThrow(/directory/i)
-        expect(await state.readFile("d/f")).toEqual(utf8.encode("kept").buffer)
+        await expect(state.readFile("d/f")).resolves.toEqual(utf8.encode("kept").buffer)
         await state.unlinkFile("d/f")
         await state.unlinkFile("d/f")
-        expect(await state.readdirFile("d")).toEqual({ entries: [] })
+        await expect(state.readdirFile("d")).resolves.toEqual({ entries: [] })
         await state.rmdirFile("d")
         await state.rmdirFile("d")
-        expect(await state.statFile("d")).toBeNull()
+        await expect(state.statFile("d")).resolves.toBeNull()
       }))
 
     it("rules 13, 14: move and rename a subtree, creating parents and returning the new root record", () =>
@@ -357,20 +373,24 @@ for (const context of ["at rest", "tool"] as const) {
         await state.writeFile("ab/stays", "three", text)
         const moved = await state.moveFile("a", "x/y")
         expect(moved).toMatchObject({ path: "/x/y", name: "y", isDirectory: true })
-        expect(await state.statFile("x/y")).toEqual(moved)
+        await expect(state.statFile("x/y")).resolves.toEqual(moved)
         const renamed = await state.renameFile("x/y", "z")
         expect(renamed).toMatchObject({ path: "/x/z", name: "z", isDirectory: true })
-        expect(await state.statFile("x/z")).toEqual(renamed)
+        await expect(state.statFile("x/z")).resolves.toEqual(renamed)
         expect((await state.readdirFile("x/z")).entries.map((e) => [e.path, e.name])).toEqual([
           ["/x/z/b", "b"],
           ["/x/z/d", "d"],
         ])
         expect((await state.readdirFile("x/z/b")).entries.map((e) => e.path)).toEqual(["/x/z/b/c"])
-        expect(await state.readFile("x/z/b/c")).toEqual(utf8.encode("one").buffer)
-        expect(await state.readFile("x/z/d")).toEqual(utf8.encode("two").buffer)
-        for (const old of ["a", "a/b/c", "x/y", "x/y/b"]) expect(await state.statFile(old)).toBeNull()
-        expect(await state.readFile("ab/stays")).toEqual(utf8.encode("three").buffer)
-        expect(await state.renameFile("x/z/d", "f")).toMatchObject({ path: "/x/z/f", name: "f", isDirectory: false })
+        await expect(state.readFile("x/z/b/c")).resolves.toEqual(utf8.encode("one").buffer)
+        await expect(state.readFile("x/z/d")).resolves.toEqual(utf8.encode("two").buffer)
+        for (const old of ["a", "a/b/c", "x/y", "x/y/b"]) await expect(state.statFile(old)).resolves.toBeNull()
+        await expect(state.readFile("ab/stays")).resolves.toEqual(utf8.encode("three").buffer)
+        await expect(state.renameFile("x/z/d", "f")).resolves.toMatchObject({
+          path: "/x/z/f",
+          name: "f",
+          isDirectory: false,
+        })
       }))
 
     it("rules 13, 14: refuse a missing source, occupied destination, self or descendant, or non-bare name", () =>
@@ -382,28 +402,29 @@ for (const context of ["at rest", "tool"] as const) {
         await expect(state.moveFile("d", "d")).rejects.toThrow(/itself|same|already exists/i)
         await expect(state.moveFile("d", "d/subtree")).rejects.toThrow(/itself|inside|descendant|below/i)
         await expect(state.renameFile("d/f", "a/b")).rejects.toThrow(/separator|segment|bare|slash|\//i)
-        expect(await state.statFile("d/subtree")).toBeNull()
-        expect(await state.readFile("d/f")).toEqual(utf8.encode("kept").buffer)
+        await expect(state.statFile("d/subtree")).resolves.toBeNull()
+        await expect(state.readFile("d/f")).resolves.toEqual(utf8.encode("kept").buffer)
       }))
 
     it("rule 13; path rule 5: a legal destination with an overlong rewritten child leaves both trees untouched", () =>
       check(async (state) => {
         await state.writeFile("src/file", "original", text)
-        expect(utf8.encode(fullPath).length).toBe(4093)
+        expect(utf8.encode(fullPath)).toHaveLength(4093)
         await expect(state.moveFile("src", fullPath)).rejects.toThrow(/4096|path.*long/i)
         expect((await state.readdirFile("/")).entries.map((e) => e.name)).toEqual(["src"])
-        expect(await state.readFile("src/file")).toEqual(utf8.encode("original").buffer)
+        await expect(state.readFile("src/file")).resolves.toEqual(utf8.encode("original").buffer)
       }))
   })
 
   describe(`Thread file searches ${context}`, () => {
     it("rule 15: glob wildcards, brackets and alternatives match sorted file paths, including dotfiles", () =>
       check(async (state) => {
-        for (const path of ["d/b.txt", "d/.x.txt", "d/deep/a.txt", "d/ac.txt", "d/a.txt"])
+        for (const path of ["d/b.txt", "d/.x.txt", "d/deep/a.txt", "d/ac.txt", "d/a.txt"]) {
           await state.writeFile(path, "x", text)
+        }
         await state.mkdirFile("d/dir.txt")
         const direct = ["/d/.x.txt", "/d/a.txt", "/d/ac.txt", "/d/b.txt"]
-        const cases: Array<[string, string[]]> = [
+        const cases: [string, string[]][] = [
           ["d/*.txt", direct],
           ["/d/*.txt", direct],
           ["**/*.txt", [...direct, "/d/deep/a.txt"]],
@@ -411,20 +432,24 @@ for (const context of ["at rest", "tool"] as const) {
           ["d/[ab].txt", ["/d/a.txt", "/d/b.txt"]],
           ["d/{ac,b}.txt", ["/d/ac.txt", "/d/b.txt"]],
         ]
-        for (const [glob, paths] of cases) expect(await state.findFiles(glob), glob).toEqual({ paths })
+        for (const [glob, paths] of cases) await expect(state.findFiles(glob)).resolves.toEqual({ paths })
       }))
 
     it("rule 15: braces without a top-level comma and unclosed braces are literal", () =>
       check(async (state) => {
-        for (const path of ["name", "{name}", "{open", "{ax}", "{ay}"]) await state.writeFile(path, "x", text)
-        expect(await state.findFiles("{name}")).toEqual({ paths: ["/{name}"] })
-        expect(await state.findFiles("{open")).toEqual({ paths: ["/{open"] })
-        expect(await state.findFiles("{a{x,y}}")).toEqual({ paths: ["/{ax}", "/{ay}"] })
+        for (const path of ["name", "{name}", "{open", "{ax}", "{ay}"]) {
+          await state.writeFile(path, "x", text)
+        }
+        await expect(state.findFiles("{name}")).resolves.toEqual({ paths: ["/{name}"] })
+        await expect(state.findFiles("{open")).resolves.toEqual({ paths: ["/{open"] })
+        await expect(state.findFiles("{a{x,y}}")).resolves.toEqual({ paths: ["/{ax}", "/{ay}"] })
       }))
 
     it("rule 15: a leading ] is a bracket member, and an unclosed negated bracket is literal", () =>
       check(async (state) => {
-        for (const path of ["a", "b", "[!]", "[^]", "]a"]) await state.writeFile(path, "x", text)
+        for (const path of ["a", "b", "[!]", "[^]", "]a"]) {
+          await state.writeFile(path, "x", text)
+        }
         expect((await state.findFiles("[!]")).paths).toEqual(["/[!]"])
         expect((await state.findFiles("[^]")).paths).toEqual(["/[^]"])
         expect((await state.findFiles("[]a]")).paths).toEqual(["/a"])
@@ -437,14 +462,18 @@ for (const context of ["at rest", "tool"] as const) {
     ] as const) {
       it(`rule 15: findFiles treats the escape in ${glob} literally`, () =>
         check(async (state) => {
-          for (const path of files) await state.writeFile(path, "x", text)
+          for (const path of files) {
+            await state.writeFile(path, "x", text)
+          }
           expect((await state.findFiles(glob)).paths).toEqual(paths)
         }))
     }
 
     it("rule 15: shell bracket expressions recognize POSIX character classes", () =>
       check(async (state) => {
-        for (const path of [" ", "!", "5", "F", "G", "a", "z"]) await state.writeFile(path, "x", text)
+        for (const path of [" ", "!", "5", "F", "G", "a", "z"]) {
+          await state.writeFile(path, "x", text)
+        }
         const cases = {
           digit: ["/5"],
           alpha: ["/F", "/G", "/a", "/z"],
@@ -456,16 +485,16 @@ for (const context of ["at rest", "tool"] as const) {
           xdigit: ["/5", "/F", "/a"],
         }
         for (const [name, paths] of Object.entries(cases))
-          expect(await state.findFiles(`[[:${name}:]]`), name).toEqual({ paths })
-        expect(await state.findFiles("[z[:digit:]]")).toEqual({ paths: ["/5", "/z"] })
+          await expect(state.findFiles(`[[:${name}:]]`)).resolves.toEqual({ paths })
+        await expect(state.findFiles("[z[:digit:]]")).resolves.toEqual({ paths: ["/5", "/z"] })
       }))
 
     it("rule 15: recursive wildcards match names that hold a line terminator", () =>
       check(async (state) => {
         await state.writeFile("/a\nb/file.txt", "x", text)
         await state.writeFile("/c\u2028d", "x", text)
-        expect(await state.findFiles("**/*.txt")).toEqual({ paths: ["/a\nb/file.txt"] })
-        expect(await state.findFiles("**")).toEqual({ paths: ["/a\nb/file.txt", "/c\u2028d"] })
+        await expect(state.findFiles("**/*.txt")).resolves.toEqual({ paths: ["/a\nb/file.txt"] })
+        await expect(state.findFiles("**")).resolves.toEqual({ paths: ["/a\nb/file.txt", "/c\u2028d"] })
       }))
 
     it("rule 16: grep matches UTF-8 bytes regardless of MIME, skips undecodable files and reports CRLF line numbers", () =>
@@ -474,7 +503,7 @@ for (const context of ["at rest", "tool"] as const) {
         await state.writeFile("a", "error", text)
         await state.writeFile("bad", Uint8Array.of(101, 114, 114, 10, 255).buffer, text)
         await expect(state.grepFiles("[")).rejects.toThrow(/pattern|regex|regular expression|unterminated/i)
-        expect(await state.grepFiles("^err(or)?$")).toEqual([
+        await expect(state.grepFiles("^err(or)?$")).resolves.toEqual([
           { path: "/a", matches: [{ line: 1, content: "error" }] },
           {
             path: "/z",
@@ -484,7 +513,7 @@ for (const context of ["at rest", "tool"] as const) {
             ],
           },
         ])
-        expect(await state.grepFiles("absent")).toEqual([])
+        await expect(state.grepFiles("absent")).resolves.toEqual([])
       }))
 
     it("rules 17, 18: stats total actual bytes and exclude the root; stored images have no thumbnail", () =>
@@ -492,8 +521,8 @@ for (const context of ["at rest", "tool"] as const) {
         await state.writeFile("d/img", Uint8Array.of(1, 2, 3).buffer, "image/png", { width: 1, height: 1 })
         await state.writeFile("d/n/text", "é", text)
         await state.mkdirFile("empty")
-        expect(await state.getFileStats()).toEqual({ fileCount: 2, directoryCount: 3, totalSize: 5 })
-        expect(await state.getFileThumbnail("d/img")).toBeNull()
+        await expect(state.getFileStats()).resolves.toEqual({ fileCount: 2, directoryCount: 3, totalSize: 5 })
+        await expect(state.getFileThumbnail("d/img")).resolves.toBeNull()
       }))
   })
 }
@@ -512,7 +541,7 @@ describe("Thread file ownership", () => {
       () => state.renameFile("p", "a/b"),
       () => state.grepFiles("["),
     ]) {
-      expect(await attempt(call)).toBe("HandleExpired")
+      await expect(attempt(call)).resolves.toBe("HandleExpired")
     }
   })
 
@@ -561,7 +590,7 @@ describe("Thread file ownership", () => {
       await session.send(id, "begin reading")
       expect.assert(saved !== undefined)
       const retained = saved
-      expect(await attempt(() => retained.next())).toBe("HandleExpired")
+      await expect(attempt(() => retained.next())).resolves.toBe("HandleExpired")
     })
   })
 
@@ -591,8 +620,8 @@ describe("Thread file ownership", () => {
         await running
       }
       expect(result).toBe("FlowEnded")
-      expect(await rest.statFile("stale")).toBeNull()
-      expect(await rest.readFile("rest")).toEqual(utf8.encode("kept").buffer)
+      await expect(rest.statFile("stale")).resolves.toBeNull()
+      await expect(rest.readFile("rest")).resolves.toEqual(utf8.encode("kept").buffer)
     })
   })
 
@@ -602,8 +631,8 @@ describe("Thread file ownership", () => {
       await rest.writeFile("p", "original", text)
       await rest.terminate()
       const after = await session.state(id)
-      expect(await attempt(() => after.writeFile("p", "changed", text))).toBe("ThreadTerminated")
-      expect(await after.readFile("p")).toEqual(utf8.encode("original").buffer)
+      await expect(attempt(() => after.writeFile("p", "changed", text))).resolves.toBe("ThreadTerminated")
+      await expect(after.readFile("p")).resolves.toEqual(utf8.encode("original").buffer)
     })
   })
 
@@ -614,15 +643,15 @@ describe("Thread file ownership", () => {
       await a.writeFile("same", "thread A", text)
       await b.writeFile("same", "thread B", text)
       await a.writeFile("only/a", "private", text)
-      expect(await a.readFile("same")).toEqual(utf8.encode("thread A").buffer)
-      expect(await b.readFile("same")).toEqual(utf8.encode("thread B").buffer)
-      expect(await b.statFile("only/a")).toBeNull()
+      await expect(a.readFile("same")).resolves.toEqual(utf8.encode("thread A").buffer)
+      await expect(b.readFile("same")).resolves.toEqual(utf8.encode("thread B").buffer)
+      await expect(b.statFile("only/a")).resolves.toBeNull()
       expect((await b.readdirFile("/")).entries.map((e) => e.name)).toEqual(["same"])
-      expect(await b.findFiles("only/*")).toEqual({ paths: [] })
-      expect(await b.grepFiles("private")).toEqual([])
-      expect(await b.getFileStats()).toEqual({ fileCount: 1, directoryCount: 0, totalSize: 8 })
+      await expect(b.findFiles("only/*")).resolves.toEqual({ paths: [] })
+      await expect(b.grepFiles("private")).resolves.toEqual([])
+      await expect(b.getFileStats()).resolves.toEqual({ fileCount: 1, directoryCount: 0, totalSize: 8 })
       await b.unlinkFile("same")
-      expect(await a.readFile("same")).toEqual(utf8.encode("thread A").buffer)
+      await expect(a.readFile("same")).resolves.toEqual(utf8.encode("thread A").buffer)
     })
   })
 
@@ -636,7 +665,7 @@ describe("Thread file ownership", () => {
           const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
           return Layer.merge(
             registryOf(project({ provider, tools: { probe } })),
-            Layer.provideMerge(supervisorLayer(), storeAt(filename)),
+            Layer.provideMerge(supervisorLayer(), storeAt(filename))
           )
         }
         const writer = defineTool({
@@ -655,7 +684,7 @@ describe("Thread file ownership", () => {
           },
         })
         return Effect.gen(function* () {
-          const id = yield* Effect.gen(function* () {
+          const id = yield* Effect.gen(function* id() {
             const thread = yield* createThread("assistant")
             yield* sendMessage(thread.id, "write")
             return thread.id
@@ -671,7 +700,7 @@ describe("Thread file ownership", () => {
             expect(seen).toEqual(bytes.buffer)
           }).pipe(Effect.provide(runtime(reader)))
         })
-      }),
+      })
   )
 
   it("path rule 2; failure 10: a path supplied by the model cannot escape through a tool call", async () => {
@@ -691,7 +720,7 @@ describe("Thread file ownership", () => {
     await using(spindleDriver, { provider, tools: { write } }, async (session, id) => {
       await session.send(id, "write")
       expect(refusal).toBe("InvalidArguments")
-      expect(await (await session.state(id)).readdirFile("/")).toEqual({ entries: [] })
+      await expect((await session.state(id)).readdirFile("/")).resolves.toEqual({ entries: [] })
     })
   })
 })

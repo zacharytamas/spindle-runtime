@@ -1,4 +1,5 @@
-import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ExecutionState, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import {
@@ -8,7 +9,6 @@ import {
   ok,
   quiet,
   rolesFor,
-  type Scenario,
   SIDES,
   shape,
   sideOf,
@@ -16,7 +16,9 @@ import {
   using,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
-import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, echo, noop, ref } from "#conformance/scenarios/queue/fixtures.ts"
 
@@ -63,8 +65,9 @@ export const Q03: Scenario = {
       hook: "after_create_message",
       id: "late",
       execute: async (_state, message) => {
-        if (message.content === "ack: first" && peer !== undefined)
+        if (message.content === "ack: first" && peer !== undefined) {
           await (await peer.state(threadId)).queueMessage({ role: "user", content: "late" })
+        }
       },
     })
     const settling = new ScriptedProvider([acknowledge, acknowledge])
@@ -128,7 +131,7 @@ export const Q05: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human, model } = rolesFor(humanOn)
-      const inside: Array<unknown> = []
+      const inside: unknown[] = []
       const probe = defineTool({
         description: "Read the run status",
         execute: async (state: ThreadState) => {
@@ -167,7 +170,7 @@ export const Q05: Scenario = {
             human,
             model,
           ])
-        },
+        }
       )
     }
   },
@@ -312,7 +315,7 @@ export const Q09: Scenario = {
   run: async (driver) => {
     const held = gate()
     const release = gate()
-    const seen: Array<Array<unknown>> = []
+    const seen: Array<unknown>[] = []
     const look = defineTool({
       description: "Read the live history",
       execute: async (state: ThreadState) => {
@@ -380,8 +383,11 @@ export const Q40: Scenario = {
         const run = quiet(session.send(thread, "go"))
         await held.opened
         const state = await session.state(thread)
-        if (first === "message") await state.queueMessage({ role: "user", content: "A" })
-        else state.queueTool("echo", { text: "queued" })
+        if (first === "message") {
+          await state.queueMessage({ role: "user", content: "A" })
+        } else {
+          state.queueTool("echo", { text: "queued" })
+        }
         const waiting = quiet(session.send(thread, "B"))
         await waitForAdmission(async () => (await session.inspect(thread)).queue.length >= 2)
         ;(execution as ExecutionState | null)?.stop()
@@ -395,7 +401,7 @@ export const Q40: Scenario = {
           .map((row) =>
             queuedCall !== undefined && (row[1] === queuedCall || row[2]?.[0] === queuedCall)
               ? [row[0], "the queued call"]
-              : row.slice(0, 2),
+              : row.slice(0, 2)
           )
       })
     }
@@ -454,7 +460,7 @@ export const Q44: Scenario = {
             ["relayed", "helper"],
             ["saw it", "helper"],
           ])
-        },
+        }
       )
     }
   },

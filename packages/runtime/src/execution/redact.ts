@@ -7,17 +7,21 @@ const eligible = (secret: string) => secret.trim() !== "" && [...secret].length 
 // Preserve tab, LF and non-ASCII controls. Remove DEL and the bidirectional formatting characters.
 export const sanitize = (value: string) => {
   let clean = ""
-  for (const ch of value.replace(/\r\n?/g, "\n")) {
-    if ((ch < " " && ch !== "\t" && ch !== "\n") || /[\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(ch)) continue
+  for (const ch of value.replaceAll(/\r\n?/g, "\n")) {
+    if ((ch < " " && ch !== "\t" && ch !== "\n") || /[\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(ch)) {
+      continue
+    }
     clean += ch
   }
   return clean
 }
 
-const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => {
+const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
-    if (!eligible(secret)) continue
+    if (!eligible(secret)) {
+      continue
+    }
     patterns.add(secret)
     patterns.add(JSON.stringify(secret).slice(1, -1))
     const sanitized = sanitize(secret)
@@ -30,7 +34,9 @@ const secretPatterns = (secrets: ReadonlySet<string>): ReadonlyArray<string> => 
 }
 
 export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
-  for (const pattern of secretPatterns(secrets)) text = text.replaceAll(pattern, REDACTED)
+  for (const pattern of secretPatterns(secrets)) {
+    text = text.replaceAll(pattern, REDACTED)
+  }
   return text
 }
 
@@ -44,11 +50,15 @@ export const isPlain = (value: object) => {
 export const mapStrings = <A>(
   value: A,
   map: (text: string) => string,
-  mapKey: (key: string) => string = (key) => key,
+  mapKey: (key: string) => string = (key) => key
 ): A => {
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
-    if (typeof item === "string") return map(item)
-    if (typeof item !== "object" || item === null || ancestors.has(item) || !isPlain(item)) return item
+    if (typeof item === "string") {
+      return map(item)
+    }
+    if (typeof item !== "object" || item === null || ancestors.has(item) || !isPlain(item)) {
+      return item
+    }
     ancestors.add(item)
     const copy = Array.isArray(item)
       ? item.map((member) => walk(member, ancestors))
@@ -69,15 +79,21 @@ export const classifiedText = (secrets: ReadonlySet<string>) => {
 }
 
 // True when any of the texts, or any string or key inside the plain value, contains a value of the set.
-export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: ReadonlyArray<string>) => {
+export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: readonly string[]) => {
   const patterns = secretPatterns(secrets)
-  if (!patterns.length) return false
+  if (!patterns.length) {
+    return false
+  }
   let found = false
   const check = (text: string) => {
-    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) found = true
+    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) {
+      found = true
+    }
     return text
   }
-  for (const text of texts) check(text)
+  for (const text of texts) {
+    check(text)
+  }
   mapStrings(plain, check, check)
   return found
 }

@@ -12,13 +12,13 @@ import {
 describe("platform AES-256-GCM", () => {
   it("synchronously seals and opens the specified wire format and derives the HMAC key id", async () => {
     const key = randomKey()
-    const id = 'thread"雪',
-      name = "name\u0000/",
-      plaintext = "\uFEFFthis is a fixture\u0000"
-    expect(typeof platform.seal, "platform seal").toBe("function")
+    const id = 'thread"雪'
+    const name = "name\u0000/"
+    const plaintext = "\uFEFFthis is a fixture\u0000"
+    expect(platform.seal).toBeTypeOf("function")
     const sealed = platform.seal(bytesOf(key), id, name, plaintext)
-    expect(typeof sealed).toBe("string")
-    expect(await referenceOpen(key, id, name, sealed)).toBe(plaintext)
+    expect(sealed).toBeTypeOf("string")
+    await expect(referenceOpen(key, id, name, sealed)).resolves.toBe(plaintext)
     const independent = await referenceSeal(key, id, name, plaintext)
     expect(platform.open(bytesOf(key), id, name, independent)).toBe(plaintext)
     expect(platform.keyId(bytesOf(key))).toBe(await referenceKeyId(key))
@@ -31,7 +31,7 @@ describe("platform AES-256-GCM", () => {
     const root = 'thread"雪'
     const plaintext = JSON.stringify(["a classified value"])
     const classified = platform.sealClassifications(bytesOf(key), root, plaintext)
-    expect(await referenceOpenClassified(key, root, classified)).toBe(plaintext)
+    await expect(referenceOpenClassified(key, root, classified)).resolves.toBe(plaintext)
     expect(platform.openClassifications(bytesOf(key), root, classified)).toBe(plaintext)
     for (const name of ["\u0000classified", "classified", "spindle/classified/v1", ""]) {
       expect(() => platform.open(bytesOf(key), root, name, classified), name).toThrow()

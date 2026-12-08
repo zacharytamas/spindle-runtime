@@ -1,11 +1,5 @@
-import {
-  defineHook,
-  definePrompt,
-  defineTool,
-  type HandlerDefinition,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { HandlerDefinition, Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   handlerOf,
@@ -14,7 +8,8 @@ import {
   usingHandler,
   usingHandlerPeer,
 } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, gate, ok, quiet, type Scenario, statusOf, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, quiet, statusOf, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { forceTool } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -27,10 +22,12 @@ export const HD04: Scenario = {
     const releaseFirst = gate()
     let inFlight = 0
     let overlapped = false
-    const order: Array<string> = []
+    const order: string[] = []
     const serial_handler = handlerOf(async (_state, message) => {
       inFlight += 1
-      if (inFlight > 1) overlapped = true
+      if (inFlight > 1) {
+        overlapped = true
+      }
       order.push(`start:${message.content}`)
       if (message.content === "m1") {
         enteredFirst.release()
@@ -54,7 +51,7 @@ export const HD04: Scenario = {
             quiet(
               running.then((outcome) => {
                 throw new Error(`run settled before entering handler: ${outcome.status} (${outcome.reason})`)
-              }),
+              })
             ),
           ])
           const peerState = await peer.state(thread)
@@ -78,14 +75,14 @@ export const HD04: Scenario = {
         const stored = await session.messages(thread)
         expect(stored.map((m) => m.content)).toEqual(["m1", "m2", "m3"])
         expect(outcome.handlerCalls?.map((c) => c.messageId)).toEqual(stored.map((m) => m.id))
-      },
+      }
     )
 
     // Part 2: a hung handler keeps its thread running while another thread proceeds; abort holds until return.
     const enteredHung = gate()
     const releaseHung = gate()
     let hungState: ThreadState | undefined
-    const seenOther: Array<string> = []
+    const seenOther: string[] = []
     const maybe_hang = handlerOf(async (state, message) => {
       if (message.content === "hang") {
         hungState = state
@@ -100,7 +97,7 @@ export const HD04: Scenario = {
         sideA: { handler: "maybe_hang" },
         sideB: { human: true },
         handlers: { maybe_hang },
-      }),
+      })
     )
     try {
       const stalledThread = await session.createThread("relay")
@@ -111,7 +108,7 @@ export const HD04: Scenario = {
         quiet(
           stalledRun.then((outcome) => {
             throw new Error(`stalled run settled before entering handler: ${outcome.status} (${outcome.reason})`)
-          }),
+          })
         ),
       ])
       const restStalled = await session.state(stalledThread)
@@ -149,7 +146,7 @@ export const HD05: Scenario = {
   requirements: ["0747a620", "3df00a7e", "2178d58c"],
   run: async (driver) => {
     // Part 1 (rule 24): injectMessage at rest starts nothing and is never retroactively delivered.
-    const deliveredAtRest: Array<string | null> = []
+    const deliveredAtRest: (string | null)[] = []
     const passive = handlerOf(async (_state, message) => {
       deliveredAtRest.push(message.content)
     })
@@ -168,11 +165,11 @@ export const HD05: Scenario = {
         const outcome = await sendWith(session, thread, "live-message")
         expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
         expect(deliveredAtRest).toEqual(["live-message"])
-      },
+      }
     )
 
     // Part 2 (rule 23): handler ignores first of two prompt messages -> still receives second, then queued entry.
-    const seenB: Array<string | null> = []
+    const seenB: (string | null)[] = []
     const ignoring_b = handlerOf(async (_state, message) => {
       seenB.push(message.content)
       // Returns cleanly without injecting in own role and without forceTurn.
@@ -212,7 +209,7 @@ export const HD05: Scenario = {
         // Peer side's remaining messages come first in seq order, then queued entries.
         expect(seenB).toEqual(["A-first", "A-second", "queued-for-B"])
         expect(providerA.requests).toHaveLength(2)
-      },
+      }
     )
   },
 }
@@ -222,7 +219,7 @@ export const HD06: Scenario = {
   requirements: ["0747a620", "0b7bee20", "1a0354bc"],
   run: async (driver) => {
     // Part 1: prompt A calls forceTurn("b") -> handler B receives A's undelivered assistant message once.
-    const seenFromPrompt: Array<string | null> = []
+    const seenFromPrompt: (string | null)[] = []
     const target_b = handlerOf(async (_state, message) => {
       seenFromPrompt.push(message.content)
     })
@@ -251,13 +248,13 @@ export const HD06: Scenario = {
         const outcome = await sendWith(session, thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect(seenFromPrompt).toEqual(["handed off"])
-      },
+      }
     )
 
     // Part 2: handler calls forceTurn targeting a handler side with NO undelivered message -> settles handler_idle,
     // never fabricates a message and never redelivers a prior message.
-    const callsA: Array<string | null> = []
-    const callsB: Array<string | null> = []
+    const callsA: (string | null)[] = []
+    const callsB: (string | null)[] = []
     const force_empty_b = handlerOf(async (state, message) => {
       callsA.push(message.content)
       state.execution?.forceTurn("b")
@@ -278,11 +275,11 @@ export const HD06: Scenario = {
         expect(callsA).toEqual(["only-for-a"])
         expect(callsB).toEqual([])
         expect((await session.messages(thread)).map((m) => [m.role, m.content])).toEqual([["user", "only-for-a"]])
-      },
+      }
     )
 
     // Self-forcing a handler with an empty queue never redelivers the current message.
-    const selfCalls: Array<string | null> = []
+    const selfCalls: (string | null)[] = []
     const force_self = handlerOf(async (state, message) => {
       selfCalls.push(message.content)
       state.execution?.forceTurn("a")
@@ -298,15 +295,17 @@ export const HD06: Scenario = {
         const outcome = await sendWith(session, thread, "once-only")
         expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
         expect(selfCalls).toEqual(["once-only"])
-      },
+      }
     )
 
     // Part 3: handler calls forceTurn targeting an opposite prompt side without injecting -> prompt still runs.
     const providerB = new ScriptedProvider([{ text: "prompt B ran" }])
-    const seenPromptReply: Array<string | null> = []
+    const seenPromptReply: (string | null)[] = []
     const kick_prompt = handlerOf(async (state, message) => {
       seenPromptReply.push(message.content)
-      if (message.content === "trigger") state.execution?.forceTurn("b")
+      if (message.content === "trigger") {
+        state.execution?.forceTurn("b")
+      }
     })
     await usingHandler(
       driver,
@@ -330,7 +329,7 @@ export const HD06: Scenario = {
         expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect(providerB.requests).toHaveLength(1)
         expect(seenPromptReply).toEqual(["trigger", "prompt B ran"])
-      },
+      }
     )
   },
 }
@@ -348,7 +347,7 @@ export const HD07: Scenario = {
         throw new Error("should not read return value")
       },
     })
-    const returnValues: Array<unknown> = ["a string", { reply: "not sent" }, 42, boobyTrapped]
+    const returnValues: unknown[] = ["a string", { reply: "not sent" }, 42, boobyTrapped]
     const rawSyncHandler = {
       [Symbol.for("standardagents.handler")]: true,
       description: "Returns non-void values synchronously and asynchronously",
@@ -377,14 +376,14 @@ export const HD07: Scenario = {
           ["user", "r3"],
           ["user", "r4"],
         ])
-      },
+      }
     )
 
     // Part 2: Message mutation isolation, expired handle rejection, ThreadState capabilities (env, KV, invokeTool,
     // queueMessage), and shared mutable context across delivery hooks, handler, nested tool, and opposite prompt.
     let savedState: ThreadState | undefined
-    const contextRefs: Array<Record<string, unknown>> = []
-    const trail: Array<string> = []
+    const contextRefs: Record<string, unknown>[] = []
+    const trail: string[] = []
     let toolResultSeen: unknown
     let envSeen: string | undefined
     let kvSeen: unknown
@@ -423,7 +422,9 @@ export const HD07: Scenario = {
         historyBeforeMutate = state.execution?.messageHistory.find((m) => m.id === message.id)?.content
         ;(message as { content: string | null }).content = "CORRUPTED"
         ;(message as { role: string }).role = "system"
-        if (message.metadata) message.metadata.tampered = true
+        if (message.metadata) {
+          message.metadata.tampered = true
+        }
         historyAfterMutate = state.execution?.messageHistory.find((m) => m.id === message.id)?.content
 
         envSeen = await state.env("AGENT_SECRET_HINT")
@@ -436,8 +437,10 @@ export const HD07: Scenario = {
         await state.injectMessage({ role: "assistant", content: "to prompt B" })
       } else if (message.content === "self-queued") {
         // The first handler turn's state handle must already be expired even while the same execution is still running.
-        trail.push(`handler:self-queued:prev=${await attempt(() => savedState?.setValue("mid-run-late", "x"))}`)
-        trail.push(`handler:self-queued:tool=${String(state.context.fromTool)}`)
+        trail.push(
+          `handler:self-queued:prev=${await attempt(() => savedState?.setValue("mid-run-late", "x"))}`,
+          `handler:self-queued:tool=${String(state.context.fromTool)}`
+        )
       } else if (message.content === "run 2") {
         trail.push(`handler:run2:keys=${Object.keys(state.context).join(",")}`)
       }
@@ -501,7 +504,7 @@ export const HD07: Scenario = {
         // Retained handle after return rejects writes with HandleExpired.
         expect(await attempt(() => savedState?.setValue("late", "x"))).toBe("HandleExpired")
         expect(await attempt(() => savedState?.injectMessage({ role: "assistant", content: "late" }))).toBe(
-          "HandleExpired",
+          "HandleExpired"
         )
         expect(await attempt(() => savedState?.queueMessage({ role: "user", content: "late" }))).toBe("HandleExpired")
         expect(await attempt(() => savedState?.stopSession())).toBe("HandleExpired")
@@ -512,7 +515,7 @@ export const HD07: Scenario = {
         expect([rest.context, rest.arguments]).toEqual([{}, {}])
         await sendWith(session, thread, "run 2")
         expect(trail.at(-1)).toBe("handler:run2:keys=")
-      },
+      }
     )
   },
 }

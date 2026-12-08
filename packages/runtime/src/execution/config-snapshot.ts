@@ -19,7 +19,7 @@ const current = (options?: { readonly preserveEmptyStrings: boolean }) =>
 const keepsEmpty = current({ preserveEmptyStrings: true })
 const environment = current()
 export const commandEnvironment = ConfigProvider.make((path) =>
-  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path),
+  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path)
 )
 
 // A provider's answer for one name: a value, absent, or the read error.
@@ -38,7 +38,7 @@ const read = (name: string): Effect.Effect<Answer> =>
   Config.option(Config.String(name)).pipe(
     Effect.map(Option.getOrUndefined),
     Effect.mapError(() => new SetupError({ message: `Instance environment read failed for ${name}` })),
-    Effect.result,
+    Effect.result
   )
 
 // Rule 26: the provider every reader but the process gets.
@@ -62,29 +62,33 @@ const tolerant = <A>(read: () => A, otherwise: A) => {
 // the create path and the lifecycle tools take them, so any string the validator accepts, held by an object of any
 // class, is a name.
 const relationshipNames = (definition: Definition) =>
-  !isAgentTool(definition)
-    ? []
-    : [definition.value.sideA, definition.value.sideB].flatMap((side) =>
+  isAgentTool(definition)
+    ? [definition.value.sideA, definition.value.sideB].flatMap((side) =>
         relationshipsOf(side).flatMap(({ declared }) => {
           const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
           return [declared.optional, form.nameEnv, form.descriptionEnv, ...transferredNames(declared)]
-        }),
+        })
       )
+    : []
 
 // Rule 27: every name-shaped string in the definitions' data, keys and values, through plain objects, arrays, and the own
 // properties of functions, and every name a relationship reads. Any other object, such as a schema, is read when the
 // facts are computed.
-const namesIn = (definitions: ReadonlyArray<Definition>) => {
+const namesIn = (definitions: readonly Definition[]) => {
   const names = new Set<string>()
   const seen = new Set<object>()
   const visit = (value: unknown): void => {
     if (typeof value === "string") {
-      if (NAME.test(value)) names.add(value)
+      if (NAME.test(value)) {
+        names.add(value)
+      }
       return
     }
     const isFunction = Predicate.isFunction(value)
     const walked = isFunction || (Predicate.isObjectOrArray(value) && tolerant(() => isPlain(value), false))
-    if (!walked || seen.has(value)) return
+    if (!walked || seen.has(value)) {
+      return
+    }
     seen.add(value)
     // Metadata set on a function with defineProperty is not enumerable, and it holds names all the same.
     const keys = isFunction ? () => Object.getOwnPropertyNames(value) : () => Object.keys(value)
@@ -94,17 +98,25 @@ const namesIn = (definitions: ReadonlyArray<Definition>) => {
     }
   }
   for (const definition of definitions) {
-    if (Object.hasOwn(definition, "value")) visit(definition.value)
-    for (const name of tolerant(() => relationshipNames(definition), [])) if (typeof name === "string") names.add(name)
+    if (Object.hasOwn(definition, "value")) {
+      visit(definition.value)
+    }
+    for (const name of tolerant(() => relationshipNames(definition), [])) {
+      if (typeof name === "string") names.add(name)
+    }
   }
   return names
 }
 
-export const takeSnapshot = Effect.fnUntraced(function* (definitions: ReadonlyArray<Definition>) {
+export const takeSnapshot = Effect.fnUntraced(function* takeSnapshot(definitions: readonly Definition[]) {
   const settings = new Map<string, Answer>()
-  for (const name of RUNTIME_SETTINGS) settings.set(name, yield* read(name))
+  for (const name of RUNTIME_SETTINGS) {
+    settings.set(name, yield* read(name))
+  }
   const snapshot = new Map<string, Answer>()
-  for (const name of namesIn(definitions)) snapshot.set(name, yield* live(name))
+  for (const name of namesIn(definitions)) {
+    snapshot.set(name, yield* live(name))
+  }
   return { settings, snapshot, recording: true } satisfies Configuration
 })
 
@@ -116,9 +128,11 @@ const misses = Metric.counter("spindle.config.snapshot_misses")
 export const snapshotEnv = (name: string): Effect.Effect<string | undefined, SetupError, Registry> =>
   Registry.use(({ configuration }) => {
     const answer = configuration.snapshot.get(name)
-    if (answer !== undefined) return Effect.fromResult(answer)
+    if (answer !== undefined) {
+      return Effect.fromResult(answer)
+    }
     const defect = new Error(
-      `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`,
+      `Spindle read ${name} inside a transaction, and the configuration snapshot does not hold it`
     )
     const record = Effect.provideService(Metric.update(misses, 1), Metric.CurrentMetricAttributes, {})
     return Effect.andThen(record, Effect.die(defect))
@@ -132,10 +146,14 @@ export const instanceEnv = (name: string): Effect.Effect<string | undefined, Set
       ? snapshotEnv(name)
       : Registry.use(({ configuration }) => {
           const answer = configuration.snapshot.get(name)
-          if (answer !== undefined) return Effect.fromResult(answer)
+          if (answer !== undefined) {
+            return Effect.fromResult(answer)
+          }
           return Effect.flatMap(live(name), (found) => {
-            if (configuration.recording) configuration.snapshot.set(name, found)
+            if (configuration.recording) {
+              configuration.snapshot.set(name, found)
+            }
             return Effect.fromResult(found)
           })
-        }),
+        })
   )

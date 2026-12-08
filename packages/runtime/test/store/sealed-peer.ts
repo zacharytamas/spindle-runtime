@@ -10,7 +10,7 @@ import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const memoryBinding = () =>
   SqlClient.use((sql) => Effect.map(sql<{ key_id: string }>`SELECT key_id FROM binding`, ([row]) => row?.key_id)).pipe(
-    Effect.provide(storeAt(":memory:")),
+    Effect.provide(storeAt(":memory:"))
   )
 
 Effect.gen(function* () {
@@ -24,21 +24,25 @@ Effect.gen(function* () {
   if (action === "race") {
     const fs = yield* FileSystem.FileSystem
     yield* fs.writeFileString(`${db}.ready-${slot}`, "")
-    while (!(yield* fs.exists(`${db}.go`))) yield* Effect.sleep("5 millis")
+    while (!(yield* fs.exists(`${db}.go`))) {
+      yield* Effect.sleep("5 millis")
+    }
   }
   const result = yield* Effect.result(
-    Effect.gen(function* () {
+    Effect.gen(function* result() {
       const store = yield* ThreadStore
       const row = yield* store.getEnv(id, "TOKEN")
-      if (action === "exchange") yield* store.setEnv(id, "TOKEN", "from peer", "secret", external)
+      if (action === "exchange") {
+        yield* store.setEnv(id, "TOKEN", "from peer", "secret", external)
+      }
       return row?.value
-    }).pipe(Effect.provide(openDatabase(db, snapshot.settings))),
+    }).pipe(Effect.provide(openDatabase(db, snapshot.settings)))
   )
   yield* Console.log(
     JSON.stringify(
       Result.isFailure(result)
         ? { runtime: platformName, error: result.failure._tag, message: result.failure.message }
-        : { runtime: platformName, value: result.success },
-    ),
+        : { runtime: platformName, value: result.success }
+    )
   )
 }).pipe(Effect.provide(PlatformLive), runMain)

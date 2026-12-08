@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { type AttachmentRef, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -39,7 +40,7 @@ const bytes = Uint8Array.of(0, 255, 65)
 const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const sourceFile = (id: string, path = privatePath, data = bytes) =>
-  Effect.gen(function* () {
+  Effect.gen(function* sourceFile() {
     const files = yield* FileStore
     const record = yield* files.writeFile(
       id,
@@ -47,7 +48,7 @@ const sourceFile = (id: string, path = privatePath, data = bytes) =>
       data,
       `application/x-${token}`,
       { metadata: rawMeta, width: 17, height: 23 },
-      external,
+      external
     )
     const sql = yield* SqlClient
     const [source] = yield* sql<{
@@ -69,29 +70,28 @@ const sourceFile = (id: string, path = privatePath, data = bytes) =>
 const classify = (id: string) =>
   Effect.flatMap(stateAtRest(id), (state) => Effect.promise(() => state.setEnv("TOKEN", token, { type: "secret" })))
 const chunks = SqlClient.use((sql) =>
-  Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([r]) => r?.n),
+  Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([r]) => r?.n)
 )
 const effects = SqlClient.use(
   (sql) => sql`SELECT
   (SELECT count(*) FROM threads) threads, (SELECT count(*) FROM subagents) children,
   (SELECT count(*) FROM files WHERE is_directory=0) files, (SELECT count(*) FROM files WHERE is_directory=1) dirs,
   (SELECT count(*) FROM queue) admissions, (SELECT count(*) FROM messages) messages,
-  (SELECT count(*) FROM subagent_waits) waits, (SELECT count(*) FROM file_chunks) chunks`,
+  (SELECT count(*) FROM subagent_waits) waits, (SELECT count(*) FROM file_chunks) chunks`
 )
 const copies = (id: string) =>
   SqlClient.use(
-    (sql) =>
-      sql<{ path: string }>`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments' ORDER BY path`,
+    (sql) => sql<{ path: string }>`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments' ORDER BY path`
   )
 
 // The supervisor can dequeue before the assertion. Capture the payload exactly as SQLite first stored it.
-const captureAdmissions = Effect.gen(function* () {
+const captureAdmissions = Effect.gen(function* captureAdmissions() {
   const sql = yield* SqlClient
   yield* sql`CREATE TEMP TABLE admission_payloads (thread_id TEXT, payload TEXT)`
   yield* sql`CREATE TEMP TRIGGER capture_admission AFTER INSERT ON queue
     BEGIN INSERT INTO admission_payloads VALUES(NEW.thread_id, NEW.payload); END`
   return (id: string, content: string, refs: AttachmentRef[] | null | undefined) =>
-    Effect.gen(function* () {
+    Effect.gen(function* captureAdmissions() {
       const records = yield* sql<{
         payload: string
       }>`SELECT payload FROM admission_payloads WHERE thread_id=${id} AND json_extract(payload,'$.content')=${content}`
@@ -107,9 +107,9 @@ const verifyCopy = (
   source: AttachmentRef,
   expectedName: string,
   description?: string,
-  expectedBytes = bytes,
+  expectedBytes = bytes
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* verifyCopy() {
     expect.assert(ref, "the recipient did not get an attachment")
     expect(ref).toEqual({
       ...source,
@@ -132,7 +132,7 @@ const verifyCopy = (
         height: 23,
         size: expectedBytes.length,
         isDirectory: false,
-      }),
+      })
     )
     const sql = yield* SqlClient
     expect(yield* sql`SELECT content_id FROM files WHERE thread_id=${id} AND path=${ref.path}`).toEqual([
@@ -176,12 +176,15 @@ function createSetup(continuation: boolean, rewrite: boolean, saw: unknown[]) {
 
 for (const continuation of [false, true]) {
   const crossing = continuation ? "singleton continuation" : "create"
+
   it.effect(`${crossing} copies the raw selector while the schema and child see the redacted argument`, () => {
     const seen: unknown[] = []
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const existing = continuation ? yield* childOf(id, "explicit") : undefined
-      if (existing) yield* sourceFile(existing, privatePath, Uint8Array.of(67))
+      if (existing) {
+        yield* sourceFile(existing, privatePath, Uint8Array.of(67))
+      }
       const raw = yield* sourceFile(id)
       yield* sourceFile(id, visiblePath, Uint8Array.of(66))
       yield* classify(id)
@@ -190,10 +193,10 @@ for (const continuation of [false, true]) {
       const result = yield* invoke(
         id,
         "subagent_create",
-        createCall("asker", "worker", { topic: "inspect", files: [privatePath] }).arguments,
+        createCall("asker", "worker", { topic: "inspect", files: [privatePath] }).arguments
       )
       expect(result, result.error).toMatchObject({ status: "success" })
-      const children = (yield* stateAtRest(id)).children
+      const { children } = yield* stateAtRest(id)
       expect(children).toHaveLength(1)
       const child = children[0]?.reference
       expect.assert(child)
@@ -206,7 +209,7 @@ for (const continuation of [false, true]) {
       }
       expect(seen).toContainEqual([visiblePath])
       yield* settled(child)
-      const messages = (yield* storedMessages(child)).messages
+      const { messages } = yield* storedMessages(child)
       const initial = messages.find((m) => m.content === "INSPECT")
       expect(initial).toMatchObject({
         role: "user",
@@ -225,7 +228,9 @@ for (const continuation of [false, true]) {
     const seen: unknown[] = []
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
-      if (continuation) yield* childOf(id, "explicit")
+      if (continuation) {
+        yield* childOf(id, "explicit")
+      }
       yield* sourceFile(id)
       yield* sourceFile(id, "/rewritten.txt", Uint8Array.of(66))
       yield* sourceFile(id, visiblePath, Uint8Array.of(67))
@@ -234,7 +239,7 @@ for (const continuation of [false, true]) {
       const result = yield* invoke(
         id,
         "subagent_create",
-        createCall("asker", "worker", { topic: "inspect", files: [privatePath] }).arguments,
+        createCall("asker", "worker", { topic: "inspect", files: [privatePath] }).arguments
       )
       expect(yield* effects).toEqual(before)
       expect(result.status).toBe("error")
@@ -299,7 +304,9 @@ for (const kind of ["missing", "directory"] as const) {
         const ref = name === "subagent_message" ? yield* childOf(id) : undefined
         yield* sourceFile(id, "/valid")
         const bad = `/${kind}-${token}`
-        if (kind === "directory") yield* sourceFile(id, `${bad}/leaf`)
+        if (kind === "directory") {
+          yield* sourceFile(id, `${bad}/leaf`)
+        }
         yield* classify(id)
         const paths = ["/valid", bad]
         const before = yield* effects
@@ -308,15 +315,15 @@ for (const kind of ["missing", "directory"] as const) {
           name,
           ref
             ? { agent: "asker", reference: ref, content: "read", attachments: paths }
-            : { agent: "asker", name: "worker", arguments: { files: paths } },
+            : { agent: "asker", name: "worker", arguments: { files: paths } }
         )
         expect(yield* effects).toEqual(before)
         expect(result.status).toBe("error")
         expect(result.error).toContain(`/${kind}-[redacted]`)
         expect(result.error).not.toContain(token)
       }).pipe(
-        Effect.provide(treeSetup({}, { side: { subagents: [{ ...attachmentRelationship, blocking: true }] } }).layer),
-      ),
+        Effect.provide(treeSetup({}, { side: { subagents: [{ ...attachmentRelationship, blocking: true }] } }).layer)
+      )
     )
   }
 }
@@ -359,7 +366,7 @@ for (const direction of ["down", "up"] as const) {
         const rotated = yield* sealedFor(sql, writer, "WRITER", direction === "up" ? currentRow : "rotated-away")
         yield* sql`UPDATE thread_env SET sealed=${rotated} WHERE thread_id=${writer} AND name='WRITER'`
         yield* Effect.promise(() =>
-          expect(end.queueMessage({ role: "user", content: "relayed", attachments: [input] })).resolves.toBeUndefined(),
+          expect(end.queueMessage({ role: "user", content: "relayed", attachments: [input] })).resolves.toBeUndefined()
         )
         yield* settled(target)
         const msg = (yield* storedMessages(target)).messages.find((m) => m.content === "relayed")
@@ -368,18 +375,20 @@ for (const direction of ["down", "up"] as const) {
           attachments: [expect.anything()],
         })
         yield* admission(target, "relayed", msg?.attachments)
-        if (direction === "up") expect(msg?.subagent_id).toBe(mid)
+        if (direction === "up") {
+          expect(msg?.subagent_id).toBe(mid)
+        }
         yield* verifyCopy(
           target,
           msg?.attachments?.[0],
           source,
           "diagram-[redacted]",
-          direction === "up" ? "caption [redacted] [redacted]" : "caption [redacted] public",
+          direction === "up" ? "caption [redacted] [redacted]" : "caption [redacted] public"
         )
         expect(yield* copies(target)).toHaveLength(1)
         expect(yield* copies(mid)).toEqual([])
         expect(yield* chunks).toBe(before)
-      }).pipe(Effect.provide(treeSetup().layer)),
+      }).pipe(Effect.provide(treeSetup().layer))
   )
 }
 
@@ -409,13 +418,13 @@ for (const kind of ["stale", "inline"] as const) {
       const problem = yield* Effect.promise(() =>
         target.queueMessage({ role: "user", content: "batch", attachments: [first, bad] }).then(
           () => undefined,
-          (error: Error) => error.message,
-        ),
+          (error: Error) => error.message
+        )
       )
       expect(yield* effects).toEqual(before)
       expect(problem).toContain(kind === "stale" ? "/changed no longer holds" : "inline-[redacted]")
       expect(problem).not.toContain(token)
-    }).pipe(Effect.provide(treeSetup().layer)),
+    }).pipe(Effect.provide(treeSetup().layer))
   )
 }
 
@@ -434,14 +443,15 @@ const closeConfig = { child: { sideA: closeSide }, tools: { return_files: closeT
 
 // The next dequeue continues this open session. Two already-taken entries have bound their callers to it.
 const bindTwo = (child: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* bindTwo() {
     const sql = yield* SqlClient
     const session = crypto.randomUUID()
     yield* sql`UPDATE threads SET session_id=${session},session_seq=1 WHERE id=${child}`
-    for (const entry of [1, 2])
+    for (const entry of [1, 2]) {
       yield* sql`INSERT INTO subagent_waits
     (wait_id,child,origin_flow,entry_seq,session_id,secret_names)
     VALUES(${crypto.randomUUID()},${child},${crypto.randomUUID()},${entry},${session},'[]')`
+    }
   })
 const answers = (child: string) =>
   SqlClient.use(
@@ -452,13 +462,13 @@ const answers = (child: string) =>
         outcome: string
         attachments: string | null
       }>`SELECT wait_id,result,outcome,attachments
-  FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`,
+  FROM subagent_waits WHERE child=${child} ORDER BY entry_seq`
   )
 
 for (const mode of ["implicit", "explicit"] as const) {
   it.effect(`a valid ${mode} close copies once per input and shares those refs with every recipient`, () => {
     const late = "classified-during-settlement"
-    let items: Array<string | AttachmentRef> = []
+    let items: (string | AttachmentRef)[] = []
     const env = upwardSetup([() => calls("return_files", { text: "report ready", files: items })], closeConfig)
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -484,7 +494,7 @@ for (const mode of ["implicit", "explicit"] as const) {
       expect((yield* row(child))?.session_id).toBeNull()
       const waitRows = yield* answers(child)
       expect(waitRows).toMatchObject(
-        [1, 2].map(() => ({ outcome: "success", result: "report ready", attachments: expect.any(String) })),
+        [1, 2].map(() => ({ outcome: "success", result: "report ready", attachments: expect.any(String) }))
       )
       const [first, other] = waitRows
       expect.assert(first?.attachments && other?.attachments)
@@ -492,19 +502,22 @@ for (const mode of ["implicit", "explicit"] as const) {
       expect(refs).toHaveLength(2)
       expect(JSON.parse(other.attachments)).toEqual(refs)
       const store = yield* SubagentStore
-      for (const w of waitRows)
+      for (const w of waitRows) {
         expect((yield* store.waitSnapshot(w.wait_id, child))?.answer).toMatchObject({ attachments: refs })
+      }
       yield* verifyCopy(parent.id, refs[0], raw, "draft-[redacted].txt")
       yield* verifyCopy(parent.id, refs[1], second, "chart-[redacted]", "caption [redacted] and [redacted]", chart)
       expect(refs[0]?.path).not.toBe(refs[1]?.path)
       expect(yield* copies(parent.id)).toHaveLength(2)
       expect(yield* chunks).toBe(before)
       const entries = yield* pending(parent.id)
-      if (mode === "implicit")
+      if (mode === "implicit") {
         expect(entries).toMatchObject([
           { payload: { attachments: refs, subagent_id: child, content: resultText(child, "report ready") } },
         ])
-      else expect(entries).toEqual([])
+      } else {
+        expect(entries).toEqual([])
+      }
       const fields = [
         yield* sql`SELECT * FROM files WHERE thread_id=${parent.id}`,
         yield* sql`SELECT * FROM queue WHERE thread_id=${parent.id}`,
@@ -514,20 +527,23 @@ for (const mode of ["implicit", "explicit"] as const) {
       const messages = (yield* storedMessages(parent.id)).messages.filter((m) => m.subagent_id === child)
       expect(messages.map((m) => m.attachments)).toEqual(mode === "implicit" ? [refs] : [])
       fields.push(yield* sql`SELECT * FROM messages WHERE thread_id=${parent.id}`)
-      for (const secret of [token, late]) expect(JSON.stringify(fields)).not.toContain(secret)
+      for (const secret of [token, late]) {
+        expect(JSON.stringify(fields)).not.toContain(secret)
+      }
     }).pipe(Effect.provide(env.layer))
   })
 }
 
 for (const bad of ["replaced ref", "inline data"] as const) {
   const failure = bad === "inline data"
+
   it.effect(
     `a ${failure ? "failed" : "successful"} close with ${bad} keeps the result and a safe omission note for both waits and the parent`,
     () => {
       let items: unknown[] = []
       const env = upwardSetup(
         [() => calls(failure ? "fail_files" : "return_files", { text: "analysis finished", files: items })],
-        closeConfig,
+        closeConfig
       )
       return Effect.gen(function* () {
         const parent = yield* env.park
@@ -567,10 +583,10 @@ for (const bad of ["replaced ref", "inline data"] as const) {
         expect(entry?.payload.attachments ?? []).toEqual([])
         yield* parent.resume
         expect((yield* storedMessages(parent.id)).messages.find((m) => m.subagent_id === child)?.content).toBe(
-          entry?.payload.content,
+          entry?.payload.content
         )
       }).pipe(Effect.provide(env.layer))
-    },
+    }
   )
 }
 
@@ -606,7 +622,7 @@ it.effect(
       }
       yield* live.resume
     }).pipe(Effect.provide(env.layer))
-  },
+  }
 )
 
 for (const reason of ["session_stop", "session_fail"] as const) {
@@ -640,7 +656,7 @@ for (const reason of ["session_stop", "session_fail"] as const) {
             subagents: [{ agent: "asker", blocking: true, parentCommunication: "explicit" }],
           },
         },
-      },
+      }
     )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -681,7 +697,7 @@ it.live(
         `export default {
       name: "lead", hooks: ["relay_before"], sideB: { human: true },
       sideA: { prompt: "lead", stopOnResponse: true, subagents: [{ agent: "keeper", blocking: true, parentCommunication: "explicit" }] }
-    }`,
+    }`
       )
       yield* fs.writeFileString(
         `${defs}/agents/hooks/relay_before.ts`,
@@ -692,7 +708,7 @@ it.live(
           await state.invokeTool("hold", {name: "unacknowledged"})
         return draft
       }
-    }`,
+    }`
       )
       const script = at("review.json")
       yield* fs.writeFileString(
@@ -707,7 +723,7 @@ it.live(
               responses: [calls("finish", { result: "review complete", files: ["/report-keeper-token-5d2f9e81.txt"] })],
             },
           },
-        }),
+        })
       )
       const parent = yield* spindle(gate, [
         "run",
@@ -724,7 +740,7 @@ it.live(
       const exiting = yield* Effect.forkScoped(parent.exit)
       yield* until(
         "the tool-result hook or process exit",
-        Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe()),
+        Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe())
       )
       expect(yield* exists(at("tool-entered-unacknowledged")), parent.err.join("\n")).toBe(true)
       const id = yield* threadIn(parent)
@@ -736,7 +752,7 @@ it.live(
         query(
           db,
           "SELECT tool_call_id,tool_status,content,attachments FROM messages WHERE thread_id=? AND role='tool' AND name='subagent_create'",
-          [id],
+          [id]
         )
       expect(yield* resultRows()).toEqual([])
       for (const _ of [1, 2]) {
@@ -760,13 +776,13 @@ it.live(
           yield* query(
             db,
             "SELECT CAST(c.data AS TEXT) AS body FROM files f JOIN file_chunks c ON f.content_id=c.content_id WHERE f.thread_id=? AND f.path=?",
-            [id, refs[0].path],
-          ),
+            [id, refs[0].path]
+          )
         ).toEqual([{ body: "keeper report" }])
         expect(yield* query(db, "SELECT wait_id FROM subagent_waits")).toEqual([])
       }
     }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  40000,
+  40_000
 )
 
 it.effect("the same inline relay names the file while live and reports HandleExpired after the writer returns", () => {
@@ -782,7 +798,7 @@ it.effect("the same inline relay names the file while live and reports HandleExp
       handle = await childHandle(writer, child.reference)
       liveError = await send(handle).then(
         () => undefined,
-        (error: Error) => error.message,
+        (error: Error) => error.message
       )
       return ok("retained")
     },
@@ -865,7 +881,7 @@ for (const kill of [false, true]) {
           `export default {
       name: "lead", hooks: ["relay_before"], sideB: { human: true },
       sideA: { prompt: "lead", stopOnResponse: true, subagents: [{ agent: "keeper", blocking: true, parentCommunication: "explicit" }] }
-    }`,
+    }`
         )
         yield* fs.writeFileString(
           `${defs}/agents/hooks/relay_before.ts`,
@@ -878,7 +894,7 @@ for (const kill of [false, true]) {
         }
         return draft
       }
-    }`,
+    }`
         )
         const script = at("review.json")
         const files = ["/report-keeper-token-5d2f9e81.txt"]
@@ -892,14 +908,14 @@ for (const kill of [false, true]) {
               },
               keeper: { responses: [calls("finish", { result: "review complete", files })] },
             },
-          }),
+          })
         )
         const args = ["run", "lead", "-m", "review", "--dir", defs, "--db", db, "--script", script]
         const parent = yield* spindle(gate, args)
         const exiting = yield* Effect.forkScoped(parent.exit)
         yield* until(
           "the tool-result hook or process exit",
-          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe()),
+          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe())
         )
         expect(yield* exists(at("tool-entered-unacknowledged")), parent.err.join("\n")).toBe(true)
         const id = yield* threadIn(parent)
@@ -909,8 +925,11 @@ for (const kill of [false, true]) {
         expect(yield* plainSelectAt(db, ["value"], (r) => r.thread_id === id && r.type === "secret")).toContainEqual({
           value: path,
         })
-        if (kill) yield* parent.signal("SIGKILL")
-        else yield* fs.writeFileString(at("release-unacknowledged"), "")
+        if (kill) {
+          yield* parent.signal("SIGKILL")
+        } else {
+          yield* fs.writeFileString(at("release-unacknowledged"), "")
+        }
         yield* Fiber.join(exiting)
         for (const _ of [1, 2]) {
           const reader = yield* spindle(gate, ["status", id, "--db", db])
@@ -918,7 +937,7 @@ for (const kill of [false, true]) {
           const rows = yield* query(
             db,
             "SELECT tool_status,content,attachments FROM messages WHERE thread_id=? AND role='tool' AND name='subagent_create'",
-            [id],
+            [id]
           )
           expect(rows).toMatchObject([{ tool_status: "success", attachments: null }])
           expect(rows[0]?.content).toContain("review complete")
@@ -927,7 +946,7 @@ for (const kill of [false, true]) {
           expect(yield* query(db, "SELECT wait_id FROM subagent_waits")).toEqual([])
         }
       }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-    40000,
+    40_000
   )
 }
 
@@ -955,7 +974,7 @@ for (const { kill, classify } of [
           `export default {
       name: "lead", hooks: ["relay_before"], sideB: { human: true },
       sideA: { prompt: "lead", stopOnResponse: true, subagents: [{ agent: "keeper", blocking: true, parentCommunication: "explicit" }] }
-    }`,
+    }`
         )
         const label = classify
           ? 'await state.setEnv("REVIEW_LABEL", draft.attachments[0].name, { type: "secret" })'
@@ -972,7 +991,7 @@ for (const { kill, classify } of [
         }
         return draft
       }
-    }`,
+    }`
         )
         const script = at("review.json")
         const files = ["/report-keeper-token-5d2f9e81.txt"]
@@ -986,14 +1005,14 @@ for (const { kill, classify } of [
               },
               keeper: { responses: [calls("finish", { result: "review complete", files })] },
             },
-          }),
+          })
         )
         const args = ["run", "lead", "-m", "review", "--dir", defs, "--db", db, "--script", script]
         const parent = yield* spindle(gate, args)
         const exiting = yield* Effect.forkScoped(parent.exit)
         yield* until(
           "the tool-result hook or process exit",
-          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe()),
+          Effect.map(exists(at("tool-entered-unacknowledged")), (held) => held || !!exiting.pollUnsafe())
         )
         expect(yield* exists(at("tool-entered-unacknowledged")), parent.err.join("\n")).toBe(true)
         const id = yield* threadIn(parent)
@@ -1002,8 +1021,11 @@ for (const { kill, classify } of [
         expect.assert(ref)
         expect(ref.path).toMatch(copyPath)
         expect(yield* query(db, "SELECT path FROM files WHERE thread_id=? AND path=?", [id, ref.path])).toEqual([])
-        if (kill) yield* parent.signal("SIGKILL")
-        else yield* fs.writeFileString(at("release-unacknowledged"), "")
+        if (kill) {
+          yield* parent.signal("SIGKILL")
+        } else {
+          yield* fs.writeFileString(at("release-unacknowledged"), "")
+        }
         yield* Fiber.join(exiting)
         const name = classify ? "[redacted]" : ref.name
         const note = `Spindle did not store the attachment ${name}, because the path ${JSON.stringify(ref.path)} does not exist, so a message cannot attach it`
@@ -1013,13 +1035,13 @@ for (const { kill, classify } of [
           const rows = yield* query(
             db,
             "SELECT tool_status,content,attachments FROM messages WHERE thread_id=? AND role='tool' AND name='subagent_create'",
-            [id],
+            [id]
           )
           expect(rows).toEqual([{ tool_status: "error", content: `review complete\n\n${note}`, attachments: null }])
           expect(yield* query(db, "SELECT wait_id FROM subagent_waits")).toEqual([])
         }
       }).pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-    40000,
+    40_000
   )
 }
 
@@ -1061,10 +1083,13 @@ function droppedSelectorSetup(continuation: boolean) {
 }
 for (const continuation of [false, true]) {
   const crossing = continuation ? "singleton continuation" : "create"
+
   it.effect(`${crossing} refuses a supplied selector that redaction and the schema dropped`, () =>
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
-      if (continuation) yield* childOf(id, "explicit")
+      if (continuation) {
+        yield* childOf(id, "explicit")
+      }
       yield* sourceFile(id, "/review.txt")
       const state = yield* stateAtRest(id)
       yield* Effect.promise(() => state.setEnv("FIELD_NAME", selectorKey, { type: "secret" }))
@@ -1077,12 +1102,13 @@ for (const continuation of [false, true]) {
       expect(result.status).toBe("error")
       expect(result.error).not.toContain(selectorKey)
       expect(yield* effects).toEqual(before)
-    }).pipe(Effect.provide(droppedSelectorSetup(continuation))),
+    }).pipe(Effect.provide(droppedSelectorSetup(continuation)))
   )
 }
 
 // Fix round 1, blocker 4: an item that carries data is inline (decision D1), even when it also looks like a valid ref.
 const withData = (ref: AttachmentRef) => ({ ...ref, data: btoa("after!") })
+
 it.effect("a relay refuses a valid ref that also carries inline data and commits nothing", () =>
   Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -1095,13 +1121,13 @@ it.effect("a relay refuses a valid ref that also carries inline data and commits
     const problem = yield* Effect.promise(() =>
       target.queueMessage({ role: "user", content: "revised", attachments: [withData(ref)] }).then(
         () => undefined,
-        (error: Error) => error.message,
-      ),
+        (error: Error) => error.message
+      )
     )
     expect(yield* effects).toEqual(before)
     expect(problem).toContain("report-[redacted].txt is new file data")
     expect(problem).not.toContain(token)
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("a close whose result names a valid ref with inline data degrades and copies nothing", () => {
@@ -1191,6 +1217,7 @@ function lateRowSetup(continuation: boolean, during?: () => Promise<unknown>) {
 const lateCall = { agent: "asker", name: "worker", arguments: { topic: `about ${lateValue}`, files: ["/public.txt"] } }
 for (const continuation of [false, true]) {
   const crossing = continuation ? "singleton continuation" : "create"
+
   it.effect(`${crossing} redacts a row another handle of the caller classified, in its arguments and message`, () => {
     const env = lateRowSetup(continuation)
     return Effect.gen(function* () {
@@ -1227,11 +1254,13 @@ for (const continuation of [false, true]) {
     let peer: ThreadState | undefined
     const env = lateRowSetup(
       continuation,
-      () => peer?.setEnv("FIELD", lateValue, { type: "text" }) ?? Promise.resolve(),
+      () => peer?.setEnv("FIELD", lateValue, { type: "text" }) ?? Promise.resolve()
     )
     return Effect.gen(function* () {
       const parent = yield* env.park
-      if (continuation) yield* childOf(parent.id, "explicit")
+      if (continuation) {
+        yield* childOf(parent.id, "explicit")
+      }
       yield* sourceFile(parent.id, "/public.txt")
       peer = yield* stateAtRest(parent.id)
       const before = yield* effects
@@ -1261,7 +1290,9 @@ for (const when of ["before the call", "during validation"] as const) {
       .object({})
       .loose()
       .refine(async () => {
-        if (when === "during validation") await classifyName()
+        if (when === "during validation") {
+          await classifyName()
+        }
         return true
       })
       .overwrite(() => ({ [selectorName]: ["/changed.txt"] }))
@@ -1271,14 +1302,16 @@ for (const when of ["before the call", "during validation"] as const) {
       const parent = yield* env.park
       yield* sourceFile(parent.id, "/public.txt")
       peer = yield* stateAtRest(parent.id)
-      if (when === "before the call") yield* Effect.promise(classifyName)
+      if (when === "before the call") {
+        yield* Effect.promise(classifyName)
+      }
       const before = yield* effects
       const result = yield* Effect.promise(() =>
         parent.state.invokeTool("subagent_create", {
           agent: "asker",
           name: "worker",
           arguments: { [selectorName]: ["/public.txt"] },
-        }),
+        })
       )
       expect(yield* Effect.promise(() => (peer as ThreadState).envType("FIELD"))).toBe("secret")
       expect(result.status).toBe("error")
@@ -1315,11 +1348,13 @@ for (const failure of ["a missing key", "a validator exception"] as const) {
     return Effect.gen(function* () {
       const parent = yield* env.park
       peer = yield* stateAtRest(parent.id)
-      if (failure === "a missing key") yield* Effect.promise(classifyValue)
+      if (failure === "a missing key") {
+        yield* Effect.promise(classifyValue)
+      }
       const before = yield* effects
       const args = failure === "a missing key" ? { [lateValue]: "public" } : { topic: "public" }
       const result = yield* Effect.promise(() =>
-        parent.state.invokeTool("subagent_create", { agent: "asker", name: "worker", arguments: args }),
+        parent.state.invokeTool("subagent_create", { agent: "asker", name: "worker", arguments: args })
       )
       expect(yield* Effect.promise(() => (peer as ThreadState).envType("FIELD"))).toBe("secret")
       expect(result.status).toBe("error")

@@ -1,18 +1,12 @@
-import {
-  defineAgent,
-  defineHandler,
-  defineHook,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
-import { expect, it } from "vitest"
+import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
+import { expect, test } from "vitest"
 import { gatedTool, promptAgent, usingDirectPeer } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { gate, ok, waitForAdmission } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
-it("a send admitted during a direct tool waits for the execution that delivers it", async () => {
+test("a send admitted during a direct tool waits for the execution that delivers it", async () => {
   const entered = gate()
   const release = gate()
   const delivery = gate()
@@ -42,18 +36,18 @@ it("a send admitted during a direct tool waits for the execution that delivers i
         release.release()
       }
       try {
-        expect(await direct).toMatchObject({ status: "success" })
+        await expect(direct).resolves.toMatchObject({ status: "success" })
         await delivery.opened
       } finally {
         finish.release()
       }
-      expect(await send).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
+      await expect(send).resolves.toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
       expect((await peer.messages(thread)).map((message) => message.content)).toEqual(["while held", "delivered"])
-    },
+    }
   )
 })
 
-it("rule 47: direct invokeTool at rest learns secrets declared on the thread's agent", async () => {
+test("rule 47: direct invokeTool at rest learns secrets declared on the thread's agent", async () => {
   const secretValue = "agent-secret-token-987654"
   let queueError: unknown
   const leaker = defineTool({
@@ -82,14 +76,14 @@ it("rule 47: direct invokeTool at rest learns secrets declared on the thread's a
     },
     async (owner, thread, peer) => {
       const rest = await owner.state(thread)
-      expect(await rest.invokeTool("leaker", {})).toMatchObject({ status: "success", result: "done" })
+      await expect(rest.invokeTool("leaker", {})).resolves.toMatchObject({ status: "success", result: "done" })
       expect((await peer.messages(thread)).map((message) => message.content)).toEqual(["leak=[redacted]"])
       expect(queueError).toMatchObject({ _tag: "SecretInArguments" })
-    },
+    }
   )
 })
 
-it("at-rest before_create_message hook and direct invokeTool share learned secrets in both directions", async () => {
+test("at-rest before_create_message hook and direct invokeTool share learned secrets in both directions", async () => {
   const secretValue = "hook-shared-secret-112233"
   const reader = defineTool({
     description: "Reads a secret through state.env and returns it",
@@ -115,13 +109,13 @@ it("at-rest before_create_message hook and direct invokeTool share learned secre
       const rest = await owner.state(thread)
       await rest.injectMessage({ role: "user", content: "hi" })
       expect((await peer.messages(thread)).map((message) => message.content)).toEqual(["hi:found=[redacted]"])
-    },
+    }
   )
 })
 
-it("a tool queued with side a after runAgent drains on a helper whose side a is human", async () => {
+test("a tool queued with side a after runAgent drains on a helper whose side a is human", async () => {
   const helperDefault = "synthetic-helper-token"
-  const ran: Array<string> = []
+  const ran: string[] = []
   const switchAndQueue = defineTool({
     description: "Queues runAgent then queueTool from side A",
     execute: async (state: ThreadState) => {
@@ -171,14 +165,14 @@ it("a tool queued with side a after runAgent drains on a helper whose side a is 
       expect((await peer.inspect(thread)).queue).toEqual([])
       const messages = await peer.messages(thread)
       expect(messages.find((message) => message.name === "echo" && message.role === "tool")?.content).toBe(
-        "echo:[redacted]",
+        "echo:[redacted]"
       )
       expect(messages.at(-1)?.content).toBe("helper done")
-    },
+    }
   )
 })
 
-it("an agent queued by runAgent interpolates its own text variable that the queuing agent declares secret", async () => {
+test("an agent queued by runAgent interpolates its own text variable that the queuing agent declares secret", async () => {
   const switchAgent = defineTool({
     description: "Queues the helper agent",
     execute: async (state: ThreadState) => {
@@ -222,13 +216,13 @@ it("an agent queued by runAgent interpolates its own text variable that the queu
       const outcome = await owner.send(thread, "go")
       expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       expect(helperProvider.requests[0]?.messages[0]).toEqual({ role: "system", content: "Region eu-west-1" })
-    },
+    }
   )
 })
 
-it("delivers all buffered handler messages before switching to a queued runAgent", async () => {
-  const seenByOriginal: Array<string> = []
-  const seenByHelper: Array<string> = []
+test("delivers all buffered handler messages before switching to a queued runAgent", async () => {
+  const seenByOriginal: string[] = []
+  const seenByHelper: string[] = []
   const emitExtra = defineTool({
     description: "Injects an assistant message so the handler receives two buffered messages",
     execute: async (state: ThreadState) => {
@@ -287,6 +281,6 @@ it("delivers all buffered handler messages before switching to a queued runAgent
       expect(seenByOriginal).toEqual(["calling-tool", "buffered-1", "buffered-2"])
       expect(seenByHelper).toEqual(["helper-reply"])
       expect((await peer.inspect(thread)).queue).toEqual([])
-    },
+    }
   )
 })

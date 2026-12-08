@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest"
-import { ProviderError, type ProviderStreamChunk } from "@standardagents/spec"
+import { ProviderError } from "@standardagents/spec"
+import type { ProviderStreamChunk } from "@standardagents/spec"
 import { Effect, Fiber, Latch } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { type CallContext, callModel } from "#runtime/execution/call.ts"
+import { callModel } from "#runtime/execution/call.ts"
+import type { CallContext } from "#runtime/execution/call.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
 
 const request = { model: "m", messages: [] }
@@ -30,15 +32,15 @@ it.effect("a graceful stop wakes a scheduled retry without advancing the clock",
           ...call,
           waitForStop: Effect.andThen(waiting.open, run.waitForStop),
         },
-        request,
-      ),
+        request
+      )
     )
     yield* waiting.await
     run.requestStop()
     expect(yield* Fiber.join(fiber)).toBeUndefined()
     expect(provider.requests).toHaveLength(1)
     expect(call.calls[0]?.error?.code).toBe("rate_limit")
-  }),
+  })
 )
 
 it.effect("a slow or failing iterator finalizer cannot replace the provider failure or hold its retry", () =>
@@ -64,7 +66,7 @@ it.effect("a slow or failing iterator finalizer cannot replace the provider fail
     }
     const call = context(
       Effect.sync(() => (closing ? recovered : broken)),
-      new Execution("flow"),
+      new Execution("flow")
     )
     try {
       expect((yield* callModel(call, request))?.content).toBe("recovered")
@@ -72,7 +74,7 @@ it.effect("a slow or failing iterator finalizer cannot replace the provider fail
     } finally {
       release.resolve()
     }
-  }),
+  })
 )
 
 it.effect("a provider's request signal fires after an attempt that failed and not after one that completed", () =>
@@ -81,7 +83,7 @@ it.effect("a provider's request signal fires after an attempt that failed and no
       { reject: new ProviderError("busy", "server_error", 503, 0) },
       { text: "ok" },
     ])
-    const signals: Array<AbortSignal | undefined> = []
+    const signals: (AbortSignal | undefined)[] = []
     const provider = {
       ...scripted,
       generate: scripted.generate.bind(scripted),
@@ -93,7 +95,7 @@ it.effect("a provider's request signal fires after an attempt that failed and no
     expect((yield* callModel(context(Effect.succeed(provider), new Execution("flow")), request))?.content).toBe("ok")
     yield* Effect.yieldNow
     expect(signals.map((signal) => signal?.aborted)).toEqual([true, false])
-  }),
+  })
 )
 
 it.effect("aborts a failed request while its iterator is waiting for that signal to close", () =>
@@ -105,7 +107,7 @@ it.effect("aborts a failed request while its iterator is waiting for that signal
       ...scripted,
       generate: scripted.generate.bind(scripted),
       stream: async ({ signal }: Parameters<typeof scripted.stream>[0]) =>
-        (async function* (): AsyncGenerator<ProviderStreamChunk> {
+        (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
           signal?.addEventListener("abort", () => release.resolve(), { once: true })
           try {
             yield { type: "error", code: "invalid_request", error: "bad request" }
@@ -125,5 +127,5 @@ it.effect("aborts a failed request while its iterator is waiting for that signal
     } finally {
       release.resolve()
     }
-  }),
+  })
 )

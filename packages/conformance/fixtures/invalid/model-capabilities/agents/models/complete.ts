@@ -12,7 +12,7 @@ export default {
     supportsToolCalls: false,
     supportsStreaming: true,
     supportsJsonMode: false,
-    maxContextTokens: 128000,
+    maxContextTokens: 128_000,
     maxOutputTokens: 4096,
   },
 }

@@ -1,7 +1,7 @@
-import { expect, it, vi } from "vitest"
+import { expect, test, vi } from "vitest"
 import { waitForAdmission } from "#conformance/scenarios/harness.ts"
 
-it("rejects when admission never happens within the polling limit", async ({ onTestFinished }) => {
+test("rejects when admission never happens within the polling limit", async ({ onTestFinished }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync")
   onTestFinished(() => {
     vi.useRealTimers()

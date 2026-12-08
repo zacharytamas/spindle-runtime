@@ -1,13 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -18,8 +11,8 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C21: runAgent wakes an idle child exactly once and preserves its assigned agent", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const env = treeSetup({
     byModel: {
       notes: {
@@ -54,8 +47,8 @@ it.effect("C21: runAgent wakes an idle child exactly once and preserves its assi
 })
 
 it.effect("C21: a running child takes runAgent entries in admission order", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const order: string[] = []
   const reply = (name: string) => () => {
     order.push(name)
@@ -151,7 +144,9 @@ const writerPackage = (kind: WriterKind, relay: (s: ThreadState) => Promise<void
         id: "relay",
         hook: "before_create_message",
         execute: async (s, m) => {
-          if (m.content === "go") await relay(s)
+          if (m.content === "go") {
+            await relay(s)
+          }
           return m
         },
       }),
@@ -181,12 +176,15 @@ for (const kind of ["tool", "hook", "handler"] as const) {
       const { id } = yield* createThread(kind === "hook" ? "assistant" : "writer/owner")
       const { id: ref } = yield* seedChild(id)
       const admissions = yield* recordAdmissions
-      if (kind === "tool") yield* invoke(id, "relay")
-      else yield* sendMessage(id, "go")
+      if (kind === "tool") {
+        yield* invoke(id, "relay")
+      } else {
+        yield* sendMessage(id, "go")
+      }
       expect(observations).toEqual(["done"])
       yield* settled(ref)
       expect(
-        (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName),
+        (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName)
       ).toEqual(["writer/notes"])
       expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("packed notes ran")
     }).pipe(Effect.provide(layer))

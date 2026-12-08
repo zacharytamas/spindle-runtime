@@ -1,6 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
-import { gate, ok, quiet, type Scenario, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import { gate, ok, quiet, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { usingDualPeer } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -51,7 +52,7 @@ export const T13: Scenario = {
           quiet(
             run.then((outcome) => {
               throw new Error(`run settled before entering b_open: ${outcome.status} (${outcome.reason})`)
-            }),
+            })
           ),
         ])
         try {
@@ -75,7 +76,7 @@ export const T13: Scenario = {
           reason: "max_session_turns",
           steps: 2,
         })
-      },
+      }
     )
   },
 }

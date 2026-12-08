@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -10,7 +11,8 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
@@ -30,7 +32,7 @@ import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-f
 
 // Queued work wakes its thread, and the run deletes each entry it takes, so the tests read what the run stored.
 const queuedTools = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* queuedTools() {
     yield* settled(threadId)
     return (yield* storedMessages(threadId)).messages
       .filter((m) => m.metadata?.queued === true)
@@ -47,8 +49,9 @@ it.effect(
       execute: async (s: ThreadState) => {
         for (const entry of s.children) {
           const child = await childHandle(s, entry.reference)
-          for (const name of ["send", "subagents", "subagent_create"])
+          for (const name of ["send", "subagents", "subagent_create"]) {
             outcomes[`${entry.relationship}:${name}`] = await attempt(() => child.queueTool(name, {}))
+          }
         }
         return ok("queued")
       },
@@ -63,7 +66,7 @@ it.effect(
       agents: (base.setup.agents ?? []).map((agent) =>
         agent.name === "asker"
           ? defineAgent({ ...agent, sideA: { prompt: "asker", stopOnResponse: true, subagents: [{ agent: "notes" }] } })
-          : agent,
+          : agent
       ),
       packages: [
         {
@@ -96,7 +99,7 @@ it.effect(
       expect(yield* queuedTools(worker)).toEqual([])
       expect(yield* queuedTools(asker)).toEqual(["send", "subagent_create"])
     }).pipe(Effect.provide(layer))
-  },
+  }
 )
 
 // A researcher whose side A schema is the given topic schema.
@@ -105,7 +108,7 @@ const researcherWith = (topic: z.ZodString) => {
   return makeLayer({
     ...base.setup,
     prompts: (base.setup.prompts ?? []).map((prompt) =>
-      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt,
+      prompt.name === "researcher" ? definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }) : prompt
     ),
   })
 }
@@ -114,7 +117,7 @@ const children = (parentId: string) => SqlClient.use((sql) => sql`SELECT id FROM
 
 it.effect("finding 2 rule 13 a local create validates the redacted snapshot of the parent's arguments", () => {
   const secret = "parent-secret-7731"
-  const seen: Array<string> = []
+  const seen: string[] = []
   // Lowercase words only, so the raw value passes and its redaction does not.
   const topic = z.string().refine((value) => {
     seen.push(value)
@@ -125,7 +128,7 @@ it.effect("finding 2 rule 13 a local create validates the redacted snapshot of t
     const root = yield* stateAtRest(id)
     yield* Effect.promise(() => root.setEnv("PARENT_TOKEN", secret, { type: "secret" }))
     const result = yield* Effect.promise(() =>
-      root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } }),
+      root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } })
     )
     expect(seen.filter((value) => value.includes(secret))).toEqual([])
     expect(result).toMatchObject({ status: "error", error_code: "subagent_arguments_required" })
@@ -169,7 +172,7 @@ it.live(
   () => {
     const done = gate()
     const outcomes: Record<string, string> = {}
-    const logs: Array<string> = []
+    const logs: string[] = []
     const spawn = defineTool({
       description: "Create a child under the tool time limit",
       execute: async (s: ThreadState) => s.invokeTool("subagent_create", { agent: "asker", name: "a1", arguments: {} }),
@@ -200,7 +203,7 @@ it.live(
       const result = yield* invoke(id, "spawn")
       expect(result.error).toContain("timed out")
       yield* Effect.promise(() => done.opened).pipe(Effect.timeout("5 seconds"))
-      const [child] = (yield* children(id)) as Array<{ id: string }>
+      const [child] = (yield* children(id)) as { id: string }[]
       expect.assert(child, "expected the create to commit before its hook")
       const state = yield* stateAtRest(child.id)
       const stored = yield* Effect.promise(async () => [
@@ -213,11 +216,11 @@ it.live(
       })
       expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/s)
     }).pipe(Effect.provide(layer))
-  },
+  }
 )
 
 const delivered = (threadId: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* delivered() {
     yield* settled(threadId)
     return (yield* storedMessages(threadId)).messages.map((m) => m.content)
   })
@@ -253,12 +256,12 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
     const root = yield* stateAtRest(id)
     const child = yield* Effect.promise(() => childHandle(root, ref))
     yield* Effect.promise(async () => {
-      expect(await child.env("X_VALUE")).toBe(value)
+      await expect(child.env("X_VALUE")).resolves.toBe(value)
       await root.queueMessage({ role: "user", content: `before ${value}` })
     })
     yield* ThreadStore.use((store) => store.setAgent(ref, "keeper", {}, external, null))
     yield* Effect.promise(async () => {
-      expect(await child.env("X_VALUE")).toBe(value)
+      await expect(child.env("X_VALUE")).resolves.toBe(value)
       await root.queueMessage({ role: "user", content: `after ${value}` })
     })
     const contents = yield* delivered(id)
@@ -287,8 +290,8 @@ it.effect("finding 5 rule C4 a child or parent lookup runs no authored schema co
     const before = conversions
     yield* Effect.promise(async () => {
       const child = await childHandle(root, ref)
-      expect(await child.getParentThread()).toMatchObject({ threadId: id })
-      expect(await own.getParentThread()).toMatchObject({ threadId: id })
+      await expect(child.getParentThread()).resolves.toMatchObject({ threadId: id })
+      await expect(own.getParentThread()).resolves.toMatchObject({ threadId: id })
     })
     expect(conversions - before).toBe(0)
   }).pipe(Effect.provide(treeSetup({}, { tools: { probe } }).layer))
@@ -301,7 +304,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
     const missing = {
       ...base.setup,
       agents: (base.setup.agents ?? []).map((agent) =>
-        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent,
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["no_such_hook"] }) : agent
       ),
     }
     return Effect.gen(function* () {
@@ -322,7 +325,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
         expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
       }).pipe(Effect.provide(makeLayer(missing, { filename })))
     })
-  }),
+  })
 )
 
 it.effect(
@@ -337,7 +340,9 @@ it.effect(
       id: "init_secret",
       hook: "after_thread_created",
       execute: async (state) => {
-        if (++attempts === 1) throw new Error("first start failed")
+        if (++attempts === 1) {
+          throw new Error("first start failed")
+        }
         await state.setEnv("INIT_TOKEN", initSecret, { type: "secret" })
         seen.init = printing.has(initSecret)
       },
@@ -353,12 +358,12 @@ it.effect(
     const held = heldSend()
     const base = treeSetup(
       { byModel: { watcher: { responses: [held.reply] } } },
-      { tools: { learn }, hooks: [initialize] },
+      { tools: { learn }, hooks: [initialize] }
     )
     const layer = makeLayer({
       ...base.setup,
       agents: (base.setup.agents ?? []).map((agent) =>
-        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent,
+        agent.name === "asker" ? defineAgent({ ...agent, hooks: ["init_secret"] }) : agent
       ),
     })
     return Effect.gen(function* () {
@@ -376,10 +381,10 @@ it.effect(
           expect(seen).toEqual({ init: true, tool: true })
           yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
           expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
-        }),
+        })
       )
     }).pipe(Effect.provide(layer))
-  },
+  }
 )
 
 it.effect("finding 7 rule C14 a read through a handle checks every link's flow after a remote recovery", () => {
@@ -410,7 +415,7 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
   })
   const { layer } = treeSetup(
     { byModel: { lead: { responses: [{ toolCalls: [{ name: "reader", arguments: {} }] }] } } },
-    { tools: { reader } },
+    { tools: { reader } }
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -463,7 +468,7 @@ it.effect("finding 7 rules C16 and C17 a relayed terminate and setValue check ex
     ])
     expect(yield* row(id)).toMatchObject({ terminated_at: null })
     expect(yield* threads.getValue(other.id, "late")).toBeNull()
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flow still commits", () =>
@@ -483,7 +488,7 @@ it.effect("finding 7 rule C16 a terminate whose chain holds the target's own flo
     }
     const time = yield* runs.terminate(id, origin)
     expect(yield* row(id)).toMatchObject({ terminated_at: time, run_state: "idle" })
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect(
@@ -503,7 +508,7 @@ it.effect(
       const contents = (yield* storedMessages(ref)).messages.map((m) => m.content)
       expect(contents).toEqual(expect.arrayContaining([text, "same words [redacted]"]))
     }).pipe(Effect.provide(treeSetup().layer))
-  },
+  }
 )
 
 it.effect(
@@ -526,7 +531,7 @@ it.effect(
         const refusal = async (write: () => Promise<void>) =>
           write().then(
             () => "written",
-            (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`,
+            (error: { _tag?: string; message?: string }) => `${error._tag}: ${error.message}`
           )
         return [
           await refusal(() => child.setValue(`key ${secret}`, "plain")),
@@ -545,7 +550,7 @@ it.effect(
       const sql = yield* SqlClient
       expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
-  },
+  }
 )
 
 it.effect("finding 9 rule C4 a relayed control is bound to its authority's target, origin, and secret set", () => {
@@ -593,7 +598,7 @@ it.effect("finding 6 rule C6 a direct run at rest redacts a value its tree's pri
         const result = yield* Effect.promise(() => retained.invokeTool("echo", {}))
         expect(result, result.error).toMatchObject({ status: "success" })
         expect(yield* delivered(id)).toContain("echo [redacted]")
-      }),
+      })
     )
   }).pipe(Effect.provide(treeSetup({ byModel: { watcher: { responses: [held.reply] } } }, { tools: { echo } }).layer))
 })

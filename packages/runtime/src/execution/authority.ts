@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { classify } from "#runtime/execution/call-context.ts"
 import type { HookCall } from "#runtime/execution/hooks.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
-import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
 import type { Chain, LinkRun, Thread, WriteOrigin } from "#runtime/store/model.ts"
 
 // The write call of the code that holds a handle, whose depth a crossing carries (rule C27).
@@ -76,7 +77,7 @@ export class Authority {
     chain: Chain,
     secrets: Set<string>,
     writer: HandleWriter,
-    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined },
+    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined }
   ) {
     this.#target = target
     this.#chain = chain
@@ -117,7 +118,7 @@ export class Authority {
 
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link. Rule C39: the
   // authority holds no fact that a call changes, so each call's gate reads the identities its checks classify with.
-  static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
+  static readonly cross = Effect.fnUntraced(function* cross(source: CrossingSource, target: Thread) {
     const outer = source.authority
     const secrets = outer?.secrets ?? source.secrets
     yield* classify(target, secrets)
@@ -147,7 +148,7 @@ export class Authority {
   })
 }
 
-export const cross = Authority.cross
+export const { cross } = Authority
 
 // Rule C12: an admission's provenance names the chain's last link, the immediate source.
 export const sourceOf = (authority: Authority) => authority.chain.at(-1)?.threadId

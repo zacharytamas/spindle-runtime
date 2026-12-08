@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineAgent, defineHandler, defineHook, defineTool, type ProviderFactory } from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, defineTool } from "@standardagents/spec"
+import type { ProviderFactory } from "@standardagents/spec"
 import { ConfigProvider, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -64,7 +65,7 @@ const callbacks = (record: (kind: string) => void) => {
   }
 }
 
-for (const entry of entries)
+for (const entry of entries) {
   describe(entry, () => {
     it.effect("runs every kind of definition callback outside the SQLite writer lock", () =>
       withDatabaseFile((filename) =>
@@ -91,15 +92,16 @@ for (const entry of entries)
               yield* sendMessage(root.id, "answer this")
               const kinds = observations.map((observation) => observation.kind)
               expect(new Set(kinds)).toEqual(
-                new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"]),
+                new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"])
               )
               for (const kind of ["hook", "tool", "handler"])
                 expect(kinds.filter((seen) => seen === kind)).toEqual([kind])
               expect(observations.filter((observation) => observation.held)).toEqual([])
             }),
-            storeAt(filename),
+            storeAt(filename)
           )
-        }),
-      ),
+        })
+      )
     )
   })
+}

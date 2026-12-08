@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { attempt, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
+import { attempt, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { SqliteLive } from "#platform"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
@@ -28,7 +29,7 @@ const fixture = "synthetic-row-value"
 const runtime = (db: string, key: string, setup: Setup) =>
   Layer.provideMerge(supervisorLayer(), opened(db, key)).pipe(
     Layer.provideMerge(registryOf(project(setup))),
-    Layer.provideMerge(SqliteLive({ filename: db })),
+    Layer.provideMerge(SqliteLive({ filename: db }))
   )
 const decodeRows = (rows: Effect.Success<ReturnType<typeof rawRows>>, key: string) =>
   Effect.forEach(
@@ -42,7 +43,7 @@ const decodeRows = (rows: Effect.Success<ReturnType<typeof rawRows>>, key: strin
         value: await referenceOpen(key, r.thread_id, r.name, r.payload),
         nonce: base64(bytesOf(r.payload.slice(3)).slice(0, 12)),
       })),
-    { concurrency: 1 },
+    { concurrency: 1 }
   )
 const readRaw = (db: string, key: string) => Effect.flatMap(raw(db, rawRows), (rows) => decodeRows(rows, key))
 
@@ -74,7 +75,7 @@ describe("specification:threads:274ed7a7", () => {
         ])
         expect(new Set(stored.map((r) => r.nonce)).size).toBe(2)
       })
-    }),
+    })
   )
 })
 
@@ -100,7 +101,7 @@ describe("specification:tools:462ec47b", () => {
         expect(seen).toEqual([fixture, "secret"])
         expect(yield* readRaw(db, key)).toMatchObject([{ id, name: "TOKEN", value: fixture, type: "secret" }])
       }).pipe(Effect.provide(runtime(db, key, { provider, tools: { probe: tool } })))
-    }),
+    })
   )
 })
 
@@ -149,7 +150,7 @@ describe("infrastructure:runtime:021cec7c", () => {
           { id: child.reference, name: "TRANSFER", transfer: 1, value: fixture },
         ])
       }).pipe(Effect.provide(runtime(db, key, setup)))
-    }),
+    })
   )
 })
 
@@ -178,13 +179,13 @@ describe("row-specific sealing", () => {
               firstMessage: { role: "user", content: "start" },
               transfers: [initial],
             },
-            external,
-          ),
+            external
+          )
         )
         const transferred = yield* raw(db, rawRows)
         expect(transferred).toHaveLength(2)
         expect(transferred).toContainEqual(
-          expect.objectContaining({ thread_id: child.reference, transfer: 1, name: "TOKEN" }),
+          expect.objectContaining({ thread_id: child.reference, transfer: 1, name: "TOKEN" })
         )
         const grandchild = yield* store.createThread({ agentId: "grandchild", parentId: child.reference })
         const snapshots = [...transferred]
@@ -198,7 +199,7 @@ describe("row-specific sealing", () => {
         expect(decoded.every((r) => r.value === fixture)).toBe(true)
         expect(new Set(decoded.map((r) => r.nonce)).size).toBe(11)
       }).pipe(Effect.provide(opened(db, key)))
-    }),
+    })
   )
 })
 
@@ -210,8 +211,8 @@ describe("relayed secret checks", () => {
         const { id } = yield* createThread("assistant")
         const ref = yield* createChild(id)
         yield* settled(ref)
-        const root = yield* stateAtRest(id),
-          own = yield* stateAtRest(ref)
+        const root = yield* stateAtRest(id)
+        const own = yield* stateAtRest(ref)
         const live = yield* Effect.promise(() => childHandle(root, ref))
         const store = yield* ThreadStore
         yield* store.setEnv(id, "TOKEN", "placeholder", "secret", external)
@@ -219,11 +220,11 @@ describe("relayed secret checks", () => {
         const sql = yield* SqlClient
         yield* sql`UPDATE thread_env SET sealed=${payload} WHERE thread_id=${id} AND name='TOKEN'`
         expect(yield* Effect.promise(() => attempt(() => live.setValue("crossed", `prefix ${fixture}`)))).toBe(
-          "SecretInValue",
+          "SecretInValue"
         )
         expect(yield* Effect.promise(() => own.getValue("crossed"))).toBeNull()
       }).pipe(Effect.provide(runtime(db, key, treeSetup().setup)))
-    }),
+    })
   )
 })
 
@@ -248,8 +249,8 @@ describe("transferred names", () => {
     raw(db, (sql) =>
       Effect.all(
         [sql`SELECT id FROM threads`, sql`SELECT reference FROM subagents`, sql`SELECT name FROM thread_env`],
-        { concurrency: 1 },
-      ),
+        { concurrency: 1 }
+      )
     )
 
   it.effect("an immediate scopedEnv transfer of an agent default under a lone-surrogate name creates nothing", () =>
@@ -258,10 +259,12 @@ describe("transferred names", () => {
       return Effect.gen(function* () {
         const created = yield* Effect.exit(createThread("assistant"))
         expect(Exit.isFailure(created), "thread creation with an unstorable transfer name").toBe(true)
-        if (Exit.isFailure(created)) expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
+        if (Exit.isFailure(created)) {
+          expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
+        }
         expect(yield* tables(db)).toEqual([[], [], []])
       }).pipe(Effect.provide(runtime(db, key, setup({ immediate: { scopedEnv: [lone] } }))))
-    }),
+    })
   )
 
   it.effect("a create transferring an agent default under a lone-surrogate name refuses and rolls back", () =>
@@ -274,6 +277,6 @@ describe("transferred names", () => {
         expect(yield* tables(db)).toEqual([[{ id }], [], []])
         expect(yield* ThreadStore.use((s) => s.listEnv(id))).toEqual([])
       }).pipe(Effect.provide(runtime(db, key, setup({ scopedEnv: [lone] }))))
-    }),
+    })
   )
 })

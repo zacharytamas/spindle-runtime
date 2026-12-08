@@ -1,5 +1,6 @@
 import { Deferred, Effect, Fiber } from "effect"
-import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
+import { fail, quietTree } from "#runtime/cli/shared.ts"
+import type { note } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -31,7 +32,7 @@ type SendOptions = Parameters<ThreadSupervisor["Service"]["send"]>[2]
 const current = (shown: Parked) =>
   Effect.map(
     SubagentStore.use((store) => store.parkedHumans([shown.id], false)),
-    (rows) => rows.find((row) => row.id === shown.id),
+    (rows) => rows.find((row) => row.id === shown.id)
   )
 
 type Sent = "sent" | "stale" | "failed"
@@ -41,7 +42,7 @@ type Sent = "sent" | "stale" | "failed"
 // human side B and as assistant for a human side A. Fix round 1, finding 7: the delivery runs on in the command's scope
 // once the line is admitted, so the reader gives up the terminal then, and a prompt the delivery starts can read it.
 const sendAnswer = (identify: typeof note, shown: Parked, line: string, options: SendOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function* sendAnswer() {
     const store = yield* SubagentStore
     const admitIf = Effect.map(store.parkedHumans([shown.id], false), (rows) =>
       someIndex(
@@ -50,8 +51,8 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
           row.id === shown.id &&
           row.session === shown.session &&
           row.due === shown.due &&
-          row.position === shown.position,
-      ),
+          row.position === shown.position
+      )
     )
     const outcome = yield* Deferred.make<Sent>()
     const settle = (sent: Sent) => Deferred.doneUnsafe(outcome, Effect.succeed(sent))
@@ -60,7 +61,7 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
       settle("sent")
     }
     yield* ThreadSupervisor.use((supervisor) =>
-      supervisor.send(shown.id, line, { ...options, admitIf, onAdmitted }),
+      supervisor.send(shown.id, line, { ...options, admitIf, onAdmitted })
     ).pipe(
       Effect.catchTag("QueueRefused", () => Effect.sync(() => settle("stale"))),
       Effect.catch((error) =>
@@ -68,24 +69,28 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
           ? identify(`the answer to child ${shown.id} was sent, but its run could not finish: ${describeCause(error)}`)
           : Effect.andThen(
               identify(`the answer to child ${shown.id} was not sent: ${describeCause(error)}`),
-              Effect.sync(() => settle("failed")),
-            ),
+              Effect.sync(() => settle("failed"))
+            )
       ),
       Effect.ensuring(Effect.sync(() => settle("failed"))),
-      Effect.forkScoped,
+      Effect.forkScoped
     )
     return yield* Deferred.await(outcome)
   })
 
 // The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
 const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function* answer() {
     let shown: Parked | undefined = row
     while (shown !== undefined) {
       yield* identify(promptLine(shown))
       const line = yield* terminal.readLine
-      if (line === null) return "closed" as const
-      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") return "answered" as const
+      if (line === null) {
+        return "closed" as const
+      }
+      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") {
+        return "answered" as const
+      }
       shown = yield* current(shown)
     }
     return "gone" as const
@@ -98,18 +103,18 @@ type Asked = Effect.Success<ReturnType<typeof answer>>
 const parkedBelow = (threadId: string) =>
   Effect.map(
     SubagentStore.use((store) => store.parkedHumans([threadId], false)),
-    (rows) => rows.filter((row) => row.id !== threadId),
+    (rows) => rows.filter((row) => row.id !== threadId)
   )
 
 // What every command shares: holding asks beside delivery from the moment the thread exists (review R1), and settle
 // asks for each parked descendant of the quiet subtree before the command returns. Fix round 1, finding 10: the end of
 // input closes the terminal for every later ask, and those follow the rules for a command with no terminal. Recheck
 // blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place.
-export const humanAnswers = Effect.fnUntraced(function* (
+export const humanAnswers = Effect.fnUntraced(function* humanAnswers(
   db: string,
   identify: typeof note,
   terminal: Terminal,
-  closed?: Effect.Effect<never>,
+  closed?: Effect.Effect<never>
 ) {
   const supervisor = yield* ThreadSupervisor
   const memory = db === ":memory:"
@@ -120,7 +125,7 @@ export const humanAnswers = Effect.fnUntraced(function* (
       ? Effect.void
       : Effect.andThen(
           Effect.sync(() => printed.add(row.id)),
-          identify(line),
+          identify(line)
         )
   // With no terminal, a wait holds the tree: a file-backed line prints once, and an in-memory tree aborts.
   const unattended = (row: Parked) =>
@@ -131,28 +136,38 @@ export const humanAnswers = Effect.fnUntraced(function* (
   const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
   const direct = (row: Parked) => answer(terminal, identify, row, undefined)
   const held = (row: Parked) =>
-    Effect.gen(function* () {
+    Effect.gen(function* held() {
       if (interactive) {
-        if ((yield* direct(row)) !== "closed") return
+        if ((yield* direct(row)) !== "closed") {
+          return
+        }
         interactive = false
-        if (closed) return yield* closed
+        if (closed) {
+          return yield* closed
+        }
       }
       yield* unattended(row)
     })
   const holding = Effect.forever(
     Effect.andThen(
       Effect.flatMap(heldAsks, (rows) => Effect.forEach(rows, held, { concurrency: 1, discard: true })),
-      Effect.sleep(POLL),
-    ),
+      Effect.sleep(POLL)
+    )
   )
   const settle = (threadId: string, ask: typeof direct = direct) =>
-    Effect.gen(function* () {
+    Effect.gen(function* settle() {
       while (true) {
         yield* quietTree(supervisor, threadId)
         const rows = yield* parkedBelow(threadId)
-        if (!interactive) return yield* Effect.forEach(rows, ending, { concurrency: 1, discard: true })
-        if (rows[0] === undefined) return
-        if ((yield* ask(rows[0])) === "closed") interactive = false
+        if (!interactive) {
+          return yield* Effect.forEach(rows, ending, { concurrency: 1, discard: true })
+        }
+        if (rows[0] === undefined) {
+          return
+        }
+        if ((yield* ask(rows[0])) === "closed") {
+          interactive = false
+        }
       }
     })
   return { holding, settle }
@@ -164,28 +179,29 @@ type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind
 // The ask prompts and reads until a line is admitted (review R10), and the end of input goes to the loop as its own. drop
 // ends an ask that a new prompt of the loop replaces, and an answer already admitted runs on. Fix round 1, finding 8:
 // settle ends a turn as a command does before it returns, asking through the same reader for each parked descendant.
-export const chatAsks = Effect.fnUntraced(function* (
+export const chatAsks = Effect.fnUntraced(function* chatAsks(
   terminal: Terminal,
   identify: typeof note,
   offer: (event: AskEvent) => Effect.Effect<unknown>,
   options: SendOptions,
-  human: Effect.Success<ReturnType<typeof humanAnswers>>,
+  human: Effect.Success<ReturnType<typeof humanAnswers>>
 ) {
   // A read that fails ends this ask, and the next poll offers it again.
   let reading: Fiber.Fiber<Asked, unknown> | undefined
   const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
   // Fix round 1, finding 6: a command with no terminal never reads a child's answer from its input.
-  if (terminal.isTerminal)
+  if (terminal.isTerminal) {
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
+  }
   const read = (row: Parked) =>
     Effect.tap(answer(terminal, identify, row, options), (ended) =>
-      ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,
+      ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void
     ).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           reading = undefined
-        }),
-      ),
+        })
+      )
     )
   const start = (row: Parked) =>
     Effect.suspend(() =>
@@ -194,12 +210,12 @@ export const chatAsks = Effect.fnUntraced(function* (
         : Effect.map(Effect.forkScoped(read(row)), (fiber) => {
             reading = fiber
             return fiber
-          }),
+          })
     )
   // An ask already reading answers first, and the settle loop asks again once the subtree is quiet.
   const ask = (row: Parked) =>
     Effect.flatMap(start(row), (fiber) =>
-      Effect.map(Fiber.await(fiber), (exit) => (exit._tag === "Success" ? exit.value : ("gone" as const))),
+      Effect.map(Fiber.await(fiber), (exit) => (exit._tag === "Success" ? exit.value : ("gone" as const)))
     )
   return {
     start: (row: Parked) => Effect.asVoid(start(row)),

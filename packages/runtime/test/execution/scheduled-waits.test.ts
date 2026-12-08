@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineEffect, type ThreadState } from "@standardagents/spec"
+import { defineEffect } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
@@ -49,11 +50,11 @@ const holdAfterScan = () => {
                 : Effect.promise(async () => {
                     observed.release()
                     await release.opened
-                  }),
-            ),
+                  })
+            )
           ),
-      }),
-    ),
+      })
+    )
   ).pipe(Layer.provideMerge(inMemory))
   const fx = upwardSetup([{ text: "please review" }], {
     setup: {
@@ -67,7 +68,7 @@ const holdAfterScan = () => {
       },
     },
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* holdAfterScan() {
     const parent = yield* own
     const sql = yield* SqlClient
     yield* Effect.forkChild(sendMessage(parent.threadId, "start"))
@@ -75,7 +76,7 @@ const holdAfterScan = () => {
       WHERE parent_id=${parent.threadId} AND run_state='idle' AND session_due IS NOT NULL`
     yield* until(
       "the parked child",
-      Effect.map(parked, (rows) => rows.length === 1),
+      Effect.map(parked, (rows) => rows.length === 1)
     )
     const [child] = yield* parked
     expect.assert(child)
@@ -113,7 +114,7 @@ const dueAnswer = () => {
       },
     },
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* dueAnswer() {
     const parent = yield* own
     // The stall check runs as the child settles, before the next poll can claim the effect.
     yield* sendMessage(parent.threadId, "start", { stepCap: 1 })
@@ -147,7 +148,7 @@ const heldDueEffect = () => {
       },
     },
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* heldDueEffect() {
     const parent = yield* own
     const sql = yield* SqlClient
     const run = yield* Effect.forkChild(sendMessage(parent.threadId, "start", { stepCap: 1 }))

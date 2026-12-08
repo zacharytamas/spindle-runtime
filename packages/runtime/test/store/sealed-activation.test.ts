@@ -19,7 +19,7 @@ import {
   referenceOpen,
 } from "#runtime/test/store/sealed-fixtures.ts"
 
-const legacy = Effect.gen(function* () {
+const legacy = Effect.gen(function* legacy() {
   const sql = yield* SqlClient
   yield* openPreM4
   yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('old','assistant','{}',0)`
@@ -49,21 +49,22 @@ describe("sealed database activation", () => {
           ["TOKEN", "secret", 1],
           ["UTF8", "text", 1],
         ])
-        for (const [i, row] of rows.entries())
+        for (const [i, row] of rows.entries()) {
           expect(yield* Effect.promise(() => referenceOpen(key, row.thread_id, row.name, row.payload))).toBe(
-            env[i]?.value,
+            env[i]?.value
           )
+        }
         expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toEqual([])
         expect(yield* sql`SELECT * FROM spindle_migrations WHERE migration_id<=16 ORDER BY migration_id`).toEqual(
-          history,
+          history
         )
         expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=17`).toEqual([{ name: "sealed_env" }])
         expect(yield* sql`SELECT key_id FROM binding`).toEqual([
           { key_id: yield* Effect.promise(() => referenceKeyId(key)) },
         ])
         expect((yield* sql<{ name: string }>`PRAGMA table_info(thread_env)`).map((c) => c.name)).not.toContain("value")
-      }).pipe(Effect.provide(SqliteLive({ filename: db }))),
-    ),
+      }).pipe(Effect.provide(SqliteLive({ filename: db })))
+    )
   )
 })
 
@@ -86,10 +87,10 @@ describe("pre-M4 CLI compatibility", () => {
         })
         expect(yield* raw(db, (sql) => sql`SELECT * FROM effect_sql_migrations`)).toEqual([])
         expect(
-          yield* ThreadStore.use((s) => s.getEnv("old", "LABEL")).pipe(Effect.provide(opened(db, key))),
+          yield* ThreadStore.use((s) => s.getEnv("old", "LABEL")).pipe(Effect.provide(opened(db, key)))
         ).toMatchObject({ value: "before" })
-      }),
-    ),
+      })
+    )
   )
 
   it.effect("an already-open pre-M4 reader and writer fail immediately after activation", () =>
@@ -105,18 +106,19 @@ describe("pre-M4 CLI compatibility", () => {
         const after = [yield* Effect.result(oldWrite("late plaintext")), yield* Effect.result(oldRead)]
         for (const result of after) {
           expect(Result.isFailure(result), "old environment statement succeeded after activation").toBe(true)
-          if (Result.isFailure(result))
+          if (Result.isFailure(result)) {
             expect(result.failure.reason.cause).toMatchObject({
               message: expect.stringMatching(/no such column: (?:thread_env\.)?value|no column named value/i),
             })
+          }
         }
         const [row] = yield* rawRows(sql)
         expect.assert(row)
         expect(yield* Effect.promise(() => referenceOpen(key, row.thread_id, row.name, row.payload))).toBe(
-          "last committed",
+          "last committed"
         )
-      }).pipe(Effect.provide(SqliteLive({ filename: db }))),
-    ),
+      }).pipe(Effect.provide(SqliteLive({ filename: db })))
+    )
   )
 })
 
@@ -136,21 +138,23 @@ describe("activated backups", () => {
         const copy = `${db}.backup`
         // All connections are closed before the copy. Include any durable WAL that remains beside the database.
         for (const suffix of ["", "-wal"]) {
-          if (suffix && !(yield* fs.exists(db + suffix))) continue
+          if (suffix && !(yield* fs.exists(db + suffix))) {
+            continue
+          }
           yield* fs.copyFile(db + suffix, copy + suffix)
           const bytes = yield* fs.readFile(copy + suffix)
           expect(new TextDecoder("latin1").decode(bytes).includes(canary), "env-only plaintext in backup bytes").toBe(
-            false,
+            false
           )
         }
         const restored = yield* ThreadStore.use((store) => store.getEnv("old", "TOKEN")).pipe(
-          Effect.provide(opened(copy, key)),
+          Effect.provide(opened(copy, key))
         )
         expect(restored?.value).toBe(canary)
         const wrong = yield* Effect.result(activate(copy, randomKey()))
         expect(wrong).toMatchObject({ _tag: "Failure", failure: { _tag: "EncryptionKeyMismatch" } })
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -158,36 +162,41 @@ describe("activated backups", () => {
 // across the cutover, so its plain text sits in the WAL as well as the main file. The pre-M4 upsert overwrote the first
 // half, so the file also holds bytes of values that no row holds any more.
 const markers = Array.from({ length: 384 }, () => crypto.randomUUID())
-const legacyPages = Effect.gen(function* () {
+const legacyPages = Effect.gen(function* legacyPages() {
   const sql = yield* SqlClient
   yield* openPreM4
   yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('old','assistant','{}',0)`
-  for (const [i, marker] of markers.entries())
+  for (const [i, marker] of markers.entries()) {
     yield* oldEnvironment(sql, "old", `V${i % 256}`).write(`${marker} `.repeat(8))
+  }
 })
 // What each name holds after the overwrites: V0 to V127 the last 128 markers, and V128 to V255 their first.
 const final = Array.from({ length: 256 }, (_, i) => ({ name: `V${i}`, marker: markers[i < 128 ? i + 256 : i] ?? "" }))
 
 // Every marker found in the main file or the WAL, read as a copy of the database would read them.
 const leaked = (db: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* leaked() {
     const fs = yield* FileSystem.FileSystem
-    const found: Array<string> = []
+    const found: string[] = []
     for (const file of [db, `${db}-wal`]) {
-      if (!(yield* fs.exists(file))) continue
+      if (!(yield* fs.exists(file))) {
+        continue
+      }
       const bytes = new TextDecoder("latin1").decode(yield* fs.readFile(file))
-      for (const marker of markers)
+      for (const marker of markers) {
         if (bytes.includes(marker)) found.push(`${file.slice(db.length) || "main"} ${marker}`)
+      }
     }
     return found
   })
 
 const readsBack = (db: string, key: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* readsBack() {
     const rows = yield* ThreadStore.use((s) => s.listEnv("old")).pipe(Effect.provide(opened(db, key)))
     expect(rows).toHaveLength(256)
-    for (const { name, marker } of final)
+    for (const { name, marker } of final) {
       expect(rows.find((row) => row.name === name)?.value).toBe(`${marker} `.repeat(8))
+    }
   })
 
 describe("activation scrub", () => {
@@ -204,14 +213,14 @@ describe("activation scrub", () => {
               Effect.gen(function* () {
                 yield* Layer.build(opened(db, key))
                 expect(yield* leaked(db), "while the activating connection is open").toEqual([])
-              }),
+              })
             )
             expect(yield* leaked(db), "after the activating connection closed").toEqual([])
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
           expect(yield* leaked(db), "after every connection closed").toEqual([])
           yield* readsBack(db, key)
-        }),
-      ),
+        })
+      )
   )
 
   // Recheck 1: a checkpoint that a reader holds busy must not let the open report success with legacy bytes on disk.
@@ -236,9 +245,9 @@ describe("activation scrub", () => {
           }).pipe(Effect.provide(SqliteLive({ filename: db })))
           expect(yield* leaked(db), "after the next open and every connection closed").toEqual([])
           yield* readsBack(db, key)
-        }),
+        })
       ),
-    20000,
+    20_000
   )
 
   // Fix round 1, item 15: a file the open creates holds no legacy bytes, so a peer's read during its first open, as when
@@ -258,8 +267,8 @@ describe("activation scrub", () => {
             { scrubbed: 1 },
           ])
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
-      }),
-    ),
+      })
+    )
   )
 
   it.effect("the next open scrubs an activation that died between 0017's commit and its scrub", () =>
@@ -282,13 +291,13 @@ describe("activation scrub", () => {
             Effect.gen(function* () {
               yield* Layer.build(opened(db, key))
               expect(yield* leaked(db), "while the next open's connection is open").toEqual([])
-            }),
+            })
           )
         }).pipe(Effect.provide(SqliteLive({ filename: db })))
         expect(yield* leaked(db), "after every connection closed").toEqual([])
         yield* readsBack(db, key)
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -301,7 +310,7 @@ describe("activation scrub beside a pre-M4 opener", () => {
     () =>
       withDatabaseFile((db) =>
         Effect.gen(function* () {
-          const trace: Array<string> = []
+          const trace: string[] = []
           let interleaved = false
           const preM4 = openPreM4.pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
           const traced = Layer.effect(
@@ -310,18 +319,22 @@ describe("activation scrub beside a pre-M4 opener", () => {
               Effect.succeed(
                 new Proxy(sql, {
                   apply: (target, self, args) => {
-                    if (Array.isArray(args[0])) trace.push(args[0].join("?").trim())
+                    if (Array.isArray(args[0])) {
+                      trace.push(args[0].join("?").trim())
+                    }
                     return Reflect.apply(target, self, args)
                   },
                   get: (target, name, receiver) => {
-                    if (name !== "withTransaction" || interleaved) return Reflect.get(target, name, receiver)
+                    if (name !== "withTransaction" || interleaved) {
+                      return Reflect.get(target, name, receiver)
+                    }
                     interleaved = true
                     return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
                       Effect.andThen(preM4, target.withTransaction(effect))
                   },
-                }),
-              ),
-            ),
+                })
+              )
+            )
           ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
           yield* Effect.scoped(Layer.build(sealedLayer(bytesOf(randomKey())).pipe(Layer.provide(traced))))
           expect({
@@ -337,8 +350,8 @@ describe("activation scrub beside a pre-M4 opener", () => {
             vacuums: 1,
             checkpoints: 1,
           })
-        }),
-      ),
+        })
+      )
   )
 })
 
@@ -360,7 +373,7 @@ describe("quality review, the switch to WAL", () => {
         yield* peer`ROLLBACK`
         const [after] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
         expect({ failed, timeout: after?.timeout }).toEqual({ failed: true, timeout: 225 })
-      }).pipe(Effect.scoped),
-    ),
+      }).pipe(Effect.scoped)
+    )
   )
 })

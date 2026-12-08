@@ -8,7 +8,8 @@ import type { RelayedControl } from "#runtime/execution/thread-state.ts"
 import { queueTarget } from "#runtime/execution/tools.ts"
 import { assignedAgent, lookup, SetupError } from "#runtime/execution/turn.ts"
 import { toPlain } from "#runtime/store/json.ts"
-import { InvalidArguments, SecretInValue, type ValueNotJson } from "#runtime/store/model.ts"
+import { InvalidArguments, SecretInValue } from "#runtime/store/model.ts"
+import type { ValueNotJson } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -22,10 +23,12 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<string>) => {
   const plain = value == null ? Result.succeed(null) : toPlain(value)
   return Effect.suspend((): Effect.Effect<unknown, SecretInValue | ValueNotJson> => {
-    if (holdsSecret(secrets, Result.isSuccess(plain) ? plain.success : undefined, key))
+    if (holdsSecret(secrets, Result.isSuccess(plain) ? plain.success : undefined, key)) {
       return Effect.fail(new SecretInValue())
-    if (Result.isFailure(plain))
+    }
+    if (Result.isFailure(plain)) {
       return Effect.fail(notJson(`the value of key ${JSON.stringify(key)}`, plain.failure, secrets))
+    }
     return Effect.succeed(plain.success)
   })
 }
@@ -33,9 +36,11 @@ export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<s
 // Rule C21: the name resolves in the writer's namespace, for a tool, a hook, or a handler alike, and the target admits
 // the qualified name with wake. The target's stored agent does not change.
 export const relayedAgent = (authority: Authority, relayed: RelayedControl, name: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* relayedAgent() {
     const agent = yield* lookup("agent", name, authority.writer.definition)
-    if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
+    if (!agent) {
+      return yield* new SetupError({ message: `No agent named ${name} is defined` })
+    }
     yield* relayed.runAgent(agent.qualifiedName)
   })
 
@@ -47,10 +52,11 @@ export const relayedQueueTool = (authority: Authority, relayed: RelayedControl, 
   synchronously(authority, queueAdmission(authority, relayed, toolName, args))
 
 const queueAdmission = (authority: Authority, relayed: RelayedControl, toolName: string, args: unknown) =>
-  Effect.gen(function* () {
+  Effect.gen(function* queueAdmission() {
     yield* (yield* RunStore).refuseHeld(originOf(authority), toolName)
-    if (!Predicate.isObject(args))
+    if (!Predicate.isObject(args)) {
       return yield* new InvalidArguments({ message: `queueTool(${toolName}) takes an object of arguments` })
+    }
     const { agentId } = yield* (yield* ThreadStore).getThread(authority.target.id)
     const agent = yield* assignedAgent(agentId)
     const declares = yield* agentDeclares(agentId)

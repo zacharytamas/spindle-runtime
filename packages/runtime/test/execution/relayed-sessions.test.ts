@@ -17,8 +17,8 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
     `C31: ${end} after an accepted close reports the tool result and the session disposition`,
     () =>
       withDatabaseFile((filename) => {
-        const accepted = gate(),
-          release = gate()
+        const accepted = gate()
+        const release = gate()
         const close = defineTool({
           description: "Close the parked session then wait",
           execute: async (s) => {
@@ -36,8 +36,12 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
           const direct = live.invokeTool("close", {})
           try {
             yield* Effect.promise(() => reached(accepted, direct, "stopSession accepted"))
-            if (end === "abort") yield* ThreadSupervisor.use((s) => s.abort(ref))
-            if (end === "terminate") yield* Effect.promise(() => own.terminate())
+            if (end === "abort") {
+              yield* ThreadSupervisor.use((s) => s.abort(ref))
+            }
+            if (end === "terminate") {
+              yield* Effect.promise(() => own.terminate())
+            }
             if (end === "recover") {
               yield* recover(filename, ref)
               yield* TestClock.adjust("250 millis")
@@ -64,7 +68,7 @@ for (const end of ["return", "abort", "terminate", "recover"] as const) {
           }
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { close } }).setup, { filename })))
       }),
-    15000,
+    15_000
   )
 }
 
@@ -73,12 +77,13 @@ for (const action of ["setValue", "stopSession"] as const) {
     action === "setValue"
       ? "C30: a remotely recovered caller fences the write while the child settles idle"
       : "C31: a remotely recovered caller fences stopSession before the next local poll"
+
   it.effect(
     title,
     () =>
       withDatabaseFile((filename) => {
-        const entered = gate(),
-          release = gate()
+        const entered = gate()
+        const release = gate()
         let tag: string | undefined
         const write = defineTool({
           description: "Attempt the action after the outer flow is taken",
@@ -116,15 +121,18 @@ for (const action of ["setValue", "stopSession"] as const) {
             session_id: session,
           })
           expect(yield* Effect.promise(async () => [await own.getValue("before"), await own.getValue("late")])).toEqual(
-            [true, null],
+            [true, null]
           )
           // The same operation under a new caller flow succeeds.
           yield* Effect.promise(() => root.invokeTool("relay", {}))
           expect(tag).toBe("done")
-          if (action === "stopSession") expect((yield* row(ref))?.session_id).toBeNull()
-          else expect(yield* Effect.promise(() => own.getValue("late"))).toBe(true)
+          if (action === "stopSession") {
+            expect((yield* row(ref))?.session_id).toBeNull()
+          } else {
+            expect(yield* Effect.promise(() => own.getValue("late"))).toBe(true)
+          }
         }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { relay, write } }).setup, { filename })))
       }),
-    15000,
+    15_000
   )
 }

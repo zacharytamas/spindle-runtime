@@ -1,5 +1,6 @@
 import type { ThreadState } from "@standardagents/spec"
-import { type Effect, Predicate } from "effect"
+import { Predicate } from "effect"
+import type { Effect } from "effect"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { freshly } from "#runtime/execution/call-context.ts"
 import { untilAborted } from "#runtime/execution/decide.ts"
@@ -32,7 +33,7 @@ const takingMethods = [
   "decide",
   // M4-4 fix round 1, F5: scheduleEffect takes its arguments at the call, so the row holds them as they were then.
   "scheduleEffect",
-] as const satisfies ReadonlyArray<keyof ThreadState>
+] as const satisfies readonly (keyof ThreadState)[]
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
   [K in keyof ThreadState]-?: NonNullable<ThreadState[K]> extends (...args: never[]) => unknown ? K : never
@@ -46,7 +47,7 @@ type AsyncGatedMethod = Exclude<GatedMethod, SyncGatedMethod>
 
 // Exhaustive compile-time table: every spec method on ThreadState must be classified as ungated, sync, or async,
 // and sync/async classification is checked against whether the method returns a Promise.
-const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in AsyncGatedMethod]: "async" } = {
+const gateKind: Readonly<Record<SyncGatedMethod, "sync">> & Readonly<Record<AsyncGatedMethod, "async">> = {
   queueTool: "sync",
   emit: "sync",
   getAgentNames: "sync",
@@ -126,29 +127,33 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
     const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (typeof method !== "function" || ungated.has(key)) continue
+    if (typeof method !== "function" || ungated.has(key)) {
+      continue
+    }
     // Handle methods are closures over state/bridge that do not read `this`, so direct invocation avoids Reflect.apply.
-    const invoke = method as (...args: ReadonlyArray<unknown>) => unknown
+    const invoke = method as (...args: readonly unknown[]) => unknown
     const isSync = Object.hasOwn(gateKind, key) && gateKind[key as GatedMethod] === "sync"
     // Rule C43: invokeTool's receipt screens its own rejections.
     const value = taking.has(key)
-      ? async (...args: ReadonlyArray<unknown>) => {
+      ? async (...args: readonly unknown[]) => {
           check()
-          if (key === "invokeTool") return invoke(...args)
+          if (key === "invokeTool") {
+            return invoke(...args)
+          }
           // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
           return key === "decide"
             ? untilAborted(
                 reply(() => invoke(...args)),
-                signalOf(args[0]),
+                signalOf(args[0])
               )
             : reply(() => invoke(...args))
         }
       : isSync
-        ? (...args: ReadonlyArray<unknown>) => {
+        ? (...args: readonly unknown[]) => {
             gateNow()
             return invoke(...args)
           }
-        : async (...args: ReadonlyArray<unknown>) => {
+        : async (...args: readonly unknown[]) => {
             await awaitGate()
             return reply(() => invoke(...args))
           }

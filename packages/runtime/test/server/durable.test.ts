@@ -6,13 +6,14 @@ import { layer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { entries, exists, query, setup, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
 import { fixture, json } from "#runtime/test/server/app.ts"
-import { type Files, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import type { Files } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const replies = (db: string, id: string) =>
   Effect.map(
     query(db, "SELECT content FROM messages WHERE thread_id=? AND role='assistant' ORDER BY seq", [id]),
-    (rows) => rows.map((r) => r.content),
+    (rows) => rows.map((r) => r.content)
   )
 const owe = (db: string, id: string, content: string) =>
   query(db, "INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (?,'message',?,0,1)", [
@@ -23,7 +24,7 @@ const admitted = (db: string, id: string, content: string) =>
   query(
     db,
     "SELECT seq FROM queue WHERE thread_id=? AND wake=1 AND disposition='pending' AND json_extract(payload,'$.content')=?",
-    [id, content],
+    [id, content]
   )
 
 const completedReport = (db: string, id: string) =>
@@ -31,12 +32,12 @@ const completedReport = (db: string, id: string) =>
     query(
       db,
       "SELECT 1 FROM threads t WHERE t.id=? AND t.run_state='idle' AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id AND m.role='tool' AND m.tool_status='success')",
-      [id],
+      [id]
     ),
-    (rows) => rows.length === 1,
+    (rows) => rows.length === 1
   )
 
-const abandonedCliSend = Effect.fn(function* (files: Files, marker: string) {
+const abandonedCliSend = Effect.fn(function* abandonedCliSend(files: Files, marker: string) {
   const fs = yield* FileSystem.FileSystem
   yield* fs.writeFileString(files.at("marker"), marker)
   const content = 'call:[{"name":"report","arguments":{}}]'
@@ -60,7 +61,7 @@ const abandonedCliSend = Effect.fn(function* (files: Files, marker: string) {
   })
   yield* until(
     "the pending CLI admission",
-    Effect.map(admitted(files.db, id, content), (rows) => rows.length === 1),
+    Effect.map(admitted(files.db, id, content), (rows) => rows.length === 1)
   )
   yield* sender.signal("SIGKILL")
   yield* sender.exit
@@ -88,7 +89,7 @@ describe("durable server work", () => {
         const id = yield* abandonedCliSend(files, marker)
         vi.stubEnv("SPINDLE_GATE_DIR", files.gate)
         const worker = layer({}, { scanScope: "database" }).pipe(
-          Layer.provideMerge(Layer.merge(Registry.layer(fixture), storeAt(files.db))),
+          Layer.provideMerge(Layer.merge(Registry.layer(fixture), storeAt(files.db)))
         )
         yield* Effect.gen(function* () {
           const supervisor = yield* ThreadSupervisor
@@ -99,7 +100,7 @@ describe("durable server work", () => {
           expect(rows).toContainEqual({ role: "tool", content: "report [redacted]" })
         }).pipe(Effect.provide(worker), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 
   it.live(
@@ -110,17 +111,19 @@ describe("durable server work", () => {
         const a = yield* seed(files)
         const b = yield* seed(files)
         const server = yield* listen(files)
-        for (const id of [a, b]) yield* owe(files.db, id, `for ${id}`)
+        for (const id of [a, b]) {
+          yield* owe(files.db, id, `for ${id}`)
+        }
         for (const id of [a, b]) {
           yield* until(
             `an unsolicited reply on ${id}`,
-            Effect.map(replies(files.db, id), (rows) => rows.includes(`ack: for ${id}`)),
+            Effect.map(replies(files.db, id), (rows) => rows.includes(`ack: for ${id}`))
           )
           expect((yield* replies(files.db, id)).filter((r) => r === `ack: for ${id}`)).toHaveLength(1)
         }
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })
 
@@ -150,20 +153,20 @@ describe("endpoint admissions", () => {
         yield* query(files.db, "CREATE TABLE queued_by_endpoint(wake INTEGER)")
         yield* query(
           files.db,
-          "CREATE TRIGGER record_endpoint AFTER INSERT ON queue WHEN json_extract(NEW.payload,'$.content')='from endpoint' BEGIN INSERT INTO queued_by_endpoint VALUES(NEW.wake); END",
+          "CREATE TRIGGER record_endpoint AFTER INSERT ON queue WHEN json_extract(NEW.payload,'$.content')='from endpoint' BEGIN INSERT INTO queued_by_endpoint VALUES(NEW.wake); END"
         )
         const server = yield* listen(files, ["--hook-timeout", "7"])
         const r = yield* server.call(id, "queue", { method: "POST", body: "from endpoint" })
         expect(r.status).toBe(202)
         yield* until(
           "the externally admitted message to run",
-          Effect.map(replies(files.db, id), (rows) => rows.includes("ack: from endpoint")),
+          Effect.map(replies(files.db, id), (rows) => rows.includes("ack: from endpoint"))
         )
         expect(yield* query(files.db, "SELECT wake FROM queued_by_endpoint")).toEqual([{ wake: 1 }])
         expect(yield* settings()).toEqual([{ millis: 2000 }])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000
   )
 })
 
@@ -190,6 +193,6 @@ describe("cross-process takeover", () => {
         yield* shutdown(server.cli, files.db)
         expect([...server.cli.out, ...server.cli.err].join("\n")).not.toContain(marker)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60000,
+    60_000
   )
 })

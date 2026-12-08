@@ -11,14 +11,19 @@ export default defineTool({
       .optional(),
   }),
   execute: async (state, { notify, status, stop }) => {
-    if (notify !== undefined) await state.notifyParent(notify)
-    if (status !== undefined) await state.setStatus(status)
-    if (stop !== undefined)
+    if (notify !== undefined) {
+      await state.notifyParent(notify)
+    }
+    if (status !== undefined) {
+      await state.setStatus(status)
+    }
+    if (stop !== undefined) {
       await state.stopSession({
         ...(stop.result !== undefined && { result: stop.result }),
         ...(stop.status !== undefined && { status: stop.status }),
         ...(stop.notifyParent !== undefined && { notifyParent: stop.notifyParent }),
       })
+    }
     return { status: "success", result: "sent" }
   },
 })

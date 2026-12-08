@@ -1,16 +1,17 @@
 import { EventEmitter } from "node:events"
-import { Context, Effect, Queue, Runtime, type Scope } from "effect"
+import { Context, Effect, Queue, Runtime } from "effect"
+import type { Scope } from "effect"
 
 const listen = (
   signals: EventEmitter,
-  signal: "SIGINT" | "SIGTERM" = "SIGINT",
+  signal: "SIGINT" | "SIGTERM" = "SIGINT"
 ): Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope> =>
-  Effect.gen(function* () {
+  Effect.gen(function* listen() {
     const queue = yield* Queue.make<void>()
     const offer = () => Queue.offerUnsafe(queue, undefined)
     yield* Effect.acquireRelease(
       Effect.sync(() => signals.on(signal, offer)),
-      () => Effect.sync(() => signals.off(signal, offer)),
+      () => Effect.sync(() => signals.off(signal, offer))
     )
     return queue
   })
@@ -27,12 +28,18 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   const keyboard = new EventEmitter()
   Runtime.makeRunMain(({ fiber, teardown }) => {
     const onSignal = (signal: string) => {
-      if (signal === "SIGHUP" || !keyboard.emit(signal)) fiber.interruptUnsafe(fiber.id)
+      if (signal === "SIGHUP" || !keyboard.emit(signal)) {
+        fiber.interruptUnsafe(fiber.id)
+      }
     }
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
-    for (const signal of signals) process.on(signal, onSignal)
+    for (const signal of signals) {
+      process.on(signal, onSignal)
+    }
     fiber.addObserver((exit) => {
-      for (const signal of signals) process.off(signal, onSignal)
+      for (const signal of signals) {
+        process.off(signal, onSignal)
+      }
       teardown(exit, (code) => {
         // An abandoned tool may keep a timer alive. Flush the exit lines before ending the process.
         process.stdout.write("", () => process.stderr.write("", () => process.exit(code)))
@@ -41,7 +48,7 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   })(
     effect.pipe(
       Effect.provideService(Interrupts, { listen: listen(keyboard) }),
-      Effect.provideService(Terminations, { listen: listen(keyboard, "SIGTERM") }),
-    ),
+      Effect.provideService(Terminations, { listen: listen(keyboard, "SIGTERM") })
+    )
   )
 }

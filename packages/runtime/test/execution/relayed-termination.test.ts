@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, type ThreadState } from "@standardagents/spec"
+import { defineHook } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -17,8 +18,8 @@ import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 // terminating a thread there ends no hook that runs for the original.
 it.effect("C38: terminating a thread in a backup ends no relayed hook of the original database", () =>
   withDatabaseFile((filename) => {
-    const entered = gate(),
-      finish = gate()
+    const entered = gate()
+    const finish = gate()
     const hold = defineHook({
       id: "hold",
       hook: "before_create_message",
@@ -53,13 +54,13 @@ it.effect("C38: terminating a thread in a backup ends no relayed hook of the ori
         messages: 1,
       })
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  }),
+  })
 )
 
 // Fix round 2, T2: a relayed hook's lifetime follows the target's durable termination across processes. Once another
 // process terminates the target, the hook's state expires and the member settles from its own commit without waiting
 // for the hook to return. A hook that throws after the termination does not make the outcome HookFailed.
-for (const phase of ["before", "after"] as const)
+for (const phase of ["before", "after"] as const) {
   it.effect(`C38: a peer process's termination ends a suspended ${phase} hook with the member's own receipt`, () =>
     withDatabaseFile((filename) => {
       const entered = gate(),
@@ -120,15 +121,16 @@ for (const phase of ["before", "after"] as const)
           readAllowed: false,
         })
       }).pipe(Effect.provide(makeLayer(setup, { filename })))
-    }),
+    })
   )
+}
 
 // Fix round 2, T2: a termination that another store on the same file commits reaches no listener of this one. A hook
 // that throws after it, before any poll reads it, still gives the termination's receipt and not HookFailed.
 it.effect("C38: a before hook that throws after another store's termination gives ThreadTerminated", () =>
   withDatabaseFile((filename) => {
-    const entered = gate(),
-      finish = gate()
+    const entered = gate()
+    const finish = gate()
     const hold = defineHook({
       id: "hold",
       hook: "before_create_message",
@@ -155,5 +157,5 @@ it.effect("C38: a before hook that throws after another store's termination give
       const sql = yield* SqlClient
       expect(yield* sql`SELECT id FROM messages WHERE thread_id=${ref}`).toEqual([])
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  }),
+  })
 )

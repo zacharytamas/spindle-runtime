@@ -69,7 +69,7 @@ const parentHooks = Number(option("--parent-hooks", "0"))
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
 const parentSeed = args.includes("--parent-seed") ? Number(option("--parent-seed", "0")) : undefined
 
-const median = (values: ReadonlyArray<number>) => {
+const median = (values: readonly number[]) => {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
@@ -82,8 +82,10 @@ const png = {
 }
 
 const probeImage = (threadId: string) =>
-  Effect.gen(function* () {
-    if (!image) return undefined
+  Effect.gen(function* probeImage() {
+    if (!image) {
+      return undefined
+    }
     const files = yield* FileStore
     const path = parseFilePath("/probe/image.png")
     yield* files.writeFile(threadId, path, Buffer.from(png.data, "base64"), png.mimeType, undefined, external)
@@ -95,8 +97,8 @@ const probeImage = (threadId: string) =>
 const seedChildren = (parentId: string, count: number, agentId: string) =>
   SqlClient.use((sql) =>
     sql.withTransaction(
-      Effect.gen(function* () {
-        const ids: Array<string> = []
+      Effect.gen(function* seedChildren() {
+        const ids: string[] = []
         for (let index = 0; index < count; index++) {
           const id = crypto.randomUUID()
           yield* sql`INSERT INTO threads ${sql.insert({ id, agent_id: agentId, parent_id: parentId, arguments: "{}", creation_arguments: "{}", created_at: index, initialized_at: index })}`
@@ -104,8 +106,8 @@ const seedChildren = (parentId: string, count: number, agentId: string) =>
           ids.push(id)
         }
         return ids
-      }),
-    ),
+      })
+    )
   )
 
 const THREAD_HOOKS = [
@@ -140,15 +142,17 @@ const defined = <K extends Kind>(kind: K, name: string, value: unknown): Definit
 const parentHookRegistry = (count: number) =>
   Layer.effect(
     Registry,
-    Effect.gen(function* () {
+    Effect.gen(function* parentHookRegistry() {
       const base = yield* Registry
-      if (count === 0) return base
+      if (count === 0) {
+        return base
+      }
       const hooks = THREAD_HOOKS.map((hook) =>
         defined("hook", `probe_${hook}`, {
           id: `probe_${hook}`,
           hook,
-          execute: (_state: unknown, ...args: ReadonlyArray<unknown>) => args.at(-2),
-        }),
+          execute: (_state: unknown, ...args: readonly unknown[]) => args.at(-2),
+        })
       )
       const child = defined("agent", "probe_child", {
         name: "probe_child",
@@ -172,7 +176,7 @@ const parentHookRegistry = (count: number) =>
           : definition
       const definitions = [...base.definitions.map(withRelationships), ...hooks, child]
       return { ...base, definitions, ...definitionIndex(definitions, base.packages, [...base.issues]) }
-    }),
+    })
   ).pipe(Layer.provide(Registry.layer(project)))
 
 // Only the first request is kept, so a long run holds no growing list.
@@ -180,7 +184,9 @@ const firstRequest = () => {
   let first: ProviderRequest | undefined
   const observe = (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type === "request" && first === undefined) first = event.request
+      if (event.type === "request" && first === undefined) {
+        first = event.request
+      }
     })
   const carriesImage = () =>
     first?.messages.length === seed + 2 &&
@@ -188,7 +194,7 @@ const firstRequest = () => {
       (message) =>
         message.role === "user" &&
         Array.isArray(message.content) &&
-        message.content.some((part) => part.type === "image" && part.data === png.data),
+        message.content.some((part) => part.type === "image" && part.data === png.data)
     )
   return { observe, carriesImage }
 }
@@ -200,7 +206,7 @@ const run = async () => {
   try {
     const text = fs.readFileSync(path.join(project, "scripts/bench.json"), "utf8")
     const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const provider = scriptedProvider(yield* decodeScript(text))
         const store = yield* MessageStore
         const thread = yield* createThread(agent)
@@ -213,7 +219,9 @@ const run = async () => {
         const options = { provider, stepCap: cap, observe: request.observe, ...(attachments && { attachments }) }
         const started = performance.now()
         const { outcome } = yield* (yield* ThreadSupervisor).send(thread.id, "go", options)
-        if (outcome === undefined) return yield* Effect.die("the run had no outcome")
+        if (outcome === undefined) {
+          return yield* Effect.die("the run had no outcome")
+        }
         const elapsed = performance.now() - started
         const { total } = yield* store.getMessages(thread.id, { includeSilent: true, limit: 0 })
         return { outcome, elapsed, rows: total }
@@ -223,11 +231,11 @@ const run = async () => {
             parentHookRegistry(parentHooks),
             Layer.provideMerge(
               supervisorLayer(),
-              Layer.provideMerge(settingsStores(filename), SqliteLive({ filename })),
-            ),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+              Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))
+            )
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
     const ok =
       result.outcome.status === "idle" &&
@@ -249,9 +257,11 @@ const run = async () => {
         rows: result.rows,
         totalMs: Number(result.elapsed.toFixed(2)),
         perStepMs: Number((result.elapsed / result.outcome.steps).toFixed(4)),
-      }),
+      })
     )
-    if (!ok) process.exitCode = 1
+    if (!ok) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -276,20 +286,22 @@ const closingRun = async (parentMessages: number) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-step-probe-"))
   try {
     const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      Effect.gen(function* result() {
         const provider = scriptedProvider(yield* decodeScript(JSON.stringify(closingScript)))
         const supervisor = yield* ThreadSupervisor
         const lead = yield* createThread("lead")
         yield* appendMessages(lead.id, earlierMessages(parentMessages))
         const [child] = yield* seedChildren(lead.id, 1, "finisher")
-        if (child === undefined) return yield* Effect.die("no child was seeded")
+        if (child === undefined) {
+          return yield* Effect.die("no child was seeded")
+        }
         yield* appendMessages(child, earlierMessages(seed))
         const started = performance.now()
         const { outcome } = yield* supervisor.send(child, "go", { provider, stepCap: cap })
         const elapsed = performance.now() - started
         yield* supervisor.awaitQuiet(lead.id)
         const delivered = yield* SqlClient.use(
-          (sql) => sql`SELECT 1 FROM messages WHERE thread_id = ${lead.id} AND subagent_id = ${child}`,
+          (sql) => sql`SELECT 1 FROM messages WHERE thread_id = ${lead.id} AND subagent_id = ${child}`
         )
         return { outcome, elapsed, delivered: delivered.length }
       }).pipe(
@@ -300,19 +312,21 @@ const closingRun = async (parentMessages: number) => {
               supervisorLayer(),
               Layer.provideMerge(
                 settingsStores(path.join(dir, "probe.db")),
-                SqliteLive({ filename: path.join(dir, "probe.db") }),
-              ),
-            ),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+                SqliteLive({ filename: path.join(dir, "probe.db") })
+              )
+            )
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
     const { outcome, elapsed, delivered } = result
     const ok = outcome?.reason === "session_stop" && outcome.steps === 1 && delivered === 1
     const reason = outcome?.reason
     const totalMs = Number(elapsed.toFixed(2))
     console.log(JSON.stringify({ runtime: platformName, parentSeed: parentMessages, seed, ok, reason, totalMs }))
-    if (!ok) process.exitCode = 1
+    if (!ok) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -321,9 +335,9 @@ const closingRun = async (parentMessages: number) => {
 const interleaved = () => {
   const index = args.indexOf("--rounds")
   const rounds = Number(index === -1 ? 10 : args[index + 1])
-  const results: Record<"node" | "bun", Array<number>> = { node: [], bun: [] }
+  const results: Record<"node" | "bun", number[]> = { node: [], bun: [] }
   let failures = 0
-  for (let round = 1; round <= rounds; round++)
+  for (let round = 1; round <= rounds; round++) {
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
       if (image) probe.push("--image")
@@ -336,14 +350,17 @@ const interleaved = () => {
       if (child.status !== 0 || parsed?.ok !== true) failures += 1
       else results[runtime].push(parsed.perStepMs)
     }
+  }
   for (const runtime of ["node", "bun"] as const) {
     const values = results[runtime]
     console.log(
-      `${runtime}: median ${median(values).toFixed(3)} ms per step, range ${Math.min(...values).toFixed(3)} to ${Math.max(...values).toFixed(3)} ms, ${values.length} rounds`,
+      `${runtime}: median ${median(values).toFixed(3)} ms per step, range ${Math.min(...values).toFixed(3)} to ${Math.max(...values).toFixed(3)} ms, ${values.length} rounds`
     )
   }
   console.log(`failed rounds: ${failures}`)
-  if (failures > 0) process.exitCode = 1
+  if (failures > 0) {
+    process.exitCode = 1
+  }
 }
 
 const roundMs = (ms: number) => Number(ms.toFixed(4))
@@ -352,13 +369,15 @@ const roundMs = (ms: number) => Number(ms.toFixed(4))
 // nothing, and only then does the waiter start on the lead's subtree, so the waiter always sees a committed, unclaimed
 // wake. The admitter checks that the waiter is still blocked two control polls later, and only then claims the child.
 // A round is early when the waiter returned before that claim, or while the entry was still pending.
-const quietRound = Effect.gen(function* () {
+const quietRound = Effect.gen(function* quietRound() {
   const supervisor = yield* ThreadSupervisor
   const runs = yield* RunStore
   // Created through the store, so this process has not opened the tree and no control poll claims the entry first.
   const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
   const [child] = yield* seedChildren(lead.id, 1, "assistant")
-  if (child === undefined) return yield* Effect.die("no child was seeded")
+  if (child === undefined) {
+    return yield* Effect.die("no child was seeded")
+  }
   const entry = { kind: "message" as const, message: { role: "user" as const, content: "wake" } }
   const { queued } = yield* runs.admit(child, entry, undefined, external, false, [], true)
   const waiter = yield* Effect.forkChild(supervisor.awaitQuiet(lead.id))
@@ -370,14 +389,16 @@ const quietRound = Effect.gen(function* () {
 })
 
 const quietRounds = (rounds: number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* quietRounds() {
     const runs = yield* RunStore
     let early = 0
-    for (let round = 0; round < rounds; round++) if (yield* quietRound) early += 1
+    for (let round = 0; round < rounds; round++) {
+      if (yield* quietRound) early += 1
+    }
     const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
     const tree = (yield* seedChildren(lead.id, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
     yield* Effect.all(tree, { concurrency: 1, discard: true })
-    const reads: Array<number> = []
+    const reads: number[] = []
     for (let index = 0; index < 50; index++) {
       const started = performance.now()
       yield* runs.subtreeBusy(lead.id)
@@ -399,15 +420,17 @@ const quietRace = async () => {
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
               Layer.provideMerge(
                 settingsStores(path.join(dir, "race.db")),
-                SqliteLive({ filename: path.join(dir, "race.db") }),
-              ),
-            ),
-          ).pipe(Layer.provide(PlatformLive)),
-        ),
-      ),
+                SqliteLive({ filename: path.join(dir, "race.db") })
+              )
+            )
+          ).pipe(Layer.provide(PlatformLive))
+        )
+      )
     )
     console.log(JSON.stringify({ runtime: platformName, rounds, ...result, ok: result.early === 0 }))
-    if (result.early !== 0) process.exitCode = 1
+    if (result.early !== 0) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -445,8 +468,8 @@ const fileLayer = (filename: string, remote: boolean) => {
         ...store,
         claimStart: (id: string, claim: Parameters<typeof store.claimStart>[1]) =>
           claim.stop ? Effect.succeed(false) : store.claimStart(id, claim),
-      }),
-    ),
+      })
+    )
   ).pipe(Layer.provideMerge(stores))
   const supervisor = supervisorLayer({ provider: blockingProvider() })
   // The supervisor takes over a tree's obligations only when it was built with a registry.
@@ -458,14 +481,16 @@ const fileLayer = (filename: string, remote: boolean) => {
 const blockingChild = async () => {
   const lead = option("--thread", "")
   const closed = SqlClient.use(
-    (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`,
+    (sql) => sql`SELECT 1 FROM threads WHERE parent_id = ${lead} AND run_reason = 'session_stop'`
   )
   await Effect.runPromise(
-    Effect.gen(function* () {
+    Effect.gen(function* blockingChild() {
       ;(yield* ThreadSupervisor).control(lead)
       console.log("ready")
-      while ((yield* closed).length === 0) yield* Effect.sleep("10 millis")
-    }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false))),
+      while ((yield* closed).length === 0) {
+        yield* Effect.sleep("10 millis")
+      }
+    }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false)))
   )
 }
 
@@ -476,7 +501,9 @@ const startBlockingChild = (db: string, lead: string) => {
   const exited = new Promise<void>((done) => child.on("exit", () => done()))
   const ready = new Promise<void>((done, failed) => {
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (chunk.includes("ready")) done()
+      if (chunk.includes("ready")) {
+        done()
+      }
     })
     child.on("exit", () => failed(new Error("blocking-child exited before it opened the tree")))
   })
@@ -489,26 +516,34 @@ const blockingRound = async (remote: boolean) => {
   const marks: { call?: number; result?: number } = {}
   const observe = (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type !== "message") return
-      if (event.message.role === "tool" && event.message.name === "subagent_create") marks.result = performance.now()
-      else if (event.message.tool_calls?.includes("subagent_create")) marks.call = performance.now()
+      if (event.type !== "message") {
+        return
+      }
+      if (event.message.role === "tool" && event.message.name === "subagent_create") {
+        marks.result = performance.now()
+      } else if (event.message.tool_calls?.includes("subagent_create")) {
+        marks.call = performance.now()
+      }
     })
   try {
     return await Effect.runPromise(
-      Effect.gen(function* () {
+      Effect.gen(function* blockingRound() {
         const lead = yield* createThread("lead")
         yield* seedChildren(lead.id, children, "reviewer")
         const helper = remote ? startBlockingChild(filename, lead.id) : undefined
-        if (helper) yield* Effect.promise(() => helper.ready)
+        if (helper) {
+          yield* Effect.promise(() => helper.ready)
+        }
         yield* (yield* ThreadSupervisor).send(lead.id, "go", { observe })
-        if (helper) yield* Effect.promise(() => helper.exited)
+        if (helper) {
+          yield* Effect.promise(() => helper.exited)
+        }
         const [answer] = yield* SqlClient.use(
-          (sql) =>
-            sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`,
+          (sql) => sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`
         )
         const ok = answer?.content === "done" && marks.call !== undefined && marks.result !== undefined
         return { ok, roundTripMs: roundMs((marks.result ?? 0) - (marks.call ?? 0)) }
-      }).pipe(Effect.provide(fileLayer(filename, remote))),
+      }).pipe(Effect.provide(fileLayer(filename, remote)))
     )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -518,13 +553,16 @@ const blockingRound = async (remote: boolean) => {
 const blocking = async () => {
   const remote = args.includes("--remote")
   const rounds = Number(option("--rounds", "5"))
-  const times: Array<number> = []
+  const times: number[] = []
   let failures = 0
   for (let round = 1; round <= rounds; round++) {
     const result = await blockingRound(remote)
     console.log(JSON.stringify({ runtime: platformName, round, remote, children, ...result }))
-    if (result.ok) times.push(result.roundTripMs)
-    else failures += 1
+    if (result.ok) {
+      times.push(result.roundTripMs)
+    } else {
+      failures += 1
+    }
   }
   console.log(
     JSON.stringify({
@@ -534,14 +572,23 @@ const blocking = async () => {
       rounds,
       failures,
       medianRoundTripMs: roundMs(median(times)),
-    }),
+    })
   )
-  if (failures > 0) process.exitCode = 1
+  if (failures > 0) {
+    process.exitCode = 1
+  }
 }
 
-if (command === "run") await (parentSeed === undefined ? run() : closingRun(parentSeed))
-else if (command === "blocking") await blocking()
-else if (command === "blocking-child") await blockingChild()
-else if (command === "interleaved") interleaved()
-else if (command === "quiet-race") await quietRace()
-else console.log(USAGE)
+if (command === "run") {
+  await (parentSeed === undefined ? run() : closingRun(parentSeed))
+} else if (command === "blocking") {
+  await blocking()
+} else if (command === "blocking-child") {
+  await blockingChild()
+} else if (command === "interleaved") {
+  interleaved()
+} else if (command === "quiet-race") {
+  await quietRace()
+} else {
+  console.log(USAGE)
+}

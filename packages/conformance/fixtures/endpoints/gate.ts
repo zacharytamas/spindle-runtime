@@ -10,14 +10,16 @@ export const mark = async (name: string, text = "") => {
 }
 export const read = (name: string) => readFile(file(name), "utf8")
 export const wait = async (name: string) => {
-  const deadline = Date.now() + 30000
+  const deadline = Date.now() + 30_000
   while (
     !(await access(file(name)).then(
       () => true,
-      () => false,
+      () => false
     ))
   ) {
-    if (Date.now() >= deadline) throw new Error("Fixture release timed out")
+    if (Date.now() >= deadline) {
+      throw new Error("Fixture release timed out")
+    }
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }

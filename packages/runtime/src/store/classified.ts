@@ -10,18 +10,25 @@ const rootOf = (sql: SqlClient, threadId: string) =>
   Effect.map(
     sql<{ id: string; classified: string | null }>`SELECT r.id, r.classified FROM threads t
       JOIN threads r ON r.id = t.root_id WHERE t.id = ${threadId}`,
-    ([row]) =>
-      row && { id: row.id, values: row.classified === null ? [] : openClassified(sql, row.id, row.classified) },
+    ([row]) => row && { id: row.id, values: row.classified === null ? [] : openClassified(sql, row.id, row.classified) }
   )
 
 export const classify = (sql: SqlClient, threadId: string, values: ReadonlySet<string>) =>
-  Effect.gen(function* () {
-    if (values.size === 0) return
+  Effect.gen(function* classify() {
+    if (values.size === 0) {
+      return
+    }
     const root = yield* rootOf(sql, threadId)
-    if (root === undefined) return
+    if (root === undefined) {
+      return
+    }
     const union = new Set(root.values)
-    for (const value of values) union.add(value)
-    if (union.size === root.values.length) return
+    for (const value of values) {
+      union.add(value)
+    }
+    if (union.size === root.values.length) {
+      return
+    }
     yield* sql`UPDATE threads SET classified = ${sealClassified(sql, root.id, [...union])} WHERE id = ${root.id}`
   })
 

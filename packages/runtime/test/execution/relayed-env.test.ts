@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { definePrompt, type VariableDefinition } from "@standardagents/spec"
+import { definePrompt } from "@standardagents/spec"
+import type { VariableDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt } from "#conformance/scenarios/harness.ts"
@@ -32,8 +33,8 @@ it.effect("C22: setEnv walks the child's live descendants and prunes scoped and 
     const { ref, live } = yield* family
     const threads = yield* ThreadStore
     const node = (parentId: string, agentId = "asker") => threads.createThread({ agentId, parentId })
-    const branch = yield* node(ref),
-      leaf = yield* node(branch.id)
+    const branch = yield* node(ref)
+    const leaf = yield* node(branch.id)
     const boundary = yield* node(ref, "notes")
     yield* node(boundary.id)
     const dead = yield* node(ref)
@@ -43,9 +44,9 @@ it.effect("C22: setEnv walks the child's live descendants and prunes scoped and 
     yield* Effect.promise(() => live.setEnv("COLOR", "blue", { type: "text" }))
     const rows = yield* plainSelect(sql, ["thread_id", "value", "type"], (r) => r.name === "COLOR")
     expect(rows).toEqual(
-      [ref, branch.id, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue", type: "text" })),
+      [ref, branch.id, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue", type: "text" }))
     )
-  }).pipe(Effect.provide(scoped("notes", "COLOR"))),
+  }).pipe(Effect.provide(scoped("notes", "COLOR")))
 )
 
 it.effect("C22: setEnv refuses classified text with an explicit or inherited stored type", () =>
@@ -67,7 +68,7 @@ it.effect("C22: setEnv refuses classified text with an explicit or inherited sto
     ])
     const sql = yield* SqlClient
     expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === ref && r.name === "EXPLICIT")).toEqual([])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("C22: a secret setEnv writes the child and teaches the writer's live set", () =>
@@ -88,12 +89,12 @@ it.effect("C22: a secret setEnv writes the child and teaches the writer's live s
         await own.envType("KNOWN"),
         await own.env("NEW"),
         await own.envType("NEW"),
-      ]),
+      ])
     ).toEqual([secret, "secret", "fresh-child-secret", "secret"])
     expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("echo [redacted]")
     const sql = yield* SqlClient
     expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "NEW")).toEqual([])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 // Fix round 2, R6 (Codex r4805014144): a text row whose name only the target declares secret is classified once it is
@@ -110,9 +111,9 @@ it.effect("C18: a relayed setEnv of a name only the target declares secret teach
     expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("echo [redacted]")
   }).pipe(
     Effect.provide(
-      declaring("asker", { name: "TARGET_ONLY", type: "secret", required: false, description: "TARGET_ONLY" }),
-    ),
-  ),
+      declaring("asker", { name: "TARGET_ONLY", type: "secret", required: false, description: "TARGET_ONLY" })
+    )
+  )
 )
 
 it.effect("C36: setEnv refuses classified names for both text and secret rows", () =>
@@ -129,7 +130,7 @@ it.effect("C36: setEnv refuses classified names for both text and secret rows", 
     expect(yield* rows()).toEqual(before)
     const safe = yield* Effect.promise(() => attempt(() => live.setEnv("NORMAL", "value", { type: "text" })))
     expect([...refused, safe]).toEqual(["SecretInValue", "SecretInValue", "done"])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("C36: setEnv checks a second writer's new classification before storing text", () =>
@@ -147,7 +148,7 @@ it.effect("C36: setEnv checks a second writer's new classification before storin
     expect(yield* plainSelect(sql, ["name", "value"], (r) => r.thread_id === ref)).toEqual([
       { name: "ALLOWED", value: "plain" },
     ])
-  }).pipe(Effect.provide(scoped("asker", "WRITER_TOKEN"))),
+  }).pipe(Effect.provide(scoped("asker", "WRITER_TOKEN")))
 )
 
 it.effect("C22: an expired setEnv changes neither the child nor its descendants", () => {
@@ -162,7 +163,7 @@ it.effect("C22: an expired setEnv changes neither the child nor its descendants"
     expect(answers).toEqual(["done", "HandleExpired"])
     const sql = yield* SqlClient
     expect(yield* plainSelect(sql, ["thread_id", "value"], (r) => r.name === "COLOR")).toEqual(
-      [ref, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue" })),
+      [ref, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue" }))
     )
   }).pipe(Effect.provide(env.layer))
 })
@@ -199,7 +200,7 @@ it.effect("C36: setEnv takes the requested storage type before waiting for the g
         const refused = attempt(() => live.setEnv("REFUSED", secret, options))
         options.type = "secret"
         return { kept, refused }
-      }),
+      })
     )
     expect(yield* Effect.promise(() => Promise.all([kept, refused]))).toEqual(["done", "SecretInValue"])
     expect(yield* Effect.promise(async () => [await own.env("SAFE"), await own.envType("SAFE")])).toEqual([
@@ -208,7 +209,7 @@ it.effect("C36: setEnv takes the requested storage type before waiting for the g
     ])
     const sql = yield* SqlClient
     expect(yield* sql`SELECT name FROM thread_env WHERE thread_id=${ref} AND name='REFUSED'`).toEqual([])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 // Fix round 1, R2: the full set is read before the write changes a row it depends on.
@@ -225,7 +226,7 @@ it.effect("C36: setEnv checks the full set before it replaces the only secret ro
     expect(yield* plainSelect(sql, ["value", "type"], (r) => r.thread_id === ref && r.name === "CHILD_TOKEN")).toEqual([
       { value: "public-value", type: "text" },
     ])
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 // Fix round 1, R3: a text value is checked in the form the store keeps, with U+FFFD in place of each lone surrogate.
@@ -240,7 +241,7 @@ it.effect("C36: setEnv checks a text value in the form the store keeps", () =>
     expect(outcomes).toEqual(["SecretInValue", "done"])
     const sql = yield* SqlClient
     expect(yield* plainSelect(sql, ["name", "value"], (r) => r.thread_id === ref && r.name !== "WRITER_TOKEN")).toEqual(
-      [{ name: "PUBLIC", value: "public-�" }],
+      [{ name: "PUBLIC", value: "public-�" }]
     )
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )

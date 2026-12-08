@@ -14,12 +14,12 @@ import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.t
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const migration = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* migration() {
     const sql = yield* SqlClient
     expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
     const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('effects')`
     expect(cols.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"]),
+      expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"])
     )
     const indexes = yield* sql<{ name: string; partial: number; ddl: string }>`SELECT l.name,l.partial,s.sql AS ddl
         FROM pragma_index_list('effects') l JOIN sqlite_schema s ON l.name=s.name WHERE s.sql IS NOT NULL`
@@ -36,7 +36,7 @@ const migration = () =>
           ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/i),
         }),
         expect.objectContaining({ column: "thread_id", partial: 0 }),
-      ]),
+      ])
     )
   }).pipe(Effect.provide(inMemory))
 
@@ -48,7 +48,7 @@ const directAlarm = () => {
     observed.push({ label, thread: state.threadId, flow: state.execution?.flowId, steps: state.execution?.stepCount })
     await release.opened
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* directAlarm() {
     const state = yield* own
     const id = yield* seedEffect(state.threadId)
     yield* polls
@@ -88,7 +88,7 @@ const modelStep = () => {
       return { text: "completed" }
     },
   ])
-  return Effect.gen(function* () {
+  return Effect.gen(function* modelStep() {
     const state = yield* own
     const supervisor = yield* ThreadSupervisor
     yield* seedSchema
@@ -116,14 +116,14 @@ const modelStep = () => {
             order.push("alarm")
           }),
         },
-        { provider, tools: { hold } },
-      ),
-    ),
+        { provider, tools: { hold } }
+      )
+    )
   )
 }
 
 const busyAlarm = () => {
-  const seen: Array<[string, string | undefined]> = []
+  const seen: [string, string | undefined][] = []
   const release = gate()
   const entered = gate()
   const provider = new ScriptedProvider([
@@ -133,7 +133,7 @@ const busyAlarm = () => {
       return { text: "done" }
     },
   ])
-  return Effect.gen(function* () {
+  return Effect.gen(function* busyAlarm() {
     const state = yield* own
     const send = yield* Effect.forkChild(ThreadSupervisor.use((s) => s.send(state.threadId, "busy")))
     yield* Effect.promise(() => entered.opened)
@@ -141,8 +141,9 @@ const busyAlarm = () => {
     for (const [label, due] of [
       ["later", 2],
       ["first", 1],
-    ] as const)
+    ] as const) {
       yield* seedEffect(state.threadId, { args: { label }, due })
+    }
     yield* polls
     expect(seen).toEqual([])
     expect(yield* row(state.threadId)).toMatchObject({ flow_id: flow, run_state: "running" })
@@ -163,14 +164,14 @@ const busyAlarm = () => {
             seen.push([label, s.execution?.flowId])
           }),
         },
-        { provider },
-      ),
-    ),
+        { provider }
+      )
+    )
   )
 }
 
 const queuedMessage = () => {
-  const effectFlows: Array<string | undefined> = []
+  const effectFlows: (string | undefined)[] = []
   const provider = new ScriptedProvider([{ text: "follow-up" }])
   const release = gate()
   const effect = alarm(async (s) => {
@@ -178,7 +179,7 @@ const queuedMessage = () => {
     await s.queueMessage({ role: "user", content: "from the alarm" })
     await release.opened
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* queuedMessage() {
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* polls
@@ -187,7 +188,7 @@ const queuedMessage = () => {
     yield* polls
     yield* settled(state.threadId)
     const messages = yield* SqlClient.use(
-      (sql) => sql`SELECT role,content,flow_id FROM messages WHERE thread_id=${state.threadId} ORDER BY seq`,
+      (sql) => sql`SELECT role,content,flow_id FROM messages WHERE thread_id=${state.threadId} ORDER BY seq`
     )
     expect({ before, after: provider.requests.length, messages }).toMatchObject({
       before: 0,
@@ -207,7 +208,7 @@ const queuedMessage = () => {
 
 const heldTree = () => {
   const seen: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* heldTree() {
     const root = yield* own
     const { id } = yield* seedChild(root.threadId, "assistant")
     yield* SqlClient.use((sql) => sql`UPDATE threads SET initialized_at=1 WHERE id=${id}`)
@@ -227,19 +228,21 @@ const heldTree = () => {
             seen.push(s.threadId)
           }),
         },
-        { provider: new ScriptedProvider([{ text: "resumed" }]) },
-      ),
-    ),
+        { provider: new ScriptedProvider([{ text: "resumed" }]) }
+      )
+    )
   )
 }
 
 const terminatedTree = () => {
   const seen: string[] = []
-  return Effect.gen(function* () {
+  return Effect.gen(function* terminatedTree() {
     const root = yield* own
     const other = yield* own
     const { id } = yield* seedChild(root.threadId, "assistant")
-    for (const thread of [root.threadId, id, other.threadId]) yield* seedEffect(thread)
+    for (const thread of [root.threadId, id, other.threadId]) {
+      yield* seedEffect(thread)
+    }
     yield* Effect.promise(() => root.terminate())
     const remaining = [...(yield* rowsOf(root.threadId)), ...(yield* rowsOf(id))]
     yield* polls
@@ -251,13 +254,13 @@ const terminatedTree = () => {
         alarm: alarm((s) => {
           seen.push(s.threadId)
         }),
-      }),
-    ),
+      })
+    )
   )
 }
 
 const quietDeadline = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* quietDeadline() {
     const state = yield* own
     const busy = RunStore.use((s) => s.subtreeBusy(state.threadId))
     const now = yield* nowMicros
@@ -286,7 +289,7 @@ const durableAdmission = () => {
     s.invokeTool("hold", {}).catch(() => undefined)
     await entered.opened
   })
-  return Effect.gen(function* () {
+  return Effect.gen(function* durableAdmission() {
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* polls
@@ -304,21 +307,21 @@ const durableAdmission = () => {
     })
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
-    Effect.provide(worker({ alarm: effect }, { provider, tools: { hold } })),
+    Effect.provide(worker({ alarm: effect }, { provider, tools: { hold } }))
   )
 }
 
 // Fix round 1, F12: a tree's due scan starts from the partial due index and walks no thread of the tree, so its cost
 // follows the due rows. The plan is SQLite's for the very statement the store ran, read from its span.
 const treeScanPlan = () =>
-  Effect.gen(function* () {
+  Effect.gen(function* treeScanPlan() {
     const sql = yield* SqlClient
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* sql`WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<2000)
       INSERT INTO threads(id,agent_id,parent_id,root_id,arguments,created_at,initialized_at)
       SELECT 'idle-'||k,'assistant',${state.threadId},${state.threadId},'{}',0,1 FROM n`
-    const spans: Array<Tracer.NativeSpan> = []
+    const spans: Tracer.NativeSpan[] = []
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options)
@@ -335,7 +338,7 @@ const treeScanPlan = () =>
     const text = String(statements[0])
     const plan = yield* sql.unsafe<{ detail: string }>(
       `EXPLAIN QUERY PLAN ${text}`,
-      Array.from(text.matchAll(/\?/g), () => null),
+      Array.from(text.matchAll(/\?/g), () => null)
     )
     const details = plan.map((step) => step.detail)
     expect(details).toEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
@@ -359,7 +362,7 @@ describe("scheduled effect worker", () => {
 
   it.effect(
     "the quiet snapshot counts the alarm at its deadline and excludes it one microsecond earlier",
-    quietDeadline,
+    quietDeadline
   )
 
   it.effect("the effect's queued message starts the thread after an exit that follows the receipt", durableAdmission)

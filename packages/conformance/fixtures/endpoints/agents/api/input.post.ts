@@ -1,4 +1,5 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
+
 export default defineThreadEndpoint(
   async (req, state) => {
     await state.setValue("invoked", true)
@@ -10,5 +11,5 @@ export default defineThreadEndpoint(
         })
       : new Response("ok")
   },
-  { access: "public" },
+  { access: "public" }
 )

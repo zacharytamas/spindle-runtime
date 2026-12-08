@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, type Message } from "@standardagents/spec"
+import { defineHook } from "@standardagents/spec"
+import type { Message } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { project } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -14,7 +15,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 
-const feed = (key: string, deltas: ReadonlyArray<string>) => {
+const feed = (key: string, deltas: readonly string[]) => {
   const watch = argumentWatcher(key)
   return deltas.map((delta) => watch(delta))
 }
@@ -47,7 +48,7 @@ describe("argumentWatcher", () => {
 // Terminate and an abort interrupt an execution. A hook that is running then must leave no partial write behind.
 describe("an interrupted hook", () => {
   const run = (position: "before_create_message" | "after_create_message") =>
-    Effect.gen(function* () {
+    Effect.gen(function* run() {
       let entered: () => void = () => {}
       const inside = new Promise<void>((resolve) => {
         entered = resolve
@@ -70,7 +71,7 @@ describe("an interrupted hook", () => {
       const provider = new ScriptedProvider([{ text: "reply" }])
       const registry = registryOf(project({ provider, hooks: [hang], prompt: { hooks: ["hang"] } }))
       const store = Layer.fresh(layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" }))))
-      return yield* Effect.gen(function* () {
+      return yield* Effect.gen(function* run() {
         const threadStore = yield* ThreadStore
         const messageStore = yield* MessageStore
         const supervisor = yield* ThreadSupervisor
@@ -91,13 +92,13 @@ describe("an interrupted hook", () => {
   it.effect("in before_create_message stores nothing of the message and leaves no transaction open", () =>
     Effect.gen(function* () {
       expect(yield* run("before_create_message")).toEqual({ stored: ["go"], after: ["go", "later"] })
-    }),
+    })
   )
 
   it.effect("in after_create_message keeps the whole stored message and leaves no transaction open", () =>
     Effect.gen(function* () {
       expect(yield* run("after_create_message")).toEqual({ stored: ["go", "reply"], after: ["go", "reply", "later"] })
-    }),
+    })
   )
 })
 
@@ -120,7 +121,7 @@ describe("an attachment with a throwing size getter", () => {
     execute: async (_state, message) => ({ ...message, attachments: [file] }),
   })
   const registry = registryOf(
-    project({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: ["attach"] } }),
+    project({ provider: new ScriptedProvider([]), hooks: [hook], agent: { hooks: ["attach"] } })
   )
   const stores = layer.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
   const live = Layer.merge(registry, Layer.provideMerge(supervisorLayer(), stores))
@@ -130,9 +131,9 @@ describe("an attachment with a throwing size getter", () => {
       const thread = yield* createThread("assistant")
       const state = yield* stateAtRest(thread.id)
       yield* Effect.promise(() =>
-        expect(state.queueMessage({ role: "user", content: "x", attachments: [file] })).rejects.toBe(failure),
+        expect(state.queueMessage({ role: "user", content: "x", attachments: [file] })).rejects.toBe(failure)
       )
-    }).pipe(Effect.provide(live)),
+    }).pipe(Effect.provide(live))
   )
 
   it.effect("refuses the hook return as a hook failure", () =>
@@ -143,8 +144,8 @@ describe("an attachment with a throwing size getter", () => {
         expect(state.injectMessage({ role: "user", content: "x" })).rejects.toMatchObject({
           _tag: "HookFailed",
           hook: "attach",
-        }),
+        })
       )
-    }).pipe(Effect.provide(live)),
+    }).pipe(Effect.provide(live))
   )
 })

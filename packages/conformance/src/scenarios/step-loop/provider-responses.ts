@@ -1,14 +1,10 @@
-import {
-  defineModel,
-  definePrompt,
-  defineProvider,
-  defineTool,
-  type Message,
-  type PromptDefinition,
-  ProviderError,
-  type ProviderFactoryWithOptions,
-  type ProviderStreamChunk,
-  type ResponseSummary,
+import { defineModel, definePrompt, defineProvider, defineTool, ProviderError } from "@standardagents/spec"
+import type {
+  Message,
+  PromptDefinition,
+  ProviderFactoryWithOptions,
+  ProviderStreamChunk,
+  ResponseSummary,
 } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
@@ -20,13 +16,14 @@ import {
   holding,
   ok,
   runTurn,
-  type Scenario,
   shape,
   sideOf,
   stubTool,
   using,
 } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 
 export const S07: Scenario = {
   name: "S07 passes toolChoice through, sends none with the definitions, and never runs a call the prompt forbids",
@@ -50,8 +47,8 @@ export const S07: Scenario = {
       await runTurn(
         driver,
         { provider: required, tools, prompt: { toolChoice: "required" }, side: { maxSteps: 1 } },
-        "go",
-      ),
+        "go"
+      )
     ).toMatchObject({ status: "idle", reason: "max_side_steps" })
     expect(required.requests[0]?.toolChoice).toBe("required")
     expect(runs.count).toBe(2)
@@ -100,7 +97,7 @@ export const S08: Scenario = {
         expect(outcome).toMatchObject({ status: "idle", reason: "max_side_steps", steps: 1 })
         expect(outcome.modelCalls.map((call) => call.rejected === undefined)).toEqual([false, true])
         expect((await session.messages(thread)).map((message) => message.role)).toEqual(["user", "assistant", "tool"])
-      },
+      }
     )
     expect(provider.requests).toHaveLength(2)
     expect(runs.count).toBe(1)
@@ -126,7 +123,7 @@ export const S09: Scenario = {
       }),
     }
     const usage = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
-    const chunks: Array<ProviderStreamChunk> = [
+    const chunks: ProviderStreamChunk[] = [
       { type: "reasoning-delta", delta: "think " },
       { type: "content-delta", delta: "Hel" },
       { type: "tool-call-start", id: "call_A", name: "lookup" },
@@ -176,7 +173,7 @@ export const S10: Scenario = {
   name: "S10 replays persisted reasoning unless include is false, and never for a message outside the request",
   requirements: ["7abccc72", "80b5ff9b", "b9e3d243", "bbc2f60d", "c0dc1ab1", "aea91179", "13e0d197", "6e1d2f01"],
   run: async (driver) => {
-    const responses: Array<ScriptStep> = [
+    const responses: ScriptStep[] = [
       { text: "t1", reasoning: "r1" },
       { text: "t2", reasoningDetails: [{ type: "text", text: "d2" }] },
       { text: "t3", reasoning: "r3", reasoningDetails: [{ type: "summary", text: "d3" }] },
@@ -186,7 +183,7 @@ export const S10: Scenario = {
     const other = new ScriptedProvider([])
     const run = async (prompt: Partial<PromptDefinition>) => {
       const provider = new ScriptedProvider(responses)
-      let stored: ReadonlyArray<Message> = []
+      let stored: readonly Message[] = []
       await using(
         driver,
         {
@@ -196,7 +193,9 @@ export const S10: Scenario = {
           models: [defineModel({ name: "other_model", provider: other.factory, model: "other-model-v1" })],
         },
         async (session, thread) => {
-          for (const text of ["q1", "q2", "q3", "q4"]) await session.send(thread, text)
+          for (const text of ["q1", "q2", "q3", "q4"]) {
+            await session.send(thread, text)
+          }
           await session.seed(thread, [
             {
               role: "assistant",
@@ -225,7 +224,7 @@ export const S10: Scenario = {
           ])
           await session.send(thread, "q5")
           stored = await session.messages(thread)
-        },
+        }
       )
       return { request: provider.requests[4], stored }
     }
@@ -236,7 +235,7 @@ export const S10: Scenario = {
         message.role === "assistant" ? message.content : null,
         message.role === "assistant" ? (message.reasoning ?? null) : null,
         message.role === "assistant" ? (message.reasoningDetails ?? null) : null,
-      ]),
+      ])
     ).toEqual([
       ["t1", "r1", null],
       ["t2", null, [{ type: "text", text: "d2" }]],
@@ -251,7 +250,7 @@ export const S10: Scenario = {
     const explicit = await run({ includeChat: true, reasoning: { include: true } })
     expect(history(explicit.request)).toEqual(history(replayed.request))
     expect(
-      replayed.stored.filter((m) => m.role === "assistant").map((m) => [m.reasoning_content, m.reasoning_details]),
+      replayed.stored.filter((m) => m.role === "assistant").map((m) => [m.reasoning_content, m.reasoning_details])
     ).toEqual([
       ["r1", null],
       [null, JSON.stringify([{ type: "text", text: "d2" }])],
@@ -267,8 +266,9 @@ export const S10: Scenario = {
     ])
     const withheld = await run({ includeChat: true, reasoning: { include: false } })
     const text = JSON.stringify(withheld.request)
-    for (const marker of ['"r1"', '"d2"', '"r3"', '"d3"', '"ro"', "foreign", "stale", "sealed"])
+    for (const marker of ['"r1"', '"d2"', '"r3"', '"d3"', '"ro"', "foreign", "stale", "sealed"]) {
       expect(text).not.toContain(marker)
+    }
     expect(withheld.stored.filter((m) => m.role === "assistant")[0]?.reasoning_content).toBe("r1")
     const excluded = await run({})
     expect(history(excluded.request).map(sideOf)).toEqual([["user", "q5"]])
@@ -282,8 +282,8 @@ export const S11: Scenario = {
   run: async (driver) => {
     const metadataGate = gate()
     const secondRequest = gate()
-    const summaries: Array<ResponseSummary> = []
-    const completedAtCall: Array<number> = []
+    const summaries: ResponseSummary[] = []
+    const completedAtCall: number[] = []
     let pendingAtSecondRequest = false
     let firstMetadataDone = false
     const provider = new ScriptedProvider(
@@ -308,7 +308,7 @@ export const S11: Scenario = {
           }
           return { generation }
         },
-      },
+      }
     )
     const tools = { note: stubTool("Note", "noted") }
     await using(driver, { provider, tools }, async (session, thread) => {
@@ -358,7 +358,7 @@ export const S11b: Scenario = {
         expect(outcome.modelCalls.map((call) => call.metadata)).toEqual([null])
         expect(holding(outcome, secret)).toEqual([])
       },
-      { instanceEnv: { TOKEN: secret } },
+      { instanceEnv: { TOKEN: secret } }
     )
   },
 }
@@ -439,7 +439,7 @@ export const S22: Scenario = {
         }
       })
     }
-    const partial: Array<ProviderStreamChunk> = [{ type: "content-delta", delta: "half an ans" }]
+    const partial: ProviderStreamChunk[] = [{ type: "content-delta", delta: "half an ans" }]
     const midStream = new ScriptedProvider([
       { chunks: partial, thenThrow: new ProviderError("dropped", "server_error", 502, 0) },
       { chunks: [...partial, { type: "error", error: "overloaded", code: "rate_limit" }] },
@@ -456,7 +456,7 @@ export const S22: Scenario = {
     })
     const ran = counter()
     const probe = defineTool({ description: "Counts its runs", execute: async () => ran.tick(ok("ran")) })
-    const callChunks: Array<ProviderStreamChunk> = [
+    const callChunks: ProviderStreamChunk[] = [
       { type: "tool-call-start", id: "cut_1", name: "probe" },
       { type: "tool-call-done", id: "cut_1", arguments: {} },
     ]
@@ -489,7 +489,7 @@ export const S36: Scenario = {
   name: "S36 builds a createFetch transport for every backend request, a retry included",
   requirements: ["34cea831"],
   run: async (driver) => {
-    const log: Array<string> = []
+    const log: string[] = []
     let builds = 0
     const base: ProviderFactoryWithOptions = (config) => ({
       name: "transported",
@@ -499,8 +499,10 @@ export const S36: Scenario = {
       },
       stream: async () => {
         const response = await config.fetch?.("http://backend.test/v1", {})
-        if (response?.status === 429) throw new ProviderError("slow down", "rate_limit", 429, 0)
-        return (async function* (): AsyncGenerator<ProviderStreamChunk> {
+        if (response?.status === 429) {
+          throw new ProviderError("slow down", "rate_limit", 429, 0)
+        }
+        return (async function* stream(): AsyncGenerator<ProviderStreamChunk> {
           yield { type: "content-delta", delta: "after the retry" }
           yield {
             type: "finish",

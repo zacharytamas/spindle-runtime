@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { definePrompt } from "@standardagents/spec"
-import { Effect, type Fiber, Layer } from "effect"
+import { Effect, Layer } from "effect"
+import type { Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -20,7 +21,7 @@ const polls = TestClock.adjust("1 second")
 
 // Real time for a validator's promise and a provider's reply, and test time for the control polls between them.
 const until = (done: () => boolean) =>
-  Effect.gen(function* () {
+  Effect.gen(function* until() {
     for (let tries = 0; tries < 100 && !done(); tries++) {
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
       yield* TestClock.adjust("250 millis")
@@ -52,14 +53,14 @@ const validatedParent = () => {
     },
   })
   const prompts = (base.setup.prompts ?? []).map((prompt) =>
-    definePrompt({ ...prompt, requiredSchema: z.object({ topic }) }),
+    definePrompt({ ...prompt, requiredSchema: z.object({ topic }) })
   )
   return { entered, release, provider: base.provider, setup: { ...base.setup, prompts } }
 }
 
 // Once the parent's sender has returned, or the wait for it has ended, what the stop left in the tree.
 const afterStop = (root: string, sender: Fiber.Fiber<unknown, unknown>, childCalls: () => number) =>
-  Effect.gen(function* () {
+  Effect.gen(function* afterStop() {
     const sql = yield* SqlClient
     yield* until(() => sender.pollUnsafe() !== undefined)
     const after = {
@@ -70,7 +71,9 @@ const afterStop = (root: string, sender: Fiber.Fiber<unknown, unknown>, childCal
       waits: yield* sql`SELECT outcome FROM subagent_waits`,
       childCalls: childCalls(),
     }
-    if (!after.done) yield* (yield* ThreadSupervisor).abortAll(true)
+    if (!after.done) {
+      yield* (yield* ThreadSupervisor).abortAll(true)
+    }
     return after
   })
 
@@ -114,12 +117,12 @@ const pausedSecondSend = (committed: ReturnType<typeof gate>, resume: ReturnType
             args[7] !== undefined && ++sends === 2
               ? Effect.andThen(
                   Effect.sync(committed.release),
-                  Effect.promise(() => resume.opened),
+                  Effect.promise(() => resume.opened)
                 )
-              : Effect.void,
+              : Effect.void
           ),
       })
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
 
 describe("quality review, the durable stop", () => {

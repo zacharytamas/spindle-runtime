@@ -6,7 +6,8 @@ import {
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { ZodObject } from "zod"
-import { type Definition, type Issue, issue, type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import { issue, namespaceOf } from "#runtime/registry/definition.ts"
+import type { Definition, Issue, Kind } from "#runtime/registry/definition.ts"
 import type { Resolution } from "#runtime/registry/resolve.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { describeCause, everyIndex, someIndex } from "#runtime/untrusted.ts"
@@ -28,7 +29,7 @@ const THREAD_HOOKS = [
   "tool_call_done",
 ]
 
-const RELATIONSHIP_ONLY_KEYS = [
+const RELATIONSHIP_ONLY_KEYS = new Set([
   "agent",
   "as",
   "maxInstances",
@@ -41,7 +42,7 @@ const RELATIONSHIP_ONLY_KEYS = [
   "hidden",
   "resumable",
   "receives_messages",
-]
+])
 
 const HUMAN_SIDE_KEYS = ["human", "label"]
 
@@ -98,7 +99,7 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
         "definition_name_not_snake_case",
         "",
         `${definition.kind} name ${definition.name} should use snake_case`,
-        "warning",
+        "warning"
       )
   }
   const hookList = (field: string, value: unknown) => {
@@ -111,7 +112,7 @@ export const site = (registry: Registry["Service"], issues: Array<Issue>, defini
         report(
           "hook_reference_is_handler",
           `${field}[${index}]`,
-          `${field} names handler ${id}. A handler backs an agent side and cannot be used as a hook.`,
+          `${field} names handler ${id}. A handler backs an agent side and cannot be used as a hook.`
         )
       else report("hook_undefined", `${field}[${index}]`, describe("hook", id, resolution))
     }
@@ -228,7 +229,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "agent_stop_tool_missing",
           `${sideKey}.stopTool`,
-          `stopTool names a tool in missing package ${packageId}`,
+          `stopTool names a tool in missing package ${packageId}`
         )
     }
     for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
@@ -244,7 +245,7 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "agent_side_option_invalid_for_backing",
           `${sideKey}.${key}`,
-          `'${key}' is not legal on a human-backed side. A human side takes only human and label.`,
+          `'${key}' is not legal on a human-backed side. A human side takes only human and label.`
         )
       }
     }
@@ -266,14 +267,14 @@ const checkAgent = (at: Site, agent: unknown) => {
         at.report(
           "subagent_relationship_invalid",
           `${path}.as`,
-          `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`,
+          `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`
         )
       const name = isNonEmptyString(relationship.as) ? relationship.as : parseQualifiedName(relationship.agent)[1]
       if (toolsOfSide.includes(name))
         at.report(
           "subagent_relationship_tool_collision",
           `${path}.as`,
-          `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`,
+          `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`
         )
     })
   }
@@ -291,9 +292,9 @@ const immediateEdges = (at: Site, agent: Shape) =>
       return Array.from(side.subagents as Array<unknown>).flatMap((relationship, index) =>
         Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
           ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
-          : [],
+          : []
       )
-    }),
+    })
   )
 
 const checkAgentHooks = (at: Site, agent: Shape) => {
@@ -314,7 +315,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
         () => requirement.hook,
         "hook_undefined",
         `parentHooks[${index}].hook`,
-        ". A required parent hook must be defined in the agent's own namespace.",
+        ". A required parent hook must be defined in the agent's own namespace."
       )
       if (!target) continue
       const earlier = spellings.get(target)
@@ -323,7 +324,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
         at.report(
           "agent_parent_hooks_invalid",
           `parentHooks[${index}].hook`,
-          `parentHooks names hook ${earlier} again as ${requirement.hook}`,
+          `parentHooks names hook ${earlier} again as ${requirement.hook}`
         )
     }
 }
@@ -341,7 +342,7 @@ const checkPromptContent = (at: Site, prompt: Shape) => {
         at.report(
           "prompt_content_invalid",
           path,
-          `${path} must be a text part with content, an include part with prompt, or an env part with property`,
+          `${path} must be a text part with content, an include part with prompt, or an env part with property`
         )
         continue
       }
@@ -372,7 +373,7 @@ const checkPromptOptions = (at: Site, prompt: Shape) => {
     at.report(
       "prompt_recent_image_threshold_invalid",
       "recentImageThreshold",
-      "recentImageThreshold must be a positive integer",
+      "recentImageThreshold must be a positive integer"
     )
 }
 
@@ -384,12 +385,12 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
     for (const [index, entry] of (prompt.tools as Array<unknown>).entries()) {
       const path = `tools[${index}]`
       if (Predicate.isObject(entry)) {
-        const keys = Object.keys(entry).filter((key) => RELATIONSHIP_ONLY_KEYS.includes(key))
+        const keys = Object.keys(entry).filter((key) => RELATIONSHIP_ONLY_KEYS.has(key))
         if (keys.length > 0) {
           at.report(
             "prompt_tool_subagent_relationship",
             path,
-            `${path} configures a subagent relationship (${keys.join(", ")}). Declare relationships in the subagents array of the agent side that owns them.`,
+            `${path} configures a subagent relationship (${keys.join(", ")}). Declare relationships in the subagents array of the agent side that owns them.`
           )
           continue
         }
@@ -399,31 +400,34 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
         at.report("prompt_tool_undefined", path, `${path} must be a tool name or an object with a name`)
         continue
       }
-      if ((RESERVED_RELATIONSHIP_NAMES as ReadonlyArray<string>).includes(parseQualifiedName(name)[1])) {
+      if ((RESERVED_RELATIONSHIP_NAMES as readonly string[]).includes(parseQualifiedName(name)[1])) {
         at.report(
           "tool_name_reserved",
           path,
-          `${path} names ${name}, which is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`,
+          `${path} names ${name}, which is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`
         )
         continue
       }
       const tool = at.tool(name, "first")
       if (tool._tag === "Found") {
         const target = tool.definition.value
-        if (tool.definition.kind === "agent" && Predicate.isObject(target) && target.exposeAsTool !== true)
+        if (tool.definition.kind === "agent" && Predicate.isObject(target) && target.exposeAsTool !== true) {
           at.report(
             "prompt_tool_agent_not_exposed",
             path,
-            `${path} names agent ${name}, which does not set exposeAsTool: true`,
+            `${path} names agent ${name}, which does not set exposeAsTool: true`
           )
+        }
         continue
       }
-      if (providerTools.includes(name)) continue
+      if (providerTools.includes(name)) {
+        continue
+      }
       if (at.resolve("handler", name)._tag === "Found") {
         at.report(
           "prompt_tool_is_handler",
           path,
-          `${path} names handler ${name}. A handler backs an agent side and cannot be a prompt tool.`,
+          `${path} names handler ${name}. A handler backs an agent side and cannot be a prompt tool.`
         )
         continue
       }
@@ -432,20 +436,29 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
 }
 
 const checkPrompt = (at: Site, prompt: unknown) => {
-  if (!Predicate.isObject(prompt))
+  if (!Predicate.isObject(prompt)) {
     return at.report("prompt_content_invalid", "", "A prompt definition must be an object")
-  if (!isNonEmptyString(prompt.name)) at.report("prompt_name_missing", "name", "name must be a non-empty string")
+  }
+  if (!isNonEmptyString(prompt.name)) {
+    at.report("prompt_name_missing", "name", "name must be a non-empty string")
+  }
   at.snakeCase()
-  if (!isNonEmptyString(prompt.toolDescription))
+  if (!isNonEmptyString(prompt.toolDescription)) {
     at.report("prompt_tool_description_missing", "toolDescription", "toolDescription must be a non-empty string")
+  }
   let model: unknown
-  if (!hasName(prompt, "model")) at.report("prompt_model_undefined", "model", "model must name a defined model")
-  else model = at.reference("model", () => prompt.model, "prompt_model_undefined", "model")?.value
+  if (hasName(prompt, "model")) {
+    model = at.reference("model", () => prompt.model, "prompt_model_undefined", "model")?.value
+  } else {
+    at.report("prompt_model_undefined", "model", "model must name a defined model")
+  }
   checkPromptContent(at, prompt)
   checkPromptOptions(at, prompt)
   checkPromptTools(at, prompt, model)
   at.hookList("hooks", prompt.hooks)
-  if (!Predicate.isObject(prompt)) return
+  if (!Predicate.isObject(prompt)) {
+    return
+  }
   return at.edgesTo(
     Array.isArray(prompt.prompt)
       ? prompt.prompt.map(
@@ -453,130 +466,176 @@ const checkPrompt = (at: Site, prompt: unknown) => {
             [
               Predicate.isObject(part) && part.type === "include" ? part.prompt : undefined,
               `prompt[${i}].prompt`,
-            ] as const,
+            ] as const
         )
-      : [],
+      : []
   )
 }
 
 const checkCapabilities = (at: Site, capabilities: unknown) => {
-  if (capabilities === undefined) return
+  if (capabilities === undefined) {
+    return
+  }
   const invalid = (field: string, expected: string) =>
     at.report("model_property_invalid", `capabilities.${field}`, `${field} must be ${expected}`)
-  if (!Predicate.isObject(capabilities))
+  if (!Predicate.isObject(capabilities)) {
     return at.report("model_property_invalid", "capabilities", "capabilities must be an object")
-  for (const field of ["supportsImages", "supportsToolCalls", "supportsStreaming", "supportsJsonMode"])
+  }
+  for (const field of ["supportsImages", "supportsToolCalls", "supportsStreaming", "supportsJsonMode"]) {
     if (capabilities[field] !== undefined && typeof capabilities[field] !== "boolean") invalid(field, "a boolean")
-  for (const field of ["maxContextTokens", "maxOutputTokens"])
+  }
+  for (const field of ["maxContextTokens", "maxOutputTokens"]) {
     if (capabilities[field] !== undefined && typeof capabilities[field] !== "number") invalid(field, "a number")
+  }
   const levels = capabilities.reasoningLevels
-  if (levels === undefined) return
-  if (!Predicate.isObject(levels)) return invalid("reasoningLevels", "an object of reasoning levels")
-  for (const [level, value] of Object.entries(levels))
+  if (levels === undefined) {
+    return
+  }
+  if (!Predicate.isObject(levels)) {
+    return invalid("reasoningLevels", "an object of reasoning levels")
+  }
+  for (const [level, value] of Object.entries(levels)) {
     if (level.trim() === "" || !Number.isFinite(Number(level))) invalid(`reasoningLevels.${level}`, "keyed by a number")
     else if (typeof value !== "string" && value !== null) invalid(`reasoningLevels.${level}`, "a string or null")
+  }
 }
 
 const checkModel = (at: Site, model: unknown) => {
-  if (!Predicate.isObject(model)) return at.report("model_property_invalid", "", "A model definition must be an object")
-  if (!isNonEmptyString(model.name) || /\s/.test(model.name))
+  if (!Predicate.isObject(model)) {
+    return at.report("model_property_invalid", "", "A model definition must be an object")
+  }
+  if (!isNonEmptyString(model.name) || /\s/.test(model.name)) {
     at.report("model_name_invalid", "name", "name must be a non-empty string without spaces")
-  if (typeof model.provider !== "function")
+  }
+  if (typeof model.provider !== "function") {
     at.report("model_provider_invalid", "provider", "provider must be a provider factory function")
-  if (!isNonEmptyString(model.model)) at.report("model_id_missing", "model", "model must be a non-empty string")
+  }
+  if (!isNonEmptyString(model.model)) {
+    at.report("model_id_missing", "model", "model must be a non-empty string")
+  }
   for (const field of ["inputPrice", "outputPrice", "cachedPrice"]) {
     const price = model[field]
-    if (price !== undefined && !(typeof price === "number" && price >= 0))
+    if (price !== undefined && !(typeof price === "number" && price >= 0)) {
       at.report("model_property_invalid", field, `${field} must be a non-negative number`)
+    }
   }
   for (const field of ["includedProviders", "providerTools", "fallbacks"]) {
-    if (model[field] !== undefined && !isStringArray(model[field]))
+    if (model[field] !== undefined && !isStringArray(model[field])) {
       at.report("model_property_invalid", field, `${field} must be an array of strings`)
+    }
   }
   checkCapabilities(at, model.capabilities)
-  if (isStringArray(model.fallbacks))
+  if (isStringArray(model.fallbacks)) {
     model.fallbacks.forEach((name, index) => {
       const target = at.reference("model", () => name, "model_fallback_undefined", `fallbacks[${index}]`)
       if (target === at.definition)
         at.report(
           "model_fallback_self",
           `fallbacks[${index}]`,
-          `fallbacks names model ${name} itself. A fallback must name another model.`,
+          `fallbacks names model ${name} itself. A fallback must name another model.`
         )
     })
+  }
   const schema =
     typeof model.provider === "function" ? (model.provider as { providerOptions?: unknown }).providerOptions : undefined
   // The provider's schema decides the type of providerOptions, which may be a scalar. Without one, it is an object.
   if (model.providerOptions !== undefined && Predicate.isObject(schema) && typeof schema.safeParse === "function") {
     const parsed: unknown = schema.safeParse(model.providerOptions)
-    if (Predicate.isObject(parsed) && parsed.success === false)
+    if (Predicate.isObject(parsed) && parsed.success === false) {
       at.report(
         "model_provider_options_invalid",
         "providerOptions",
-        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`,
+        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`
       )
-  } else if (model.providerOptions !== undefined && !Predicate.isObject(model.providerOptions))
+    }
+  } else if (model.providerOptions !== undefined && !Predicate.isObject(model.providerOptions)) {
     at.report("model_property_invalid", "providerOptions", "providerOptions must be an object")
-  if (!Predicate.isObject(model)) return
+  }
+  if (!Predicate.isObject(model)) {
+    return
+  }
   return at.edgesTo(
-    isStringArray(model.fallbacks) ? model.fallbacks.map((name, i) => [name, `fallbacks[${i}]`] as const) : [],
+    isStringArray(model.fallbacks) ? model.fallbacks.map((name, i) => [name, `fallbacks[${i}]`] as const) : []
   )
 }
 
 const checkTool = (at: Site, tool: unknown) => {
   at.snakeCase()
-  if ((RESERVED_RELATIONSHIP_NAMES as ReadonlyArray<string>).includes(at.definition.name))
+  if ((RESERVED_RELATIONSHIP_NAMES as readonly string[]).includes(at.definition.name)) {
     at.report(
       "tool_name_reserved",
       "",
-      `Tool name ${at.definition.name} is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`,
+      `Tool name ${at.definition.name} is reserved for the injected lifecycle tools (${RESERVED_RELATIONSHIP_NAMES.join(", ")})`
     )
-  if (!Predicate.isObject(tool))
+  }
+  if (!Predicate.isObject(tool)) {
     return at.report("tool_invalid", "", "A tool definition must be an object from defineTool()")
-  if (typeof tool.execute !== "function") at.report("tool_invalid", "execute", "execute must be a function")
-  if (typeof tool.description !== "string") at.report("tool_invalid", "description", "description must be a string")
-  if (tool.args != null && !(tool.args instanceof ZodObject))
+  }
+  if (typeof tool.execute !== "function") {
+    at.report("tool_invalid", "execute", "execute must be a function")
+  }
+  if (typeof tool.description !== "string") {
+    at.report("tool_invalid", "description", "description must be a string")
+  }
+  if (tool.args != null && !(tool.args instanceof ZodObject)) {
     at.report("tool_invalid", "args", "args must be a Zod object schema or null")
-  if (tool.uses === undefined || tool.uses === null) return
-  if (!isStringArray(tool.uses)) return at.report("tool_invalid", "uses", "uses must be an array of names")
+  }
+  if (tool.uses === undefined || tool.uses === null) {
+    return
+  }
+  if (!isStringArray(tool.uses)) {
+    return at.report("tool_invalid", "uses", "uses must be an array of names")
+  }
   tool.uses.forEach((name, index) => {
     const target = at.tool(name, "all")
-    if (target._tag !== "Found") at.report("tool_uses_undefined", `uses[${index}]`, at.describe("tool", name, target))
+    if (target._tag !== "Found") {
+      at.report("tool_uses_undefined", `uses[${index}]`, at.describe("tool", name, target))
+    }
   })
 }
 
 const checkHook = (at: Site, hook: unknown) => {
-  if (!Predicate.isObject(hook))
+  if (!Predicate.isObject(hook)) {
     return at.report("hook_type_invalid", "", "A hook definition must be an object from defineHook()")
-  if (!isOneOf(THREAD_HOOKS, hook.hook))
+  }
+  if (!isOneOf(THREAD_HOOKS, hook.hook)) {
     at.report("hook_type_invalid", "hook", `hook must be one of ${THREAD_HOOKS.join(", ")}`)
-  if (!isNonEmptyString(hook.id) || !SNAKE_CASE.test(hook.id))
+  }
+  if (!isNonEmptyString(hook.id) || !SNAKE_CASE.test(hook.id)) {
     at.report("hook_id_invalid", "id", "id must be a snake_case string")
-  if (typeof hook.execute !== "function") at.report("hook_execute_missing", "execute", "execute must be a function")
+  }
+  if (typeof hook.execute !== "function") {
+    at.report("hook_execute_missing", "execute", "execute must be a function")
+  }
 }
 
 const checkHandler = (at: Site, handler: unknown) => {
-  if (!Predicate.isObject(handler))
+  if (!Predicate.isObject(handler)) {
     return at.report("handler_invalid", "", "A handler definition must be an object from defineHandler()")
-  if (typeof handler.execute !== "function") at.report("handler_invalid", "execute", "execute must be a function")
-  else if (!isHandler(handler))
+  }
+  if (typeof handler.execute !== "function") {
+    at.report("handler_invalid", "execute", "execute must be a function")
+  } else if (!isHandler(handler)) {
     at.report("handler_invalid", "", "A handler definition must be branded by defineHandler()")
-  if (handler.description !== undefined && typeof handler.description !== "string")
+  }
+  if (handler.description !== undefined && typeof handler.description !== "string") {
     at.report("handler_invalid", "description", "description must be a string")
+  }
 }
 
 const checkEffect = (at: Site, effect: unknown) => {
   at.snakeCase()
   const valid =
     Array.isArray(effect) && effect.length === 3 && typeof effect[0] === "string" && typeof effect[2] === "function"
-  if (!valid)
+  if (!valid) {
     at.report(
       "effect_invalid",
       "",
-      "An effect must be the [description, args, handler] tuple that defineEffect() returns",
+      "An effect must be the [description, args, handler] tuple that defineEffect() returns"
     )
-  else if (effect[1] !== null && !(effect[1] instanceof ZodObject))
+  } else if (effect[1] !== null && !(effect[1] instanceof ZodObject)) {
     at.report("effect_invalid", "[1]", "Effect arguments must be a Zod object schema or null")
+  }
 }
 
 export const checks = {

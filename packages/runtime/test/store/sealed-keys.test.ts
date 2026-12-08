@@ -51,14 +51,16 @@ describe("file database key settings", () => {
           if (Result.isFailure(result)) {
             expect(result.failure._tag).toBe("InvalidEncryptionKey")
             const inline = config.get(direct)
-            if (inline && Result.isSuccess(inline) && inline.success)
+            if (inline && Result.isSuccess(inline) && inline.success) {
               expect(result.failure.message).not.toContain(inline.success)
+            }
             expect(result.failure.message).not.toContain(key)
           }
-          if (yield* fs.exists(db))
+          if (yield* fs.exists(db)) {
             expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
-        }),
-      ),
+          }
+        })
+      )
     )
   }
 })
@@ -76,8 +78,8 @@ describe("key file binding", () => {
         provider.close()
         const id = yield* seed("sealed fixture").pipe(
           Effect.provide(
-            openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config))),
-          ),
+            openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config)))
+          )
         )
         expect(provider.startup.sort()).toEqual([direct, fromFile].sort())
         expect(provider.late).toEqual([])
@@ -88,8 +90,8 @@ describe("key file binding", () => {
         expect(yield* raw(db, (sql) => sql`SELECT key_id FROM binding`)).toEqual([
           { key_id: yield* Effect.promise(() => referenceKeyId(key)) },
         ])
-      }),
-    ),
+      })
+    )
   )
 })
 
@@ -115,16 +117,16 @@ describe("CLI startup settings", () => {
             db,
           ]).pipe(Effect.provide(ConfigProvider.layer(config.config)))
           expect(config.startup.filter((name) => [direct, fromFile].includes(name)).sort()).toEqual(
-            [direct, fromFile].sort(),
+            [direct, fromFile].sort()
           )
           const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
           expect(tables, "run must bind the file to its startup key").toEqual([{ name: "binding" }])
           expect(yield* raw(db, (sql) => sql`SELECT key_id FROM binding`)).toEqual([
             { key_id: yield* Effect.promise(() => referenceKeyId(key)) },
           ])
-        }),
+        })
       ),
-    10000,
+    10_000
   )
 })
 
@@ -133,11 +135,12 @@ const cli = new URL("../../src/cli/main.ts", import.meta.url).pathname
 const status = (db: string, key: string | undefined, file: string | undefined) =>
   launch(platformName, cli, ["status", "missing", "--db", db], key, file)
 const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* refusedBeforeSchema() {
     expect(result.code, result.err).not.toBe(0)
     expect(result.err).toMatch(/encryption key/i)
-    if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db)))
+    if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db))) {
       expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+    }
   })
 
 describe("key settings at command startup", () => {
@@ -152,14 +155,15 @@ describe("key settings at command startup", () => {
           expect(result.err).toContain(fromFile)
           expect(result.out + result.err).not.toContain(pasted)
           const refused = yield* Effect.flip(
-            ThreadStore.pipe(Effect.provide(openDatabase(db, settings(undefined, pasted)))),
+            ThreadStore.pipe(Effect.provide(openDatabase(db, settings(undefined, pasted))))
           )
           expect(refused._tag).toBe("InvalidEncryptionKey")
-          for (const text of [refused.message, String(refused), JSON.stringify(refused)])
+          for (const text of [refused.message, String(refused), JSON.stringify(refused)]) {
             expect(text).not.toContain(pasted)
-        }),
+          }
+        })
       ),
-    15000,
+    15_000
   )
 
   it.live(
@@ -173,9 +177,9 @@ describe("key settings at command startup", () => {
           const result = yield* status(db, undefined, file)
           yield* refusedBeforeSchema(db, result)
           expect(result.out + result.err).not.toContain(key)
-        }),
+        })
       ),
-    15000,
+    15_000
   )
 
   it.live(
@@ -188,8 +192,8 @@ describe("key settings at command startup", () => {
           yield* refusedBeforeSchema(db, result)
           expect(result.err).toContain(`set ${direct} or ${fromFile}, not both`)
           expect(result.out + result.err).not.toContain(key)
-        }),
+        })
       ),
-    15000,
+    15_000
   )
 })

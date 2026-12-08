@@ -13,10 +13,10 @@ import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 for (const boundary of ["message hook", "argument schema"] as const) {
   it.effect(`C26: the relayed ${boundary} times out at the caller deadline`, () => {
-    const entered = gate(),
-      release = gate()
-    let receipt: Promise<string> | undefined,
-      executions = 0
+    const entered = gate()
+    const release = gate()
+    let executions = 0,
+      receipt: Promise<string> | undefined
     const hold = async () => {
       entered.release()
       await release.opened
@@ -50,7 +50,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
             : child.invokeTool("validate", { note: "late" })
         receipt = call.then(
           (v) => ("id" in v ? "inserted" : (v.error ?? v.status)),
-          (e) => String(e?.message ?? e),
+          (error) => String(error?.message ?? error)
         )
         return ok(await receipt)
       },
@@ -81,8 +81,8 @@ for (const boundary of ["message hook", "argument schema"] as const) {
       Effect.provide(
         makeLayer(withAgentHooks(setup, { asker: ["hold"] }), {
           toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : Duration.seconds(30)),
-        }),
-      ),
+        })
+      )
     )
   })
 }
@@ -90,11 +90,11 @@ for (const boundary of ["message hook", "argument schema"] as const) {
 // Fix round 1, S8: from the end of initialization, the caller's absolute deadline covers the tool's preparation. A
 // required-variable read that is still suspended at the deadline ends the claim, which has no user callback yet.
 it.effect("C26: the required-variable read ends the claim at the caller deadline", () => {
-  const entered = gate(),
-    finish = gate()
+  const entered = gate()
+  const finish = gate()
   let childId = "",
-    receipt: string | undefined,
-    executions = 0
+    executions = 0,
+    receipt: string | undefined
   const reader = defineTool({
     description: "Use a required setting",
     variables: [{ name: "REQUIRED_LABEL", type: "text", description: "fixture", required: true }],
@@ -109,7 +109,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
       // The caller's own limit ends its link at the same deadline, so the call may reject with HandleExpired (rule C37).
       const outcome = await (await firstChild(s)).invokeTool("reader", {}).then(
         (result) => result.error ?? result.status,
-        (error) => String(error?._tag ?? error),
+        (error) => String(error?._tag ?? error)
       )
       receipt = outcome
       return ok(outcome)
@@ -118,7 +118,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
   // The store read of the required variable waits at a point the test controls.
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const store = yield* ThreadStore
       return {
         ...store,
@@ -130,10 +130,10 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
                   entered.release()
                   await finish.opened
                 }),
-                store.getEnv(...args),
+                store.getEnv(...args)
               ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   const { setup } = treeSetup({}, { tools: { relay, reader } })
   const project = { ...setup, prompts: (setup.prompts ?? []).map((p) => definePrompt({ ...p, tools: [] })) }
@@ -159,8 +159,8 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
     expect(executions).toBe(0)
   }).pipe(
     Effect.provide(
-      makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) }),
-    ),
+      makeLayer(project, { stores, toolTimeout: (n) => (n === "relay" ? Duration.millis(100) : undefined) })
+    )
   )
 })
 
@@ -168,10 +168,10 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
 // target has already initialized, and its direct run's flow-scoped env read is suspended past the caller's deadline.
 // The claim is released then, so an independent caller runs the tool, and the first call never does.
 it.effect("C26: the direct run's setup releases the claim at the caller deadline", () => {
-  const entered = gate(),
-    finish = gate()
-  let target = "",
-    executions = 0
+  const entered = gate()
+  const finish = gate()
+  let executions = 0,
+    target = ""
   const work = defineTool({
     description: "Answer",
     execute: async () => {
@@ -185,7 +185,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
   })
   const stores = Layer.effect(
     ThreadStore,
-    Effect.gen(function* () {
+    Effect.gen(function* stores() {
       const store = yield* ThreadStore
       return {
         ...store,
@@ -197,10 +197,10 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
                   entered.release()
                   await finish.opened
                 }),
-                store.listEnv(...args),
+                store.listEnv(...args)
               ),
       }
-    }),
+    })
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, root, own } = yield* family
@@ -224,7 +224,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
       makeLayer(treeSetup({}, { tools: { work, relay } }).setup, {
         stores,
         toolTimeout: (name) => (name === "relay" ? Duration.millis(100) : undefined),
-      }),
-    ),
+      })
+    )
   )
 })

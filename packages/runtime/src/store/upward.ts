@@ -2,13 +2,16 @@ import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CloseFiles, closeFiles, noFiles } from "#runtime/execution/crossing-files.ts"
+import { closeFiles, noFiles } from "#runtime/execution/crossing-files.ts"
+import type { CloseFiles } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { stored, text, textColumn } from "#runtime/store/schema.ts"
-import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
+import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
@@ -30,15 +33,21 @@ const closeText = (
   cause: string,
   facts: UpwardFacts | undefined,
   reply: string | undefined,
-  note: string,
+  note: string
 ) => {
   const header = `Subagent (reference: ${ref})`
-  if (cause === "execution_lost") return `${header} failed:${body(LOST)}`
-  if (cause === "max_session_turns")
+  if (cause === "execution_lost") {
+    return `${header} failed:${body(LOST)}`
+  }
+  if (cause === "max_session_turns") {
     return `${header} reached its turn limit without returning a result.${reply ? `\n\nLast reply:\n${reply}` : ""}`
-  if (cause === "session_stop" || cause === "state_stop_session")
+  }
+  if (cause === "session_stop" || cause === "state_stop_session") {
     return `${header} has returned the following result:${body(facts?.result)}${note}`
-  if (cause === "session_fail") return `${header} failed:${body(facts?.result)}${note}`
+  }
+  if (cause === "session_fail") {
+    return `${header} failed:${body(facts?.result)}${note}`
+  }
   return `${header} failed:${body(facts?.error)}`
 }
 
@@ -63,12 +72,16 @@ const answerWaits =
     facts: UpwardFacts | undefined,
     text: string,
     secrets: ReadonlySet<string>,
-    files: CloseFiles,
+    files: CloseFiles
   ) => {
     const wait = waits(sql)
     const redact = (value: string) => redactor(secrets)(stored(value))
-    if (released.session.kind !== "close") return wait.answerPending(childId, redact(text))
-    if (released.sessionId === null) return Effect.void
+    if (released.session.kind !== "close") {
+      return wait.answerPending(childId, redact(text))
+    }
+    if (released.sessionId === null) {
+      return Effect.void
+    }
     const { cause, outcome } = released.session
     const result = redact(answerText(cause, facts, text, files.note))
     return wait.answerSession(childId, released.sessionId, { outcome, result, attachments: files.refs })
@@ -79,7 +92,7 @@ const linkOf = (sql: SqlClient) => (childId: string) =>
   Effect.map(
     sql<Link>`SELECT s.side, s.parent_communication, t.parent_id, p.terminated_at FROM subagents s
       JOIN threads t ON t.id = s.reference JOIN threads p ON p.id = t.parent_id WHERE s.reference = ${childId}`,
-    (rows) => rows[0],
+    (rows) => rows[0]
   )
 
 // Rule 22: the registry row's side decides the role. The policy runs inside the caller's transaction, so it redacts
@@ -93,9 +106,9 @@ const entryOf =
     content: string,
     secrets: ReadonlySet<string>,
     now: number,
-    attachments: ReadonlyArray<AttachmentRef> = [],
+    attachments: readonly AttachmentRef[] = []
   ) =>
-    Effect.gen(function* () {
+    Effect.gen(function* entryOf() {
       const role = link.side === "a" ? "user" : "assistant"
       const input = { role, content: stored(content), silent: true, ...(attachments.length > 0 && { attachments }) }
       const policy = yield* codeMessage(input, secrets, { subagent_id: childId })
@@ -111,15 +124,16 @@ const lastReply = (sql: SqlClient, childId: string, reply: NonNullable<UpwardFac
     sql<{ content: Uint8Array | string }>`SELECT ${sql.literal(textColumn("content"))} FROM messages
       WHERE thread_id = ${childId} AND seq = ${reply.seq}
         AND seq >= (SELECT session_seq FROM threads WHERE id = ${childId})`,
-    (rows) => (rows[0] !== undefined && text(rows[0].content) === reply.text ? reply.text : undefined),
+    (rows) => (rows[0] !== undefined && text(rows[0].content) === reply.text ? reply.text : undefined)
   )
 
 // A settlement with no facts never quotes a reply, because it has no live set to redact one with.
 const textOf =
   (sql: SqlClient) => (childId: string, released: Released, facts: UpwardFacts | undefined, note: string) =>
-    Effect.gen(function* () {
-      if (released.session.kind !== "close")
+    Effect.gen(function* textOf() {
+      if (released.session.kind !== "close") {
         return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
+      }
       const { cause } = released.session
       const recorded = cause === "max_session_turns" ? facts?.reply : undefined
       const reply = recorded === undefined ? undefined : yield* lastReply(sql, childId, recorded)
@@ -129,15 +143,21 @@ const textOf =
 // R1: a close copies its result attachments only when someone receives them, the live parent's implicit entry or a
 // wait bound to the closing session. It resolves the whole list first, then copies it or degrades to a note.
 const resultFiles = (sql: SqlClient, childId: string, parent: Link, released: Released, facts?: UpwardFacts) =>
-  Effect.gen(function* () {
+  Effect.gen(function* resultFiles() {
     const items = facts?.attachments ?? []
-    if (released.session.kind !== "close" || items.length === 0 || parent.terminated_at !== null) return noFiles
+    if (released.session.kind !== "close" || items.length === 0 || parent.terminated_at !== null) {
+      return noFiles
+    }
     const { cause } = released.session
-    if (cause !== "session_stop" && cause !== "session_fail") return noFiles
+    if (cause !== "session_stop" && cause !== "session_fail") {
+      return noFiles
+    }
     const heard =
       parent.parent_communication === "implicit" ||
       (released.sessionId !== null && (yield* waits(sql).bound(childId, released.sessionId)))
-    if (!heard || facts === undefined) return noFiles
+    if (!heard || facts === undefined) {
+      return noFiles
+    }
     return yield* closeFiles(sql, { source: childId, items, secrets: facts.secrets }, parent.parent_id)
   })
 
@@ -155,12 +175,16 @@ export const upward = (db: Database) => {
     childId: string,
     released: Released,
     facts: UpwardFacts | undefined,
-    woke: ((parentId: string) => void) | undefined,
+    woke: ((parentId: string) => void) | undefined
   ) =>
-    Effect.gen(function* () {
-      if (released.session.kind !== "close" && !released.failedStart) return
+    Effect.gen(function* settled() {
+      if (released.session.kind !== "close" && !released.failedStart) {
+        return
+      }
       const parent = yield* link(childId)
-      if (parent === undefined) return
+      if (parent === undefined) {
+        return
+      }
       const secrets = yield* classifiedAt(sql, childId, facts?.secrets ?? { values: new Set(), names: new Set() })
       const files = yield* resultFiles(sql, childId, parent, released, facts)
       const text = yield* message(childId, released, facts, files.note)
@@ -168,8 +192,12 @@ export const upward = (db: Database) => {
       // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
       const own =
         released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
-      if (own?.status !== undefined) yield* writeStatusText(sql)(childId, own.status, secrets)
-      if (parent.terminated_at !== null) return
+      if (own?.status !== undefined) {
+        yield* writeStatusText(sql)(childId, own.status, secrets)
+      }
+      if (parent.terminated_at !== null) {
+        return
+      }
       const now = yield* nowMicros
       let delivered = false
       if (own?.notify !== undefined) {
@@ -180,27 +208,35 @@ export const upward = (db: Database) => {
         yield* entry(parent, childId, text, secrets, now, files.refs)
         delivered = true
       }
-      if (delivered) woke?.(parent.parent_id)
+      if (delivered) {
+        woke?.(parent.parent_id)
+      }
     })
 
   // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin
   // first and again last. It returns the parent to claim, or nothing when it wrote nothing.
   const notifyParent = Effect.fn("RunStore.notifyParent")(
-    function* (childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
+    function* notifyParent(childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
       const row = yield* selectRun(childId)
       const refusal = yield* fence(childId, row, origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       const parent = yield* link(childId)
       const live = parent !== undefined && parent.terminated_at === null
       // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
       const secrets = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, childId, known))
-      if (live) yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      if (live) {
+        yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      }
       const late = yield* fence(childId, row, origin)
-      if (late) return yield* late
+      if (late) {
+        return yield* late
+      }
       return live ? parent.parent_id : undefined
     },
     sql.withTransaction,
-    unyielding,
+    unyielding
   )
 
   return { settled, notifyParent }

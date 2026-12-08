@@ -24,13 +24,13 @@ it.live(
         const child = yield* spindle(gate, [...command, flag, "0.0004"])
         expect([command[0], flag, yield* child.exit]).toEqual([command[0], flag, 1])
         expect(child.err.join("\n")).toContain(
-          `Invalid value for flag ${flag}: "0.0004". Expected: ${flag} takes a number of seconds from 0.001 to 9007199254740`,
+          `Invalid value for flag ${flag}: "0.0004". Expected: ${flag} takes a number of seconds from 0.001 to 9007199254740`
         )
         expect(child.err.join("\n")).not.toContain("spindle: listening")
       }
       expect(yield* exists(db)).toBe(false)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  60_000,
+  60_000
 )
 
 // M4-3b fix round 4: the minimum is exact. At 6cf5af7d 0.0005 seconds passed every check because it rounds to 1 ms,
@@ -74,5 +74,5 @@ it.live(
       const server = yield* listen(served, ["--endpoint-timeout", "0.001"])
       yield* shutdown(server.cli, served.db)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  60_000,
+  60_000
 )

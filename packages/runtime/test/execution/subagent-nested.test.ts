@@ -1,20 +1,16 @@
 import { expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineModel,
-  definePrompt,
-  type ThreadState,
-  type ToolResult,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineModel, definePrompt } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { createCall, invoke, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls, fnTool, resultText } from "#runtime/test/execution/upward-fixtures.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const make = (agent: string, name: string) =>
@@ -25,7 +21,7 @@ const prompt = (name: string, tools: string[]) =>
 function nested(
   action: (s: ThreadState) => Promise<void>,
   steps: ScriptStep[] = [calls("probe"), { text: "nested done" }],
-  extra: Partial<ExtendedSetup> = {},
+  extra: Partial<ExtendedSetup> = {}
 ) {
   const base = treeSetup(
     {
@@ -34,7 +30,7 @@ function nested(
         asker: { responses: [calls("finish"), { text: "ready" }] },
       },
     },
-    { tools: { probe: fnTool(action), finish: fnTool((s) => s.stopSession({ result: "child result" })) } },
+    { tools: { probe: fnTool(action), finish: fnTool((s) => s.stopSession({ result: "child result" })) } }
   )
   const p = new ScriptedProvider(steps)
   const setup: ExtendedSetup = {
@@ -54,19 +50,22 @@ const children = (id: string) =>
         side: string
         relationship: string
         thread_name: string
-      }>`SELECT s.reference,s.side,s.relationship,s.thread_name FROM subagents s JOIN threads t ON t.id=s.reference WHERE t.parent_id=${id} ORDER BY t.rowid`,
+      }>`SELECT s.reference,s.side,s.relationship,s.thread_name FROM subagents s JOIN threads t ON t.id=s.reference WHERE t.parent_id=${id} ORDER BY t.rowid`
   )
+
 it.effect("trail 2026-12-02 nested code lists, creates, messages and queues children with the owning side A", () => {
   const observed: ToolResult[] = []
   const env = nested(async (s) => {
     const created = await s.invokeTool("subagent_create", make("asker", "direct"))
     observed.push(created)
-    if (created.status !== "success") return
+    if (created.status !== "success") {
+      return
+    }
     expect.assert(created.result)
     const ref = JSON.parse(created.result).reference
     observed.push(
       await s.invokeTool("subagents", {}),
-      await s.invokeTool("subagent_message", { agent: "asker", reference: ref, content: "finish" }),
+      await s.invokeTool("subagent_message", { agent: "asker", reference: ref, content: "finish" })
     )
     await s.queueTool("subagent_create", make("work_notes", "queued"))
   })
@@ -89,24 +88,28 @@ it.effect("trail 2026-12-02 nested code lists, creates, messages and queues chil
     ])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect("row 27 the nested model cannot create a child that its own tool code can create", () => {
   const env = nested(
     async (s) => {
       await s.invokeTool("subagent_create", make("asker", "code"))
     },
-    [calls("subagent_create", make("asker", "model")), calls("probe"), { text: "done" }],
+    [calls("subagent_create", make("asker", "model")), calls("probe"), { text: "done" }]
   )
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     yield* sendMessage(id, "go")
     expect(env.p.requests).toHaveLength(3)
-    for (const req of env.p.requests) expect(req.tools?.map((t) => t.function.name)).toEqual(["probe"])
+    for (const req of env.p.requests) {
+      expect(req.tools?.map((t) => t.function.name)).toEqual(["probe"])
+    }
     expect(
-      (yield* storedMessages(id)).messages.find((m) => m.depth === 1 && m.name === "subagent_create"),
+      (yield* storedMessages(id)).messages.find((m) => m.depth === 1 && m.name === "subagent_create")
     ).toMatchObject({ tool_status: "error", content: expect.stringContaining("does not offer") })
     expect(yield* children(id)).toMatchObject([{ thread_name: "code" }])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect(
   "row 28 nested code sees hidden relationships and rechecks the owning side's optional flag on each call",
   () => {
@@ -114,7 +117,7 @@ it.effect(
     const env = nested(async (s) => {
       outcomes.push(
         await s.invokeTool("subagent_create", make("watcher", "hidden")),
-        await s.invokeTool("subagent_create", make("helper", "disabled")),
+        await s.invokeTool("subagent_create", make("helper", "disabled"))
       )
       await s.setEnv("HELPER_ON", "yes", { type: "text" })
       outcomes.push(await s.invokeTool("subagent_create", make("helper", "enabled")))
@@ -128,15 +131,16 @@ it.effect(
         { relationship: "helper", thread_name: "enabled" },
       ])
     }).pipe(Effect.provide(env.layer))
-  },
+  }
 )
+
 it.effect("section 9 a prompt two levels deep can create through the outer side's relationships", () => {
   let result: ToolResult | undefined
   const env = nested(
     async (s) => {
       result = await s.invokeTool("subagent_create", make("asker", "deep"))
     },
-    [calls("inner2"), { text: "first done" }],
+    [calls("inner2"), { text: "first done" }]
   )
   const deeper = new ScriptedProvider([calls("probe"), { text: "second done" }])
   return Effect.gen(function* () {
@@ -154,10 +158,11 @@ it.effect("section 9 a prompt two levels deep can create through the outer side'
           prompt("inner2", ["probe"]),
         ],
         models: [...(env.setup.models ?? []), model("inner2", deeper)],
-      }),
-    ),
+      })
+    )
   )
 })
+
 it.effect("section 9 a handler-queued prompt can create a researcher on side B", () => {
   let result: ToolResult | undefined
   const env = nested(async (s) => {
@@ -165,7 +170,9 @@ it.effect("section 9 a handler-queued prompt can create a researcher on side B",
   })
   const handler = defineHandler({
     execute: async (s, m) => {
-      if (m.content === "delegate") await s.queueTool("inner", {})
+      if (m.content === "delegate") {
+        await s.queueTool("inner", {})
+      }
     },
   })
   return Effect.gen(function* () {
@@ -186,12 +193,13 @@ it.effect("section 9 a handler-queued prompt can create a researcher on side B",
           }),
         ],
         handlers: { delegate: handler },
-      }),
-    ),
+      })
+    )
   )
 })
-it.effect("section 9 nested code resolves subagents exactly when its owning side has a relationship", () => {
-  return Effect.gen(function* () {
+
+it.effect("section 9 nested code resolves subagents exactly when its owning side has a relationship", () =>
+  Effect.gen(function* () {
     for (const declared of [false, true]) {
       let result: ToolResult | undefined
       const env = nested(
@@ -199,7 +207,7 @@ it.effect("section 9 nested code resolves subagents exactly when its owning side
           result = await s.invokeTool("subagents", {})
         },
         undefined,
-        { side: { stopOnResponse: true, subagents: declared ? [{ agent: "asker" }] : [] } },
+        { side: { stopOnResponse: true, subagents: declared ? [{ agent: "asker" }] : [] } }
       )
       yield* Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -207,22 +215,23 @@ it.effect("section 9 nested code resolves subagents exactly when its owning side
         expect(result).toMatchObject(
           declared
             ? { status: "success" }
-            : { status: "error", error: expect.stringContaining("No tool named subagents is defined") },
+            : { status: "error", error: expect.stringContaining("No tool named subagents is defined") }
         )
         expect(yield* children(id)).toEqual([])
       }).pipe(Effect.provide(env.layer))
     }
   })
-})
+)
+
 it.effect(
   "row 35 a nested side A callback queueing while B is current records A and drains through A's relationships",
   () => {
-    const entered = gate(),
-      release = gate(),
-      onB = gate(),
-      queued = gate(),
-      resumeB = gate()
-    let side: string | undefined, queueError: unknown
+    const entered = gate()
+    const release = gate()
+    const onB = gate()
+    const queued = gate()
+    const resumeB = gate()
+    let queueError: unknown, side: string | undefined
     const env = nested(async (s) => {
       entered.release()
       await release.opened
@@ -262,9 +271,9 @@ it.effect(
       models: [...(env.setup.models ?? []), model("b", b)],
     }
     return Effect.gen(function* () {
-      const { id } = yield* createThread("assistant"),
-        run = yield* Effect.forkScoped(sendMessage(id, "go")),
-        sql = yield* SqlClient
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkScoped(sendMessage(id, "go"))
+      const sql = yield* SqlClient
       yield* Effect.promise(() => onB.opened)
       try {
         release.release()
@@ -272,7 +281,7 @@ it.effect(
         expect(side).toBe("b")
         expect(queueError).toBeUndefined()
         expect(
-          yield* sql`SELECT json_extract(payload,'$.side') AS side FROM queue WHERE thread_id=${id} AND kind='tool'`,
+          yield* sql`SELECT json_extract(payload,'$.side') AS side FROM queue WHERE thread_id=${id} AND kind='tool'`
         ).toEqual([{ side: "a" }])
       } finally {
         resumeB.release()
@@ -288,5 +297,5 @@ it.effect(
       yield* settled(id)
       expect((yield* storedMessages(id)).messages.find((m) => m.subagent_id === ref)).toMatchObject({ role: "user" })
     }).pipe(Effect.provide(makeLayer(setup)))
-  },
+  }
 )

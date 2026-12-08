@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { decide, defineTool, type ThreadState } from "@standardagents/spec"
+import { decide, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expectTypeOf, vi } from "vitest"
@@ -16,7 +17,7 @@ import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const snapshot = (id: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* snapshot() {
     const sql = yield* SqlClient
     return {
       messages: yield* sql`SELECT * FROM messages WHERE thread_id=${id} ORDER BY seq`,
@@ -26,7 +27,7 @@ const snapshot = (id: string) =>
   })
 
 const historyCheck = (state: ThreadState) =>
-  Effect.gen(function* () {
+  Effect.gen(function* historyCheck() {
     const provider = new ScriptedDecisionProvider([answer()])
     const before = yield* snapshot(state.threadId)
     expect(before.messages.length).toBeGreaterThan(0)
@@ -47,7 +48,9 @@ const historyCheck = (state: ThreadState) =>
     ).map((method) => vi.spyOn(store, method))
     const result = yield* Effect.promise(() => attempt(() => state.decide(optionsFor(provider.factory))))
     const calls = reads.map((spy) => spy.mock.calls.length)
-    for (const spy of reads) spy.mockRestore()
+    for (const spy of reads) {
+      spy.mockRestore()
+    }
     expect(calls).toEqual(reads.map(() => 0))
     expect(yield* snapshot(state.threadId)).toEqual(before)
     expect({ result, requests: provider.requests.map(({ request: { signal: _, ...request } }) => request) }).toEqual({
@@ -74,7 +77,7 @@ describe("decision handles", () => {
             const provider = new ScriptedDecisionProvider([answer(), answer()])
             const options = { ...optionsFor(provider.factory), context: { kind } }
             const receipts = yield* Effect.promise(() =>
-              Promise.allSettled([state.decide(options), decide(state, options)]),
+              Promise.allSettled([state.decide(options), decide(state, options)])
             )
             expect.soft(receipts, kind).toEqual([answer(), answer()].map((value) => ({ status: "fulfilled", value })))
             const requests = provider.requests.map(({ request: { signal: _, ...request } }) => request)
@@ -86,7 +89,7 @@ describe("decision handles", () => {
           yield* Effect.promise(() => flow.done)
         }
       }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
-    },
+    }
   )
 })
 
@@ -120,14 +123,16 @@ describe("decision history", () => {
             root.threadId,
             { kind: "tool", toolKind: "tool", toolName: "sentinel", args: {}, side: null },
             undefined,
-            { kind: "external" },
+            { kind: "external" }
           )
           yield* historyCheck(flow?.state ?? root)
           expect(ran).not.toHaveBeenCalled()
           expect(chat.requests).toEqual([])
         } finally {
           flow?.release()
-          if (flow) yield* Effect.promise(() => flow.done)
+          if (flow) {
+            yield* Effect.promise(() => flow.done)
+          }
         }
       }).pipe(Effect.provide(makeLayer({ provider: chat, tools: { sentinel, hold: hold.tool } })))
     })

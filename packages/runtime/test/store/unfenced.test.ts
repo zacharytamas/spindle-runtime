@@ -13,6 +13,6 @@ describe("ThreadStore without a fence", () => {
     Effect.gen(function* () {
       const store: object = { ...(yield* ThreadStore), ...(yield* MessageStore), ...(yield* RunStore) }
       expect(["takeQueue", "setStatus", "enqueue"].filter((name) => name in store)).toEqual([])
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(inMemory))
   )
 })

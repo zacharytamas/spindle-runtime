@@ -17,7 +17,8 @@ import {
 import { newSecrets } from "#runtime/execution/env.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
+import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/request.ts"
+import type { RequestOptions } from "#runtime/server/request.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
 import { ProjectBinding } from "#runtime/store/sqlite.ts"
 
@@ -25,44 +26,44 @@ const serveFlags = {
   db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file to serve")),
   host: Flag.String("host").pipe(
     Flag.withDescription("The interface to bind. Spindle serves plain HTTP, so put TLS in a reverse proxy."),
-    Flag.withDefault("127.0.0.1"),
+    Flag.withDefault("127.0.0.1")
   ),
   port: Flag.Int("port").pipe(
     Flag.filter(
-      (port) => port >= 0 && port <= 65535,
-      () => "--port takes a port number from 0 to 65535",
+      (port) => port >= 0 && port <= 65_535,
+      () => "--port takes a port number from 0 to 65535"
     ),
     Flag.withDescription("The port to listen on. 0 picks a free one. The default is 3000."),
-    Flag.withDefault(3000),
+    Flag.withDefault(3000)
   ),
   prefix: Flag.String("prefix").pipe(
     Flag.withDescription("The path that thread routes mount under, such as /api"),
-    Flag.withDefault(""),
+    Flag.withDefault("")
   ),
   maxBody: Flag.Int("max-body").pipe(
     Flag.filter(
       (bytes) => bytes >= 0,
-      () => "--max-body takes a number of bytes of 0 or more",
+      () => "--max-body takes a number of bytes of 0 or more"
     ),
     Flag.withDescription("The largest request body in bytes. The default is 16 MiB."),
-    Flag.withDefault(MAX_BODY),
+    Flag.withDefault(MAX_BODY)
   ),
   // M4-3b fix rounds 2 and 3: the deadline is whole milliseconds, at least one and few enough to count exactly, as every
   // duration flag is.
   endpointTimeout: secondsFlag("endpoint-timeout").pipe(
     Flag.withDescription("Seconds a request may take, its body included. The default is 30."),
-    Flag.withDefault(ENDPOINT_TIMEOUT_MS / 1000),
+    Flag.withDefault(ENDPOINT_TIMEOUT_MS / 1000)
   ),
   // Server design note rule 44: how long a refused create's bootstrap request stands, in seconds.
   envRequestTtl: secondsFlag("env-request-ttl").pipe(
     Flag.withDescription("Seconds a variable request from a refused subagent create stays open. The default is 86400."),
-    Flag.withDefault(EnvRequestTtl.defaultValue() / 1000),
+    Flag.withDefault(EnvRequestTtl.defaultValue() / 1000)
   ),
   hookTimeout: deliveryFlags.hookTimeout,
   loadTimeout: loadTimeoutFlag,
   dir: Argument.String("dir").pipe(
     Argument.withDescription("The project directory that holds agents/"),
-    Argument.withDefault("."),
+    Argument.withDefault(".")
   ),
 }
 
@@ -76,7 +77,7 @@ const prefixOf = (prefix: string) => {
 // stops accepting connections and lets in-flight requests finish within the request deadline, then applies the
 // orderly exit to every live run and drops the holder row, as the scope closes in reverse.
 const serving = (options: RequestOptions, listen: { readonly port: number; readonly host: string }) =>
-  Effect.gen(function* () {
+  Effect.gen(function* serving() {
     const supervisor = yield* ThreadSupervisor
     yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
     const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
@@ -87,13 +88,13 @@ const serving = (options: RequestOptions, listen: { readonly port: number; reado
 
 export const serveCommand = Command.make("serve", serveFlags, (args) =>
   withOutput(({ secrets, identify }) =>
-    Effect.gen(function* () {
+    Effect.gen(function* serveCommand() {
       const path = yield* Path.Path
       const root = path.resolve(args.dir)
       const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
       const prefix = yield* prefixOf(args.prefix)
       const options = { prefix, maxBody: args.maxBody, endpointTimeoutMs: millisOf(args.endpointTimeout) }
-      return yield* Effect.gen(function* () {
+      return yield* Effect.gen(function* serveCommand() {
         // The server's own output redacts what the registry declares. Each run it claims redacts with its own set.
         yield* learnRegistrySecrets(newSecrets(secrets))
         yield* definitionErrors(root)
@@ -103,15 +104,15 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
         const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
         const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
-          Effect.provideContext(services),
+          Effect.provideContext(services)
         )
         yield* identify(`listening ${address}`)
         yield* Queue.take(yield* (yield* Terminations).listen)
       }).pipe(
         Effect.provide(commandRegistry(root, args.loadTimeout)),
         Effect.scoped,
-        Effect.provideService(EnvRequestTtl, millisOf(args.envRequestTtl)),
+        Effect.provideService(EnvRequestTtl, millisOf(args.envRequestTtl))
       )
-    }),
-  ),
+    })
+  )
 ).pipe(Command.withDescription("Serve the project's thread endpoints over HTTP and run the work of every thread"))

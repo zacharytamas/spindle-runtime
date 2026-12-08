@@ -1,4 +1,5 @@
-import { Effect, Fiber, FileSystem, Layer, Path, type Scope, Stream } from "effect"
+import { Effect, Fiber, FileSystem, Layer, Path, Stream } from "effect"
+import type { Scope } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -17,8 +18,8 @@ export const queueFixtureArgs = ["--dir", fixture]
 
 export interface Child {
   readonly pid: number
-  readonly out: Array<string>
-  readonly err: Array<string>
+  readonly out: string[]
+  readonly err: string[]
   readonly exit: Effect.Effect<number, unknown>
   // Sends the signal and returns. A process that a signal killed has no exit code, so exit reads -1 for it.
   readonly signal: (signal: "SIGKILL" | "SIGINT" | "SIGTERM" | "SIGHUP") => Effect.Effect<void, never, Scope.Scope>
@@ -33,19 +34,19 @@ export interface SpawnOptions {
   readonly cwd?: string
 }
 
-const collectLines = (stream: Stream.Stream<string, unknown>, into: Array<string>) =>
+const collectLines = (stream: Stream.Stream<string, unknown>, into: string[]) =>
   stream.pipe(
     Stream.splitLines,
-    Stream.runForEach((line) => Effect.sync(() => into.push(line))),
+    Stream.runForEach((line) => Effect.sync(() => into.push(line)))
   )
 
 export const startCommand = (
   gate: string,
-  words: ReadonlyArray<string>,
+  words: readonly string[],
   read: (channel: "out" | "err", text: Stream.Stream<string, unknown>) => Effect.Effect<void, unknown>,
-  options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {},
+  options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {}
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function* startCommand() {
     const [name = "", ...args] = words
     const handle = yield* ChildProcess.make(name, args, {
       ...options,
@@ -55,22 +56,22 @@ export const startCommand = (
     const reading = yield* Effect.forkScoped(
       Effect.all([read("out", Stream.decodeText(handle.stdout)), read("err", Stream.decodeText(handle.stderr))], {
         concurrency: 2,
-      }),
+      })
     )
     return {
       pid: Number(handle.pid),
       exit: handle.exitCode.pipe(
         Effect.map(Number),
         Effect.orElseSucceed(() => -1),
-        Effect.tap(() => Fiber.join(reading)),
+        Effect.tap(() => Fiber.join(reading))
       ),
       // kill waits until the process exits, so it runs on its own fiber.
       signal: (signal) => Effect.asVoid(Effect.forkScoped(Effect.ignore(handle.kill({ killSignal: signal })))),
     } satisfies Pick<Child, "pid" | "exit" | "signal">
   })
 
-export const spawn = (gate: string, script: string, args: ReadonlyArray<string>, options: SpawnOptions = {}) =>
-  Effect.gen(function* () {
+export const spawn = (gate: string, script: string, args: readonly string[], options: SpawnOptions = {}) =>
+  Effect.gen(function* spawn() {
     const shifted = options.clockShiftMs !== undefined
     const words = [
       platformName,
@@ -80,7 +81,7 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
       script,
       ...args,
     ]
-    const output: { out: Array<string>; err: Array<string> } = { out: [], err: [] }
+    const output: { out: string[]; err: string[] } = { out: [], err: [] }
     const child = yield* startCommand(gate, words, (channel, text) => collectLines(text, output[channel]), {
       env: { ...(shifted && { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) }), ...options.env },
       ...(options.cwd && { cwd: options.cwd }),
@@ -88,32 +89,38 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
     return { ...child, ...output } satisfies Child
   })
 
-export const spindle = (gate: string, args: ReadonlyArray<string>, options?: SpawnOptions) =>
+export const spindle = (gate: string, args: readonly string[], options?: SpawnOptions) =>
   spawn(gate, main, args, options)
 
 // Runs a system command to its end and returns what it printed.
-const command = (name: string, args: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
+const command = (name: string, args: readonly string[]) =>
+  Effect.gen(function* command() {
     const spawner = yield* ChildProcessSpawner
     const handle = yield* spawner
       .spawn(ChildProcess.make(name, [...args]))
-      .pipe(Effect.catch((cause) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause }))))
-    const out: Array<string> = []
-    const err: Array<string> = []
+      .pipe(
+        Effect.catch((error) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause: error })))
+      )
+    const out: string[] = []
+    const err: string[] = []
     yield* Effect.all(
       [collectLines(Stream.decodeText(handle.stdout), out), collectLines(Stream.decodeText(handle.stderr), err)],
-      { concurrency: 2 },
+      { concurrency: 2 }
     )
     const code = yield* handle.exitCode
-    if (code !== 0) return yield* Effect.die(new Error(`${name} ${args.join(" ")} exited ${code}: ${err.join("\n")}`))
+    if (code !== 0) {
+      return yield* Effect.die(new Error(`${name} ${args.join(" ")} exited ${code}: ${err.join("\n")}`))
+    }
     return out
   }).pipe(Effect.scoped)
 
 // Waits for a condition that the processes make true. The deadline only bounds a failure.
 export const until = <E, R>(what: string, check: Effect.Effect<boolean, E, R>) =>
-  Effect.gen(function* () {
+  Effect.gen(function* until() {
     for (let tries = 0; tries < 1500; tries++) {
-      if (yield* check) return
+      if (yield* check) {
+        return
+      }
       yield* Effect.sleep("20 millis")
     }
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
@@ -125,7 +132,7 @@ export const linesOf = (text: string) => text.split("\n").slice(0, -1)
 export const printed = (what: string, text: () => string, line: string | RegExp) =>
   until(
     `the line ${what}`,
-    Effect.sync(() => linesOf(text()).some((found) => (typeof line === "string" ? found === line : line.test(found)))),
+    Effect.sync(() => linesOf(text()).some((found) => (typeof line === "string" ? found === line : line.test(found))))
   )
 
 const processState = (pid: number) =>
@@ -133,11 +140,11 @@ const processState = (pid: number) =>
 
 export const whileFrozen = <A, E, R>(child: Pick<Child, "pid">, body: Effect.Effect<A, E, R>) => {
   const resume = command("kill", ["-CONT", String(child.pid)])
-  return Effect.gen(function* () {
+  return Effect.gen(function* whileFrozen() {
     yield* command("kill", ["-STOP", String(child.pid)]).pipe(Effect.uninterruptible)
     yield* until(
       `process ${child.pid} to stop`,
-      Effect.map(processState(child.pid), (state) => state.startsWith("T")),
+      Effect.map(processState(child.pid), (state) => state.startsWith("T"))
     )
     const result = yield* body
     yield* resume
@@ -153,20 +160,20 @@ export const entries = (dir: string) => Effect.flatMap(FileSystem.FileSystem, (f
 
 export const lines = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) =>
-    Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line !== "")),
+    Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line !== ""))
   )
 
 export const threadIn = (child: Child) =>
-  Effect.gen(function* () {
+  Effect.gen(function* threadIn() {
     yield* until(
       "the thread id",
-      Effect.sync(() => child.err.some((line) => line.startsWith("spindle: thread "))),
+      Effect.sync(() => child.err.some((line) => line.startsWith("spindle: thread ")))
     )
     return child.err.find((line) => line.startsWith("spindle: thread "))?.slice("spindle: thread ".length) ?? ""
   })
 
 export const setupWithPrefix = (prefix: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* setupWithPrefix() {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const gate = yield* fs.makeTempDirectoryScoped({ prefix })
@@ -178,15 +185,15 @@ export const setup = setupWithPrefix("spindle-ownership-")
 type Row = Record<string, unknown>
 
 // One statement on a connection of the test's own, which no command uses.
-export const query = (db: string, statement: string, parameters: ReadonlyArray<unknown> = []) =>
-  Effect.gen(function* () {
+export const query = (db: string, statement: string, parameters: readonly unknown[] = []) =>
+  Effect.gen(function* query() {
     const sql = yield* SqlClient
     return yield* sql.unsafe<Row>(statement, parameters)
   }).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: db }))))
 
 // What the thread stores, row by row, for a comparison before and after a process that must change nothing.
 export const stored = (db: string, thread: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* stored() {
     const [row] = yield* query(db, "SELECT * FROM threads WHERE id = ?", [thread])
     const messages = yield* query(db, "SELECT * FROM messages WHERE thread_id = ? ORDER BY seq", [thread])
     const queue = yield* query(db, "SELECT * FROM queue WHERE thread_id = ? ORDER BY seq", [thread])

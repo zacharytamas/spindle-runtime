@@ -6,7 +6,8 @@ import { attempt } from "#conformance/scenarios/harness.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
-import { external, HandleExpired, originFlow, type WriteOrigin } from "#runtime/store/model.ts"
+import { external, HandleExpired, originFlow } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { childHandle, invoke, seedChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -20,7 +21,7 @@ const rows = SqlClient.use(
   (SELECT count(*) FROM files WHERE is_directory=0) files, (SELECT count(*) FROM files WHERE is_directory=1) dirs,
   (SELECT count(*) FROM file_chunks) chunks, (SELECT count(*) FROM queue) queued,
   (SELECT count(*) FROM messages) messages, (SELECT count(*) FROM threads) threads,
-  (SELECT count(*) FROM subagents) children, (SELECT count(*) FROM subagent_waits) waits`,
+  (SELECT count(*) FROM subagents) children, (SELECT count(*) FROM subagent_waits) waits`
 )
 
 it.effect("chunk lifetime follows the last copy after replacement and unlink of its source", () =>
@@ -35,7 +36,9 @@ it.effect("chunk lifetime follows the last copy after replacement and unlink of 
     const child = (yield* seedChild(id)).id
     // The two sources have equal bytes but independent content IDs. Each starts with two chunks.
     const paths = [path, parseFilePath("/other")]
-    for (const from of paths) yield* files.writeFile(id, from, data, mime, undefined, external)
+    for (const from of paths) {
+      yield* files.writeFile(id, from, data, mime, undefined, external)
+    }
     const sources = yield* sql<{
       path: string
       content_id: string
@@ -65,12 +68,12 @@ it.effect("chunk lifetime follows the last copy after replacement and unlink of 
       const content = yield* files.readFile(child, target, external)
       expect.assert(content)
       expect(new Uint8Array(yield* Effect.promise(() => crypto.subtle.digest("SHA-256", content)))).toEqual(
-        new Uint8Array(digest),
+        new Uint8Array(digest)
       )
       yield* files.unlinkFile(child, target, external)
       expect(yield* count()).toEqual([{ n: 0 }])
     }
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 it.effect("a regular file at the target /attachments refuses the copy and remains readable", () =>
@@ -93,29 +96,30 @@ it.effect("a regular file at the target /attachments refuses the copy and remain
     expect(content && new Uint8Array(content)).toEqual(Uint8Array.of(66))
     expect(sent.status).toBe("error")
     expect(sent.error).toContain("/attachments")
-  }).pipe(Effect.provide(treeSetup().layer)),
+  }).pipe(Effect.provide(treeSetup().layer))
 )
 
 // Observe the real store transaction. The handle expires as soon as both the copy and its admission
 // (or blocking wait) have reached SQL, whichever statement runs last.
 function cutAtCommit(operation: "create" | "relay") {
-  let copied = false,
-    admitted = false
+  let admitted = false,
+    copied = false
   let refusedByFence = false
   const recordRefusal = (error: unknown) =>
     Effect.sync(() => {
       refusedByFence ||= error instanceof HandleExpired
     })
-  const inserts: Array<{ sql: string; params: ReadonlyArray<unknown> }> = []
+  const inserts: { sql: string; params: ReadonlyArray<unknown> }[] = []
   const observe: Statement.Transformer = (statement) => {
     const [text, params] = statement.compile()
-    const sql = text.replaceAll('"', "").replace(/\s+/g, " ").trim()
+    const sql = text.replaceAll('"', "").replaceAll(/\s+/g, " ").trim()
     if (params.includes(path) && /\binsert\b.*\binto files\b.*\bselect\b.*\bfrom files\b/i.test(sql)) {
       copied = true
       inserts.push({ sql, params })
     }
-    if ((operation === "relay" ? /\binsert\s+into\s+queue\b/i : /\binsert\s+into\s+subagent_waits\b/i).test(sql))
+    if ((operation === "relay" ? /\binsert\s+into\s+queue\b/i : /\binsert\s+into\s+subagent_waits\b/i).test(sql)) {
       admitted = true
+    }
     return Effect.succeed(statement)
   }
   const expired = () => copied && admitted
@@ -133,9 +137,9 @@ function cutAtCommit(operation: "create" | "relay") {
             s
               .create(id, given, fenced(origin), ...rest)
               .pipe(Effect.provideService(Statement.CurrentTransformer, observe), Effect.tapError(recordRefusal)),
-        }),
-      ),
-    ),
+        })
+      )
+    )
   )
   const relay = Layer.effect(
     RunStore,
@@ -147,9 +151,9 @@ function cutAtCommit(operation: "create" | "relay") {
             s
               .admit(id, entry, claim, fenced(origin), ...rest)
               .pipe(Effect.provideService(Statement.CurrentTransformer, observe), Effect.tapError(recordRefusal)),
-        }),
-      ),
-    ),
+        })
+      )
+    )
   )
   const relationship = { agent: "asker", blocking: true, maxInstances: 1, initAttachmentsProperty: "files" }
   const services = operation === "create" ? Layer.provideMerge(create, inMemory) : Layer.provideMerge(relay, inMemory)
@@ -177,7 +181,7 @@ for (const kind of ["new child", "continued singleton", "subagent_message", "rel
       if (relay && child) {
         const target = yield* Effect.promise(() => childHandle(state, child))
         const outcome = yield* Effect.promise(() =>
-          attempt(() => target.queueMessage({ role: "user", content: "copy", attachments: [ref] })),
+          attempt(() => target.queueMessage({ role: "user", content: "copy", attachments: [ref] }))
         )
         expect(outcome).toBe("HandleExpired")
       } else {
@@ -194,14 +198,14 @@ for (const kind of ["new child", "continued singleton", "subagent_message", "rel
         const accepted = yield* Effect.promise(() =>
           call().then(
             (r) => r.status === "success",
-            () => false,
-          ),
+            () => false
+          )
         )
         expect(accepted).toBe(false)
       }
       expect(
         cut.expired(),
-        "the transaction must reach the file insert and the admission before the fence expires",
+        "the transaction must reach the file insert and the admission before the fence expires"
       ).toBe(true)
       expect(cut.refusedByFence()).toBe(true)
       expect(yield* rows).toEqual(before)

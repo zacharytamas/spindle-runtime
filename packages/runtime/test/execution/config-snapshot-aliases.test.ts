@@ -5,7 +5,8 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import { originOf, synchronously } from "#runtime/execution/call-context.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
-import { external, type Thread } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
@@ -39,24 +40,24 @@ const setup = {
 
 // The full set a relayed receipt reads for a thread that holds an inert text row its agent declares secret.
 const receiptSet = (thread: Thread) =>
-  Effect.gen(function* () {
+  Effect.gen(function* receiptSet() {
     const store = yield* ThreadStore
     yield* store.setEnv(thread.id, "PROJECT_LABEL", "inert-project-label", "text", external)
     const caller = yield* store.createThread({ agentId: "assistant" })
     const authority = yield* cross(
       { threadId: caller.id, origin: external, secrets: new Set(), names: new Set(), chain: [] },
-      yield* store.getThread(thread.id),
+      yield* store.getThread(thread.id)
     )
     const full = yield* synchronously(
       authority,
-      RunStore.use((runs) => runs.fullSet(originOf(authority))),
+      RunStore.use((runs) => runs.fullSet(originOf(authority)))
     )
     return [...full].sort()
   })
 
 // A handoff thread already stored with these spellings of its agent and its entry's prompt.
 const handedOff = (agentId: string, prompt: string) =>
-  Effect.gen(function* () {
+  Effect.gen(function* handedOff() {
     const store = yield* ThreadStore
     const thread = yield* store.createThread({ agentId })
     yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })
@@ -81,7 +82,7 @@ describe("stored alias identities", () => {
           const aliased = yield* receiptSet(yield* handedOff("/recipient", "/assistant"))
           expect(aliased).toContain(entryOnly)
           expect(aliased).toEqual(handoff)
-        }),
-      ),
+        })
+      )
   )
 })
