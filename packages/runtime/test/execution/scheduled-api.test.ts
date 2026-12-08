@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, defineHandler, type ThreadState } from "@standardagents/spec"
-import { Clock, Effect, Layer } from "effect"
+import { Clock, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -25,6 +25,7 @@ import {
   worker,
 } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { childHandle, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
+import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
 
 const snapshotArgs = () => {
   const received: string[][] = []
@@ -376,6 +377,73 @@ const relayedStuckSchema = () => {
   }).pipe(Effect.provide(worker({ stuck })))
 }
 
+// Fix round 3 recheck: once the schema accepts, the insert waits for the connection under the handle's deadline as any
+// relayed write does.
+const relayedHeldInsert = () => {
+  const entered = gate()
+  const go = gate()
+  const waits = z.object({ label: z.string() }).refine(async () => {
+    entered.release()
+    await go.opened
+    return true
+  })
+  const waiting = defineEffect("Waits to validate", waits, () => {})
+  return Effect.gen(function* () {
+    const thread = yield* createThread("assistant")
+    const clock = yield* Clock.Clock
+    const callback = new Callback(clock.monotonicTimeNanosUnsafe() + 250_000_000n, undefined, clock)
+    const control = (yield* ThreadSupervisor).control(thread.id)
+    const { state } = yield* atRest(thread, control, { learn: true, callback })
+    const child = yield* seedChild(thread.id, "assistant")
+    const handle = yield* Effect.promise(() => childHandle(state, child.id))
+    const receipt = attempt(() => handle.scheduleEffect("waiting", { label: "late" }))
+    yield* Effect.promise(() => entered.opened)
+    const held = yield* holdingConnection(
+      Effect.gen(function* () {
+        go.release()
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+        yield* TestClock.adjust("251 millis")
+        return yield* Effect.promise(() => Promise.race([receipt, Promise.resolve("pending")]))
+      }),
+    )
+    expect({ held, rows: yield* rowsOf(child.id) }).toEqual({ held: "HandleExpired", rows: [] })
+  }).pipe(Effect.provide(worker({ waiting })))
+}
+
+// Fix round 3 recheck: a tool whose run is aborted while its schedule's schema runs gets HandleExpired, not the run's
+// interruption.
+const abortedDuringSchema = () => {
+  const entered = gate()
+  const go = gate()
+  const done = gate()
+  let outcome = "not called"
+  const waits = z.object({ label: z.string() }).refine(async () => {
+    entered.release()
+    await go.opened
+    return true
+  })
+  const waiting = defineEffect("Waits to validate", waits, () => {})
+  const schedule = fnTool(async (s) => {
+    outcome = await attempt(() => s.scheduleEffect("waiting", { label: "aborted" }))
+    done.release()
+  })
+  const provider = new ScriptedProvider([calls("schedule"), { text: "done" }])
+  return Effect.gen(function* () {
+    const state = yield* own
+    const supervisor = yield* ThreadSupervisor
+    const send = yield* Effect.forkChild(supervisor.send(state.threadId, "start"))
+    yield* Effect.promise(() => entered.opened)
+    yield* supervisor.abortAll(true)
+    go.release()
+    yield* Effect.promise(() => done.opened)
+    yield* Fiber.await(send)
+    expect({ outcome, rows: yield* rowsOf(state.threadId) }).toEqual({ outcome: "HandleExpired", rows: [] })
+  }).pipe(
+    Effect.ensuring(Effect.sync(go.release)),
+    Effect.provide(worker({ waiting }, { provider, tools: { schedule } })),
+  )
+}
+
 // Fix round 1, F6: the schema validates its own copy, so a preprocessor that edits its input changes neither the stored
 // snapshot nor the run's one validation of it.
 const preprocessedArgs = () => {
@@ -617,6 +685,10 @@ describe("scheduled effect admission", () => {
   it.effect("a relayed schedule stores the arguments as they were at the call", relayedSnapshot)
 
   it.effect("a relayed schedule whose schema never settles rejects at the handle's deadline", relayedStuckSchema)
+
+  it.effect("a relayed schedule whose insert waits past the handle's deadline rejects at it", relayedHeldInsert)
+
+  it.effect("a tool aborted while its schedule's schema runs gets HandleExpired", abortedDuringSchema)
 
   it.effect("stores the snapshot the schema did not see and validates it once per run", preprocessedArgs)
 

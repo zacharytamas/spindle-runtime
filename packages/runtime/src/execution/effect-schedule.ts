@@ -103,16 +103,18 @@ export const effectMethods = (
       bridge.check()
       const call = taken(state, registry, name, args, delay)
       if (call instanceof Error) throw call
-      return bridge.run(
-        Effect.andThen(
-          // Fix round 3, F2: a validator that never settles holds no caller past the handle's deadline.
-          withinCall(
-            state,
-            Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
-          ),
-          runs.scheduleEffect(threadId, call, bridge.origin, state.secrets),
-        ),
+      // Fix round 3, F2: a validator that never settles holds no caller past the handle's deadline. The insert is its
+      // own call, so it waits for the connection under the handle's bound as any write does, and a validation that ends
+      // because the handle ended rejects with what ended it.
+      const validation = withinCall(
+        state,
+        Effect.tryPromise({ try: () => validated(call), catch: () => new InvalidArguments({ message: mismatch }) }),
       )
+      await bridge.run(validation).catch((error: unknown) => {
+        bridge.check()
+        throw error
+      })
+      return bridge.run(runs.scheduleEffect(threadId, call, bridge.origin, state.secrets))
     },
     getScheduledEffects: (name) =>
       name === undefined || typeof name === "string"
