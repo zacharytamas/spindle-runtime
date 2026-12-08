@@ -13,7 +13,14 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { invoke } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls } from "#runtime/test/execution/upward-fixtures.ts"
 import { appLayer, credential, json, missing, open } from "#runtime/test/server/app.ts"
-import { children, conflict, dayMicros, payload, posted } from "#runtime/test/server/bootstrap-fixtures.ts"
+import {
+  children,
+  conflict,
+  dayMicros,
+  invalidValues,
+  payload,
+  posted,
+} from "#runtime/test/server/bootstrap-fixtures.ts"
 import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -347,6 +354,49 @@ describe("bootstrap binding", () => {
       const writes = { first: flag("true"), later: flag("false") }
       expect(yield* restarted(optional, optional, ["BOOT_PIN"], writes)).toEqual(unbound)
     }),
+  )
+})
+
+describe("bootstrap activation", () => {
+  const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
+  const deep = { agent: "leaf", as: "deep", optional: "ENABLE_LEAF", immediate: { scopedEnv: ["LEAF_KEY"] } }
+  const layer = makeLayer({
+    provider: new ScriptedProvider([]),
+    agents: [defineAgent({ ...worker, sideA: { prompt: "notes", subagents: [deep] } }), leaf],
+    prompts: [notes],
+    side: { subagents: [{ ...relation, scopedEnv: ["ENABLE_LEAF"] }] },
+  })
+
+  it.live("an answer that switches on an immediate child asks for its names and keeps the request pending", () =>
+    Effect.gen(function* () {
+      const app = yield* open()
+      const { headers } = yield* credential
+      const answer = (r: Response) => Effect.map(json(r), (value) => [r.status, value])
+      const create = Effect.map(invoke(app.id, "subagent_create", payload()), (r) => requestId(r, ["ENABLE_LEAF"]))
+      const path = `variables/${yield* create}`
+      expect(yield* answer(yield* app.call(path, { headers }))).toEqual([
+        200,
+        { required: ["ENABLE_LEAF"], missing: ["ENABLE_LEAF"] },
+      ])
+      const enabled = yield* app.call(path, posted(headers, { ENABLE_LEAF: "yes" }))
+      expect(yield* answer(enabled)).toEqual([400, { error: { ...invalidValues.error, missing: ["LEAF_KEY"] } }])
+      expect([(yield* requests).map((row) => row.status), yield* children(app.id)]).toEqual([["pending"], []])
+      const key = crypto.randomUUID()
+      const boot = yield* app.call(path, posted(headers, { ENABLE_LEAF: "yes", LEAF_KEY: key }))
+      const [middle] = yield* children(app.id)
+      expect.assert(middle, "the complete answer booted no child")
+      expect(yield* answer(boot)).toEqual([201, { reference: middle.id }])
+      const [grandchild] = yield* children(middle.id)
+      expect.assert(grandchild, "the answer did not switch the immediate child on")
+      const store = yield* ThreadStore
+      expect([
+        (yield* store.getEnv(middle.id, "LEAF_KEY"))?.value,
+        (yield* store.getEnv(grandchild.id, "LEAF_KEY"))?.value,
+      ]).toEqual([undefined, key])
+      // The answer that leaves the child off boots at once.
+      const off = yield* app.call(`variables/${yield* create}`, posted(headers, { ENABLE_LEAF: "no" }))
+      expect([off.status, (yield* requests).map((row) => row.status)]).toEqual([201, ["consumed", "consumed"]])
+    }).pipe(Effect.provide(layer)),
   )
 })
 

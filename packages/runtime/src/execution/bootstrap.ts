@@ -100,18 +100,28 @@ const graphKey = (edges: ReadonlyArray<RequestEdge>) =>
   )
 
 // Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
-// undoes. Fix round 1, F1: undefined when the request's binding no longer holds, because the relationship was switched
-// off or the graph is not the one the refusal recorded, so nothing boots against declarations the request never saw.
-const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>) => (sql: SqlClient) =>
+// undoes, and the graph it read.
+const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>, sql: SqlClient) =>
   Effect.gen(function* () {
     const frame = prepared.frameFor(values)
-    if (!(yield* enabledAt(sql, prepared, frame))) return undefined
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
     const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
     yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
       Effect.catchTag("SubagentEnvRequired", () => Effect.void),
     )
-    return graphKey(frame.gaps.edges) === graphKey(request.scope.edges) ? frame.gaps : undefined
+    return frame.gaps
+  })
+
+// Fix round 1, F1: undefined when the request's binding no longer holds, because the relationship was switched off or
+// the graph is not the one the refusal recorded, so nothing boots against declarations the request never saw. Fix round
+// 2, F1: the binding is read without the request's values, as the refusal read it, so an edge that a value switches on
+// is no drift. The names come from a second walk with the values, which may need more of them.
+const walk = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>) => (sql: SqlClient) =>
+  Effect.gen(function* () {
+    if (!(yield* enabledAt(sql, prepared, prepared.frameFor(new Map())))) return undefined
+    const recorded = yield* graphOf(prepared, request, new Map(), sql)
+    if (graphKey(recorded.edges) !== graphKey(request.scope.edges)) return undefined
+    return values.size === 0 ? recorded : yield* graphOf(prepared, request, values, sql)
   })
 
 // Rule 45: GET's names. A staged value counts as given.
@@ -137,7 +147,7 @@ const planOf =
     const asking = prepared.relationship.declared.blocking === true && flowId !== null && flowId === request.ownerFlow
     return {
       policy: policyOf(prepared, frame, request, prepared.files),
-      bound: (sql: SqlClient) => Effect.map(walk(prepared, request, staged)(sql), (gaps) => gaps !== undefined),
+      bound: (sql: SqlClient) => Effect.map(walk(prepared, request, new Map())(sql), (gaps) => gaps !== undefined),
       wait: asking
         ? { waitId: crypto.randomUUID(), origin: { flowId, waiters: [flowId] }, secretNames: frame.secrets.names }
         : undefined,
