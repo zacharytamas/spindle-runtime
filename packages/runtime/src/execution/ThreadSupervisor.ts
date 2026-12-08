@@ -54,6 +54,7 @@ import {
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
@@ -237,6 +238,7 @@ const controlPoll = (deps: {
   readonly holderId: string
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
   readonly poll: Semaphore.Semaphore
+  readonly expireRequests: SubagentStore["Service"]["expireRequests"]
 }) =>
   Effect.gen(function* () {
     const { runStore, flows } = deps
@@ -246,6 +248,8 @@ const controlPoll = (deps: {
     yield* runStore.recoverLost()
     yield* deps.takeover
     yield* runStore.pruneHolders()
+    // Server design note defect 19: a bootstrap request past its stored deadline ends here, with no client poll.
+    yield* deps.expireRequests()
     for (const [threadId, run] of running)
       if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
     // Rule 34: each tick wakes the observers after its poll, so they read what it and other processes committed.
@@ -625,7 +629,16 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           relayedControl(authority, admit, terminate, statusOf, threadControl(authority.target.id)),
       })
 
-      const tick = controlPoll({ runStore, live, flows, holderId: holder.id, takeover: tree.takeover, poll })
+      const { expireRequests } = yield* SubagentStore
+      const tick = controlPoll({
+        runStore,
+        live,
+        flows,
+        holderId: holder.id,
+        takeover: tree.takeover,
+        poll,
+        expireRequests,
+      })
 
       yield* Effect.addFinalizer(() => {
         closing = true

@@ -10,6 +10,7 @@ import {
   requireThread,
   unyielding,
 } from "#runtime/store/database.ts"
+import { endRequests } from "#runtime/store/env-requests.ts"
 import {
   HandleExpired,
   KeyNotWellFormed,
@@ -184,6 +185,8 @@ export const makeThreadStore = (db: Database) => {
         const entry = handoffEntry && JSON.stringify(handoffEntry)
         yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded}, handoff_entry = ${entry}
           WHERE id = ${threadId}`
+        // Defect 19: a handoff ends the bootstrap requests the earlier agent left, even one back to the same agent.
+        yield* endRequests(sql, threadId)
         // K2 and R4: the origin is checked again last, before the commit.
         const late = yield* fence(threadId, yield* selectRun(threadId), origin)
         if (late) return yield* late
