@@ -1054,7 +1054,6 @@ export const atRest = (
       secrets,
       control,
       chain: options.chain,
-      namespace: options.namespace,
       ...(options.callback && { callback: options.callback }),
     }
     const hooks: HookScope = {
@@ -1062,7 +1061,8 @@ export const atRest = (
       secrets: secrets.values,
       stateFor: (hook, call) => makeThreadState({ ...base, from: hook.definition, hooks, call }),
     }
-    return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks }) }
+    // A hook's state resolves in its hook's namespace, and only the caller's own state in the given one.
+    return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks, namespace: options.namespace }) }
   })
 
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the
