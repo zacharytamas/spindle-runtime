@@ -173,6 +173,11 @@ export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
 export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
 export const queueHead = (sql: SqlClient, threadId: string) =>
   sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pendingIn(sql, threadId)} ORDER BY seq LIMIT 1`
+export const hasPending = (sql: SqlClient, threadId: string, watermark = 0) =>
+  Effect.map(
+    sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
+    (rows) => rows.length > 0,
+  )
 
 // The one insert of a queue row, a Database helper and never a store member (store/unfenced.test.ts). Ownership decision
 // 7: a new entry lets a thread whose start failed try again, so a delivery to a parent whose start failed does too.
