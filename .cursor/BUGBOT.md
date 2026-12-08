@@ -9,9 +9,9 @@
 - **Correctness & durability:** Logic bugs, race conditions, resource/handle leaks, broken interruption or error handling, and data loss.
 - **Normal-path secret leaks:** Secrets leaking into logs, stored records, diagnostics, system prompts, or runtime-generated errors.
 - **Clean-room violations:** Any import, dependency, or reference to `@standardagents/builder`, `@standardagents/cloudflare`, `@standardagents/openai`, `@standardagents/openrouter`, or other proprietary Standard Agents packages.
-- **Dynamic relative imports:** `import(expr)` where a variable could resolve to a relative path (Biome catches static relative imports, not variables).
+- **Dynamic relative imports:** `import(expr)` where a variable could resolve to a relative path (oxlint catches literal relative imports, not variables).
 - **Subprocess execution:** Child processes running source files must spawn `platformName` from `#platform` (not `"node"`) and pass `--conditions=spindle-source`.
 
 ## What to Ignore
-- Formatting, import sorting, and lint rules already enforced by `pnpm check` (Biome, GritQL rules in `packages/runtime/lint/`, and Effect language service).
+- Formatting, import sorting, and lint rules already enforced by `pnpm check` (oxfmt, oxlint with the rules in `packages/runtime/lint/`, and Effect language service).
 - Style nitpicks, naming preferences, or summary/praise comments. Keep comments concise and actionable.

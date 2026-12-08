@@ -1,12 +1,11 @@
 {
   "cSpell.words": ["standardagents", "Subprompt"],
-  "biome.requireConfiguration": true,
-  "editor.defaultFormatter": "biomejs.biome",
-  "[typescript]": { "editor.defaultFormatter": "biomejs.biome" },
-  "[json]": { "editor.defaultFormatter": "biomejs.biome" },
+  "oxc.enable": true,
+  "editor.defaultFormatter": "oxc.oxc-vscode",
+  "[typescript]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+  "[json]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
   "editor.codeActionsOnSave": {
     "source.sortImports": "never",
-    "source.fixAll.biome": "explicit",
-    "source.organizeImports.biome": "explicit"
+    "source.fixAll.oxc": "explicit"
   }
 }
