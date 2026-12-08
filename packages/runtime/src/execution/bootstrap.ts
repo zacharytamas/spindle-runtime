@@ -1,6 +1,7 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { itemsOf } from "#runtime/execution/crossing-files.ts"
 import { type EnvScope, flagEnabled } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren } from "#runtime/execution/immediate.ts"
@@ -41,6 +42,11 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
   const relationship = relationshipsOf(config).find((found) => found.name === request.relationship)
   const child = relationship && (yield* lookup("agent", relationship.declared.agent, agent))
   if (agent === undefined || relationship === undefined || child?.qualifiedName !== request.target) return undefined
+  // Fix round 2, F8: a request of the previous format names files in its arguments without the sealed selector, so no
+  // boot can copy exactly what its caller named. An ended request's input is empty.
+  const property = relationship.declared.initAttachmentsProperty
+  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments?.[property]).length > 0)
+    return undefined
   const control = (yield* ThreadSupervisor).control(thread.id)
   const known = new Set(yield* threads.classified(thread.id))
   const { hooks, secrets } = yield* atRest(thread, control, { learn: true, secrets: known })

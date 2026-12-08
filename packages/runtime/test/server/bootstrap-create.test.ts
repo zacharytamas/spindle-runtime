@@ -163,6 +163,30 @@ describe("bootstrap attachments", () => {
       expect(contents).toEqual(["meeting agenda"])
     }).pipe(Effect.provide(appLayer())),
   )
+
+  it.live("ends a request of the previous format, whose input names files without the sealed selector", () =>
+    Effect.gen(function* () {
+      const app = yield* open({}, "bootstrap_parent")
+      const { headers } = yield* credential
+      const parent = yield* stateAtRest(app.id)
+      yield* Effect.promise(() => parent.writeFile("/agenda.txt", "meeting agenda", "text/plain"))
+      const files = ["/agenda.txt"]
+      const id = requestId(
+        yield* invoke(app.id, "subagent_create", { ...payload(), arguments: { topic: "t", files } }),
+        ["BOOT_VALUE"],
+      )
+      // The previous build kept only the selector in the stored arguments.
+      yield* SqlClient.use(
+        (sql) => sql`UPDATE env_requests SET input_json = json_remove(input_json, '$.files') WHERE id = ${id}`,
+      )
+      const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
+      expect([boot.status, yield* json(boot)]).toEqual([409, conflict])
+      expect(yield* children(app.id)).toEqual([])
+      expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}" }])
+      const get = yield* app.call(`variables/${id}`, { headers })
+      expect([get.status, yield* json(get)]).toEqual([404, missing])
+    }).pipe(Effect.provide(appLayer())),
+  )
 })
 
 describe("bootstrap identity", () => {
