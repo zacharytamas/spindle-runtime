@@ -42,6 +42,8 @@ export default defineConfig({
     "unicorn/no-await-expression-member": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
+    // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
+    "no-plusplus": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
