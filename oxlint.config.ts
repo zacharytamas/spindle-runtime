@@ -74,6 +74,9 @@ export default defineConfig({
         // Off: the fix titles a describe with a function, and Vitest prints that function's runtime name. Functions
         // built by Effect.fn have none, so tests print as <anonymous>, and a rename renames the tests the ledger maps.
         "vitest/prefer-describe-function-title": "off",
+        // Off: node:sqlite returns rows with a null prototype, so toStrictEqual fails a row against an object literal on
+        // Node and passes on Bun. toEqual is right for rows, and code-built values already use toStrictEqual.
+        "vitest/prefer-strict-equal": "off",
       },
     },
     {
