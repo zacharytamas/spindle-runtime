@@ -4,7 +4,7 @@ import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
-import { classifiedOf } from "#runtime/store/classified.ts"
+import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import {
   afterCommit,
   type Database,
@@ -109,6 +109,9 @@ const admission = ({ sql, selectRun, fence }: Database) =>
         scheduled_at: scheduledAt,
         created_at: now,
       })}`
+      // Fix round 3, F1: as an admission does, the caller's set joins the tree's sealed classifications in this
+      // transaction, so the effect's run redacts what only the scheduling caller knew.
+      yield* classify(sql, threadId, (yield* fullSetOf(sql, origin)) ?? secrets.values)
       const late = yield* fence(threadId, row, origin)
       if (late) return yield* late
       return id

@@ -404,6 +404,19 @@ const sealedForTree = () =>
     expect({ refusal, rows: yield* rowsOf(root.threadId) }).toEqual({ refusal: "SecretInArguments", rows: [] })
   }).pipe(Effect.provide(worker()))
 
+// Fix round 3, F1: a schedule seals its caller's set on the tree as a queued message does, so the effect's later run,
+// which has no caller, still redacts a value only the scheduling handle knew.
+const sealsCallerSet = () =>
+  Effect.gen(function* () {
+    const root = yield* own
+    const child = yield* stateAtRest((yield* seedChild(root.threadId, "assistant")).id)
+    const sealed = crypto.randomUUID()
+    yield* Effect.promise(() => child.setEnv("KEY", sealed, { type: "secret" }))
+    expect(yield* ThreadStore.use((s) => s.classified(root.threadId))).not.toContain(sealed)
+    yield* Effect.promise(() => child.scheduleEffect("alarm", { label: "ordinary" }, 99_999))
+    expect(yield* ThreadStore.use((s) => s.classified(root.threadId))).toContain(sealed)
+  }).pipe(Effect.provide(worker()))
+
 const marker = "zq_secret_43809"
 const rejection = (call: () => Promise<unknown>) =>
   call().then(
@@ -586,6 +599,8 @@ describe("scheduled effect admission", () => {
   it.effect("refuses a value another handle classified before the insert", olderHandle)
 
   it.effect("refuses a value the tree's classifications sealed before the insert", sealedForTree)
+
+  it.effect("seals the scheduling caller's classified values on its tree", sealsCallerSet)
 
   it.effect("refuses a classified name and returns fixed text for an unknown name or a throwing schema", classifiedName)
 
