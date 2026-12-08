@@ -464,6 +464,30 @@ const classifiedWarning = () => {
   )
 }
 
+// Fix round 2, F8: a listed record is redacted with what its reader knows when it reads, through the thread's own state
+// and a relayed handle, for a value in the thread's classified rows and one only the tree's classifications hold. The
+// row keeps what it stored.
+const classifiedLater = () =>
+  Effect.gen(function* () {
+    const root = yield* own
+    const childId = (yield* seedChild(root.threadId, "assistant")).id
+    const state = yield* stateAtRest(childId)
+    const relay = yield* Effect.promise(() => childHandle(root, childId))
+    const sibling = yield* stateAtRest((yield* seedChild(root.threadId, "assistant")).id)
+    const sealed = crypto.randomUUID()
+    const args = { label: marker, nested: { [sealed]: sealed } }
+    const id = yield* Effect.promise(() => state.scheduleEffect(`${marker}_job`, args, 99_999))
+    yield* Effect.promise(() => state.setEnv("KEY", marker, { type: "secret" }))
+    yield* Effect.promise(() => sibling.setEnv("KEY", sealed, { type: "secret" }))
+    yield* Effect.promise(() => sibling.queueMessage({ role: "user", content: "ordinary" }))
+    const listed = yield* Effect.promise(() =>
+      Promise.all([state, relay].map((s) => s.getScheduledEffects(`${marker}_job`))),
+    )
+    const record = { id, name: "[redacted]_job", args: { label: "[redacted]", nested: { "[redacted]": "[redacted]" } } }
+    expect(listed).toEqual([[expect.objectContaining(record)], [expect.objectContaining(record)]])
+    expect(yield* rowsOf(childId)).toMatchObject([{ id, name: `${marker}_job`, args: JSON.stringify(args) }])
+  }).pipe(Effect.provide(worker({ [`${marker}_job`]: alarm() })))
+
 describe("scheduled effect admission", () => {
   it.effect("preserves nested args across the insert wait and after scheduleEffect resolves", snapshotArgs)
 
@@ -500,4 +524,6 @@ describe("scheduled effect admission", () => {
   it.effect("refuses a classified name and returns fixed text for an unknown name or a throwing schema", classifiedName)
 
   it.effect("redacts the effect's name in its warning with the classifications at the warning", classifiedWarning)
+
+  it.effect("redacts a listed name and arguments with the classifications at the read", classifiedLater)
 })

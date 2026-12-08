@@ -105,7 +105,7 @@ export const effectMethods = (
     },
     getScheduledEffects: (name) =>
       name === undefined || typeof name === "string"
-        ? bridge.read(runs.scheduledEffects(threadId, name))
+        ? bridge.read(runs.scheduledEffects(threadId, name, bridge.origin, state.secrets))
         : invalid("getScheduledEffects takes a string name"),
     removeScheduledEffect: (id) =>
       typeof id === "string"

@@ -1,9 +1,9 @@
 import type { ScheduledEffect } from "@standardagents/spec"
 import { Effect } from "effect"
-import type { SqlClient } from "effect/sql/SqlClient"
+import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
-import { holdsSecret, redactor } from "#runtime/execution/redact.ts"
+import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { classifiedOf } from "#runtime/store/classified.ts"
 import {
   type Database,
@@ -109,20 +109,28 @@ const admission = ({ sql, selectRun, fence }: Database) =>
 
 // Rule 39: inspection and cancellation of a thread's unclaimed rows.
 const inspection = ({ sql, selectRun, fence }: Database) => ({
-  scheduledEffects: Effect.fn("RunStore.scheduledEffects")(function* (threadId: string, name?: string) {
-    const rows = yield* sql<EffectRow>`SELECT id, name, args, scheduled_at, created_at FROM effects
-      WHERE thread_id = ${threadId} AND flow_id IS NULL ${name === undefined ? sql.literal("") : sql`AND name = ${name}`}
-      ORDER BY scheduled_at, created_at`
-    return rows.map(
-      (row): ScheduledEffect => ({
-        id: row.id,
-        name: row.name,
-        args: JSON.parse(row.args),
-        scheduledAt: row.scheduled_at,
-        createdAt: row.created_at,
-      }),
-    )
-  }, unyielding),
+  // Fix round 2, F8: as rule 13 projects a message, a record is redacted with everything the reader knows when it reads,
+  // so a name or an argument classified after the row was stored is not returned. The row keeps what it stored.
+  scheduledEffects: Effect.fn("RunStore.scheduledEffects")(
+    function* (threadId: string, name: string | undefined, origin: WriteOrigin, secrets: ChildSecrets) {
+      const rows = yield* sql<EffectRow>`SELECT id, name, args, scheduled_at, created_at FROM effects
+        WHERE thread_id = ${threadId} AND flow_id IS NULL ${name === undefined ? sql.literal("") : sql`AND name = ${name}`}
+        ORDER BY scheduled_at, created_at`
+      const redact = redactor(yield* knownAt(sql, threadId, secrets, origin))
+      return rows.map(
+        (row): ScheduledEffect => ({
+          id: row.id,
+          name: redact(row.name),
+          args: mapStrings(JSON.parse(row.args), redact, redact),
+          scheduledAt: row.scheduled_at,
+          createdAt: row.created_at,
+        }),
+      )
+    },
+    sql.withTransaction,
+    Effect.provideService(BeginTransaction, "BEGIN"),
+    unyielding,
+  ),
 
   // A claimed row is no longer the caller's to remove, so the answer is false once its run has started.
   removeScheduledEffect: Effect.fn("RunStore.removeScheduledEffect")(
