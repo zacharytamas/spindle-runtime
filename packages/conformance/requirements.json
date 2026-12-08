@@ -9531,5 +9531,45 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Packed thread endpoints are exported under `threadEndpoints` using endpoint keys like `status.get` or `admin/sync.post`."
+	},
+	{
+		"id": "specification:threads:7c3dbc13",
+		"page": "specification:threads",
+		"line": 279,
+		"section": "4. Effect Scheduling",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Effects are scheduled operations that run outside the normal tool execution context. Unlike tools which execute immediately during conversation, effects: Execute with their own ThreadState context"
+	},
+	{
+		"id": "specification:threads:d0927ca7",
+		"page": "specification:threads",
+		"line": 300,
+		"section": "4.1 Scheduling Effects",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `delay` | `number` | Delay in milliseconds (default: 0 for immediate) | Returns a unique effect ID (UUID) that can be used to cancel the effect."
+	},
+	{
+		"id": "specification:threads:40fcd8b0",
+		"page": "specification:threads",
+		"line": 306,
+		"section": "4.2 ScheduledEffect Record",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `id` | `string` | Unique effect ID (UUID) | | `name` | `string` | Effect name | | `args` | `Record<string, unknown>` | Arguments to be passed | | `scheduledAt` | `number` | Scheduled execution time (microseconds) | | `createdAt` | `number` | When effect was scheduled (microseconds) |"
+	},
+	{
+		"id": "specification:effects:99ec8f95",
+		"page": "specification:effects",
+		"line": 90,
+		"section": "3. Execution Semantics",
+		"level": "MAY",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Effect execution is runtime-managed and may occur after the invoking conversation has completed."
 	}
 ]
