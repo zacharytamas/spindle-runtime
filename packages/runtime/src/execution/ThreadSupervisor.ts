@@ -523,6 +523,10 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
+          // Rule 22 and M4-4 fix round 1, F1: a direct run, an effect's included, takes no model step and starts what it
+          // queued when it settles, so its own admission wakes too, and the start outlives this process.
+          const direct = live.get(threadId)
+          const wakes = wake || (direct?.directWatermark !== undefined && direct.flowId === originFlow(origin))
           const sent = send && selection.send(send)
           let seq = 0
           let release = () => {}
@@ -537,7 +541,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 origin,
                 send !== undefined,
                 [],
-                wake,
+                wakes,
                 sent?.human,
               ),
               (admitted) => {

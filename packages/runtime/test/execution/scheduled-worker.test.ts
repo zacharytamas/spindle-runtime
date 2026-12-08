@@ -8,7 +8,7 @@ import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { polls } from "#runtime/test/execution/durable-work-fixtures.ts"
+import { pending, polls } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { alarm, own, rowsOf, seedEffect, seedSchema, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
@@ -267,6 +267,47 @@ const quietDeadline = () =>
     expect((yield* busy).waiting).toBe(1)
   }).pipe(Effect.provide(worker()))
 
+// Fix round 1, F1: an effect's own queueMessage is a start obligation that outlives its process. A nested tool holds the
+// run open after the receipt, and an exit then settles it without the run's local restart.
+const durableAdmission = () => {
+  const entered = gate()
+  const release = gate()
+  const provider = new ScriptedProvider([{ text: "follow-up" }])
+  const hold = defineTool({
+    description: "Hold the run open",
+    execute: async () => {
+      entered.release()
+      await release.opened
+      return ok("held")
+    },
+  })
+  const effect = alarm(async (s) => {
+    await s.queueMessage({ role: "user", content: "from the alarm" })
+    s.invokeTool("hold", {}).catch(() => undefined)
+    await entered.opened
+  })
+  return Effect.gen(function* () {
+    const state = yield* own
+    yield* seedEffect(state.threadId)
+    yield* polls
+    expect(yield* rowsOf(state.threadId)).toEqual([])
+    expect(yield* pending(state.threadId)).toEqual([{ wake: 1, content: "from the alarm" }])
+    yield* ThreadSupervisor.use((s) => s.abortAll(true))
+    release.release()
+    yield* settled(state.threadId)
+    expect(provider.requests).toHaveLength(0)
+    yield* polls
+    yield* settled(state.threadId)
+    expect({ requests: provider.requests.length, pending: yield* pending(state.threadId) }).toEqual({
+      requests: 1,
+      pending: [],
+    })
+  }).pipe(
+    Effect.ensuring(Effect.sync(release.release)),
+    Effect.provide(worker({ alarm: effect }, { provider, tools: { hold } })),
+  )
+}
+
 describe("scheduled effect worker", () => {
   it.effect("migration 0022 creates the effect record and the due and thread indexes", migration)
 
@@ -286,4 +327,6 @@ describe("scheduled effect worker", () => {
     "the quiet snapshot counts the alarm at its deadline and excludes it one microsecond earlier",
     quietDeadline,
   )
+
+  it.effect("the effect's queued message starts the thread after an exit that follows the receipt", durableAdmission)
 })
