@@ -47,7 +47,7 @@ export const seedPending = Effect.fn(function* (parent: string, owner: string | 
   return row
 })
 
-export const statusOf = (id: string) =>
+export const requestStatus = (id: string) =>
   SqlClient.use(
     (sql) => sql<{ status: string; sealed_values: string | null }>`
     SELECT status, sealed_values FROM env_requests WHERE id=${id}`,

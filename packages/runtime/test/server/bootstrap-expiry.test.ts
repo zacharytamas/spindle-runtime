@@ -7,7 +7,7 @@ import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { appLayer, credential, json, missing, open } from "#runtime/test/server/app.ts"
-import { children, conflict, gone, posted, staged, statusOf } from "#runtime/test/server/bootstrap-fixtures.ts"
+import { children, conflict, gone, posted, requestStatus, staged } from "#runtime/test/server/bootstrap-fixtures.ts"
 
 describe("bootstrap expiry", () => {
   it.effect("expires on the stored deadline and erases the envelope without a client poll", () =>
@@ -18,9 +18,9 @@ describe("bootstrap expiry", () => {
       const deadline = ((yield* Clock.currentTimeMillis) + 4000) * 1000
       yield* SqlClient.use((sql) => sql`UPDATE env_requests SET expires_at=${deadline} WHERE id=${row.id}`)
       yield* TestClock.adjust("3 seconds")
-      expect(yield* statusOf(row.id)).toEqual([{ status: "pending", sealed_values: row.envelope }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: row.envelope }])
       yield* TestClock.adjust("3 seconds")
-      expect(yield* statusOf(row.id)).toEqual([{ status: "expired", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "expired", sealed_values: null }])
       const path = `variables/${row.id}`
       const get = yield* app.call(path, { headers })
       const post = yield* app.call(path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
@@ -55,7 +55,7 @@ describe("bootstrap owner changes", () => {
         } else yield* runs.terminate(app.id, external)
         const post = yield* app.call(path, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
         const later = yield* app.call(path, { headers })
-        expect(yield* statusOf(row.id)).toEqual([{ status: "expired", sealed_values: null }])
+        expect(yield* requestStatus(row.id)).toEqual([{ status: "expired", sealed_values: null }])
         expect([get.status, yield* json(get)]).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
         if (event === "handoff" || event === "replacement") expect(post.status).toBe(409)
         else expect([409, 410]).toContain(post.status)
@@ -81,7 +81,7 @@ describe("bootstrap owner changes", () => {
       expect(yield* ThreadStore.use((s) => s.getThread(app.id))).toMatchObject({
         status: { state: "failed", reason: "execution_lost" },
       })
-      expect([yield* statusOf(older.id), yield* statusOf(atRest.id), yield* statusOf(own.id)]).toEqual([
+      expect([yield* requestStatus(older.id), yield* requestStatus(atRest.id), yield* requestStatus(own.id)]).toEqual([
         [{ status: "pending", sealed_values: older.envelope }],
         [{ status: "pending", sealed_values: atRest.envelope }],
         [{ status: "expired", sealed_values: null }],

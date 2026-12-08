@@ -23,9 +23,9 @@ import {
   invalidValues,
   posted,
   requestCipher,
+  requestStatus,
   seedPending,
   staged,
-  statusOf,
 } from "#runtime/test/server/bootstrap-fixtures.ts"
 
 const prepare = Effect.fn(function* (options?: Options) {
@@ -93,7 +93,7 @@ describe("bootstrap routes", () => {
           body: wire,
         })
         expect(yield* reply(response)).toEqual([400, invalidValues])
-        expect(yield* statusOf(row.id)).toEqual([{ status: "pending", sealed_values: null }])
+        expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
         expect(yield* children(app.id)).toEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
@@ -113,7 +113,7 @@ describe("bootstrap routes", () => {
       expect.assert(child, "the staged answer booted no child")
       expect(yield* reply(boot)).toEqual([201, { reference: child.id }])
       expect(yield* secretAt(child.id)).toBe(value)
-      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -145,7 +145,7 @@ describe("bootstrap transfer", () => {
         undefined,
         value,
       ])
-      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       expect(yield* reply(yield* app.call(path, { headers }))).toEqual([404, missing])
     }).pipe(Effect.provide(appLayer())),
   )
@@ -174,7 +174,7 @@ describe("bootstrap atomicity", () => {
         [409, conflict],
       ])
       expect(yield* secretAt(child.id)).toBe(replies[0].status === 201 ? a : b)
-      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
   )
 
@@ -186,7 +186,7 @@ describe("bootstrap atomicity", () => {
       yield* sql`CREATE TABLE blocked(n INTEGER REFERENCES allowed(n) DEFERRABLE INITIALLY DEFERRED)`
       yield* sql`CREATE TRIGGER abort_boot AFTER INSERT ON subagents BEGIN INSERT INTO blocked VALUES(1); END`
       const failed = yield* post()
-      expect(yield* statusOf(row.id)).toEqual([{ status: "pending", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
       expect(yield* children(app.id)).toEqual([])
       expect(yield* sql`SELECT * FROM queue`).toEqual([])
       expect(yield* sql`SELECT * FROM thread_env`).toEqual([])
@@ -195,7 +195,7 @@ describe("bootstrap atomicity", () => {
       expect(yield* children(app.id), "one committed child after removing the fault").toHaveLength(1)
       expect(yield* reply(failed)).toEqual([500, body("internal_error", "Internal server error.")])
       expect(retried.status).toBe(201)
-      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -238,7 +238,7 @@ describe("bootstrap confidentiality", () => {
       expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toEqual({ BOOT_VALUE: value })
       const other = yield* Effect.promise(() => requestCipher(crypto.randomUUID(), processKey))
       yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow())
-      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       const outputs = yield* Effect.forEach([before, rejected, failed, accepted, replay, after], reply, {
         concurrency: 1,
       })
