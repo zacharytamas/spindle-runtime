@@ -65,7 +65,6 @@ This section checks the work against the list the operator accepted on 2026-11-2
   - A message stored while it is being generated: `specification:threads/messages:2d964c36`.
   - Status changes without polling: `specification:threads/execution-state:ff3ed10f`.
   - Telling the user a child's required hooks: `specification:agents:33001fe2`.
-- **Open.** Whether the official client may be used for tests, once its license is checked against the clean-room rule.
 
 ### M6, code execution
 
@@ -109,7 +108,6 @@ Two things are outside the ledger, and no milestone owes them either. Neither on
 
 ## Decisions the operator owes
 
-- **The official client.** Whether it may test M5, once its license is checked against the clean-room rule.
 - **Takeover scope.** Today a command's quiet wait counts work that takeover started outside the subtree it addressed. Takeover could be narrowed to that subtree instead. This was left for the operator on a Codex thread in PR #60.
 
 ## Follow-up list
