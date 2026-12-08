@@ -1,7 +1,7 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { history, ok, rolesFor, type Scenario, SIDES, using } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { contents } from "#conformance/scenarios/messages/fixtures.ts"
 

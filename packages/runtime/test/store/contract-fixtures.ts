@@ -6,8 +6,8 @@ import { FileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Effect.provide reuses a layer that an enclosing provide already built, so a nested store would share its connection.

@@ -1,7 +1,6 @@
 import type { FileChunk, ThreadState, WriteFileOptions } from "@standardagents/spec"
 import { Context, Effect, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
-import { FileStore, tooLarge, transactionBytes } from "#runtime/store/FileStore.ts"
 import {
   child,
   type FilePath,
@@ -11,6 +10,7 @@ import {
   segmentProblem,
   toFilePath,
 } from "#runtime/store/file-path.ts"
+import { FileStore, tooLarge, transactionBytes } from "#runtime/store/FileStore.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { invalid, ValueNotJson, type WriteOrigin } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"

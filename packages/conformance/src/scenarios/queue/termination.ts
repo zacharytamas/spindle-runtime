@@ -1,6 +1,5 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   gate,
@@ -12,6 +11,7 @@ import {
   using,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { echo } from "#conformance/scenarios/queue/fixtures.ts"
 

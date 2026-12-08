@@ -11,8 +11,8 @@ import {
   type ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"

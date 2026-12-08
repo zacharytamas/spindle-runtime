@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { spanned } from "#runtime/execution/call-context.ts"
-import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
+import type { Execution, ExecutionWork } from "#runtime/execution/Execution.ts"
 import { makeHistory } from "#runtime/execution/history.ts"
 import { strictHooks } from "#runtime/execution/hooks.ts"
 import { announceImmediate } from "#runtime/execution/immediate.ts"
@@ -15,8 +15,8 @@ import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // What the supervisor adds to a child's run: its initialization before the first take, and its output's label.

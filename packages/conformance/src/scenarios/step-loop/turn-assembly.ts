@@ -9,7 +9,6 @@ import {
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   gate,
@@ -26,6 +25,7 @@ import {
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
   const { human: humanRole, model: modelRole } = rolesFor(humanOn)

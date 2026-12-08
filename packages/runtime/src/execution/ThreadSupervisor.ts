@@ -10,8 +10,8 @@ import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.t
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
-import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
+import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import {
   crossedLabel,
@@ -54,8 +54,8 @@ import {
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
-import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 

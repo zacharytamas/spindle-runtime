@@ -59,7 +59,7 @@ export const responses = (wire: string) => {
       body = wire.slice(at, at + Number(field("content-length") ?? 0))
       at += body.length
     }
-    for (let size = 1; chunked && size > 0; ) {
+    for (let size = 1; chunked && size > 0;) {
       const line = wire.indexOf("\r\n", at)
       size = Number.parseInt(wire.slice(at, line), 16)
       body += wire.slice(line + 2, line + 2 + size)

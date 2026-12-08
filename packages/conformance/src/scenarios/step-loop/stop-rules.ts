@@ -2,7 +2,6 @@ import { defineTool, type Message, type ThreadState } from "@standardagents/spec
 import { expect } from "vitest"
 import { z } from "zod"
 import type { DriverRunOutcome } from "#conformance/RuntimeDriver.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   firstToolResult,
   ok,
@@ -13,6 +12,7 @@ import {
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S17: Scenario = {
   name: "S17 stops a turn on a text response without tool calls and only then, unless stopOnResponse is false",

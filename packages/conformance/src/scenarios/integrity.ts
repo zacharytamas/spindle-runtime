@@ -1,6 +1,5 @@
 import { defineHook, defineTool, type LLMMessage, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   firstToolResult,
@@ -13,6 +12,7 @@ import {
   stubTool,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const CANARY = "sk-canary-0042"
 

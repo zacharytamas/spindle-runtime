@@ -3,7 +3,6 @@ import { defineHook, defineTool, type Message, type ThreadState } from "@standar
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { expectTypeOf } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   history as historyOf,
   ok,
@@ -14,6 +13,7 @@ import {
   using,
 } from "#conformance/scenarios/harness.ts"
 import { dualProject, forceTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { copyMessage, makeHistory } from "#runtime/execution/history.ts"

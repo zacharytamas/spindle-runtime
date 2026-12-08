@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { DecisionResult } from "@standardagents/spec"
 import { Effect } from "effect"
-import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { attempt } from "#conformance/scenarios/harness.ts"
+import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import {
   adapter,
   answer,

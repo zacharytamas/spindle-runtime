@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "semi": false,
+  "sortPackageJson": false,
+  "sortImports": {
+    "newlinesBetween": false,
+    "partitionByNewline": true
+  },
+  "ignorePatterns": [
+    "**/*.md",
+    "packages/conformance/requirements.json",
+    "packages/conformance/ledger.json",
+    "packages/conformance/fixtures/hello-world/agents/**"
+  ]
+}

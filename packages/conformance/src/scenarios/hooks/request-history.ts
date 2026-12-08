@@ -1,7 +1,7 @@
 import { defineHook, type LLMMessage } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { history, rolesFor, type Scenario, type Setup, SIDES, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
 

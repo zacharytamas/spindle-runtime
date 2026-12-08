@@ -1,9 +1,9 @@
 import { definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { handlerOf, sendWith, usingHandler, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
 import { ok, type Scenario, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
 import { forceTool } from "#conformance/scenarios/sides/fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const NOT_RUN = "Spindle did not run this call, because the execution was stopped before the call started."
 

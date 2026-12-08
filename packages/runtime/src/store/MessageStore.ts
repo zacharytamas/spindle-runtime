@@ -16,8 +16,8 @@ import {
   type ThreadHistory,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { projected } from "#runtime/store/SubagentStore.ts"
 import { type MessageRow, messageColumns, messageRow, stored, toMessage } from "#runtime/store/schema.ts"
+import { projected } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 
 const isCount = Schema.is(Schema.Natural)
@@ -149,10 +149,8 @@ export const makeMessageStore = (db: Database) => {
             rows: rows.map((row) => ({ message: toMessage(row), seq: row.seq, callerSeq: row.caller_seq })),
           }
         }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), (read) =>
-          Effect.zipWith(
-            Effect.serviceOption(sql.transactionService),
-            read,
-            (outer, history): ThreadHistory => (Option.isSome(outer) ? { ...history, revision: null } : history),
+          Effect.zipWith(Effect.serviceOption(sql.transactionService), read, (outer, history): ThreadHistory =>
+            Option.isSome(outer) ? { ...history, revision: null } : history,
           ),
         ),
       unyielding,

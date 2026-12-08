@@ -33,8 +33,8 @@ import {
 import { Registry } from "#runtime/registry/service.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { ValueNotJson } from "#runtime/store/model.ts"
-import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 

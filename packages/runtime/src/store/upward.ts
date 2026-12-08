@@ -7,8 +7,8 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { type Database, fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
-import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
 import { stored, text, textColumn } from "#runtime/store/schema.ts"
+import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.

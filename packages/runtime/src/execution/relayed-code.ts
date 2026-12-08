@@ -179,13 +179,10 @@ const takePatch = (
   if (content !== undefined && typeof content !== "string") return invalidInput("content must be a string")
   if (metadata !== undefined && !isRecord(metadata)) return invalidInput("metadata must be an object")
   const plain = metadata === undefined ? Result.succeed(undefined) : plainMetadata(metadata, secrets)
-  return Result.map(
-    plain,
-    (taken): MessageUpdates => ({
-      ...(content !== undefined && { content }),
-      ...(taken !== undefined && { metadata: taken }),
-    }),
-  )
+  return Result.map(plain, (taken): MessageUpdates => ({
+    ...(content !== undefined && { content }),
+    ...(taken !== undefined && { metadata: taken }),
+  }))
 }
 
 // Rule C36: what a relayed update stores is redacted again with the full set its transaction reads.

@@ -29,8 +29,8 @@ import {
   startRun,
 } from "#runtime/scripts/store-fixtures.ts"
 import { startObligation } from "#runtime/store/database.ts"
-import { FileStore } from "#runtime/store/FileStore.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
+import { FileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, type NewMessage, tookThread, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"

@@ -270,12 +270,10 @@ export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition, "
 
 function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
   if (target.value.exposeAsTool !== true) return `Agent ${target.qualifiedName} does not set exposeAsTool`
-  if (
-    !(
-      (source.sideA?.human === true && target.value.sideA?.human === true) ||
-      (source.sideB?.human === true && target.value.sideB?.human === true)
-    )
-  )
+  if (!(
+    (source.sideA?.human === true && target.value.sideA?.human === true) ||
+    (source.sideB?.human === true && target.value.sideB?.human === true)
+  ))
     return `Handoff to ${target.qualifiedName} needs a matching human side`
 }
 

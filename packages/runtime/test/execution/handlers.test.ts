@@ -3,7 +3,6 @@ import { defineHook, definePrompt, defineTool, type HandlerDefinition, type Thre
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   type HandlerRunOutcome,
   type HandlerSetup,
@@ -11,6 +10,7 @@ import {
   handlerProject,
 } from "#conformance/scenarios/handlers/fixtures.ts"
 import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"

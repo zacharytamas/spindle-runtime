@@ -1,6 +1,5 @@
 import { defineHook, definePrompt, defineTool, type Message, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   executionSnapshot,
   handlerOf,
@@ -9,6 +8,7 @@ import {
   usingHandler,
 } from "#conformance/scenarios/handlers/fixtures.ts"
 import { callsOf, history, ok, type Scenario, sideOf, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const HD01: Scenario = {
   name: "HD01 (rules 1, 2, 4, 5, 19, 20, 22, 32) delivers full persisted Messages on handler x human and human x handler with zero steps, empty promptPath, and no auto-reply",

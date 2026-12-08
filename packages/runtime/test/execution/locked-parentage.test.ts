@@ -10,8 +10,8 @@ import {
   type ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { attempt, holding, ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { TEXT_FIELDS } from "#runtime/execution/hooks.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"

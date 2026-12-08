@@ -1,7 +1,7 @@
 import type { AgentDefinition, ProviderTool, SubagentRelationship, ToolArgs } from "@standardagents/spec"
 import { Effect } from "effect"
-import type { Execution } from "#runtime/execution/Execution.ts"
 import { type EnvScope, flagEnabled, type Secrets } from "#runtime/execution/env.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
 import { scopeFor, type ToolEnvironment } from "#runtime/execution/tools.ts"
 import {
   assignedAgent,

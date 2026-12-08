@@ -44,7 +44,6 @@ import {
   type ThreadNotFound,
   type WriteOrigin,
 } from "#runtime/store/model.ts"
-import { type ChildSecrets, classifiedAt, projected } from "#runtime/store/SubagentStore.ts"
 import {
   decodeQueued,
   isAttachmentRef,
@@ -61,6 +60,7 @@ import {
   toStatus,
   toThread,
 } from "#runtime/store/schema.ts"
+import { type ChildSecrets, classifiedAt, projected } from "#runtime/store/SubagentStore.ts"
 import { upward } from "#runtime/store/upward.ts"
 import { failedDeliveryText, waits } from "#runtime/store/waits.ts"
 

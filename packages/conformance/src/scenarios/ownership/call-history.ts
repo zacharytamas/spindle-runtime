@@ -1,6 +1,5 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   firstToolResult,
@@ -14,6 +13,7 @@ import {
   toolResults,
   usingPeer,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { contents, noop } from "#conformance/scenarios/ownership/fixtures.ts"
 

@@ -12,7 +12,6 @@ import { Clock, Duration, Effect, Fiber, Layer } from "effect"
 import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   firstToolResult,
@@ -23,6 +22,7 @@ import {
   type Setup,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"

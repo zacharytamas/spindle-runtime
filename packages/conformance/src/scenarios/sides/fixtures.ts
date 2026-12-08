@@ -9,8 +9,8 @@ import {
   type ThreadState,
 } from "@standardagents/spec"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
-import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
+import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export interface DualSetup {
   readonly providerA: ScriptedProvider

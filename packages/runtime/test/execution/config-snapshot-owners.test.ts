@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
 import { ConfigProvider, Effect } from "effect"
 import { z } from "zod"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 
 // Quality review finding 1: a prompt's owners share its handoff entry, so its target is prepared for the entry once.

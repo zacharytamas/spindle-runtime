@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineProvider, defineTool, type PromptDefinition, providerEnv, type ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
 import {
   attempt,
@@ -16,6 +15,7 @@ import {
   using,
   usingPeer,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
