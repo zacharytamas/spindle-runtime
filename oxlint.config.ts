@@ -71,6 +71,9 @@ export default defineConfig({
         ],
         // A scenario test checks several facets of one run. Past 10, split the test or exempt its file with a reason.
         "vitest/max-expects": ["error", { max: 10 }],
+        // expect(value, message) reports a failure with context, such as a process's stderr. The rule accepts only a literal
+        // message by default, and the type check keeps the message a string.
+        "vitest/valid-expect": ["error", { maxArgs: 2 }],
         // Off: the fix titles a describe with a function, and Vitest prints that function's runtime name. Functions
         // built by Effect.fn have none, so tests print as <anonymous>, and a rename renames the tests the ledger maps.
         "vitest/prefer-describe-function-title": "off",
