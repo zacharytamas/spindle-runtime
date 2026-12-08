@@ -1,4 +1,4 @@
-// Spindle's own oxlint rules. .oxlintrc.json scopes each rule to the folders it guards.
+// Spindle's own oxlint rules. oxlint.config.ts scopes each rule to the folders it guards.
 
 const rule = (create) => ({ create })
 

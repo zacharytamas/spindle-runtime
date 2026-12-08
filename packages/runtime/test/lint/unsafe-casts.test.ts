@@ -36,7 +36,9 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
-    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(scratch, ".oxlintrc.json"))
+    yield* fs.copyFile(path.join(root, "oxlint.config.ts"), path.join(scratch, "oxlint.config.ts"))
+    // The config imports the Ultracite presets, which resolve from the repository's node_modules.
+    yield* fs.symlink(path.join(root, "node_modules"), path.join(scratch, "node_modules"))
     yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
       sources,

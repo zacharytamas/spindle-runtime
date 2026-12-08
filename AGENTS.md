@@ -24,7 +24,7 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 
 - `pnpm check` runs the ignored-file check, oxfmt, oxlint, the Effect language service type check, Vitest, the requirement check, and the ledger check. `bun --bun run check` runs the same steps under Bun.
 - Effect language service rules configured in `tsconfig.json` are enforced as errors. Fix each finding at its source; `packages/runtime/test/lint/effect-diagnostics.test.ts` rejects `@effect-diagnostics` suppression comments.
-- oxlint runs the Spindle rules in `packages/runtime/lint/spindle.mjs`, and `.oxlintrc.json` scopes each rule to its folders. Check an array with `everyIndex` or `someIndex`, because `every` and `some` skip the holes of a sparse array that user code returned. Format a thrown value with `describeCause`, because `String()` and a `message` getter can throw again. These helpers live in `packages/runtime/src/untrusted.ts`, the only file the rules exempt.
+- oxlint runs the Spindle rules in `packages/runtime/lint/spindle.mjs`, and `oxlint.config.ts` scopes each rule to its folders. Check an array with `everyIndex` or `someIndex`, because `every` and `some` skip the holes of a sparse array that user code returned. Format a thrown value with `describeCause`, because `String()` and a `message` getter can throw again. These helpers live in `packages/runtime/src/untrusted.ts`, the only file the rules exempt.
 - `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the runtime, as in `|bun|`.
 - `pnpm build` writes `packages/runtime/dist`. `node packages/runtime/dist/cli/main.js --version` prints the platform.
 
