@@ -61,6 +61,11 @@ it.live(
           issue: /--tool-timeout takes a number/,
         },
         {
+          cmd: ["chat", "assistant", "--thread", crypto.randomUUID()],
+          more: ["--tool-timeout", "hold=1", "--tool-timeout", "hold=2"],
+          issue: /sets the limit for a tool twice/,
+        },
+        {
           cmd: ["run", "assistant", "-m", "go"],
           more: ["--script", at("missing.json")],
           issue: /cannot read the script/,

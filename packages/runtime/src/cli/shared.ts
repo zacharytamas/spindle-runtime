@@ -293,7 +293,8 @@ const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string
       const label = JSON.stringify(name)
       if (!names.has(name))
         return yield* fail(`--tool-timeout names no tool in this project${echo ? ` called ${label}` : ""}`)
-      if (Object.hasOwn(named, name)) return yield* fail(`--tool-timeout sets the limit for ${label} twice`)
+      if (Object.hasOwn(named, name))
+        return yield* fail(`--tool-timeout sets the limit for ${echo ? label : "a tool"} twice`)
       named[name] = millis
     }
   }
