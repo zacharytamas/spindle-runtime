@@ -72,3 +72,13 @@ Run every step of `pnpm check` directly, then the Bun suite:
 - **Bun suite:** `bun --bun node_modules/vitest/vitest.mjs run`
 
 No ledger entry changes.
+
+## After the build
+
+Claude Opus 5.5 built all three. 2300 tests in 180 files pass on Node and on Bun.
+
+- **C1.** The limit is 64 levels, counting the result itself (`PLAIN_DEPTH` in `decide-receipt.ts`). `plainJson` alone overflows at about 1,777 levels on Node and 8,400 on Bun, and real answers sit two or three levels deep. The screen and the schema decode needed no change. A result at the limit, nested inside a score legend, passes both.
+  - **The test.** `test/execution/decide-result.test.ts` failed first on both runtimes. A result 100,000 levels deep and one a level past the limit each reject with `DecisionFailed`. One at the limit is returned, and the handle's next decision runs.
+- **C2.** `store/trees.ts` holds the tree queries and claims. They are `rootFacts`, `treeRoot`, `holdTrees`, `cascade`, `subtreeBusy`, `treeObligations`, `claiming`, `claim`, `claimDirect` and `claimStart`. `makeRunStore` spreads them back in. `hasPending` moved beside `pendingIn` in `database.ts`, since both `claim` and `settle` use it. `RunStore.ts` went from 1,060 lines to 839. `admit` stays, because it admits an entry rather than claiming a run.
+- **C3.** The read without a name used a temporary B-tree. `ORDER BY name` sorted by the decoding `CASE` expression aliased `name`, not the table's column. The builder named the column (`ORDER BY thread_env.name`) instead of moving the sort into `listEnv`. The brief's approach would have needed a sort in `listEnv`, and this one is a one-word change, so the lead kept it. Both forms now search the primary key and sort nothing, on SQLite 3.51.3 (Node) and 3.54.0 (Bun).
+  - **One order changed.** A name holding a NUL byte now lists in byte order, where before it listed last. No caller in `src` depends on the order. `test/store/thread-env.test.ts` pins it.
