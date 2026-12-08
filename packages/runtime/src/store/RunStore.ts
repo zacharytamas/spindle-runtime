@@ -358,6 +358,10 @@ const rootFacts = (sql: SqlClient, threadId: string) =>
     }),
   )
 
+// Server rule 23 and bootstrap fix round 2, F6: the root that a claim of this thread would read, for work outside one.
+const treeRoot = (sql: SqlClient) =>
+  Effect.fn("RunStore.treeRoot")((threadId: string) => rootFacts(sql, threadId), unyielding)
+
 // Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until a
 // human's next send to the tree. It returns each thread's root with the sequence of the send that last cleared it,
 // which tells the stopping process's claims whether a later send and stop replaced its hold (fix round 1, item 5).
@@ -717,8 +721,7 @@ export const makeRunStore = (db: Database) => {
     ),
 
     holdTrees: holdTrees(sql),
-    // Server rule 23 and bootstrap fix round 2, F6: the root that a claim of this thread would read, for work outside one.
-    treeRoot: Effect.fn("RunStore.treeRoot")((threadId: string) => rootFacts(sql, threadId), unyielding),
+    treeRoot: treeRoot(sql),
 
     ...crossingReads(db),
 
