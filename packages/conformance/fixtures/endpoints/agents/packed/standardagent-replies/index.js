@@ -47,8 +47,23 @@ export const threadEndpoints = {
             value.self = value
             return value
           }
+          // M4-4 fix round 1, F4: the controller's own package resolves the names it schedules, on its thread or a child.
+          case "schedule": {
+            const child = url.searchParams.get("child")
+            const target = child === null ? env.state : await env.state.getChildThread(child)
+            const call = (name) =>
+              target.scheduleEffect(name, { key: crypto.randomUUID() }, 100000).then(
+                () => "scheduled",
+                (error) => error._tag,
+              )
+            return { local: await call("alarm"), qualified: await call("replies/alarm") }
+          }
         }
       },
       { access: "public" },
     ),
+}
+
+export const effects = {
+  alarm: async () => (await import("../../effects/alarm.ts")).default,
 }

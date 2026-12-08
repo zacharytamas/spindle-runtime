@@ -1,6 +1,7 @@
 import type {
   ExecutionState,
   Message,
+  NamespaceContext,
   QueueMessageInput,
   SubagentRegistryEntry,
   ThreadState,
@@ -18,6 +19,7 @@ import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
+import { effectMethods } from "#runtime/execution/effect-schedule.ts"
 import {
   type EnvScope,
   learnRow,
@@ -65,7 +67,7 @@ import {
   otherSide,
   SetupError,
 } from "#runtime/execution/turn.ts"
-import type { Definition } from "#runtime/registry/definition.ts"
+import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
@@ -224,6 +226,8 @@ export interface StateContext {
   readonly execution: ExecutionRecord | undefined
   readonly scope: EnvScope
   readonly from: Definition | undefined
+  // Defect 13: the namespace of code with no definition of its own, an endpoint's. Unset, it is the one of from.
+  readonly namespace?: NamespaceContext | undefined
   readonly context: Record<string, unknown>
   readonly secrets: Secrets
   readonly writeCall?: WriteContext["call"]
@@ -725,10 +729,6 @@ function unavailableMethods(check: () => void) {
     return notYetAsync(member, arrival)()
   }
   return {
-    scheduleEffect: unavailableAsync("scheduleEffect", "M4"),
-    getScheduledEffects: unavailableAsync("getScheduledEffects", "M4"),
-    removeScheduledEffect: unavailableAsync("removeScheduledEffect", "M4"),
-
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
@@ -828,6 +828,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   names: state.secrets.names,
   caller: state.caller,
   definition: state.from,
+  namespace: state.namespace ?? namespaceOf(state.from),
   authority: state.authority,
   // A callback's deadline is set when it starts, after its state is made.
   get deadlineNanos() {
@@ -995,6 +996,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
+    ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),
     ...sessionMembers(state, bridge),
@@ -1024,6 +1026,8 @@ export const atRest = (
     readonly chain?: Chain
     // Server rule 6: an endpoint request's token, which its scope expires.
     readonly callback?: Callback
+    // Defect 13: the namespace the endpoint's code resolves names in.
+    readonly namespace?: NamespaceContext
   },
 ) =>
   Effect.gen(function* () {
@@ -1057,7 +1061,8 @@ export const atRest = (
       secrets: secrets.values,
       stateFor: (hook, call) => makeThreadState({ ...base, from: hook.definition, hooks, call }),
     }
-    return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks }) }
+    // A hook's state resolves in its hook's namespace, and only the caller's own state in the given one.
+    return { hooks, secrets, state: makeThreadState({ ...base, from: agent, hooks, namespace: options.namespace }) }
   })
 
 // Design note rules 26 to 28: a handle on a parent or a child, which acts on its target as an external caller with the

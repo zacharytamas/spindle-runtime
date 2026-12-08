@@ -220,15 +220,7 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
   ),
 )
 
-const deferredMethods = [
-  "scheduleEffect",
-  "getScheduledEffects",
-  "removeScheduledEffect",
-  "getUserValue",
-  "setUserValue",
-  "listUserValues",
-  "runCode",
-] as const
+const deferredMethods = ["getUserValue", "setUserValue", "listUserValues", "runCode"] as const
 
 async function exerciseSurface(handle: ThreadState, own: ThreadState) {
   expect(handle).toMatchObject({
@@ -248,6 +240,12 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
     const local = await attempt(() => Reflect.apply(own[method], own, []))
     expect(local).toContain("not available")
     expect(await attempt(() => Reflect.apply(handle[method], handle, []))).toBe(local)
+  }
+  // M4-4: the scheduling members act on the target through the handle as on its own state.
+  for (const state of [own, handle]) {
+    expect(await attempt(() => state.scheduleEffect("no_such_effect", {}))).toBe("QueueRefused")
+    expect(await state.getScheduledEffects()).toEqual([])
+    expect(await state.removeScheduledEffect(crypto.randomUUID())).toBe(false)
   }
   for (const method of ["list", "get", "readFile", "install", "setEnabled", "remove"] as const) {
     const local = await attempt(() => Reflect.apply(own.skills[method], own.skills, []))

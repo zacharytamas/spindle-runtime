@@ -2172,5 +2172,31 @@
     "section": "Packed Thread Endpoints",
     "level": "MUST",
     "text": "Packed thread endpoints are exported under `threadEndpoints` using endpoint keys like `status.get` or `admin/sync.post`."
+  },
+  {
+    "page": "specification:threads",
+    "section": "4. Effect Scheduling",
+    "level": "MUST",
+    "lead": "Effects are scheduled operations that run outside the normal tool execution context. Unlike tools which execute immediately during conversation, effects:",
+    "text": "Execute with their own **ThreadState** context"
+  },
+  {
+    "page": "specification:threads",
+    "section": "4.1 Scheduling Effects",
+    "level": "MUST",
+    "lead": "| `delay` | `number` | Delay in milliseconds (default: 0 for immediate) |",
+    "text": "Returns a unique effect ID (UUID) that can be used to cancel the effect."
+  },
+  {
+    "page": "specification:threads",
+    "section": "4.2 ScheduledEffect Record",
+    "level": "MUST",
+    "text": "| `id` | `string` | Unique effect ID (UUID) | | `name` | `string` | Effect name | | `args` | `Record<string, unknown>` | Arguments to be passed | | `scheduledAt` | `number` | Scheduled execution time (microseconds) | | `createdAt` | `number` | When effect was scheduled (microseconds) |"
+  },
+  {
+    "page": "specification:effects",
+    "section": "3. Execution Semantics",
+    "level": "MAY",
+    "text": "Effect execution is runtime-managed and may occur after the invoking conversation has completed."
   }
 ]

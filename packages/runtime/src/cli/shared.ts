@@ -273,9 +273,16 @@ export const deliveryFlags = {
 const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string>, echo: boolean) {
   if (values.length === 0) return undefined
   const { definitions } = yield* Registry
+  // Server rule 40: an effect is named by its qualified name too.
   const names = new Set(
     definitions
-      .filter((d) => d.kind === "tool" || d.kind === "prompt" || (isAgentTool(d) && d.value.exposeAsTool === true))
+      .filter(
+        (d) =>
+          d.kind === "tool" ||
+          d.kind === "prompt" ||
+          d.kind === "effect" ||
+          (isAgentTool(d) && d.value.exposeAsTool === true),
+      )
       .map((d) => d.qualifiedName),
   )
   const named: Record<string, number> = {}

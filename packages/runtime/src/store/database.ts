@@ -34,9 +34,10 @@ export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
   readonly terminated_at: number | null
   readonly session_flow: string | null
   readonly session_id: string | null
+  readonly start_failed_at: number | null
 }
 
-export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id`
+export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id, start_failed_at`
 
 // Ownership decision 6: a thread must be started while it holds a pending wake entry, or while it is a child whose
 // after_thread_created has not run. A start failure suspends both until the next admission.
@@ -45,6 +46,20 @@ export const startObligation = (alias: string) =>
     WHERE q.thread_id = ${alias}.id AND q.disposition = 'pending' AND q.wake = 1)
     OR (${alias}.parent_id IS NOT NULL AND ${alias}.initialized_at IS NULL)))`
 
+// Server rule 40: a thread's effect that is due at now, or that a run claimed, is pending work. M4-4 fix round 1, F3: the
+// quiet check and a blocking wait's stall check both count it. Fix round 2, F3: a due effect on a held tree cannot run
+// until a human's send, so it is not pending work, and a blocking parent waiting on it gets the stalled outcome.
+export const pendingEffect = (sql: SqlClient, now: number, alias = "t") =>
+  sql`(${sql.literal(alias)}.terminated_at IS NULL AND EXISTS (SELECT 1 FROM effects e
+    WHERE e.thread_id = ${sql.literal(alias)}.id AND (e.flow_id IS NOT NULL OR (e.scheduled_at <= ${now}
+      AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = ${sql.literal(alias)}.root_id AND r.work_held = 1)))))`
+
+// Server rule 23: a thread at rest that a scan may claim. Its tree is not held, and a tree whose settings name a local
+// provider is claimed only by the holder that installed it.
+export const resting = (sql: SqlClient, holder: string | undefined) => sql`t.run_state <> 'running'
+  AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = t.root_id
+    AND (r.work_held = 1 OR (r.script_holder IS NOT NULL AND r.script_holder IS NOT ${holder ?? null})))`
+
 // A synchronous queueTool call must find the shared connection free between fiber turns.
 export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provideService(effect, Scheduler.PreventSchedulerYield, true)
@@ -52,7 +67,10 @@ export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 // Design note rule 29: every store transaction marks the fiber it runs in, so a configuration read knows it is inside
 // one whatever services its caller holds. The mark closes at the end of the transaction, so a handle made inside it
 // and called later reads as any other caller does (audit fix round 1, P1).
-const StoreTransaction = Context.Reference<{ open: boolean } | undefined>("spindle/StoreTransaction", {
+interface Mark {
+  open: boolean
+}
+const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTransaction", {
   defaultValue: () => undefined,
 })
 
@@ -63,7 +81,7 @@ export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(StoreTransaction, (mark) => {
       if (mark?.open) return sql.withTransaction(effect)
-      const opened = { open: true }
+      const opened: Mark = { open: true }
       return Effect.ensuring(
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
         Effect.sync(() => {
@@ -152,9 +170,9 @@ export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.
 export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
   first(rows, () => new ThreadNotFound({ threadId }))
 
-export const pending = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
+export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
 export const queueHead = (sql: SqlClient, threadId: string) =>
-  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pending(sql, threadId)} ORDER BY seq LIMIT 1`
+  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pendingIn(sql, threadId)} ORDER BY seq LIMIT 1`
 
 // The one insert of a queue row, a Database helper and never a store member (store/unfenced.test.ts). Ownership decision
 // 7: a new entry lets a thread whose start failed try again, so a delivery to a parent whose start failed does too.

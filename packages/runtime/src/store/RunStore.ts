@@ -14,15 +14,18 @@ import {
   fullSetOf,
   identitiesAt,
   nowMicros,
-  pending,
+  pendingEffect,
+  pendingIn,
   queueHead,
   type RunRow,
   refuseHeld,
   requireThread,
+  resting,
   runColumns,
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
+import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
@@ -154,7 +157,9 @@ type Woke = SessionFacts["delivered"]
 const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
   const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
   const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
-  const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
+  // M4-4 fix round 1, F9: one failed start notifies once, so a retry that fails again before an admission does not.
+  const failedStart =
+    facts.startFailed === true && !tookPart && status.state === "failed" && row.start_failed_at === null
   const writes =
     session.kind === "close"
       ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
@@ -310,6 +315,8 @@ const cascade = <E>(
         yield* settle(row.id, row)
         settled?.(row.id)
       }
+      // Server rule 39: a terminate deletes the effects of every thread it reaches.
+      yield* sql`${tree} DELETE FROM effects WHERE thread_id IN (SELECT id FROM tree)`
       // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
       if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
       return run.terminated_at ?? now
@@ -362,9 +369,10 @@ const holdTrees = (sql: SqlClient) =>
     unyielding,
   )
 
-// How a claim starts its thread: a direct run, which starts no obligation, an ordinary start, or an ordinary start whose
-// obligation its caller already read in this transaction.
-type Start = "direct" | "start" | "obliged"
+// How a claim starts its thread: a direct run, which starts no obligation, an ordinary start, an ordinary start whose
+// obligation its caller already read in this transaction, or a due effect's direct run, which a held tree refuses as it
+// refuses an ordinary start (server rule 37). M4-4 fix round 1, F2: a stop's permit exempts no effect.
+type Start = "direct" | "start" | "obliged" | "effect"
 
 // Execution State section 4.3: a run starts from idle or failed.
 // Review R2: "start" when the thread held a start obligation in this claim's own transaction, so the run's start
@@ -379,8 +387,8 @@ const claiming = (sql: SqlClient) => (threadId: string, row: RunRow, claim: Clai
     const ordinary = start !== "direct"
     if (ordinary && claim.stop?.writing()) return "stopping" as const
     const root = yield* rootFacts(sql, threadId)
-    if (ordinary && root.held && !(yield* claim.stop?.exempt(threadId, root) ?? Effect.succeed(false)))
-      return "held" as const
+    const exempt = start === "effect" ? undefined : claim.stop?.exempt(threadId, root)
+    if (ordinary && root.held && !(yield* exempt ?? Effect.succeed(false))) return "held" as const
     if (root.scriptHolder !== null && root.scriptHolder !== claim.holder) return "foreign" as const
     const obligation = sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
     const obliged = start === "obliged" || (start === "start" && (yield* obligation).length > 0)
@@ -471,7 +479,7 @@ export const makeRunStore = (db: Database) => {
   const project = projected(sql)
   const hasPending = (threadId: string, watermark = 0) =>
     Effect.map(
-      sql`SELECT 1 FROM queue WHERE ${pending(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
+      sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
       (rows) => rows.length > 0,
     )
   const queueDisposition = Effect.fn("RunStore.queueDisposition")(function* (threadId: string, seq: number) {
@@ -573,9 +581,12 @@ export const makeRunStore = (db: Database) => {
       const next = transition(toStatus(row), event, now)
       if (next === undefined)
         return yield* Effect.die(new Error(`run status ${row.run_state} cannot take ${event.type}`))
-      // Ownership decisions 2 and 4: a settled flow's waits go with it, after closeCalls read their answers.
-      if (row.flow_id !== null)
+      // Ownership decisions 2 and 4: a settled flow's waits go with it, after closeCalls read their answers. Server rule
+      // 38 and defect 14: an effect the flow claimed and did not consume returns to unclaimed, within its attempts.
+      if (row.flow_id !== null) {
         for (const run of yield* wait.releaseFlow(row.flow_id)) facts.served?.(run.id, run.flow_id)
+        yield* releaseEffects(sql, threadId, row.flow_id, facts.upward?.secrets)
+      }
       const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
       yield* sql`UPDATE waiting_senders SET settled_flow = ${row.flow_id}, settled_state = ${next.state},
@@ -600,11 +611,9 @@ export const makeRunStore = (db: Database) => {
   // Server rule 23: a tree whose local provider was installed by a holder that has ended is held.
   const holdScripted = (holderId: string | null) =>
     sql`UPDATE threads SET work_held = 1 WHERE script_holder = ${holderId}`
-  // Server rule 23: an obligation a scan may start. Its tree is not held, and a tree whose settings name a local
-  // provider is started only by the holder that installed it.
-  const startable = (holder: string | undefined) => sql`t.run_state <> 'running'
-    AND ${sql.literal(startObligation("t"))} AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = t.root_id
-      AND (r.work_held = 1 OR (r.script_holder IS NOT NULL AND r.script_holder IS NOT ${holder ?? null})))`
+  // Server rule 23: an obligation a scan may start.
+  const startable = (holder: string | undefined) =>
+    sql`${resting(sql, holder)} AND ${sql.literal(startObligation("t"))}`
 
   const unclaimed = sql`NOT EXISTS (SELECT 1 FROM threads WHERE ${running} AND holder_id = holders.id)`
   const removeUnclaimed = (row: HolderRow) =>
@@ -664,7 +673,7 @@ export const makeRunStore = (db: Database) => {
           return yield* new ThreadBusy({ threadId })
         const [last] = yield* sql<{
           watermark: number
-        }>`SELECT coalesce(max(seq), 0) AS watermark FROM queue WHERE ${pending(sql, threadId)}`
+        }>`SELECT coalesce(max(seq), 0) AS watermark FROM queue WHERE ${pendingIn(sql, threadId)}`
         return last?.watermark ?? 0
       },
       sql.withTransaction,
@@ -707,25 +716,28 @@ export const makeRunStore = (db: Database) => {
 
     ...crossingReads(db),
 
+    ...effectRows(db, claimRun),
+
     // Ownership decision 5: the addressed thread and its live descendants are busy while one runs in any process or
     // holds a start obligation. One snapshot counts both and reads whether the tree is held (server rule 23), which
     // suspends the obligations it counts. The walk follows every parent_id link, so a terminated thread still connects
-    // its descendants, and only the counts leave terminated threads out.
+    // its descendants, and only the counts leave terminated threads out. Server rule 40: a due effect is pending work as
+    // an obligation is, and one not yet due is not.
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
-      (threadId: string) =>
-        Effect.map(
-          sql<{
-            running: number
-            waiting: number
-            held: number | null
-          }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
-              UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
-            SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
-              coalesce(sum(t.run_state <> 'running' AND ${sql.literal(startObligation("t"))}), 0) AS waiting,
-              (SELECT r.work_held FROM threads s JOIN threads r ON r.id = s.root_id WHERE s.id = ${threadId}) AS held
-            FROM tree JOIN threads t ON t.id = tree.id`,
-          (rows) => ({ running: rows[0]?.running ?? 0, waiting: rows[0]?.waiting ?? 0, held: rows[0]?.held === 1 }),
-        ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
+      function* (threadId: string) {
+        const now = yield* nowMicros
+        type Busy = { running: number; waiting: number; held: number | null }
+        const [row] = yield* sql<Busy>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
+            UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
+          SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
+            coalesce(sum(t.run_state <> 'running'
+              AND (${sql.literal(startObligation("t"))} OR ${pendingEffect(sql, now)})), 0) AS waiting,
+            (SELECT r.work_held FROM threads s JOIN threads r ON r.id = s.root_id WHERE s.id = ${threadId}) AS held
+          FROM tree JOIN threads t ON t.id = tree.id`
+        return { running: row?.running ?? 0, waiting: row?.waiting ?? 0, held: row?.held === 1 }
+      },
+      sql.withTransaction,
+      Effect.provideService(BeginTransaction, "BEGIN"),
       unyielding,
     ),
 
@@ -745,7 +757,7 @@ export const makeRunStore = (db: Database) => {
         const refusal = authorize(threadId, yield* selectRun(threadId), { kind: "flow", flowId: origin.flowId })
         if (refusal) return yield* refusal
         const removed =
-          yield* sql`DELETE FROM queue WHERE ${pending(sql, threadId)} AND kind = 'agent' AND seq = ${seq} RETURNING seq`
+          yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND kind = 'agent' AND seq = ${seq} RETURNING seq`
         if (!removed.length) return yield* new QueueEntryGone({ seq })
         yield* takePart(threadId, origin.flowId)
       },
@@ -868,7 +880,7 @@ export const makeRunStore = (db: Database) => {
             const [run] = yield* runRows(threadId)
             if (!run || run.flow_id !== origin.flowId) return []
             const marked =
-              yield* sql`UPDATE queue SET disposition = 'failed_delivery' WHERE ${pending(sql, threadId)} AND seq = ${row.seq} RETURNING seq`
+              yield* sql`UPDATE queue SET disposition = 'failed_delivery' WHERE ${pendingIn(sql, threadId)} AND seq = ${row.seq} RETURNING seq`
             if (marked.length) {
               yield* sql`UPDATE waiting_senders SET failed = 1 WHERE seq = ${row.seq}`
               yield* wait.endDelivery(threadId, row.seq, failedDeliveryText(threadId))
@@ -885,7 +897,7 @@ export const makeRunStore = (db: Database) => {
         Effect.map(
           sql<{
             count: number
-          }>`SELECT count(*) AS count FROM queue WHERE ${pending(sql, threadId)}`,
+          }>`SELECT count(*) AS count FROM queue WHERE ${pendingIn(sql, threadId)}`,
           (rows) => rows[0]?.count ?? 0,
         ),
       unyielding,

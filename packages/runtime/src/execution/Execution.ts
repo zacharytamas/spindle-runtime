@@ -146,6 +146,9 @@ export class Execution {
   #stop: Side | "user" | undefined
   // True when the stop is only the mark of a cancel. Such a run keeps its own rule for queued work at the cap.
   #stopFromCancel = false
+  // Server rule 38: a run cancelled because its process is exiting starts no work when it settles. What it left stays
+  // durable for the next poll.
+  #exiting = false
   displaced?: FlowEnded["why"]
   directSide?: Side
   // Fix round 1, S3: the flows whose settlement depends on this run, the chain of the direct call that claimed it. A
@@ -321,6 +324,7 @@ export class Execution {
         this.#stopFromCancel = true
       }
       this.#phase = mode === "hold" && this.#phase !== "dropping" ? "holding" : "dropping"
+      this.#exiting ||= mode === "exit"
       this.#releaseIfReady()
       if (waiting) this.#abort.abort()
     }
@@ -497,7 +501,7 @@ export class Execution {
       const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
       // Ownership decision 6: work left behind with a wake starts the thread again.
       if (restart) yield* resume
-      else if (settlement === "settled" || settlement === "capped") yield* reclaim
+      else if (!this.#exiting && (settlement === "settled" || settlement === "capped")) yield* reclaim
       return outcome
     }).pipe(
       Effect.onExit((exit) => {

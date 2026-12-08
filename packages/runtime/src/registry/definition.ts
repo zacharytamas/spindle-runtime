@@ -95,7 +95,6 @@ export interface Definition<K extends Kind = Kind> {
   readonly value?: unknown
 }
 
-export const namespaceOf = (definition: Definition): NamespaceContext =>
-  definition.package === undefined
-    ? { type: "global" }
-    : { type: "packed", packageId: definition.package.signature.packageId }
+// The namespace that code resolves names in: its package's, or the global one for code of no package or no definition.
+export const namespaceOf = (code: Pick<Definition, "package"> | undefined): NamespaceContext =>
+  code?.package === undefined ? { type: "global" } : { type: "packed", packageId: code.package.signature.packageId }

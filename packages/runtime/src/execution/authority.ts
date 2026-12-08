@@ -1,8 +1,9 @@
+import type { NamespaceContext } from "@standardagents/spec"
 import { Effect } from "effect"
 import { classify } from "#runtime/execution/call-context.ts"
 import type { HookCall } from "#runtime/execution/hooks.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
-import type { Definition } from "#runtime/registry/definition.ts"
+import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
 import type { Chain, LinkRun, Thread, WriteOrigin } from "#runtime/store/model.ts"
 
 // The write call of the code that holds a handle, whose depth a crossing carries (rule C27).
@@ -22,6 +23,8 @@ export interface CrossingSource {
   readonly caller?: Loaded<FunctionTool> | undefined
   // The definition of the source's code, whose namespace resolves a name it gives (rule C21).
   readonly definition?: Definition | undefined
+  // Defect 13: that namespace, which code with no definition of its own, an endpoint, also has.
+  readonly namespace?: NamespaceContext | undefined
   // Set when the source is itself a relayed handle.
   readonly authority?: Authority | undefined
   // Rule C26: the deadline of the source's callback, its hook call, its tool callback, or its prompt callback.
@@ -37,6 +40,8 @@ export interface CrossingSource {
 interface HandleWriter {
   readonly threadId: string
   readonly definition: Definition | undefined
+  // Defect 13: the namespace the writer's code resolves an effect's name in.
+  readonly namespace: NamespaceContext
   // A hook, a handler, or code at rest has no tool.
   readonly tool: Loaded<FunctionTool> | undefined
   readonly names: ReadonlySet<string>
@@ -130,6 +135,7 @@ export class Authority {
     const writer = outer?.writer ?? {
       threadId: source.threadId,
       definition: source.definition,
+      namespace: source.namespace ?? namespaceOf(source.definition),
       tool: source.caller,
       names: source.names,
     }

@@ -1475,9 +1475,11 @@
 		"reason": ""
 	},
 	"specification:effects:65e76fed": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-worker.test.ts > scheduled effect worker > a due alarm leaves the running flow's next model step free"
+		],
 		"reason": ""
 	},
 	"specification:effects:b7593fb4": {
@@ -1507,43 +1509,52 @@
 		"reason": ""
 	},
 	"specification:effects:dcb27a3b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > resolves qualified and local spellings inside the package and keeps their qualified target"
+		],
 		"reason": ""
 	},
 	"specification:effects:34bb2d17": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > returns the UUID before the due handler starts"
+		],
 		"reason": ""
 	},
 	"specification:effects:90890926": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > preserves nested args across the insert wait and after scheduleEffect resolves"
+		],
 		"reason": ""
 	},
 	"specification:effects:d9d74d81": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > lists unclaimed effects in time order and cancels only this thread's unclaimed rows"
+		],
 		"reason": ""
 	},
 	"specification:effects:b0cdd3c5": {
-		"status": "planned",
-		"milestone": "M4",
+		"status": "not-testable",
+		"milestone": "none",
 		"tests": [],
-		"reason": ""
+		"reason": "Idempotency is a property of the application's handler and its external service, which the runtime cannot check. The runtime's half is replay: packages/runtime/test/cli/scheduled-processes.test.ts > scheduled effects across processes > SIGKILL after the external action replays the handler with the same idempotency key shows a lost run attempted again, with a fixture handler whose write is idempotent by key. That cannot establish idempotency for arbitrary handlers."
 	},
 	"specification:handlers:54c3a9d8": {
 		"status": "partial",
-		"milestone": "M4",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a prompt's tools",
-			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook"
+			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook",
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > rejects a computed handler-only name when the schedule is called"
 		],
-		"reason": "M1-2 rejects a handler named in a prompt's tools or in a hook list. M4 owes the check for effect schedules, which arrive with scheduleEffect."
+		"reason": "A handler named in a prompt's tools or in a hook list is rejected at load. No definition declares an effect schedule, so scheduleEffect refuses a name that resolves to no effect, a handler's included, when it is called rather than at definition time (DIVERGENCES.md, \"An effect schedule is checked at the call\")."
 	},
 	"specification:handlers:0747a620": {
 		"status": "covered",
@@ -3054,15 +3065,16 @@
 	},
 	"specification:threads:a22d57c1": {
 		"status": "partial",
-		"milestone": "M4",
+		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > lists no definition names when the registry is empty",
 			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 7–9: missing reads are empty; listings contain direct children in code-point order",
 			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk",
-			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats"
+			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats",
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > returns empty arrays for an empty schedule and for an unmatched name"
 		],
-		"reason": "Message, thread, value, registry and file lookups return their empty values: readFile, statFile and readFileStream return null and readdirFile returns no entries for a missing path, and findFiles and grepFiles return empty results when nothing matches. Empty effect schedules (M4) and missing skills (M7) reject until those services exist."
+		"reason": "Message, thread, value, registry, file, and effect schedule lookups return their empty values: readFile, statFile and readFileStream return null, readdirFile returns no entries for a missing path, findFiles and grepFiles return empty results when nothing matches, and getScheduledEffects returns an empty array. Missing skills (M7) reject until that service exists."
 	},
 	"specification:threads:28e54701": {
 		"status": "covered",
@@ -5167,21 +5179,24 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:670aa282": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/scheduled-worker.test.ts > scheduled effect worker > an idle alarm runs with its own zero-step flow and records the effect reason"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:cca93b6d": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > queue > Q03 takes two sends to one thread in one execution, and a message queued as the run settles still reaches it",
 			"packages/runtime/test/conformance.test.ts > queue > Q08 runs a tool queued to an idle thread with no model call asking for it, then the model sees the call and result",
 			"packages/runtime/test/cli/queue.test.ts > spindle across processes > two processes that send to one thread at once run one execution and store each message once",
-			"packages/runtime/test/cli/chat-shared.test.ts > spindle chat beside other processes > a chat started on a thread that another process runs says so, queues its line, and prints the reply that process made (O2, O11, F03)"
+			"packages/runtime/test/cli/chat-shared.test.ts > spindle chat beside other processes > a chat started on a thread that another process runs says so, queues its line, and prints the reply that process made (O2, O11, F03)",
+			"packages/runtime/test/execution/scheduled-worker.test.ts > scheduled effect worker > queues alarms behind a busy thread in due order on separate successor flows"
 		],
-		"reason": "Message and tool admissions queue or start a run. M4 adds scheduled effects as another source of work."
+		"reason": ""
 	},
 	"infrastructure:runtime:176f7205": {
 		"status": "covered",
@@ -6262,6 +6277,40 @@
 		],
 		"reason": ""
 	},
+	"specification:threads:7c3dbc13": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/scheduled-worker.test.ts > scheduled effect worker > an idle alarm runs with its own zero-step flow and records the effect reason"
+		],
+		"reason": ""
+	},
+	"specification:threads:d0927ca7": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > returns the UUID before the due handler starts",
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > converts the millisecond delay to epoch microseconds on the returned record"
+		],
+		"reason": ""
+	},
+	"specification:threads:40fcd8b0": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > converts the millisecond delay to epoch microseconds on the returned record",
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > lists unclaimed effects in time order and cancels only this thread's unclaimed rows"
+		],
+		"reason": ""
+	},
+	"specification:effects:99ec8f95": {
+		"status": "covered",
+		"milestone": "M4",
+		"tests": [
+			"packages/runtime/test/execution/scheduled-worker.test.ts > scheduled effect worker > a due alarm leaves the running flow's next model step free"
+		],
+		"reason": ""
+	},
 	"specification:prompts:bf084ec3": {
 		"status": "covered",
 		"milestone": "M1",
@@ -6309,13 +6358,14 @@
 		"reason": ""
 	},
 	"specification:handlers:16efc360": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M4",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a prompt's tools",
-			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook"
+			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects a handler named in a hook list and an undefined hook",
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > dispatches an effect and never the like-named side handler"
 		],
-		"reason": "M1-2 rejects a handler named in a prompt's tools or in a hook list. M4 owes the check for effect schedules, which arrive with scheduleEffect."
+		"reason": ""
 	},
 	"specification:handlers:83b82eeb": {
 		"status": "covered",

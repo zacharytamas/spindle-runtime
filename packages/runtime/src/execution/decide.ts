@@ -19,7 +19,7 @@ import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { coerce } from "#runtime/providers/config.ts"
 import type { Registry } from "#runtime/registry/service.ts"
-import { type Chain, INSTANCE_ORIGIN, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
+import { INSTANCE_ORIGIN, invalid, SecretInValue, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -204,8 +204,7 @@ const dispatch = <Q extends DecisionQuestions>(
   instance: DecisionProviderInterface,
   request: DecisionRequest<Q>,
   signal: AbortSignal | undefined,
-  deadline: bigint | undefined,
-  chain: Chain,
+  state: DecisionState,
 ) => {
   const call = Effect.scoped(
     Effect.flatMap(joinedSignal(signal), (joined) =>
@@ -215,8 +214,20 @@ const dispatch = <Q extends DecisionQuestions>(
       }),
     ),
   )
-  return untilChainAbort(chain, spanned(deadline, call), () => undefined)
+  return withinCall(state, call)
 }
+
+// Rules C29 and C42: a wait for user code inside a handle's call ends at the handle's deadline and at the abort of a
+// flow of its chain. M4-4 fix round 3, F2: scheduleEffect bounds its schema's wait the same way.
+export const withinCall = <A, E, R>(
+  state: Pick<StateContext, "authority" | "chain" | "call" | "callback" | "promptCallback">,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  untilChainAbort(
+    state.authority?.chain ?? state.chain ?? [],
+    spanned(state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos, effect),
+    () => undefined,
+  )
 
 // Defect 16 and the brief's receipt table: a result or an error that holds a secret of either side is refused whole. Fix
 // round 3, F4 and F8: a result is first copied as plain JSON data, or refused with fixed text, and the copy is screened,
@@ -255,9 +266,7 @@ const decision = <Q extends DecisionQuestions>(state: DecisionState, origin: Wri
     const expected = expectedOf(request.questions)
     const resolved = { ...config, apiKey: typeof config.apiKey === "string" ? config.apiKey : "" }
     const instance = yield* build(options.provider, { ...resolved, fetch: yield* FetchHttpClient.Fetch }, values)
-    const deadline = state.authority?.deadline ?? (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
-    const chain = state.authority?.chain ?? state.chain ?? []
-    const settled = yield* dispatch(instance, request, options.signal, deadline, chain).pipe(
+    const settled = yield* dispatch(instance, request, options.signal, state).pipe(
       Effect.map((result): Result.Result<unknown, Thrown> => Result.succeed(result)),
       Effect.catchTag("Thrown", (thrown) => Effect.succeed(Result.fail(thrown))),
     )

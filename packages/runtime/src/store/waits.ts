@@ -1,7 +1,7 @@
 import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { startObligation } from "#runtime/store/database.ts"
+import { nowMicros, pendingEffect, startObligation } from "#runtime/store/database.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -57,10 +57,12 @@ const subtree = (sql: SqlClient, child: string) =>
   sql`WITH RECURSIVE tree(id) AS (SELECT ${child} UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
 
 // Rule 36: a thread of the subtree is live when it is not terminated and runs, holds a start obligation, or awaits a
-// human. The same read serves the observer and the command's human ask (ownership decision 5).
-const liveThread = (alias: string) =>
-  `(${alias}.terminated_at IS NULL AND (${alias}.run_state = 'running'
-    OR (${alias}.session_id IS NOT NULL AND ${alias}.session_due IS NOT NULL) OR ${startObligation(alias)}))`
+// human. The same read serves the observer and the command's human ask (ownership decision 5). Server rule 40 and M4-4
+// fix round 1, F3: an effect that is due or claimed is work left to run, which may still answer the wait.
+const liveThread = (sql: SqlClient, alias: string, now: number) =>
+  sql`(${sql.literal(`${alias}.terminated_at IS NULL AND (${alias}.run_state = 'running'
+    OR (${alias}.session_id IS NOT NULL AND ${alias}.session_due IS NOT NULL) OR ${startObligation(alias)}`)}
+    OR ${pendingEffect(sql, now, alias)}))`
 
 // Rule 36 and review R6: a terminated child refuses messages, so its end does not say it can be reached. A failed
 // delivery leaves the child reachable.
@@ -190,12 +192,15 @@ const release = (sql: SqlClient) => ({
 // Rule 34: one snapshot of everything that decides whether the wait holds.
 const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
   Effect.map(
-    sql<SnapshotRow>`${subtree(sql, child)}
+    Effect.flatMap(
+      nowMicros,
+      (now) => sql<SnapshotRow>`${subtree(sql, child)}
         SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.attachments, w.session_id AS bound,
           t.terminated_at,
           t.session_id, t.run_state, ${sql.literal(textColumn("t.run_reason", "run_reason"))},
-          (SELECT count(*) FROM tree JOIN threads d ON d.id = tree.id WHERE ${sql.literal(liveThread("d"))}) AS live
+          (SELECT count(*) FROM tree JOIN threads d ON d.id = tree.id WHERE ${liveThread(sql, "d", now)}) AS live
         FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
+    ),
     (rows): WaitSnapshot | undefined => {
       const row = rows[0]
       if (row === undefined) return undefined

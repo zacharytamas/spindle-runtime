@@ -42,11 +42,12 @@ export interface PackedInput {
   readonly models?: Project["models"]
   readonly tools?: Project["tools"]
   readonly hooks?: Project["hooks"]
+  readonly effects?: Readonly<Record<string, unknown>>
   readonly handlers?: Readonly<Record<string, unknown>>
 }
 
 const collectDefinitions = (
-  input: Pick<PackedInput, "agents" | "prompts" | "models" | "tools" | "hooks" | "handlers">,
+  input: Pick<PackedInput, "agents" | "prompts" | "models" | "tools" | "hooks" | "handlers" | "effects">,
   pkg?: Package,
 ): Array<Definition> => [
   ...(input.agents ?? []).map((agent) => definition("agent", agent.name, agent, pkg)),
@@ -54,17 +55,19 @@ const collectDefinitions = (
   ...(input.models ?? []).map((model) => definition("model", model.name, model, pkg)),
   ...Object.entries(input.tools ?? {}).map(([name, tool]) => definition("tool", name, tool, pkg)),
   ...(input.hooks ?? []).map((hook) => definition("hook", hook.id, hook, pkg)),
+  ...Object.entries(input.effects ?? {}).map(([name, effect]) => definition("effect", name, effect, pkg)),
   ...Object.entries(input.handlers ?? {}).map(([name, handler]) => definition("handler", name, handler, pkg)),
 ]
 
 // The scenarios define a project in memory, so this registry holds the values without a directory.
 export const registryOf = (project: Project) => {
   const extended = project as Project & {
+    readonly effects?: Readonly<Record<string, unknown>>
     readonly handlers?: Readonly<Record<string, unknown>>
     readonly packages?: ReadonlyArray<PackedInput>
   }
   const packages: Array<Package> = []
-  const definitions = collectDefinitions({ ...project, handlers: extended.handlers ?? {} })
+  const definitions = collectDefinitions(extended)
   for (const pack of extended.packages ?? []) {
     const pkg: Package = {
       signature: { packageId: pack.packageId, version: "1.0.0", source: "local", packedAt: 0 },
@@ -99,15 +102,17 @@ export const registryLayer = (
   )
 
 export type ExtendedSetup = Setup & {
+  readonly effects?: Readonly<Record<string, unknown>>
   readonly handlers?: Readonly<Record<string, unknown>>
   readonly packages?: ReadonlyArray<PackedInput>
 }
 
 const buildProject = (setup: ExtendedSetup): Project => {
-  const { handlers, packages, ...rest } = setup
+  const { effects, handlers, packages, ...rest } = setup
   const proj = project(rest)
   return {
     ...proj,
+    ...(effects ? { effects } : {}),
     ...(handlers ? { handlers } : {}),
     ...(packages ? { packages } : {}),
   } as Project

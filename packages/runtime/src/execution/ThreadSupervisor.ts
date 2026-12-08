@@ -11,6 +11,7 @@ import { outputLabel, withInitialization } from "#runtime/execution/child-start.
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
+import { effectExecution } from "#runtime/execution/effects.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import {
   crossedLabel,
@@ -110,6 +111,12 @@ export class ThreadSupervisor extends Context.Service<
 >()("spindle/ThreadSupervisor") {}
 
 const orFalse = <A, E, R>(claim: Effect.Effect<A, E, R>) => Effect.orElseSucceed(claim, () => false as const)
+
+// Rule 22 and M4-4 fix round 1, F1: an admission of the direct run that holds its thread in this process. A direct run, an
+// effect's included, takes no model step and starts what it queued when it settles, so its own admission wakes too, and
+// that start outlives this process.
+const directOwn = (run: Execution | undefined, origin: WriteOrigin) =>
+  run?.directWatermark !== undefined && run.flowId === originFlow(origin)
 
 const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
@@ -407,6 +414,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         isClosing: () => closing,
         claimStart: (threadId) =>
           claimWith(threadId, (claim) => orFalse(runStore.claimStart(threadId, startClaim(claim)))),
+        claimEffect: (threadId) => claimEffect(threadId),
       })
       const startClaim = tree.startClaim
       const recover = recoverWaking(runStore, tree.wake)
@@ -493,6 +501,16 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           return value || undefined
         }).pipe(Effect.uninterruptible)
 
+      // Server rule 37: the poll's direct claim of a thread's earliest due effect, which runs as a direct tool.
+      const claimEffect = (threadId: string) =>
+        Effect.gen(function* () {
+          const take = (claim: Claim) => runStore.claimEffect(threadId, startClaim(claim))
+          const { flow, value, settings } = yield* reserve(threadId, take)
+          if (value === undefined) return dropFlow(flows, flow.id)
+          const attachment = { watermark: value.watermark, classified: yield* classifiedFor(flow) }
+          yield* attach(flow, settings, effectExecution(value.effect).prepare, attachment)
+        }).pipe(Effect.uninterruptible, Effect.ignore)
+
       // Runtime sections 2 and 9: the entry is durable when admission returns. An idle thread starts an execution in
       // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the
       // payload is read once here, and its policy runs in the queue's transaction. Server rule 23: a send stores its
@@ -525,7 +543,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 origin,
                 send !== undefined,
                 [],
-                wake,
+                wake || directOwn(live.get(threadId), origin),
                 sent?.human,
               ),
               (admitted) => {

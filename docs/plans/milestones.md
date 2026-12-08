@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-3b, the ledger has 1020 statements: 638 covered, 29 partial, 268 planned, 58 deferred, and 27 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. 2196 tests in 169 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-4, the ledger has 1024 statements: 650 covered, 27 partial, 261 planned, 58 deferred, and 28 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. M4-4 covers 6 planned and 2 partial entries, adds 4 Threads and Effects statements with no keyword, all covered, and marks handler idempotency not testable. It leaves the definition-time check of an effect schedule partial with no milestone, and the empty-results statement partial for M7. M4-4's first fix round changes no ledger entry and strengthens the two default-delay witnesses. Its second fix round changes no ledger entry and adds seven tests, and its third adds eleven. 2260 tests in 175 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,12 +29,12 @@ M3b closed on 2026-12-05. With M4-3b, the ledger has 1020 statements: 638 covere
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
-| M4, a server | Version 1 ends here | 39 | 4 partial, 12 planned |
+| M4, a server | Version 1 ends here | 51 | 5 planned |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
-| M7, models and the rest | | 0 | 8 partial, 55 planned |
+| M7, models and the rest | | 0 | 9 partial, 55 planned |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
-| No milestone | See "Owed by no milestone" | 0 | 9 partial |
+| No milestone | See "Owed by no milestone" | 0 | 10 partial |
 
 Not-testable entries are left out of the last column.
 
@@ -101,13 +101,15 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ## Owed by no milestone
 
-17 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 9 are below.
+19 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 11 are below.
 
 - **Waiting on `@standardagents/spec` (6).** Each one closes when the package changes, and `DIVERGENCES.md` records each one.
   - The registry cannot tell whether `defineEffect` or `defineHook` made a definition: `specification:effects:b7593fb4`, `specification:hooks:f3dc7790` and `specification:hooks:ebcb97e7`.
   - The `name` of a message that `prefilter_llm_history` returns: `specification:hooks:5cf7c4b6`.
   - Images on a message seen from the assistant side: `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9`.
 - **A decision provider's duties (2).** Spindle ships no decision provider (decision 5 of `docs/design/server.md`), so the provider's halves of `specification:threads/decisions:c9e5fbf1` and `specification:threads/decisions:7957b9cc` stay partial. `DIVERGENCES.md` records both under "A decision provider's duties".
+- **No declaration to check at definition time (1).** Handlers section 2 asks for an effect schedule that names a handler to be rejected at definition time, and no definition declares an effect schedule. `scheduleEffect` refuses such a name when it is called, so `specification:handlers:54c3a9d8` stays partial. `DIVERGENCES.md` records it under "An effect schedule is checked at the call".
+- **The application's duty (1).** Effects section 3 asks handlers to be idempotent (`specification:effects:b0cdd3c5`). Only the application controls its external service, so the entry is not testable. The runtime's half, replaying a lost run, is shown by the crash test that its reason cites.
 - **Where the spec contradicts itself (1).** Hooks section 1.3 and Runtime section 7.3.1 order parent hooks differently. Spindle follows Hooks section 1.3: `infrastructure:runtime:71c24464`.
 
 Two things are outside the ledger, and no milestone owes them either. Neither one is required:

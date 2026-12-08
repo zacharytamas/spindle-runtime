@@ -30,6 +30,8 @@ const takingMethods = [
   "invokeTool",
   // M4-5 fix round 2, F7: decide takes its options at the call and passes the gate in its own run.
   "decide",
+  // M4-4 fix round 1, F5: scheduleEffect takes its arguments at the call, so the row holds them as they were then.
+  "scheduleEffect",
 ] as const satisfies ReadonlyArray<keyof ThreadState>
 const taking: ReadonlySet<string> = new Set(takingMethods)
 type ThreadStateMethodKey = {
@@ -61,7 +63,6 @@ const gateKind: { readonly [K in SyncGatedMethod]: "sync" } & { readonly [K in A
   env: "async",
   instanceEnv: "async",
   envType: "async",
-  scheduleEffect: "async",
   getScheduledEffects: "async",
   removeScheduledEffect: "async",
   terminate: "async",

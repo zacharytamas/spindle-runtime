@@ -5,6 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import * as runtime from "#runtime/index.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
 import { appLayer, credential, failed, identified, json, open, text } from "#runtime/test/server/app.ts"
 
 describe("packed controllers", () => {
@@ -31,6 +32,26 @@ describe("packed controllers", () => {
           handlerNames: [],
         },
       ])
+    }).pipe(Effect.provide(appLayer())),
+  )
+})
+
+// M4-4 fix round 1, F4: a packed controller schedules in its own package's namespace, on a global thread and through a
+// handle on its child, and each row stores the package's qualified target.
+describe("packed controller effects", () => {
+  it.effect("resolve the controller's local and qualified names in its own package", () =>
+    Effect.gen(function* () {
+      const app = yield* open()
+      const child = yield* seedChild(app.id, "assistant")
+      const own = yield* json(yield* app.call("packed/schedule"))
+      const relayed = yield* json(yield* app.call(`packed/schedule?child=${child.id}`))
+      const targets = yield* SqlClient.use((sql) => sql`SELECT thread_id, name, target FROM effects ORDER BY name`)
+      expect({ own, relayed }).toEqual({
+        own: { local: "scheduled", qualified: "scheduled" },
+        relayed: { local: "scheduled", qualified: "scheduled" },
+      })
+      expect(new Set(targets.map((row) => row.target))).toEqual(new Set(["replies/alarm"]))
+      expect(targets.map((row) => row.thread_id).sort()).toEqual([app.id, app.id, child.id, child.id].sort())
     }).pipe(Effect.provide(appLayer())),
   )
 })

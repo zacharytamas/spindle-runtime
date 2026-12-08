@@ -236,7 +236,7 @@ const resolveRaw = <K extends Kind>(
   name: string,
   from: Definition | undefined,
 ): Loaded<unknown, K> | undefined => {
-  const resolution = registry.resolve(kind, name, from === undefined ? { type: "global" } : namespaceOf(from))
+  const resolution = registry.resolve(kind, name, namespaceOf(from))
   return resolution._tag === "Found" && hasValue(resolution.definition) ? resolution.definition : undefined
 }
 
