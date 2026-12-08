@@ -18,7 +18,7 @@ import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
-import { effectMethods } from "#runtime/execution/effects.ts"
+import { effectMethods } from "#runtime/execution/effect-schedule.ts"
 import {
   type EnvScope,
   learnRow,
