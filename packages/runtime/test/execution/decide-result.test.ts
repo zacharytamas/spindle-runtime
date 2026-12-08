@@ -219,7 +219,11 @@ describe("decision result", () => {
         return seen
       })
       const notPlain = ["DecisionFailed", "The decision provider returned a value that is not plain JSON data"]
-      expect(outcomes).toEqual([notPlain, notPlain, legend(PLAIN_DEPTH - 4), answer()])
+      // DIVERGENCES.md names the limit, so the test pins its value.
+      expect({ limit: PLAIN_DEPTH, outcomes }).toEqual({
+        limit: 64,
+        outcomes: [notPlain, notPlain, legend(PLAIN_DEPTH - 4), answer()],
+      })
     }).pipe(Effect.provide(decisionLayer)),
   )
 })

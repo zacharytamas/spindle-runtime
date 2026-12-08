@@ -3965,7 +3965,7 @@
 		"tests": [
 			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
 		],
-		"reason": "Spindle passes every probability, legend and confidence value a provider returns through unchanged, which the scripted fixture shows. Generating the complete distribution, the legend and any available confidence is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
+		"reason": "Spindle passes every probability, legend and confidence value a provider returns through unchanged, which the scripted fixture shows, unless the result nests past 64 containers, which DIVERGENCES.md records under A decision result nests at most 64 containers. Generating the complete distribution, the legend and any available confidence is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
 	},
 	"specification:threads/decisions:13a1205f": {
 		"status": "covered",
