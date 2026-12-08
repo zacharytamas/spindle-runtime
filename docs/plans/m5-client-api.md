@@ -20,7 +20,9 @@ M5 splits into thirteen pull requests. Each has one structural change. They merg
 | M5-12 | Deletion I: mark and quiesce | `0030_deletion` | 4 |
 | M5-13 | Deletion II: purge, retry, the terminated sweep, the live lane | | 19 |
 
-The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly one pull request. The 155th, `specification:providers:da82bb5b`, moves to M7 by operator decision 5, and M5-3 makes that ledger edit. An entry that sums up several routes or kinds of frame is assigned to the pull request that brings its last witness. M5-1 and M5-2 may be open together. Once M5-3 lands, M5-4, M5-5, and M5-7 may be open together. Each still merges after the one above it.
+The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly one pull request. The 155th, `specification:providers:da82bb5b`, moves to M7 by operator decision 5, and M5-3 makes that ledger edit. An entry that sums up several routes or kinds of frame is assigned to the pull request that brings its last witness. M5-1 and M5-2 may be open together.
+
+Astra's final recheck of `d11af4e2` left five defects open after two revision rounds. Each section below lists the ones its brief owes under "Owed". The brief settles each one as a rule, with a failing test, before the build starts. Those changes go into the note in the same pull request. Once M5-3 lands, M5-4, M5-5, and M5-7 may be open together. Each still merges after the one above it.
 
 ## How each pull request runs
 
@@ -58,6 +60,7 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 - **Ledger.** `specification:threads/client-api:` `7039e594`, `6cd3f1b4`, `d1689dce`, `1f9ebd0b`, `d20086c5`, `af32a454`, `b64f2c5d`, `cd4fdfcf`, `64e9475a`, `ab532b8e`, `e5f1d82b`, `11431545`, `ca9671fc`, `28e98c0a`, `d2c66a1f`, `d7aab1fa`. `infrastructure:runtime:` `ef2bea18`. `specification:agents:` `33001fe2` (partial) and `afee8031`. For `33001fe2`, the audit records the activation witnesses and the absence of a composition UI accurately. It adds no `validate` output.
 - **Modules.** `server/api/agents.ts` (new), `server/api/thread.ts`, `server/routes.ts`, `execution/trigger.ts`, `execution/definition-facts.ts`, `store/ThreadStore.ts`, `registry/resolve.ts`, `cli/run.ts`, and `DIVERGENCES.md`.
 - **Witnesses.** An agent whose prompt requires arguments is not listed. Every listed id creates. A packed agent that is not an entry agent answers 404. An immediate child with `scopedEnv` receives a value from the create's `env`. `after_thread_created` runs once. The root has no run: its status is idle, with `since` 0. The CLI's `spindle run` takes the same path. `PATCH {}` answers 400. `PATCH` works on a terminated thread.
+- **Owed (B9, regressed in round 2).** The root stores, shows hooks, and renders the `{}` the caller supplied. The cached startup result only decides whether `{}` is accepted. The root never receives its parsed output. On both runtimes, a strict schema that transforms `{}` rejected its own output on the second parse.
 - **Size.** About 1,100 lines.
 
 ## M5-5. Message reads, file reads, message delete
@@ -70,7 +73,7 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 
 ## M5-6. Thread listing
 
-- **Scope.** Rules 18 and 19, and migration `0027_listing`: `last_activity_at` and its triggers; `thread_counts`, with four totals per change; `purged_at`, which M5-13 sets; the four partial indexes. Also `GET threads` and the preview.
+- **Scope.** Rules 18 and 19, and migration `0027_listing`: `last_activity_at` and its triggers; `thread_counts`, with four totals per change; the four partial indexes, which skip the rows whose `purged_at` (from `0025`) is set. Also `GET threads` and the preview.
 - **Ledger.** `specification:threads/client-api:` `03bfe8e9`, `baf2d169`, `232cf635`, `9ad8428e`, `3011d2e9`, `d66968a2`, `6a1b58e9`, `555fec05`.
 - **Modules.** `store/listing.ts` (new), `server/api/threads.ts` (new), `server/routes.ts`, `store/migrations/0027_listing.ts`, `store/sqlite.ts`, and `execution/projection.ts`.
 - **Witnesses.** Astra's probe, inverted: the count and the first page take the same number of SQLite VM steps at 100 threads as at 10,000, with a run of tombstones in the range. Totals are exact after an inherited owner, a null owner, a handoff, and a delete. Whitespace collapsed in the preview cannot form a classified value. The 200-code-point cut never splits `[redacted]`. An admin listing sees every owner. An owner listing sees its own threads only.
@@ -98,6 +101,9 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 - **Ledger.** `specification:threads/client-api:` `1daf26ce`, `f6c28f2c`, `d5f22ead`, `a1216d28`, `6fcdbb1d`, `7e381f67`, `f46bce0b`, `4f3c02b1`, `51d6adb6`, `619c19d7`. `infrastructure:runtime:` `39a42f3c` and `af14c82f`. `specification:threads/execution-state:` `bc901e39`, `0b742b09`, and `ff3ed10f` (partial).
 - **Modules.** `store/capture.ts` (new), `server/hub.ts` (new), `store/database.ts` (the wake), `server/stream.ts`, `server/connections.ts`, and `cli/serve.ts`.
 - **Witnesses.** An insert then a delete in one drain still sends the insert. Two updates send two frames, each with its own content. A send's draft is `pending` under its 202 id, then `completed`. A message created while a connection is opening arrives after its status frame, and so does an event emitted then. A status change committed before the boundary is not sent again after the status. A rolled-back write sends nothing. A thread nobody watches captures nothing. A silent message is held from connections without `includeSilent`. With a create hook on the thread, a send's draft reaches only `includeSilent` connections. A frame deep-equals a read at the same change. A message delete sends nothing.
+- **Owed (B6).** Capture for a connection starts when its upgrade is accepted, not at the boundary transaction. On both runtimes, a message committed between the 101 and the boundary produced no frame for a first subscriber. Live text released from the buffer passes rule 37's version check.
+- **Owed (B14).** A client send's draft reaches an ordinary subscriber only if no agent that could store it has a create hook. Its agent at admission does not settle that, because a handoff can change it before the drain.
+- **Owed (B18).** The event witness tests buffering at the hub with a synthetic event. M5-11 tests the real `emit` path.
 - **Size.** About 1,200 lines.
 
 ## M5-10. Stop
@@ -114,6 +120,7 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 - **Ledger.** `specification:threads/client-api:` `ec74a201`, `84e9d49d`, `8907e008`, `e482b1ab`, `c3567c46`, `a467d50b`, `50378f53`, `e735b5ce`, `593ff806`. `infrastructure:runtime:` `07d79ad5`, `f88cd91d`, `51d9e7cd`. `specification:hooks:` `cf1fb96d` and `eaca9825`. `specification:threads:` `682ba8c5`, `3568b54d`, `b1cf2198`. `specification:threads/messages:` `2d964c36` (partial).
 - **Modules.** New: `execution/live.ts`, `execution/chunk-redactor.ts`, and `execution/emit.ts`. Changed: `execution/call.ts`, `execution/prompt-tool.ts`, `execution/messages.ts`, `execution/tool-lifecycle.ts`, `execution/relayed-gate.ts`, `execution/thread-state.ts` (wiring `emit`), `store/sealed.ts` and `store/ThreadStore.ts` (the epoch), `execution/env.ts` (the live set's count), `server/connections.ts`, and `cli/serve.ts`.
 - **Witnesses.** A side B draft has role `user`. A rejected attempt that is retried ends its draft `failed`, and the retry opens a new one. A hooked prompt's draft reaches only `includeSilent` connections. A create hook that renames the response ends that draft `failed` for them. A nested prompt's draft has the stored record's depth. A secret split across three deltas never shows. A value classified between two deltas is redacted from the next one, whether by `setEnv`, by a handoff that reclassifies rows, or by `instanceEnv()`. Tool events arrive with no hook installed. A relayed `emit` returns `undefined` synchronously, throws synchronously on a bad argument, and has the parent's secret redacted at delivery. `emit` of a BigInt throws.
+- **Brief note (B2).** No single function adds to the live secret set. Astra saw the set grow through `recordSecret`, through a backing set learning a value, and through a direct addition to a backing set. So the version reads the effective set's size, not a counter on `recordSecret`.
 - **Size.** About 1,400 lines. Events split out as M5-11b if the brief's estimate passes 1,500.
 
 ## M5-12. Deletion I: mark and quiesce
@@ -122,6 +129,7 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 - **Ledger.** `specification:threads/client-api:` `cbc7f792`, `1add4340`, `125360de`, `c4bb5bc7`.
 - **Modules.** `store/deletion.ts` (new), `store/database.ts`, `store/ThreadStore.ts`, `execution/ThreadSupervisor.ts`, `server/connections.ts`, `store/migrations/0030_deletion.ts`, and `store/sqlite.ts`.
 - **Witnesses.** A child create racing the mark lands in the set, or is refused. An external injection into a marked thread is refused. A run whose tool never settles leaves the operation timed out, with every mark still in place. So does a peer that never answers the close frame. A handshake pending at the mark closes with 1000. Two intersecting deletions run one after the other.
+- **Owed (B1).** The mark fences new handshakes on the set, and deletion waits for every slot admitted before the mark. As written, a slot reserved after deletion finished waiting can pass its lookup before the purge and open after the 200.
 - **Size.** About 800 lines.
 
 ## M5-13. Deletion II: purge, retry, the terminated sweep, the live lane
@@ -130,6 +138,7 @@ The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly 
 - **Ledger.** `specification:threads/client-api:` `3aea4143`, `abe0349f`, `8e35c14c`, `b88f2dde`, `fb290bf7`, `c2f310b3`, `0d171793`, `a6f77933`, `b1e4959b`, `ed42eb87`, `d2541211`, `2a2f9fd1`, `94aefc38`, `b7a6d058`, `f0bf1cf3`. `infrastructure:runtime:` `2e5c4cd4`, `6ec74e8f`, `e797a756`, `af9b4b76`.
 - **Modules.** `server/api/delete.ts` (new), `server/routes.ts`, `store/deletion.ts`, `store/FileStore.ts`, and `store/ThreadStore.ts` (tombstone reads).
 - **Witnesses.** A failure injected after each batch answers 500, and a retry returns the full original set. Astra's probe, inverted: an ancestor marks P, C, and G and fails, a delete of C then removes G, and the ancestor's retry still reports P, C, and G. An outside parent's blocking call keeps the answer its deleted child committed. A tombstoned child answers 404 on every route, and stays in its parent's `children`. A file shared by copy with a thread outside the set survives.
+- **Owed (B10).** An unfinished deletion's root stays addressable until its retry completes. That holds even when an ancestor's deletion removes it. In Astra's reverse-order probe, child C marks C and G and fails, parent P then completes, and C's retry got 404 before it could read its recorded members.
 - **Live lane.** Boot `spindle serve` on Node and on Bun with a scripted provider, an owner key, and an admin key. The lane runs in this order: list agents and create a thread; take a ticket and connect, and read the snapshot; send, and read the draft, the chunks, and the stored record; patch the tags, read messages and a file, and delete a message; stop a run; list threads with each key; delete the thread, and see the close with 1000.
 - **Size.** About 1,300 lines.
 
