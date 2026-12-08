@@ -77,6 +77,9 @@ export default defineConfig({
         // Off: node:sqlite returns rows with a null prototype, so toStrictEqual fails a row against an object literal on
         // Node and passes on Bun. toEqual is right for rows, and code-built values already use toStrictEqual.
         "vitest/prefer-strict-equal": "off",
+        // Off: toBe(true) passes only for true, and toBeTruthy for any truthy value. The tests use the stricter matcher.
+        "vitest/prefer-to-be-truthy": "off",
+        "vitest/prefer-to-be-falsy": "off",
       },
     },
     {
