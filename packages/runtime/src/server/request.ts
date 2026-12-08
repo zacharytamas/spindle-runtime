@@ -5,6 +5,7 @@ import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { callerOf, everyThread, type Policy, threadAccess } from "#runtime/server/auth.ts"
+import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { bestRoute, RESERVED, type Route, threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
@@ -33,6 +34,10 @@ const REFUSALS = {
   endpoint_failed: [500, "Endpoint failed."],
   endpoint_timeout: [504, "Endpoint timed out."],
   internal_error: [500, "Internal server error."],
+  // Server design note rules 45 and 46: the bootstrap's own refusals.
+  invalid_variables: [400, "Invalid variable values."],
+  env_request_conflict: [409, "Variable request can no longer be completed."],
+  env_request_expired: [410, "Variable request expired."],
 } as const
 type Code = keyof typeof REFUSALS
 
@@ -46,8 +51,7 @@ const refusal = (code: Code) => {
   return HttpServerResponse.jsonUnsafe({ error: { code, message } }, { status })
 }
 
-// Section 2, rule 2: the runtime's exact routes. M4-6 installs the bootstrap, so until then a caller who passes rule 3
-// finds no route there.
+// Section 2, rule 2: the runtime's exact routes, the bootstrap's GET and POST (server/bootstrap.ts).
 type Runtime = Route & { readonly access: "authenticated"; readonly runtime: true }
 const RUNTIME: ReadonlyArray<Runtime> = RESERVED.map((route) => ({ ...route, access: "authenticated", runtime: true }))
 
@@ -262,17 +266,20 @@ export const requestApp = (options: RequestOptions = {}) => {
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
     const { thread, auth } = yield* admit(found.route, found.threadId, request.headers.authorization, policy)
-    if ("runtime" in found.route) return yield* new Refused({ code: "route_not_found" })
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
     if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
+    if ("runtime" in found.route) return yield* variables(request.method, thread.id, found.params.id ?? "", bytes.value)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
     return yield* respond(invocation, own, deadline)
   }).pipe(
-    Effect.catchTag("Refused", ({ code }) => answered(code)),
+    Effect.catchTags({
+      Refused: ({ code }) => answered(code),
+      BootstrapRefused: ({ code }) => answered(code),
+    }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),
     Effect.interruptible,
