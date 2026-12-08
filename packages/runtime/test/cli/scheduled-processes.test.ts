@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { exists, probe, query, spawn, spindle, touch, whileFrozen } from "#runtime/test/cli/processes.ts"
+import { exists, query, spindle, touch, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   acted,
   attempts,
@@ -15,9 +15,11 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
-import { fixture } from "#runtime/test/server/app.ts"
 import { listen, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
+
+const claims = (f: Effect.Success<typeof prepare>, id: string) =>
+  query(f.db, "SELECT flow_id,attempts FROM effects WHERE id=?", [id])
 
 const force = Effect.fn(function* (f: Effect.Success<typeof prepare>) {
   const cmd = yield* spindle(f.gate, ["recover", f.thread, "--force", "--db", f.db])
@@ -112,45 +114,25 @@ const staleSettlement = () =>
     expect((yield* attempts(f)).map((r) => r.flow)).toEqual([oldClaim[0]?.flow_id, next.replacement[0]?.flow_id])
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
+// Rule 38 and defect 14: a listening worker makes the first claim, so the replay counts the attempt it spent.
 const lostReceipt = () =>
   Effect.gen(function* () {
     const f = yield* prepare
-    const id = yield* schedule(f, { hold: true, due: Number.MAX_SAFE_INTEGER })
-    // Seed the committed first claim atomically, then kill after the actual handler's external action.
-    // Recovery and the replacement handler run entirely through a fresh server's normal control poll.
-    yield* query(
-      f.db,
-      `CREATE TRIGGER first_alarm_claim AFTER UPDATE OF flow_id ON threads
-      WHEN OLD.flow_id IS NULL AND NEW.flow_id IS NOT NULL BEGIN
-      UPDATE effects SET flow_id=NEW.flow_id, scheduled_at=0 WHERE thread_id=NEW.id; END`,
-    )
-    const owner = yield* spawn(f.gate, probe, [
-      "invoke-tool",
-      "--thread",
-      f.thread,
-      "--dir",
-      fixture,
-      "--db",
-      f.db,
-      "--tool",
-      "first_alarm_attempt",
-      "--args",
-      JSON.stringify({ key: f.key, hold: true }),
-    ])
-    yield* observe("the external action before its receipt", acted(f, owner.pid))
+    const owner = yield* listen(f)
+    const id = yield* schedule(f, { hold: true })
+    yield* observe("the external action before its receipt", acted(f, owner.cli.pid))
     const first = yield* attempts(f)
-    expect(first, owner.err.join("\n")).toEqual([{ key: f.key, pid: owner.pid, flow: expect.any(String) }])
+    expect(first, owner.cli.err.join("\n")).toEqual([{ key: f.key, pid: owner.cli.pid, flow: expect.any(String) }])
     expect(yield* content(f, f.key)).toBe(first[0]?.flow)
-    expect(yield* lease(f, id)).toEqual([{ flow_id: first[0]?.flow }])
-    yield* query(f.db, "DROP TRIGGER first_alarm_claim")
-    yield* owner.signal("SIGKILL")
-    expect(yield* owner.exit).toBe(-1)
+    expect(yield* claims(f, id)).toEqual([{ flow_id: first[0]?.flow, attempts: 1 }])
+    yield* owner.cli.signal("SIGKILL")
+    expect(yield* owner.cli.exit).toBe(-1)
     const next = yield* listen(f)
     yield* observe("the replayed action", acted(f, next.cli.pid))
     const replay = yield* attempts(f)
     expect(replay).toEqual([first[0], { key: f.key, pid: next.cli.pid, flow: expect.any(String) }])
     expect(replay[1]?.flow).not.toBe(first[0]?.flow)
-    expect(yield* lease(f, id)).toEqual([{ flow_id: replay[1]?.flow }])
+    expect(yield* claims(f, id)).toEqual([{ flow_id: replay[1]?.flow, attempts: 2 }])
     yield* touch(f.at(`finish-${next.cli.pid}`))
     yield* waitForReceipt(f, id)
     yield* shutdown(next.cli, f.db)
