@@ -1,5 +1,6 @@
 import { Clock, Context, Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
 import {
   type Chain,
   type FlowEnded,
@@ -39,14 +40,6 @@ export const pastSpan = Effect.gen(function* () {
   const clock = yield* Clock.Clock
   if ((yield* clock.monotonicTimeNanos) >= deadline) return yield* new HandleExpired()
 })
-
-// Rule C42: the deadline is absolute, so the span it bounds started at the invocation.
-export const untilDeadline = (deadline: bigint) =>
-  Effect.gen(function* () {
-    const clock = yield* Clock.Clock
-    const now = yield* clock.monotonicTimeNanos
-    if (deadline > now) yield* clock.sleep(Duration.nanos(deadline - now))
-  })
 
 const runsOf = (chain: Chain) => chain.flatMap((link) => (link.run ? [link.run] : []))
 
@@ -201,7 +194,7 @@ export const untilChainAbort = <A, E, R>(
     const timer =
       deadline === undefined
         ? undefined
-        : yield* Effect.forkChild(Effect.andThen(untilDeadline(deadline), Effect.sync(abort)))
+        : yield* Effect.forkChild(Effect.andThen(sleepUntil(deadline), Effect.sync(abort)))
     const exit = yield* Effect.ensuring(
       Fiber.await(fiber),
       Effect.sync(() => {

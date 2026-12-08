@@ -3,10 +3,12 @@ import type { SqlError } from "effect/sql/SqlError"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { awaitedStart, localWaits, permitWaits } from "#runtime/execution/blocking.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
+import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import type { Claim, RootFacts } from "#runtime/store/model.ts"
 import type { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Server rule 22: which obligations a supervisor's poll takes over. A command scans the trees it opened. A server scans
 // the whole file.
@@ -30,6 +32,28 @@ export const dropFlow = (flows: Map<string, Flow>, flowId: string) => {
   flow?.permit?.()
   flow?.lease?.()
 }
+
+// Review R11: a claim of this holder with no execution behind it settles as lost.
+export const settleOrphan = (runStore: RunStore["Service"], threadId: string, flowId: string) =>
+  runStore.settle(
+    threadId,
+    { flowId },
+    { state: "failed", reason: "execution_lost" },
+    { continueIfQueued: false, closing: CLOSING.lost },
+  )
+
+// M4-3b fix round 1, F9: what a claim's tree classified, read once the claim committed. A read that fails ends the
+// flow and settles its claim at once, so no running claim is left without an execution to run it.
+export const claimedClassifications =
+  (runStore: RunStore["Service"], threadStore: ThreadStore["Service"], flows: Map<string, Flow>) => (flow: Flow) =>
+    threadStore.classified(flow.threadId).pipe(
+      Effect.onError(() =>
+        Effect.andThen(
+          Effect.sync(() => dropFlow(flows, flow.id)),
+          Effect.ignore(settleOrphan(runStore, flow.threadId, flow.id)),
+        ),
+      ),
+    )
 
 export interface TreeDeps {
   readonly runStore: RunStore["Service"]

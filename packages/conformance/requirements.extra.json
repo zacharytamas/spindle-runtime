@@ -2130,5 +2130,47 @@
     "section": "4.1 Answer Semantics",
     "level": "MUST",
     "text": "`probability` on a boolean answer is P(true). Probabilities and `confidence` values are numbers in **[0, 1]**."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "2. File-Based Routing",
+    "level": "MUST",
+    "text": "`index.ts` maps to the containing directory path."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "2. File-Based Routing",
+    "level": "MUST",
+    "text": "Static routes take precedence over dynamic routes. Dynamic routes take precedence over catch-all routes."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "2. File-Based Routing",
+    "level": "MUST",
+    "text": "A dynamic segment is written `[name]` and captures exactly one path segment into `params.name`. A catch-all segment is written `[*]` and captures zero or more remaining path segments into `params['*']`. The catch-all value includes `/` separators when the match spans multiple segments."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "2. File-Based Routing",
+    "level": "MUST",
+    "text": "Packed thread endpoints use the same route namespace as local thread endpoints."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "4. Access and Authentication",
+    "level": "MUST",
+    "text": "When no access level is declared, the access level is `authenticated`."
+  },
+  {
+    "page": "specification:threads/endpoints",
+    "section": "5. Endpoint Context",
+    "level": "MUST",
+    "text": "When accessing a thread via an endpoint, `state.execution` is always `null` because the thread is not actively executing:"
+  },
+  {
+    "page": "distribution:packaging",
+    "section": "Packed Thread Endpoints",
+    "level": "MUST",
+    "text": "Packed thread endpoints are exported under `threadEndpoints` using endpoint keys like `status.get` or `admin/sync.post`."
   }
 ]

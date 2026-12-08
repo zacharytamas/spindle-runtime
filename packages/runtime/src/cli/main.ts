@@ -4,8 +4,10 @@ import { ConfigProvider, Effect, FileSystem, Path, Schema } from "effect"
 import { Command } from "effect/cli"
 import { isMain, PlatformLive, platformName, runMain } from "#platform"
 import { chatCommand } from "#runtime/cli/chat.ts"
+import { keyCommand } from "#runtime/cli/key.ts"
 import { runCommand } from "#runtime/cli/run.ts"
 import { sendCommand } from "#runtime/cli/send.ts"
+import { serveCommand } from "#runtime/cli/serve.ts"
 import { recoverCommand, statusCommand } from "#runtime/cli/status.ts"
 import { validateCommand } from "#runtime/cli/validate.ts"
 import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
@@ -21,7 +23,16 @@ const packageVersion = Effect.gen(function* () {
 })
 
 export const spindle = Command.make("spindle").pipe(
-  Command.withSubcommands([validateCommand, runCommand, chatCommand, sendCommand, statusCommand, recoverCommand]),
+  Command.withSubcommands([
+    validateCommand,
+    runCommand,
+    chatCommand,
+    sendCommand,
+    statusCommand,
+    recoverCommand,
+    keyCommand,
+    serveCommand,
+  ]),
 )
 
 if (isMain(import.meta)) {

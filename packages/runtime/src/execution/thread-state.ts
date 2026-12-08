@@ -13,7 +13,7 @@ import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
 import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
 import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
-import type { Callback } from "#runtime/execution/callback.ts"
+import { type Callback, linkRun } from "#runtime/execution/callback.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
@@ -125,7 +125,12 @@ type DirectError = WriteError | ThreadBusy | SetupError | SecretInArguments | Se
 
 export interface ThreadControl {
   readonly direct: (call: DirectCall, origin: WriteOrigin) => Effect.Effect<ToolResult, DirectError, Registry | Stores>
-  readonly runAgent: (agentName: string, origin: WriteOrigin) => Effect.Effect<void, AdmissionError, Registry | Stores>
+  // M4-3b fix round 1, F2: the handle's live set, which the admission seals for whichever process runs the agent.
+  readonly runAgent: (
+    agentName: string,
+    origin: WriteOrigin,
+    secrets: ReadonlySet<string>,
+  ) => Effect.Effect<void, AdmissionError, Registry | Stores>
   // The provenance is the runtime's, written after redaction (rules 23 and 44). It never comes from input.
   readonly queueMessage: (
     input: QueueMessageInput,
@@ -668,9 +673,10 @@ function toolMethods(
               secrets: state.secrets,
               // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
               // through, so it stops when the hook or tool that started it ends.
+              // M4-3b fix round 1, F8: an endpoint's own link is its request, whose closure aborts the run.
               chain:
                 origin.kind === "handle"
-                  ? [...(state.chain ?? []), { threadId: state.thread.id, origin }]
+                  ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
                   : state.chain,
             },
             origin,
@@ -833,7 +839,17 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
 
 // Review finding 3: the crossing each state's own lookups make, so an after_subagent_created hook's child argument is
 // the same crossing as a lookup through the hook's state.
-const crossings = new WeakMap<ThreadState, { readonly source: CrossingSource; readonly control: ThreadControl }>()
+const crossings = new WeakMap<
+  ThreadState,
+  {
+    readonly source: CrossingSource
+    readonly control: ThreadControl
+    readonly services: Context.Context<Registry | Stores>
+  }
+>()
+
+// Server rule 14: the services behind a ThreadState that Spindle made, which publicMessages reads the secret set with.
+export const servicesOf = (state: ThreadState) => crossings.get(state)?.services
 
 export const relayFrom = (state: ThreadState, target: Thread) => {
   const crossing = crossings.get(state)
@@ -880,7 +896,7 @@ const sessionMembers = (
       Effect.gen(function* () {
         const agent = yield* lookup("agent", name, state.from)
         if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
-        yield* state.control.runAgent(agent.qualifiedName, origin)
+        yield* state.control.runAgent(agent.qualifiedName, origin, state.secrets.values)
       }),
     )
   },
@@ -992,7 +1008,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...treeMembers(state, bridge),
   }
   if (state.authority) gateFirst(handle, bridge)
-  crossings.set(handle, { source: crossingSource(state, bridge), control: state.control })
+  crossings.set(handle, { source: crossingSource(state, bridge), control: state.control, services: state.services })
   return handle
 }
 
@@ -1006,6 +1022,8 @@ export const atRest = (
     readonly secrets?: Set<string>
     // Design note rule C20: the chain of a crossing whose target code runs at rest (rule C23).
     readonly chain?: Chain
+    // Server rule 6: an endpoint request's token, which its scope expires.
+    readonly callback?: Callback
   },
 ) =>
   Effect.gen(function* () {
@@ -1032,6 +1050,7 @@ export const atRest = (
       secrets,
       control,
       chain: options.chain,
+      ...(options.callback && { callback: options.callback }),
     }
     const hooks: HookScope = {
       set,

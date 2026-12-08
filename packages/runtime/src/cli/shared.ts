@@ -1,19 +1,8 @@
 import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
-import {
-  Cause,
-  Console,
-  Data,
-  Duration,
-  Effect,
-  FileSystem,
-  Layer,
-  Logger,
-  Option,
-  Path,
-  Result,
-  Runtime,
-} from "effect"
+import { Cause, Console, Data, Effect, FileSystem, Layer, Logger, Option, Path, Result, Runtime } from "effect"
 import { Flag } from "effect/cli"
+import type { SqlClient } from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
 import { isolateDefinitionLoads, SqliteLive } from "#platform"
 import { type Configuration, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
@@ -153,14 +142,25 @@ export const withOutput = <A, E, R>(body: (output: Output) => Effect.Effect<A, E
     )
   })
 
-const loadScript = (file: string) =>
+// echo is false while a named thread's stored secrets are unknown: the message then names the flag and echoes nothing.
+const loadScript = (file: string, echo: boolean) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const text = yield* fs
       .readFileString(file)
-      .pipe(Effect.catch((error) => fail(`cannot read the script ${file}: ${error.message}`)))
+      .pipe(
+        Effect.catch((error) =>
+          fail(echo ? `cannot read the script ${file}: ${error.message}` : "cannot read the --script file"),
+        ),
+      )
     const script = yield* decodeScript(text).pipe(
-      Effect.catch((error) => fail(`${file} is not a valid script: ${error.message.replaceAll(/\s*\n\s*/g, " ")}`)),
+      Effect.catch((error) =>
+        fail(
+          echo
+            ? `${file} is not a valid script: ${error.message.replaceAll(/\s*\n\s*/g, " ")}`
+            : "the --script file is not a valid script",
+        ),
+      ),
     )
     return scriptedProvider(script)
   })
@@ -168,37 +168,65 @@ const loadScript = (file: string) =>
 // SQLite says only that it cannot open the file, so the command names a missing directory or a directory first. Design
 // note rule 33: the key comes from the settings record a registry-backed command took at startup. A command without a
 // registry reads the two settings here, once.
+const databaseLayers = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const problem = (cause: string) => fail(`cannot open the database ${filename}: ${cause}`)
+    if (filename !== ":memory:") {
+      const info = yield* Effect.option(fs.stat(filename))
+      if (Option.isSome(info) && info.value.type === "Directory") return yield* problem("it is a directory")
+      const directory = path.dirname(filename)
+      if (!(yield* fs.exists(directory))) return yield* problem(`the directory ${directory} does not exist`)
+    }
+    const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
+    // Server rule 23: an in-memory database belongs to no project.
+    const project = filename === ":memory:" ? undefined : projectRoot
+    // Audit finding 10: the stores switch the file to WAL after the open is admitted.
+    const refused = (error: SqlError) => problem(describeCause(error.cause.cause ?? error))
+    return { sealed: sealedLayer(key, project), sqlite: SqliteLive({ filename, disableWAL: true }), refused }
+  })
+
 export const openDatabase = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
   Layer.unwrap(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const problem = (cause: string) => fail(`cannot open the database ${filename}: ${cause}`)
-      if (filename !== ":memory:") {
-        const info = yield* Effect.option(fs.stat(filename))
-        if (Option.isSome(info) && info.value.type === "Directory") return yield* problem("it is a directory")
-        const directory = path.dirname(filename)
-        if (!(yield* fs.exists(directory))) return yield* problem(`the directory ${directory} does not exist`)
-      }
-      const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
-      // Server rule 23: an in-memory database belongs to no project.
-      const project = filename === ":memory:" ? undefined : projectRoot
-      // Audit finding 10: the stores switch the file to WAL after the open is admitted.
-      return Layer.provide(sealedLayer(key, project), SqliteLive({ filename, disableWAL: true })).pipe(
+    Effect.map(databaseLayers(filename, settings, projectRoot), ({ sealed, sqlite, refused }) =>
+      Layer.provide(sealed, sqlite).pipe(
         Layer.catchTag("SqlError", (error) =>
-          Layer.effectContext<Stores | ProjectBinding, CommandFailed, never>(
-            problem(describeCause(error.cause.cause ?? error)),
-          ),
+          Layer.effectContext<Stores | ProjectBinding, CommandFailed, never>(refused(error)),
         ),
-      )
-    }),
+      ),
+    ),
   )
 
-export const loadTimeoutFlag = Flag.Finite("load-timeout").pipe(
-  Flag.filter(
-    (seconds) => seconds > 0,
-    () => "--load-timeout takes a number of seconds above 0",
-  ),
+// The server and spindle key read api_keys through the stores' keyed client, which other commands never hold.
+export const openKeyedDatabase = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
+  Layer.unwrap(
+    Effect.map(databaseLayers(filename, settings, projectRoot), ({ sealed, sqlite, refused }) =>
+      Layer.provideMerge(sealed, sqlite).pipe(
+        Layer.catchTag("SqlError", (error) =>
+          Layer.effectContext<Stores | ProjectBinding | SqlClient, CommandFailed, never>(refused(error)),
+        ),
+      ),
+    ),
+  )
+
+// M4-3b fix round 2: a flag's seconds as whole milliseconds, rounded once, so every limit or deadline built from a
+// duration flag holds an integer. 1.001 seconds is 1000.9999999999999 milliseconds in floating point.
+export const millisOf = (seconds: number) => Math.round(seconds * 1000)
+
+// M4-3b fix round 3: every duration flag refuses a value under 1 ms, which would end each call before its code runs, or
+// past the milliseconds a deadline counts exactly, before the command starts. M4-3b fix round 4: the minimum is exact,
+// so 0.0005 is refused although it rounds to 1 ms, and an accepted value is whole milliseconds from then on, so a
+// definition load waits as long as a hook, a tool or a request does for the same value.
+const countable = (seconds: number) => seconds >= 0.001 && Number.isSafeInteger(millisOf(seconds))
+const secondsRange = (flag: string) => `${flag} takes a number of seconds from 0.001 to 9007199254740`
+export const secondsFlag = (name: string) =>
+  Flag.Finite(name).pipe(
+    Flag.filter(countable, () => secondsRange(`--${name}`)),
+    Flag.map((seconds) => millisOf(seconds) / 1000),
+  )
+
+export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
   Flag.withDescription("Seconds one definition file or package loader may take. The default is 30."),
   Flag.withDefault(30),
 )
@@ -236,13 +264,13 @@ export const deliveryFlags = {
     ),
     Flag.atLeast(0),
   ),
-  hookTimeout: Flag.Finite("hook-timeout").pipe(
+  hookTimeout: secondsFlag("hook-timeout").pipe(
     Flag.withDescription("Seconds one hook call may run before the run goes on without it. The default is 30."),
     Flag.optional,
   ),
 }
 
-const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string>) {
+const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string>, echo: boolean) {
   if (values.length === 0) return undefined
   const { definitions } = yield* Registry
   const names = new Set(
@@ -258,14 +286,15 @@ const toolTimeoutFor = Effect.fnUntraced(function* (values: ReadonlyArray<string
     if (parts.length > 2 || name === "" || parts.at(-1) === "")
       return yield* fail("--tool-timeout takes SECONDS or NAME=SECONDS")
     const seconds = Number(parts.at(-1))
-    if (!Number.isFinite(seconds) || seconds <= 0)
-      return yield* fail("--tool-timeout takes a finite number of seconds above 0")
-    const millis = Duration.toMillis(Duration.seconds(seconds))
+    if (!countable(seconds)) return yield* fail(secondsRange("--tool-timeout"))
+    const millis = millisOf(seconds)
     if (name === undefined) all = millis
     else {
       const label = JSON.stringify(name)
-      if (!names.has(name)) return yield* fail(`--tool-timeout names no tool in this project called ${label}`)
-      if (Object.hasOwn(named, name)) return yield* fail(`--tool-timeout sets the limit for ${label} twice`)
+      if (!names.has(name))
+        return yield* fail(`--tool-timeout names no tool in this project${echo ? ` called ${label}` : ""}`)
+      if (Object.hasOwn(named, name))
+        return yield* fail(`--tool-timeout sets the limit for ${echo ? label : "a tool"} twice`)
       named[name] = millis
     }
   }
@@ -288,7 +317,11 @@ export const printsEvent = (
 // Design note rule 33: a registry-backed command's key comes from the startup record its registry took, so the command
 // reads neither setting again.
 // Server rule 23: the project is its root's canonical path, so a symlink to it opens the same database.
-const registryDatabase = (filename: string, root: string) =>
+export const registryDatabase = <A, E, R>(
+  filename: string,
+  root: string,
+  open: (filename: string, settings: Configuration["settings"], projectRoot: string) => Layer.Layer<A, E, R>,
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { configuration } = yield* Registry
@@ -296,7 +329,7 @@ const registryDatabase = (filename: string, root: string) =>
       const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(root)).pipe(
         Effect.catch((error) => fail(`cannot resolve the project directory ${root}: ${describeCause(error)}`)),
       )
-      return openDatabase(filename, configuration.settings, canonical)
+      return open(filename, configuration.settings, canonical)
     }),
   )
 
@@ -308,7 +341,7 @@ const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | 
     ),
   )
 
-const definitionErrors = (root: string) =>
+export const definitionErrors = (root: string) =>
   Effect.gen(function* () {
     const { issues } = yield* validate
     const errors = issues.filter((issue) => issue.severity === "error")
@@ -334,7 +367,7 @@ const processDefaults = (
   provider: ExecutionOptions["provider"],
 ): ExecutionOptions => ({
   ...(toolLimits && { toolLimits }),
-  ...(own.hookTimeout !== undefined && { hookLimit: own.hookTimeout * 1000 }),
+  ...(own.hookTimeout !== undefined && { hookLimit: millisOf(own.hookTimeout) }),
   ...(own.observe && { observe: own.observe(role) }),
   ...(own.onHold && { onHold: own.onHold }),
   ...(provider && { provider }),
@@ -360,9 +393,12 @@ export const withProject = <A, E, R>(
     const threadId = "agent" in target ? target.resume : target.thread
     let known = newSecrets(secrets)
     // Quality review, finding 7: the command opens its database once, at its first use, and every later step uses it.
-    const built = yield* Effect.cached(Layer.build(registryDatabase(filename, root)))
+    const built = yield* Effect.cached(Layer.build(registryDatabase(filename, root, openDatabase)))
+    // M4-3b fix round 4: a thread lives only in a database that already exists, so a command that names one creates none.
     const prepareDatabase = Effect.gen(function* () {
       if (threadId === undefined) return
+      const exists = (yield* FileSystem.FileSystem).exists(filename).pipe(Effect.orElseSucceed(() => true))
+      if (!(yield* exists)) return yield* fail(`no thread ${threadId} in ${filename}`)
       known = yield* loadThreadSecrets(threadId, known).pipe(Effect.provide(yield* built))
     })
     const ownerOf = Effect.fnUntraced(function* (id: string) {
@@ -372,6 +408,12 @@ export const withProject = <A, E, R>(
     return yield* Effect.gen(function* () {
       yield* learnRegistrySecrets(known)
       const requested = "agent" in target ? yield* lookup("agent", target.agent, undefined) : undefined
+      // M4-3b final check: the flags are checked before the database opens, because opening it migrates a legacy file
+      // and binds it to this command's key, which a refused command must never do. A named thread's stored secrets are
+      // not known yet, so its command's messages echo none of the caller's text (rule 17).
+      const echo = threadId === undefined
+      const toolLimits = yield* toolTimeoutFor(toolTimeouts, echo)
+      const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value), echo) : undefined
       yield* prepareDatabase
       const { agent, stored } =
         "agent" in target
@@ -384,9 +426,7 @@ export const withProject = <A, E, R>(
       yield* definitionErrors(root)
       // Audit finding 9: the project has loaded, so an unbound file records it before the command writes anything.
       yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provide(yield* built))
-      const toolLimits = yield* toolTimeoutFor(toolTimeouts)
       const side = otherSide(senderSide(yield* loadAgent(agent, assigned)))
-      const provider = Option.isSome(script) ? yield* loadScript(path.resolve(script.value)) : undefined
       const role = roleOf(side)
       const supervisor = supervisorLayer({ secrets, ...processDefaults(own, role, toolLimits, provider) })
       const stores = Layer.succeedContext(yield* built)

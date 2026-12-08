@@ -1,24 +1,33 @@
 import { EventEmitter } from "node:events"
 import { Context, Effect, Queue, Runtime, type Scope } from "effect"
 
-const listen = (signals: EventEmitter): Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope> =>
+const listen = (
+  signals: EventEmitter,
+  signal: "SIGINT" | "SIGTERM" = "SIGINT",
+): Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const queue = yield* Queue.make<void>()
     const offer = () => Queue.offerUnsafe(queue, undefined)
     yield* Effect.acquireRelease(
-      Effect.sync(() => signals.on("SIGINT", offer)),
-      () => Effect.sync(() => signals.off("SIGINT", offer)),
+      Effect.sync(() => signals.on(signal, offer)),
+      () => Effect.sync(() => signals.off(signal, offer)),
     )
     return queue
   })
 
 export const Interrupts = Context.Reference("spindle/Interrupts", { defaultValue: () => ({ listen: listen(process) }) })
 
+// Server design note rule 25: SIGTERM reaches a command that shuts down in order, which then exits 0. A signal that no
+// command listens for interrupts the command.
+export const Terminations = Context.Reference("spindle/Terminations", {
+  defaultValue: () => ({ listen: listen(process, "SIGTERM") }),
+})
+
 export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   const keyboard = new EventEmitter()
   Runtime.makeRunMain(({ fiber, teardown }) => {
     const onSignal = (signal: string) => {
-      if (signal !== "SIGINT" || !keyboard.emit(signal)) fiber.interruptUnsafe(fiber.id)
+      if (signal === "SIGHUP" || !keyboard.emit(signal)) fiber.interruptUnsafe(fiber.id)
     }
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
     for (const signal of signals) process.on(signal, onSignal)
@@ -29,5 +38,10 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
         process.stdout.write("", () => process.stderr.write("", () => process.exit(code)))
       })
     })
-  })(Effect.provideService(effect, Interrupts, { listen: listen(keyboard) }))
+  })(
+    effect.pipe(
+      Effect.provideService(Interrupts, { listen: listen(keyboard) }),
+      Effect.provideService(Terminations, { listen: listen(keyboard, "SIGTERM") }),
+    ),
+  )
 }

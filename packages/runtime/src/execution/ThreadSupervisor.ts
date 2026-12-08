@@ -11,7 +11,6 @@ import { outputLabel, withInitialization } from "#runtime/execution/child-start.
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { Execution, type ExecutionWork } from "#runtime/execution/Execution.ts"
-import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import {
   crossedLabel,
@@ -20,12 +19,25 @@ import {
   relayedInvoke,
   relayedUpdate,
 } from "#runtime/execution/relayed-code.ts"
-import { CLOSING } from "#runtime/execution/run-status.ts"
 import { type ExecutionOptions, prepareSteps, type RunOutcome } from "#runtime/execution/step.ts"
 import type { AdmissionError, RelayedControl, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { projectAttachment, QueueRefused } from "#runtime/execution/tools.ts"
-import { claimSelection, commandLogging, runSettings, withRunContext } from "#runtime/execution/tree-settings.ts"
-import { dropFlow, type Flow, type HoldFailed, type ScanScope, treeMethods } from "#runtime/execution/tree-work.ts"
+import {
+  claimSelection,
+  commandLogging,
+  runSecrets,
+  runSettings,
+  withRunContext,
+} from "#runtime/execution/tree-settings.ts"
+import {
+  claimedClassifications,
+  dropFlow,
+  type Flow,
+  type HoldFailed,
+  type ScanScope,
+  settleOrphan,
+  treeMethods,
+} from "#runtime/execution/tree-work.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import {
@@ -165,6 +177,8 @@ interface Attachment {
   readonly watermark?: number | undefined
   readonly start?: boolean
   readonly secrets?: Set<string>
+  // Follow-up items 10 and 16: what the tree's admissions classified, read after the claim committed.
+  readonly classified?: ReadonlyArray<string>
 }
 
 // Reserve before the transaction. A poll can see the committed claim before attach publishes it. Server rule 23: a
@@ -221,14 +235,7 @@ const controlPoll = (deps: {
     const { runStore, flows } = deps
     const running = [...deps.live]
     const owned = yield* runStore.owned(deps.holderId)
-    for (const [threadId, flowId] of owned)
-      if (!flows.has(flowId))
-        yield* runStore.settle(
-          threadId,
-          { flowId },
-          { state: "failed", reason: "execution_lost" },
-          { continueIfQueued: false, closing: CLOSING.lost },
-        )
+    for (const [threadId, flowId] of owned) if (!flows.has(flowId)) yield* settleOrphan(runStore, threadId, flowId)
     yield* runStore.recoverLost()
     yield* deps.takeover
     yield* runStore.pruneHolders()
@@ -319,13 +326,20 @@ const relayedControl = (
 }
 
 // Review R10: the admission's transaction runs a send's check before its policy, so a refused send commits nothing.
+// Follow-up items 10 and 16: an admitted entry's classifications join its tree's sealed set in that transaction. M4-3b
+// fix round 1, F2: they are the set the transaction redacts with, a crossing's full set when it read one.
 const guarded =
-  <E>(policy: (full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>, check: SendOptions["admitIf"]) =>
+  <E>(
+    policy: (full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>,
+    check: SendOptions["admitIf"],
+    classify: (values: ReadonlySet<string>) => Effect.Effect<void, SqlError>,
+    secrets: ReadonlySet<string>,
+  ) =>
   (full?: ReadonlySet<string>): Effect.Effect<Admitted, E | SqlError | QueueRefused> =>
     Effect.gen(function* () {
       if (check !== undefined && !(yield* check))
         return yield* new QueueRefused({ message: "The thread moved on, so Spindle did not send the message." })
-      return yield* policy(full)
+      return yield* Effect.tap(policy(full), () => classify(full ?? secrets))
     })
 
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
@@ -356,7 +370,13 @@ const deliveryResult = Effect.fnUntraced(function* (
   if (settlement && !senderMayResume(settlement)) return { ...result, stillQueued: true }
 })
 
-export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanScope?: ScanScope } = {}) =>
+// Server rules 22 and 24: a server scans the whole file, and its sends store only their own options (follow-up item 11).
+interface LayerOptions {
+  readonly scanScope?: ScanScope
+  readonly persistDefaultSettings?: boolean
+}
+
+export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {}) =>
   Layer.effect(
     ThreadSupervisor,
     Effect.gen(function* () {
@@ -373,7 +393,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
-      const selection = claimSelection(defaults, holder.id)
+      const selection = claimSelection(defaults, holder.id, options.persistDefaultSettings)
       const tree = treeMethods({
         runStore,
         holderId: holder.id,
@@ -398,6 +418,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
         )
 
       const reserve = reserving(flows, holder.id, selection)
+      const classifiedFor = claimedClassifications(runStore, threadStore, flows)
 
       const attach = (
         flow: Flow,
@@ -408,11 +429,12 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
           control: ThreadControl,
           options: ExecutionOptions,
         ) => Effect.Effect<ExecutionWork>,
-        { watermark, start = false, secrets }: Attachment = {},
+        attachment: Attachment = {},
       ): Effect.Effect<Execution, never, Registry | Stores> =>
         Effect.gen(function* () {
           const { threadId } = flow
           const settings = runSettings(options)
+          const { watermark, start = false } = attachment
           const run = new Execution(
             flow.id,
             (seq, takingRun) => {
@@ -420,9 +442,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
             },
             watermark,
             start,
-            secrets && settings.secrets && secrets !== settings.secrets
-              ? new LinkedSecrets(secrets, settings.secrets)
-              : (secrets ?? settings.secrets ?? new Set()),
+            runSecrets(settings, attachment),
           )
           const prior = live.get(threadId)
           if (prior && !prior.ended) prior.cancel("displace")
@@ -464,7 +484,11 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
       ): Effect.Effect<Execution | Refusal | undefined, E, Registry | Stores> =>
         Effect.gen(function* () {
           const { flow, value, settings } = yield* reserve(threadId, take, options)
-          if (tookThread(value)) return yield* attach(flow, settings, prepareSteps, { start: value === "start" })
+          if (tookThread(value))
+            return yield* attach(flow, settings, prepareSteps, {
+              start: value === "start",
+              classified: yield* classifiedFor(flow),
+            })
           dropFlow(flows, flow.id)
           return value || undefined
         }).pipe(Effect.uninterruptible)
@@ -482,7 +506,8 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
         wake = false,
       ) =>
         Effect.gen(function* () {
-          const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf)
+          const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
+          const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
@@ -505,6 +530,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
               ),
               (admitted) => {
                 seq = admitted.queued.seq
+                sent?.admitted()
                 if (send && admitted.root !== undefined) {
                   release = selection.install(admitted.root, seq, send.secrets)
                   senders.set(seq, undefined)
@@ -547,7 +573,8 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
                     const claim = (claim: Claim) => runStore.claimDirect(threadId, claim, origin)
                     const { flow, value, settings } = yield* reserve(threadId, claim)
                     const { secrets } = call
-                    const attachment = { watermark: value, ...(secrets && { secrets: secrets.values }) }
+                    const classified = yield* classifiedFor(flow)
+                    const attachment = { watermark: value, classified, ...(secrets && { secrets: secrets.values }) }
                     return yield* attach(flow, settings, direct.prepare, attachment)
                   }),
                 )
@@ -559,8 +586,8 @@ export const layer = (defaults: ExecutionOptions = {}, options: { readonly scanS
               }),
             (release) => Effect.sync(release),
           ),
-        runAgent: (agentName, origin) =>
-          Effect.asVoid(admit(threadId, { kind: "agent", agentName }, new Set(), origin)),
+        runAgent: (agentName, origin, secrets) =>
+          Effect.asVoid(admit(threadId, { kind: "agent", agentName }, secrets, origin)),
         queueMessage: (input, secrets, origin, wake = false, provenance) =>
           Effect.asVoid(
             admit(

@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Result } from "effect"
 import { type Issue, issue, KINDS, type Kind, pluralKind } from "#runtime/registry/definition.ts"
 import { type Discovered, type ImportFile, LoadError } from "#runtime/registry/load-error.ts"
 
-const EXTENSIONS = [".ts", ".mts", ".js", ".mjs"]
+export const EXTENSIONS = [".ts", ".mts", ".js", ".mjs"]
 
 // Node runs a file without import or export syntax as CommonJS, and its default export is then an empty object.
 // No kind accepts an empty object, so it counts as no export on every runtime. An object that inherits its fields

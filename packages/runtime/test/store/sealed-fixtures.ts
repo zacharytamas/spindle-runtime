@@ -36,6 +36,8 @@ export const rawRows = (sql: SqlClient) =>
 
 const utf8 = new TextEncoder()
 const aad = (id: string, name: string) => utf8.encode(JSON.stringify(["spindle/env/v1", id, name]))
+// M4-3b fix round 1, F4: a tree's classifications, bound to their own purpose and the root.
+const classifiedAad = (root: string) => utf8.encode(JSON.stringify(["spindle/classified/v1", root]))
 const aesKey = (key: string) => crypto.subtle.importKey("raw", bytesOf(key), "AES-GCM", false, ["encrypt", "decrypt"])
 
 // These use Web Crypto as an independent wire-format oracle for both platform adapters.
@@ -49,11 +51,17 @@ export async function referenceSeal(key: string, id: string, name: string, value
   return `v1.${base64(new Uint8Array([...iv, ...new Uint8Array(body)]))}`
 }
 export async function referenceOpen(key: string, id: string, name: string, payload: string) {
+  return openWith(key, aad(id, name), payload)
+}
+export async function referenceOpenClassified(key: string, root: string, payload: string) {
+  return openWith(key, classifiedAad(root), payload)
+}
+async function openWith(key: string, additionalData: Uint8Array<ArrayBuffer>, payload: string) {
   expect(payload, "stored AES-GCM envelope").toMatch(/^v1\./)
   const body = bytesOf(payload.slice(3))
   expect(base64(body)).toBe(payload.slice(3))
   const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: body.slice(0, 12), additionalData: aad(id, name), tagLength: 128 },
+    { name: "AES-GCM", iv: body.slice(0, 12), additionalData, tagLength: 128 },
     await aesKey(key),
     body.slice(12),
   )

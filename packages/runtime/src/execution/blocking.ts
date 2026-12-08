@@ -1,5 +1,6 @@
-import { Clock, Duration, Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { chainExpired } from "#runtime/execution/abort-link.ts"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
 import { type Chain, FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
 import { type NewWait, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -106,7 +107,7 @@ const pause = (deadline: bigint | undefined) =>
   deadline === undefined
     ? nextWake
     : Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
-        now >= deadline ? nextWake : Effect.raceFirst(nextWake, Effect.sleep(Duration.nanos(deadline - now))),
+        now >= deadline ? nextWake : Effect.raceFirst(nextWake, sleepUntil(deadline)),
       )
 
 // Rule 34: the wait is read from SQLite, so a child in another process answers it too. An expired call stops observing,

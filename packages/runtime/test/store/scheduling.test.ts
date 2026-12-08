@@ -56,6 +56,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         listEnv: threads.listEnv(id),
         setValue: threads.setValue(id, "key", 1, external),
         getValue: threads.getValue(id, "key"),
+        classify: threads.classify(id, new Set(["classified value"])),
+        classified: threads.classified(id),
       },
       "spindle/MessageStore": {
         insertMessage: messages.insertMessage(id, { id: "m", role: "user", created_at: 1 }, external),

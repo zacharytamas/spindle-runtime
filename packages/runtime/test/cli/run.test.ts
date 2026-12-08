@@ -177,7 +177,10 @@ describe("spindle run", () => {
       expect(err.join("\n")).not.toContain("private words")
       const zero = yield* run(["stuck", "-m", "hi", "--script", "@text-reply.json", "--hook-timeout", "0"], {}, "hooks")
       expect(Exit.isFailure(zero.exit)).toBe(true)
-      expect(zero.err).toEqual(["spindle: --hook-timeout takes a number of seconds above 0"])
+      // M4-3b fix round 3: every duration flag refuses through the same flag check, which prints its own error block.
+      expect(zero.err.join("\n")).toContain(
+        'Invalid value for flag --hook-timeout: "0". Expected: --hook-timeout takes a number of seconds from 0.001 to 9007199254740',
+      )
     }),
   )
 
@@ -618,7 +621,8 @@ describe("spindle run", () => {
       const missingScript = path.join(dir, `${token}.json`)
       const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missingScript, "--db", db])
       expect(Exit.isFailure(preStep.exit)).toBe(true)
-      expect(preStep.err.join("\n")).toContain("[redacted].json")
+      // M4-3b final check: a named thread's secrets are unknown when its flags are checked, so the error echoes no path.
+      expect(preStep.err.join("\n")).toContain("cannot read the --script file")
       expect([...preStep.out, ...preStep.err].join("\n")).not.toContain(token)
 
       // 2. A printed reply echoing the persisted thread_env secret must redact it on stdout.
@@ -662,7 +666,8 @@ describe("spindle run", () => {
       const missing = path.join(root, `${value}.json`)
       const preStep = yield* invoke("send", [threadId, "-m", "hi", "--script", missing, "--db", db], {}, root)
       expect(Exit.isFailure(preStep.exit)).toBe(true)
-      expect(preStep.err.join("\n")).toContain("[redacted].json")
+      // M4-3b final check: a named thread's secrets are unknown when its flags are checked, so the error echoes no path.
+      expect(preStep.err.join("\n")).toContain("cannot read the --script file")
       expect([...preStep.out, ...preStep.err].join("\n")).not.toContain(value)
 
       const sent = yield* invoke("send", [threadId, "-m", "again", "--script", reply, "--db", db], {}, root)

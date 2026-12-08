@@ -9461,5 +9461,75 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "`probability` on a boolean answer is P(true). Probabilities and `confidence` values are numbers in [0, 1]."
+	},
+	{
+		"id": "specification:threads/endpoints:b7c40afd",
+		"page": "specification:threads/endpoints",
+		"line": 44,
+		"section": "2. File-Based Routing",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`index.ts` maps to the containing directory path."
+	},
+	{
+		"id": "specification:threads/endpoints:9cb34727",
+		"page": "specification:threads/endpoints",
+		"line": 44,
+		"section": "2. File-Based Routing",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Static routes take precedence over dynamic routes. Dynamic routes take precedence over catch-all routes."
+	},
+	{
+		"id": "specification:threads/endpoints:d59f9da5",
+		"page": "specification:threads/endpoints",
+		"line": 46,
+		"section": "2. File-Based Routing",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "A dynamic segment is written `[name]` and captures exactly one path segment into `params.name`. A catch-all segment is written `[*]` and captures zero or more remaining path segments into `params['*']`. The catch-all value includes `/` separators when the match spans multiple segments."
+	},
+	{
+		"id": "specification:threads/endpoints:3e99f1ae",
+		"page": "specification:threads/endpoints",
+		"line": 48,
+		"section": "2. File-Based Routing",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Packed thread endpoints use the same route namespace as local thread endpoints."
+	},
+	{
+		"id": "specification:threads/endpoints:4d5f6247",
+		"page": "specification:threads/endpoints",
+		"line": 94,
+		"section": "4. Access and Authentication",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When no access level is declared, the access level is `authenticated`."
+	},
+	{
+		"id": "specification:threads/endpoints:c8b04e89",
+		"page": "specification:threads/endpoints",
+		"line": 109,
+		"section": "5. Endpoint Context",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When accessing a thread via an endpoint, `state.execution` is always `null` because the thread is not actively executing:"
+	},
+	{
+		"id": "distribution:packaging:f67bcce1",
+		"page": "distribution:packaging",
+		"line": 270,
+		"section": "Packed Thread Endpoints",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Packed thread endpoints are exported under `threadEndpoints` using endpoint keys like `status.get` or `admin/sync.post`."
 	}
 ]

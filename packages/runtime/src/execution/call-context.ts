@@ -1,7 +1,8 @@
 import { Context, Effect, Fiber } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { chainExpired, pastSpan, SpanDeadline, untilDeadline } from "#runtime/execution/abort-link.ts"
+import { chainExpired, pastSpan, SpanDeadline } from "#runtime/execution/abort-link.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
 import { type Declarations, declarationsOf, type Facts } from "#runtime/execution/definition-facts.ts"
 import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import { Registry } from "#runtime/registry/service.ts"
@@ -73,7 +74,9 @@ const declare = (call: Call, identities: ReadonlyMap<string, Identity>) =>
     for (const [threadId, identity] of identities) learn(call, threadId, declarationsOf(call.facts, identity))
   })
 
-const expiry = (deadline: bigint) => Effect.andThen(untilDeadline(deadline), Effect.fail(new HandleExpired()))
+// Rule C42: the deadline is absolute, so the span it bounds started at the invocation. M4-3b fix round 3: it ends when
+// the monotonic clock reaches the deadline, never at an early platform alarm.
+const expiry = (deadline: bigint) => Effect.andThen(sleepUntil(deadline), Effect.fail(new HandleExpired()))
 
 // Rule C42: a wait of the runtime inside the span ends at the deadline, and the caller is told HandleExpired. Memory
 // decides that, with no store read. Fix round 1, B9: work that would start after the deadline does not start, so a

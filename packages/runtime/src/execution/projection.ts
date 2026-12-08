@@ -1,0 +1,65 @@
+import type { GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
+import { Effect } from "effect"
+import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
+import { servicesOf } from "#runtime/execution/thread-state.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { someIndex } from "#runtime/untrusted.ts"
+
+// Server design note rule 13: a record the runtime returns is one function of the stored row and of the thread's
+// secret set when it is read. The set is the thread's classified rows, the registry's declared values, and what its
+// tree's admissions classified. A value no source classifies any more is not redacted from history that echoed it.
+const currentSecrets = (threadId: string) =>
+  Effect.gen(function* () {
+    const known = newSecrets(new Set(yield* ThreadStore.use((store) => store.classified(threadId))))
+    yield* learnRegistrySecrets(known)
+    return (yield* loadThreadSecrets(threadId, known)).values
+  })
+
+// Every string field of a record is text it holds, a stored tool call id and the subagent labels the store joins in
+// included, and so is every key and string of its metadata and attachments. M4-3b fix round 1, F3: the projection keeps
+// only the ids and enums the runtime made, so a text field the record gains later is redacted without a change here.
+const KEPT: ReadonlySet<string> = new Set([
+  "id",
+  "role",
+  "parent_id",
+  "status",
+  "tool_status",
+  "subagent_id",
+  "subagent_spawn_group_id",
+] satisfies ReadonlyArray<keyof Message>)
+
+// M4-3b fix round 2, F3: the ids the projection keeps stay canonical, so a caller's references stay stable. A hook may
+// choose a message's id (Hooks section 4.1), and a nested record's parent_id copies its caller's, so an id can hold a
+// value classified after it was stored. A redacted id would change, and two could collide, so the page is refused.
+const IDS = ["id", "parent_id", "subagent_id", "subagent_spawn_group_id"] as const
+
+const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message => {
+  const redact = redactor(secrets)
+  const classified = (field: (typeof IDS)[number]) => {
+    const id = message[field]
+    return typeof id === "string" && redact(id) !== id
+  }
+  if (someIndex(IDS, classified))
+    throw new Error("publicMessages cannot publish a message id that holds a classified value")
+  const text = Object.entries(message).flatMap(([field, value]) =>
+    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : [],
+  )
+  return {
+    ...message,
+    ...Object.fromEntries(text),
+    ...(message.metadata && { metadata: mapStrings(message.metadata, redact, redact) }),
+    ...(message.attachments && { attachments: mapStrings(message.attachments, redact) }),
+  }
+}
+
+// Rule 14: what M5's reads will return, for a package that returns thread data. The page's metadata is the canonical
+// page's, and each record is projected as it is read.
+export const publicMessages = async (state: ThreadState, options?: GetMessagesOptions): Promise<MessagesResult> => {
+  const services = servicesOf(state)
+  if (services === undefined) throw new TypeError("publicMessages takes a ThreadState that Spindle made")
+  const page = await state.getMessages(options)
+  const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
+  return { ...page, messages: page.messages.map((message) => projectMessage(message, secrets)) }
+}

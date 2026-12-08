@@ -23,6 +23,8 @@ import waitWaiters from "#runtime/store/migrations/0016_wait_waiters.ts"
 import { sealEnvironment } from "#runtime/store/migrations/0017_sealed_env.ts"
 import durableWork from "#runtime/store/migrations/0018_durable_work.ts"
 import envOrigin from "#runtime/store/migrations/0019_env_origin.ts"
+import apiKeys from "#runtime/store/migrations/0020_api_keys.ts"
+import classified from "#runtime/store/migrations/0021_classified.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
@@ -58,6 +60,8 @@ const migrate = Effect.suspend(() => {
       "0017_sealed_env": Effect.suspend(() => sealEnvironment(created)),
       "0018_durable_work": durableWork,
       "0019_env_origin": envOrigin,
+      "0020_api_keys": apiKeys,
+      "0021_classified": classified,
     }),
     // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
     table: "spindle_migrations",

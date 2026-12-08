@@ -1,10 +1,20 @@
 import { Clock, Duration, Effect, Fiber, Option, type Scope } from "effect"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
+import type { LinkRun } from "#runtime/store/model.ts"
 
 export class Callback {
   deadlineNanos: bigint | undefined
+  // Server rule 6 and M4-3b fix round 1, F8: an endpoint request's token carries the request's signal, which aborts when
+  // the request's scope closes.
+  readonly signal: AbortSignal | undefined
 
-  constructor(parentDeadline?: bigint) {
+  constructor(parentDeadline?: bigint, signal?: AbortSignal, clock?: Clock.Clock) {
     this.deadlineNanos = parentDeadline
+    this.signal = signal
+    // Server rule 6 and M4-3b fix round 3: a token whose owner gives it the clock is past its deadline as soon as the
+    // monotonic clock is, before any timer reports it, so a write its handle admits after the deadline does not commit.
+    if (clock)
+      this.#overdue = () => this.deadlineNanos !== undefined && clock.monotonicTimeNanosUnsafe() >= this.deadlineNanos
   }
 
   #finished = false
@@ -40,7 +50,7 @@ export class Callback {
       const overdue = () => clock.monotonicTimeNanosUnsafe() >= deadline
       this.#overdue = overdue
       const work = Effect.asSome(Effect.result(effect))
-      const timer = Effect.as(clock.sleep(Duration.nanos(deadline - start)), Option.none())
+      const timer = Effect.as(sleepUntil(deadline), Option.none())
       const result = yield* toolScope ? Effect.raceFirst(timer, work) : Effect.raceFirst(work, timer)
       if (Option.isNone(result) || overdue()) {
         this.expire()
@@ -86,3 +96,8 @@ export class Callback {
     }
   }
 }
+
+// Rules C24 and C29: a direct run that an endpoint request's handle starts is pending on the request and ends when its
+// signal aborts, as one pending on a flow ends with that flow.
+export const linkRun = (callback: Callback | undefined): { readonly run?: LinkRun } =>
+  callback?.signal ? { run: { signal: callback.signal, track: () => () => {} } } : {}

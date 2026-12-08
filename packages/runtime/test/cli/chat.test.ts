@@ -440,7 +440,8 @@ describe("spindle chat", () => {
         ])
         yield* session.end
         expect(yield* session.exit).toBe(1)
-        expect(session.err()).toContain(at("[redacted]"))
+        // M4-3b final check: a named thread's secrets are unknown when its flags are checked, so the error echoes no path.
+        expect(session.err()).toContain("cannot read the --script file")
         expect(session.err()).not.toContain(token)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
@@ -478,7 +479,8 @@ describe("spindle chat", () => {
         const failed = yield* chat(gate, [...resume, "--script", at(`${value}.json`)])
         yield* failed.end
         expect(yield* failed.exit).toBe(1)
-        expect(failed.err()).toContain(at("[redacted].json"))
+        // M4-3b final check: a named thread's secrets are unknown when its flags are checked, so the error echoes no path.
+        expect(failed.err()).toContain("cannot read the --script file")
         expect(failed.out() + failed.err()).not.toContain(value)
 
         const session = yield* chat(gate, [...resume, "--script", reply])
