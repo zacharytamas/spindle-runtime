@@ -40,6 +40,8 @@ export default defineConfig({
     "spindle/consistent-type-definitions": "error",
     // Off outside packages/runtime/src, which turns it back on: in tests and scenarios it is style only.
     "unicorn/no-await-expression-member": "off",
+    // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
+    "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
@@ -166,11 +168,20 @@ export default defineConfig({
       },
     },
     {
+      // A migration file is named for its id, NNNN_name, which every existing database records.
+      files: ["packages/runtime/src/store/migrations/**"],
+      rules: {
+        "unicorn/filename-case": "off",
+      },
+    },
+    {
       files: ["packages/conformance/fixtures/**"],
       rules: {
         "spindle/no-relative-import": "off",
         "no-restricted-imports": "off",
         "unicorn/no-empty-file": "off",
+        // Spindle names each definition after its file, so fixture names are the definition names the tests use.
+        "unicorn/filename-case": "off",
       },
     },
   ],
