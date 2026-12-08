@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineEffect, defineHandler, type ThreadState } from "@standardagents/spec"
+import { defineEffect, defineHandler, defineTool, type ThreadState } from "@standardagents/spec"
 import { Clock, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { attempt, gate, project } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -25,7 +25,6 @@ import {
   worker,
 } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { childHandle, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
-import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
 
 const snapshotArgs = () => {
   const received: string[][] = []
@@ -423,11 +422,15 @@ const abortedDuringSchema = () => {
     return true
   })
   const waiting = defineEffect("Waits to validate", waits, () => {})
-  const schedule = fnTool(async (s) => {
-    outcome = await attempt(() => s.scheduleEffect("waiting", { label: "aborted" }))
-    done.release()
+  const schedule = defineTool({
+    description: "Schedule an effect whose schema waits",
+    execute: async (s: ThreadState) => {
+      outcome = await attempt(() => s.scheduleEffect("waiting", { label: "aborted" }))
+      done.release()
+      return ok("ran")
+    },
   })
-  const provider = new ScriptedProvider([calls("schedule"), { text: "done" }])
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: "schedule", arguments: {} }] }, { text: "done" }])
   return Effect.gen(function* () {
     const state = yield* own
     const supervisor = yield* ThreadSupervisor
