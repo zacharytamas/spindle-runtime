@@ -1,3 +1,4 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import type { ToolResult } from "@standardagents/spec"

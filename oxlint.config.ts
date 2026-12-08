@@ -51,6 +51,8 @@ export default defineConfig({
       rules: {
         // @effect/vitest runs a test body through it.effect and it.live.
         "vitest/no-standalone-expect": ["error", { additionalTestBlockFunctions: ["it.effect", "it.live"] }],
+        // A scenario test checks several facets of one run. Past 10, split the test or exempt its file with a reason.
+        "vitest/max-expects": ["error", { max: 10 }],
       },
     },
     {
