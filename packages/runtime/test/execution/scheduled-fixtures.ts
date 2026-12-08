@@ -1,5 +1,5 @@
 import { defineEffect, type ThreadState } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Logger } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -60,3 +60,11 @@ export const worker = (
   setup: Partial<ExtendedSetup> = {},
   options: Parameters<typeof makeLayer>[1] = {},
 ) => makeLayer({ provider: new ScriptedProvider([]), effects, ...setup }, options)
+
+// The messages of the warnings the runtime logs.
+export const warnings = (messages: string[]) =>
+  Logger.layer([
+    Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") messages.push(Array.isArray(message) ? message.join(" ") : String(message))
+    }),
+  ])

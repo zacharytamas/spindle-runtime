@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, defineHook, type ThreadState } from "@standardagents/spec"
-import { Effect, Layer, Logger } from "effect"
+import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -9,16 +9,9 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { polls } from "#runtime/test/execution/durable-work-fixtures.ts"
-import { alarm, own, rowsOf, seedEffect, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
+import { alarm, own, rowsOf, seedEffect, warnings, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-
-const warnings = (messages: string[]) =>
-  Logger.layer([
-    Logger.make(({ logLevel, message }) => {
-      if (logLevel === "Warn") messages.push(Array.isArray(message) ? message.join(" ") : String(message))
-    }),
-  ])
 
 // The idle child has no ordinary start obligation. Make initialization pending inside the alarm claim,
 // so initialization runs on that very flow regardless of which kind of work the worker considers first.

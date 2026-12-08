@@ -3,6 +3,7 @@ import { Effect, Result } from "effect"
 import { Callback } from "#runtime/execution/callback.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectNamed } from "#runtime/execution/effect-schedule.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import type { ToolContext } from "#runtime/execution/tools.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
@@ -21,7 +22,7 @@ const storedArgs = (schema: ToolArgs | null, text: string) =>
 // Rule 38: how one attempt ended, as the end of its warning. Undefined when the run stopped before the handler, which
 // leaves the row for the settlement to release.
 const attempt = Effect.fnUntraced(function* (row: ClaimedEffect, context: ToolContext) {
-  const target = effectNamed(yield* Registry, row.target, undefined, false)
+  const target = effectNamed(yield* Registry, row.target, { type: "global" }, false)
   if (target === undefined) return "is no longer defined."
   const [description, schema, handler] = target.value
   const args = yield* storedArgs(schema, row.args)
@@ -56,6 +57,8 @@ export const effectExecution = (row: ClaimedEffect) =>
       const ending = yield* attempt(row, context)
       if (ending === undefined) return
       yield* (yield* RunStore).effectReceipt(row.id, context.execution.flowId)
-      if (ending !== "returned") yield* Effect.logWarning(`Effect ${row.target} ${ending}`)
+      // Fix round 1, F8: the name is redacted with what the run classifies when it warns.
+      const redact = redactor(context.secrets.values)
+      if (ending !== "returned") yield* Effect.logWarning(redact(`Effect ${row.target} ${ending}`))
     }),
   )

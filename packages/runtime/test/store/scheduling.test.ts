@@ -110,7 +110,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
           fileThread.id,
           { name: "alarm", target: "alarm", args: {}, delay: 0 },
           external,
-          new Set(),
+          { values: new Set(), names: new Set() },
         ),
         scheduledEffects: runs.scheduledEffects(fileThread.id),
         removeScheduledEffect: runs.removeScheduledEffect(fileThread.id, "missing", external),

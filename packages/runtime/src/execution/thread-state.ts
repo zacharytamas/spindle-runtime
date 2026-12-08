@@ -1,6 +1,7 @@
 import type {
   ExecutionState,
   Message,
+  NamespaceContext,
   QueueMessageInput,
   SubagentRegistryEntry,
   ThreadState,
@@ -66,7 +67,7 @@ import {
   otherSide,
   SetupError,
 } from "#runtime/execution/turn.ts"
-import type { Definition } from "#runtime/registry/definition.ts"
+import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import {
@@ -225,6 +226,8 @@ export interface StateContext {
   readonly execution: ExecutionRecord | undefined
   readonly scope: EnvScope
   readonly from: Definition | undefined
+  // Defect 13: the namespace of code with no definition of its own, an endpoint's. Unset, it is the one of from.
+  readonly namespace?: NamespaceContext | undefined
   readonly context: Record<string, unknown>
   readonly secrets: Secrets
   readonly writeCall?: WriteContext["call"]
@@ -825,6 +828,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
   names: state.secrets.names,
   caller: state.caller,
   definition: state.from,
+  namespace: state.namespace ?? namespaceOf(state.from),
   authority: state.authority,
   // A callback's deadline is set when it starts, after its state is made.
   get deadlineNanos() {
@@ -1022,6 +1026,8 @@ export const atRest = (
     readonly chain?: Chain
     // Server rule 6: an endpoint request's token, which its scope expires.
     readonly callback?: Callback
+    // Defect 13: the namespace the endpoint's code resolves names in.
+    readonly namespace?: NamespaceContext
   },
 ) =>
   Effect.gen(function* () {
@@ -1048,6 +1054,7 @@ export const atRest = (
       secrets,
       control,
       chain: options.chain,
+      namespace: options.namespace,
       ...(options.callback && { callback: options.callback }),
     }
     const hooks: HookScope = {

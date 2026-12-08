@@ -1,13 +1,14 @@
-import type { ThreadState, ToolArgs } from "@standardagents/spec"
+import type { NamespaceContext, ThreadState, ToolArgs } from "@standardagents/spec"
 import { Context, type Effect, Predicate, Result } from "effect"
-import { notJson } from "#runtime/execution/admission.ts"
+import { notJson, SecretInArguments } from "#runtime/execution/admission.ts"
+import { holdsSecret } from "#runtime/execution/redact.ts"
 import type { StateContext } from "#runtime/execution/thread-state.ts"
 import { QueueRefused } from "#runtime/execution/tools.ts"
 import { isLoaded } from "#runtime/execution/turn.ts"
-import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
-import { invalid, type WriteOrigin } from "#runtime/store/model.ts"
+import { InvalidArguments, invalid, type WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -24,18 +25,59 @@ const isEffect = (value: unknown): value is EffectValue =>
 
 // Rule 36: a schedule resolves its name among the effects the caller sees, qualified packed names included, so a
 // handler's name resolves to nothing. A run resolves its stored qualified target whatever the thread's agent is now.
-export const effectNamed = (
-  registry: Registry["Service"],
-  name: string,
-  from: Definition | undefined,
-  visible = true,
-) => {
-  const found = registry.resolve("effect", name, from === undefined ? { type: "global" } : namespaceOf(from))
+export const effectNamed = (registry: Registry["Service"], name: string, from: NamespaceContext, visible = true) => {
+  const found = registry.resolve("effect", name, from)
   if (found._tag === "Missing" || (visible && found._tag === "Hidden")) return undefined
   const { definition } = found
   return isLoaded(definition, "effect") && isEffect(definition.value)
     ? { definition, value: definition.value }
     : undefined
+}
+
+// Defect 13 and fix round 1, F4: the namespace of the code that calls. A relayed handle's is its writer's (rule C21),
+// and an endpoint's state carries its endpoint's.
+const callerNamespace = (state: StateContext) =>
+  state.authority ? state.authority.writer.namespace : (state.namespace ?? namespaceOf(state.from))
+
+// F8: fixed text, so a caller's name or a validator's message never reaches the caller through a rejection.
+const unknownEffect = "scheduleEffect names no effect that this caller can schedule"
+const mismatch = "The arguments do not match the schema of the effect that scheduleEffect names"
+
+interface Schedule {
+  readonly name: string
+  readonly target: string
+  readonly schema: ToolArgs | null
+  readonly args: Record<string, unknown>
+  readonly delay: number
+}
+
+// Defect 13 and fix round 1, F5: everything a schedule needs, taken before its first await, so a relayed handle takes it
+// in the call before its gate. F8: a known secret in the name, its target or the arguments is refused first.
+const taken = (
+  state: StateContext,
+  registry: Registry["Service"],
+  name: unknown,
+  args: unknown,
+  delay: unknown,
+): Schedule | Error => {
+  if (typeof name !== "string") return new InvalidArguments({ message: "scheduleEffect takes a string name" })
+  if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0)
+    return new InvalidArguments({ message: "scheduleEffect takes a delay of zero or more milliseconds" })
+  const snapshot = toPlainObject(args === undefined ? {} : args)
+  if (Result.isFailure(snapshot)) return notJson("effect arguments", snapshot.failure, state.secrets.values)
+  const found = effectNamed(registry, name, callerNamespace(state))
+  const target = found?.definition.qualifiedName ?? ""
+  if (holdsSecret(state.secrets.values, snapshot.success, name, target)) return new SecretInArguments()
+  if (found === undefined) return new QueueRefused({ message: unknownEffect })
+  return { name, target, schema: found.value[1], args: snapshot.success, delay }
+}
+
+// F6: the schema validates its own copy, so a preprocessor that edits its input leaves the snapshot as it was taken. F8:
+// a validator that throws is refused as a mismatch, with nothing of its error.
+const validated = async ({ schema, args }: Schedule) => {
+  if (schema === null) return
+  const parsed = await schema.safeParseAsync(structuredClone(args)).catch(() => undefined)
+  if (parsed?.success !== true) throw new InvalidArguments({ message: mismatch })
 }
 
 interface Bridge {
@@ -56,19 +98,10 @@ export const effectMethods = (
   return {
     scheduleEffect: async (name, args, delay = 0) => {
       bridge.check()
-      if (typeof name !== "string") return invalid("scheduleEffect takes a string name")
-      if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0)
-        return invalid("scheduleEffect takes a delay of zero or more milliseconds")
-      // Defect 13: one deep snapshot, taken before the first suspension, is what the schema checks and the row stores.
-      const snapshot = toPlainObject(args === undefined ? {} : args)
-      if (Result.isFailure(snapshot)) throw notJson("effect arguments", snapshot.failure, state.secrets.values)
-      const target = effectNamed(registry, name, state.from)
-      if (target === undefined) throw new QueueRefused({ message: `No effect named ${name} is defined` })
-      const [, schema] = target.value
-      if (schema !== null && !(await schema.safeParseAsync(snapshot.success)).success)
-        return invalid(`The arguments for effect ${target.definition.qualifiedName} do not match its schema`)
-      const row = { name, target: target.definition.qualifiedName, args: snapshot.success, delay }
-      return bridge.run(runs.scheduleEffect(threadId, row, bridge.origin, state.secrets.values))
+      const call = taken(state, registry, name, args, delay)
+      if (call instanceof Error) throw call
+      await validated(call)
+      return bridge.run(runs.scheduleEffect(threadId, call, bridge.origin, state.secrets))
     },
     getScheduledEffects: (name) =>
       name === undefined || typeof name === "string"

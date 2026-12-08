@@ -14,6 +14,7 @@ import {
   unyielding,
 } from "#runtime/store/database.ts"
 import type { Claim, Claimed, WriteOrigin } from "#runtime/store/model.ts"
+import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
 
 // Rule 36 and defect 14: what a schedule stores, the name as the caller wrote it, the qualified target that name
 // resolved to, and the snapshot of the arguments that the target's schema accepted.
@@ -54,13 +55,16 @@ type ClaimRun = (
 // Server design note section 9. The claim (rule 37), the receipt (rule 38), and inspection and cancellation (rule 39).
 // Every settlement releases its flow's row and a terminate deletes its tree's rows, in RunStore's transactions.
 export const effectRows = ({ sql, selectRun, runRows, fence }: Database, claimRun: ClaimRun) => ({
-  // Rule 36: the row is fenced on the caller's origin, and its arguments are checked for a known secret at commit.
+  // Rule 36: the row is fenced on the caller's origin. Fix round 1, F7 and F8: its name, target and arguments are
+  // checked at commit against the crossing's full set, or the thread's classifications read in this transaction, so a
+  // value another handle classified after this one's set was made is refused too.
   scheduleEffect: Effect.fn("RunStore.scheduleEffect")(
-    function* (threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ReadonlySet<string>) {
+    function* (threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) return yield* refusal
-      if (holdsSecret((yield* fullSetOf(sql, origin)) ?? secrets, effect.args)) return yield* new SecretInArguments()
+      const known = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, threadId, secrets))
+      if (holdsSecret(known, effect.args, effect.name, effect.target)) return yield* new SecretInArguments()
       const id = crypto.randomUUID()
       const now = yield* nowMicros
       yield* sql`INSERT INTO effects ${sql.insert({
