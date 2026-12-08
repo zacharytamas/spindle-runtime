@@ -18,7 +18,6 @@ import { type Callback, linkRun } from "#runtime/execution/callback.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
-import type { Execution } from "#runtime/execution/Execution.ts"
 import { effectMethods } from "#runtime/execution/effect-schedule.ts"
 import {
   type EnvScope,
@@ -29,6 +28,7 @@ import {
   recordSecret,
   type Secrets,
 } from "#runtime/execution/env.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
 import { copyMessage, type History } from "#runtime/execution/history.ts"
 import {
   agentHooks,
@@ -47,8 +47,8 @@ import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runt
 import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
-import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
+import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import {
   describe,
   failed,
@@ -86,8 +86,8 @@ import {
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { registryEntry, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 interface ExecutionRecord {

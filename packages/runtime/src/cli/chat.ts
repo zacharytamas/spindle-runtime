@@ -20,8 +20,8 @@ import {
 } from "#runtime/cli/shared.ts"
 import { toolCallsOf } from "#runtime/execution/assemble.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
-import type { Execution } from "#runtime/execution/Execution.ts"
 import { learnRow, type Secrets } from "#runtime/execution/env.ts"
+import type { Execution } from "#runtime/execution/Execution.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { observedMessage } from "#runtime/execution/response.ts"
 import type { ExecutionEvent, ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
@@ -39,7 +39,7 @@ const shellWord = (word: string) =>
 
 const escapeControls = (text: string) =>
   text
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: keep model and tool text from driving the terminal
+    // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
     .replace(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
 

@@ -10,10 +10,10 @@ import {
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { STORAGE_HOOK_IDS, storageHooks, usingDirect } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { executionSnapshot, handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
 import { attempt, ok, type Scenario, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const runPromptAndDeliveryHookInvoke = async (driver: RuntimeDriver) => {
   const firedStorage: Array<string> = []

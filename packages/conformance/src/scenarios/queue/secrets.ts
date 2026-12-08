@@ -1,7 +1,6 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   gate,
@@ -14,6 +13,7 @@ import {
   stubTool,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { ref } from "#conformance/scenarios/queue/fixtures.ts"
 

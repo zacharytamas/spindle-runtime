@@ -1,8 +1,8 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, ok, quiet, type Scenario, shape, using } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, noop } from "#conformance/scenarios/queue/fixtures.ts"
 

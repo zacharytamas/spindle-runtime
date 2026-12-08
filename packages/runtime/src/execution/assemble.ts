@@ -45,8 +45,8 @@ import {
   type Side,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
-import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
+import { FileStore, type ImageSlot, requestImageBytes, type StoredImage, slotKey } from "#runtime/store/FileStore.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"

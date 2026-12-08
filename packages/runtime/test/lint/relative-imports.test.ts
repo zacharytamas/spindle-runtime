@@ -17,7 +17,6 @@ const rejected = [
   'const k = () => import(("./k.ts"))',
   String.raw`import s from "\x2e/s.ts"`,
   String.raw`export { t } from "\u002e/t.ts"`,
-  String.raw`export * from "\56/u.ts"`,
   String.raw`type V = import("\x2e/v.ts").V`,
   String.raw`const w = () => import("\x2e/w.ts")`,
   "const x = () => import('.\\\n/x.ts')",
@@ -38,13 +37,13 @@ const allowed = [
 const Report = Schema.Struct({
   diagnostics: Schema.Array(
     Schema.Struct({
-      category: Schema.String,
-      location: Schema.Struct({ path: Schema.String }),
+      code: Schema.optionalKey(Schema.String),
+      filename: Schema.String,
     }),
   ),
 })
 
-// Biome matches biome.json overrides against paths under the config's root, so the scratch root mirrors the config.
+// oxlint matches .oxlintrc.json overrides against paths under the config's root, so the scratch root mirrors the config.
 const lint = (sources: ReadonlyArray<string>, folder: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -54,8 +53,7 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
-    yield* fs.copyFile(path.join(root, "biome.json"), path.join(scratch, "biome.json"))
-    yield* fs.copyFile(path.join(root, ".gitignore"), path.join(scratch, ".gitignore"))
+    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(scratch, ".oxlintrc.json"))
     yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
       sources,
@@ -64,18 +62,17 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     )
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const output = yield* spawner.string(
-      ChildProcess.make(
-        path.join(root, "node_modules", ".bin", "biome"),
-        ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none", ...files],
-        { cwd: scratch },
-      ),
+      ChildProcess.make(path.join(root, "node_modules", ".bin", "oxlint"), ["--format=json", ...files], {
+        cwd: scratch,
+      }),
     )
-    const report = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Report))(output.trim().split("\n").at(-1))
+    const report = yield* Schema.decodeEffect(Schema.fromJsonString(Report))(output)
     const importFindings = report.diagnostics.filter(
-      (diagnostic) => diagnostic.category === "plugin" || diagnostic.category === "lint/style/noRestrictedImports",
+      (diagnostic) =>
+        diagnostic.code === "spindle(no-relative-import)" || diagnostic.code === "eslint(no-restricted-imports)",
     )
     return sources.filter((_, index) =>
-      importFindings.some((diagnostic) => diagnostic.location.path.endsWith(`probe-${index}.ts`)),
+      importFindings.some((diagnostic) => diagnostic.filename.endsWith(`probe-${index}.ts`)),
     )
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 

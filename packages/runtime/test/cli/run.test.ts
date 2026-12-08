@@ -4,8 +4,8 @@ import { Command } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import * as Statement from "effect/sql/Statement"
 import { png } from "#conformance/fixtures/files/png.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { Interrupts, PlatformLive, SqliteLive } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
 import { requestText, withProject } from "#runtime/cli/shared.ts"
@@ -955,9 +955,9 @@ describe("spindle run", () => {
 
       const failRun = yield* run(["relay", "-m", "throw", "--db", path.join(dir, "fail.db")], {}, "handlers-crash")
       expect(Exit.isFailure(failRun.exit)).toBe(true)
-      expect(failRun.err.some((line) => /^spindle: failed \(handler_error\) after 0 steps, thread /.test(line))).toBe(
-        true,
-      )
+      expect(
+        failRun.err.some((line) => line.startsWith("spindle: failed (handler_error) after 0 steps, thread ")),
+      ).toBe(true)
 
       const pairDb = path.join(dir, "pair.db")
       const pairRun = yield* run(["ping_pong", "-m", "go", "--db", pairDb], {}, "handlers-crash")

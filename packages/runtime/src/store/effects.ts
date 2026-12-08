@@ -129,15 +129,13 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
         WHERE thread_id = ${threadId} AND flow_id IS NULL ${name === undefined ? sql.literal("") : sql`AND name = ${name}`}
         ORDER BY scheduled_at, created_at`
       const redact = redactor(yield* knownAt(sql, threadId, secrets, origin))
-      return rows.map(
-        (row): ScheduledEffect => ({
-          id: row.id,
-          name: redact(row.name),
-          args: mapStrings(JSON.parse(row.args), redact, redact),
-          scheduledAt: row.scheduled_at,
-          createdAt: row.created_at,
-        }),
-      )
+      return rows.map((row): ScheduledEffect => ({
+        id: row.id,
+        name: redact(row.name),
+        args: mapStrings(JSON.parse(row.args), redact, redact),
+        scheduledAt: row.scheduled_at,
+        createdAt: row.created_at,
+      }))
     },
     sql.withTransaction,
     Effect.provideService(BeginTransaction, "BEGIN"),

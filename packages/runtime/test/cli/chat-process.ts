@@ -105,7 +105,7 @@ export const threadOf = (session: Session) =>
 export const screen = (text: string) =>
   text
     .replaceAll("\r", "")
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape sequences of a terminal start with this byte
+    // oxlint-disable-next-line no-control-regex -- the escape sequences of a terminal start with this byte
     .replaceAll(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
     .replaceAll("^C", "")
     .replaceAll("^D", "")

@@ -1,7 +1,7 @@
 import { defineHook, type Message } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { stubTool, using } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 const nested = (depth: number) => {

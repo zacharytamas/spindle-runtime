@@ -28,8 +28,8 @@ import classified from "#runtime/store/migrations/0021_classified.ts"
 import effects from "#runtime/store/migrations/0022_effects.ts"
 import envRequests from "#runtime/store/migrations/0023_env_requests.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
-import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
+import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Fix round 2, item A: a run applies 0001 only when its transaction, which holds the write lock, found no schema, so that

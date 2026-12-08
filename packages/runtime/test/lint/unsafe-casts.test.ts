@@ -21,8 +21,8 @@ const allowed = [
 const Report = Schema.Struct({
   diagnostics: Schema.Array(
     Schema.Struct({
-      category: Schema.String,
-      location: Schema.Struct({ path: Schema.String }),
+      code: Schema.optionalKey(Schema.String),
+      filename: Schema.String,
     }),
   ),
 })
@@ -36,8 +36,7 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
-    yield* fs.copyFile(path.join(root, "biome.json"), path.join(scratch, "biome.json"))
-    yield* fs.copyFile(path.join(root, ".gitignore"), path.join(scratch, ".gitignore"))
+    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(scratch, ".oxlintrc.json"))
     yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
       sources,
@@ -46,16 +45,14 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     )
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const output = yield* spawner.string(
-      ChildProcess.make(
-        path.join(root, "node_modules", ".bin", "biome"),
-        ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none", ...files],
-        { cwd: scratch },
-      ),
+      ChildProcess.make(path.join(root, "node_modules", ".bin", "oxlint"), ["--format=json", ...files], {
+        cwd: scratch,
+      }),
     )
-    const report = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Report))(output.trim().split("\n").at(-1))
-    const findings = report.diagnostics.filter((diagnostic) => diagnostic.category === "plugin")
+    const report = yield* Schema.decodeEffect(Schema.fromJsonString(Report))(output)
+    const findings = report.diagnostics.filter((diagnostic) => diagnostic.code?.startsWith("spindle("))
     return sources.filter((_, index) =>
-      findings.some((diagnostic) => diagnostic.location.path.endsWith(`probe-${index}.ts`)),
+      findings.some((diagnostic) => diagnostic.filename.endsWith(`probe-${index}.ts`)),
     )
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 

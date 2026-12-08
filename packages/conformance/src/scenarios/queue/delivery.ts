@@ -1,7 +1,6 @@
 import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import type { RuntimeSession } from "#conformance/RuntimeDriver.ts"
-import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   callsOf,
   gate,
@@ -17,6 +16,7 @@ import {
   using,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, echo, noop, ref } from "#conformance/scenarios/queue/fixtures.ts"
 

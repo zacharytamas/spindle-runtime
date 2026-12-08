@@ -8,8 +8,8 @@ import { ownershipScenarios } from "#conformance/scenarios/ownership.ts"
 import { queueScenarios } from "#conformance/scenarios/queue.ts"
 import { runStatusScenarios } from "#conformance/scenarios/run-status.ts"
 import { sideScenarios } from "#conformance/scenarios/sides.ts"
-import { S22 } from "#conformance/scenarios/step-loop/provider-responses.ts"
 import { stepLoopScenarios } from "#conformance/scenarios/step-loop.ts"
+import { S22 } from "#conformance/scenarios/step-loop/provider-responses.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 describe("step loop", () => {

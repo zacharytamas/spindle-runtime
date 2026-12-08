@@ -1,6 +1,5 @@
 import { defineHook, defineTool, type HookExecutionContext, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   history,
   ok,
@@ -11,6 +10,7 @@ import {
   sideOf,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
 

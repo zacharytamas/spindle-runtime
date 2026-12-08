@@ -1,7 +1,7 @@
 import { defineHook } from "@standardagents/spec"
 import { expect, it } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { history, runTurn } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { isRequestHistory } from "#runtime/execution/llm-history.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 

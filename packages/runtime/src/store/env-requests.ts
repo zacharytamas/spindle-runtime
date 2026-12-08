@@ -2,7 +2,6 @@ import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import { external } from "#runtime/store/model.ts"
-import type { CreateChild, NewChild, NewWait } from "#runtime/store/SubagentStore.ts"
 import { type Text, text, textColumn } from "#runtime/store/schema.ts"
 import {
   openRequestFiles,
@@ -12,6 +11,7 @@ import {
   sealRequestScope,
   sealRequestValues,
 } from "#runtime/store/sealed.ts"
+import type { CreateChild, NewChild, NewWait } from "#runtime/store/SubagentStore.ts"
 
 // Server design note section 11, rules 44 to 46: the requests that refused creates leave, the transaction that boots
 // one, and the sweeps that end them. Migration 0023 holds the rows.

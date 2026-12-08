@@ -10,13 +10,13 @@ import { projectAttachment } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { attachmentsOccupied, copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import { safeMimeType } from "#runtime/store/FileStore.ts"
 import { type FilePath, toFilePath } from "#runtime/store/file-path.ts"
+import { safeMimeType } from "#runtime/store/FileStore.ts"
 import type { QueuedMessage, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
-import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { type FileRow, isAttachmentRef, text, toFileRecord } from "#runtime/store/schema.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
 
 // Design note section 11: the one rule for a file that crosses to another thread. Every crossing resolves its whole
 // list in the writer's tree, then copies it into the target inside the crossing's own transaction and fences.

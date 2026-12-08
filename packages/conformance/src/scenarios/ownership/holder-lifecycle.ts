@@ -1,6 +1,5 @@
 import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   gate,
@@ -11,6 +10,7 @@ import {
   usingPeer,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { all, contents } from "#conformance/scenarios/ownership/fixtures.ts"
 
@@ -218,26 +218,24 @@ export const O20: Scenario = {
   },
 }
 
-export const O21 = (["send", "queueMessage"] as const).map(
-  (method): Scenario => ({
-    name: `O21 settles a same-turn abort after ${method} on an idle thread`,
-    requirements: [],
-    run: async (driver) => {
-      const provider = new ScriptedProvider([{ text: "reply" }, { text: "second reply" }])
-      await usingPeer(driver, { provider }, async (session, thread, peer) => {
-        const state = await session.state(thread)
-        const first = method === "send" ? quiet(session.send(thread, "A")) : undefined
-        if (!first) await state.queueMessage({ role: "user", content: "A" })
-        expect(await session.abort(thread)).toBe(true)
-        if (first) expect(await first).toMatchObject({ status: "idle", reason: "aborted_by_user" })
-        await session.settled(thread)
-        expect(await session.send(thread, "B")).toMatchObject({ status: "idle" })
-        expect(await peer.inspect(thread)).toMatchObject({ claim: null, status: { state: "idle" } })
-        expect((await contents(peer, thread)).filter((value) => value === "A" || value === "B")).toEqual(["A", "B"])
-      })
-    },
-  }),
-)
+export const O21 = (["send", "queueMessage"] as const).map((method): Scenario => ({
+  name: `O21 settles a same-turn abort after ${method} on an idle thread`,
+  requirements: [],
+  run: async (driver) => {
+    const provider = new ScriptedProvider([{ text: "reply" }, { text: "second reply" }])
+    await usingPeer(driver, { provider }, async (session, thread, peer) => {
+      const state = await session.state(thread)
+      const first = method === "send" ? quiet(session.send(thread, "A")) : undefined
+      if (!first) await state.queueMessage({ role: "user", content: "A" })
+      expect(await session.abort(thread)).toBe(true)
+      if (first) expect(await first).toMatchObject({ status: "idle", reason: "aborted_by_user" })
+      await session.settled(thread)
+      expect(await session.send(thread, "B")).toMatchObject({ status: "idle" })
+      expect(await peer.inspect(thread)).toMatchObject({ claim: null, status: { state: "idle" } })
+      expect((await contents(peer, thread)).filter((value) => value === "A" || value === "B")).toEqual(["A", "B"])
+    })
+  },
+}))
 
 export const O22: Scenario = {
   name: "O22 abort releases a thread after an earlier hook timed out",

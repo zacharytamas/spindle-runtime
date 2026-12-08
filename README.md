@@ -30,7 +30,7 @@ pnpm build
 pnpm check
 ```
 
-`pnpm build` writes the compiled output to `packages/runtime/dist`. `pnpm check` runs Biome, `effect-tsgo`, Vitest, the requirement check, and the ledger check. To run the same checks under Bun, run `bun --bun run check`.
+`pnpm build` writes the compiled output to `packages/runtime/dist`. `pnpm check` runs oxfmt, oxlint, `effect-tsgo`, Vitest, the requirement check, and the ledger check. To run the same checks under Bun, run `bun --bun run check`.
 
 ## CLI
 

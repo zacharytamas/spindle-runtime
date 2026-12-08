@@ -1,7 +1,6 @@
 import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   gatedTool,
   promptAgent,
@@ -20,6 +19,7 @@ import {
   sideOf,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const runValidationAndTermination = async (driver: RuntimeDriver) => {
   let savedToolHandle: ThreadState | undefined

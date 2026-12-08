@@ -1,7 +1,6 @@
 import { defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   executionSnapshot,
   handlerOf,
@@ -11,6 +10,7 @@ import {
 } from "#conformance/scenarios/handlers/fixtures.ts"
 import { callsOf, history, ok, type Scenario, sideOf, statusOf, toolResults } from "#conformance/scenarios/harness.ts"
 import { dualProject } from "#conformance/scenarios/sides/fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const HD13: Scenario = {
   name: "HD13 (rules 27, 28, 29, 30) runs handler-owned queued tools with prompt: null, agent hooks, agent env, no handler invocation, and handler_idle",

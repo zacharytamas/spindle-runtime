@@ -2,7 +2,6 @@ import { defineHook, definePrompt, defineTool, type ThreadState, type ToolResult
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   gatedTool,
   promptAgent,
@@ -24,6 +23,7 @@ import {
   toolResults,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const verifyMinimalExecutionForSide = async (
   driver: RuntimeDriver,

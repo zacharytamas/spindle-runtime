@@ -1,7 +1,6 @@
 import { defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import {
   attempt,
   gate,
@@ -15,6 +14,7 @@ import {
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, echo, noop, ref } from "#conformance/scenarios/queue/fixtures.ts"
 

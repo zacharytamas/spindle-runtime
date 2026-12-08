@@ -1,8 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate, ok, quiet, type Scenario, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
 import { usingDualPeer } from "#conformance/scenarios/sides/fixtures.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const LOST_CLOSING =
   "Spindle lost the execution before it stored a result for this call. It does not know whether the tool ran, and it did not run the tool again."
