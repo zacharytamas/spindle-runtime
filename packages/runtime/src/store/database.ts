@@ -34,9 +34,10 @@ export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
   readonly terminated_at: number | null
   readonly session_flow: string | null
   readonly session_id: string | null
+  readonly start_failed_at: number | null
 }
 
-export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id`
+export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id, start_failed_at`
 
 // Ownership decision 6: a thread must be started while it holds a pending wake entry, or while it is a child whose
 // after_thread_created has not run. A start failure suspends both until the next admission.

@@ -25,7 +25,7 @@ import {
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
-import { effectRows } from "#runtime/store/effects.ts"
+import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
@@ -157,7 +157,9 @@ type Woke = SessionFacts["delivered"]
 const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
   const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
   const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
-  const failedStart = facts.startFailed === true && !tookPart && status.state === "failed"
+  // M4-4 fix round 1, F9: one failed start notifies once, so a retry that fails again before an admission does not.
+  const failedStart =
+    facts.startFailed === true && !tookPart && status.state === "failed" && row.start_failed_at === null
   const writes =
     session.kind === "close"
       ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
@@ -580,10 +582,10 @@ export const makeRunStore = (db: Database) => {
       if (next === undefined)
         return yield* Effect.die(new Error(`run status ${row.run_state} cannot take ${event.type}`))
       // Ownership decisions 2 and 4: a settled flow's waits go with it, after closeCalls read their answers. Server rule
-      // 38 and defect 14: an effect the flow claimed and did not consume returns to unclaimed, so it runs again.
+      // 38 and defect 14: an effect the flow claimed and did not consume returns to unclaimed, within its attempts.
       if (row.flow_id !== null) {
         for (const run of yield* wait.releaseFlow(row.flow_id)) facts.served?.(run.id, run.flow_id)
-        yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${row.flow_id}`
+        yield* releaseEffects(sql, threadId, row.flow_id)
       }
       const released = yield* release(sql, threadId, row, next, facts)
       // New senders behind a direct call await the normal run that will take their entries.
@@ -724,11 +726,8 @@ export const makeRunStore = (db: Database) => {
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       function* (threadId: string) {
         const now = yield* nowMicros
-        const [row] = yield* sql<{
-          running: number
-          waiting: number
-          held: number | null
-        }>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
+        type Busy = { running: number; waiting: number; held: number | null }
+        const [row] = yield* sql<Busy>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
             UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
           SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
             coalesce(sum(t.run_state <> 'running'

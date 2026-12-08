@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, defineTool, type ThreadState } from "@standardagents/spec"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Tracer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -417,6 +417,40 @@ const dueAnswer = () => {
   }).pipe(Effect.provide(makeLayer(fx.setup)))
 }
 
+// Fix round 1, F12: a tree's due scan starts from the partial due index and walks no thread of the tree, so its cost
+// follows the due rows. The plan is SQLite's for the very statement the store ran, read from its span.
+const treeScanPlan = () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const state = yield* own
+    yield* seedEffect(state.threadId)
+    yield* sql`WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<2000)
+      INSERT INTO threads(id,agent_id,parent_id,root_id,arguments,created_at,initialized_at)
+      SELECT 'idle-'||k,'assistant',${state.threadId},${state.threadId},'{}',0,1 FROM n`
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    const due = yield* RunStore.use((s) => s.dueEffects("idle-7")).pipe(Effect.provideService(Tracer.Tracer, tracer))
+    const statements = spans.flatMap((span) => {
+      const text = span.attributes.get("db.query.text")
+      return typeof text === "string" ? [text] : []
+    })
+    expect({ due, statements: statements.length }).toEqual({ due: [state.threadId], statements: 1 })
+    const text = String(statements[0])
+    const plan = yield* sql.unsafe<{ detail: string }>(
+      `EXPLAIN QUERY PLAN ${text}`,
+      Array.from(text.matchAll(/\?/g), () => null),
+    )
+    const details = plan.map((step) => step.detail)
+    expect(details).toEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
+    expect(details.filter((detail) => /\btree\b|RECURSIVE|SCAN t\b|threads_by_parent/.test(detail))).toEqual([])
+  }).pipe(Effect.provide(worker()))
+
 describe("scheduled effect worker", () => {
   it.effect("migration 0022 creates the effect record and the due and thread indexes", migration)
 
@@ -442,4 +476,6 @@ describe("scheduled effect worker", () => {
   it.live("a hold that commits after the due scan keeps a blocking child's effect from running", holdAfterScan, 15_000)
 
   it.live("a blocking parent waits for the answer its child's due effect delivers", dueAnswer, 15_000)
+
+  it.effect("a tree's due scan starts from the due index and walks none of the tree's threads", treeScanPlan)
 })

@@ -2,7 +2,8 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 
 // Server design note section 1 and rules 36 to 39: a scheduled effect lives here from scheduleEffect to its run's
-// receipt. flow_id is null until a run claims the row, so the due index holds only unclaimed rows.
+// receipt. flow_id is null until a run claims the row, so the due index holds only unclaimed rows. M4-4 fix round 1, F9:
+// attempts counts the row's claims, which a bound stops.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient
   yield* sql`
@@ -14,7 +15,8 @@ export default Effect.gen(function* () {
       args TEXT NOT NULL,
       scheduled_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
-      flow_id TEXT
+      flow_id TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0
     ) STRICT`
   yield* sql`CREATE INDEX effects_due ON effects (scheduled_at) WHERE flow_id IS NULL`
   yield* sql`CREATE INDEX effects_thread ON effects (thread_id)`

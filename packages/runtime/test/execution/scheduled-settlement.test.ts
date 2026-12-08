@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineEffect, defineHook, type ThreadState } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Duration, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
@@ -8,10 +8,10 @@ import { gate } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { polls } from "#runtime/test/execution/durable-work-fixtures.ts"
+import { pending, polls } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { alarm, own, rowsOf, seedEffect, warnings, worker } from "#runtime/test/execution/scheduled-fixtures.ts"
 import { row, seedChild, settled } from "#runtime/test/execution/tree-fixtures.ts"
-import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 // The idle child has no ordinary start obligation. Make initialization pending inside the alarm claim,
 // so initialization runs on that very flow regardless of which kind of work the worker considers first.
@@ -177,6 +177,100 @@ const throwingEffect = () => {
   }).pipe(Effect.provide(worker({ alarm: bad }).pipe(Layer.provideMerge(warnings(logs)))))
 }
 
+// Fix round 1, F9: an initializer that always fails ends the effect's attempts at the bound. The row is deleted with one
+// warning, the parent hears of the failed start once, and the quiet check stops counting the child.
+const failingInitializer = () => {
+  let starts = 0
+  let calls = 0
+  const logs: string[] = []
+  const broken = defineHook({
+    id: "broken",
+    hook: "after_thread_created",
+    execute: async (s) => {
+      if (s.execution === null) return
+      starts++
+      throw new Error("missing prerequisite")
+    },
+  })
+  return Effect.gen(function* () {
+    const root = yield* own
+    const child = (yield* seedChild(root.threadId, "assistant")).id
+    yield* seedEffect(child)
+    yield* TestClock.adjust("10 seconds")
+    const bounded = starts
+    yield* TestClock.adjust("10 seconds")
+    const { messages } = yield* storedMessages(root.threadId)
+    const queued = yield* pending(root.threadId)
+    const notices = [...messages.map((m) => m.content), ...queued.map((q) => q.content)].filter((text) =>
+      String(text).includes("failed to start"),
+    )
+    expect({
+      starts,
+      calls,
+      notices: notices.length,
+      rows: yield* rowsOf(child),
+      waiting: (yield* RunStore.use((s) => s.subtreeBusy(child))).waiting,
+      logs: logs.filter((line) => line.startsWith("Effect ")),
+    }).toEqual({
+      starts: bounded,
+      calls: 0,
+      notices: 1,
+      rows: [],
+      waiting: 0,
+      logs: ["Effect alarm was given up after 5 attempts."],
+    })
+    // The child's own start obligation fails once, then each of the effect's five claims initializes again.
+    expect(starts).toBe(6)
+  }).pipe(
+    Effect.provide(
+      worker(
+        {
+          alarm: alarm(() => {
+            calls++
+          }),
+        },
+        { agent: { hooks: ["broken"] }, hooks: [broken] },
+      ).pipe(Layer.provideMerge(warnings(logs))),
+    ),
+  )
+}
+
+// Fix round 1, F10: the effect's timeout covers validating its stored arguments, so a validator that outlasts it ends the
+// attempt with the timeout warning and the handler never starts, even once the validator returns.
+const validationDeadline = () => {
+  const held = gate()
+  let checks = 0
+  let calls = 0
+  const logs: string[] = []
+  const label = z.string().refine(async () => {
+    checks++
+    if (checks > 1) await held.opened
+    return true
+  })
+  const slow = defineEffect("Validate slowly", z.object({ label }), () => {
+    calls++
+  })
+  return Effect.gen(function* () {
+    const state = yield* own
+    yield* Effect.promise(() => state.scheduleEffect("slow", { label: "ok" }))
+    yield* polls
+    yield* settled(state.threadId)
+    const before = { checks, calls, rows: yield* rowsOf(state.threadId), logs: [...logs] }
+    held.release()
+    yield* polls
+    expect({ before, calls }).toEqual({
+      before: { checks: 2, calls: 0, rows: [], logs: ["Effect slow timed out."] },
+      calls: 0,
+    })
+    expect(yield* row(state.threadId)).toMatchObject({ run_state: "idle", run_reason: "effect" })
+  }).pipe(
+    Effect.ensuring(Effect.sync(held.release)),
+    Effect.provide(
+      worker({ slow }, {}, { toolTimeout: () => Duration.millis(20) }).pipe(Layer.provideMerge(warnings(logs))),
+    ),
+  )
+}
+
 describe("scheduled effect settlement", () => {
   for (const ending of ["orderly exit", "initialization failure"] as const)
     it.effect(`${ending} before the handler releases its claim for one later attempt`, () => earlyEnd(ending))
@@ -190,4 +284,11 @@ describe("scheduled effect settlement", () => {
     )
 
   it.effect("a throwing handler is attempted once and emits only its fixed warning", throwingEffect)
+
+  it.effect(
+    "an initializer that always fails gives the effect up at its bound and notifies the parent once",
+    failingInitializer,
+  )
+
+  it.effect("the effect's timeout covers validating its stored arguments", validationDeadline)
 })
