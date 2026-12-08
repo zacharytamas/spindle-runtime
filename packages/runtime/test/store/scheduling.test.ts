@@ -94,6 +94,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         claim: runs.claim(id, claim),
         pruneHolders: runs.pruneHolders(),
         recoverLost: runs.recoverLost(id),
+        treeRoot: runs.treeRoot(id),
         recoverThread: runs.recoverThread(id, true),
         terminate: runs.terminate(id, external),
         claimStart: runs.claimStart(id, claim),
@@ -182,6 +183,10 @@ it.effect("every store operation prevents scheduler yields while using the conne
         waitSnapshot: subagents.waitSnapshot("missing", id),
         acknowledgeWait: subagents.acknowledgeWait("missing", id, claim.flowId),
         parkedHumans: subagents.parkedHumans([id], true),
+        readRequest: subagents.readRequest(id, "missing"),
+        describeRequest: subagents.describeRequest(id, "missing", undefined),
+        bootRequest: subagents.bootRequest(id, "missing", undefined, undefined),
+        expireRequests: subagents.expireRequests(),
       },
     } satisfies AllStoreOperations
 

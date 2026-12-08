@@ -26,6 +26,7 @@ import {
   unyielding,
 } from "#runtime/store/database.ts"
 import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
+import { endRequests, endSettled } from "#runtime/store/env-requests.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import {
   type Claim,
@@ -310,6 +311,8 @@ const cascade = <E>(
         FROM tree JOIN threads t ON t.id = tree.id WHERE t.terminated_at IS NULL`
       yield* sql`${tree} UPDATE threads SET terminated_at = ${now} WHERE id IN (SELECT id FROM tree) AND terminated_at IS NULL`
       for (const row of live) {
+        // Defect 19: a terminated parent's bootstrap requests end with it.
+        yield* endRequests(sql, row.id)
         terminated?.(row.id, now)
         if (row.run_state !== "running") continue
         yield* settle(row.id, row)
@@ -354,6 +357,10 @@ const rootFacts = (sql: SqlClient, threadId: string) =>
       settingsSeq: root?.settings_seq ?? null,
     }),
   )
+
+// Server rule 23 and bootstrap fix round 2, F6: the root that a claim of this thread would read, for work outside one.
+const treeRoot = (sql: SqlClient) =>
+  Effect.fn("RunStore.treeRoot")((threadId: string) => rootFacts(sql, threadId), unyielding)
 
 // Server rule 23: the first Ctrl-C holds the trees of these threads, so no process starts their obligations until a
 // human's next send to the tree. It returns each thread's root with the sequence of the send that last cleared it,
@@ -588,6 +595,7 @@ export const makeRunStore = (db: Database) => {
         yield* releaseEffects(sql, threadId, row.flow_id, facts.upward?.secrets)
       }
       const released = yield* release(sql, threadId, row, next, facts)
+      yield* endSettled(sql, threadId, row.flow_id, released.session.kind === "close", event.type === "lose")
       // New senders behind a direct call await the normal run that will take their entries.
       yield* sql`UPDATE waiting_senders SET settled_flow = ${row.flow_id}, settled_state = ${next.state},
         settled_reason = ${next.reason}, settled_since = ${next.since}, took_entry = ${Number(tookEntry)},
@@ -713,6 +721,7 @@ export const makeRunStore = (db: Database) => {
     ),
 
     holdTrees: holdTrees(sql),
+    treeRoot: treeRoot(sql),
 
     ...crossingReads(db),
 

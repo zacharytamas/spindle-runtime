@@ -4,7 +4,16 @@ import { lazyHttpServer } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export { openChatTerminal } from "#runtime/platform/chat-terminal.ts"
-export { keyId, open, openClassifications, seal, sealClassifications, sha256Hex } from "#runtime/platform/cipher.ts"
+export {
+  keyId,
+  open,
+  openClassifications,
+  openFor,
+  seal,
+  sealClassifications,
+  sealFor,
+  sha256Hex,
+} from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"

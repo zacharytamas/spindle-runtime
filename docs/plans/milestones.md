@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-4, the ledger has 1024 statements: 650 covered, 27 partial, 261 planned, 58 deferred, and 28 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. M4-4 covers 6 planned and 2 partial entries, adds 4 Threads and Effects statements with no keyword, all covered, and marks handler idempotency not testable. It leaves the definition-time check of an effect schedule partial with no milestone, and the empty-results statement partial for M7. M4-4's first fix round changes no ledger entry and strengthens the two default-delay witnesses. Its second fix round changes no ledger entry and adds seven tests, and its third adds eleven. 2260 tests in 175 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-6, the ledger has 1024 statements: 655 covered, 27 partial, 256 planned, 58 deferred, and 28 not testable. M4-1 and M4-3a change no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. M4-3b covers 11 planned and 4 partial entries, and adds 7 Endpoints and Packaging statements with no keyword, all covered. M4-4 covers 6 planned and 2 partial entries, adds 4 Threads and Effects statements with no keyword, all covered, and marks handler idempotency not testable. It leaves the definition-time check of an effect schedule partial with no milestone, and the empty-results statement partial for M7. M4-4's first fix round changes no ledger entry and strengthens the two default-delay witnesses. Its second fix round changes no ledger entry and adds seven tests, and its third adds eleven. M4-6 covers the 5 planned scoped-variable bootstrap statements, its fix round 1 adds 10 tests, its fix round 2 adds 4, and the review after its rebase adds 1. None of them changes a ledger entry. 2298 tests in 180 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -29,7 +29,7 @@ M3b closed on 2026-12-05. With M4-4, the ledger has 1024 statements: 650 covered
 | M2b, tools between sides and thread values | Closed on 2026-11-29 | 36 | none |
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
-| M4, a server | Version 1 ends here | 51 | 5 planned |
+| M4, a server | Version 1 ends here | 56 | none |
 | M5, the client API | | 0 | 6 partial, 149 planned |
 | M6, code execution | | 0 | 52 planned |
 | M7, models and the rest | | 0 | 9 partial, 55 planned |
@@ -57,8 +57,8 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M4, a server, which ends version 1
 
-- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page and M4-3b the Endpoints page, and 12 statements are still planned.
-- **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`.
+- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page, M4-3b the Endpoints page and M4-6 the scoped-variable bootstrap, and 7 statements are still planned.
+- **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`. M4-6 covered them.
 - **Partial statements to finish (4):** M4-3b covered the four that endpoints finish.
   - The handler check for effect schedules: `specification:handlers:54c3a9d8` and `specification:handlers:16efc360`.
   - Scheduled effects as a source of work: `infrastructure:runtime:cca93b6d`.

@@ -18,6 +18,7 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
+import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
 import { ProjectBinding } from "#runtime/store/sqlite.ts"
 
 const serveFlags = {
@@ -51,6 +52,11 @@ const serveFlags = {
   endpointTimeout: secondsFlag("endpoint-timeout").pipe(
     Flag.withDescription("Seconds a request may take, its body included. The default is 30."),
     Flag.withDefault(ENDPOINT_TIMEOUT_MS / 1000),
+  ),
+  // Server design note rule 44: how long a refused create's bootstrap request stands, in seconds.
+  envRequestTtl: secondsFlag("env-request-ttl").pipe(
+    Flag.withDescription("Seconds a variable request from a refused subagent create stays open. The default is 86400."),
+    Flag.withDefault(EnvRequestTtl.defaultValue() / 1000),
   ),
   hookTimeout: deliveryFlags.hookTimeout,
   loadTimeout: loadTimeoutFlag,
@@ -101,7 +107,11 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         )
         yield* identify(`listening ${address}`)
         yield* Queue.take(yield* (yield* Terminations).listen)
-      }).pipe(Effect.provide(commandRegistry(root, args.loadTimeout)), Effect.scoped)
+      }).pipe(
+        Effect.provide(commandRegistry(root, args.loadTimeout)),
+        Effect.scoped,
+        Effect.provideService(EnvRequestTtl, millisOf(args.envRequestTtl)),
+      )
     }),
   ),
 ).pipe(Command.withDescription("Serve the project's thread endpoints over HTTP and run the work of every thread"))

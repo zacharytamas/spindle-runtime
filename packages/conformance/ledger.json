@@ -783,16 +783,20 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:875c2e22": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
+		"tests": [
+			"packages/runtime/test/server/bootstrap-create.test.ts > temporary bootstrap endpoint > the refusal ID opens GET under the runtime prefix until a successful POST consumes it"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:100eb1d6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
+		"tests": [
+			"packages/runtime/test/server/bootstrap.test.ts > bootstrap atomicity > concurrent POSTs commit one child with one wake and give the loser a conflict"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:128dcfef": {
 		"status": "covered",
@@ -2712,16 +2716,20 @@
 		"reason": ""
 	},
 	"specification:subagents:c300b4f1": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
+		"tests": [
+			"packages/runtime/test/server/bootstrap-create.test.ts > bootstrap graph > GET resolves a missing immediate-grandchild name at its own edge and POST transfers it there"
+		],
+		"reason": ""
 	},
 	"specification:subagents:1c066041": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
+		"tests": [
+			"packages/runtime/test/server/bootstrap-create.test.ts > bootstrap identity > gives each entry its own request and boots only the selected entry with its original payload"
+		],
+		"reason": ""
 	},
 	"specification:subagents:33a03ae5": {
 		"status": "covered",
@@ -5280,10 +5288,12 @@
 		"reason": "Applies only inside the optional bootstrap-model pass (specification:subagents:34e53437). Spindle runs no such pass for an immediate child, so there is no bootstrap request to observe."
 	},
 	"infrastructure:runtime:c36ba9d1": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M4",
-		"tests": [],
-		"reason": "The bootstrap request id and the GET and POST variable endpoints need the HTTP server, which arrives in M4. Until then subagent_env_required carries no request id (DIVERGENCES.md)."
+		"tests": [
+			"packages/runtime/test/server/bootstrap.test.ts > bootstrap transfer > boots with the stored payload and leaves the posted value only in the child's environment"
+		],
+		"reason": ""
 	},
 	"infrastructure:runtime:e96197b3": {
 		"status": "covered",

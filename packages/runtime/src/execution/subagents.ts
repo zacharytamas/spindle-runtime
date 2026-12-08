@@ -9,7 +9,7 @@ import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { classify, fullSetAt, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
-import { type EnvScope, loadThreadSecrets } from "#runtime/execution/env.ts"
+import { type EnvScope, loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -20,12 +20,33 @@ import {
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { resolveTransfers, SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
+import {
+  type Gaps,
+  newGaps,
+  presentTransfers,
+  resolveTransfers,
+  SubagentEnvRequired,
+  type Transfer,
+} from "#runtime/execution/scoped-env.ts"
 import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
-import { type LifecycleTool, type Loaded, lookup, type Side, type ToolEntry } from "#runtime/execution/turn.ts"
+import {
+  type LifecycleTool,
+  type Loaded,
+  lookup,
+  type Relationship,
+  type Side,
+  type ToolEntry,
+} from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
+import { insertRequest } from "#runtime/store/env-requests.ts"
 import { toJson, toPlainObject } from "#runtime/store/json.ts"
-import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
+import {
+  type FlowEnded,
+  originFlow,
+  type ThreadNotFound,
+  type ThreadTerminated,
+  type WriteOrigin,
+} from "#runtime/store/model.ts"
 import {
   classifiedAt,
   envRowsAt,
@@ -44,7 +65,31 @@ interface LifecycleCall {
   readonly origin: WriteOrigin
   // Rule 46: the env the calling code reads, where a create resolves the values it transfers.
   readonly scope: EnvScope
+  // Server rule 44: the calling entry, whose records a bootstrap request keeps.
+  readonly entry?: ToolEntry | undefined
 }
+
+// What a create's rows read from its caller: a lifecycle call's own, or its parent's at rest for a bootstrap POST
+// (execution/bootstrap.ts). gaps collects the graph's names and holds the values a POST supplies.
+export interface CreateFrame {
+  readonly parentId: string
+  readonly side: Side
+  readonly scope: EnvScope
+  readonly secrets: Secrets
+  readonly callerSecrets: ReadonlySet<string> | undefined
+  readonly creatorAgent: string
+  readonly gaps: Gaps
+}
+
+const frameOf = ({ context, side, scope }: LifecycleCall): CreateFrame => ({
+  parentId: context.thread.id,
+  side,
+  scope,
+  secrets: context.secrets,
+  callerSecrets: context.execution.callerSecrets,
+  creatorAgent: context.turn.agent.qualifiedName,
+  gaps: newGaps(),
+})
 
 const success = (value: unknown): ToolOutcome => ({
   originalStatus: "success",
@@ -191,8 +236,14 @@ const refused = (
   if (error instanceof SubagentMaxInstances) return Effect.succeed(maxInstancesResult(error))
   if (error instanceof SubagentWaitCycle)
     return Effect.succeed(errorResult(error.message, "subagent_wait_cycle", { reference: error.reference }))
+  // Server rule 44: exactly the missing names and the id of the request the create recorded.
   if (error instanceof SubagentEnvRequired)
-    return Effect.succeed(errorResult(error.message, "subagent_env_required", { missing: [...error.missing] }))
+    return Effect.succeed(
+      errorResult(error.message, "subagent_env_required", {
+        missing: [...error.missing],
+        ...(error.requestId !== undefined && { requestId: error.requestId }),
+      }),
+    )
   if (error._tag === "HandleExpired") return Effect.undefined
   if (!isLost(error)) return Effect.succeed(toolFailure(error.message))
   context.execution.failPrompt(error)
@@ -214,13 +265,50 @@ const afterCreated = (call: LifecycleCall, reference: string) => {
   return announceChildren(hooks, [reference])
 }
 
+// Rule 61: the child's immediate tree, in the create's transaction. Recheck 1 F6: a promoted display value also redacts
+// what a row of the caller's classifies under another name. Server rule 44: the tree holds the graph's last edges, so
+// every name the graph misses, at any depth, refuses the create once, here.
+const immediateTree = (
+  sql: SqlClient,
+  frame: CreateFrame,
+  relationship: string,
+  born: {
+    readonly id: string
+    readonly child: Loaded<AgentDefinition, "agent">
+    readonly secrets: ReadonlySet<string>
+    readonly transfers: ReadonlyArray<Transfer>
+  },
+) =>
+  Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
+    const named = rows.filter((row) => row.type === "secret" || row.transfer || frame.secrets.names.has(row.name))
+    return spawnImmediate(sql, {
+      id: born.id,
+      agent: born.child,
+      env: born.transfers,
+      ancestors: [born.child.qualifiedName],
+      known: born.secrets,
+      caller: frame.callerSecrets,
+      live: frame.secrets.values,
+      named,
+      creatorAgent: frame.creatorAgent,
+      gaps: frame.gaps,
+      path: [relationship],
+    })
+  }).pipe(
+    Effect.flatMap((tree) =>
+      frame.gaps.missing.length > 0
+        ? Effect.fail(new SubagentEnvRequired({ relationship, missing: [...frame.gaps.missing] }))
+        : Effect.succeed(tree.map((spawned) => spawned.reference)),
+    ),
+  )
+
 // Rule 17: what a create writes, every value derived from the validated arguments and the definitions redacted with
 // the parent's classification at commit, so none reaches the child or its registry entry in plain text (review finding
 // 11, fix round 2). Rule 50: the files its caller named cross from the caller's tree in the create's transaction. Rules
 // 46 and 61: the transferred values go to the child verbatim, and its immediate tree spawns in the same transaction.
-const childRow = Effect.fnUntraced(function* (
-  call: LifecycleCall,
-  { name: relationship, declared }: LifecycleCall["view"][number],
+export const childRow = Effect.fnUntraced(function* (
+  frame: CreateFrame,
+  { name: relationship, declared }: Relationship,
   child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
@@ -228,7 +316,7 @@ const childRow = Effect.fnUntraced(function* (
   secrets: ReadonlySet<string>,
   transfers: ReadonlyArray<Transfer>,
 ) {
-  const { context } = call
+  const { parentId } = frame
   const services = yield* Effect.context<Registry>()
   const redact = redactor(secrets)
   const args = mapStrings(given, redact, redact)
@@ -236,10 +324,10 @@ const childRow = Effect.fnUntraced(function* (
   const first = declared.initUserMessageProperty === undefined ? undefined : args[declared.initUserMessageProperty]
   const content = typeof first === "string" ? first : JSON.stringify(args)
   const message = { role: "user", content }
-  const policy = yield* codeMessage(message, secrets, { forwarded_from: context.thread.id })
+  const policy = yield* codeMessage(message, secrets, { forwarded_from: parentId })
   const admitted = yield* policy()
   return {
-    side: call.side,
+    side: frame.side,
     relationship,
     agentId: child.qualifiedName,
     title: typeof child.value.title === "string" ? redact(child.value.title) : null,
@@ -250,31 +338,14 @@ const childRow = Effect.fnUntraced(function* (
     maxInstances: declared.maxInstances ?? Number.POSITIVE_INFINITY,
     creationArguments: args,
     transfers,
-    // Recheck 1 F6: a promoted display value also redacts what a row of the caller's classifies under another name.
     immediate: (sql: SqlClient, id: string) =>
-      Effect.flatMap(envRowsAt(sql, context.thread.id), (rows) => {
-        const named = rows.filter((row) => row.type === "secret" || row.transfer || context.secrets.names.has(row.name))
-        return spawnImmediate(sql, {
-          id,
-          agent: child,
-          env: transfers,
-          ancestors: [child.qualifiedName],
-          known: secrets,
-          caller: context.execution.callerSecrets,
-          live: context.secrets.values,
-          named,
-          creatorAgent: context.turn.agent.qualifiedName,
-        })
-      }).pipe(
-        Effect.map((tree) => tree.map((spawned) => spawned.reference)),
-        Effect.provideContext(services),
-      ),
+      Effect.provideContext(immediateTree(sql, frame, relationship, { id, child, secrets, transfers }), services),
     firstMessage: admitted.entry.message,
     withCopies: (sql: SqlClient, target: string) =>
       crossedMessage(
         sql,
         admitted.entry.message,
-        { source: context.thread.id, items: files, secrets: { values: secrets, names: context.secrets.names } },
+        { source: parentId, items: files, secrets: { values: secrets, names: frame.secrets.names } },
         target,
       ),
   } as const
@@ -282,14 +353,17 @@ const childRow = Effect.fnUntraced(function* (
 
 // Review findings 2 and 7: a fresh child's transfers read the parent's rows through the create's transaction, so a value
 // committed while the arguments were validated is the one the child gets.
-const transfersAt = Effect.fnUntraced(function* (
+// Server rule 44: the direct edge records its names and misses in the frame's graph instead of refusing.
+export const transfersAt = Effect.fnUntraced(function* (
   sql: SqlClient,
-  call: LifecycleCall,
-  { name, declared }: LifecycleCall["view"][number],
+  frame: CreateFrame,
+  { name, declared }: Relationship,
+  target: string,
 ) {
-  const rows = new Map((yield* envRowsAt(sql, call.context.thread.id)).map((row) => [row.name, row]))
-  const secrets = { ...call.context.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
-  return yield* resolveTransfers(name, declared, call.scope, secrets, call.context.thread.id)
+  const rows = new Map((yield* envRowsAt(sql, frame.parentId)).map((row) => [row.name, row]))
+  const secrets = { ...frame.secrets, threadEnv: (variable: string) => Effect.succeed(rows.get(variable)) }
+  const at = { gaps: frame.gaps, path: [name], side: frame.side, target }
+  return yield* resolveTransfers(name, declared, frame.scope, secrets, frame.parentId, at)
 })
 
 // Rule 16: the live instance that a blocking singleton's create would continue, which its transaction selects again.
@@ -301,53 +375,102 @@ const liveSingleton = (call: LifecycleCall, { name, declared }: LifecycleCall["v
       )
     : Effect.undefined
 
-// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
-// redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
-// Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
-// singleton instead of creating one. A blocking create returns its wait's answer.
-const commitChild = Effect.fnUntraced(function* (
+// What a lifecycle create commits: the thread name, the arguments as the caller gave them, redacted, the schema's
+// output, the files they name, and whether the fresh child's transfers hid part of them (recheck 1 R1).
+interface Made {
+  readonly name: string
+  readonly input: Record<string, unknown>
+  readonly validated: Record<string, unknown>
+  readonly files: ReadonlyArray<unknown>
+  readonly hidden: boolean
+}
+
+// Server rule 44: the records the call's scope merged, kept apart so that a POST rebuilds the same scope (scopeFor).
+const recordsOf = ({ context: { turn }, scope, entry }: LifecycleCall) => ({
+  handoff: turn.kind === "agent" ? undefined : turn.entryEnv,
+  prompt: scope.prompt,
+  tool: entry?.env,
+})
+
+// Server rule 44: a fresh child's graph that misses names records the create's request, its input and validated
+// arguments apart. Fix round 1, F3: each is redacted with the set the child's rows are, keys and dropped fields
+// included. F8: the attachment selector goes as the caller named it, which the request seals.
+const requestOf =
+  (call: LifecycleCall, frame: CreateFrame, target: string, made: Made, secrets: ReadonlySet<string>) =>
+  (sql: SqlClient, { relationship, missing }: SubagentEnvRequired) => {
+    const redact = redactor(secrets)
+    return insertRequest(sql, frame.parentId, {
+      side: call.side,
+      relationship,
+      target,
+      ownerFlow: originFlow(call.origin),
+      scope: { ...recordsOf(call), edges: frame.gaps.edges },
+      input: mapStrings({ agent: relationship, name: made.name, arguments: made.input }, redact, redact),
+      validated: mapStrings(made.validated, redact, redact),
+      files: made.files,
+    }).pipe(Effect.map((requestId) => new SubagentEnvRequired({ relationship, missing, requestId })))
+  }
+
+// Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
+// leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
+// crossing would, so the target's classification joins the caller's live set before the message is built. Rules C40
+// and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts every row it
+// derives with it instead of refusing what was classified while it ran.
+const rowPolicy = (
   call: LifecycleCall,
-  relationship: LifecycleCall["view"][number],
+  relationship: Relationship,
   child: Loaded<AgentDefinition, "agent">,
-  name: string,
-  given: Record<string, unknown>,
-  files: ReadonlyArray<unknown>,
-  hidden: boolean,
-) {
-  const { context, origin } = call
-  const subagents = yield* SubagentStore
-  const { declared } = relationship
-  const wait = declared.blocking === true ? newWait(context) : undefined
-  const continues = declared.blocking === true && declared.maxInstances === 1 ? relationship.name : undefined
-  // Fix round 2: the rows of the caller classified when the create commits, which the live set may never learn, must
-  // leave the validated arguments as they are. Rule C5: then a continuation's message redacts what subagent_message's
-  // crossing would, so the target's classification joins the caller's live set before the message is built.
-  // Rules C40 and C41: a create a relayed invokeTool runs reads the call's full set in its own transaction, and redacts
-  // every row it derives with it instead of refusing what was classified while it ran.
+  made: Made,
+) => {
+  const { context } = call
   const crossed = context.crossing?.call
-  const row = (singleton: string | undefined, sql: SqlClient) =>
+  const frame = frameOf(call)
+  return (singleton: string | undefined, sql: SqlClient) =>
     Effect.gen(function* () {
       const full = crossed ? yield* fullSetAt(crossed, sql) : []
-      const classified = yield* classifiedAt(sql, context.thread.id, {
-        values: new Set(full),
-        names: context.secrets.names,
-      })
+      const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(full), names: frame.secrets.names })
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
       // validated arguments as they are too.
-      const transfers = singleton === undefined ? yield* transfersAt(sql, call, relationship) : []
+      const transfers = singleton === undefined ? yield* transfersAt(sql, frame, relationship, child.qualifiedName) : []
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
-      const changed = JSON.stringify(mapStrings(given, redact, redact)) !== JSON.stringify(given)
+      const changed = JSON.stringify(mapStrings(made.validated, redact, redact)) !== JSON.stringify(made.validated)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
-      if ((changed && !crossed) || (singleton !== undefined && hidden)) return yield* new ArgumentsClassified()
+      if ((changed && !crossed) || (singleton !== undefined && made.hidden)) return yield* new ArgumentsClassified()
       if (singleton !== undefined) {
         const target = yield* Effect.orDie(ThreadStore.use((store) => store.getThread(singleton)))
         yield* Effect.orDie(classify(target, context.secrets.values))
       }
       // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
       const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
-      return yield* childRow(call, relationship, child, name, given, files, secrets, transfers)
+      const { name, validated, files } = made
+      const request = requestOf(call, frame, child.qualifiedName, made, secrets)
+      return { ...(yield* childRow(frame, relationship, child, name, validated, files, secrets, transfers)), request }
     })
-  const create = subagents.create(context.thread.id, row, origin, wait, continues)
+}
+
+// Rule 17: one fenced transaction writes the child, then this process claims it and the parent's hooks run. The row is
+// redacted inside that transaction, after its fence, as an admission's policy is (review finding 1, recheck finding 11).
+// Rules 16 and 31 and review R7: a blocking call's transaction also inserts its wait, and may continue the live
+// singleton instead of creating one. A blocking create returns its wait's answer.
+const commitChild = Effect.fnUntraced(function* (
+  call: LifecycleCall,
+  relationship: Relationship,
+  child: Loaded<AgentDefinition, "agent">,
+  made: Made,
+) {
+  const { context, origin } = call
+  const subagents = yield* SubagentStore
+  const { declared } = relationship
+  const wait = declared.blocking === true ? newWait(context) : undefined
+  const continues = declared.blocking === true && declared.maxInstances === 1 ? relationship.name : undefined
+  const crossed = context.crossing?.call
+  const create = subagents.create(
+    context.thread.id,
+    rowPolicy(call, relationship, child, made),
+    origin,
+    wait,
+    continues,
+  )
   const created = yield* Effect.result(crossed ? within(crossed, create) : create)
   if (Result.isFailure(created)) return yield* refused(context, created.failure)
   const { reference } = created.success
@@ -382,9 +505,10 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   yield* loadThreadSecrets(call.context.thread.id, call.context.secrets)
   // Review findings 3 and 7, recheck 1 R1 and R2: a continuation transfers nothing, so only a fresh child requires its
   // transfers and hides them from the validator. The transaction settles the branch again.
+  // Server rule 44: a missing name no longer refuses here, so the child's schema and attachments are checked first.
   const fresh = (yield* liveSingleton(call, relationship.success)) === undefined
   const looked = fresh
-    ? yield* Effect.result(resolveTransfers(name, declared, call.scope, call.context.secrets, call.context.thread.id))
+    ? yield* Effect.result(presentTransfers(declared, call.scope, call.context.secrets, call.context.thread.id))
     : Result.succeed([])
   if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
   const before = new Set(call.context.secrets.values)
@@ -409,15 +533,13 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   // Recheck 1 R1: what the fresh child's transfers hid, against the set the arguments were redacted with.
   const unhidden = redactor(before)
   const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, unhidden, unhidden))
-  return yield* commitChild(
-    call,
-    relationship.success,
-    child,
-    parsed.success.name,
-    validated.success,
-    files.success,
+  return yield* commitChild(call, relationship.success, child, {
+    name: parsed.success.name,
+    input: args,
+    validated: validated.success,
+    files: files.success,
     hidden,
-  )
+  })
 })
 
 // Rule 14: a user message to a child of the named relationship, admitted with a wake through the caller's chain.
@@ -482,7 +604,7 @@ const runLifecycle = Effect.fnUntraced(function* (
   entry?: ToolEntry,
 ) {
   const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
-  const call = { context, side, view, origin, scope: scopeFor(context.turn, entry) }
+  const call = { context, side, view, origin, scope: scopeFor(context.turn, entry), entry }
   if (tool.name === "subagents") return yield* listChildren(call)
   if (tool.name === "subagent_create") return yield* createChild(call, input)
   return yield* messageChild(call, input)

@@ -25,6 +25,7 @@ export interface Child {
 }
 
 export interface SpawnOptions {
+  readonly preload?: string
   // Moves the wall clock of the process by this many milliseconds.
   readonly clockShiftMs?: number
   // Overrides the environment the command gets, SPINDLE_GATE_DIR included, and its working directory.
@@ -74,6 +75,7 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
     const words = [
       platformName,
       ...(shifted ? ["--import", shiftClock] : []),
+      ...(options.preload ? ["--import", options.preload] : []),
       "--conditions=spindle-source",
       script,
       ...args,

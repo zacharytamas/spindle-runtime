@@ -524,24 +524,29 @@ it.effect("a create whose transfers hid an argument refuses a singleton another 
   }),
 )
 
-it.effect("a fresh create missing scoped values and a required argument names every missing value", () =>
-  withDatabaseFile((filename) =>
-    Effect.gen(function* () {
-      const { id } = yield* createThread("assistant")
-      const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "chart", arguments: {} })
-      expect(result).toMatchObject({
-        status: "error",
-        error_code: "subagent_env_required",
-        error_data: { missing: ["COLOR", "REGION"] },
-      })
-      expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
-      for (const table of ["subagents", "queue"]) expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
-    }).pipe(
-      Effect.provide(
-        makeLayer(pageSetup(z.object({ topic: z.string() }), { scopedEnv: ["COLOR", "REGION"] }), { filename }),
+// M4-6, defect 17: the child's schema runs before a missing transfer refuses, so a create that would fail anyway records
+// no bootstrap request.
+it.effect(
+  "a fresh create missing scoped values and a required argument reports the argument and records no request",
+  () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "chart", arguments: {} })
+        expect(result).toMatchObject({
+          status: "error",
+          error_code: "subagent_arguments_required",
+          error_data: { missing: ["topic"], invalid: [] },
+        })
+        expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
+        for (const table of ["subagents", "queue", "env_requests"])
+          expect(yield* query(filename, `SELECT * FROM ${table}`)).toEqual([])
+      }).pipe(
+        Effect.provide(
+          makeLayer(pageSetup(z.object({ topic: z.string() }), { scopedEnv: ["COLOR", "REGION"] }), { filename }),
+        ),
       ),
     ),
-  ),
 )
 
 const interpolation: Partial<PromptDefinition> = {

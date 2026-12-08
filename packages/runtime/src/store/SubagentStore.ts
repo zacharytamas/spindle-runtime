@@ -5,8 +5,16 @@ import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import type { SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
 import { type Database, fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
-import { KeyNotWellFormed, loneSurrogate, type ThreadEnv, type WriteOrigin } from "#runtime/store/model.ts"
+import { makeRequestStore } from "#runtime/store/env-requests.ts"
+import {
+  KeyNotWellFormed,
+  loneSurrogate,
+  type ThreadEnv,
+  type ValueNotJson,
+  type WriteOrigin,
+} from "#runtime/store/model.ts"
 import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
 import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 import { type WaitOrigin, waits } from "#runtime/store/waits.ts"
@@ -52,6 +60,11 @@ export interface NewChild extends ChildRows {
   // returns every new descendant. A continuation spawns nothing.
   readonly immediate?:
     | ((sql: SqlClient, reference: string) => Effect.Effect<ReadonlyArray<string>, ImmediateRefused>)
+    | undefined
+  // Server rule 44: records the bootstrap request of a create whose graph misses names, in the create's transaction,
+  // once every row of the child is rolled back, and returns the refusal that names it. Without it nothing is recorded.
+  readonly request?:
+    | ((sql: SqlClient, refusal: SubagentEnvRequired) => Effect.Effect<SubagentEnvRequired, ValueNotJson | SqlError>)
     | undefined
 }
 
@@ -259,17 +272,39 @@ export interface NewWait {
   readonly secretNames: ReadonlySet<string>
 }
 
+// Rules 17 and 61: a fresh child's rows, copies and immediate tree. Server rule 44: a child with a request policy writes
+// them under a savepoint, so a graph that misses names leaves only its request.
+const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) => {
+  const rows = Effect.gen(function* () {
+    const { reference, seq } = yield* insertChild(sql, parentId, child, now, (target) =>
+      firstMessage(sql, child, target),
+    )
+    return { reference, seq, spawned: child.immediate ? yield* child.immediate(sql, reference) : [] }
+  })
+  const { request } = child
+  if (request === undefined) return rows
+  return sql
+    .withTransaction(rows)
+    .pipe(
+      Effect.catchTag("SubagentEnvRequired", (refused) =>
+        Effect.map(request(sql, refused), (requested) => ({ requested })),
+      ),
+    )
+}
+
+type Given<E, R> = NewChild | ((singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>)
+
 // Design note rules 15 to 17 and 31, and review R7: the cap count and every row of the child commit in one transaction
 // fenced on the parent's origin, checked first and again last. continues names a blocking singleton relationship: when
 // it has a live instance, the same transaction admits the message to it instead, with a wake. The child may be a policy,
 // which runs after the fence and the singleton's selection with no yield before the commit, so the rows store what it
 // decides with the values it reads then through the transaction's client, and a continuation's policy can classify its
 // target first (rule C5).
-const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
+const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
   Effect.fn("SubagentStore.create")(
     function* <E = never, R = never>(
       parentId: string,
-      given: NewChild | ((singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>),
+      given: Given<E, R>,
       origin: WriteOrigin,
       wait?: NewWait,
       continues?: string,
@@ -297,14 +332,19 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
           references: live.map((row) => row.reference),
         })
       const now = yield* nowMicros
-      const { reference, seq } =
+      const born =
         singleton === undefined
-          ? yield* insertChild(sql, parentId, child, now, (target) => firstMessage(sql, child, target))
+          ? yield* freshChild(sql, parentId, child, now)
           : {
               reference: singleton,
               seq: (yield* enqueue(singleton, yield* continuation(sql, child, singleton), true, now)).seq,
+              spawned: [],
             }
-      const spawned = singleton === undefined && child.immediate ? yield* child.immediate(sql, reference) : []
+      if ("requested" in born) {
+        const late = yield* fence(parentId, yield* selectRun(parentId), origin)
+        return late ? yield* late : born
+      }
+      const { reference, seq, spawned } = born
       if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
       if (late) return yield* late
@@ -314,6 +354,23 @@ const createChild = ({ sql, selectRun, fence, enqueue }: Database) =>
     sql.withTransaction,
     unyielding,
   )
+
+// Server rule 44: a refusal that recorded its request commits it, and only then fails the create with the request's id.
+const createChild = (db: Database) => {
+  const place = placeChild(db)
+  return <E = never, R = never>(
+    parentId: string,
+    given: Given<E, R>,
+    origin: WriteOrigin,
+    wait?: NewWait,
+    continues?: string,
+  ) =>
+    Effect.gen(function* () {
+      const placed = yield* place(parentId, given, origin, wait, continues)
+      if ("requested" in placed) return yield* placed.requested
+      return placed
+    })
+}
 
 // Review finding 1: what an upward write redacts with is the writer's live set and every value the child classifies as
 // secret when the write commits, a row stored as secret or one whose name a definition declares secret. So a value that
@@ -402,8 +459,11 @@ const parkedHumans = ({ sql }: Database) =>
     unyielding,
   )
 
+export type CreateChild = ReturnType<typeof createChild>
+
 export const makeSubagentStore = (db: Database) => {
   const { sql } = db
+  const create = createChild(db)
   const list = (parentId: string) => registryRows(sql, sql.and([sql`t.parent_id = ${parentId}`]))
   const get = (parentId: string, reference: string) =>
     Effect.map(
@@ -411,7 +471,8 @@ export const makeSubagentStore = (db: Database) => {
       (rows) => rows[0],
     )
   return {
-    create: createChild(db),
+    create,
+    ...makeRequestStore(db, create),
     waitSnapshot: waitSnapshot(db),
     acknowledgeWait: acknowledgeWait(db),
     parkedHumans: parkedHumans(db),

@@ -20,7 +20,7 @@ import { promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
-import { resolveTransfers, type SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
+import { type Gaps, resolveTransfers, type SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
 import { relayFrom, type ThreadControl } from "#runtime/execution/thread-state.ts"
 import {
   type DeclaredTurn,
@@ -65,10 +65,13 @@ interface Parent {
   readonly known: ReadonlySet<string>
   // Recheck 2 F6 and Codex P1: independent caller secrets, the manual creator's live set and classified rows, and its
   // agent when transferred.
-  readonly caller?: ReadonlySet<string>
+  readonly caller?: ReadonlySet<string> | undefined
   readonly live?: Set<string>
   readonly named?: ReadonlyArray<Transfer>
   readonly creatorAgent?: string
+  // Server rules 44 to 46: a lifecycle create's graph, and this thread's path of relationship names in it.
+  readonly gaps?: Gaps
+  readonly path?: ReadonlyArray<string>
 }
 
 export interface Spawned {
@@ -166,17 +169,25 @@ const independentOf = Effect.fnUntraced(function* (
 const childRows = Effect.fnUntraced(function* (
   { name, declared }: Relationship,
   child: Loaded<AgentDefinition, "agent">,
-  scope: EnvScope,
-  secrets: Secrets,
+  { scope, secrets, side }: { readonly scope: EnvScope; readonly secrets: Secrets; readonly side: "a" | "b" },
   parent: Parent,
 ) {
-  const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id)
+  const at = parent.gaps && {
+    gaps: parent.gaps,
+    path: [...(parent.path ?? []), name],
+    side,
+    target: child.qualifiedName,
+  }
+  const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id, at)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
   const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
+  // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
+  const posted = new Set(parent.gaps?.values.values())
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
     if (variable === undefined) return undefined
     const found = yield* lookupEnv(scope, variable, secrets)
-    return found && redactor(yield* independentOf(parent, variable, found, transfers))(found.value)
+    if (found === undefined || posted.has(found.value)) return undefined
+    return redactor(new Set([...(yield* independentOf(parent, variable, found, transfers)), ...posted]))(found.value)
   })
   const threadName = yield* promoted(form.nameEnv)
   const description = yield* promoted(form.descriptionEnv)
@@ -214,7 +225,7 @@ export const spawnImmediate = (
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
         if (agent === undefined) continue
-        const rows = yield* childRows(relationship, agent, scope, secrets, parent)
+        const rows = yield* childRows(relationship, agent, { scope, secrets, side }, parent)
         const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
         const ancestors = [...parent.ancestors, agent.qualifiedName]
         const known = new Set([...shared.values, ...rows.transfers.map((row) => row.value)])
@@ -227,6 +238,7 @@ export const spawnImmediate = (
           ancestors,
           known,
           named,
+          path: [...(parent.path ?? []), relationship.name],
         })
         spawned.push({ reference, parentId: parent.id }, ...below)
       }

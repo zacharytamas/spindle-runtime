@@ -29,8 +29,8 @@ export const appLayer = (logs: string[] = []) =>
 type Requirements = Services | HttpServerRequest.HttpServerRequest | Scope.Scope
 type App = Effect.Effect<HttpServerResponse.HttpServerResponse, never, Requirements>
 
-export const open = Effect.fn(function* (options: Options = {}) {
-  const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
+export const open = Effect.fn(function* (options: Options = {}, agentId = "assistant") {
+  const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId }))
   const { requestApp }: { requestApp: (options: Options) => App } = yield* Effect.promise(
     () => import("#runtime/server/request.ts"),
   )

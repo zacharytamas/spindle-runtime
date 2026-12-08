@@ -54,6 +54,7 @@ import {
   type WriteOrigin,
 } from "#runtime/store/model.ts"
 import { type Admitted, RunStore } from "#runtime/store/RunStore.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
@@ -107,6 +108,9 @@ export class ThreadSupervisor extends Context.Service<
     // Fix round 1, item 6: it fails with HoldFailed when the stop's hold could not be written.
     readonly stopAll: Effect.Effect<boolean, HoldFailed>
     readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
+    // Server design note rule 46: work that outlives the request that started it, such as a bootstrap child's start and
+    // its parent's hooks, in this supervisor's scope with the settings of the thread's tree.
+    readonly background: <R>(threadId: string, work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
   }
 >()("spindle/ThreadSupervisor") {}
 
@@ -237,6 +241,7 @@ const controlPoll = (deps: {
   readonly holderId: string
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
   readonly poll: Semaphore.Semaphore
+  readonly expireRequests: SubagentStore["Service"]["expireRequests"]
 }) =>
   Effect.gen(function* () {
     const { runStore, flows } = deps
@@ -246,6 +251,8 @@ const controlPoll = (deps: {
     yield* runStore.recoverLost()
     yield* deps.takeover
     yield* runStore.pruneHolders()
+    // Server design note defect 19: a bootstrap request past its stored deadline ends here, with no client poll.
+    yield* deps.expireRequests()
     for (const [threadId, run] of running)
       if (!run.ended && owned.get(threadId) !== run.flowId) yield* Effect.exit(run.cancel("displace").await)
     // Rule 34: each tick wakes the observers after its poll, so they read what it and other processes committed.
@@ -376,6 +383,33 @@ const deliveryResult = Effect.fnUntraced(function* (
   if (terminated !== null) return yield* new ThreadTerminated({ threadId, terminated })
   if (settlement && !senderMayResume(settlement)) return { ...result, stillQueued: true }
 })
+
+// Server design note rule 46 and bootstrap fix round 2, F6: work outside a claim runs in the supervisor's scope with
+// what a claim of its thread's tree would select (rule 23), so a hook it runs keeps the configured time limit. A root
+// that cannot be read leaves the defaults.
+// Bugbot on 60262d8d: the root is read inside the fork, so a caller interrupted after its commit cannot skip the work,
+// and a root that cannot be read runs it with this process's defaults, its hook limit included.
+const backgroundIn =
+  (
+    scope: Scope.Scope,
+    runStore: RunStore["Service"],
+    selection: ReturnType<typeof claimSelection>,
+    defaults: ExecutionOptions,
+  ) =>
+  <R>(threadId: string, work: Effect.Effect<void, never, R>) =>
+    Effect.asVoid(
+      Effect.forkIn(
+        Effect.gen(function* () {
+          const root = yield* Effect.orElseSucceed(runStore.treeRoot(threadId), () => undefined)
+          const chosen = root && selection.select(root)
+          yield* work.pipe(
+            withRunContext(chosen?.settings ?? defaults),
+            Effect.ensuring(Effect.sync(() => chosen?.release())),
+          )
+        }),
+        scope,
+      ),
+    )
 
 // Server rules 22 and 24: a server scans the whole file, and its sends store only their own options (follow-up item 11).
 interface LayerOptions {
@@ -625,7 +659,16 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           relayedControl(authority, admit, terminate, statusOf, threadControl(authority.target.id)),
       })
 
-      const tick = controlPoll({ runStore, live, flows, holderId: holder.id, takeover: tree.takeover, poll })
+      const { expireRequests } = yield* SubagentStore
+      const tick = controlPoll({
+        runStore,
+        live,
+        flows,
+        holderId: holder.id,
+        takeover: tree.takeover,
+        poll,
+        expireRequests,
+      })
 
       yield* Effect.addFinalizer(() => {
         closing = true
@@ -733,6 +776,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         awaitQuiet: tree.awaitQuiet,
         stopAll: tree.stopAll,
         abortAll: tree.abortAll,
+        background: backgroundIn(scope, runStore, selection, defaults),
       })
     }),
   )

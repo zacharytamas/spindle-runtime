@@ -16,10 +16,12 @@ import {
   lookup,
   lookupCallable,
   SetupError,
+  type Side,
   transferredNames,
 } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import type { RequestEdge } from "#runtime/store/env-requests.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { type Inheritance, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -150,10 +152,11 @@ export const refreshTransferred = Effect.fnUntraced(function* (
 })
 
 // Rule 46 and section 16 item 5: a transfer whose names do not resolve on the parent creates nothing, and names every
-// missing name at once. No bootstrap request id goes with it until M4.
+// missing name at once. Server rule 44: a lifecycle create also records a bootstrap request for it.
 export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")<{
   readonly relationship: string
   readonly missing: ReadonlyArray<string>
+  readonly requestId?: string | undefined
 }> {
   override get message() {
     const verb = this.missing.length === 1 ? "has" : "have"
@@ -186,14 +189,46 @@ const lookupTransfers = Effect.fnUntraced(function* (
   return { transfers, missing }
 })
 
+// Server rules 44 to 46: the graph of one create. Each edge records its path of relationship names from the creating
+// parent, its side and its names. A bootstrap request's values fill a name only at an edge whose own scope gives none,
+// so they overlay that create's transfer alone. Every other name no scope gives is missing, once.
+export interface Gaps {
+  readonly values: ReadonlyMap<string, string>
+  readonly edges: Array<RequestEdge>
+  readonly missing: Array<string>
+}
+export const newGaps = (values: ReadonlyMap<string, string> = new Map()): Gaps => ({ values, edges: [], missing: [] })
+export const requiredOf = (gaps: Gaps) => [...new Set(gaps.edges.flatMap((edge) => edge.names))]
+export interface GapEdge {
+  readonly gaps: Gaps
+  readonly path: ReadonlyArray<string>
+  readonly side: Side
+  readonly target: string
+}
+
+// The present transfers of a relationship, which redact the arguments its schema sees before the create's graph runs.
+export const presentTransfers = (declared: SubagentRelationship, scope: EnvScope, secrets: Secrets, parentId: string) =>
+  Effect.map(lookupTransfers(declared, scope, secrets, parentId), ({ transfers }) => transfers)
+
 export const resolveTransfers = Effect.fnUntraced(function* (
   relationship: string,
   declared: SubagentRelationship,
   scope: EnvScope,
   secrets: Secrets,
   parentId: string,
+  at?: GapEdge,
 ) {
   const { transfers, missing } = yield* lookupTransfers(declared, scope, secrets, parentId)
-  if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
+  if (at === undefined) {
+    if (missing.length > 0) return yield* new SubagentEnvRequired({ relationship, missing })
+    return transfers
+  }
+  at.gaps.edges.push({ path: at.path, side: at.side, target: at.target, names: transferredNames(declared) })
+  for (const name of missing) {
+    // A posted value is a credential, and the scope that resolved it is the edge's parent (M4-5 fix round 2, F1).
+    const value = at.gaps.values.get(name)
+    if (value !== undefined) transfers.push({ name, value, type: "secret", origin: parentId })
+    else if (!at.gaps.missing.includes(name)) at.gaps.missing.push(name)
+  }
   return transfers
 })
