@@ -387,17 +387,29 @@ const deliveryResult = Effect.fnUntraced(function* (
 // Server design note rule 46 and bootstrap fix round 2, F6: work outside a claim runs in the supervisor's scope with
 // what a claim of its thread's tree would select (rule 23), so a hook it runs keeps the configured time limit. A root
 // that cannot be read leaves the defaults.
+// Bugbot on 60262d8d: the root is read inside the fork, so a caller interrupted after its commit cannot skip the work,
+// and a root that cannot be read runs it with this process's defaults, its hook limit included.
 const backgroundIn =
-  (scope: Scope.Scope, runStore: RunStore["Service"], selection: ReturnType<typeof claimSelection>) =>
+  (
+    scope: Scope.Scope,
+    runStore: RunStore["Service"],
+    selection: ReturnType<typeof claimSelection>,
+    defaults: ExecutionOptions,
+  ) =>
   <R>(threadId: string, work: Effect.Effect<void, never, R>) =>
-    Effect.gen(function* () {
-      const root = yield* Effect.orElseSucceed(runStore.treeRoot(threadId), () => undefined)
-      const chosen = root && selection.select(root)
-      const settled = chosen
-        ? work.pipe(withRunContext(chosen.settings), Effect.ensuring(Effect.sync(chosen.release)))
-        : work
-      yield* Effect.forkIn(settled, scope)
-    })
+    Effect.asVoid(
+      Effect.forkIn(
+        Effect.gen(function* () {
+          const root = yield* Effect.orElseSucceed(runStore.treeRoot(threadId), () => undefined)
+          const chosen = root && selection.select(root)
+          yield* work.pipe(
+            withRunContext(chosen?.settings ?? defaults),
+            Effect.ensuring(Effect.sync(() => chosen?.release())),
+          )
+        }),
+        scope,
+      ),
+    )
 
 // Server rules 22 and 24: a server scans the whole file, and its sends store only their own options (follow-up item 11).
 interface LayerOptions {
@@ -764,7 +776,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         awaitQuiet: tree.awaitQuiet,
         stopAll: tree.stopAll,
         abortAll: tree.abortAll,
-        background: backgroundIn(scope, runStore, selection),
+        background: backgroundIn(scope, runStore, selection, defaults),
       })
     }),
   )

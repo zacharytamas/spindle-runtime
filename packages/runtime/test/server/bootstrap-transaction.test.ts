@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook } from "@standardagents/spec"
-import { Clock, Duration, Effect, Fiber, Option } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Option } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { processId } from "#platform"
+import { HookTimeout } from "#runtime/execution/hooks.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { query } from "#runtime/test/cli/processes.ts"
 import { credential, json, open } from "#runtime/test/server/app.ts"
@@ -183,5 +186,21 @@ describe("bootstrap deadline", () => {
       const seen = yield* Effect.timeoutOption(cut, "3 seconds")
       expect.assert(Option.isSome(seen), `the hook was not cut at 50 ms:\n${logs.join("\n")}`)
     }).pipe(Effect.provide(layer))
+  })
+
+  // Bugbot on 60262d8d: work for a tree whose root cannot be read still runs, forked, under the server's hook limit.
+  it.live("runs background work for a tree it cannot read under the server's hook limit", () => {
+    const hook = defineHook({ id: "unused", hook: "after_subagent_created", execute: async () => {} })
+    return Effect.gen(function* () {
+      const limit = yield* Deferred.make<Duration.Duration>()
+      const work = Effect.flatMap(HookTimeout, (value) => Deferred.succeed(limit, value))
+      const sql = yield* SqlClient
+      // With the table away the root read fails with an SqlError, the one way it fails.
+      yield* sql`ALTER TABLE threads RENAME TO threads_away`
+      yield* ThreadSupervisor.use((s) => s.background("any-thread", Effect.asVoid(work)))
+      const seen = yield* Deferred.await(limit).pipe(Effect.timeoutOption("3 seconds"))
+      yield* sql`ALTER TABLE threads_away RENAME TO threads`
+      expect(Option.map(seen, Duration.toMillis)).toEqual(Option.some(50))
+    }).pipe(Effect.provide(hookedLayer(hook, { defaults: { hookLimit: 50 } })))
   })
 })
