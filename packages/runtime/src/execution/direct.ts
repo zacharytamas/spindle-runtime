@@ -74,11 +74,67 @@ const directSetup = (
 // effect.
 type EffectAttempt = (context: ToolContext) => Effect.Effect<void, SqlError, Registry | Stores>
 
+// What the run's work leaves for the caller: the tool's result and whether the tool was entered.
+interface Outcome {
+  result: ToolResult
+  entered: boolean
+}
+
+type Prepared = Effect.Success<ReturnType<typeof directSetup>>
+
+// Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's tool's
+// uses list limits it. A commit that stores its arguments checks them with the call (rules C40 and C41). False when the
+// crossing's deadline ended the call.
+const dispatchTool = (
+  call: DirectCall,
+  run: Execution,
+  { agent, toolContext }: Prepared,
+  outcome: Outcome,
+  timedOut: () => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    const { crossing } = call
+    const invoked = invokeTool(
+      { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
+      crossing ? agent : call.from,
+      crossing?.caller,
+      call.name,
+      call.args,
+      () => {
+        outcome.entered = true
+      },
+      call.writeCall,
+    )
+    // Rule C42 and fix round 1, B9: a crossing's producer also ends at the deadline across the tool's waits of the
+    // runtime, such as a lifecycle tool's reads. A user callback's registration keeps the claim until it settles or
+    // reaches its own limit.
+    if (!crossing) {
+      outcome.result = yield* invoked
+      return true
+    }
+    const settled = yield* spanned(call.deadlineNanos, invoked).pipe(Effect.catchTag("HandleExpired", timedOut))
+    if (settled === undefined) return false
+    // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
+    outcome.result = yield* crossing.returned(settled, run.flowId)
+    return true
+  })
+
+// The settled run's answer to the call that started it.
+const finishing = (call: DirectCall, outcome: Outcome) => (run: Execution, end: RunOutcome) => {
+  if (end.reason === "execution_lost") return Effect.succeed(failed(CLOSING.lost))
+  if (end.status === "failed") return Effect.fail(new SetupError({ message: end.error?.message ?? end.reason }))
+  if (run.displaced === "terminated") return Effect.succeed(failed(CLOSING.terminated))
+  if (run.signal.aborted) return Effect.succeed(outcome.entered ? failed(CLOSING.aborted) : notRun)
+  // Rules C36 and C37: a refusal after the claim fails the call as it would before, and the run settles idle.
+  const refusal = call.crossing?.refusal()
+  if (refusal) return Effect.fail(refusal)
+  if (!outcome.entered && run.stopAtBoundary()) return Effect.succeed(notRun)
+  return Effect.succeed(outcome.result)
+}
+
 export function directExecution(call: DirectCall, effect?: EffectAttempt) {
   const idle = { status: "idle" as const, reason: effect ? "effect" : "direct_tool" }
-  let result: ToolResult = notRun
-  let entered = false
-  const { crossing } = call
+  const outcome: Outcome = { result: notRun, entered: false }
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {
     // Fix round 1, S3: set before the initialization that wraps this work, which borrows no chain but has these waiters.
     // Fix round 2, T3: they include every flow that waits on the caller, so a call an initializer makes keeps them.
@@ -91,7 +147,7 @@ export function directExecution(call: DirectCall, effect?: EffectAttempt) {
     const setup = directSetup(threadId, run, control, options, call.chain)
     const timedOut = () =>
       Effect.sync(() => {
-        result = failed(`Tool ${call.name} timed out at its inherited deadline`)
+        outcome.result = failed(`Tool ${call.name} timed out at its inherited deadline`)
       })
     const advance = Effect.gen(function* () {
       const prepared = yield* Effect.andThen(pastSpan, spanned(deadline, setup)).pipe(
@@ -99,35 +155,8 @@ export function directExecution(call: DirectCall, effect?: EffectAttempt) {
         Effect.catchTag("HandleExpired", timedOut),
       )
       if (prepared === undefined) return idle
-      const { agent, toolContext } = prepared
-      if (effect) {
-        yield* effect(toolContext)
-        return run.stopAtBoundary() ?? idle
-      }
-      // Design note rules C15, C24, and C32: a crossing's tool resolves in the agent its claim fixed, and the writer's
-      // tool's uses list limits it. A commit that stores its arguments checks them with the call (rules C40 and C41).
-      const invoked = invokeTool(
-        { ...toolContext, deadlineNanos: call.deadlineNanos, crossing },
-        crossing ? agent : call.from,
-        crossing?.caller,
-        call.name,
-        call.args,
-        () => {
-          entered = true
-        },
-        call.writeCall,
-      )
-      // Rule C42 and fix round 1, B9: a crossing's producer also ends at the deadline across the tool's waits of the
-      // runtime, such as a lifecycle tool's reads. A user callback's registration keeps the claim until it settles or
-      // reaches its own limit.
-      if (!crossing) result = yield* invoked
-      else {
-        const settled = yield* spanned(deadline, invoked).pipe(Effect.catchTag("HandleExpired", timedOut))
-        if (settled === undefined) return idle
-        result = settled
-      }
-      // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
-      if (crossing) result = yield* crossing.returned(result, run.flowId)
+      if (effect) yield* effect(prepared.toolContext)
+      else if (!(yield* dispatchTool(call, run, prepared, outcome, timedOut))) return idle
       return run.stopAtBoundary() ?? idle
     })
     const report = (end: End) =>
@@ -142,17 +171,5 @@ export function directExecution(call: DirectCall, effect?: EffectAttempt) {
       })
     return Effect.succeed({ advance, report, stepCap: Infinity, deadline })
   }
-  const finish = (run: Execution, outcome: RunOutcome) => {
-    if (outcome.reason === "execution_lost") return Effect.succeed(failed(CLOSING.lost))
-    if (outcome.status === "failed")
-      return Effect.fail(new SetupError({ message: outcome.error?.message ?? outcome.reason }))
-    if (run.displaced === "terminated") return Effect.succeed(failed(CLOSING.terminated))
-    if (run.signal.aborted) return Effect.succeed(entered ? failed(CLOSING.aborted) : notRun)
-    // Rules C36 and C37: a refusal after the claim fails the call as it would before, and the run settles idle.
-    const refusal = crossing?.refusal()
-    if (refusal) return Effect.fail(refusal)
-    if (!entered && run.stopAtBoundary()) return Effect.succeed(notRun)
-    return Effect.succeed(result)
-  }
-  return { prepare, finish }
+  return { prepare, finish: finishing(call, outcome) }
 }
