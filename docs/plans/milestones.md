@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. Its fix rounds 1 to 3 change no status. 2091 tests in 158 files run on Node and on Bun, and all pass.
+M3b closed on 2026-12-05. With M4-5, the ledger has 1013 statements: 616 covered, 33 partial, 279 planned, 58 deferred, and 27 not testable. M4-1 changes no ledger entry, and M4-2 covers three that were deferred. Three `scopedEnv` statements became partial for M7 on 2026-12-07 (follow-up item 6). M4-5 covers 15 Decisions statements, two of them curated with no keyword, marks one not testable, and leaves two partial with no milestone, because a decision provider owes the rest. Its fix rounds 1 to 3 change no status. 2094 tests in 158 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -164,6 +164,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 15. Secret classification shares `envRows` with `listEnv`, so it sorts by name in a temporary B-tree it never uses (#88, quality review, finding 5).
 16. A refused send that passes a fresh provider object leaves it in the supervisor's provider maps for the process's life. The CLI passes one provider, so `serve` (M4-3b) is the first caller that can grow them (#93, quality review, finding 8).
 17. `RunStore.ts` is 1,039 lines and `makeRunStore` 573. `ThreadSupervisor.layer` is 335 and chat's `converse` 186. Moving the tree queries and claims out of `RunStore.ts` (about 150 lines) is the first split (#93, quality review).
+18. Receipt copying and screening in `decide` recurse, so a provider result nested deeply enough to overflow the stack fails that decision with a raw `RangeError` defect instead of `DecisionFailed`. The next decision on the handle runs (#95, final check).
 
 ## Rules for the next milestones
 
