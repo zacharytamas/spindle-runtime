@@ -322,7 +322,34 @@ const rolledBackGiveUp = () => {
   }).pipe(Effect.provide(worker().pipe(Layer.provideMerge(warnings(logs)))))
 }
 
+// Fix round 3, F5: a settlement and a claim read their thread's rows by flow, so far-future alarms are never scanned.
+const indexedByFlow = () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient
+    const plans = yield* Effect.forEach(
+      [
+        "DELETE FROM effects WHERE thread_id = ? AND flow_id = ? AND attempts >= ?",
+        "UPDATE effects SET flow_id = NULL WHERE thread_id = ? AND flow_id = ?",
+        "SELECT id FROM effects WHERE thread_id = ? AND flow_id IS NULL AND scheduled_at <= ? ORDER BY scheduled_at, created_at LIMIT 1",
+      ],
+      (text) =>
+        sql.unsafe<{ detail: string }>(
+          `EXPLAIN QUERY PLAN ${text}`,
+          Array.from(text.matchAll(/\?/g), () => null),
+        ),
+    )
+    expect(plans.map((plan) => plan.map((step) => step.detail).join(" | "))).toEqual([
+      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
+      expect.stringMatching(/USING INDEX effects_thread \(thread_id=\? AND flow_id=\?\)/),
+      expect.stringMatching(
+        /^SEARCH effects USING INDEX effects_thread \(thread_id=\? AND flow_id=\? AND scheduled_at<\?\)$/,
+      ),
+    ])
+  }).pipe(Effect.provide(worker()))
+
 describe("scheduled effect settlement", () => {
+  it.effect("a settlement and a claim search their thread's effects by flow", indexedByFlow)
+
   for (const ending of ["orderly exit", "initialization failure"] as const)
     it.effect(`${ending} before the handler releases its claim for one later attempt`, () => earlyEnd(ending))
 
