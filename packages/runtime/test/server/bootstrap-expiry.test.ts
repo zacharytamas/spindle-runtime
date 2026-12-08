@@ -83,4 +83,27 @@ describe("bootstrap owner changes", () => {
       }).pipe(Effect.provide(appLayer())),
     )
   }
+
+  it.effect("recovering a lost flow that took part ends only that flow's requests", () =>
+    Effect.gen(function* () {
+      const app = yield* open({}, "bootstrap_parent")
+      const runs = yield* RunStore
+      const older = yield* staged(app.id, crypto.randomUUID())
+      const atRest = yield* staged(app.id)
+      const flowId = crypto.randomUUID()
+      yield* runs.claimDirect(app.id, { holder: "lost-holder", flowId })
+      const own = yield* staged(app.id, flowId)
+      // What an entry take writes: the lost flow took part, so its loss closes the session.
+      yield* SqlClient.use((sql) => sql`UPDATE threads SET session_id='s', session_flow=${flowId} WHERE id=${app.id}`)
+      yield* runs.recoverThread(app.id, true)
+      expect(yield* ThreadStore.use((s) => s.getThread(app.id))).toMatchObject({
+        status: { state: "failed", reason: "execution_lost" },
+      })
+      expect([yield* statusOf(older.id), yield* statusOf(atRest.id), yield* statusOf(own.id)]).toEqual([
+        [{ status: "pending", sealed_values: older.envelope }],
+        [{ status: "pending", sealed_values: atRest.envelope }],
+        [{ status: "expired", sealed_values: null }],
+      ])
+    }).pipe(Effect.provide(appLayer())),
+  )
 })

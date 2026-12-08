@@ -136,8 +136,12 @@ const end = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
 export const endRequests = (sql: SqlClient, threadId: string, flowId?: string) =>
   end(sql, sql.and([sql`parent_id = ${threadId}`, ...(flowId === undefined ? [] : [sql`owner_flow = ${flowId}`])]))
 
-export const endSettled = (sql: SqlClient, threadId: string, flowId: string | null, closed: boolean, lost: boolean) =>
-  closed ? endRequests(sql, threadId) : lost && flowId !== null ? endRequests(sql, threadId, flowId) : Effect.void
+// Fix round 1, F2: a loss ends the lost flow's requests even when it closes the session, and leaves those of another flow
+// or of the parent at rest. Any other closing settlement ends them all.
+export const endSettled = (sql: SqlClient, threadId: string, flowId: string | null, closed: boolean, lost: boolean) => {
+  if (lost) return flowId === null ? Effect.void : endRequests(sql, threadId, flowId)
+  return closed ? endRequests(sql, threadId) : Effect.void
+}
 
 type Ended = "unknown" | "conflict" | "expired"
 
