@@ -230,14 +230,22 @@ it.effect("a create's first message and copied attachment redact a transferred t
       })
       expect(created, created.error).toMatchObject({ status: "success" })
       const child = JSON.parse(created.result ?? "{}").reference
-      const queued = yield* query(filename, "SELECT payload FROM queue WHERE thread_id=?", [child])
+      // The child can admit its first message before this read, so take it from the queue or the child's messages in one
+      // statement, which reads one snapshot.
+      const first = yield* query(
+        filename,
+        `SELECT json_extract(payload, '$.attachments') AS attachments, payload AS stored FROM queue WHERE thread_id=?
+         UNION ALL SELECT attachments, json_object('content', content, 'attachments', json(attachments)) AS stored
+         FROM messages WHERE thread_id=? AND role='user'`,
+        [child, child],
+      )
       const copies = yield* query(filename, "SELECT name,metadata FROM files WHERE thread_id=? AND is_directory=0", [
         child,
       ])
-      expect(queued).toHaveLength(1)
+      expect(first).toHaveLength(1)
       expect(copies).toHaveLength(1)
-      expect(JSON.parse(String(queued[0]?.payload)).attachments).toMatchObject([{ name: "notes [redacted]" }])
-      expect(JSON.stringify([queued, copies])).not.toContain(shade)
+      expect(JSON.parse(String(first[0]?.attachments))).toMatchObject([{ name: "notes [redacted]" }])
+      expect(JSON.stringify([first, copies])).not.toContain(shade)
     }).pipe(Effect.provide(makeLayer(setup, { filename })))
   }),
 )
