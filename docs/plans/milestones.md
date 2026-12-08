@@ -57,8 +57,8 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M4, a server, which ends version 1
 
-- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page and M4-3b the Endpoints page, and 12 statements are still planned.
-- **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`.
+- **Scope.** The Effects page (6 statements), the Decisions page (17, two of them curated by M4-5) and the Endpoints page (9). An HTTP server on `NodeHttpServer` over `node:http` on Node and on Bun, and the runtime statements that the server needs. M4-5 covered the Decisions page, M4-3b the Endpoints page and M4-6 the scoped-variable bootstrap, and 7 statements are still planned.
+- **From M3b.** The 5 scoped-variable bootstrap statements: `infrastructure:runtime:100eb1d6`, `infrastructure:runtime:875c2e22`, `infrastructure:runtime:c36ba9d1`, `specification:subagents:1c066041` and `specification:subagents:c300b4f1`. M4-6 covered them.
 - **Partial statements to finish (4):** M4-3b covered the four that endpoints finish.
   - The handler check for effect schedules: `specification:handlers:54c3a9d8` and `specification:handlers:16efc360`.
   - Scheduled effects as a source of work: `infrastructure:runtime:cca93b6d`.
