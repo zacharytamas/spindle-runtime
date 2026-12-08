@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import { Clock, Effect, Fiber, Option } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { processId } from "#platform"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { query } from "#runtime/test/cli/processes.ts"
 import { credential, json, open } from "#runtime/test/server/app.ts"
-import { posted, seedPending } from "#runtime/test/server/bootstrap-fixtures.ts"
+import { children, posted, seedPending } from "#runtime/test/server/bootstrap-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -104,4 +104,60 @@ describe("blocking bootstrap", () => {
       }),
     15000,
   )
+})
+
+describe("bootstrap deadline", () => {
+  it.live("answers at the commit within the request deadline while the creation hook still runs", () => {
+    const entered = gate(),
+      release = gate(),
+      finished = gate()
+    const hook = defineHook({
+      id: "slow",
+      hook: "after_subagent_created",
+      execute: async () => {
+        entered.release()
+        await release.opened
+        finished.release()
+      },
+    })
+    const parent = defineAgent({
+      name: "bootstrap_parent",
+      hooks: ["slow"],
+      sideA: {
+        prompt: "assistant",
+        subagents: [
+          { agent: "bootstrap_worker", as: "work", scopedEnv: ["BOOT_VALUE"], parentCommunication: "explicit" },
+        ],
+      },
+      sideB: { human: true },
+    })
+    const worker = defineAgent({ name: "bootstrap_worker", sideA: { handler: "handle" }, sideB: { human: true } })
+    const handle = defineHandler({ execute: async () => {} })
+    const layer = makeLayer({
+      provider: new ScriptedProvider([]),
+      agents: [parent, worker],
+      hooks: [hook],
+      handlers: { handle },
+    })
+    return Effect.gen(function* () {
+      const deadline = 1000
+      const app = yield* open({ endpointTimeoutMs: deadline }, "bootstrap_parent")
+      const row = yield* seedPending(app.id)
+      const { headers } = yield* credential
+      yield* Effect.addFinalizer(() => Effect.sync(release.release))
+      const started = yield* Clock.currentTimeMillis
+      const post = app.call(`variables/${row.id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
+      const answered = yield* Effect.timeoutOption(post, "3 seconds")
+      const elapsed = (yield* Clock.currentTimeMillis) - started
+      expect.assert(Option.isSome(answered), "POST waited for the creation hook")
+      const [child] = yield* children(app.id)
+      expect.assert(child, "the POST booted no child")
+      expect([answered.value.status, yield* json(answered.value)]).toEqual([201, { reference: child.id }])
+      expect(elapsed).toBeLessThan(deadline)
+      // The hook still runs, under the supervisor, after the response.
+      yield* Effect.promise(() => entered.opened)
+      release.release()
+      yield* Effect.promise(() => finished.opened)
+    }).pipe(Effect.provide(layer))
+  })
 })

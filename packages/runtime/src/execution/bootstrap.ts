@@ -149,6 +149,8 @@ const planOf =
   }
 
 // Defect 18: the hooks and the child's start run after the commit, as a create's do. A hook's failure leaves the child.
+// Fix round 1, F6: POST answers at the commit. The start and the hooks run in the supervisor's scope, so the request's
+// deadline and its client's disconnect never wait for them or cut them short.
 export const bootRequest = Effect.fnUntraced(function* (
   parentId: string,
   id: string,
@@ -163,11 +165,15 @@ export const bootRequest = Effect.fnUntraced(function* (
   const { reference } = booted
   const spawned = "spawned" in booted ? booted.spawned : []
   const { control, hooks } = prepared
-  yield* Effect.forEach([reference, ...spawned], (child) => control.of(child).wake, { concurrency: 1, discard: true })
-  yield* announceChildren(hooks, [reference]).pipe(
+  const wakes = Effect.forEach([reference, ...spawned], (child) => control.of(child).wake, {
+    concurrency: 1,
+    discard: true,
+  })
+  const announced = announceChildren(hooks, [reference]).pipe(
     Effect.catchTag("SetupError", () =>
       Effect.logWarning(`bootstrap thread ${parentId} after_subagent_created refused`),
     ),
   )
+  yield* (yield* ThreadSupervisor).background(Effect.andThen(wakes, announced))
   return { reference }
 })

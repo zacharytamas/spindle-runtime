@@ -108,6 +108,9 @@ export class ThreadSupervisor extends Context.Service<
     // Fix round 1, item 6: it fails with HoldFailed when the stop's hold could not be written.
     readonly stopAll: Effect.Effect<boolean, HoldFailed>
     readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
+    // Server design note rule 46: work that outlives the request that started it, such as a bootstrap child's start and
+    // its parent's hooks, in this supervisor's scope.
+    readonly background: <R>(work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
   }
 >()("spindle/ThreadSupervisor") {}
 
@@ -746,6 +749,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         awaitQuiet: tree.awaitQuiet,
         stopAll: tree.stopAll,
         abortAll: tree.abortAll,
+        background: (work) => Effect.asVoid(Effect.forkIn(work, scope)),
       })
     }),
   )
