@@ -637,7 +637,7 @@ describe("spindle chat", () => {
         ])
         expect(rows[0]?.content === long).toBe(true)
         expect([rows[2]?.content, rows[3]?.content]).toEqual([odd, `ack: ${odd}`])
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for the raw control bytes
+        // oxlint-disable-next-line no-control-regex -- the test looks for the raw control bytes
         expect(session.out()).not.toMatch(/[\u001b\u0007]/)
         expect(linesOf(session.out()).slice(2)).toEqual(["> a\\x1b[31mb\\x07c\td", "ack: a\\x1b[31mb\\x07c\td", "> "])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),

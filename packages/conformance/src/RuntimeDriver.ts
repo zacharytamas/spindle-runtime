@@ -17,7 +17,7 @@ export interface Project {
   readonly agents: ReadonlyArray<AgentDefinition>
   readonly prompts: ReadonlyArray<PromptDefinition>
   readonly models: ReadonlyArray<ModelDefinition>
-  // biome-ignore lint/suspicious/noExplicitAny: a tool's state, argument, and uses types differ per tool.
+  // oxlint-disable-next-line typescript/no-explicit-any -- a tool's state, argument, and uses types differ per tool.
   readonly tools?: Readonly<Record<string, ToolDefinition<any, any, any, any>>>
   // Hooks are found by their id, as a prompt's or an agent's hooks list names them.
   readonly hooks?: ReadonlyArray<HookDefinitionResult<HookName>>

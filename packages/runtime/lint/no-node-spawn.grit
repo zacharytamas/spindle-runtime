@@ -1,8 +1,0 @@
-language js
-
-or {
-  `ChildProcess.make("node", $...)`,
-  `ChildProcess.make('node', $...)`
-} as $call where {
-  register_diagnostic(span=$call, message="Spawn platformName from #platform instead of the node string literal, because Bun's test runner puts a node shim on PATH that drops --conditions=spindle-source.", severity="error")
-}
