@@ -6,11 +6,11 @@ import { vi } from "vitest"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 
 const sqlitePackagesLoaded = vi.hoisted((): string[] => [])
-vi.mock(import("@effect/sql-sqlite-node"), (importOriginal) => {
+vi.mock("@effect/sql-sqlite-node", (importOriginal) => {
   sqlitePackagesLoaded.push("node")
   return importOriginal()
 })
-vi.mock(import("@effect/sql-sqlite-bun"), (importOriginal) => {
+vi.mock("@effect/sql-sqlite-bun", (importOriginal) => {
   sqlitePackagesLoaded.push("bun")
   return importOriginal()
 })
