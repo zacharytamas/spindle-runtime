@@ -1,5 +1,6 @@
 import { Clock, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { processKey } from "#runtime/store/sealed.ts"
 import { body } from "#runtime/test/server/app.ts"
 
 // Independent input for the reader, boot and cleanup tests. The producer tests run against migrations alone.
@@ -93,3 +94,13 @@ export const requestCipher = async (id: string, raw: Uint8Array) => {
     },
   }
 }
+
+// A pending request whose envelope a transaction staged and left, sealed with the in-memory store's key.
+export const staged = Effect.fn(function* (id: string, owner: string | null = null, value = crypto.randomUUID()) {
+  const row = yield* seedPending(id, owner)
+  const envelope = yield* Effect.promise(async () =>
+    (await requestCipher(row.id, processKey)).seal({ BOOT_VALUE: value }),
+  )
+  yield* SqlClient.use((sql) => sql`UPDATE env_requests SET sealed_values=${envelope} WHERE id=${row.id}`)
+  return { ...row, envelope }
+})

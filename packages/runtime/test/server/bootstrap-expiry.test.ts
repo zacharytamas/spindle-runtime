@@ -5,27 +5,9 @@ import { TestClock } from "effect/testing"
 import { settleRun } from "#runtime/scripts/store-fixtures.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { processKey } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { appLayer, credential, json, missing, open } from "#runtime/test/server/app.ts"
-import {
-  children,
-  conflict,
-  gone,
-  posted,
-  requestCipher,
-  seedPending,
-  statusOf,
-} from "#runtime/test/server/bootstrap-fixtures.ts"
-
-const staged = Effect.fn(function* (id: string, owner: string | null = null) {
-  const row = yield* seedPending(id, owner)
-  const envelope = yield* Effect.promise(async () =>
-    (await requestCipher(row.id, processKey)).seal({ BOOT_VALUE: crypto.randomUUID() }),
-  )
-  yield* SqlClient.use((sql) => sql`UPDATE env_requests SET sealed_values=${envelope} WHERE id=${row.id}`)
-  return { ...row, envelope }
-})
+import { children, conflict, gone, posted, staged, statusOf } from "#runtime/test/server/bootstrap-fixtures.ts"
 
 describe("bootstrap expiry", () => {
   it.effect("expires on the stored deadline and erases the envelope without a client poll", () =>

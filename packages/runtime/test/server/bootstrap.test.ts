@@ -24,6 +24,7 @@ import {
   posted,
   requestCipher,
   seedPending,
+  staged,
   statusOf,
 } from "#runtime/test/server/bootstrap-fixtures.ts"
 
@@ -96,6 +97,23 @@ describe("bootstrap routes", () => {
         expect(yield* children(app.id)).toEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  it.live("accepts exactly the names GET reports missing when a value is already staged", () =>
+    Effect.gen(function* () {
+      const app = yield* open({}, "bootstrap_parent")
+      const value = crypto.randomUUID()
+      const row = yield* staged(app.id, null, value)
+      const { headers } = yield* credential
+      const path = `variables/${row.id}`
+      expect(yield* reply(yield* app.call(path, { headers }))).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+      const boot = yield* app.call(path, posted(headers, {}))
+      const [child] = yield* children(app.id)
+      expect.assert(child, "the staged answer booted no child")
+      expect(yield* reply(boot)).toEqual([201, { reference: child.id }])
+      expect(yield* secretAt(child.id)).toBe(value)
+      expect(yield* statusOf(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
   )
 })

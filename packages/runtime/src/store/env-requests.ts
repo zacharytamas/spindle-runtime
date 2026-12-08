@@ -220,7 +220,9 @@ export const makeRequestStore = ({ sql, selectRun }: Database, create: CreateChi
       if (typeof found === "string") return found
       if (values === undefined) return yield* new InvalidValues()
       if (plan === undefined) return yield* ended(sql, id)
-      yield* sql`UPDATE env_requests SET sealed_values = ${sealRequestValues(sql, id, values)} WHERE id = ${id}`
+      // Fix round 1, F5: a value already staged counts as given, as GET counts it, so the answer is the merged map.
+      const answer = { ...Object.fromEntries(found.staged ?? []), ...values }
+      yield* sql`UPDATE env_requests SET sealed_values = ${sealRequestValues(sql, id, answer)} WHERE id = ${id}`
       // The transfer reads the values back from the staged envelope, so only what was sealed reaches the child.
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
