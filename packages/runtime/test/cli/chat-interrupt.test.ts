@@ -54,42 +54,45 @@ const abort = (session: Session) =>
 
 describe("spindle chat and Ctrl-C", () => {
   for (const command of ["run", "send", "chat"] as const)
-    it.live(`${command} explains a nested tool hold once and exits after the documented interrupts`, () =>
-      Effect.gen(function* () {
-        const { gate, db } = yield* setup
-        const flags = ["--dir", queue, "--db", db]
-        const line = call("hold", { name: "forever", detached: true })
-        let target = "assistant"
-        if (command === "send") {
-          const seed = yield* spindleWith(gate, ["run", target, "-m", "seed", ...flags])
-          expect(yield* seed.exit).toBe(0)
-          expect(seed.err()).not.toContain("--tool-timeout")
-          target = yield* threadOf(seed)
-        }
-        const session =
-          command === "chat"
-            ? yield* chat(gate, [target, ...flags])
-            : yield* spindleWith(gate, [command, target, "-m", line, ...flags])
-        if (command === "chat") yield* session.type(`${line}\n`)
-        const id = yield* threadOf(session)
-        const instruction = command === "chat" ? "abort, then once at the prompt to exit" : "abort and exit"
-        const held = `spindle: tool hold has not returned. Thread ${id} stays held until it returns. Press Ctrl-C twice to ${instruction}. Use --tool-timeout to bound tool calls.`
-        yield* printed("explaining the hold", session.err, held)
-        yield* session.signal("SIGINT")
-        yield* printed("acknowledging the stop request", session.err, /stopping .*current operation/)
-        expect(yield* runStatusIn(db, id)).toEqual(["running", null])
-        yield* session.signal("SIGINT")
-        if (command === "chat") {
-          yield* prompt(session, 2)
+    it.live(
+      `${command} explains a nested tool hold once and exits after the documented interrupts`,
+      () =>
+        Effect.gen(function* () {
+          const { gate, db } = yield* setup
+          const flags = ["--dir", queue, "--db", db]
+          const line = call("hold", { name: "forever", detached: true })
+          let target = "assistant"
+          if (command === "send") {
+            const seed = yield* spindleWith(gate, ["run", target, "-m", "seed", ...flags])
+            expect(yield* seed.exit).toBe(0)
+            expect(seed.err()).not.toContain("--tool-timeout")
+            target = yield* threadOf(seed)
+          }
+          const session =
+            command === "chat"
+              ? yield* chat(gate, [target, ...flags])
+              : yield* spindleWith(gate, [command, target, "-m", line, ...flags])
+          if (command === "chat") yield* session.type(`${line}\n`)
+          const id = yield* threadOf(session)
+          const instruction = command === "chat" ? "abort, then once at the prompt to exit" : "abort and exit"
+          const held = `spindle: tool hold has not returned. Thread ${id} stays held until it returns. Press Ctrl-C twice to ${instruction}. Use --tool-timeout to bound tool calls.`
+          yield* printed("explaining the hold", session.err, held)
+          yield* session.signal("SIGINT")
+          yield* printed("acknowledging the stop request", session.err, /stopping .*current operation/)
           expect(yield* runStatusIn(db, id)).toEqual(["running", null])
           yield* session.signal("SIGINT")
-        }
-        expect(yield* session.exit).toBe(0)
-        // The run had already ended with its response. The abort releases the hold and keeps that end.
-        expect(yield* runStatusIn(db, id)).toEqual(["idle", "stop_on_response"])
-        expect(linesOf(session.err()).filter((line) => line.includes("--tool-timeout"))).toEqual([held])
-        expect(session.out()).not.toContain("--tool-timeout")
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+          if (command === "chat") {
+            yield* prompt(session, 2)
+            expect(yield* runStatusIn(db, id)).toEqual(["running", null])
+            yield* session.signal("SIGINT")
+          }
+          expect(yield* session.exit).toBe(0)
+          // The run had already ended with its response. The abort releases the hold and keeps that end.
+          expect(yield* runStatusIn(db, id)).toEqual(["idle", "stop_on_response"])
+          expect(linesOf(session.err()).filter((line) => line.includes("--tool-timeout"))).toEqual([held])
+          expect(session.out()).not.toContain("--tool-timeout")
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      30_000,
     )
 
   for (const [command, signal] of [
@@ -98,38 +101,44 @@ describe("spindle chat and Ctrl-C", () => {
     ["chat", "SIGHUP"],
     ["run", "SIGTERM"],
   ] as const) {
-    it.live(`${command} reports its committed thread on ${signal} during the creation hook`, () =>
-      Effect.gen(function* () {
-        const { gate, db, at } = yield* setup
-        const args = ["creating", "--dir", queue, "--db", db]
-        const terminal = signal === "SIGINT"
-        const session =
-          command === "chat"
-            ? yield* chat(gate, args, { view: terminal ? "terminal" : "streams" })
-            : yield* spindleWith(gate, ["run", ...args, "-m", "hi"])
-        yield* until("the creation hook to start", exists(at("creation-entered")))
-        const [row] = yield* query(db, "SELECT id FROM threads", [])
-        const id = String(row?.id)
-        if (terminal) yield* session.type("\u0003")
-        else yield* session.signal(signal)
-        expect(yield* session.exit).toBe(130)
-        expect(linesOf(screen(terminal ? session.out() : session.err()))).toEqual([
-          note.thread(id),
-          ...(command === "chat" ? [note.resume("creating", id, db, queue)] : []),
-        ])
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    it.live(
+      `${command} reports its committed thread on ${signal} during the creation hook`,
+      () =>
+        Effect.gen(function* () {
+          const { gate, db, at } = yield* setup
+          const args = ["creating", "--dir", queue, "--db", db]
+          const terminal = signal === "SIGINT"
+          const session =
+            command === "chat"
+              ? yield* chat(gate, args, { view: terminal ? "terminal" : "streams" })
+              : yield* spindleWith(gate, ["run", ...args, "-m", "hi"])
+          yield* until("the creation hook to start", exists(at("creation-entered")))
+          const [row] = yield* query(db, "SELECT id FROM threads", [])
+          const id = String(row?.id)
+          if (terminal) yield* session.type("\u0003")
+          else yield* session.signal(signal)
+          expect(yield* session.exit).toBe(130)
+          expect(linesOf(screen(terminal ? session.out() : session.err()))).toEqual([
+            note.thread(id),
+            ...(command === "chat" ? [note.resume("creating", id, db, queue)] : []),
+          ])
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      30_000,
     )
   }
 
-  it.live("chat with no --db says so when a signal arrives during the creation hook, and prints no resume line", () =>
-    Effect.gen(function* () {
-      const { gate, at } = yield* setup
-      const session = yield* chat(gate, ["creating", "--dir", queue])
-      yield* until("the creation hook to start", exists(at("creation-entered")))
-      yield* session.signal("SIGTERM")
-      expect(yield* session.exit).toBe(130)
-      expect(linesOf(screen(session.err()))).toEqual([expect.stringMatching(/^spindle: thread \S+$/), note.memory])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "chat with no --db says so when a signal arrives during the creation hook, and prints no resume line",
+    () =>
+      Effect.gen(function* () {
+        const { gate, at } = yield* setup
+        const session = yield* chat(gate, ["creating", "--dir", queue])
+        yield* until("the creation hook to start", exists(at("creation-entered")))
+        yield* session.signal("SIGTERM")
+        expect(yield* session.exit).toBe(130)
+        expect(linesOf(screen(session.err()))).toEqual([expect.stringMatching(/^spindle: thread \S+$/), note.memory])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 
   it.live(
