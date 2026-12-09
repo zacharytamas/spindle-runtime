@@ -1,9 +1,11 @@
 import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
-import { Effect, Predicate } from "effect"
+import { Context, Effect, Predicate } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
+import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { loadThreadSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
-import type { HookScope, Progress } from "#runtime/execution/hooks.ts"
+import type { Progress } from "#runtime/execution/hooks.ts"
+import { LiveFrames, publishEvent } from "#runtime/execution/live.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
 import type { WriteContext } from "#runtime/execution/messages.ts"
 import { argumentsOf } from "#runtime/execution/response.ts"
@@ -28,31 +30,56 @@ export const hookCall = (call: { readonly id: string; readonly name: string }, a
   function: { name: call.name, arguments: args },
 })
 
+// Client API design note rule 38 (Hooks sections 5.1 and 5.5): the tool lifecycle's events go to the thread's stream
+// connections whenever it is watched, whatever hooks are installed.
+const lifecycleEvent = (write: WriteContext, eventType: string, data: Record<string, unknown>) =>
+  publishEvent(write.threadId, write.secrets.values, eventType, data)
+
+const doneEvent = (write: WriteContext, call: Pick<ToolCall, "name" | "id">, status: string | null | undefined) =>
+  lifecycleEvent(write, "tool_call_done", { id: call.id, name: call.name, status: status ?? null })
+
 export const callStarted = (
-  hooks: HookScope,
+  write: WriteContext,
   call: Pick<ToolCall, "name" | "id" | "argumentsText">,
   progress?: string,
-) => observeHooks(hooks, "tool_call_started", [hookCall(call, call.argumentsText), progress])
+) =>
+  Effect.andThen(
+    lifecycleEvent(write, "tool_call_started", { id: call.id, name: call.name, progress: progress ?? null }),
+    observeHooks(write.hooks, "tool_call_started", [hookCall(call, call.argumentsText), progress]),
+  )
 
 // Decision D3 and fix rule F1: a stream cannot fail on a hook. The refusal has already failed its position's owner.
-const refused = (effect: Effect.Effect<void, SetupError>) => Effect.catchTag(effect, "SetupError", () => Effect.void)
+const refusedIn =
+  (context: Context.Context<ScreenServices>) => (effect: Effect.Effect<void, SetupError, ScreenServices>) =>
+    effect.pipe(
+      Effect.provideContext(context),
+      Effect.catchTag("SetupError", () => Effect.void),
+    )
 
-// Hooks section 5. A call that started in a response the loop then discarded is done too, and never ran.
-export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): StreamedCalls | undefined =>
-  countHooks(hooks, "tool_call_started") > 0 || countHooks(hooks, "tool_call_done") > 0
+// Hooks section 5. A call that started in a response the loop then discarded is done too, and never ran. Rule 38: a
+// served run watches its calls stream for their events even with no tool hook.
+export const streamedHooks = (
+  write: WriteContext,
+  turn: PromptSideValue,
+  context: Context.Context<ScreenServices>,
+): StreamedCalls | undefined => {
+  const refused = refusedIn(context)
+  return Context.get(context, LiveFrames).live ||
+    countHooks(write.hooks, "tool_call_started") > 0 ||
+    countHooks(write.hooks, "tool_call_done") > 0
     ? {
         progressArgument: (name) => {
           const tool = turn.tools.get(name)?.tool
           return isFunctionTool(tool) ? tool.value.progressArgument : undefined
         },
-        started: (call, progress) => refused(callStarted(hooks, call, progress)),
+        started: (call, progress) => refused(callStarted(write, call, progress)),
         abandoned: (calls) =>
           refused(
             Effect.forEach(
               calls,
               (call) =>
                 observeHooks(
-                  hooks,
+                  write.hooks,
                   "tool_call_done",
                   [
                     hookCall(call, call.argumentsText),
@@ -62,12 +89,13 @@ export const streamedHooks = (hooks: HookScope, turn: PromptSideValue): Streamed
                     },
                   ],
                   { cleanup: true },
-                ),
+                ).pipe(Effect.andThen(doneEvent(write, call, "error"))),
               { concurrency: 1, discard: true },
             ),
           ),
       }
     : undefined
+}
 
 // A call that never ran is stored as the error Spindle wrote, whatever a hook returned for it.
 const commitResult =
@@ -143,6 +171,7 @@ export const completeCall = (
       cleanup: true,
       ...(done && { progress: done }),
     })
+    yield* doneEvent(write, call, stored.tool_status)
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
   })

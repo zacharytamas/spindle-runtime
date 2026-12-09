@@ -4,6 +4,7 @@ import { assembleRequest, promptScope, validatedArguments } from "#runtime/execu
 import { callModel } from "#runtime/execution/call.ts"
 import type { ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
+import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
@@ -312,7 +313,7 @@ export const prepareSide = Effect.fnUntraced(function* (
     toolContext,
     provider,
     view: historyView(turn, thread.executionStartSeq),
-    streamed: streamedHooks(hooks, turn),
+    streamed: streamedHooks(write, turn, yield* Effect.context<ScreenServices>()),
   } satisfies SideScope
   return scope
 })
