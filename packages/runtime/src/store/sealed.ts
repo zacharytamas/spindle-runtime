@@ -154,7 +154,7 @@ export const sealRequestFiles = (sql: SqlClient, requestId: string, files: reado
 export const openRequestFiles = (sql: SqlClient, requestId: string, envelope: string): readonly unknown[] => {
   const files: unknown = JSON.parse(openFor(keyOf(sql), requestFiles(requestId), envelope))
   if (!Array.isArray(files)) {
-    throw new Error(`the sealed files of request ${requestId} are not an array`)
+    throw new TypeError(`the sealed files of request ${requestId} are not an array`)
   }
   return files
 }

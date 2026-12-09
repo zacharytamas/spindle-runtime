@@ -52,6 +52,6 @@ const result = await Effect.runPromise(
   ),
 )
 if (typeof result !== "string") {
-  throw new Error("oversized_write returned no result")
+  throw new TypeError("oversized_write returned no result")
 }
 console.log(result)
