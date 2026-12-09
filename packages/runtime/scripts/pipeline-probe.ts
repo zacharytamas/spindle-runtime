@@ -72,7 +72,8 @@ const webResponse = async (path: string, signal: AbortSignal): Promise<Response>
 const nodeHandler = (request: IncomingMessage, response: ServerResponse) => {
   const controller = new AbortController()
   response.on("close", () => response.writableFinished || controller.abort())
-  void webResponse(request.url ?? "/", controller.signal).then(async (web) => {
+  const send = async () => {
+    const web = await webResponse(request.url ?? "/", controller.signal)
     response.writeHead(web.status, Object.fromEntries(web.headers))
     if (web.body !== null) {
       for await (const chunk of web.body) {
@@ -80,7 +81,8 @@ const nodeHandler = (request: IncomingMessage, response: ServerResponse) => {
       }
     }
     response.end()
-  })
+  }
+  void send()
 }
 
 const effectApp = Effect.gen(function* () {

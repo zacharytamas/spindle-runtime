@@ -126,9 +126,10 @@ const runAtRestAndPackedNamespace = async (driver: RuntimeDriver) => {
 
       // Rule 56: runAgent resolves Promise<void> immediately after commit without waiting for completion.
       let resolvedBeforeRelease = false
-      const trigger = rest.runAgent("finalizer").then(() => {
+      const trigger = (async () => {
+        await rest.runAgent("finalizer")
         resolvedBeforeRelease = true
-      })
+      })()
       try {
         await trigger
         await enteredFinalizer.opened
