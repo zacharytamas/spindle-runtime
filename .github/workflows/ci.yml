@@ -43,7 +43,7 @@ jobs:
                 break
                 ;;
             esac
-          done < <(git diff --name-only -z "$BASE_SHA...HEAD")
+          done < <(git diff --no-renames --name-only -z "$BASE_SHA...HEAD")
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   check:
