@@ -57,5 +57,5 @@ export const user = (content: string, extra: Partial<NewMessage> = {}): NewMessa
   ...extra,
 })
 
-export const toolCalls = (...ids: Array<string>) =>
+export const toolCalls = (...ids: string[]) =>
   JSON.stringify(ids.map((id) => ({ id, type: "function", function: { name: "lookup", arguments: "{}" } })))

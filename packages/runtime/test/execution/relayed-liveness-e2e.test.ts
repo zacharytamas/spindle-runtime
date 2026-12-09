@@ -14,16 +14,18 @@ import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures
 // inserts a message that its snapshot allows (rule C19). The waiting hook's next read must not return it.
 it.effect("C44: a hook's read after a real termination and a fresh insert never returns the new message", () =>
   withDatabaseFile((filename) => {
-    const waiting = gate(),
-      resume = gate()
+    const waiting = gate()
+    const resume = gate()
     let outcome: string | undefined
-    let seen: Array<string | null> = []
+    let seen: (string | null)[] = []
     const observe = defineHook({
       id: "observe",
       hook: "before_create_message",
       execute: async (state, draft) => {
-        if (draft.content !== "first") return draft
-        expect((await state.getMessages()).messages).toEqual([])
+        if (draft.content !== "first") {
+          return draft
+        }
+        expect((await state.getMessages()).messages).toStrictEqual([])
         waiting.release()
         await resume.opened
         outcome = await attempt(async () => {
@@ -39,7 +41,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
       try {
         yield* Effect.promise(() => reached(waiting, write, "first read"))
         yield* RunStore.use((other) => other.terminate(ref, external)).pipe(Effect.provide(storeAt(filename)))
-        expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
+        expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
         const fresh = yield* Effect.promise(() => root.getChildThread(ref))
         expect.assert(fresh)
         expect(yield* Effect.promise(() => fresh.injectMessage({ role: "user", content: "after" }))).toMatchObject({
@@ -49,7 +51,7 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
         resume.release()
       }
       yield* Effect.promise(() => write)
-      expect({ outcome, seen }).toEqual({ outcome: "HandleExpired", seen: [] })
+      expect({ outcome, seen }).toStrictEqual({ outcome: "HandleExpired", seen: [] })
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["observe"] }), { filename })))
   }),
 )
@@ -58,13 +60,13 @@ it.effect("C44: a hook's read after a real termination and a fresh insert never 
 // next read must refuse, although this process has not polled yet.
 it.effect("C44: a direct run's read after another process recovers its caller rejects with HandleExpired", () =>
   withDatabaseFile((filename) => {
-    const waiting = gate(),
-      resume = gate()
+    const waiting = gate()
+    const resume = gate()
     let outcome: string | undefined
     const readTwice = defineTool({
       description: "Read before and after the caller is recovered",
       execute: async (state) => {
-        expect(await state.getValue("version")).toBeNull()
+        await expect(state.getValue("version")).resolves.toBeNull()
         waiting.release()
         await resume.opened
         outcome = await attempt(() => state.getValue("version"))
@@ -82,7 +84,7 @@ it.effect("C44: a direct run's read after another process recovers its caller re
       try {
         yield* Effect.promise(() => reached(waiting, outer, "first read"))
         const before = (yield* row(id))?.flow_id
-        expect(before).toEqual(expect.any(String))
+        expect(before).toStrictEqual(expect.any(String))
         yield* recover(filename, id)
         expect((yield* row(id))?.flow_id).not.toBe(before)
       } finally {

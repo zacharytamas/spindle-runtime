@@ -94,8 +94,8 @@ describe("client create guards", () => {
       const sql = yield* SqlClient
       const before = yield* sql`SELECT id FROM threads`
       for (const env of [
-        { "\ud800": "ok", GOOD: "1" },
-        { "\ud800": 123, GOOD: "1" },
+        { "\uD800": "ok", GOOD: "1" },
+        { "\uD800": 123, GOOD: "1" },
       ]) {
         const r = yield* post({ agent_id: "assistant", env })
         expect.soft(r.status, JSON.stringify(env)).toBe(400)
@@ -114,7 +114,9 @@ describe("client create guards", () => {
           id: "slow",
           hook: "after_thread_created",
           execute: async (state) => {
-            await new Promise((resolve) => setTimeout(resolve, 600))
+            await new Promise((resolve) => {
+              setTimeout(resolve, 600)
+            })
             await state.setEnv("LATE", "written").then(
               () => late.resolve("wrote"),
               () => late.resolve("refused"),
@@ -184,8 +186,8 @@ describe("client create guards", () => {
       const { headers, request, post, create } = yield* creationClient
       const r = yield* request("agents", { headers })
       expect(r.status).toBe(200)
-      const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
-      expect(agents.map((agent) => agent.id).sort()).toEqual(["leaf", "middle"])
+      const { agents } = (yield* json(r)) as { agents: readonly { id: string }[] }
+      expect(agents.map((agent) => agent.id).toSorted()).toEqual(["leaf", "middle"])
       for (const env of [{}, { REVIEW_INPUT: "review value" }]) {
         const refused = yield* post({ agent_id: "assistant", env })
         expect
@@ -217,7 +219,7 @@ describe("client create guards", () => {
     return Effect.gen(function* () {
       const { headers, request, post } = yield* creationClient
       const r = yield* request("agents", { headers })
-      const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
+      const { agents } = (yield* json(r)) as { agents: readonly { id: string }[] }
       expect(agents.map((agent) => agent.id)).toEqual(["assistant"])
       expect((yield* post({ agent_id: "twin" })).status).toBe(404)
     }).pipe(Effect.provide(layer))

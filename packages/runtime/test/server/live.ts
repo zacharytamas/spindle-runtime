@@ -1,6 +1,7 @@
 import { expect } from "@effect/vitest"
 import { Effect } from "effect"
-import { type Child, query, type SpawnOptions, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import { query, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import type { Child, SpawnOptions } from "#runtime/test/cli/processes.ts"
 import { fixture } from "#runtime/test/server/app.ts"
 
 const rawClient = decodeURIComponent(new URL("../../scripts/raw-http.ts", import.meta.url).pathname)
@@ -20,7 +21,9 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
   const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture], options)
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>
-    cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1]).find(Boolean)
+    cli.err
+      .map((line) => /^spindle: listening (?<url>http:\/\/127\.0\.0\.1:\d+)$/u.exec(line)?.groups?.url)
+      .find(Boolean)
   yield* until(
     "the ephemeral listening address or process exit",
     Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined),
@@ -36,7 +39,7 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
 })
 
 // Writes the requests on one connection at once and returns, as text, every byte the server sent until it closed it.
-export const pipelined = Effect.fn(function* ({ gate }: Files, url: string, requests: ReadonlyArray<string>) {
+export const pipelined = Effect.fn(function* ({ gate }: Files, url: string, requests: readonly string[]) {
   const client = yield* spawn(gate, rawClient, [new URL(url).port, btoa(requests.join(""))])
   expect(yield* client.exit, client.err.join("\n")).toBe(0)
   return atob(client.out.join(""))
@@ -44,26 +47,29 @@ export const pipelined = Effect.fn(function* ({ gate }: Files, url: string, requ
 
 // Splits what pipelined returned into its responses, each with its status, its framing and its body as a binary string.
 export const responses = (wire: string) => {
-  const found: Array<{ status: string; length: string | null; chunked: boolean; body: string }> = []
+  const found: { status: string; length: string | null; chunked: boolean; body: string }[] = []
   let at = 0
   while (at < wire.length) {
     const end = wire.indexOf("\r\n\r\n", at)
-    if (end < 0) break
+    if (end === -1) {
+      break
+    }
     const [status = "", ...lines] = wire.slice(at, end).split("\r\n")
     const field = (name: string) =>
-      lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.replace(/^[^:]*:\s*/, "") ?? null
+      lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.replace(/^[^:]*:\s*/u, "") ?? null
     const chunked = field("transfer-encoding") === "chunked"
     let body = ""
     at = end + 4
-    if (!chunked) {
+    if (chunked) {
+      for (let size = 1; size > 0;) {
+        const line = wire.indexOf("\r\n", at)
+        size = Number.parseInt(wire.slice(at, line), 16)
+        body += wire.slice(line + 2, line + 2 + size)
+        at = line + 2 + size + 2
+      }
+    } else {
       body = wire.slice(at, at + Number(field("content-length") ?? 0))
       at += body.length
-    }
-    for (let size = 1; chunked && size > 0;) {
-      const line = wire.indexOf("\r\n", at)
-      size = Number.parseInt(wire.slice(at, line), 16)
-      body += wire.slice(line + 2, line + 2 + size)
-      at = line + 2 + size + 2
     }
     found.push({ status: status.split(" ")[1] ?? "", length: field("content-length"), chunked, body })
   }

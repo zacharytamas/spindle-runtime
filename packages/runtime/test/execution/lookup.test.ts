@@ -21,7 +21,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryLayer as inMemoryRegistry } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
-const registryLayer = (definitions: ReadonlyArray<Definition>, packages: ReadonlyArray<Package> = []) =>
+const registryLayer = (definitions: readonly Definition[], packages: readonly Package[] = []) =>
   inMemoryRegistry(definitions, packages, "/test")
 
 const def = (kind: Kind, name: string, value: unknown, owner?: Package): Definition => ({
@@ -47,70 +47,55 @@ const dummyProvider = (() => {
   throw new Error("unused")
 }) as unknown as Parameters<typeof defineModel>[0]["provider"]
 
+const goodAgent = def("agent", "good", defineAgent({ name: "good", sideA: { prompt: "good" }, sideB: { human: true } }))
+const goodPrompt = def(
+  "prompt",
+  "good",
+  definePrompt({ name: "good", toolDescription: "Good", model: "good", prompt: "Hi." }),
+)
+const valid = [
+  goodAgent,
+  goodPrompt,
+  def("model", "good", defineModel({ name: "good", model: "m1", provider: dummyProvider })),
+  def("handler", "good", defineHandler({ execute: async () => {} })),
+  def(
+    "tool",
+    "good",
+    defineTool({ description: "Good", args: null, execute: async () => ({ status: "success", result: "ok" }) }),
+  ),
+]
+const malformed = [
+  def("agent", "null_agent", null),
+  def("agent", "primitive_agent", "not an agent"),
+  def("agent", "missing_sides", { name: "missing_sides" }),
+  unloaded("agent", "unloaded_agent"),
+  def("prompt", "null_prompt", null),
+  def("prompt", "missing_model", { name: "missing_model", prompt: "Hi." }),
+  def("prompt", "missing_content", { name: "missing_content", model: "good" }),
+  def("model", "null_model", null),
+  def("model", "missing_provider", { name: "missing_provider", model: "m1" }),
+]
+const shapes = registryLayer([...valid, ...malformed])
+
 describe("lookup", () => {
-  it.effect("validates agent, prompt, and model shapes while preserving registry definition identity", () =>
+  it.effect.each(valid)("returns the registry's own $kind definition", (definition) =>
     Effect.gen(function* () {
-      const validAgent = def(
-        "agent",
-        "good",
-        defineAgent({ name: "good", sideA: { prompt: "good" }, sideB: { human: true } }),
-      )
-      const validPrompt = def(
-        "prompt",
-        "good",
-        definePrompt({ name: "good", toolDescription: "Good", model: "good", prompt: "Hi." }),
-      )
-      const validModel = def("model", "good", defineModel({ name: "good", model: "m1", provider: dummyProvider }))
-      const validHandler = def("handler", "good", defineHandler({ execute: async () => {} }))
-      const validTool = def(
-        "tool",
-        "good",
-        defineTool({ description: "Good", args: null, execute: async () => ({ status: "success", result: "ok" }) }),
-      )
-
-      const layer = registryLayer([
-        validAgent,
-        validPrompt,
-        validModel,
-        validHandler,
-        validTool,
-        def("agent", "null_agent", null),
-        def("agent", "primitive_agent", "not an agent"),
-        def("agent", "missing_sides", { name: "missing_sides" }),
-        def("prompt", "null_prompt", null),
-        def("prompt", "missing_model", { name: "missing_model", prompt: "Hi." }),
-        def("prompt", "missing_content", { name: "missing_content", model: "good" }),
-        def("model", "null_model", null),
-        def("model", "missing_provider", { name: "missing_provider", model: "m1" }),
-        unloaded("agent", "unloaded_agent"),
-      ])
-
-      yield* Effect.gen(function* () {
-        expect(yield* lookup("agent", "good", undefined)).toBe(validAgent)
-        expect(yield* lookup("prompt", "good", undefined)).toBe(validPrompt)
-        expect(yield* lookup("model", "good", undefined)).toBe(validModel)
-        expect(yield* lookup("handler", "good", undefined)).toBe(validHandler)
-        expect(yield* lookup("tool", "good", undefined)).toBe(validTool)
-
-        expect(yield* lookup("agent", "null_agent", undefined)).toBeUndefined()
-        expect(yield* lookup("agent", "primitive_agent", undefined)).toBeUndefined()
-        expect(yield* lookup("agent", "missing_sides", undefined)).toBeUndefined()
-        expect(yield* lookup("agent", "unloaded_agent", undefined)).toBeUndefined()
-
-        expect(yield* lookup("prompt", "null_prompt", undefined)).toBeUndefined()
-        expect(yield* lookup("prompt", "missing_model", undefined)).toBeUndefined()
-        expect(yield* lookup("prompt", "missing_content", undefined)).toBeUndefined()
-
-        expect(yield* lookup("model", "null_model", undefined)).toBeUndefined()
-        expect(yield* lookup("model", "missing_provider", undefined)).toBeUndefined()
-
-        expect(isAgentTool(validAgent)).toBe(true)
-        expect(isAgentTool(def("agent", "bad", null))).toBe(false)
-        expect(isPromptTool(validPrompt)).toBe(true)
-        expect(isPromptTool(def("prompt", "bad", { name: "bad" }))).toBe(false)
-      }).pipe(Effect.provide(layer))
-    }),
+      expect(yield* lookup(definition.kind, definition.name, undefined)).toBe(definition)
+    }).pipe(Effect.provide(shapes)),
   )
+
+  it.effect.each(malformed)("finds no $kind for the malformed or unloaded $name", (definition) =>
+    Effect.gen(function* () {
+      expect(yield* lookup(definition.kind, definition.name, undefined)).toBeUndefined()
+    }).pipe(Effect.provide(shapes)),
+  )
+
+  it("treats only valid agents and prompts as tools", () => {
+    expect(isAgentTool(goodAgent)).toBe(true)
+    expect(isAgentTool(def("agent", "bad", null))).toBe(false)
+    expect(isPromptTool(goodPrompt)).toBe(true)
+    expect(isPromptTool(def("prompt", "bad", { name: "bad" }))).toBe(false)
+  })
 
   it.effect("distinguishes missing definitions from malformed definitions in SetupError reporting", () =>
     Effect.gen(function* () {
@@ -255,7 +240,7 @@ describe("lookup", () => {
             { id: "t1", agentId: "billing", handoffEntry: { prompt: "router", tool: "billing" } },
             "billing",
           )
-          expect(env).toEqual({ QUEUE: "billing-public" })
+          expect(env).toStrictEqual({ QUEUE: "billing-public" })
         }).pipe(Effect.provide(registryLayer([targetAgent, collidingMalformedPrompt, originatingPrompt])))
       }),
   )
@@ -349,7 +334,7 @@ describe("lookup", () => {
         expect(classified.secrets.values.has("nested-secret-canary")).toBe(true)
         expect(classified.secrets.values.has("provider-slot-canary")).toBe(true)
         expect(classified.secrets.values.has("agent-default-canary")).toBe(true)
-        expect(classified.env).toEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
+        expect(classified.env).toStrictEqual({ AGENT_DEFAULT_SECRET: "agent-default-canary" })
       }).pipe(Effect.provide(layer))
     }),
   )

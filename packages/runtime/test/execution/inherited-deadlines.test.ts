@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type Message, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState, ToolResult } from "@standardagents/spec"
 import { Clock, Duration, Effect, Fiber, Layer, Logger } from "effect"
 import { TestClock } from "effect/testing"
-import { attempt, gate, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
@@ -17,7 +20,7 @@ const makeFixture = (
   options: {
     readonly hookTimeout?: Duration.Duration
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
-    readonly logs?: Array<string>
+    readonly logs?: string[]
   } = {},
 ) =>
   Layer.mergeAll(
@@ -85,7 +88,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           toolLeave.release()
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
-          expect(forwardProvider.requests[0]?.messages[0]).toEqual({
+          expect(forwardProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "You are a test assistant. [kept]",
           })
@@ -135,7 +138,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           backLeave.release()
           const delivery = yield* Fiber.join(sent)
           expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 1 })
-          expect(backProvider.requests[0]?.messages[0]).toEqual({
+          expect(backProvider.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "You are a test assistant.",
           })
@@ -459,14 +462,19 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             hookInvoke.release()
             yield* waitFor(childEntered)
             yield* TestClock.adjust("39 millis")
-            yield* Effect.promise(() => childState?.setValue("before-expiry", true) ?? Promise.reject())
+            yield* Effect.promise(
+              () => childState?.setValue("before-expiry", true) ?? Promise.reject(new Error("missing child state")),
+            )
             yield* TestClock.adjust("1 millis")
             expect(yield* Effect.promise(() => attempt(() => childState?.setValue("after-expiry", true)))).toBe(
               "HandleExpired",
             )
             childLeave.release()
             yield* Fiber.join(sent)
-            expect(invokeResult).toEqual({ status: "error", error: "Tool child timed out at its inherited deadline" })
+            expect(invokeResult).toStrictEqual({
+              status: "error",
+              error: "Tool child timed out at its inherited deadline",
+            })
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "before-expiry"))).toBe(true)
             expect(yield* ThreadStore.use((s) => s.getValue(thread.id, "after-expiry"))).toBeNull()
           }).pipe(
@@ -885,7 +893,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           hook: "before_create_message",
           id: "must_not_enter",
           execute: async (_state, message) => {
-            if (message.content === "never-enter-hook") childHookEntered += 1
+            if (message.content === "never-enter-hook") {
+              childHookEntered += 1
+            }
             return message
           },
         })
@@ -936,7 +946,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           hook: "before_create_message",
           id: "hook_child_create",
           execute: async (_state, message) => {
-            if (message.content === "never-enter-from-hook") hookChildCreateEntered += 1
+            if (message.content === "never-enter-from-hook") {
+              hookChildCreateEntered += 1
+            }
             return message
           },
         })
@@ -987,13 +999,15 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         sleep: (duration) => baseClock.sleep(duration),
       }
 
-      const logs: Array<string> = []
+      const logs: string[] = []
       let hookState: ThreadState | undefined
       const slowGetterHook = defineHook({
         hook: "before_create_message",
         id: "slow_getter_hook",
         execute: async (state, message) => {
-          if (message.role !== "assistant") return message
+          if (message.role !== "assistant") {
+            return message
+          }
           hookState = state
           return Object.defineProperty({ ...message }, "content", {
             enumerable: true,
@@ -1057,7 +1071,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
 
         const stored = (yield* storedMessages(thread.id)).messages
         const toolRows = stored.filter((m) => m.role === "tool")
-        expect(toolRows.map((row) => [row.tool_status, row.content])).toEqual(
+        expect(toolRows.map((row) => [row.tool_status, row.content])).toStrictEqual(
           ["slow_getter", "nested", "attachment"].map((name) => ["error", `Tool ${name} timed out after 50ms`]),
         )
 
@@ -1116,7 +1130,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
         const thread = yield* createThread("assistant")
         yield* sendMessage(thread.id, "go")
         const tool = (yield* storedMessages(thread.id)).messages.find((m) => m.role === "tool")
-        expect([tool?.tool_status, tool?.content]).toEqual(["error", "Tool exact timed out after 50ms"])
+        expect([tool?.tool_status, tool?.content]).toStrictEqual(["error", "Tool exact timed out after 50ms"])
         expect(yield* Effect.promise(() => attempt(() => toolState?.setValue("at-deadline", true)))).toBe(
           "HandleExpired",
         )
@@ -1209,7 +1223,7 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
           },
         }),
       }
-      const steps: Array<ScriptStep> = [
+      const steps: ScriptStep[] = [
         { toolCalls: [{ id: "c1", name: "enqueuer", arguments: {} }] },
         { text: "done-after-queue" },
       ]

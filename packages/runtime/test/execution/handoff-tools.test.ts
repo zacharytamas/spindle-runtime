@@ -1,15 +1,7 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHandler,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-  type ToolArgs,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState, ToolArgs } from "@standardagents/spec"
 import { Effect, Fiber, FileSystem, Layer, Path } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
@@ -29,7 +21,8 @@ import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 describe("Agent handoff tools (M2b-4)", () => {
@@ -101,9 +94,11 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(messages.find((m) => m.role === "tool")?.tool_status).toBe(
           scenario === "authorized agent" || scenario === "legacy name" ? "success" : "error",
         )
-        expect(packed.requests.map((request) => request.model)).toEqual(
-          scenario === "authorized agent" ? ["entry"] : scenario === "legacy name" ? ["private"] : [],
-        )
+        const expectedModels: Record<string, string[]> = {
+          "authorized agent": ["entry"],
+          "legacy name": ["private"],
+        }
+        expect(packed.requests.map((request) => request.model)).toStrictEqual(expectedModels[scenario] ?? [])
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -149,8 +144,11 @@ describe("Agent handoff tools (M2b-4)", () => {
       return Effect.gen(function* () {
         const thread = yield* createThread("assistant")
         const supervisor = yield* ThreadSupervisor
-        if (source === "handler") yield* Effect.forkChild(sendMessage(thread.id, "go"))
-        else (yield* stateAtRest(thread.id)).queueTool("route", {})
+        if (source === "handler") {
+          yield* Effect.forkChild(sendMessage(thread.id, "go"))
+        } else {
+          ;(yield* stateAtRest(thread.id)).queueTool("route", {})
+        }
         yield* Effect.promise(() => committed.opened)
         yield* TestClock.adjust("1 millis")
         expect(provider.requests).toHaveLength(1)
@@ -163,7 +161,12 @@ describe("Agent handoff tools (M2b-4)", () => {
             provider,
             agent: { sideA: { handler: "dispatch" } },
             handlers: {
-              dispatch: defineHandler({ description: "Route", execute: async (state) => void (await route(state)) }),
+              dispatch: defineHandler({
+                description: "Route",
+                execute: async (state) => {
+                  await route(state)
+                },
+              }),
             },
             agents: [target],
             prompts: [worker],
@@ -285,7 +288,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect(outcome?.reason).toBe("stop_on_response")
       expect(
         (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "user").map((m) => m.content),
-      ).toEqual(["go", "hello"])
+      ).toStrictEqual(["go", "hello"])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -298,7 +301,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
-  for (const history of ["handoff argument", "user message"] as const)
+  for (const history of ["handoff argument", "user message"] as const) {
     it.effect(
       `redacts a historical ${history} on a fresh send with the previous owner still registered unchanged`,
       () => {
@@ -316,9 +319,13 @@ describe("Agent handoff tools (M2b-4)", () => {
           const second = yield* sendMessage(thread.id, "follow up")
           expect(second.outcome?.reason).toBe("stop_on_response")
           const masked = pastTools ? "archive [redacted]" : "ticket [redacted]"
-          if (!pastTools) expect(holding(provider.requests[0]?.messages, masked)).not.toEqual([])
-          for (const request of provider.requests.slice(1)) expect(holding(request.messages, masked)).not.toEqual([])
-          expect(holding(provider.requests, token)).toEqual([])
+          if (!pastTools) {
+            expect(holding(provider.requests[0]?.messages, masked)).not.toStrictEqual([])
+          }
+          for (const request of provider.requests.slice(1)) {
+            expect(holding(request.messages, masked)).not.toStrictEqual([])
+          }
+          expect(holding(provider.requests, token)).toStrictEqual([])
           const rest = yield* stateAtRest(thread.id)
           const injected = yield* Effect.promise(() => rest.injectMessage({ role: "user", content: `ticket ${token}` }))
           expect(injected.content).toBe("ticket [redacted]")
@@ -339,6 +346,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         )
       },
     )
+  }
 
   it.effect(
     "redacts an agent default that an offered nested prompt declares secret on a fresh send after handoff",
@@ -356,8 +364,10 @@ describe("Agent handoff tools (M2b-4)", () => {
         const second = yield* sendMessage(thread.id, "follow up")
         expect(second.outcome?.reason).toBe("stop_on_response")
         expect(provider.requests).toHaveLength(3)
-        for (const request of provider.requests) expect(holding(request.messages, "ticket [redacted]")).not.toEqual([])
-        expect(holding(provider.requests, token)).toEqual([])
+        for (const request of provider.requests) {
+          expect(holding(request.messages, "ticket [redacted]")).not.toStrictEqual([])
+        }
+        expect(holding(provider.requests, token)).toStrictEqual([])
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -403,8 +413,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       yield* sendMessage(thread.id, "follow up")
       expect(provider.requests).toHaveLength(3)
-      for (const { messages } of provider.requests)
+      for (const { messages } of provider.requests) {
         expect.soft(messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
+      }
       expect.soft(holding(provider.requests, token)).toEqual([])
       const { messages } = yield* storedMessages(thread.id)
       expect(messages.find((row) => row.role === "tool" && row.name === "echo")?.content).toBe("[redacted]")
@@ -457,7 +468,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       yield* sendMessage(thread.id, "follow up")
       expect(provider.requests).toHaveLength(4)
       expect(provider.requests[3]?.messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
-      expect(holding(provider.requests, token)).toEqual([])
+      expect(holding(provider.requests, token)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -566,7 +577,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         .soft(messages.find((row) => row.role === "tool" && row.name === "echo")?.content)
         .toBe("entry echo [redacted]")
       expect(provider.requests[0]?.messages).toContainEqual({ role: "user", content: "ticket [redacted]" })
-      expect(holding(provider.requests, token)).toEqual([])
+      expect(holding(provider.requests, token)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -627,14 +638,14 @@ describe("Agent handoff tools (M2b-4)", () => {
         )
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(ran).toEqual(["hold"])
-      expect(atTarget).toEqual([
+      expect(ran).toStrictEqual(["hold"])
+      expect(atTarget).toStrictEqual([
         ["held", "error"],
         ["sibling", "error"],
       ])
       const { messages } = yield* storedMessages(thread.id)
       const results = messages.filter((m) => m.depth === 1 && m.role === "tool")
-      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+      expect(results.map((m) => [m.tool_call_id, m.tool_status])).toStrictEqual([
         ["held", "error"],
         ["sibling", "error"],
       ])
@@ -718,7 +729,7 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
 
   it.effect("finishes the streamed call once when its start hook hands off", () => {
-    const done: Array<[string, string]> = []
+    const done: [string, string][] = []
     let ran = false
     const provider = new ScriptedProvider([
       { toolCalls: [{ id: "discarded", name: "source", arguments: {} }] },
@@ -731,7 +742,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       expect((yield* storedMessages(thread.id)).messages.at(-1)?.content).toBe("Target replied.")
       expect(ran).toBe(false)
-      expect(done).toEqual([["discarded", "error"]])
+      expect(done).toStrictEqual([["discarded", "error"]])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -785,7 +796,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       yield* sendMessage(thread.id, "go")
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       const invoke = invokeSaved
-      if (!invoke) throw new Error("Source handle was not saved")
+      if (!invoke) {
+        throw new Error("Source handle was not saved")
+      }
       expect(yield* Effect.promise(() => attempt(invoke))).toBe("HandleExpired")
     }).pipe(
       Effect.provide(
@@ -813,7 +826,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     const streaming = gate()
     const release = gate()
     const ran: string[] = []
-    let pending: Promise<ReadonlyArray<unknown>> | undefined
+    let pending: Promise<readonly unknown[]> | undefined
     const provider = new ScriptedProvider([
       {
         toolCalls: [
@@ -828,7 +841,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       },
       async () => {
         release.release()
-        expect((await pending)?.[0]).toEqual(notRun)
+        expect((await pending)?.[0]).toStrictEqual(notRun)
         return { text: "target response" }
       },
     ])
@@ -838,8 +851,8 @@ describe("Agent handoff tools (M2b-4)", () => {
       expect(outcome?.reason).toBe("stop_on_response")
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
       const { messages } = yield* storedMessages(thread.id)
-      expect(messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id)).toEqual(["launch", "transfer"])
-      expect(ran).toEqual([])
+      expect(messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id)).toStrictEqual(["launch", "transfer"])
+      expect(ran).toStrictEqual([])
       expect(messages.map((m) => m.content)).not.toContain("retired child response")
       expect(messages.map((m) => m.content)).not.toContain("retired tool write")
     }).pipe(
@@ -884,11 +897,11 @@ describe("Agent handoff tools (M2b-4)", () => {
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(provider.requests[1]?.messages[0]).toEqual({
+      expect(provider.requests[1]?.messages[0]).toStrictEqual({
         role: "system",
         content: "billing-public/priority/[redacted]",
       })
-      expect(holding(provider.requests, env.KEY)).toEqual([])
+      expect(holding(provider.requests, env.KEY)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -918,11 +931,11 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
-  for (const cap of ["step", "session"] as const)
+  for (const cap of ["step", "session"] as const) {
     it.effect(`stores the handoff initial message once without starting the target handler at the ${cap} cap`, () => {
       const received: string[] = []
       const seen: string[][] = []
-      const initial = (messages: ReadonlyArray<{ content: string | null; role: string }>) =>
+      const initial = (messages: readonly { content: string | null; role: string }[]) =>
         messages.filter((m) => m.content === "hello").map((m) => m.role)
       const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: { note: "hello" } }] }])
       return Effect.gen(function* () {
@@ -931,14 +944,14 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(outcome?.reason).toBe(cap === "step" ? "max_total_steps" : "max_session_turns")
         expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("target")
         expect(provider.requests).toHaveLength(1)
-        expect(received).toEqual([])
-        expect(initial((yield* storedMessages(thread.id)).messages)).toEqual(["user"])
+        expect(received).toStrictEqual([])
+        expect(initial((yield* storedMessages(thread.id)).messages)).toStrictEqual(["user"])
 
         const next = yield* sendMessage(thread.id, "follow-up")
         expect(next.outcome?.reason).toBe("handler_idle")
-        expect(received).toEqual(["follow-up"])
-        expect(seen).toEqual([["user"]])
-        expect(initial((yield* storedMessages(thread.id)).messages)).toEqual(["user"])
+        expect(received).toStrictEqual(["follow-up"])
+        expect(seen).toStrictEqual([["user"]])
+        expect(initial((yield* storedMessages(thread.id)).messages)).toStrictEqual(["user"])
         expect(provider.requests).toHaveLength(1)
       }).pipe(
         Effect.provide(
@@ -960,6 +973,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         ),
       )
     })
+  }
 
   it("preserves observed identifiers while redacting structured payloads", () => {
     const value = "assistant"
@@ -999,7 +1013,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       },
       attachments: [{ id: value, path: value, name: "[redacted]" }],
     })
-    expect(JSON.parse(message.tool_calls ?? "null")).toEqual([
+    expect(JSON.parse(message.tool_calls ?? "null")).toStrictEqual([
       { ...call, function: { name: value, arguments: '{"[redacted]":"[redacted]"}' } },
     ])
   })
@@ -1023,7 +1037,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
-      expect(caught).toEqual(["SqlError"])
+      expect(caught).toStrictEqual(["SqlError"])
       expect(provider.requests).toHaveLength(1)
     }).pipe(
       Effect.provide(
@@ -1058,14 +1072,19 @@ describe("Agent handoff tools (M2b-4)", () => {
         const thread = yield* createThread("assistant")
         const { outcome } = yield* sendMessage(thread.id, "go")
         const status = binding === "sessionStatus"
-        expect(outcome?.reason).toBe(
-          status ? "stop_on_response" : binding === "sessionStop" ? "session_stop" : "session_fail",
-        )
-        expect(outcome?.trace.filter((e) => e.phase === "session").map((e) => e.detail)).toEqual([`${binding} first`])
+        const expectedReason = {
+          sessionStatus: "stop_on_response",
+          sessionStop: "session_stop",
+          sessionFail: "session_fail",
+        }[binding]
+        expect(outcome?.reason).toBe(expectedReason)
+        expect(outcome?.trace.filter((e) => e.phase === "session").map((e) => e.detail)).toStrictEqual([
+          `${binding} first`,
+        ])
         expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe(status ? "target" : "assistant")
         expect(
           (yield* storedMessages(thread.id)).messages.filter((m) => m.role === "tool").map((m) => m.tool_status),
-        ).toEqual(["success", status ? "success" : "error"])
+        ).toStrictEqual(["success", status ? "success" : "error"])
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -1095,7 +1114,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(outcome?.trace.filter((e) => e.phase === "session")).toEqual([])
+      expect(outcome?.trace.filter((e) => e.phase === "session")).toStrictEqual([])
       expect(outcome?.trace.filter((e) => e.phase === "tools").map((e) => e.detail)).toContain("signal second not run")
       expect((yield* storedMessages(thread.id)).messages.find((m) => m.tool_call_id === "second")).toMatchObject({
         tool_status: "error",
@@ -1115,14 +1134,16 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
 
   it.effect("forced recovery during handoff validation suppresses failure hooks on the displaced flow", () => {
-    const entered = gate(),
-      release = gate()
+    const entered = gate()
+    const release = gate()
     const failures: string[] = []
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }])
     let armed = false
     const schema = z.object({}).refine(async () => {
       // Startup checks {} with this schema once, before the test arms its gate (Client API design note rule 15).
-      if (!armed) return true
+      if (!armed) {
+        return true
+      }
       entered.release()
       await release.opened
       return true
@@ -1135,7 +1156,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       yield* (yield* RunStore).recoverThread(thread.id, true)
       release.release()
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("execution_lost")
-      expect(failures).toEqual([])
+      expect(failures).toStrictEqual([])
       expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("assistant")
     }).pipe(
       Effect.ensuring(Effect.sync(release.release)),
@@ -1168,14 +1189,16 @@ describe("Agent handoff tools (M2b-4)", () => {
     ])
     return Effect.gen(function* () {
       const definition = (yield* Registry).definitions.find((d) => d.kind === "agent" && d.name === "target")
-      if (!definition) throw new Error("missing target fixture")
+      if (!definition) {
+        throw new Error("missing target fixture")
+      }
       unload = () => {
         Reflect.deleteProperty(definition, "value")
       }
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      const messages = (yield* storedMessages(thread.id)).messages
+      const { messages } = yield* storedMessages(thread.id)
       expect(messages.find((m) => m.role === "tool" && m.name === "target")).toMatchObject({
         tool_status: "error",
         content: expect.stringContaining("no longer defined"),
@@ -1201,6 +1224,7 @@ describe("Agent handoff tools (M2b-4)", () => {
       ),
     )
   })
+
   for (const malformed of [true, false]) {
     it.effect(`distinguishes malformed JSON from a schema error in a session call (malformed=${malformed})`, () => {
       let ran = false
@@ -1269,12 +1293,14 @@ describe("Agent handoff tools (M2b-4)", () => {
       const { outcome } = yield* sendMessage(thread.id, "go", { secrets: learned })
       expect(outcome?.reason).toBe("stop_on_response")
       expect(holding(provider.requests[1], publicValue).length).toBeGreaterThan(0)
-      expect(holding(provider.requests[1], targetSecret)).toEqual([])
+      expect(holding(provider.requests[1], targetSecret)).toStrictEqual([])
       expect(holding(provider.requests[2], "public-mode").length).toBeGreaterThan(0)
-      for (const value of [oldSecret, targetSecret, publicValue]) expect(learned.has(value)).toBe(true)
-      const errors = (yield* storedMessages(thread.id)).messages.filter((m) => m.tool_status === "error")
-      expect(errors[0]?.content).toContain("[redacted]")
-      expect(errors[0]?.content).not.toContain(targetSecret)
+      for (const value of [oldSecret, targetSecret, publicValue]) {
+        expect(learned.has(value)).toBe(true)
+      }
+      const error = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_status === "error")
+      expect(error?.content).toContain("[redacted]")
+      expect(error?.content).not.toContain(targetSecret)
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -1300,7 +1326,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     )
   })
 
-  for (const problem of ["agent hook", "prompt hook", "provider slot"])
+  for (const problem of ["agent hook", "prompt hook", "provider slot"]) {
     it.effect(`rejects a missing target ${problem} before changing owner`, () => {
       const broken = new ScriptedProvider([])
       Object.assign(broken.factory, { configSlots: { missing: { type: "secret", required: true } } })
@@ -1332,6 +1358,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         ),
       )
     })
+  }
 
   it.effect(
     "a transfer in the target initialization hook sees the target path and retires its buffered delivery",
@@ -1346,8 +1373,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         const thread = yield* createThread("assistant")
         const { outcome } = yield* sendMessage(thread.id, "go")
         expect(outcome?.reason).toBe("stop_on_response")
-        expect(paths).toEqual([[]])
-        expect(deliveries).toEqual([])
+        expect(paths).toStrictEqual([[]])
+        expect(deliveries).toStrictEqual([])
         expect((yield* (yield* ThreadStore).getThread(thread.id)).agentId).toBe("third")
       }).pipe(
         Effect.provide(
@@ -1508,10 +1535,10 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect((yield* Effect.flip(createThread("help/private_agent")))._tag).toBe("SetupError")
         const thread = yield* createThread("help/entry")
         expect((yield* sendMessage(thread.id, "route")).outcome?.reason).toBe("stop_on_response")
-        expect(receipts.toSorted()).toEqual(["error", "success"])
+        expect(receipts.toSorted()).toStrictEqual(["error", "success"])
         const owner = yield* ThreadStore.use((store) => store.getThread(thread.id))
         expect(owner.agentId).toBe("help/private_agent")
-        expect(owner.arguments).toEqual({ value: receipts.indexOf("success") + 1 })
+        expect(owner.arguments).toStrictEqual({ value: receipts.indexOf("success") + 1 })
         expect((yield* sendMessage(thread.id, "continue")).outcome?.reason).toBe("stop_on_response")
         expect(provider.requests).toHaveLength(3)
       }).pipe(Effect.provide(live))
@@ -1521,12 +1548,12 @@ describe("Agent handoff tools (M2b-4)", () => {
   it.effect(
     "exposes an agent in prompt.tools with toolDescription and requiredSchema JSON Schema, transfers thread ownership durably with history preserved and promptPath reset, and rejects duplicate offered names",
     () => {
-      const billingObservations: Array<{
+      const billingObservations: {
         agentId: string
-        promptPath: ReadonlyArray<string>
+        promptPath: readonly string[]
         historyLength: number
         args: Record<string, unknown>
-      }> = []
+      }[] = []
 
       const triageProvider = new ScriptedProvider([
         {
@@ -1630,12 +1657,12 @@ describe("Agent handoff tools (M2b-4)", () => {
         const params = billingTool?.function.parameters as {
           type?: string
           $schema?: string
-          required?: ReadonlyArray<string>
+          required?: readonly string[]
           properties?: Record<string, { type?: string; description?: string }>
         }
         expect(params.$schema).toBeUndefined()
         expect(params.type).toBe("object")
-        expect(params.required).toEqual(["accountId"])
+        expect(params.required).toStrictEqual(["accountId"])
         expect(params.properties?.accountId).toMatchObject({
           type: "string",
           description: "Customer account identifier",
@@ -1646,7 +1673,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         })
 
         const plainTool = offered.find((tool) => tool.function.name === "plain_target")
-        expect(plainTool).toEqual({
+        expect(plainTool).toStrictEqual({
           type: "function",
           function: {
             name: "plain_target",
@@ -1657,7 +1684,7 @@ describe("Agent handoff tools (M2b-4)", () => {
 
         expect(triageProvider.requests).toHaveLength(1)
         expect(billingProvider.requests).toHaveLength(2)
-        expect(billingObservations).toEqual([
+        expect(billingObservations).toStrictEqual([
           {
             agentId: "billing",
             promptPath: ["billing_prompt"],
@@ -1673,9 +1700,9 @@ describe("Agent handoff tools (M2b-4)", () => {
 
         const storedThread = yield* ThreadStore.use((store) => store.getThread(thread.id))
         expect(storedThread.agentId).toBe("billing")
-        expect(storedThread.arguments).toEqual({ accountId: "acct-42", priority: 2 })
+        expect(storedThread.arguments).toStrictEqual({ accountId: "acct-42", priority: 2 })
 
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         for (const message of messages) {
           expect(message.depth).toBe(0)
           expect(message.parent_id).toBeNull()
@@ -1699,8 +1726,8 @@ describe("Agent handoff tools (M2b-4)", () => {
   it.effect(
     "supports packed entry agent handoffs, multi-hop chained handoffs with promptPath reset at each hop, and human-on-side-A handoffs",
     () => {
-      const seenPaths: Array<ReadonlyArray<string>> = []
-      const seenSides: Array<string | undefined> = []
+      const seenPaths: (readonly string[])[] = []
+      const seenSides: (string | undefined)[] = []
 
       const triageProvider = new ScriptedProvider([
         { toolCalls: [{ id: "c_pack", name: "specialist", arguments: {} }] },
@@ -1858,7 +1885,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const chainedRes = yield* sendMessage(chained.id, "Escalate through specialist to closer")
         expect(chainedRes.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect((yield* ThreadStore.use((s) => s.getThread(chained.id))).agentId).toBe("closing/closer")
-        expect(seenPaths.slice(0, 2)).toEqual([["pack/specialist_prompt"], ["closing/closer_prompt"]])
+        expect(seenPaths.slice(0, 2)).toStrictEqual([["pack/specialist_prompt"], ["closing/closer_prompt"]])
         const chainedHistory = (yield* storedMessages(chained.id)).messages
         expect(chainedHistory.some((m) => m.content === "Escalate through specialist to closer")).toBe(true)
         expect(chainedHistory.some((m) => m.content === "Closed cleanly.")).toBe(true)
@@ -1867,8 +1894,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         const sideARes = yield* sendMessage(sideAThread.id, "Human on side A needs billing")
         expect(sideARes.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect((yield* ThreadStore.use((s) => s.getThread(sideAThread.id))).agentId).toBe("billing_b")
-        expect(seenSides).toEqual(["b"])
-        expect(seenPaths[2]).toEqual(["billing_b_prompt"])
+        expect(seenSides).toStrictEqual(["b"])
+        expect(seenPaths[2]).toStrictEqual(["billing_b_prompt"])
 
         const sideAFollowUp = yield* sendMessage(sideAThread.id, "Second side-A human message")
         expect(sideAFollowUp.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
@@ -2079,7 +2106,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         // 4. Hook-initiated invokeTool handoff inside active execution
         const hookThread = yield* createThread("hook_triage")
         const hookDelivery = yield* sendMessage(hookThread.id, "Trigger hook handoff")
-        expect(hookInvoked).toEqual({ ran: true, status: "success" })
+        expect(hookInvoked).toStrictEqual({ ran: true, status: "success" })
         expect(hookDelivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect((yield* ThreadStore.use((s) => s.getThread(hookThread.id))).agentId).toBe("billing")
 
@@ -2334,13 +2361,13 @@ describe("Agent handoff tools (M2b-4)", () => {
         yield* Effect.gen(function* () {
           const persisted = yield* ThreadStore.use((store) => store.getThread(threadId))
           expect(persisted.agentId).toBe("billing")
-          expect(persisted.arguments).toEqual({ accountId: "acct-reopen" })
+          expect(persisted.arguments).toStrictEqual({ accountId: "acct-reopen" })
 
           const res = yield* sendMessage(threadId, "Follow-up after restart")
           expect(res.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
           expect(triageProvider2.requests).toHaveLength(0)
           expect(billingProvider2.requests).toHaveLength(1)
-          expect(billingProvider2.requests[0]?.messages[0]).toEqual({
+          expect(billingProvider2.requests[0]?.messages[0]).toStrictEqual({
             role: "system",
             content: "Account: acct-reopen",
           })
@@ -2614,7 +2641,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const delivery = yield* sendMessage(thread.id, "Check my receipts")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         const badResult = messages.find((m) => m.role === "tool" && m.tool_call_id === "c_bad_args")
         expect(badResult?.tool_status).toBe("error")
 
@@ -2629,18 +2656,18 @@ describe("Agent handoff tools (M2b-4)", () => {
 
         // System prompt got trimmed, sanitized (BiDi + BEL stripped), and secret redacted
         const billingSystem = billingProvider.requests[0]?.messages[0]
-        expect(billingSystem).toEqual({
+        expect(billingSystem).toStrictEqual({
           role: "system",
           content: "Customer=AdaLovelace; Note=Contains [redacted]",
         })
-        expect(holding(billingProvider.requests[0], secret)).toEqual([])
+        expect(holding(billingProvider.requests[0], secret)).toStrictEqual([])
 
         // Initial user message with attachments at depth 0, parent_id null, visible despite includeChat: false
         const initMsg = messages.find((m) => m.role === "user" && m.content === "Please inspect these receipts")
         expect(initMsg).toBeDefined()
         expect(initMsg?.depth).toBe(0)
         expect(initMsg?.parent_id).toBeNull()
-        expect(initMsg?.attachments).toEqual([knownAttachment, pdf])
+        expect(initMsg?.attachments).toStrictEqual([knownAttachment, pdf])
         const billingUserMessages = history(billingProvider.requests[0]).filter((m) => m.role === "user")
         expect(billingUserMessages).toHaveLength(1)
 
@@ -2653,7 +2680,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const singleInit = singleMsgs.find((m) => m.role === "user" && m.content === "Single attachment handoff")
         expect(singleInit?.depth).toBe(0)
         expect(singleInit?.parent_id).toBeNull()
-        expect(singleInit?.attachments).toEqual([singleRef])
+        expect(singleInit?.attachments).toStrictEqual([singleRef])
       }).pipe(Effect.provide(live))
     },
   )
@@ -2661,16 +2688,16 @@ describe("Agent handoff tools (M2b-4)", () => {
   it.effect(
     "hands off to handler-backed target agents (with and without initUserMessageProperty, and human-on-side-A) and from handler-backed source agents",
     () => {
-      const handlerEvents: Array<{
+      const handlerEvents: {
         handler: string
         agentId: string
         side: string | undefined
-        promptPath: ReadonlyArray<string>
+        promptPath: readonly string[]
         role: string
         content: string | null
-        attachmentPaths: ReadonlyArray<string>
+        attachmentPaths: readonly string[]
         frozenArgs: boolean
-      }> = []
+      }[] = []
 
       const triageWithInit = new ScriptedProvider([
         {
@@ -2830,7 +2857,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const d1 = yield* sendMessage(t1.id, "Need refund")
         expect(d1.outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect((yield* ThreadStore.use((s) => s.getThread(t1.id))).agentId).toBe("relay_specialist")
-        expect(handlerEvents[0]).toEqual({
+        expect(handlerEvents[0]).toStrictEqual({
           handler: "specialist_handler",
           agentId: "relay_specialist",
           side: "a",
@@ -2860,7 +2887,7 @@ describe("Agent handoff tools (M2b-4)", () => {
         const d3 = yield* sendMessage(t3.id, "Route side A")
         expect(d3.outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 1 })
         expect((yield* ThreadStore.use((s) => s.getThread(t3.id))).agentId).toBe("relay_side_b")
-        expect(handlerEvents.at(-1)).toEqual({
+        expect(handlerEvents.at(-1)).toStrictEqual({
           handler: "specialist_b_handler",
           agentId: "relay_side_b",
           side: "b",
@@ -2897,8 +2924,8 @@ describe("Agent handoff tools (M2b-4)", () => {
     "closes remaining sibling calls after handoff so tool groups stay complete, runs siblings after a failed handoff, and refreshes hooks and learnSecrets for the target agent",
     () => {
       const targetSecret = "TARGET_ONLY_SECRET_777"
-      const events: Array<string> = []
-      const hookLog: Array<string> = []
+      const events: string[] = []
+      const hookLog: string[] = []
 
       const triageProvider = new ScriptedProvider([
         // Step 1: failed handoff (invalid schema) -> sibling MUST still run
@@ -3008,14 +3035,14 @@ describe("Agent handoff tools (M2b-4)", () => {
         const delivery = yield* sendMessage(thread.id, "Test sibling grouping and target secrets")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        expect(events).toEqual(["after_tool:after-fail", "pre_tool"])
+        expect(events).toStrictEqual(["after_tool:after-fail", "pre_tool"])
 
         // Verify complete tool group for step 2: assistant(c_pre, c_ok_handoff, c_post) followed by 3 tool results
-        const messages = (yield* storedMessages(thread.id)).messages
+        const { messages } = yield* storedMessages(thread.id)
         const step2CallerIndex = messages.findIndex((m) => callsOf(m).some((c) => c.id === "c_ok_handoff"))
         expect(step2CallerIndex).toBeGreaterThan(-1)
         const groupResults = messages.slice(step2CallerIndex + 1, step2CallerIndex + 4)
-        expect(groupResults.map((m) => [m.role, m.tool_call_id, m.tool_status])).toEqual([
+        expect(groupResults.map((m) => [m.role, m.tool_call_id, m.tool_status])).toStrictEqual([
           ["tool", "c_pre", "success"],
           ["tool", "c_ok_handoff", "success"],
           ["tool", "c_post", "error"],
@@ -3025,12 +3052,17 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(billingProvider.requests).toHaveLength(2)
 
         // Fresh hooks: triage_only_hook ran for triage's 2 steps only; billing_only_hook ran for billing's 2 steps
-        expect(hookLog).toEqual(["triage_only_hook", "triage_only_hook", "billing_only_hook", "billing_only_hook"])
+        expect(hookLog).toStrictEqual([
+          "triage_only_hook",
+          "triage_only_hook",
+          "billing_only_hook",
+          "billing_only_hook",
+        ])
 
         // Target agent's secret was learned via learnSecrets and redacted from target_tool's stored result & provider request
         const targetResult = messages.find((m) => m.role === "tool" && m.tool_call_id === "c_leak")
         expect(targetResult?.content).toBe("leaked=[redacted]")
-        expect(holding(billingProvider.requests[1], targetSecret)).toEqual([])
+        expect(holding(billingProvider.requests[1], targetSecret)).toStrictEqual([])
       }).pipe(Effect.provide(live))
     },
   )

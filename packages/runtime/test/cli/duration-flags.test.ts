@@ -22,7 +22,7 @@ it.live(
       ] as const
       for (const [flag, command] of cases) {
         const child = yield* spindle(gate, [...command, flag, "0.0004"])
-        expect([command[0], flag, yield* child.exit]).toEqual([command[0], flag, 1])
+        expect([command[0], flag, yield* child.exit]).toStrictEqual([command[0], flag, 1])
         expect(child.err.join("\n")).toContain(
           `Invalid value for flag ${flag}: "0.0004". Expected: ${flag} takes a number of seconds from 0.001 to 9007199254740`,
         )
@@ -54,7 +54,7 @@ it.live(
         [...serve, "--endpoint-timeout", "0.0005"],
       ]) {
         const child = yield* spindle(gate, command)
-        expect([command.slice(-2), yield* child.exit]).toEqual([command.slice(-2), 1])
+        expect([command.slice(-2), yield* child.exit]).toStrictEqual([command.slice(-2), 1])
         expect(child.err.join("\n")).toContain("takes a number of seconds from 0.001 to 9007199254740")
       }
       expect(yield* exists(db)).toBe(false)

@@ -6,7 +6,8 @@ import { attempt, ok } from "#conformance/scenarios/harness.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { classify, family, recordAdmissions, secret } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -42,7 +43,7 @@ it.effect("C32: a retained file writer uses the new agent's declared secret name
     ])
     yield* Effect.promise(() => live.writeFile("/public", "public", "text/plain"))
     const tag = yield* Effect.promise(() => attempt(() => live.writeFile("/private", secret, "text/plain")))
-    expect({ tag, file: yield* Effect.promise(() => other.statFile("/private")) }).toEqual({
+    expect({ tag, file: yield* Effect.promise(() => other.statFile("/private")) }).toStrictEqual({
       tag: "SecretInValue",
       file: null,
     })
@@ -79,7 +80,7 @@ it.effect("C32: a retained handle's synchronous queueTool uses the new agent's d
     expect(() => live.queueTool("audit-fixture-label", {})).toThrow(
       expect.objectContaining({ _tag: "SecretInValue", message: expect.not.stringContaining("audit-fixture-label") }),
     )
-    expect(yield* admissions(ref)).toEqual([])
+    expect(yield* admissions(ref)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -103,10 +104,12 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
       yield* messages.insertMessage(ref, msg("seed"), external)
       const change = (marker: string) =>
         Effect.gen(function* () {
-          if (operation === "insertMessage")
+          if (operation === "insertMessage") {
             return yield* Effect.asVoid(messages.insertMessage(ref, msg(marker), origin))
-          if (operation === "updateMessage")
+          }
+          if (operation === "updateMessage") {
             return yield* Effect.asVoid(messages.updateMessage(ref, "seed", { content: marker }, origin))
+          }
           return yield* threads.setAgent(ref, marker, { marker }, origin, null)
         })
       yield* change("control")
@@ -128,7 +131,7 @@ for (const operation of ["insertMessage", "updateMessage", "setAgent"] as const)
         outcome: Result.isFailure(changed) ? changed.failure._tag : "committed",
         stored: yield* snapshot(),
         sourceFlow: (yield* row(id))?.flow_id,
-      }).toEqual({ outcome: "HandleExpired", stored: before, sourceFlow: flowId })
+      }).toStrictEqual({ outcome: "HandleExpired", stored: before, sourceFlow: flowId })
     }).pipe(Effect.provide(treeSetup().layer)),
   )
 }
@@ -171,8 +174,8 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
         : p,
     ),
   }
-  let asynchronous = false,
-    reads = 0
+  let asynchronous = false
+  let reads = 0
   const settings = ConfigProvider.make((path) => {
     if (asynchronous && path.includes("BANNER")) {
       reads++
@@ -188,9 +191,11 @@ it.effect("C32: the first synchronous queueTool after handoff admits under the n
       const store = yield* RunStore
       return {
         ...store,
-        refuseHeld: (origin: Parameters<typeof store.refuseHeld>[0], ...data: ReadonlyArray<unknown>) =>
+        refuseHeld: (origin: Parameters<typeof store.refuseHeld>[0], ...data: readonly unknown[]) =>
           Effect.gen(function* () {
-            if (data[0] === "noop") covered = (yield* store.fullSet(origin)).has(sample)
+            if (data[0] === "noop") {
+              covered = (yield* store.fullSet(origin)).has(sample)
+            }
             yield* store.refuseHeld(origin, ...data)
           }),
       }

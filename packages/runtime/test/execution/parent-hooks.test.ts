@@ -1,14 +1,6 @@
-import { expect, it } from "@effect/vitest"
-import {
-  defineHandler,
-  defineHook,
-  defineModel,
-  defineTool,
-  type HookExecutionSource,
-  type SubagentRelationship,
-  type ThreadHookName,
-  type ThreadState,
-} from "@standardagents/spec"
+import { expect, it, test } from "@effect/vitest"
+import { defineHandler, defineHook, defineModel, defineTool } from "@standardagents/spec"
+import type { HookExecutionSource, SubagentRelationship, ThreadHookName, ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -47,7 +39,7 @@ const traceMessages = (calls: string[]) =>
     },
   })
 
-for (const sources of ["both sides", "handoffs"] as const)
+for (const sources of ["both sides", "handoffs"] as const) {
   it.effect(`orders ${sources} around the prompt in declaration and stage order`, () => {
     const seen: string[] = []
     const transform = (id: string) =>
@@ -81,7 +73,7 @@ for (const sources of ["both sides", "handoffs"] as const)
         ...names.flatMap((n) => [`${n}/last`, `${n}/explicit`]),
       ]
       // Side B is a prompt and takes the next turn, which composes again. The first assembly is side A's.
-      expect(seen.slice(0, expected.length)).toEqual(expected)
+      expect(seen.slice(0, expected.length)).toStrictEqual(expected)
       expect(
         provider.requests[0]?.messages
           .filter((m) => m.role === "system")
@@ -90,6 +82,7 @@ for (const sources of ["both sides", "handoffs"] as const)
       ).toContain(expected.join(" "))
     }).pipe(Effect.provide(layer))
   })
+}
 
 it.effect("gives each alias, default relationship, base and handoff its own full provenance", () => {
   const seen: HookExecutionSource[] = []
@@ -100,7 +93,9 @@ it.effect("gives each alias, default relationship, base and handoff its own full
       seen.push(structuredClone(source))
       if (source.kind === "child") {
         source.relationshipName = "changed"
-        if (source.package) source.package.packageId = "changed"
+        if (source.package) {
+          source.package.packageId = "changed"
+        }
       }
       return text
     },
@@ -152,8 +147,8 @@ it.effect("activates an enabled unspawned child and leaves an unreferenced insta
   })
   return Effect.gen(function* () {
     const { id } = yield* root()
-    expect((yield* stateAtRest(id)).children).toEqual([])
-    expect(seen).toEqual(["enabled"])
+    expect((yield* stateAtRest(id)).children).toStrictEqual([])
+    expect(seen).toStrictEqual(["enabled"])
   }).pipe(
     Effect.provide(
       setup({
@@ -173,9 +168,13 @@ it.effect(
         id,
         hook: "before_create_message",
         execute: async (_s, m) => {
-          if (!m.content?.startsWith("reply") && !m.content?.startsWith("veto")) return m
+          if (!m.content?.startsWith("reply") && !m.content?.startsWith("veto")) {
+            return m
+          }
           events.push(`${id}:${m.content}`)
-          if (id === "broken") throw Error("refused")
+          if (id === "broken") {
+            throw new Error("refused")
+          }
           return { ...m, content: `${m.content} ${id}` }
         },
       })
@@ -184,9 +183,13 @@ it.effect(
         id,
         hook: "after_create_message",
         execute: async (_s, m) => {
-          if (!m.content?.startsWith("reply")) return
+          if (!m.content?.startsWith("reply")) {
+            return
+          }
           events.push(id)
-          if (id === "throws") throw Error("observer failed")
+          if (id === "throws") {
+            throw new Error("observer failed")
+          }
         },
       })
     let veto: string | undefined
@@ -209,7 +212,7 @@ it.effect(
       expect(contents).toContain("reply child base")
       expect(contents.some((c) => c?.startsWith("veto"))).toBe(false)
       expect(veto).toBe("HookFailed")
-      expect(events).toEqual([
+      expect(events).toStrictEqual([
         "child:veto",
         "base:veto child",
         "broken:veto child base",
@@ -253,23 +256,25 @@ for (const side of ["a", "b"] as const) {
       yield* sendMessage(id, "go")
       const marks = (position: ThreadHookName, detail?: string) =>
         trace.filter((e) => e.position === position && (!detail || e.detail === detail)).map((e) => e.source)
-      expect((yield* results(id)).map((m) => m.tool_status)).toEqual(["success", "error"])
+      expect((yield* results(id)).map((m) => m.tool_status)).toStrictEqual(["success", "error"])
       expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("edited")
-      for (const pos of ["after_system_message", "filter_messages", "prefilter_llm_history"] as const)
-        expect(marks(pos), pos).toEqual(Array.from({ length: 3 }, () => ["gate", "prompt"]).flat())
-      for (const pos of ["before_create_message", "after_create_message"] as const) {
-        expect(marks(pos, "go"), pos).toEqual(["gate", "agent"])
-        expect(marks(pos, "reply"), pos).toEqual(["gate", "prompt"])
+      for (const pos of ["after_system_message", "filter_messages", "prefilter_llm_history"] as const) {
+        expect(marks(pos), pos).toStrictEqual(Array.from({ length: 3 }, () => ["gate", "prompt"]).flat())
       }
-      expect(marks("before_update_message")).toEqual(["gate", "prompt"])
-      expect(marks("after_update_message", "edited")).toEqual(["gate", "prompt"])
+      for (const pos of ["before_create_message", "after_create_message"] as const) {
+        expect(marks(pos, "go"), pos).toStrictEqual(["gate", "agent"])
+        expect(marks(pos, "reply"), pos).toStrictEqual(["gate", "prompt"])
+      }
+      expect(marks("before_update_message")).toStrictEqual(["gate", "prompt"])
+      expect(marks("after_update_message", "edited")).toStrictEqual(["gate", "prompt"])
       for (const [name, result] of [
         ["edit", "after_tool_call_success"],
         ["fail", "after_tool_call_failure"],
       ] as const) {
-        expect(marks("tool_call_started", name)).toEqual(["gate"])
-        for (const pos of [result, "before_store_tool_result", "tool_call_done"] as const)
-          expect(marks(pos, name), pos).toEqual(["gate", "prompt"])
+        expect(marks("tool_call_started", name)).toStrictEqual(["gate"])
+        for (const pos of [result, "before_store_tool_result", "tool_call_done"] as const) {
+          expect(marks(pos, name), pos).toStrictEqual(["gate", "prompt"])
+        }
       }
     }).pipe(Effect.provide(layer))
   })
@@ -298,7 +303,7 @@ it.effect("uses both sides' requirements and the agent base for handler delivery
   return Effect.gen(function* () {
     const { id } = yield* root()
     yield* sendMessage(id, "delivery")
-    expect(trace).toEqual([
+    expect(trace).toStrictEqual([
       "delivery:left",
       "delivery:agent",
       "delivery:right",
@@ -329,7 +334,7 @@ it.effect("uses only the agent base for an at-rest injection and a direct tool's
     const s = yield* stateAtRest(id)
     yield* Effect.promise(() => s.injectMessage({ role: "user", content: "rest" }))
     expect((yield* invoke(id, "write")).status).toBe("success")
-    expect(trace).toEqual(["rest:agent", "direct:agent"])
+    expect(trace).toStrictEqual(["rest:agent", "direct:agent"])
   }).pipe(Effect.provide(layer))
 })
 
@@ -341,7 +346,9 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
     hook: "after_system_message",
     execute: async (s, text, c) => {
       mark("system", c.source)
-      if (c.source.kind === "prompt") await s.setEnv("ON", "yes", { type: "text" })
+      if (c.source.kind === "prompt") {
+        await s.setEnv("ON", "yes", { type: "text" })
+      }
       return text
     },
   })
@@ -350,7 +357,9 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
     hook: "filter_messages",
     execute: async (s, m, c) => {
       mark("filter", c.source)
-      if (c.source.kind === "prompt") await s.setEnv("ON", "no", { type: "text" })
+      if (c.source.kind === "prompt") {
+        await s.setEnv("ON", "no", { type: "text" })
+      }
       return m
     },
   })
@@ -375,7 +384,7 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
   return Effect.gen(function* () {
     const { id } = yield* root()
     yield* sendMessage(id, "go")
-    expect(seen).toEqual([
+    expect(seen).toStrictEqual([
       "system:right",
       "system:prompt",
       "filter:left",
@@ -388,7 +397,7 @@ it.effect("reads each side's flag defaults and observes setEnv at the next posit
   }).pipe(Effect.provide(layer))
 })
 
-it("sees another connection enable an observer when the child supplies the only streaming hooks", async () => {
+test("sees another connection enable an observer when the child supplies the only streaming hooks", async () => {
   const events: string[] = []
   let remote: ThreadState
   const enable = defineHook({
@@ -431,8 +440,8 @@ it("sees another connection enable an observer when the child supplies the only 
     async (session, id, peer) => {
       remote = await peer.state(id)
       await session.send(id, "go")
-      expect(await (await session.state(id)).env("ON")).toBe("yes")
-      expect(events).toEqual(["start ping", "body", "done ping"])
+      await expect((await session.state(id)).env("ON")).resolves.toBe("yes")
+      expect(events).toStrictEqual(["start ping", "body", "done ping"])
     },
   )
 })
@@ -475,8 +484,8 @@ for (const problem of ["missing", "user-scoped"] as const) {
       expect(outcome?.error?.message).toContain("audit")
       expect(outcome?.error?.message).toContain("[redacted]")
       expect(outcome?.error?.message).not.toContain(secret)
-      expect(seen).toEqual(["enable"])
-      expect(provider.requests).toEqual([])
+      expect(seen).toStrictEqual(["enable"])
+      expect(provider.requests).toStrictEqual([])
     }).pipe(Effect.provide(layer))
   })
 }
@@ -524,9 +533,9 @@ it.effect(
       yield* sendMessage(id, "go")
       const manual = (yield* stateAtRest(id)).children.find((c) => c.relationship === "manual")
       expect.assert(manual)
-      expect(births.filter((b) => b.startsWith(id))).toEqual([`${id}:branch`, `${id}:agent`, `${id}:peer`])
-      expect(births.filter((b) => b.startsWith(branch.reference))).toEqual([`${branch.reference}:leaf`])
-      expect(announcements).toEqual(
+      expect(births.filter((b) => b.startsWith(id))).toStrictEqual([`${id}:branch`, `${id}:agent`, `${id}:peer`])
+      expect(births.filter((b) => b.startsWith(branch.reference))).toStrictEqual([`${branch.reference}:leaf`])
+      expect(announcements).toStrictEqual(
         [branch.reference, manual.reference].flatMap((c) => [
           `${id}:${c}:branch`,
           `${id}:${c}:agent`,
@@ -572,7 +581,7 @@ it.effect("binds a packed birth hook to its private helper, the parent's storage
     const { id } = yield* root()
     const parent = yield* stateAtRest(id)
     expect(yield* Effect.promise(() => parent.getValue("helper"))).toBe("package")
-    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["credential [redacted]"])
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual(["credential [redacted]"])
     const late = retained
     expect.assert(late)
     expect(yield* Effect.promise(() => attempt(() => late.setValue("late", true)))).toBe("HandleExpired")
@@ -587,7 +596,7 @@ it.effect("keeps a root and an announced child after observer throws but fails a
     hook: "after_thread_created",
     execute: async (s) => {
       calls.push(`birth ${s.threadId}`)
-      throw Error("birth callback failed")
+      throw new Error("birth callback failed")
     },
   })
   const announce = defineHook({
@@ -595,7 +604,7 @@ it.effect("keeps a root and an announced child after observer throws but fails a
     hook: "after_subagent_created",
     execute: async (_s, c) => {
       calls.push(`announce ${c.threadId}`)
-      throw Error("announcement failed")
+      throw new Error("announcement failed")
     },
   })
   const layer = setup({
@@ -684,10 +693,10 @@ for (const kind of ["root", "manual child"] as const) {
                 name: "manual",
                 arguments: { files: ["/source"] },
               })).error
-        expect(yield* treeCounts).toEqual(initial)
+        expect(yield* treeCounts).toStrictEqual(initial)
         expect(refusal).toContain("invalid")
         expect(refusal).toContain("missing")
-        expect(births).toEqual([])
+        expect(births).toStrictEqual([])
       }).pipe(Effect.provide(layer))
     },
   )
@@ -718,7 +727,7 @@ for (const [name, alias, broken] of [
           const s = yield* stateAtRest(id)
           expect(yield* Effect.promise(() => s.getValue("partially_installed"))).toBeNull()
           expect(yield* Effect.promise(() => s.getValue("handler_ran"))).toBeNull()
-          expect((yield* storedMessages(id)).messages).toEqual([])
+          expect((yield* storedMessages(id)).messages).toStrictEqual([])
         }).pipe(Effect.provide(fixtureInstallation(filename)))
       }),
     ),
@@ -752,7 +761,9 @@ it.effect("releases a blocking caller once when its committed child fails before
         const run = yield* Effect.forkScoped(sendMessage(id, "create"))
         const sql = yield* SqlClient
         const pending = () => sql<{ child: string; entry_seq: number }>`SELECT child,entry_seq FROM subagent_waits`
-        while (!(yield* pending()).length && !run.pollUnsafe()) yield* Effect.yieldNow
+        while (!(yield* pending()).length && !run.pollUnsafe()) {
+          yield* Effect.yieldNow
+        }
         const [wait] = yield* pending()
         expect.assert(wait)
         yield* verifyFirstStart(wait.child, wait.entry_seq).pipe(Effect.provide(fixtureInstallation(filename)))
@@ -760,9 +771,9 @@ it.effect("releases a blocking caller once when its committed child fails before
         yield* Fiber.join(run)
         const [answer] = yield* results(id)
         expect(answer).toMatchObject({ tool_status: "error", content: expect.stringContaining("offline") })
-        expect(yield* pending()).toEqual([])
+        expect(yield* pending()).toStrictEqual([])
         const notices = (yield* storedMessages(id)).messages.filter((m) => m.subagent_id === wait.child)
-        expect(notices.map((m) => m.content)).toEqual([expect.stringContaining("failed to start")])
+        expect(notices.map((m) => m.content)).toStrictEqual([expect.stringContaining("failed to start")])
         const repaired = makeLayer(
           {
             provider: new ScriptedProvider([]),
@@ -777,7 +788,7 @@ it.effect("releases a blocking caller once when its committed child fails before
           { filename },
         )
         yield* sendMessage(wait.child, "new admission").pipe(Effect.provide(repaired))
-        expect((yield* row(wait.child))?.initialized_at).toEqual(expect.any(Number))
+        expect((yield* row(wait.child))?.initialized_at).toStrictEqual(expect.any(Number))
         expect((yield* storedMessages(wait.child)).messages.map((m) => m.content)).toContain("new admission")
       }).pipe(Effect.scoped, Effect.provide(makeLayer(project, { stores })))
     }),
@@ -809,7 +820,7 @@ for (const source of ["relationship", "entry handoff"] as const) {
       expect(tool?.content).toContain(source === "relationship" ? "delegate" : "broken")
       const owner = yield* row(id)
       expect(owner?.agent_id).toBe("assistant")
-      expect(JSON.parse(String(owner?.arguments))).toEqual({ value: "original" })
+      expect(JSON.parse(String(owner?.arguments))).toStrictEqual({ value: "original" })
     }).pipe(Effect.provide(layer))
   })
 }
@@ -832,8 +843,8 @@ it.effect("drops the source composition before the handoff target's initializati
     yield* sendMessage(id, "go")
     expect((yield* row(id))?.agent_id).toBe("target")
     expect((yield* storedMessages(id)).messages.map((m) => m.content)).toContain("target init")
-    expect(trace.filter((x) => x.startsWith("target init:"))).toEqual(["target init:new"])
-    expect(trace.filter((x) => x.startsWith("target reply:"))).toEqual(["target reply:new"])
+    expect(trace.filter((x) => x.startsWith("target init:"))).toStrictEqual(["target init:new"])
+    expect(trace.filter((x) => x.startsWith("target reply:"))).toStrictEqual(["target reply:new"])
   }).pipe(Effect.provide(layer))
 })
 
@@ -855,7 +866,7 @@ it.effect("returns a nested composition failure to the outer prompt without runn
       tool_status: "error",
       content: expect.stringContaining("missing"),
     })
-    expect(nested.requests).toEqual([])
+    expect(nested.requests).toStrictEqual([])
     expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("outer recovered")
   }).pipe(Effect.provide(layer))
 })
@@ -879,7 +890,7 @@ it.effect("uses the active runAgent relationship while the persisted owner stays
     yield* settled(id)
     expect((yield* row(id))?.agent_id).toBe("assistant")
     expect((yield* storedMessages(id)).messages.at(-1)?.content).toBe("done")
-    expect(trace.filter((x) => x.startsWith("done:"))).toEqual(["done:new"])
+    expect(trace.filter((x) => x.startsWith("done:"))).toStrictEqual(["done:new"])
   }).pipe(Effect.provide(layer))
 })
 
@@ -900,7 +911,7 @@ it.effect("fails the run when a handler catches the composition refusal of its o
     expect(caught).toBe("SetupError")
     expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
     expect(outcome?.error?.message).toContain("missing")
-    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["go"])
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual(["go"])
   }).pipe(
     Effect.provide(
       setup({
@@ -1009,7 +1020,9 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     id: "child_done",
     hook: "tool_call_done",
     execute: async (s, call) => {
-      if (call.id !== "inner") return
+      if (call.id !== "inner") {
+        return
+      }
       events.push("child")
       await s.setEnv("ON", "no", { type: "text" })
       entered.release()
@@ -1020,7 +1033,9 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     id: "base_done",
     hook: "tool_call_done",
     execute: async (_s, call) => {
-      if (call.id === "inner") events.push("base")
+      if (call.id === "inner") {
+        events.push("base")
+      }
     },
   })
   const nested = new ScriptedProvider([{ toolCalls: [{ id: "inner", name: "ok", arguments: {} }] }, { text: "done" }])
@@ -1042,7 +1057,7 @@ it.effect("resumes timeout cleanup on the done hooks its position selected after
     yield* TestClock.adjust("50 millis")
     const { outcome } = yield* Fiber.join(sent)
     expect(outcome?.reason).toBe("stop_on_response")
-    expect(events).toEqual(["child", "base"])
+    expect(events).toStrictEqual(["child", "base"])
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
     Effect.provide(
@@ -1082,7 +1097,9 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
     return Effect.gen(function* () {
       const { id } = yield* root()
       const s = yield* stateAtRest(id)
-      for (let i = 0; i < 20; i++) yield* Effect.promise(() => s.injectMessage({ role: "user", content: "past" }))
+      for (let i = 0; i < 20; i++) {
+        yield* Effect.promise(() => s.injectMessage({ role: "user", content: "past" }))
+      }
       sizes.length = 0
       yield* sendMessage(id, "go")
       expect(filtered).toBe(0)
@@ -1090,11 +1107,11 @@ it.effect("reads the same history for a disabled filter requirement as for no fi
     }).pipe(Effect.provide(makeLayer(project, { stores })))
   }
   return Effect.gen(function* () {
-    expect(yield* projected(true)).toEqual(yield* projected(false))
+    expect(yield* projected(true)).toStrictEqual(yield* projected(false))
   })
 })
 
-for (const kind of ["root", "manual child"] as const)
+for (const kind of ["root", "manual child"] as const) {
   it.effect(`refuses a ${kind} whose own hook list names an undefined hook before any row commits`, () => {
     const hub = { hooks: ["absent_base"], sideA: { handler: "idle", subagents: [{ agent: "good", immediate: true }] } }
     const manual = kind === "manual child"
@@ -1106,7 +1123,7 @@ for (const kind of ["root", "manual child"] as const)
           ? (yield* Effect.flip(root())).message
           : (yield* invoke(parent, "subagent_create", { agent: "hub", name: "manual" })).error
       expect(refusal).toContain("absent_base")
-      expect(yield* treeCounts).toEqual(initial)
+      expect(yield* treeCounts).toStrictEqual(initial)
     }).pipe(
       Effect.provide(
         setup({
@@ -1117,6 +1134,7 @@ for (const kind of ["root", "manual child"] as const)
       ),
     )
   })
+}
 
 it.effect("refuses a lead whose relationship names an entry agent of a package that failed to import", () => {
   const registry = Registry.layer(fixture("subagents-parent-hooks-package-import")).pipe(Layer.provide(PlatformLive))
@@ -1131,7 +1149,7 @@ it.effect("refuses a lead whose relationship names an entry agent of a package t
     const initial = yield* treeCounts
     const refusal = yield* Effect.flip(createThread("lead"))
     expect(refusal.message).toContain("standardagent-gate/gate")
-    expect(yield* treeCounts).toEqual(initial)
+    expect(yield* treeCounts).toStrictEqual(initial)
   }).pipe(Effect.provide(supervisorLayer().pipe(Layer.provideMerge(Layer.merge(registry, inMemory)))))
 })
 
@@ -1147,7 +1165,7 @@ it.effect("prepares the parent's prompt declarations for a root's composed birth
   })
   return Effect.gen(function* () {
     const { id } = yield* root()
-    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["[redacted]"])
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual(["[redacted]"])
   }).pipe(
     Effect.provide(
       setup({
@@ -1203,7 +1221,7 @@ it.effect("runs a packed requirement from its own package when the host defines 
     })
   return Effect.gen(function* () {
     yield* root()
-    expect(hits).toEqual(["package:pack"])
+    expect(hits).toStrictEqual(["package:pack"])
   }).pipe(
     Effect.provide(
       setup({
@@ -1230,16 +1248,20 @@ it.effect("gives a second requirement on one relationship a source the first cal
       id,
       hook: "after_thread_created",
       execute: async (_s, { source }) => {
-        if (source.kind !== "child") return
+        if (source.kind !== "child") {
+          return
+        }
         seen.push(`${id}:${source.relationshipName}:${source.package?.packageId}`)
         source.relationshipName = "edited"
-        if (source.package) source.package.packageId = "edited"
+        if (source.package) {
+          source.package.packageId = "edited"
+        }
       },
     }),
   )
   return Effect.gen(function* () {
     yield* root()
-    expect(seen).toEqual(["first:gate:pack", "second:gate:pack"])
+    expect(seen).toStrictEqual(["first:gate:pack", "second:gate:pack"])
   }).pipe(
     Effect.provide(
       setup({
@@ -1265,7 +1287,7 @@ const treeCounts = SqlClient.use(
   (SELECT count(*) FROM queue) queued, (SELECT count(*) FROM subagent_waits) waits`,
 )
 
-function fixtureInstallation(filename: string, directory = "subagents-parent-hooks-load-failure") {
+const fixtureInstallation = (filename: string, directory = "subagents-parent-hooks-load-failure") => {
   const registry = Registry.layer(fixture(directory)).pipe(Layer.provide(PlatformLive))
   const services = Layer.merge(registry, storeAt(filename))
   return supervisorLayer().pipe(Layer.provideMerge(services))
@@ -1287,8 +1309,8 @@ const verifyFirstStart = (id: string, seq: number) =>
       session_id: null,
     })
     expect(yield* sql`SELECT seq FROM queue WHERE thread_id=${id}`).toEqual([{ seq }])
-    expect((yield* storedMessages(id)).messages).toEqual([])
-    expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id} AND key='partially_installed'`).toEqual([])
+    expect((yield* storedMessages(id)).messages).toStrictEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id} AND key='partially_installed'`).toStrictEqual([])
     yield* TestClock.adjust("1 second")
     expect((yield* row(id))?.run_since).toBe(failed?.run_since)
     expect((yield* row(id))?.start_failed_at).toBe(failed?.start_failed_at)

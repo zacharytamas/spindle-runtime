@@ -5,7 +5,8 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import { originOf, synchronously } from "#runtime/execution/call-context.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
-import { external, type Thread } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
@@ -51,7 +52,7 @@ const receiptSet = (thread: Thread) =>
       authority,
       RunStore.use((runs) => runs.fullSet(originOf(authority))),
     )
-    return [...full].sort()
+    return [...full].toSorted()
   })
 
 // A handoff thread already stored with these spellings of its agent and its entry's prompt.
@@ -74,13 +75,13 @@ describe("stored alias identities", () => {
         Effect.gen(function* () {
           const canonical = yield* receiptSet(yield* createThread("assistant"))
           expect(canonical).toContain("inert-project-label")
-          expect(yield* receiptSet(yield* createThread("/assistant"))).toEqual(canonical)
+          expect(yield* receiptSet(yield* createThread("/assistant"))).toStrictEqual(canonical)
           expect(yield* receiptSet(yield* createThread("recipient"))).not.toContain(entryOnly)
           const handoff = yield* receiptSet(yield* handedOff("recipient", "assistant"))
-          expect(handoff).toEqual(expect.arrayContaining(["inert-project-label", entryOnly]))
+          expect(handoff).toStrictEqual(expect.arrayContaining(["inert-project-label", entryOnly]))
           const aliased = yield* receiptSet(yield* handedOff("/recipient", "/assistant"))
           expect(aliased).toContain(entryOnly)
-          expect(aliased).toEqual(handoff)
+          expect(aliased).toStrictEqual(handoff)
         }),
       ),
   )

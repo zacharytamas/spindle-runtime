@@ -16,7 +16,7 @@ describe("packed controllers", () => {
       const path = "packed/context?hello=there"
       const r = yield* app.call(path, { headers })
       const url = `http://test/service/threads/${app.id}/${path}`
-      expect([r.status, yield* json(r)]).toEqual([
+      expect([r.status, yield* json(r)]).toStrictEqual([
         200,
         {
           url,
@@ -46,12 +46,14 @@ describe("packed controller effects", () => {
       const own = yield* json(yield* app.call("packed/schedule"))
       const relayed = yield* json(yield* app.call(`packed/schedule?child=${child.id}`))
       const targets = yield* SqlClient.use((sql) => sql`SELECT thread_id, name, target FROM effects ORDER BY name`)
-      expect({ own, relayed }).toEqual({
+      expect({ own, relayed }).toStrictEqual({
         own: { local: "scheduled", qualified: "scheduled" },
         relayed: { local: "scheduled", qualified: "scheduled" },
       })
-      expect(new Set(targets.map((row) => row.target))).toEqual(new Set(["replies/alarm"]))
-      expect(targets.map((row) => row.thread_id).sort()).toEqual([app.id, app.id, child.id, child.id].sort())
+      expect(new Set(targets.map((row) => row.target))).toStrictEqual(new Set(["replies/alarm"]))
+      expect(targets.map((row) => row.thread_id).toSorted()).toStrictEqual(
+        [app.id, app.id, child.id, child.id].toSorted(),
+      )
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -67,7 +69,7 @@ describe("controller return values", () => {
       Effect.gen(function* () {
         const app = yield* open()
         const r = yield* app.call(`packed/${form}`)
-        expect([r.status, r.headers.get("content-type"), yield* text(r)]).toEqual([status, type, contents])
+        expect([r.status, r.headers.get("content-type"), yield* text(r)]).toStrictEqual([status, type, contents])
       }).pipe(Effect.provide(appLayer())),
     )
   }
@@ -76,7 +78,7 @@ describe("controller return values", () => {
     Effect.gen(function* () {
       const app = yield* open()
       const r = yield* app.call("packed/response")
-      expect([r.status, r.headers.get("x-owner"), yield* text(r)]).toEqual([409, "package", "own"])
+      expect([r.status, r.headers.get("x-owner"), yield* text(r)]).toStrictEqual([409, "package", "own"])
     }).pipe(Effect.provide(appLayer())),
   )
 
@@ -85,7 +87,7 @@ describe("controller return values", () => {
       const app = yield* open()
       const r = yield* app.call("packed/stream")
       const bytes = yield* Effect.promise(() => r.arrayBuffer())
-      expect([r.status, r.headers.get("content-type"), [...new Uint8Array(bytes)]]).toEqual([
+      expect([r.status, r.headers.get("content-type"), [...new Uint8Array(bytes)]]).toStrictEqual([
         200,
         "application/octet-stream",
         [0, 255],
@@ -97,7 +99,7 @@ describe("controller return values", () => {
     Effect.gen(function* () {
       const app = yield* open()
       const r = yield* app.call("packed/cycle")
-      expect([r.status, yield* json(r)]).toEqual([500, failed])
+      expect([r.status, yield* json(r)]).toStrictEqual([500, failed])
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -133,11 +135,11 @@ describe("endpoint output", () => {
       const app = yield* open()
       const { state, page } = yield* history(app.id)
       const r = yield* app.call("export")
-      expect([r.status, yield* json(r)]).toEqual([
+      expect([r.status, yield* json(r)]).toStrictEqual([
         200,
         {
           thread: { id: app.id, agent: "assistant", user: state.userId, createdAt: state.createdAt },
-          exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+          exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/u),
           messages: page.messages,
         },
       ])
@@ -150,7 +152,7 @@ describe("endpoint output", () => {
       const { state, last, page } = yield* history(id)
       const project: ThreadState["getMessages"] = (options) => runtime.publicMessages(state, options)
       const result = yield* Effect.promise(() => project({ order: "desc", limit: 1 }))
-      expect(result).toEqual({
+      expect(result).toStrictEqual({
         total: 2,
         hasMore: true,
         messages: [
@@ -162,7 +164,7 @@ describe("endpoint output", () => {
           },
         ],
       })
-      expect(yield* Effect.promise(() => state.getMessages({ order: "asc" }))).toEqual(page)
+      expect(yield* Effect.promise(() => state.getMessages({ order: "asc" }))).toStrictEqual(page)
     }).pipe(Effect.provide(appLayer())),
   )
 
@@ -245,7 +247,7 @@ describe("endpoint output", () => {
           [nested.id, chosen],
         ]
         const published = yield* Effect.promise(() => runtime.publicMessages(state, { order: "asc" }))
-        expect([parent.id, published.messages.map((m) => [m.id, m.parent_id])]).toEqual([chosen, links])
+        expect([parent.id, published.messages.map((m) => [m.id, m.parent_id])]).toStrictEqual([chosen, links])
         yield* Effect.promise(() => state.setEnv("ID_MARKER", marker, { type: "secret" }))
         const page = (options: Parameters<typeof runtime.publicMessages>[1]) =>
           Effect.promise(() =>
@@ -255,9 +257,12 @@ describe("endpoint output", () => {
             ),
           )
         const refusal = "publicMessages cannot publish a message id that holds a classified value"
-        expect([yield* page({ order: "asc" }), yield* page({ order: "desc", limit: 1 })]).toEqual([refusal, refusal])
+        expect([yield* page({ order: "asc" }), yield* page({ order: "desc", limit: 1 })]).toStrictEqual([
+          refusal,
+          refusal,
+        ])
         const canonical = yield* Effect.promise(() => state.getMessages({ order: "asc" }))
-        expect(canonical.messages.map((m) => [m.id, m.parent_id])).toEqual(links)
+        expect(canonical.messages.map((m) => [m.id, m.parent_id])).toStrictEqual(links)
       }).pipe(Effect.provide(appLayer())),
   )
 
@@ -272,7 +277,7 @@ describe("endpoint output", () => {
         r.headers.get("x-package"),
         r.headers.get("content-type"),
         new Uint8Array(yield* Effect.promise(() => r.arrayBuffer())),
-      ]).toEqual([422, "receipt", "application/x-fixture", bytes])
+      ]).toStrictEqual([422, "receipt", "application/x-fixture", bytes])
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -286,7 +291,7 @@ describe("endpoint state at rest", () => {
         ["second", "from tool"],
       ] as const) {
         const r = yield* app.call("values", { method: "POST", body: input })
-        expect([r.status, yield* json(r)]).toEqual([
+        expect([r.status, yield* json(r)]).toStrictEqual([
           200,
           { execution: null, id: app.id, prior, hook: input, result: input, after: "from tool" },
         ])

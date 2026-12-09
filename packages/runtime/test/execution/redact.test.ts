@@ -35,16 +35,22 @@ describe("redactor", () => {
     )
 
     // Eligibility is measured on the secret as stored, not on its longer JSON-escaped form.
-    const shortEscaped = redactor(new Set(['a"b"c"d'])) // 7 code points stored, 10 chars JSON-escaped
+    // 7 code points stored, 10 chars JSON-escaped
+    const shortEscaped = redactor(new Set(['a"b"c"d']))
     expect(shortEscaped('raw a"b"c"d and escaped a\\"b\\"c\\"d')).toBe('raw a"b"c"d and escaped a\\"b\\"c\\"d')
   })
 
   it("rule 21: matches the sanitized spelling only when it differs and itself meets the 8-code-point floor", () => {
-    const bidi = "pass\u202Eword123" // stored: 12 code points, sanitized: "password123" (11 code points)
-    const crlf = "line1\r\nline2" // stored: 12 code points, sanitized: "line1\nline2" (11 code points)
-    const ctrl = "sec\u0007ret999" // stored: 10 code points, sanitized: "secret999" (9 code points)
-    const collapsesShort = "abc\u202E\u202E\u202E\u202E\u202E" // stored: 8 code points, sanitized: "abc" (3 code points)
-    const collapsesBlank = "\u0007\u0007\u0007     " // stored: 8 code points, sanitized: "     " (whitespace-only)
+    // stored: 12 code points, sanitized: "password123" (11 code points)
+    const bidi = "pass\u202Eword123"
+    // stored: 12 code points, sanitized: "line1\nline2" (11 code points)
+    const crlf = "line1\r\nline2"
+    // stored: 10 code points, sanitized: "secret999" (9 code points)
+    const ctrl = "sec\u0007ret999"
+    // stored: 8 code points, sanitized: "abc" (3 code points)
+    const collapsesShort = "abc\u202E\u202E\u202E\u202E\u202E"
+    // stored: 8 code points, sanitized: "     " (whitespace-only)
+    const collapsesBlank = "\u0007\u0007\u0007     "
     const clean = redactor(new Set([bidi, crlf, ctrl, collapsesShort, collapsesBlank]))
 
     expect(clean(`raw=${bidi} san=password123`)).toBe("raw=[redacted] san=[redacted]")

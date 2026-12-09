@@ -1,18 +1,20 @@
 import { defineHook, defineTool } from "@standardagents/spec"
-import { expect, it } from "vitest"
+import { expect, test } from "vitest"
 import { runTurn, using } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
-it("gives create hooks the original unstorable draft and the replacement only if insertion fails", async () => {
-  const attempts: Array<[string | null | undefined, string | null | undefined]> = []
+test("gives create hooks the original unstorable draft and the replacement only if insertion fails", async () => {
+  const attempts: [string | null | undefined, string | null | undefined][] = []
   const repair = defineHook({
     id: "repair",
     hook: "before_create_message",
     execute: async (_state, message) => {
       if (message.role === "tool") {
         attempts.push([message.tool_call_id, message.tool_status])
-        if (message.tool_call_id === "repairable") return { ...message, metadata: {} }
+        if (message.tool_call_id === "repairable") {
+          return { ...message, metadata: {} }
+        }
       }
       return message
     },
@@ -30,12 +32,12 @@ it("gives create hooks the original unstorable draft and the replacement only if
     await session.send(thread, "go")
     return (await session.messages(thread)).filter((message) => message.role === "tool")
   })
-  expect(attempts).toEqual([
+  expect(attempts).toStrictEqual([
     ["repairable", "success"],
     ["fallback", "success"],
     ["fallback", "error"],
   ])
-  expect(stored.map((m) => [m.tool_call_id, m.tool_status])).toEqual([
+  expect(stored.map((m) => [m.tool_call_id, m.tool_status])).toStrictEqual([
     ["repairable", "success"],
     ["fallback", "error"],
   ])
@@ -43,7 +45,7 @@ it("gives create hooks the original unstorable draft and the replacement only if
   expect(stored[1]?.content).toContain("a BigInt at $.error_data.count")
 })
 
-it("gives the next create hook the last good id when the proposed id already holds a secret", async () => {
+test("gives the next create hook the last good id when the proposed id already holds a secret", async () => {
   const token = "secret-id-token"
   const generated: string[] = []
   const seen: string[] = []
@@ -77,10 +79,10 @@ it("gives the next create hook the last good id when the proposed id already hol
     { instanceEnv: { TOKEN: token } },
   )
   expect(generated).toHaveLength(1)
-  expect(seen).toEqual(generated)
+  expect(seen).toStrictEqual(generated)
 })
 
-it("preserves the result's error code when the same literal is redacted from its error text", async () => {
+test("preserves the result's error code when the same literal is redacted from its error text", async () => {
   const code = "E_ACCOUNT"
   const diagnostic = defineTool({
     description: "Returns a known identifier in both fields",
@@ -107,8 +109,8 @@ it("preserves the result's error code when the same literal is redacted from its
   )
 })
 
-it("isolates an after-create observer's edits from the next observer", async () => {
-  const seen: Array<string | null> = []
+test("isolates an after-create observer's edits from the next observer", async () => {
+  const seen: (string | null)[] = []
   const edit = defineHook({
     hook: "after_create_message",
     id: "edit",
@@ -129,10 +131,10 @@ it("isolates an after-create observer's edits from the next observer", async () 
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks: [edit, read], prompt: { hooks: ["edit", "read"] } },
     "go",
   )
-  expect(seen).toEqual(["reply"])
+  expect(seen).toStrictEqual(["reply"])
 })
 
-it("runs a repeated hook definition once at its first position in the list", async () => {
+test("runs a repeated hook definition once at its first position in the list", async () => {
   const seen: string[] = []
   const hooks = ["first", "second"].map((id) =>
     defineHook({
@@ -148,10 +150,10 @@ it("runs a repeated hook definition once at its first position in the list", asy
     { provider: new ScriptedProvider([{ text: "reply" }]), hooks, prompt: { hooks: ["first", "second", "first"] } },
     "go",
   )
-  expect(seen).toEqual(["first", "second"])
+  expect(seen).toStrictEqual(["first", "second"])
 })
 
-it("redacts queued arguments again when the create hook learns their value", async () => {
+test("redacts queued arguments again when the create hook learns their value", async () => {
   const token = "late-queued-token"
   const before: string[] = []
   const reveal = defineHook({
@@ -187,5 +189,5 @@ it("redacts queued arguments again when the create hook learns their value", asy
     },
     { instanceEnv: { TOKEN: token } },
   )
-  expect(before).toEqual([JSON.stringify({ text: token })])
+  expect(before).toStrictEqual([JSON.stringify({ text: token })])
 })

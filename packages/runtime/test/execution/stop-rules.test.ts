@@ -1,11 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type PromptSide, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { PromptSide, ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
-import { ok, project, type Setup, stubTool } from "#conformance/scenarios/harness.ts"
-import { type DualSetup, dualProject, forceTool } from "#conformance/scenarios/sides/fixtures.ts"
+import { ok, project, stubTool } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { dualProject, forceTool } from "#conformance/scenarios/sides/fixtures.ts"
+import type { DualSetup } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { SqliteLive } from "#platform"
-import { type StepFacts, stopReason } from "#runtime/execution/stop-rules.ts"
+import { stopReason } from "#runtime/execution/stop-rules.ts"
+import type { StepFacts } from "#runtime/execution/stop-rules.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { layer as storeLayer } from "#runtime/store/sqlite.ts"
@@ -37,7 +41,9 @@ describe("stop rules", () => {
     expect(stopReason(step({ text: "hello" }), side({ stopOnResponse: true }), 100)).toBe("stop_on_response")
     expect(stopReason(step({ text: "hello" }), side({ stopOnResponse: false }), 100)).toBeUndefined()
     expect(stopReason(step({ text: "hello", calls: [{ name: "note" }] }), side(), 100)).toBeUndefined()
-    for (const text of [null, "", " \n"]) expect(stopReason(step({ text }), side(), 100)).toBeUndefined()
+    for (const text of [null, "", " \n"]) {
+      expect(stopReason(step({ text }), side(), 100)).toBeUndefined()
+    }
   })
 
   it("max_side_steps matches once the side has taken maxSteps steps", () => {
@@ -165,7 +171,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         agent: { maxSessionTurns: 2 },
       })
       expect(outcome).toMatchObject({ status: "idle", reason: "max_session_turns", steps: 2 })
-      expect([providerA.requests.length, providerB.requests.length]).toEqual([2, 0])
+      expect([providerA.requests.length, providerB.requests.length]).toStrictEqual([2, 0])
     }),
   )
 
@@ -206,7 +212,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           side: { stopOnResponse: false, maxSteps: 1 },
           agent: { maxSessionTurns: 1 },
         })
-        expect([toolOut?.reason, textOut?.reason, stepsOut?.reason]).toEqual([
+        expect([toolOut?.reason, textOut?.reason, stepsOut?.reason]).toStrictEqual([
           "max_session_turns",
           "max_session_turns",
           "max_session_turns",
@@ -246,7 +252,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
           },
           { stepCap: 2 },
         )
-        expect([forcedSame?.reason, forcedHuman?.reason, switchPrompt?.reason, sessionCap?.reason]).toEqual([
+        expect([forcedSame?.reason, forcedHuman?.reason, switchPrompt?.reason, sessionCap?.reason]).toStrictEqual([
           "max_total_steps",
           "forced_human_turn",
           "max_total_steps",
@@ -275,7 +281,7 @@ describe("turn-boundary precedence (rules 14, 15)", () => {
         const supervisor = yield* ThreadSupervisor
         return yield* supervisor.settled(thread.id)
       })
-      expect([forced?.reason, ordinary?.reason, awaiting?.reason]).toEqual([
+      expect([forced?.reason, ordinary?.reason, awaiting?.reason]).toStrictEqual([
         "forced_human_turn",
         "stop_tool",
         "awaiting_human",

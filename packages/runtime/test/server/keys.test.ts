@@ -19,7 +19,7 @@ describe("server keys", () => {
         const columns = yield* sql<{ name: string }>`SELECT name FROM pragma_index_info(${name}) ORDER BY seqno`
         keys.push(columns.map((c) => c.name))
       }
-      expect(keys).toEqual(expect.arrayContaining([["hash"], ["name"]]))
+      expect(keys).toStrictEqual(expect.arrayContaining([["hash"], ["name"]]))
     }).pipe(Effect.provide(inMemory)),
   )
 
@@ -32,10 +32,10 @@ describe("server keys", () => {
         for (const name of ["one", "two"]) {
           const added = yield* keyCommand(files, "add", name)
           expect(yield* added.exit, added.err.join("\n")).toBe(0)
-          expect(added.out.length).toBe(1)
+          expect(added.out).toHaveLength(1)
           const key = added.out[0] ?? ""
-          expect(/^[\da-f]{64}$/.test(key)).toBe(true)
-          expect(added.err.join("\n").includes(key)).toBe(false)
+          expect(/^[\da-f]{64}$/u.test(key)).toBe(true)
+          expect(added.err.join("\n")).not.toContain(key)
           keys.add(key)
         }
         expect(keys.size).toBe(2)
@@ -47,8 +47,10 @@ describe("server keys", () => {
           { name: "one", revoked: 0 },
           { name: "two", revoked: 1 },
         ])
-        for (const key of keys) expect([...revoke.out, ...revoke.err].join("\n").includes(key)).toBe(false)
+        for (const key of keys) {
+          expect([...revoke.out, ...revoke.err].join("\n")).not.toContain(key)
+        }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    20000,
+    20_000,
   )
 })

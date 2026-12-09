@@ -1,14 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHandler,
-  defineHook,
-  definePrompt,
-  defineTool,
-  type Message,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, Message, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -30,8 +22,8 @@ import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 import { plainSelect } from "#runtime/test/store/env-rows.ts"
 
 it.effect("control C36: classifying the update id during its before hook preserves the row", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const before = defineHook({
     id: "pause",
     hook: "before_update_message",
@@ -60,7 +52,7 @@ it.effect("control C36: classifying the update id during its before hook preserv
       release.release()
     }
     expect(yield* Effect.promise(() => update)).toBe("SecretInValue")
-    expect(yield* Effect.promise(() => own.getMessage(protectedRow.id))).toEqual(protectedRow)
+    expect(yield* Effect.promise(() => own.getMessage(protectedRow.id))).toStrictEqual(protectedRow)
     expect(yield* Effect.promise(() => live.updateMessage(ordinaryRow.id, { content: "edited" }))).toMatchObject({
       content: "edited",
     })
@@ -72,7 +64,9 @@ for (const member of ["insert", "update"] as const) {
     let observed = 0
     const label = "published heading"
     const change = async (s: ThreadState, m: Message) => {
-      if (m.content !== label) return
+      if (m.content !== label) {
+        return
+      }
       observed++
       await s.setEnv("HEADING", label, { type: "secret" })
       m.content = "hook's copy"
@@ -85,7 +79,9 @@ for (const member of ["insert", "update"] as const) {
     return Effect.gen(function* () {
       const { live, own, ref } = yield* family
       const message = yield* Effect.promise(async () => {
-        if (member === "insert") return live.injectMessage({ role: "assistant", content: label })
+        if (member === "insert") {
+          return live.injectMessage({ role: "assistant", content: label })
+        }
         const previous = await own.injectMessage({ role: "assistant", content: "before" })
         return live.updateMessage(previous.id, { content: label })
       })
@@ -94,18 +90,18 @@ for (const member of ["insert", "update"] as const) {
       expect(yield* sql`SELECT content FROM messages WHERE thread_id=${ref} AND id=${message.id}`).toEqual([
         { content: label },
       ])
-      expect(message).toEqual(yield* Effect.promise(() => own.getMessage(message.id)))
+      expect(message).toStrictEqual(yield* Effect.promise(() => own.getMessage(message.id)))
     }).pipe(Effect.provide(makeLayer(withAgentHooks(setup, { asker: ["change"] }))))
   })
 }
 
-for (const hooks of [true, false])
+for (const hooks of [true, false]) {
   for (const reason of ["terminated", "classified id"] as const) {
     it.effect(
       `control C40: an update refused for ${reason} skips setup ${hooks ? "with" : "without"} message hooks`,
       () => {
-        let defaults = 0,
-          entries = 0
+        let defaults = 0
+        let entries = 0
         const sibling = defineTool({
           description: "Has an authored default",
           args: z.object({
@@ -133,14 +129,15 @@ for (const hooks of [true, false])
             content: "on time",
           })
           expect(entries).toBe(hooks ? 1 : 0)
-          if (reason === "terminated") yield* Effect.promise(() => own.terminate())
-          else yield* Effect.promise(() => classify(root, message.id))
+          yield* reason === "terminated"
+            ? Effect.promise(() => own.terminate())
+            : Effect.promise(() => classify(root, message.id))
           defaults = 0
           entries = 0
           const refusal = yield* Effect.promise(() =>
             attempt(() => live.updateMessage(message.id, { content: "late" })),
           )
-          expect({ refusal, defaults, entries }).toEqual({
+          expect({ refusal, defaults, entries }).toStrictEqual({
             refusal: reason === "terminated" ? "ThreadTerminated" : "SecretInValue",
             defaults: 0,
             entries: 0,
@@ -150,12 +147,13 @@ for (const hooks of [true, false])
       },
     )
   }
+}
 
 it.effect("C40: hold and waiting notices name the relayed member and target thread", () => {
-  const entered = gate(),
-    release = gate()
-  const held = Promise.withResolvers<string>(),
-    waiting = Promise.withResolvers<string | undefined>()
+  const entered = gate()
+  const release = gate()
+  const held = Promise.withResolvers<string>()
+  const waiting = Promise.withResolvers<string | undefined>()
   const reportTitle = defineTool({
     description: "Read a title",
     execute: async () => {
@@ -183,7 +181,8 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
     const first = yield* Effect.forkChild(
       supervisor.send(id, "run report", { onHold: (label) => Effect.sync(() => held.resolve(label)) }),
     )
-    let holdLabel: string, waitingLabel: string | undefined
+    let holdLabel: string
+    let waitingLabel: string | undefined
     try {
       holdLabel = yield* Effect.promise(() => held.promise)
       const second = yield* Effect.forkChild(
@@ -209,15 +208,16 @@ it.effect("C40: hold and waiting notices name the relayed member and target thre
 
 for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
   const recipientDeclares = scenario === "recipient declaration"
+
   it.effect(
     recipientDeclares
       ? "C41: handoff refuses arguments classified only by its recipient"
       : `control C40: handoff checks the original arguments when its schema ${scenario} a field`,
     () => {
-      const reading = gate(),
-        proceed = gate()
-      let child = "",
-        armed = false
+      const reading = gate()
+      const proceed = gate()
+      let armed = false
+      let child = ""
       const args = z.object({ heading: z.string(), note: z.string().optional() })
       const recipient = defineAgent({
         name: "recipient",
@@ -248,8 +248,9 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
           return {
             ...threads,
             getEnv: (...params: Parameters<typeof threads.getEnv>) => {
-              if (!armed || params[0] !== child || params[1] !== "RECIPIENT_LABEL" || params[2]?.kind !== "flow")
+              if (!armed || params[0] !== child || params[1] !== "RECIPIENT_LABEL" || params[2]?.kind !== "flow") {
                 return threads.getEnv(...params)
+              }
               armed = false
               reading.release()
               return Effect.andThen(
@@ -294,7 +295,7 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
         expect(yield* Effect.promise(() => live.invokeTool("recipient", accepted))).toMatchObject({ status: "success" })
         const committed = yield* row(ref)
         expect(committed?.agent_id).toBe("recipient")
-        expect(JSON.parse(String(committed?.arguments))).toEqual(accepted)
+        expect(JSON.parse(String(committed?.arguments))).toStrictEqual(accepted)
       }).pipe(
         Effect.provide(
           makeLayer(
@@ -308,8 +309,8 @@ for (const scenario of ["keeps", "drops", "recipient declaration"] as const) {
 }
 
 it.effect("C41: the caller receives text redacted with the dispatched function's own declaration", () => {
-  const entered = gate(),
-    finish = gate()
+  const entered = gate()
+  const finish = gate()
   const label = "dispatch sample"
   const report = defineTool({
     description: "Return the fixture report",
@@ -337,10 +338,10 @@ it.effect("C41: the caller receives text redacted with the dispatched function's
 })
 
 it.effect("control C43: a publication stays redacted after its only classified row rotates", () => {
-  const returned = gate(),
-    publish = gate(),
-    published = gate(),
-    receive = gate()
+  const returned = gate()
+  const publish = gate()
+  const published = gate()
+  const receive = gate()
   const heading = "temporary classification"
   const report = defineTool({ description: "Return a heading", execute: async () => ok(heading) })
   const stores = Layer.effect(
@@ -372,24 +373,25 @@ it.effect("control C43: a publication stays redacted after its only classified r
       yield* Effect.promise(() => reached(published, pending, "result published"))
       yield* Effect.promise(() => classify(separate, "replacement value"))
       const sql = yield* SqlClient
-      expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "WRITER_TOKEN")).toEqual([
+      expect(yield* plainSelect(sql, ["value"], (r) => r.thread_id === id && r.name === "WRITER_TOKEN")).toStrictEqual([
         { value: "replacement value" },
       ])
     } finally {
       publish.release()
       receive.release()
     }
-    expect(yield* Effect.promise(() => pending)).toEqual(ok("[redacted]"))
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("[redacted]"))
     const root = yield* stateAtRest(id)
     const child = yield* Effect.promise(() => firstChild(root))
-    expect(yield* Effect.promise(() => child.invokeTool("report", {}))).toEqual(ok(heading))
+    expect(yield* Effect.promise(() => child.invokeTool("report", {}))).toStrictEqual(ok(heading))
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { report } }).setup, { stores })))
 })
 
 it.effect("C43: expiring the caller after publication keeps exactly one committed copy", () => {
-  const copied = gate(),
-    receive = gate()
-  let ref: AttachmentRef, receipt: Promise<string> | undefined
+  const copied = gate()
+  const receive = gate()
+  let receipt: Promise<string> | undefined
+  let ref: AttachmentRef
   const report = defineTool({
     description: "Return a versioned report",
     execute: async () => ({ ...ok("done"), attachments: [ref] }),
@@ -429,17 +431,17 @@ it.effect("C43: expiring the caller after publication keeps exactly one committe
       content_id: string
     }>`SELECT path,content_id FROM files WHERE thread_id=${id} AND path LIKE '/attachments/%'`
     const write = root.injectMessage({ role: "user", content: "submit" })
-    let committed: ReadonlyArray<{ path: string; content_id: string }>
+    let committed: readonly { path: string; content_id: string }[]
     try {
       yield* Effect.promise(() => write)
       committed = yield* copies
-      expect(committed).toEqual([{ path: expect.stringMatching(/^\/attachments\//), content_id: ref.id }])
+      expect(committed).toEqual([{ path: expect.stringMatching(/^\/attachments\//u), content_id: ref.id }])
     } finally {
       receive.release()
     }
     expect.assert(receipt)
     const outcome = yield* Effect.promise(() => Promise.resolve(receipt))
-    expect(yield* copies).toEqual(committed)
+    expect(yield* copies).toStrictEqual(committed)
     expect(yield* row(child)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
     expect(outcome).toBe("HandleExpired")
   }).pipe(
@@ -453,14 +455,16 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
   it.effect(
     `${operation === "subagent_message" ? "control " : ""}C40: ${operation} projects the stored child rows at admission`,
     () => {
-      const heading = "sample chapter",
-        awaitingAdmission = gate(),
-        release = gate()
-      let armed = false,
-        destinationId = ""
+      const heading = "sample chapter"
+      const awaitingAdmission = gate()
+      const release = gate()
+      let armed = false
+      let destinationId = ""
       const pause = <A, E, R>(write: Effect.Effect<A, E, R>) =>
         Effect.suspend(() => {
-          if (!armed) return write
+          if (!armed) {
+            return write
+          }
           armed = false
           awaitingAdmission.release()
           return Effect.andThen(
@@ -491,7 +495,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
       })
       const { setup } = treeSetup({}, { handlers: { answer } })
       const agents = (setup.agents ?? []).map((agent) => {
-        if (agent.name === "asker")
+        if (agent.name === "asker") {
           return defineAgent({
             ...agent,
             sideA: {
@@ -506,8 +510,10 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
               ],
             },
           })
-        if (agent.name === "notes")
+        }
+        if (agent.name === "notes") {
           return defineAgent({ ...agent, title: heading, ...(blocking && { sideA: { handler: "answer" } }) })
+        }
         return agent
       })
       const prompts = (setup.prompts ?? []).map((p) =>
@@ -530,7 +536,7 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
         const [existing] = yield* children
         expect.assert(existing)
         yield* settled(existing.reference)
-        expect(JSON.parse(existing.creation_arguments)).toEqual({ topic: "first chapter" })
+        expect(JSON.parse(existing.creation_arguments)).toStrictEqual({ topic: "first chapter" })
         destinationId = existing.reference
         armed = true
         const pending =
@@ -556,10 +562,10 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
           .map((r) => JSON.parse(r.payload))
         expect(admissions.at(-1)).toMatchObject({ content: "[redacted]" })
         if (continuation) {
-          expect(destination).toEqual(existing)
+          expect(destination).toStrictEqual(existing)
           expect(admissions).toHaveLength(2)
         } else {
-          expect(JSON.parse(destination.creation_arguments)).toEqual({ topic: "[redacted]" })
+          expect(JSON.parse(destination.creation_arguments)).toStrictEqual({ topic: "[redacted]" })
           expect(destination.title).toBe("[redacted]")
           expect(admissions).toHaveLength(1)
         }
@@ -568,13 +574,13 @@ for (const operation of ["schema default", "no schema", "create-as-continuation"
   )
 }
 
-for (const phase of ["before", "after"] as const)
+for (const phase of ["before", "after"] as const) {
   it.effect(`control C38: reports the durable update when the caller aborts in the ${phase} hook`, () => {
-    const entered = gate(),
-      finish = gate()
-    let messageId = "",
-      outcome: string | undefined,
-      returned: string | null | undefined
+    const entered = gate()
+    const finish = gate()
+    let messageId = ""
+    let outcome: string | undefined
+    let returned: string | null | undefined
     const pause = async () => {
       entered.release()
       await finish.opened
@@ -616,7 +622,7 @@ for (const phase of ["before", "after"] as const)
         yield* ThreadSupervisor.use((s) => s.abort(id))
         yield* TestClock.adjust("1 millis")
         const stored = yield* Effect.promise(() => own.getMessage(messageId))
-        expect({ outcome, returned, stored: stored?.content }).toEqual(
+        expect({ outcome, returned, stored: stored?.content }).toStrictEqual(
           phase === "before"
             ? { outcome: "HandleExpired", returned: undefined, stored: "old" }
             : { outcome: "done", returned: "new", stored: "new" },
@@ -627,3 +633,4 @@ for (const phase of ["before", "after"] as const)
       }
     }).pipe(Effect.provide(makeLayer(setup)))
   })
+}

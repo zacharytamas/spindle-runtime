@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
-import { external, INSTANCE_ORIGIN, type ThreadEnv } from "#runtime/store/model.ts"
+import { external, INSTANCE_ORIGIN } from "#runtime/store/model.ts"
+import type { ThreadEnv } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
@@ -17,7 +18,7 @@ const origins = (threadId: string) =>
     Effect.map(store.listEnv(threadId), (rows) => rows.map((row) => [row.name, row.origin] as const)),
   )
 
-const childOf = (parentId: string, transfers: ReadonlyArray<Omit<ThreadEnv, "transfer">>) =>
+const childOf = (parentId: string, transfers: readonly Omit<ThreadEnv, "transfer">[]) =>
   SubagentStore.use((store) =>
     store.create(
       parentId,
@@ -70,8 +71,8 @@ const olderWrites = (threadId: string) =>
       WHERE thread_id = ${threadId} ORDER BY name`
   })
 
-function keptOrigins() {
-  return Effect.gen(function* () {
+const keptOrigins = () =>
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     const { id } = yield* store.createThread({ agentId: "parent" })
     const child = yield* store.createThread({ agentId: "child", parentId: id })
@@ -94,7 +95,7 @@ function keptOrigins() {
       local,
       transferred: yield* origins(reference),
       unknown: yield* origins(grand.reference),
-    }).toEqual({
+    }).toStrictEqual({
       root: [["TOKEN", id]],
       propagated: [["TOKEN", id]],
       local: [["TOKEN", child.id]],
@@ -105,7 +106,6 @@ function keptOrigins() {
       unknown: [["LEGACY", null]],
     })
   }).pipe(Effect.provide(inMemory))
-}
 
 describe("environment row origins", () => {
   it.effect(
@@ -134,7 +134,7 @@ describe("environment row origins", () => {
         const rows = yield* Effect.forEach(["root", "child", "grandchild"], origins, { concurrency: 1 }).pipe(
           Effect.provide(opened(db, randomKey())),
         )
-        expect(rows).toEqual([
+        expect(rows).toStrictEqual([
           [["KEY", "root"]],
           [
             ["KEY", null],

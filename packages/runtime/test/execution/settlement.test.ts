@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Deferred, Effect, Fiber, Layer, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok, project, stubTool } from "#conformance/scenarios/harness.ts"
@@ -120,7 +121,7 @@ it.effect("an exiting abort followed by a holding abort leaves queued work for t
   )
 })
 
-for (const mode of ["abort", "terminate", "abort after provider failure"] as const)
+for (const mode of ["abort", "terminate", "abort after provider failure"] as const) {
   it.effect(`preserves the sender's outcome on ${mode} while committed metadata is pending`, () =>
     Effect.gen(function* () {
       const committed = yield* Deferred.make<boolean>()
@@ -167,8 +168,7 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
         const sent = yield* Effect.forkChild(sendMessage(id, "go"))
         yield* Effect.promise(() => entered.opened)
         expect(yield* Deferred.await(committed), "the scheduler is guarded through the return from commit").toBe(true)
-        if (mode === "terminate") yield* supervisor.control(id).terminate({ kind: "external" })
-        else yield* supervisor.abort(id)
+        yield* mode === "terminate" ? supervisor.control(id).terminate({ kind: "external" }) : supervisor.abort(id)
         if (mode === "abort after provider failure") {
           release.release()
           const { outcome, status } = yield* Fiber.join(sent)
@@ -187,6 +187,7 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
       )
     }),
   )
+}
 
 it.effect("a queue that repeatedly asks to continue without a delivery still lets the operator stop", () =>
   Effect.gen(function* () {
@@ -198,9 +199,15 @@ it.effect("a queue that repeatedly asks to continue without a delivery still let
         Effect.succeed({
           ...store,
           settle: (...args: Parameters<typeof store.settle>) => {
-            if (args[2].reason !== "awaiting_human") return store.settle(...args)
-            if (++attempts > 1000) return Effect.die("the stop fiber never ran")
-            if (attempts === 1) queueMicrotask(retrying.release)
+            if (args[2].reason !== "awaiting_human") {
+              return store.settle(...args)
+            }
+            if (++attempts > 1000) {
+              return Effect.die("the stop fiber never ran")
+            }
+            if (attempts === 1) {
+              queueMicrotask(retrying.release)
+            }
             return Effect.succeed("continue" as const)
           },
         }),
@@ -279,7 +286,7 @@ it.effect("a sender whose queued entry fails delivery learns that it was not del
 for (const [title, stop] of [
   ["rule 65: a sender whose claim first runs older work for the opposite side waits for its own delivery", false],
   ["rule 63: a sender reclaims its entry after older work on the opposite side stops cooperatively", true],
-] as const)
+] as const) {
   it.effect(title, () => {
     const providerA = new ScriptedProvider([
       { toolCalls: [{ id: "park", name: "park", arguments: {} }] },
@@ -328,13 +335,16 @@ for (const [title, stop] of [
       ),
     )
   })
+}
 
 it.effect("a forceTurn from a delivery to a human expires before queued work continues", () => {
   const hook = defineHook({
     hook: "after_create_message",
     id: "request_human",
     execute: async (state, message) => {
-      if (message.content === "for human") state.execution?.forceTurn("b")
+      if (message.content === "for human") {
+        state.execution?.forceTurn("b")
+      }
     },
   })
   const provider = new ScriptedProvider([{ text: "first step" }, { text: "second step" }])
@@ -387,8 +397,9 @@ it.effect("an abort observing a counted session cap preserves its reason, counte
     let observed = false
     const delivery = yield* supervisor.send(id, "go", {
       observe: (event) => {
-        if (event.type !== "trace" || event.entry.phase !== "stop" || event.entry.detail !== "max_session_turns")
+        if (event.type !== "trace" || event.entry.phase !== "stop" || event.entry.detail !== "max_session_turns") {
           return Effect.void
+        }
         observed = true
         return Effect.asVoid(supervisor.abort(id))
       },
@@ -403,7 +414,7 @@ it.effect("an abort observing a counted session cap preserves its reason, counte
       sessionTurns: row?.session_turns,
       pending: yield* RunStore.use((store) => store.queueLength(id)),
       requests: provider.requests.length,
-    }).toEqual({
+    }).toStrictEqual({
       observed: true,
       reason: "max_session_turns",
       storedReason: "max_session_turns",
@@ -433,7 +444,7 @@ it.effect("rule 64: a setup failure returns with the message still queued after 
       stillQueued: delivery.stillQueued,
       reason: delivery.outcome?.reason,
       pending: yield* RunStore.use((store) => store.queueLength(id)),
-    }).toEqual({
+    }).toStrictEqual({
       attempts: 1,
       stillQueued: true,
       reason: "fatal_error",
@@ -557,7 +568,7 @@ it.live("rule 64: an exiting abort before the drain returns the abort and leaves
       requests,
       pending,
       attempts,
-    }).toEqual({
+    }).toStrictEqual({
       aborted: true,
       stillQueued: true,
       reason: "aborted_by_user",
@@ -618,7 +629,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
       status: delivery.status.state,
       statusReason: delivery.status.reason,
       outcomeReason: delivery.outcome?.reason,
-    }).toEqual({
+    }).toStrictEqual({
       status: "failed",
       statusReason: "step_error",
       outcomeReason: "step_error",
@@ -629,7 +640,7 @@ it.live("rule 65: a sender behind older aborted work receives the successor's de
 for (const [title, terminate] of [
   ["rule 65: a waiting peer reads its delivery's settlement after a later run has failed", false],
   ["rule 65: a waiting peer reads its delivery's settlement even if the thread is later terminated", true],
-] as const)
+] as const) {
   it.effect(title, () => {
     const called = gate()
     const releaseModel = gate()
@@ -663,12 +674,17 @@ for (const [title, terminate] of [
       releaseModel.release()
       const delivered = yield* Fiber.join(first)
       expect(delivered.outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
-      if (terminate) yield* owner.control(id).terminate({ kind: "external" })
-      else expect((yield* owner.send(id, "third")).outcome?.reason).toBe("step_error")
+      if (terminate) {
+        yield* owner.control(id).terminate({ kind: "external" })
+      } else {
+        expect((yield* owner.send(id, "third")).outcome?.reason).toBe("step_error")
+      }
       resumeSender.release()
       const result = yield* Fiber.join(waiting)
-      expect(result.status).toEqual(delivered.status)
-      if (terminate) expect(result.stillQueued).toBeUndefined()
+      expect(result.status).toStrictEqual(delivered.status)
+      if (terminate) {
+        expect(result.stillQueued).toBeUndefined()
+      }
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -679,6 +695,7 @@ for (const [title, terminate] of [
       Effect.provide(Layer.merge(registryOf(project({ provider })), Layer.provideMerge(supervisorLayer(), inMemory))),
     )
   })
+}
 
 it.effect(
   "rule 63: a waiting sender reclaims after an older delivery stops its run before the first model step",
@@ -689,7 +706,9 @@ it.effect(
       hook: "after_create_message",
       id: "stop_first",
       execute: async (state, message) => {
-        if (message.content !== "first") return
+        if (message.content !== "first") {
+          return
+        }
         delivered.release()
         await queued.opened
         state.execution?.stop()
@@ -791,7 +810,7 @@ it.effect(
       const newer = yield* Effect.forkChild(peer.send(id, "third"))
       yield* Effect.promise(() => toolEntered.opened)
       resumePeer.release()
-      expect((yield* Fiber.join(waiting)).status).toEqual(delivered.status)
+      expect((yield* Fiber.join(waiting)).status).toStrictEqual(delivered.status)
 
       releaseTool.release()
       expect((yield* Fiber.join(newer)).outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
@@ -834,7 +853,9 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
     const supB = yield* Effect.provide(ThreadSupervisor, yield* Layer.build(supervisorLayer()))
     const first = yield* Effect.forkChild(supA.send(id, "first"))
     yield* Effect.promise(() => metaStarted.opened)
-    while ((yield* supA.status(id)).state === "running") yield* Effect.sleep("5 millis")
+    while ((yield* supA.status(id)).state === "running") {
+      yield* Effect.sleep("5 millis")
+    }
 
     const remote = yield* Effect.forkChild(
       supB.send(id, "from B").pipe(Effect.provide(registryOf(project({ provider: providerB })))),
@@ -856,7 +877,7 @@ it.live("a waiting send ignores a stale local execution whose flow_id does not m
     releaseRemote.release()
     const deliveredByB = yield* Fiber.join(remote)
     expect(deliveredByB.outcome).toMatchObject({ reason: "stop_on_response", steps: 2 })
-    expect((yield* Fiber.join(second)).status).toEqual(deliveredByB.status)
+    expect((yield* Fiber.join(second)).status).toStrictEqual(deliveredByB.status)
     expect(seenHolder).toMatchObject({ kind: "remote" })
 
     releaseMeta.release()

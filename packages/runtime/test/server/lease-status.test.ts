@@ -27,7 +27,7 @@ describe("status repair", () => {
       const status = (db: string, mode: string) => spindle(f.gate, ["status", id, "--db", db], options(id, mode))
       const control = yield* status(copy, "record")
       expect(yield* control.exit, control.err.join("\n")).toBe(0)
-      expect(control.out[0]).toMatch(/^failed execution_lost /)
+      expect(control.out[0]).toMatch(/^failed execution_lost /u)
       expect(yield* exists(f.at("repair-transaction"))).toBe(true)
 
       const reader = yield* status(f.db, "status")
@@ -40,7 +40,7 @@ describe("status repair", () => {
       expect(yield* stored(f.db, id)).toEqual(before)
       yield* touch(f.at("status-resume"))
       expect(yield* reader.exit, reader.err.join("\n")).toBe(0)
-      expect.soft(reader.out[0]).toMatch(/^running /)
+      expect.soft(reader.out[0]).toMatch(/^running /u)
       expect(yield* stored(f.db, id)).toEqual(before)
     }),
   )

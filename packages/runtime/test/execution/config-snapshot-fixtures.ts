@@ -6,7 +6,8 @@ import { PlatformLive, SqliteLive } from "#platform"
 import { commandRegistry } from "#runtime/cli/shared.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { asOpened, inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 export type Entry = "commandRegistry" | "Registry.layer" | "makeLayer"
@@ -31,11 +32,12 @@ const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
   for (const [kind, group] of Object.entries(definitions)) {
     const dir = `${root}/agents/${kind}`
     yield* fs.makeDirectory(dir, { recursive: true })
-    for (const name of Object.keys(group))
+    for (const name of Object.keys(group)) {
       yield* fs.writeFileString(
         `${dir}/${name}.mjs`,
         `export default globalThis[${JSON.stringify(key)}][${JSON.stringify(kind)}][${JSON.stringify(name)}]\n`,
       )
+    }
   }
   return root
 })
@@ -70,9 +72,12 @@ export const fromRegistry = <A, E, R>(
   stores = inMemory,
 ) =>
   Effect.gen(function* () {
-    if (entry === "makeLayer")
+    if (entry === "makeLayer") {
       return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
-    if (entry === "commandRegistry") return yield* onDisk(entry, setup, config, body, asOpened(stores))
+    }
+    if (entry === "commandRegistry") {
+      return yield* onDisk(entry, setup, config, body, asOpened(stores))
+    }
     return yield* onDisk(entry, setup, config, body, stores)
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
@@ -86,7 +91,7 @@ export const lockProbe = (filename: string) =>
     return () => {
       const acquired = run(Effect.result(peer`BEGIN IMMEDIATE`))
       if (Result.isFailure(acquired)) {
-        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/i)
+        expect(String(acquired.failure.cause.cause)).toMatch(/locked|busy/iu)
         return true
       }
       run(peer`ROLLBACK`)

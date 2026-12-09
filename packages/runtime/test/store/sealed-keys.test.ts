@@ -51,12 +51,14 @@ describe("file database key settings", () => {
           if (Result.isFailure(result)) {
             expect(result.failure._tag).toBe("InvalidEncryptionKey")
             const inline = config.get(direct)
-            if (inline && Result.isSuccess(inline) && inline.success)
+            if (inline && Result.isSuccess(inline) && inline.success) {
               expect(result.failure.message).not.toContain(inline.success)
+            }
             expect(result.failure.message).not.toContain(key)
           }
-          if (yield* fs.exists(db))
-            expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+          if (yield* fs.exists(db)) {
+            expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toStrictEqual([])
+          }
         }),
       ),
     )
@@ -79,8 +81,8 @@ describe("key file binding", () => {
             openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config))),
           ),
         )
-        expect(provider.startup.sort()).toEqual([direct, fromFile].sort())
-        expect(provider.late).toEqual([])
+        expect(provider.startup.toSorted()).toStrictEqual([direct, fromFile].toSorted())
+        expect(provider.late).toStrictEqual([])
         const row = yield* ThreadStore.use((s) => s.getEnv(id, "TOKEN")).pipe(Effect.provide(opened(db, key)))
         expect(row?.value).toBe("sealed fixture")
         const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
@@ -114,8 +116,8 @@ describe("CLI startup settings", () => {
             "--db",
             db,
           ]).pipe(Effect.provide(ConfigProvider.layer(config.config)))
-          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).sort()).toEqual(
-            [direct, fromFile].sort(),
+          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).toSorted()).toStrictEqual(
+            [direct, fromFile].toSorted(),
           )
           const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
           expect(tables, "run must bind the file to its startup key").toEqual([{ name: "binding" }])
@@ -124,7 +126,7 @@ describe("CLI startup settings", () => {
           ])
         }),
       ),
-    10000,
+    10_000,
   )
 })
 
@@ -135,9 +137,10 @@ const status = (db: string, key: string | undefined, file: string | undefined) =
 const refusedBeforeSchema = (db: string, result: Effect.Success<ReturnType<typeof status>>) =>
   Effect.gen(function* () {
     expect(result.code, result.err).not.toBe(0)
-    expect(result.err).toMatch(/encryption key/i)
-    if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db)))
-      expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toEqual([])
+    expect(result.err).toMatch(/encryption key/iu)
+    if (yield* FileSystem.FileSystem.use((fs) => fs.exists(db))) {
+      expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='threads'`)).toStrictEqual([])
+    }
   })
 
 describe("key settings at command startup", () => {
@@ -155,11 +158,12 @@ describe("key settings at command startup", () => {
             ThreadStore.pipe(Effect.provide(openDatabase(db, settings(undefined, pasted)))),
           )
           expect(refused._tag).toBe("InvalidEncryptionKey")
-          for (const text of [refused.message, String(refused), JSON.stringify(refused)])
+          for (const text of [refused.message, String(refused), JSON.stringify(refused)]) {
             expect(text).not.toContain(pasted)
+          }
         }),
       ),
-    15000,
+    15_000,
   )
 
   it.live(
@@ -175,7 +179,7 @@ describe("key settings at command startup", () => {
           expect(result.out + result.err).not.toContain(key)
         }),
       ),
-    15000,
+    15_000,
   )
 
   it.live(
@@ -190,6 +194,6 @@ describe("key settings at command startup", () => {
           expect(result.out + result.err).not.toContain(key)
         }),
       ),
-    15000,
+    15_000,
   )
 })

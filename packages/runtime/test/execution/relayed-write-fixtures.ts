@@ -1,5 +1,6 @@
 import { expect } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { BeginTransaction, SqlClient } from "effect/sql/SqlClient"
 import { ok } from "#conformance/scenarios/harness.ts"

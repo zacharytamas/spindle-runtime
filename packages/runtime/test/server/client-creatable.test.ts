@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { type AgentDefinition, defineAgent, defineHandler } from "@standardagents/spec"
+import { defineAgent, defineHandler } from "@standardagents/spec"
+import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { body, json } from "#runtime/test/server/app.ts"
@@ -41,8 +42,8 @@ const listed = Effect.gen(function* () {
   const client = yield* creationClient
   const r = yield* client.request("agents", { headers: client.headers })
   expect(r.status).toBe(200)
-  const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
-  return { ids: agents.map((agent) => agent.id).sort(), ...client }
+  const { agents } = (yield* json(r)) as { agents: readonly { id: string }[] }
+  return { ids: agents.map((agent) => agent.id).toSorted(), ...client }
 })
 
 describe("client creatable set", () => {

@@ -6,7 +6,8 @@ import * as Statement from "effect/sql/Statement"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -36,7 +37,9 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const sampleBytes = new TextEncoder().encode("hello")
     yield* files.writeFile(fileThread.id, parseFilePath("/seed.txt"), sampleBytes, "text/plain", undefined, external)
     const stream = yield* files.openStream(fileThread.id, parseFilePath("/seed.txt"), external)
-    if (stream === null) return yield* Effect.die("expected seeded file stream")
+    if (stream === null) {
+      return yield* Effect.die("expected seeded file stream")
+    }
     type Calls<Service> = Record<keyof Service, Effect.Effect<unknown, unknown>>
     type AllStoreOperations = { readonly [S in Stores as S["key"]]: Calls<S["Service"]> }
     const operations = {
@@ -153,8 +156,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         ),
         openStream: files.openStream(fileThread.id, parseFilePath("/seed.txt"), external),
         readChunk: files.readChunk(fileThread.id, parseFilePath("/seed.txt"), stream.contentId, 0, external),
-        findFiles: files.findFiles(fileThread.id, /.*/, external),
-        grepFiles: files.grepFiles(fileThread.id, /hello/, external),
+        findFiles: files.findFiles(fileThread.id, /.*/u, external),
+        grepFiles: files.grepFiles(fileThread.id, /hello/u, external),
         getFileStats: files.getFileStats(fileThread.id, external),
         moveFile: files.moveFile(fileThread.id, parseFilePath("/note.txt"), parseFilePath("/moved.txt"), external),
         unlinkFile: files.unlinkFile(fileThread.id, parseFilePath("/moved.txt"), external),
@@ -192,7 +195,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
       },
     } satisfies AllStoreOperations
 
-    for (const [service, methods] of Object.entries(operations))
+    for (const [service, methods] of Object.entries(operations)) {
       for (const [name, operation] of Object.entries(methods)) {
         const guarded: boolean[] = []
         const observe: Statement.Transformer = (statement, _sql, fiber) => {
@@ -207,5 +210,6 @@ it.effect("every store operation prevents scheduler yields while using the conne
         expect(guarded.length, `${service}.${name}`).toBeGreaterThan(0)
         expect(guarded, `${service}.${name}`).not.toContain(false)
       }
+    }
   }).pipe(Effect.provide(inMemory)),
 )

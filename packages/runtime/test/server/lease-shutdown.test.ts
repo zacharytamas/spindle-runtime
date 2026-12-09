@@ -2,9 +2,11 @@ import { describe, expect } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqliteLive } from "#platform"
-import { exists, query, type SpawnOptions, spindle, stored, touch, until } from "#runtime/test/cli/processes.ts"
+import { exists, query, spindle, stored, touch, until } from "#runtime/test/cli/processes.ts"
+import type { SpawnOptions } from "#runtime/test/cli/processes.ts"
 import { atGate, leases, leaseTest } from "#runtime/test/server/lease-fixtures.ts"
-import { type Files, listen, seed } from "#runtime/test/server/live.ts"
+import { listen, seed } from "#runtime/test/server/live.ts"
+import type { Files } from "#runtime/test/server/live.ts"
 
 const gated = {
   preload: decodeURIComponent(
@@ -45,13 +47,14 @@ describe("server lease shutdown", () => {
       yield* lock.unsafe("ROLLBACK")
       const refusal = server.err.join("\n")
       expect(code, refusal).toBe(1)
-      for (const left of [`its run on thread ${id} did not settle`, "its holder row remains", "its lease remains"])
+      for (const left of [`its run on thread ${id} did not settle`, "its holder row remains", "its lease remains"]) {
         expect(refusal).toContain(left)
+      }
       expect((yield* stored(f.db, id)).status).toEqual(["running", null])
       expect(yield* leases(f.db)).toMatchObject([{ pid: server.pid }])
       const status = yield* spindle(f.gate, ["status", id, "--db", f.db])
       expect(yield* status.exit, status.err.join("\n")).toBe(0)
-      expect(status.out[0]).toMatch(/^failed execution_lost /)
+      expect(status.out[0]).toMatch(/^failed execution_lost /u)
     }),
   )
 
@@ -63,8 +66,9 @@ describe("server lease shutdown", () => {
       const lock = Context.get(yield* Layer.build(Layer.fresh(SqliteLive({ filename: f.db }))), SqlClient)
       yield* lock.unsafe("BEGIN IMMEDIATE")
       yield* touch(f.at("shutdown-arm"))
-      for (const gate of ["check", "verify"])
+      for (const gate of ["check", "verify"]) {
         yield* Effect.addFinalizer(() => Effect.ignore(touch(f.at(`${gate}-resume`))))
+      }
       yield* server.signal("SIGTERM")
       // The check runs after every other finalizer of the supervisor, so the settlement has timed out under the lock.
       yield* atGate(server, f.at("check-ready"))
@@ -76,7 +80,7 @@ describe("server lease shutdown", () => {
       expect(yield* query(f.db, "SELECT id FROM holders WHERE pid=?", [server.pid])).toEqual([])
       const status = yield* spindle(f.gate, ["status", id, "--db", f.db])
       expect(yield* status.exit, status.err.join("\n")).toBe(0)
-      expect(status.out[0]).toMatch(/^failed execution_lost /)
+      expect(status.out[0]).toMatch(/^failed execution_lost /u)
       yield* touch(f.at("verify-resume"))
       const code = yield* server.exit
       expect(code, server.err.join("\n")).toBe(1)

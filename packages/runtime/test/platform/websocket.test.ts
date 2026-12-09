@@ -4,7 +4,8 @@ import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import type { Socket } from "effect/socket"
 import { HttpServerLive, outboundBytes, PlatformLive, platformName } from "#platform"
-import { connect, handshake, type Peer, upgrade } from "#runtime/test/server/socket.ts"
+import { connect, handshake, upgrade } from "#runtime/test/server/socket.ts"
+import type { Peer } from "#runtime/test/server/socket.ts"
 
 // M5-1, the WebSocket spike: an echo app served through HttpServerLive answers the brief's questions on each runtime.
 interface Opened {
@@ -18,22 +19,33 @@ const refusal = { error: { code: "unauthenticated", message: "Authentication req
 const echo = (opened: Queue.Queue<Opened>) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    if (request.url === "/refused") return HttpServerResponse.jsonUnsafe(refusal, { status: 401 })
-    if (request.headers.upgrade === undefined) return HttpServerResponse.text(`ok ${(yield* request.text).length}`)
+    if (request.url === "/refused") {
+      return HttpServerResponse.jsonUnsafe(refusal, { status: 401 })
+    }
+    if (request.headers.upgrade === undefined) {
+      return HttpServerResponse.text(`ok ${(yield* request.text).length}`)
+    }
     const socket = yield* request.upgrade
     const writer = yield* socket.writer
     const reader = yield* socket.reader
     yield* Queue.offer(opened, { request, writer })
     for (;;) {
-      for (const frame of yield* reader.pull) yield* writer.write(`${typeof frame}:${String(frame)}`)
+      for (const frame of yield* reader.pull) {
+        yield* writer.write(`${typeof frame}:${String(frame)}`)
+      }
     }
   }).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty()))
 
 type ServeOptions = Omit<Parameters<typeof HttpServerLive>[0], "port" | "host" | "gracefulShutdownTimeout">
-const serve = Effect.fn(function* (options: ServeOptions = { websocket: { maxPayload: 4096 } }) {
+const serve = Effect.fn(function* (options?: ServeOptions) {
   const opened = yield* Queue.unbounded<Opened>()
   const server = yield* Layer.build(
-    HttpServerLive({ port: 0, host: "127.0.0.1", gracefulShutdownTimeout: "1 second", ...options }),
+    HttpServerLive({
+      port: 0,
+      host: "127.0.0.1",
+      gracefulShutdownTimeout: "1 second",
+      ...(options ?? { websocket: { maxPayload: 4096 } }),
+    }),
   )
   yield* HttpServer.serveEffect(echo(opened)).pipe(Effect.provideContext(server))
   const address = HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address)
@@ -43,7 +55,9 @@ const serve = Effect.fn(function* (options: ServeOptions = { websocket: { maxPay
 const settles = (what: string, done: () => boolean) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 250; tries++) {
-      if (done()) return
+      if (done()) {
+        return
+      }
       yield* Effect.sleep("20 millis")
     }
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
@@ -56,7 +70,7 @@ const tcp = Effect.fn(function* (local: number, remote: number) {
   const fs = yield* FileSystem.FileSystem
   const hex = (port: number) => `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`
   if (yield* fs.exists("/proc/net/tcp")) {
-    const rows = (yield* fs.readFileString("/proc/net/tcp")).split("\n").map((row) => row.trim().split(/\s+/))
+    const rows = (yield* fs.readFileString("/proc/net/tcp")).split("\n").map((row) => row.trim().split(/\s+/u))
     const row = rows.find(([, from, to]) => from === hex(local) && to === hex(remote))
     expect.assert(row, `no row for ${local} to ${remote}`)
     const [send = "", receive = ""] = (row[4] ?? "").split(":")
@@ -67,8 +81,8 @@ const tcp = Effect.fn(function* (local: number, remote: number) {
   const lines = (yield* spawner.string(ChildProcess.make("lsof", ["-nP", `-iTCP:${local}`, "-T", "fq"]))).split("\n")
   const line = lines.find((text) => text.includes(`127.0.0.1:${local}->127.0.0.1:${remote} `))
   expect.assert(line, `no socket for ${local} to ${remote} in ${lines.join("\n")}`)
-  const queue = (name: string) => Number(new RegExp(`\\b${name}=(\\d+)`).exec(line)?.[1])
-  return { keepAlive: /\bKEEPALIVE\b/.test(line), sendQueue: queue("QS"), receiveQueue: queue("QR") }
+  const queue = (name: string) => Number(new RegExp(`\\b${name}=(\\d+)`, "u").exec(line)?.[1])
+  return { keepAlive: /\bKEEPALIVE\b/u.test(line), sendQueue: queue("QS"), receiveQueue: queue("QR") }
 })
 
 // Every byte sent is in one of four places: read by the client, in the client's receive queue, in the server's send
@@ -119,7 +133,7 @@ describe("a WebSocket served through HttpServerLive", () => {
       // The handshake offers permessage-deflate, and rule 29 turns it down.
       yield* peer.write(handshake("/"))
       const head = yield* peer.next()
-      expect(head).toMatchObject({ op: "head", head: expect.stringMatching(/^HTTP\/1\.1 101 /) })
+      expect(head).toMatchObject({ op: "head", head: expect.stringMatching(/^HTTP\/1\.1 101 /u) })
       expect(head.op === "head" && head.head.toLowerCase()).not.toContain("sec-websocket-extensions")
       yield* echoes(peer, "hi")
     }),
@@ -132,7 +146,7 @@ describe("a WebSocket served through HttpServerLive", () => {
       const peer = yield* connect(port)
       yield* peer.write(handshake("/refused"))
       const head = yield* peer.next()
-      expect(head).toMatchObject({ op: "head", head: expect.stringMatching(/^HTTP\/1\.1 401 /) })
+      expect(head).toMatchObject({ op: "head", head: expect.stringMatching(/^HTTP\/1\.1 401 /u) })
       expect(head.op === "head" && head.head.toLowerCase()).toContain("content-type: application/json")
       const closed = yield* peer.next()
       expect(closed.op === "closed" && JSON.parse(closed.rest)).toEqual(refusal)
@@ -168,17 +182,20 @@ describe("a WebSocket served through HttpServerLive", () => {
       const frame = "x".repeat(64 * 1024)
       // A server frame of 64 KiB has a 10-byte header: 2 bytes, then the payload length in 8.
       const wire = frame.length + 10
-      const counts: Array<number> = []
+      const counts: number[] = []
       const send = Effect.andThen(
         writer.write(frame),
         Effect.sync(() => counts.push(outboundBytes(request))),
       )
-      while (counts.length < 256 && (counts.at(-1) ?? 0) < 1024 * 1024) yield* send
+      while (counts.length < 256 && (counts.at(-1) ?? 0) < 1024 * 1024) {
+        yield* send
+      }
       const growing = counts.slice(counts.findIndex((count) => count > 0))
       expect(growing.at(-1)).toBeGreaterThanOrEqual(1024 * 1024)
       // Bun's count can fall while its kernel still takes bytes, so only Node's must rise with every frame.
-      if (platformName === "node")
+      if (platformName === "node") {
         expect(growing.filter((count, at) => at > 0 && count <= (growing[at - 1] ?? 0))).toEqual([])
+      }
       yield* matchesKernel({
         port,
         peerPort: peer.port,
@@ -190,7 +207,9 @@ describe("a WebSocket served through HttpServerLive", () => {
       expect(outboundBytes(other.request)).toBe(0)
       yield* echoes(reading, "still reading")
       yield* peer.resume
-      for (const _ of counts) expect(yield* peer.next()).toEqual({ op: "frame", opcode: 1, text: frame })
+      for (const _ of counts) {
+        expect(yield* peer.next()).toEqual({ op: "frame", opcode: 1, text: frame })
+      }
       yield* settles("the outbound count to reach 0", () => outboundBytes(request) === 0)
     }),
   )

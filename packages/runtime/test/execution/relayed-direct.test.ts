@@ -15,9 +15,9 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C24: an idle target runs once and busy or terminated targets reject before entry", () => {
-  const entered = gate(),
-    release = gate(),
-    calls: string[] = []
+  const entered = gate()
+  const release = gate()
+  const calls: string[] = []
   const hold = defineTool({
     description: "Identify the claimed target",
     execute: async (s) => {
@@ -37,11 +37,11 @@ it.effect("C24: an idle target runs once and busy or terminated targets reject b
     } finally {
       release.release()
     }
-    expect(yield* Effect.promise(() => pending)).toEqual(ok(ref))
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok(ref))
     expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
     yield* Effect.promise(() => own.terminate())
     expect(yield* Effect.promise(() => attempt(() => live.invokeTool("hold", {})))).toBe("ThreadTerminated")
-    expect(calls).toEqual([ref])
+    expect(calls).toStrictEqual([ref])
   }).pipe(Effect.provide(treeSetup({}, { tools: { hold } }).layer))
 })
 
@@ -65,7 +65,7 @@ it.effect("C24: classified arguments reject before a claim and public arguments 
       await attempt(() => live.invokeTool("record", { note: secret })),
       await attempt(() => live.invokeTool("record", { note: "safe", [secret]: true })),
     ])
-    expect({ refused, claims: yield* sql`SELECT * FROM claims`, seen }).toEqual({
+    expect({ refused, claims: yield* sql`SELECT * FROM claims`, seen }).toStrictEqual({
       refused: ["SecretInArguments", "SecretInArguments"],
       claims: [],
       seen: [],
@@ -78,15 +78,15 @@ it.effect("C24: classified arguments reject before a claim and public arguments 
         return { pending }
       }),
     )
-    expect(yield* Effect.promise(() => pending)).toEqual(ok("original"))
-    expect(seen).toEqual([{ note: "original" }])
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("original"))
+    expect(seen).toStrictEqual([{ note: "original" }])
     expect(yield* sql`SELECT * FROM claims WHERE id=${ref}`).toEqual([{ id: ref }])
   }).pipe(Effect.provide(treeSetup({}, { tools: { record } }).layer))
 })
 
 it.effect("C36: a classification made during handoff preflight prevents the arguments commit", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const schema = z.object({
     note: z.string().refine(async (v) => {
       if (v === secret) {
@@ -174,8 +174,8 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
   const stores = Layer.effect(
     RunStore,
     Effect.gen(function* () {
-      const runs = yield* RunStore,
-        threads = yield* ThreadStore
+      const runs = yield* RunStore
+      const threads = yield* ThreadStore
       return {
         ...runs,
         claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
@@ -192,22 +192,22 @@ it.effect("C15: a handoff between the uses check and claim cannot substitute a d
   return Effect.gen(function* () {
     const { root, ref } = yield* family
     const allowed = yield* Effect.promise(() => root.invokeTool("relay", {}))
-    expect(allowed).toEqual(ok("allowed"))
+    expect(allowed).toStrictEqual(ok("allowed"))
     switchOnClaim = ref
     const refused = yield* Effect.promise(() => root.invokeTool("relay", {}))
     expect(refused).toMatchObject({ status: "error", error: expect.stringContaining("uses") })
     expect(yield* row(ref)).toMatchObject({ agent_id: "changed/owner", run_state: "idle", run_reason: "direct_tool" })
-    expect(calls).toEqual(["allowed"])
+    expect(calls).toStrictEqual(["allowed"])
   }).pipe(Effect.provide(makeLayer({ ...setup, packages: [packed] }, { stores })))
 })
 
 // Fix round 1, S7: each link carries its thread's known declarations. A direct run on the middle thread is a new writer,
 // and its write to the root still classifies the first caller's text row by the name that caller declares secret.
 it.effect("C36: a new writer keeps the declared secret names of earlier chain links", () => {
-  const entered = gate(),
-    finish = gate()
-  const label = "classification-fixture",
-    setting = "CHILD_LABEL"
+  const entered = gate()
+  const finish = gate()
+  const label = "classification-fixture"
+  const setting = "CHILD_LABEL"
   const post = defineTool({
     description: "Send a notice to the root",
     execute: async (s) => {
@@ -252,8 +252,8 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
     } finally {
       finish.release()
     }
-    expect(yield* Effect.promise(() => pending)).toEqual(ok("sent"))
-    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["notice [redacted]"])
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("sent"))
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual(["notice [redacted]"])
   }).pipe(Effect.provide(makeLayer(project)))
 })
 
@@ -261,11 +261,12 @@ it.effect("C36: a new writer keeps the declared secret names of earlier chain li
 // for it and its current agent's. The child's tool declares a variable its agent does not, and a crossing back to the
 // child keeps that declaration, so a text value under the name is refused in the acknowledgement it carries.
 it.effect("C36: a crossing back to an earlier writer keeps its tool-only declaration", () => {
-  const entered = gate(),
-    finish = gate()
-  const name = "OPTIONAL_MARKER",
-    sample = "review-fixture"
-  let classified: boolean | undefined, refusal: string | undefined
+  const entered = gate()
+  const finish = gate()
+  const name = "OPTIONAL_MARKER"
+  const sample = "review-fixture"
+  let classified: boolean | undefined
+  let refusal: string | undefined
   const stores = Layer.effect(
     RunStore,
     Effect.gen(function* () {
@@ -313,7 +314,7 @@ it.effect("C36: a crossing back to an earlier writer keeps its tool-only declara
     } finally {
       finish.release()
     }
-    expect(yield* Effect.promise(() => pending)).toEqual(ok("sent"))
-    expect({ classified, refusal }).toEqual({ classified: true, refusal: "SecretInValue" })
+    expect(yield* Effect.promise(() => pending)).toStrictEqual(ok("sent"))
+    expect({ classified, refusal }).toStrictEqual({ classified: true, refusal: "SecretInValue" })
   }).pipe(Effect.provide(makeLayer(project, { stores })))
 })

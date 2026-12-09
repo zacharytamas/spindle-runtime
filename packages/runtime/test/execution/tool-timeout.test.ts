@@ -1,9 +1,12 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { Clock, Duration, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { gate, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { gate, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { SqliteLive } from "#platform"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -24,7 +27,7 @@ const elapsed = TestClock.adjust(limit)
 const messages = (id: string) =>
   MessageStore.use((store) => store.getMessages(id, { order: "asc", includeSilent: true }))
 
-function waitingTool() {
+const waitingTool = () => {
   const entered = gate()
   const leave = gate()
   let state: ThreadState
@@ -40,10 +43,10 @@ function waitingTool() {
   return { tool, entered, leave, state: () => state }
 }
 
-function fixture(
+const fixture = (
   tools: Setup["tools"],
   options: { steps?: ScriptStep[]; hooks?: Setup["hooks"]; limited?: boolean } = {},
-) {
+) => {
   const provider = new ScriptedProvider(options.steps ?? [{ toolCalls: [call] }, { text: "done" }])
   const registry = registryOf(
     project({ provider, tools, hooks: options.hooks, prompt: { hooks: options.hooks?.map((hook) => hook.id) ?? [] } }),
@@ -127,13 +130,13 @@ it.effect("passes timeout errors through the failure, storage and done hooks and
       function: { name: "wait", arguments: JSON.stringify(call.arguments) },
     }
     const handled = { status: "error", error: "handled" }
-    expect(events).toEqual([
+    expect(events).toStrictEqual([
       ["start", call.id, undefined],
       ["failure", received, { status: "error", error: timeout }],
       ["store", received, handled],
       ["done", received, handled],
     ])
-    expect(outcome?.trace.filter((e) => e.step === 1 && ["tools", "persist-results"].includes(e.phase))).toEqual([
+    expect(outcome?.trace.filter((e) => e.step === 1 && ["tools", "persist-results"].includes(e.phase))).toStrictEqual([
       { step: 1, phase: "tools", detail: "wait first" },
       { step: 1, phase: "persist-results", detail: "first error" },
     ])
@@ -175,14 +178,14 @@ it.effect("starts each sibling deadline at execute after hooks and continues the
     yield* TestClock.adjust("9 millis")
     second.leave.release()
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual([
+    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toStrictEqual([
       timeout,
       "returned",
     ])
   }).pipe(Effect.provide(live))
 })
 
-for (const late of ["return", "reject"] as const)
+for (const late of ["return", "reject"] as const) {
   it.effect(
     `refuses writes from the expired handle and ignores a late ${late} without another hook, trace or result`,
     () => {
@@ -203,7 +206,9 @@ for (const late of ["return", "reject"] as const)
         execute: async (state: ThreadState) => {
           await wait.tool.execute(state)
           finished.release()
-          if (late === "reject") throw new Error("late rejection")
+          if (late === "reject") {
+            throw new Error("late rejection")
+          }
           return ok("late success")
         },
       })
@@ -231,19 +236,21 @@ for (const late of ["return", "reject"] as const)
           () => handle.queueMessage({ role: "user", content: "late" }),
           () => handle.setValue("late", true),
           () => handle.terminate(),
-        ])
+        ]) {
           yield* Effect.promise(() => expect(write()).rejects.toMatchObject({ _tag: "HandleExpired" }))
+        }
         wait.leave.release()
         yield* waitFor(finished)
         yield* Effect.yieldNow
-        expect(yield* snapshot).toEqual(before)
-        expect(outcome?.trace).toEqual(trace)
-        expect(hooksSeen).toEqual([call.id])
+        expect(yield* snapshot).toStrictEqual(before)
+        expect(outcome?.trace).toStrictEqual(trace)
+        expect(hooksSeen).toStrictEqual([call.id])
       }).pipe(Effect.ensuring(Effect.sync(wait.leave.release)), Effect.provide(live))
     },
   )
+}
 
-for (const mode of ["stop", "abort", "terminate", "exit"] as const)
+for (const mode of ["stop", "abort", "terminate", "exit"] as const) {
   it.effect(`releases the tool hold so ${mode} can settle with the tool still pending`, () => {
     const wait = waitingTool()
     const next = gate()
@@ -265,13 +272,16 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const)
       const { id, sent } = yield* start
       const supervisor = yield* ThreadSupervisor
       yield* waitFor(wait.entered)
-      if (mode === "stop") yield* supervisor.stop(id)
+      if (mode === "stop") {
+        yield* supervisor.stop(id)
+      }
       yield* elapsed
       expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
       if (mode !== "stop") {
         yield* waitFor(next)
-        if (mode === "terminate") yield* supervisor.control(id).terminate({ kind: "external" })
-        else yield* supervisor.abort(id, mode === "exit")
+        yield* mode === "terminate"
+          ? supervisor.control(id).terminate({ kind: "external" })
+          : supervisor.abort(id, mode === "exit")
       }
       expect((yield* Fiber.join(sent)).status.state).toBe("idle")
     }).pipe(
@@ -284,6 +294,7 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const)
       Effect.provide(live),
     )
   })
+}
 
 it.effect("keeps the deadline during an abort and delivers the waiting line only after it expires", () => {
   const wait = waitingTool()
@@ -344,7 +355,7 @@ it.effect("creates no tool timer without a limit and schedules one when a limit 
         expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(
           limited ? timeout : "returned",
         )
-        expect(sleeps.filter((ms) => ms !== 250)).toEqual(limited ? [10] : [])
+        expect(sleeps.filter((ms) => ms !== 250)).toStrictEqual(limited ? [10] : [])
       }).pipe(
         Effect.provide(live),
         Effect.provideService(Clock.Clock, {
@@ -380,7 +391,7 @@ it.effect("leaves the execution abort signal live for a sibling after a tool tim
     yield* elapsed
     wait.leave.release()
     yield* Fiber.join(sent)
-    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toEqual([
+    expect((yield* messages(id)).messages.filter((m) => m.role === "tool").map((m) => m.content)).toStrictEqual([
       timeout,
       "true",
     ])
@@ -432,7 +443,7 @@ it.effect("refuses a write at commit when its tool times out inside the message 
     leave.release()
     yield* Effect.promise(() => expect(write).rejects.toMatchObject({ _tag: "HandleExpired" }))
     yield* Fiber.join(sent)
-    expect((yield* messages(id)).messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual(["go"])
+    expect((yield* messages(id)).messages.filter((m) => m.role === "user").map((m) => m.content)).toStrictEqual(["go"])
   }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(live))
 })
 
@@ -473,14 +484,18 @@ it.effect("refuses a tool write past its deadline even before the event loop can
   }),
 )
 
-function nestedFixture(options: { awaitInner?: boolean; fail?: boolean } = {}) {
+const nestedFixture = (options: { awaitInner?: boolean; fail?: boolean } = {}) => {
   const inner = waitingTool()
   const outer = defineTool({
     description: "Start the inner tool",
     execute: async (state: ThreadState) => {
       const pending = state.invokeTool("inner", {})
-      if (options.awaitInner) await pending
-      else void pending.catch(() => {}) // Aborting the flow interrupts invokeTool.
+      if (options.awaitInner) {
+        await pending
+      } else {
+        // Aborting the flow interrupts invokeTool.
+        void pending.catch(() => {})
+      }
       return ok("outer returned")
     },
   })
@@ -546,14 +561,16 @@ it.effect("a stop taken during the wait keeps the run's outcome and leaves queue
   }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
 })
 
-for (const fail of [false, true])
+for (const fail of [false, true]) {
   it.effect(
     `keeps the ${fail ? "failure" : "successful outcome"} and history when a nested tool delays settlement`,
     () => {
       const snapshot = (hold: boolean) => {
         const { inner, live } = nestedFixture({ fail })
         return Effect.gen(function* () {
-          if (!hold) inner.leave.release()
+          if (!hold) {
+            inner.leave.release()
+          }
           const { id, sent } = yield* start
           const supervisor = yield* ThreadSupervisor
           yield* waitFor(inner.entered)
@@ -567,25 +584,31 @@ for (const fail of [false, true])
           const rows = (yield* messages(id)).messages
           expect(status.reason).toBe(fail ? "step_error" : "stop_on_response")
           expect(outcome?.steps).toBe(fail ? 1 : 2)
-          if (fail) expect(outcome?.error).toMatchObject({ message: "rejected", code: "invalid_request" })
+          if (fail) {
+            expect(outcome?.error).toMatchObject({ message: "rejected", code: "invalid_request" })
+          }
           return {
             ...outcome,
             threadId: undefined,
             flowId: undefined,
-            trace: outcome?.trace.map(({ detail, ...entry }) => ({
-              ...entry,
-              detail: rows.reduce((text, row, i) => text.replaceAll(row.id, `message-${i}`), detail),
-            })),
+            trace: outcome?.trace.map(({ detail, ...entry }) => {
+              let normalized = detail
+              for (const [i, row] of rows.entries()) {
+                normalized = normalized.replaceAll(row.id, `message-${i}`)
+              }
+              return { ...entry, detail: normalized }
+            }),
             messages: rows.map(({ id, created_at, ...row }) => row),
           }
         }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
       }
       return Effect.gen(function* () {
         const control = yield* snapshot(false)
-        expect(yield* snapshot(true)).toEqual(control)
+        expect(yield* snapshot(true)).toStrictEqual(control)
       })
     },
   )
+}
 
 it.effect("concurrent nested tools expire at their own or their parent deadline", () => {
   const short = waitingTool()
@@ -614,7 +637,7 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
     yield* TestClock.adjust("4 millis")
     yield* Effect.promise(() => short.state().setValue("short", "live"))
     yield* TestClock.adjust("1 millis")
-    expect(yield* Effect.promise(() => shortResult)).toEqual({
+    expect(yield* Effect.promise(() => shortResult)).toStrictEqual({
       status: "error",
       error: "Tool short timed out after 5ms",
     })
@@ -644,7 +667,7 @@ it.effect("concurrent nested tools expire at their own or their parent deadline"
   )
 })
 
-for (const deadline of ["general", "inner", "outer"] as const)
+for (const deadline of ["general", "inner", "outer"] as const) {
   it.effect(`bounds each nested callback with the ${deadline} limit`, () => {
     const { inner, live } = nestedFixture({ awaitInner: deadline === "outer" })
     return Effect.gen(function* () {
@@ -671,11 +694,12 @@ for (const deadline of ["general", "inner", "outer"] as const)
         inner.leave.release()
       }
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
-      expect(held).toEqual(["tool inner"])
+      expect(held).toStrictEqual(["tool inner"])
     }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
   })
+}
 
-for (const abort of [false, true])
+for (const abort of [false, true]) {
   it.effect(
     `a nested write's hook ${abort ? "keeps the abort hold until exit" : "expires at its default deadline"}`,
     () => {
@@ -711,7 +735,9 @@ for (const abort of [false, true])
           }),
         )
         expect(yield* Effect.promise(() => held.promise)).toBe("hook paused")
-        if (abort) yield* supervisor.abort(id)
+        if (abort) {
+          yield* supervisor.abort(id)
+        }
         yield* TestClock.adjust("29999 millis")
         expect((yield* supervisor.status(id)).state).toBe("running")
         yield* TestClock.adjust("1 millis")
@@ -724,9 +750,10 @@ for (const abort of [false, true])
       }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(live))
     },
   )
+}
 
 // M1c-4 rule 4: an abort that reaches a run in its wait for callbacks keeps the end the step loop returned.
-for (const exiting of [false, true])
+for (const exiting of [false, true]) {
   it.effect(
     `an abort ${exiting ? "from an orderly exit" : "that holds"} in a failed step's wait keeps the step's error`,
     () => {
@@ -740,7 +767,9 @@ for (const exiting of [false, true])
         const settlement = yield* supervisor.abort(id, exiting)
         yield* TestClock.adjust(0)
         expect(inner.state().execution?.abortSignal.aborted).toBe(true)
-        if (!exiting) expect(settlement?.isDone()).toBe(false)
+        if (!exiting) {
+          expect(settlement?.isDone()).toBe(false)
+        }
         inner.leave.release()
         expect((yield* Fiber.join(sent)).outcome).toMatchObject({
           status: "failed",
@@ -752,6 +781,7 @@ for (const exiting of [false, true])
       }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
     },
   )
+}
 
 const queueBehind = (id: string) =>
   Effect.flatMap(ThreadSupervisor, (supervisor) =>
@@ -820,7 +850,7 @@ it.effect("an abort in a successful run's wait runs queued work in a fresh flow 
 })
 
 // M1c-4 rule 3: a nested call is pending from the call to invokeTool, which covers its argument validation.
-function validatingTool() {
+const validatingTool = () => {
   const validating = gate()
   const proceed = gate()
   const entered = gate()
@@ -877,7 +907,7 @@ it.effect("holds the run for a nested tool that is still validating its argument
     yield* Effect.raceFirst(waitFor(holding), Effect.asVoid(Fiber.await(sent)))
     inner.proceed.release()
     const { outcome } = yield* Fiber.join(sent)
-    expect(held).toEqual(["tool inner"])
+    expect(held).toStrictEqual(["tool inner"])
     expect(outcome?.reason).toBe("stop_on_response")
     expect(inner.wrote()).toBe("stored")
     expect(yield* ThreadStore.use((store) => store.getValue(id, "inner-ran"))).toBe(true)
@@ -906,7 +936,7 @@ it.effect("a nested call that an abort reaches during validation resolves as not
     yield* TestClock.adjust(0)
     inner.proceed.release()
     expect((yield* Fiber.join(sent)).outcome?.reason).toBe("aborted_by_user")
-    expect(seen).toEqual({ resolved: notRun })
+    expect(seen).toStrictEqual({ resolved: notRun })
     expect(inner.wrote()).toBeUndefined()
   }).pipe(Effect.ensuring(Effect.sync(inner.proceed.release)), Effect.provide(live))
 })
@@ -953,7 +983,7 @@ it.effect("an aborted nested call gives its result while its live validator stil
     const supervisor = yield* ThreadSupervisor
     yield* waitFor(inner.validating)
     yield* supervisor.abort(id)
-    expect(yield* Effect.promise(() => resolved.promise)).toEqual(notRun)
+    expect(yield* Effect.promise(() => resolved.promise)).toStrictEqual(notRun)
     yield* TestClock.adjust(0)
     expect((yield* supervisor.status(id)).state).toBe("running")
     inner.proceed.release()

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { DecisionRequest, DecisionResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
-import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import type { DecisionStep } from "#conformance/ScriptedDecisionProvider.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import {
   adapter,
@@ -19,7 +20,7 @@ const field = `prefix-${marker}`
 const keyed = { [field]: "ordinary value" }
 
 // Include non-enumerable Error text and nested causes in what the rejection discloses to the caller.
-function refusal(error: unknown, value: string) {
+const refusal = (error: unknown, value: string) => {
   const visible = JSON.stringify(error, (_, item) =>
     item instanceof Error
       ? { ...item, name: item.name, message: item.message, stack: item.stack, cause: item.cause }
@@ -38,7 +39,7 @@ const observed = (call: Promise<unknown>, value: string) =>
     (error: unknown) => refusal(error, value),
   )
 
-function unsafeRequests(): Record<string, DecisionRequest> {
+const unsafeRequests = (): Record<string, DecisionRequest> => {
   const req = requestFor()
   const { route, ready, grade } = req.questions
   return {
@@ -63,7 +64,7 @@ describe("decision request", () => {
         observed(state.decide({ ...requestFor(`seen ${marker}`), provider: provider.factory }), marker),
       )
       const requests = provider.requests.map(({ request: { signal: _, ...request } }) => request)
-      expect({ outcome, requests }).toEqual({ outcome: "returned", requests: [requestFor("seen [redacted]")] })
+      expect({ outcome, requests }).toStrictEqual({ outcome: "returned", requests: [requestFor("seen [redacted]")] })
     }).pipe(Effect.provide(decisionLayer)),
   )
 
@@ -82,7 +83,7 @@ describe("decision request", () => {
   )
 })
 
-function unsafeReceipts(value: string): Record<string, DecisionStep> {
+const unsafeReceipts = (value: string): Record<string, DecisionStep> => {
   const result = answer()
   const { grade, route } = result.answers
   const withAnswer = (answers: DecisionResult["answers"]) => ({ ...result, answers: { ...result.answers, ...answers } })
@@ -104,7 +105,7 @@ function unsafeReceipts(value: string): Record<string, DecisionStep> {
   }
 }
 
-async function checkReceipts(state: ThreadState, value: string) {
+const checkReceipts = async (state: ThreadState, value: string) => {
   for (const [name, step] of Object.entries(unsafeReceipts(value))) {
     const provider = new ScriptedDecisionProvider([step])
     const result = await observed(state.decide(optionsFor(provider.factory)), value)
@@ -115,7 +116,7 @@ async function checkReceipts(state: ThreadState, value: string) {
 // Fix round 1, F4: a whole string or key equal to a classified value is refused whatever its length.
 const short = "fx-7chr"
 
-function shortReceipts(): Record<string, DecisionStep> {
+const shortReceipts = (): Record<string, DecisionStep> => {
   const result = answer()
   return {
     "short field": { ...result, metadata: { label: short } },
@@ -126,7 +127,7 @@ function shortReceipts(): Record<string, DecisionStep> {
 
 // Fix round 2, F4: a short value the request supplied is exempt only where the answer echoes it. Elsewhere, and in a
 // provider's error, an exact match is refused.
-function outOfPlace(): Record<string, DecisionStep> {
+const outOfPlace = (): Record<string, DecisionStep> => {
   const result = answer()
   return {
     "option key in metadata": { ...result, metadata: { note: "left" } },
@@ -137,8 +138,8 @@ function outOfPlace(): Record<string, DecisionStep> {
   }
 }
 
-function outOfPlaceRefusals() {
-  return Effect.gen(function* () {
+const outOfPlaceRefusals = () =>
+  Effect.gen(function* () {
     const state = yield* resting
     const seen = yield* Effect.promise(async () => {
       await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
@@ -151,14 +152,13 @@ function outOfPlaceRefusals() {
       outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
       return outcomes
     })
-    expect(seen).toEqual({
+    expect(seen).toStrictEqual({
       "option key in metadata": refused,
       "answer kind in metadata": refused,
       "option key as the provider's error": refused,
       echoed: answer(),
     })
   }).pipe(Effect.provide(decisionLayer))
-}
 
 // Fix round 3, F4 and F8: what a result holds that is not plain JSON data. Each held a classified value or a short
 // option key that the round-2 walk either missed or read, and none can be returned as the caller would read it.
@@ -179,7 +179,7 @@ class SealedTrace {
   }
 }
 
-function notJson(value: string): Record<string, unknown> {
+const notJson = (value: string): Record<string, unknown> => {
   const result = answer()
   const { route, grade } = result.answers
   const meta = (metadata: unknown) => ({ ...result, metadata })
@@ -217,8 +217,8 @@ function notJson(value: string): Record<string, unknown> {
   }
 }
 
-function notJsonRefusals() {
-  return Effect.gen(function* () {
+const notJsonRefusals = () =>
+  Effect.gen(function* () {
     const state = yield* resting
     const cases = notJson(marker)
     const seen = yield* Effect.promise(async () => {
@@ -239,14 +239,13 @@ function notJsonRefusals() {
       disclosesSecret: false,
       message: "The decision provider returned a value that is not plain JSON data",
     }
-    expect(seen).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, fixed])))
+    expect(seen).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, fixed])))
   }).pipe(Effect.provide(decisionLayer))
-}
 
 // Fix round 3, F4: an answer echoes only the fields of its own kind. A choice field on a score answer, or a legend on a
 // choice answer, is an extension, so a short value there is refused even when it is one of the question's ids.
-function otherKindFields() {
-  return Effect.gen(function* () {
+const otherKindFields = () =>
+  Effect.gen(function* () {
     const state = yield* resting
     const result = answer()
     const { route, grade } = result.answers
@@ -259,17 +258,20 @@ function otherKindFields() {
       await state.setEnv("SHORT_SIDE", "left", { type: "secret" })
       await state.setEnv("SHORT_LEVEL", "0", { type: "secret" })
       const outcomes: Record<string, unknown> = {}
-      for (const [name, step] of Object.entries(cases))
+      for (const [name, step] of Object.entries(cases)) {
         outcomes[name] = await observed(state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)), "left")
+      }
       outcomes.echoed = await state.decide(optionsFor(new ScriptedDecisionProvider([answer()]).factory))
       return outcomes
     })
-    expect(seen).toEqual({ ...Object.fromEntries(Object.keys(cases).map((name) => [name, refused])), echoed: answer() })
+    expect(seen).toStrictEqual({
+      ...Object.fromEntries(Object.keys(cases).map((name) => [name, refused])),
+      echoed: answer(),
+    })
   }).pipe(Effect.provide(decisionLayer))
-}
 
-function bothSides() {
-  return Effect.gen(function* () {
+const bothSides = () =>
+  Effect.gen(function* () {
     const root = yield* resting
     // The seeded child starts with no inherited rows. Each value is known on only one side.
     yield* Effect.promise(() => classify(root, marker))
@@ -292,16 +294,15 @@ function bothSides() {
         },
       ])
       const result = await observed(relay.decide(optionsFor(provider.factory)), late)
-      expect({ result, requests: provider.requests.length }, "target classified during dispatch").toEqual({
+      expect({ result, requests: provider.requests.length }, "target classified during dispatch").toStrictEqual({
         result: refused,
         requests: 1,
       })
     })
   }).pipe(Effect.provide(treeSetup().layer))
-}
 
-function sourceRows() {
-  return Effect.gen(function* () {
+const sourceRows = () =>
+  Effect.gen(function* () {
     const { own, ref } = yield* family
     const other = yield* stateAtRest(ref)
     const relay = yield* Effect.promise(() => own.getParentThread())
@@ -320,17 +321,16 @@ function sourceRows() {
       const sent = await observed(relay.decide({ ...requestFor(`seen ${before}`), provider: provider.factory }), before)
       return { sent, returned: await observed(relay.decide(optionsFor(provider.factory)), during) }
     })
-    expect({ outcomes, context: provider.requests[0]?.request.context }).toEqual({
+    expect({ outcomes, context: provider.requests[0]?.request.context }).toStrictEqual({
       outcomes: { sent: "returned", returned: refused },
       context: requestFor("seen [redacted]").context,
     })
   }).pipe(Effect.provide(treeSetup().layer))
-}
 
 // Fix round 3, F4: a short classified value comes back as the selected choice only when the caller supplied that exact
 // option key. One the provider added to its own request is refused.
-function suppliedEcho() {
-  return Effect.gen(function* () {
+const suppliedEcho = () =>
+  Effect.gen(function* () {
     const state = yield* resting
     const base = answer()
     const clean = { ...base, metadata: { trace: { label: "public" }, note: `a ${short} b` } }
@@ -340,7 +340,9 @@ function suppliedEcho() {
     }
     const added = adapter(({ questions }) => {
       const { route } = questions
-      if (route?.type === "choice") route.options[short] = null
+      if (route?.type === "choice") {
+        route.options[short] = null
+      }
       return structuredClone(echoed)
     })
     const provider = new ScriptedDecisionProvider([clean, echoed])
@@ -358,9 +360,8 @@ function suppliedEcho() {
         added: await observed(state.decide(optionsFor(added)), short),
       }
     })
-    expect(results).toEqual({ clean, supplied: echoed, added: refused })
+    expect(results).toStrictEqual({ clean, supplied: echoed, added: refused })
   }).pipe(Effect.provide(decisionLayer))
-}
 
 describe("decision receipt", () => {
   it.effect("refuses a short supplied value outside its echo position", outOfPlaceRefusals)

@@ -1,14 +1,14 @@
-import {
-  type DecideOptions,
-  type DecisionProviderFactory,
-  type DecisionQuestion,
-  type DecisionQuestions,
-  type DecisionRequest,
-  type DecisionResult,
-  defineTool,
-  type ThreadState,
-  type ToolDefinition,
-  type ToolResult,
+import { defineTool } from "@standardagents/spec"
+import type {
+  DecideOptions,
+  DecisionProviderFactory,
+  DecisionQuestion,
+  DecisionQuestions,
+  DecisionRequest,
+  DecisionResult,
+  ThreadState,
+  ToolDefinition,
+  ToolResult,
 } from "@standardagents/spec"
 import { Effect } from "effect"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
@@ -20,6 +20,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 export const resting = Effect.flatMap(createThread("assistant"), ({ id }) => stateAtRest(id))
 export const decisionLayer = makeLayer({ provider: new ScriptedProvider([]) })
 
+// oxlint-disable-next-line spindle/consistent-type-definitions -- DecisionRequest needs Questions to satisfy DecisionQuestions, a Record<string, DecisionQuestion>, which takes an implicit index signature an interface lacks.
 type Questions = {
   route: Extract<DecisionQuestion, { type: "choice" }>
   grade: Extract<DecisionQuestion, { type: "score" }>
@@ -88,10 +89,10 @@ export const adapter =
   })
 
 // Keep the tool callback open while the test operates its actual flow handle.
-export function heldFlow(): {
+export const heldFlow = (): {
   tool: ToolDefinition
-  open(root: ThreadState): Promise<{ state: ThreadState; done: Promise<ToolResult>; release: () => void }>
-} {
+  open: (root: ThreadState) => Promise<{ state: ThreadState; done: Promise<ToolResult>; release: () => void }>
+} => {
   const entered = gate()
   const finish = gate()
   let state: ThreadState | undefined
@@ -107,7 +108,9 @@ export function heldFlow(): {
   const open = async (root: ThreadState) => {
     const done = root.invokeTool("hold", {})
     await reached(entered, done, "live tool handle")
-    if (!state?.execution) throw new Error("The holding tool did not supply an active flow")
+    if (!state?.execution) {
+      throw new Error("The holding tool did not supply an active flow")
+    }
     return { state, done, release: finish.release }
   }
   return { tool, open }

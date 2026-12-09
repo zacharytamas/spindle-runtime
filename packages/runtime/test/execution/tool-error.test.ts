@@ -1,11 +1,12 @@
 import { defineTool } from "@standardagents/spec"
-import { expect, it } from "vitest"
+import { expect, test } from "vitest"
 import { stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
-it("stores a tool error and runs its sibling when reading the thrown Error's message throws", async () => {
+test("stores a tool error and runs its sibling when reading the thrown Error's message throws", async () => {
   class UnreadableError extends Error {
+    override readonly name = "UnreadableError"
     override get message(): string {
       throw new Error("message getter failed")
     }
@@ -24,7 +25,7 @@ it("stores a tool error and runs its sibling when reading the thrown Error's mes
     { text: "recovered" },
   ])
   await using(spindleDriver, { provider, tools }, async (session, thread) => {
-    expect(await session.send(thread, "go")).toMatchObject({ reason: "stop_on_response", steps: 2 })
+    await expect(session.send(thread, "go")).resolves.toMatchObject({ reason: "stop_on_response", steps: 2 })
     expect(toolResults(await session.messages(thread))).toMatchObject([
       {
         tool_call_id: "call_boom",
@@ -36,7 +37,7 @@ it("stores a tool error and runs its sibling when reading the thrown Error's mes
   })
 })
 
-it("keeps valid file references and reports malformed attachments on the stored result", async () => {
+test("keeps valid file references and reports malformed attachments on the stored result", async () => {
   const ref = { type: "file" as const, id: "f", path: "/f", name: "sample", mimeType: "text/plain", size: 1 }
   const files = defineTool({
     description: "Returns sample file references",
@@ -60,7 +61,7 @@ it("keeps valid file references and reports malformed attachments on the stored 
     expect((await session.send(thread, "go")).reason).toBe("stop_on_response")
     const [result] = toolResults(await session.messages(thread))
     // The store gives a reference the id of its file's content, which no ThreadState method reports.
-    expect(result?.attachments).toEqual([{ ...ref, id: expect.any(String) }])
+    expect(result?.attachments).toStrictEqual([{ ...ref, id: expect.any(String) }])
     expect(result?.tool_status).toBe("error")
     expect(result?.content).toContain("dropped 2 attachments")
   })

@@ -9,7 +9,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const pending = { kind: "message", message: { role: "user", content: "pending" } } as const
-const absentPid = 2147483647
+const absentPid = 2_147_483_647
 
 // M5-2 fix round 1, note 4: a lease belongs to the holder that took it, not to whichever process has its pid now. Fix
 // round 2: a lease another holder took under this process's pid is dead, as one a server restarted as PID 1 finds.

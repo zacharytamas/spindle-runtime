@@ -17,6 +17,8 @@ export default defineConfig({
   },
   test: {
     name: runtime,
+    // Keep full test.each / test.for titles so packages/conformance/ledger.json matches every scenario name verbatim.
+    taskTitleValueFormatTruncate: Number.POSITIVE_INFINITY,
     setupFiles: ["packages/runtime/test/setup.ts"],
     include: ["packages/*/test/**/*.test.ts"],
     // Design note rule 33: a file database needs a key. The suite makes one per run, and every command and probe it starts

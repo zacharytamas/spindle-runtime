@@ -24,7 +24,7 @@ describe("message and file route access", () => {
         yield* writeFile(app.id, "/note", "readable", "text/plain")
 
         // An invalid query must not reveal thread existence or take precedence over access.
-        const suffix = path === "messages" ? path + "?limit=-1" : path
+        const suffix = path === "messages" ? `${path}?limit=-1` : path
         for (const id of [app.id, "absent", tombstone.id]) {
           const r = yield* app.send(`${id}/${suffix}`, { method })
           expect.soft([r.status, yield* json(r)], id).toEqual([401, unauthorized])
@@ -40,7 +40,9 @@ describe("message and file route access", () => {
         expect.soft((yield* app.call(path, { method, headers })).status, "own thread").toBe(200)
         yield* sql`UPDATE api_keys SET scope='admin' WHERE name='operator'`
         yield* sql`UPDATE threads SET owner='key:other' WHERE id=${app.id}`
-        if (method === "DELETE") yield* insert(app.id, "second")
+        if (method === "DELETE") {
+          yield* insert(app.id, "second")
+        }
         const adminPath = method === "DELETE" ? "messages/second" : path
         expect((yield* app.call(adminPath, { method, headers })).status, "admin on another owner's thread").toBe(200)
       }).pipe(Effect.provide(appLayer())),
