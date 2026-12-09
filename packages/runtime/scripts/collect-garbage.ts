@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm"
 // behind a flag, which a running process can still set. Bun collects on request.
 export const collectGarbage = () => {
   if (typeof Bun !== "undefined") {
-    return void Bun.gc(true)
+    Bun.gc(true)
+    return
   }
   setFlagsFromString("--expose-gc")
   runInNewContext("gc")()

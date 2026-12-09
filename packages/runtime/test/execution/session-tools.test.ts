@@ -419,7 +419,10 @@ describe("Session tools (M2b-4)", () => {
         yield* Effect.promise(() => statusRest.setEnv("S_STATUS", secretStatus))
         const observed: ExecutionEvent[] = []
         const statusRes = yield* sendMessage(statusThread.id, "report progress", {
-          observe: (event) => Effect.sync(() => void observed.push(event)),
+          observe: (event) =>
+            Effect.sync(() => {
+              observed.push(event)
+            }),
         })
         expect(statusRes.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
         expect(localStatusProvider.requests).toHaveLength(2)

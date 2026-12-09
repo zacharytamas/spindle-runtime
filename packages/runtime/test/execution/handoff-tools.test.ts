@@ -161,7 +161,12 @@ describe("Agent handoff tools (M2b-4)", () => {
             provider,
             agent: { sideA: { handler: "dispatch" } },
             handlers: {
-              dispatch: defineHandler({ description: "Route", execute: async (state) => void (await route(state)) }),
+              dispatch: defineHandler({
+                description: "Route",
+                execute: async (state) => {
+                  await route(state)
+                },
+              }),
             },
             agents: [target],
             prompts: [worker],
