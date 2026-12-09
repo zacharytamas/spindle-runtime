@@ -1209,9 +1209,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:1018e374": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > maps a thread store failure to a fixed 500 envelope without exposing its text",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > refuses a thread read when a stable identifier contains a currently classified value"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:ef2bea18": {
@@ -3108,33 +3111,44 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:14da923f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/server/routes.test.ts > reserved runtime routes > the runtime's exact variables route wins over a public package catch-all",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+		],
+		"reason": "A permission Spindle uses: the bootstrap's variables routes beside the Client API's, and the reason codes handoff, max_total_turns, and handler_error."
 	},
 	"specification:threads/client-api:3514aab2": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A client's duty. Spindle ships no Client API client: spindle status reads the store, and prints every reason code raw."
 	},
 	"specification:threads/client-api:d9e56a97": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > stop/x and stream/x validate, load, and serve their package handlers",
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > messages, messages/x, fs, fs/x, stop, and stream each produce a package definition error",
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > a package catch-all serves adjacent paths and yields 404 on unimplemented reserved methods"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e2fedec8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > anonymous and URL-only credentials get 401 on both existing and missing thread reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a7366fa9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > CLI owner and admin keys enforce scope on thread reads and package endpoints"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:83720726": {
@@ -3144,33 +3158,45 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:8e022256": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > anonymous and URL-only credentials get 401 on both existing and missing thread reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:9a043b83": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A permission. Spindle reads a credential from the Authorization header alone (server design note rule 8)."
 	},
 	"specification:threads/client-api:b37e6cf3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > CLI owner and admin keys enforce scope on thread reads and package endpoints",
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > purged_at hides a thread from its owner and an admin on runtime and package routes"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d2250172": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-body.test.ts > runtime JSON bodies > rejects malformed UTF-8, JSON, and field types and ignores unknown top-level fields",
+			"packages/runtime/test/server/body.test.ts > request body decoder > refuses malformed UTF-8, invalid JSON, and a schema mismatch with InvalidBody"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:2487b55b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:653f5213": {
@@ -3186,9 +3212,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:ed8c882c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > maps a thread store failure to a fixed 500 envelope without exposing its text",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > refuses a thread read when a stable identifier contains a currently classified value"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b1e4959b": {
@@ -3384,21 +3413,30 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:76181117": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e0e1a6f8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:88ebcfdb": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:28e98c0a": {
@@ -4230,9 +4268,11 @@
 			"packages/runtime/test/conformance.test.ts > sides > T05 (rules 9, 10, 11) enforces maxSessionTurns on prompt x prompt, counts multi-step turns as one, keeps queued work pending, and resets",
 			"packages/runtime/test/conformance.test.ts > handlers > HD01 (rules 1, 2, 4, 5, 19, 20, 22, 32) delivers full persisted Messages on handler x human and human x handler with zero steps, empty promptPath, and no auto-reply",
 			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest",
-			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times",
+			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime idle reasons include session_stop and state_stop_session. Handling unknown codes in clients belongs to M5."
+		"reason": "Runtime idle reasons include session_stop and state_stop_session. The thread read sends a stored code unmapped, and spindle status prints it raw."
 	},
 	"specification:threads/execution-state:7029c151": {
 		"status": "partial",
@@ -4240,9 +4280,11 @@
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on",
-			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone",
+			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime failure reasons include session_fail. Handling unknown codes in clients belongs to M5."
+		"reason": "Runtime failure reasons include session_fail. The thread read sends a stored code unmapped, and spindle status prints it raw."
 	},
 	"specification:threads/execution-state:37e4432c": {
 		"status": "covered",
@@ -6676,9 +6718,9 @@
 	},
 	"specification:providers:da82bb5b": {
 		"status": "planned",
-		"milestone": "M5",
+		"milestone": "M7",
 		"tests": [],
-		"reason": "Spindle has no source of a runtime request option, and the spec names none. S06a covers the model and prompt tiers. The first interface that can carry request options owes this tier, at the latest the Thread Client API in M5."
+		"reason": "Spindle has no source of a runtime request option. S06a covers the model and prompt tiers. The Client API's send has no per-request options field, so the request tier waits for M7's model configuration (Client API design note decision 5)."
 	},
 	"specification:providers:8fd04a52": {
 		"status": "covered",
