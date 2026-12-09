@@ -82,7 +82,8 @@ export const server = Effect.fn(function* (
   const key = yield* add("alice")
   const request = (target: string, init?: RequestInit) =>
     Effect.promise((signal) => fetch(url + target, { ...init, signal }))
-  const post = (body: unknown, as = key) => request(prefix + "/stream-tickets", writeBody("POST", body, bearer(as)))
+  const post = (body: unknown, as = key) =>
+    request(prefix + "/auth/websocket-ticket", writeBody("POST", body, bearer(as)))
   const issue = Effect.fn(function* (pathname = path(), as = key) {
     const res = yield* post({ pathname }, as)
     expect(res.status, "issue a stream ticket").toBe(200)

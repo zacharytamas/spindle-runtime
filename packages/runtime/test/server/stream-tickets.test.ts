@@ -31,7 +31,7 @@ describe("stream tickets", () => {
         ticket: z.string().regex(/^(?:[A-Fa-f0-9]{64}|[A-Za-z0-9_-]{43}=?)$/),
         expires_in: z.number().positive().max(60),
       }).parse(yield* json(res))
-      const anonymous = yield* s.request(prefix + "/stream-tickets", {
+      const anonymous = yield* s.request(prefix + "/auth/websocket-ticket", {
         method: "POST",
         body: JSON.stringify({ pathname: path() }),
         headers: { "content-type": "application/json" },
