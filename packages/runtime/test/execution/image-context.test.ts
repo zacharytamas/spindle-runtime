@@ -224,11 +224,9 @@ describe("Images in requests", () => {
               }
               return { ...ok("moved"), attachments: [{ ...ref, path: "/moved.png" }] }
             }
-            if (change === "delete") {
-              await state.unlinkFile(ref.path)
-            } else {
-              await state.writeFile(ref.path, new Uint8Array(pngBytes()).map((byte) => byte ^ 255).buffer, png.mimeType)
-            }
+            await (change === "delete"
+              ? state.unlinkFile(ref.path)
+              : state.writeFile(ref.path, new Uint8Array(pngBytes()).map((byte) => byte ^ 255).buffer, png.mimeType))
             return ok(change)
           },
         }),

@@ -114,11 +114,7 @@ describe("spindle chat and Ctrl-C", () => {
         yield* until("the creation hook to start", exists(at("creation-entered")))
         const [row] = yield* query(db, "SELECT id FROM threads", [])
         const id = String(row?.id)
-        if (terminal) {
-          yield* session.type("\u0003")
-        } else {
-          yield* session.signal(signal)
-        }
+        yield* terminal ? session.type("\u0003") : session.signal(signal)
         expect(yield* session.exit).toBe(130)
         expect(linesOf(screen(terminal ? session.out() : session.err()))).toStrictEqual([
           note.thread(id),

@@ -928,11 +928,7 @@ for (const kill of [false, true]) {
         expect(yield* plainSelectAt(db, ["value"], (r) => r.thread_id === id && r.type === "secret")).toContainEqual({
           value: path,
         })
-        if (kill) {
-          yield* parent.signal("SIGKILL")
-        } else {
-          yield* fs.writeFileString(at("release-unacknowledged"), "")
-        }
+        yield* kill ? parent.signal("SIGKILL") : fs.writeFileString(at("release-unacknowledged"), "")
         yield* Fiber.join(exiting)
         for (const _ of [1, 2]) {
           const reader = yield* spindle(gate, ["status", id, "--db", db])
@@ -1026,11 +1022,7 @@ for (const { kill, classify } of [
         expect(yield* query(db, "SELECT path FROM files WHERE thread_id=? AND path=?", [id, ref.path])).toStrictEqual(
           [],
         )
-        if (kill) {
-          yield* parent.signal("SIGKILL")
-        } else {
-          yield* fs.writeFileString(at("release-unacknowledged"), "")
-        }
+        yield* kill ? parent.signal("SIGKILL") : fs.writeFileString(at("release-unacknowledged"), "")
         yield* Fiber.join(exiting)
         const name = classify ? "[redacted]" : ref.name
         const note = `Spindle did not store the attachment ${name}, because the path ${JSON.stringify(ref.path)} does not exist, so a message cannot attach it`

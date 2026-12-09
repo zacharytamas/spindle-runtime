@@ -195,11 +195,7 @@ describe("ThreadStore", () => {
                 expect(yield* drainEntries(thread.id, lost.flowId)).toHaveLength(1)
               }
               yield* sql`UPDATE threads SET session_turns = 4 WHERE id = ${thread.id}`
-              if (mode === "recoverLost") {
-                yield* runs.recoverLost(thread.id)
-              } else {
-                yield* runs.recoverThread(thread.id, true)
-              }
+              yield* mode === "recoverLost" ? runs.recoverLost(thread.id) : runs.recoverThread(thread.id, true)
               expect(yield* readSessionTurns(thread.id), `${mode}, tookPart=${tookPart}`).toBe(tookPart ? 0 : 4)
             }
           }

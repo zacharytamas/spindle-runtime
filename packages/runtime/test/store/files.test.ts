@@ -175,11 +175,9 @@ describe("Thread file transactions", () => {
           const contentId = shared[0]?.content_id
           expect(contentId).toStrictEqual(expect.any(String))
           const chunks = () => sql`SELECT idx, data FROM file_chunks WHERE content_id = ${contentId} ORDER BY idx`
-          if (drop === "replace") {
-            yield* files.writeFile(first.id, path, Uint8Array.of(99), mime, undefined, external)
-          } else {
-            yield* files.unlinkFile(first.id, path, external)
-          }
+          yield* drop === "replace"
+            ? files.writeFile(first.id, path, Uint8Array.of(99), mime, undefined, external)
+            : files.unlinkFile(first.id, path, external)
           expect(yield* chunks()).toEqual([{ idx: 0, data: bytes }])
           expect(yield* files.readFile(second.id, path, external)).toStrictEqual(bytes.buffer)
           yield* files.unlinkFile(second.id, path, external)

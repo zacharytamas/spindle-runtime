@@ -521,11 +521,7 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         description: "Send a note to the reviewer",
         execute: async (state) => {
           const note = { role: "assistant" as const, content: "review note" }
-          if (delivery === "queued") {
-            await state.queueMessage(note)
-          } else {
-            await state.injectMessage(note)
-          }
+          await (delivery === "queued" ? state.queueMessage(note) : state.injectMessage(note))
           return ok("sent")
         },
       })

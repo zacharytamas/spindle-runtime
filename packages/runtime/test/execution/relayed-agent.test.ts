@@ -176,11 +176,7 @@ for (const kind of ["tool", "hook", "handler"] as const) {
       const { id } = yield* createThread(kind === "hook" ? "assistant" : "writer/owner")
       const { id: ref } = yield* seedChild(id)
       const admissions = yield* recordAdmissions
-      if (kind === "tool") {
-        yield* invoke(id, "relay")
-      } else {
-        yield* sendMessage(id, "go")
-      }
+      yield* kind === "tool" ? invoke(id, "relay") : sendMessage(id, "go")
       expect(observations).toStrictEqual(["done"])
       yield* settled(ref)
       expect(

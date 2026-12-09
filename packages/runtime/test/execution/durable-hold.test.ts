@@ -142,11 +142,7 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
           }
         }),
       )
-      if (ending === "orderly exit") {
-        yield* owner.end
-      } else {
-        yield* owner.signal("SIGKILL")
-      }
+      yield* ending === "orderly exit" ? owner.end : owner.signal("SIGKILL")
       const exit = yield* owner.exit
       expect(exit).toBe(ending === "orderly exit" ? 0 : -1)
       const atExit = (yield* row(id))?.work_held

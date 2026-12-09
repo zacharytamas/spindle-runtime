@@ -279,11 +279,9 @@ for (const mode of ["stop", "abort", "terminate", "exit"] as const) {
       expect((yield* messages(id)).messages.find((m) => m.role === "tool")?.content).toBe(timeout)
       if (mode !== "stop") {
         yield* waitFor(next)
-        if (mode === "terminate") {
-          yield* supervisor.control(id).terminate({ kind: "external" })
-        } else {
-          yield* supervisor.abort(id, mode === "exit")
-        }
+        yield* mode === "terminate"
+          ? supervisor.control(id).terminate({ kind: "external" })
+          : supervisor.abort(id, mode === "exit")
       }
       expect((yield* Fiber.join(sent)).status.state).toBe("idle")
     }).pipe(

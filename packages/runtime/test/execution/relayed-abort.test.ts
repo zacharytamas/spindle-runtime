@@ -47,11 +47,7 @@ for (const end of ["abort", "terminate"] as const) {
       const outer = root.invokeTool("relay", {})
       try {
         yield* Effect.promise(() => reached(entered, outer, "waiting child"))
-        if (end === "abort") {
-          yield* ThreadSupervisor.use((s) => s.abort(id))
-        } else {
-          yield* Effect.promise(() => root.terminate())
-        }
+        yield* end === "abort" ? ThreadSupervisor.use((s) => s.abort(id)) : Effect.promise(() => root.terminate())
         yield* TestClock.adjust("1 millis")
         expect(stopped).toBe(true)
         yield* Effect.promise(() => outer)

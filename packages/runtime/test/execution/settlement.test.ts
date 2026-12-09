@@ -168,11 +168,7 @@ for (const mode of ["abort", "terminate", "abort after provider failure"] as con
         const sent = yield* Effect.forkChild(sendMessage(id, "go"))
         yield* Effect.promise(() => entered.opened)
         expect(yield* Deferred.await(committed), "the scheduler is guarded through the return from commit").toBe(true)
-        if (mode === "terminate") {
-          yield* supervisor.control(id).terminate({ kind: "external" })
-        } else {
-          yield* supervisor.abort(id)
-        }
+        yield* mode === "terminate" ? supervisor.control(id).terminate({ kind: "external" }) : supervisor.abort(id)
         if (mode === "abort after provider failure") {
           release.release()
           const { outcome, status } = yield* Fiber.join(sent)

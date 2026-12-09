@@ -35,11 +35,7 @@ describe("pre-M4 lockout assumptions", () => {
         const migrate = Migrator.make({})({ loader: Migrator.fromRecord({ "0001_threads": threads }) })
         expect(yield* migrate).toStrictEqual([[1, "threads"]])
         yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('original', 'a', '{}', 1)`
-        if (record === "empty") {
-          yield* sql`DELETE FROM effect_sql_migrations`
-        } else {
-          yield* sql`DROP TABLE effect_sql_migrations`
-        }
+        yield* record === "empty" ? sql`DELETE FROM effect_sql_migrations` : sql`DROP TABLE effect_sql_migrations`
 
         expect(yield* Effect.flip(migrate)).toMatchObject({
           _tag: "MigrationError",

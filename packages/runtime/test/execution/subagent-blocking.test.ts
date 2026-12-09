@@ -933,11 +933,9 @@ for (const backing of ["prompt", "handler"] as const) {
       const child = backing === "handler" ? { sideA: { handler: "approve" } } : {}
       const approve = defineHandler({
         execute: async (s, m) => {
-          if (m.metadata?.forwarded_from) {
-            await s.injectMessage({ role: "assistant", content: "Approve?" })
-          } else {
-            await s.stopSession({ result: `accepted ${m.content}` })
-          }
+          await (m.metadata?.forwarded_from
+            ? s.injectMessage({ role: "assistant", content: "Approve?" })
+            : s.stopSession({ result: `accepted ${m.content}` }))
         },
       })
       return Effect.gen(function* () {

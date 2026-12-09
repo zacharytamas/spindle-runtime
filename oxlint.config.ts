@@ -71,6 +71,8 @@ export default defineConfig({
     // Off: the rule is AST-only and flags Effect's data-first two-argument Effect.map, Effect.flatMap, Option.map,
     // Result.map and Flag.filter calls as Array#map(fn, thisArg).
     "unicorn/no-array-method-this-argument": "off",
+    // Keep multi-line SQL/effect if-else blocks readable while preferring ternaries for single-line branches.
+    "unicorn/prefer-ternary": ["error", "only-single-line"],
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",

@@ -192,11 +192,7 @@ for (const interrupts of [1, 2, 3]) {
           }
         }
         yield* prompt(session, 2)
-        if (interrupts === 3) {
-          yield* session.signal("SIGINT")
-        } else {
-          yield* session.end
-        }
+        yield* interrupts === 3 ? session.signal("SIGINT") : session.end
         expect(yield* session.exit).toBe(0)
         expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toStrictEqual([])
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual(

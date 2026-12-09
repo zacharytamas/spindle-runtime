@@ -111,11 +111,9 @@ for (const mode of ["control poll", "local replacement", "local termination", "s
           const settlement = yield* supervisor.abort(id)
           yield* TestClock.adjust("1 millis")
           expect(settlement?.isDone()).toBe(false)
-          if (mode === "local termination") {
-            yield* Effect.forkChild(supervisor.control(id).terminate(external))
-          } else {
-            yield* Effect.forkChild(Scope.close(scope, Exit.void))
-          }
+          yield* mode === "local termination"
+            ? Effect.forkChild(supervisor.control(id).terminate(external))
+            : Effect.forkChild(Scope.close(scope, Exit.void))
         }
         yield* TestClock.adjust("1 millis")
         expect(sent.pollUnsafe(), "the sender settled while the tool was still blocked").toBeDefined()
@@ -475,11 +473,9 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
             const settlement = yield* supervisor.abort(id)
             yield* TestClock.adjust("1 millis")
             expect(settlement?.isDone()).toBe(false)
-            if (mode === "local termination") {
-              yield* Effect.forkChild(supervisor.control(id).terminate(external))
-            } else {
-              yield* Effect.forkChild(Scope.close(scope, Exit.void))
-            }
+            yield* mode === "local termination"
+              ? Effect.forkChild(supervisor.control(id).terminate(external))
+              : Effect.forkChild(Scope.close(scope, Exit.void))
           }
           yield* TestClock.adjust("1 millis")
           expect(sent.pollUnsafe(), "the sender settled while the handler was still blocked").toBeDefined()

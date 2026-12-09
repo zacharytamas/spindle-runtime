@@ -448,11 +448,7 @@ const endedDuringSchema = (ending: SchemaEnding) => {
         : supervisor.send(state.threadId, "start")
     const fiber = yield* Effect.forkChild(run)
     yield* Effect.promise(() => entered.opened)
-    if (ending === "terminated direct run") {
-      yield* Effect.promise(() => state.terminate())
-    } else {
-      yield* supervisor.abortAll(true)
-    }
+    yield* ending === "terminated direct run" ? Effect.promise(() => state.terminate()) : supervisor.abortAll(true)
     go.release()
     yield* Effect.promise(() => done.opened)
     yield* Fiber.await(fiber)

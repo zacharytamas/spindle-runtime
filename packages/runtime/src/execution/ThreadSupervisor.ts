@@ -758,11 +758,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 }
               }
               waited = active
-              if (active) {
-                yield* active.settlement.await
-              } else {
-                yield* Effect.sleep("50 millis")
-              }
+              yield* active ? active.settlement.await : Effect.sleep("50 millis")
               continue
             }
 

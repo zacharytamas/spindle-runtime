@@ -129,11 +129,9 @@ for (const hooks of [true, false]) {
             content: "on time",
           })
           expect(entries).toBe(hooks ? 1 : 0)
-          if (reason === "terminated") {
-            yield* Effect.promise(() => own.terminate())
-          } else {
-            yield* Effect.promise(() => classify(root, message.id))
-          }
+          yield* reason === "terminated"
+            ? Effect.promise(() => own.terminate())
+            : Effect.promise(() => classify(root, message.id))
           defaults = 0
           entries = 0
           const refusal = yield* Effect.promise(() =>

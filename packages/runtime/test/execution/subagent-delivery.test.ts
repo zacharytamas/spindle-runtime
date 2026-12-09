@@ -207,11 +207,9 @@ it.effect(
         const child = yield* childOf(parent.id, "explicit")
         if (mode === "lost" || mode === "limit") {
           yield* orphan(child, "foreign", mode)
-          if (mode === "lost") {
-            yield* runs.recoverThread(child, true)
-          } else {
-            yield* settleRun(child, { holder: "foreign", flowId: mode }, { state: "idle", reason: "max_session_turns" })
-          }
+          yield* mode === "lost"
+            ? runs.recoverThread(child, true)
+            : settleRun(child, { holder: "foreign", flowId: mode }, { state: "idle", reason: "max_session_turns" })
         } else {
           if (mode === "start") {
             yield* sql`UPDATE threads SET agent_id='broken' WHERE id=${child}`
@@ -367,11 +365,7 @@ it.effect(
         } else {
           yield* orphan(id, "dead", how)
         }
-        if (how === "dead") {
-          yield* TestClock.adjust("250 millis")
-        } else {
-          yield* runs.recoverThread(id, true)
-        }
+        yield* how === "dead" ? TestClock.adjust("250 millis") : runs.recoverThread(id, true)
         expect((yield* row(id))?.run_reason).toBe("execution_lost")
         if (how !== "direct") {
           expected.push(delivery(id, lostText(id)))
@@ -505,11 +499,9 @@ it.effect(
           const [entry] = entries
           expect(entries).toMatchObject([delivery(child, resultText(child, "side B"), "assistant")])
           expect.assert(entry)
-          if (rewrite === "remove") {
-            yield* sql`UPDATE queue SET payload=json_remove(payload,'$.metadata.subagent_id','$.subagent_id') WHERE seq=${entry.seq}`
-          } else {
-            yield* sql`UPDATE queue SET payload=json_set(payload,'$.metadata.subagent_id',${decoy},'$.subagent_id',${decoy}) WHERE seq=${entry.seq}`
-          }
+          yield* rewrite === "remove"
+            ? sql`UPDATE queue SET payload=json_remove(payload,'$.metadata.subagent_id','$.subagent_id') WHERE seq=${entry.seq}`
+            : sql`UPDATE queue SET payload=json_set(payload,'$.metadata.subagent_id',${decoy},'$.subagent_id',${decoy}) WHERE seq=${entry.seq}`
           yield* parent.resume
           expect(env.takenBy, `side that took the ${rewrite} entry`).toStrictEqual(["b"])
           expect(env.received.filter((c) => c === resultText(child, "side B"))).toHaveLength(1)
