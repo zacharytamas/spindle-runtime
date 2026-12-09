@@ -7,7 +7,7 @@ import type { Route, Segment } from "#runtime/server/match.ts"
 
 export type RuntimeRoute = Route & {
   readonly access: "authenticated"
-  readonly runtime: "variables" | "thread" | "update" | "messages" | "send" | "message" | "file"
+  readonly runtime: "variables" | "thread" | "update" | "messages" | "send" | "message" | "file" | "stop"
 }
 
 const access = "authenticated"
@@ -24,7 +24,7 @@ const VARIABLES: readonly RuntimeRoute[] = ["GET", "POST"].map((method) => ({
   runtime: "variables",
 }))
 
-// Client API sections 11 to 14: message reads, sends, and deletes, and file reads on the raw segments after fs.
+// Client API sections 11 to 15: message reads, sends, and deletes, file reads on the raw segments after fs, and stop.
 const THREAD_CLIENT: readonly RuntimeRoute[] = [
   { method: "GET", pattern: [{ kind: "static", text: "messages" }], key: "GET /messages", access, runtime: "messages" },
   { method: "POST", pattern: [{ kind: "static", text: "messages" }], key: "POST /messages", access, runtime: "send" },
@@ -48,6 +48,7 @@ const THREAD_CLIENT: readonly RuntimeRoute[] = [
     access,
     runtime: "file",
   },
+  { method: "POST", pattern: [{ kind: "static", text: "stop" }], key: "POST /stop", access, runtime: "stop" },
 ]
 
 // Client API section 8: GET {prefix}/threads/{threadId}, the thread itself, with no endpoint path.
