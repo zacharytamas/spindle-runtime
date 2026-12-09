@@ -4,13 +4,14 @@ import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { threadRead } from "#runtime/server/api/thread.ts"
+import { agentList } from "#runtime/server/api/agents.ts"
+import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
 import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
-import { dispatch, type RuntimeRoute } from "#runtime/server/routes.ts"
+import { type ClientRoute, clientRoute, dispatch, type RuntimeRoute } from "#runtime/server/routes.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export interface RequestOptions {
@@ -36,6 +37,9 @@ const REFUSALS = {
   endpoint_failed: [500, "Endpoint failed."],
   endpoint_timeout: [504, "Endpoint timed out."],
   internal_error: [500, "Internal server error."],
+  // Client API design note rules 9 and 15: a body the route's schema refuses, and an id outside the creatable set.
+  invalid_body: [400, "Invalid request body."],
+  agent_not_found: [404, "Agent not found."],
   // Server design note rules 45 and 46: the bootstrap's own refusals.
   invalid_variables: [400, "Invalid variable values."],
   env_request_conflict: [409, "Variable request can no longer be completed."],
@@ -69,7 +73,11 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
     const url = urlOf(request)
     if (url === undefined) return yield* new Refused({ code: "invalid_path" })
     const path = threadPath(url.pathname, prefix)
-    if (path.kind === "outside") return yield* new Refused({ code: "route_not_found" })
+    if (path.kind === "outside") {
+      const client = clientRoute(request.method, url.pathname, prefix)
+      if (client === undefined) return yield* new Refused({ code: "route_not_found" })
+      return { url, client }
+    }
     if (path.kind === "invalid") return yield* new Refused({ code: "invalid_path" })
     // Rule 2 and Client API design note rule 5: a reserved path takes a runtime route or none, before any package route.
     const found = dispatch(request.method, path.segments, (yield* Registry).endpoints)
@@ -245,6 +253,23 @@ const respond = Effect.fnUntraced(function* (
   return passThrough(response, Stream.ensuring(body.stream, Fiber.interrupt(expiry)))
 })
 
+// Client API sections 5 and 6: a route outside any thread keeps rule 3's order without the thread's steps. The caller
+// is checked before the body is read.
+const outside = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  url: URL,
+  client: ClientRoute,
+  maxBody: number,
+  deadline: bigint,
+) {
+  const caller = yield* callerOf(request.headers.authorization)
+  if (caller === null) return yield* new Refused({ code: "unauthenticated" })
+  const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
+  if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
+  if (client === "agents") return yield* agentList(url.searchParams.get("primary") === "true")
+  return yield* threadCreate(caller, bytes.value)
+})
+
 const answered = (code: Code, missing?: ReadonlyArray<string>) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
@@ -261,6 +286,7 @@ export const requestApp = (options: RequestOptions = {}) => {
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
+    if (found.client !== undefined) return yield* outside(request, found.url, found.client, maxBody, deadline)
     const { thread, auth } = yield* admit(found.route, found.threadId, request.headers.authorization, policy)
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
@@ -269,7 +295,9 @@ export const requestApp = (options: RequestOptions = {}) => {
     if ("runtime" in found.route)
       return yield* found.route.runtime === "thread"
         ? threadRead(thread)
-        : variables(request.method, thread.id, found.params.id ?? "", bytes.value)
+        : found.route.runtime === "update"
+          ? threadUpdate(thread, bytes.value)
+          : variables(request.method, thread.id, found.params.id ?? "", bytes.value)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
@@ -278,6 +306,8 @@ export const requestApp = (options: RequestOptions = {}) => {
     Effect.catchTags({
       Refused: ({ code }) => answered(code),
       BootstrapRefused: ({ code, missing }) => answered(code, missing),
+      InvalidBody: () => answered("invalid_body"),
+      AgentNotFound: () => answered("agent_not_found"),
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),

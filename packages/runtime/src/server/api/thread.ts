@@ -1,10 +1,15 @@
-import type { AgentDefinition } from "@standardagents/spec"
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
+import { backingOf } from "#runtime/execution/definition-facts.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
+import { createThread } from "#runtime/execution/trigger.ts"
 import { assignedAgent } from "#runtime/execution/turn.ts"
+import { Registry } from "#runtime/registry/service.ts"
+import { jsonBody } from "#runtime/server/body.ts"
 import { microseconds, wholeSeconds } from "#runtime/server/time.ts"
-import type { Thread } from "#runtime/store/model.ts"
+import type { KeyCaller } from "#runtime/store/keys.ts"
+import { loneSurrogate, type Thread } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API design note rule 13: a stable identifier that holds a classified value refuses its record, so the read
@@ -12,15 +17,6 @@ import { someIndex } from "#runtime/untrusted.ts"
 class Unpublishable extends Data.TaggedError("Unpublishable") {}
 
 type Projector = Effect.Success<ReturnType<typeof threadProjector>>
-
-const backingOf = (side: AgentDefinition["sideA"]) =>
-  side.human === true
-    ? "human"
-    : typeof side.prompt === "string"
-      ? "prompt"
-      : typeof side.handler === "string"
-        ? "handler"
-        : undefined
 
 // Client API section 8 item 3: null when the thread's agent definition is no longer available. title is the agent's
 // title, or its name (section 5 item 3). Labels are projected with the thread's secret set (rule 13).
@@ -40,13 +36,19 @@ const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector)
   }
 })
 
+// Rule 13: a record whose stable identifiers hold a classified value is refused.
+const publishable = Effect.fnUntraced(function* (thread: Thread) {
+  const project = yield* threadProjector(thread.id)
+  const identifiers = [thread.id, thread.agentId, thread.parentId, thread.owner]
+  if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) return yield* new Unpublishable()
+  return project
+})
+
 // Client API section 8 and design note rules 8, 11, 12, and 16: the stored row, read the same on a terminated thread.
 // user_id is the owner. created_at is whole seconds, and terminated and since stay microseconds. status is the stored
 // row's, which equals state.status(), and its reason is sent unmapped.
 export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
-  const project = yield* threadProjector(thread.id)
-  const identifiers = [thread.id, thread.agentId, thread.parentId, thread.owner]
-  if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) return yield* new Unpublishable()
+  const project = yield* publishable(thread)
   const { state, since, reason } = thread.status
   const body = {
     thread: {
@@ -60,6 +62,49 @@ export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
     },
     agent: yield* agentOf(thread, project),
     status: { state, since: microseconds(since), reason },
+  }
+  return HttpServerResponse.jsonUnsafe(body, { status: 200 })
+})
+
+// Rule 21 and decision "Limits": at most 100 tags, each of at most 256 code points, counted as Array.from counts them.
+const Tags = Schema.Array(Schema.String.check(Schema.makeFilter((tag: string) => Array.from(tag).length <= 256))).check(
+  Schema.isMaxLength(100),
+)
+// A name with a lone surrogate cannot be stored as written, as setEnv refuses one.
+const EnvName = Schema.String.check(Schema.makeFilter((name: string) => !loneSurrogate.test(name)))
+const createBody = jsonBody(
+  Schema.Struct({
+    agent_id: Schema.String,
+    tags: Schema.optionalKey(Tags),
+    env: Schema.optionalKey(Schema.Record(EnvName, Schema.String)),
+  }),
+)
+const updateBody = jsonBody(Schema.Struct({ tags: Tags }))
+
+class AgentNotFound extends Data.TaggedError("AgentNotFound") {}
+
+// Client API section 6 and design note rules 14 and 15: the owner is the caller, whatever the body says. An id outside
+// the creatable set answers 404. The startup fact admitted {}, which the root stores as given (B9).
+export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, bytes: Uint8Array) {
+  const { agent_id, tags, env } = yield* createBody(bytes)
+  if (!(yield* Registry).facts.creatable.has(agent_id)) return yield* new AgentNotFound()
+  const root = { arguments: {}, admitted: true, owner: caller.id, tags, env }
+  const thread = yield* createThread(agent_id, root)
+  return HttpServerResponse.jsonUnsafe({ threadId: thread.id, agent_id }, { status: 200 })
+})
+
+// Client API section 9 and design note rules 12, 13, and 21: tags are replaced, a terminated thread's included, and the
+// answer is projected with the thread's current secret set.
+export const threadUpdate = Effect.fnUntraced(function* (thread: Thread, bytes: Uint8Array) {
+  const { tags } = yield* updateBody(bytes)
+  const project = yield* publishable(thread)
+  yield* ThreadStore.use((store) => store.setTags(thread.id, tags))
+  const body = {
+    id: thread.id,
+    agent_id: thread.agentId,
+    user_id: thread.owner,
+    tags: tags.map(project.text),
+    created_at: wholeSeconds(thread.createdAt),
   }
   return HttpServerResponse.jsonUnsafe(body, { status: 200 })
 })
