@@ -181,9 +181,9 @@ Kept in memory, each bounded by what is live (server rule 24):
     - `maxPayload` is 4 KiB, and a larger frame closes the connection with 1009.
     - Each control poll rechecks every key hash held by an open connection or a live ticket against `api_keys`, closes revoked keys' connections with 1008, and drops their tickets (B11). The set is bounded, and no wall clock is read.
     - Shutdown closes with 1001.
-32. **Bounded output** (B13). Effect's WebSocket writer calls `ws.send` and returns at once (`effect/socket/Socket.js`), whatever `Socket.Writer` documents. So a frame of `n` bytes is written only when `outboundBytes() + n <= 4 MiB`, or when nothing is pending. Otherwise the connection closes with 1013. A buffer never holds more than 4 MiB plus one frame. `outboundBytes(request)` is a platform member that reads the `writableLength` of the `node:http` socket.
+32. **Bounded output** (B13). Effect's WebSocket writer calls `ws.send` and returns at once (`effect/socket/Socket.js`), whatever `Socket.Writer` documents. So a frame of `n` bytes is written only when `outboundBytes() + n <= 4 MiB`, or when nothing is pending. Otherwise the connection closes with 1013. A buffer never holds more than 4 MiB plus one frame. `outboundBytes(request)` is a platform member that reads the `bufferedAmount` of the upgraded request's `ws` WebSocket. Bun's `ws` shim keeps it too, while the `node:http` socket's `writableLength` stays 0 on Bun (M5-1).
 
-    Astra's probes on Node 22.22.3 and Bun 1.4.5 showed an upgrade, a text frame read as a string, a JSON 401 before the handshake, and 1001 at shutdown. M5-1 proves `writableLength`, `maxPayload`, and keepalive on both runtimes.
+    Astra's probes on Node 22.22.3 and Bun 1.4.5 showed an upgrade, a text frame read as a string, a JSON 401 before the handshake, and 1001 at shutdown. M5-1 proved `bufferedAmount`, `maxPayload`, and an idle upgrade outliving the HTTP timeouts on both runtimes. Bun sets no TCP keepalive, so a vanished peer on Bun is found by the heartbeat or a server ping, which M5-8 settles.
 
 ## 7. Frames
 
