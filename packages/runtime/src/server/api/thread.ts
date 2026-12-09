@@ -70,13 +70,18 @@ export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
 const Tags = Schema.Array(Schema.String.check(Schema.makeFilter((tag: string) => Array.from(tag).length <= 256))).check(
   Schema.isMaxLength(100),
 )
-// A name with a lone surrogate cannot be stored as written, as setEnv refuses one.
-const EnvName = Schema.String.check(Schema.makeFilter((name: string) => !loneSurrogate.test(name)))
+// A name with a lone surrogate cannot be stored as written, as setEnv refuses one. A refined record key would drop such
+// a name silently, so the whole record is checked and refused instead.
+const Env = Schema.Record(Schema.String, Schema.String).check(
+  Schema.makeFilter(
+    (env: Readonly<Record<string, string>>) => !someIndex(Object.keys(env), (name) => loneSurrogate.test(name)),
+  ),
+)
 const createBody = jsonBody(
   Schema.Struct({
     agent_id: Schema.String,
     tags: Schema.optionalKey(Tags),
-    env: Schema.optionalKey(Schema.Record(EnvName, Schema.String)),
+    env: Schema.optionalKey(Env),
   }),
 )
 const updateBody = jsonBody(Schema.Struct({ tags: Tags }))
@@ -90,6 +95,9 @@ export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, byte
   if (!(yield* Registry).facts.creatable.has(agent_id)) return yield* new AgentNotFound()
   const root = { arguments: {}, admitted: true, owner: caller.id, tags, env }
   const thread = yield* createThread(agent_id, root)
+  // Rule 13: env or a birth hook can classify a value the new ids hold, which a projection would change.
+  const project = yield* threadProjector(thread.id)
+  if (someIndex([thread.id, thread.agentId], project.classifies)) return yield* new Unpublishable()
   return HttpServerResponse.jsonUnsafe({ threadId: thread.id, agent_id }, { status: 200 })
 })
 
