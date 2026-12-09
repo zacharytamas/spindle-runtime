@@ -3644,7 +3644,9 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message",
-			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > returns 409 for an open tool call and leaves its caller intact"
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > returns 409 for an open tool call and leaves its caller intact",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes a message whose stored id holds a slash or a backslash through its percent-encoded spelling",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes messages whose ids are dot segments through the raw request target"
 		],
 		"reason": ""
 	},
@@ -3693,7 +3695,8 @@
 		"status": "covered",
 		"milestone": "M5",
 		"tests": [
-			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file"
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns 404 file_not_found for the root directory at fs and fs/"
 		],
 		"reason": ""
 	},
@@ -3944,7 +3947,8 @@
 		"status": "covered",
 		"milestone": "M5",
 		"tests": [
-			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000"
 		],
 		"reason": ""
 	},
@@ -3976,7 +3980,8 @@
 		"status": "covered",
 		"milestone": "M5",
 		"tests": [
-			"packages/runtime/test/server/client-file-read.test.ts > client file read > decodes each file segment once, accepts a backslash and refuses encoded slashes or malformed escapes"
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > decodes each file segment once, accepts a backslash and refuses encoded slashes or malformed escapes",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > refuses dot, empty and trailing segments in the raw file path even when the resolved file exists"
 		],
 		"reason": ""
 	},
