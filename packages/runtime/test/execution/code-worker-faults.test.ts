@@ -80,7 +80,7 @@ describe("runCode Worker faults", () => {
 
   // Rules 3 and 20: a running Worker alone keeps the process alive, and an idle one lets it exit.
   it.live(
-    "keeps a process alive for a running Worker and lets it exit once the Worker is idle",
+    "keeps a process alive across sequential runs on one Worker and lets it exit once the Worker is idle",
     () =>
       Effect.gen(function* () {
         const child = yield* spawn(
@@ -91,15 +91,17 @@ describe("runCode Worker faults", () => {
             `
         import { lazyCodeWorker } from "#platform"
         const pool = await lazyCodeWorker()
-        pool.start(
-          { source: "export default 6 * 7", language: "javascript", filename: "<runCode>", memoryLimitBytes: 8388608 },
-          (reply) => console.log(JSON.stringify(reply)),
-        )`,
+        const run = (source, next) =>
+          pool.start({ source, language: "javascript", filename: "<runCode>", memoryLimitBytes: 8388608 }, (reply) => {
+            console.log(JSON.stringify(reply))
+            next()
+          })
+        run("export default 6 * 7", () => run("export default 43", () => {}))`,
           ],
           { cwd: new URL("../..", import.meta.url).pathname },
         )
         expect(yield* child.exit, child.err.join("\n")).toBe(0)
-        expect(child.out).toContain('{"status":"success","result":42}')
+        expect(child.out).toStrictEqual(['{"status":"success","result":42}', '{"status":"success","result":43}'])
       }).pipe(Effect.timeout("8 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
     10_000,
   )
