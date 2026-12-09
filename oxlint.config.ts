@@ -48,6 +48,9 @@ export default defineConfig({
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
     "no-plusplus": "off",
+    // Off: Effect.gen adds an intermediate scope that makes grandparent-capturing helpers look unscoped, and one-off
+    // helpers read better beside their sole caller or test than hoisted to module scope.
+    "unicorn/consistent-function-scoping": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
