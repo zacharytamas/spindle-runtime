@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { lazyHttpServer } from "#runtime/platform/Platform.ts"
+import { toIncomingMessage } from "@effect/platform-node/NodeHttpServerRequest"
+import { lazyHttpServer, type Platform } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export { openChatTerminal } from "#runtime/platform/chat-terminal.ts"
@@ -42,6 +43,16 @@ export const HttpServerLive = lazyHttpServer(async () => {
     import("node:http"),
     import("@effect/platform-node/NodeHttpServer"),
   ])
-  return ({ port, host, gracefulShutdownTimeout }) =>
-    layerServer(() => createServer(), { port, host, gracefulShutdownTimeout })
+  // M5-1: TCP keepalive finds the vanished peer of an idle stream, probing after 60 seconds, Spindle's choice. Question 3:
+  // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
+  return ({ port, host, gracefulShutdownTimeout, websocket, httpTimeouts }) =>
+    layerServer(() => createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts }), {
+      port,
+      host,
+      gracefulShutdownTimeout,
+      // Rule 29: with permessage-deflate off, ws never parses an extension header.
+      websocket: { ...websocket, perMessageDeflate: false },
+    })
 })
+
+export const outboundBytes: Platform["outboundBytes"] = (request) => toIncomingMessage(request).socket.writableLength
