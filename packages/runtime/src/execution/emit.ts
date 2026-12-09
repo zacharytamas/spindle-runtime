@@ -12,14 +12,12 @@ import type { Stores } from "#runtime/store/sqlite.ts"
 // its arguments, takes the data as inert JSON, and enqueues the event with the authority it was given. The hub screens
 // it at delivery.
 
+// The state that emits: its thread, its services, its live set, and a relayed handle's authority.
 export interface Emitter {
-  readonly threadId: string
+  readonly thread: { readonly id: string }
   readonly services: Context.Context<Registry | Stores>
-  // The run's live set, which a plain handle's event is screened with beside the thread's set.
-  readonly live: ReadonlySet<string>
-  readonly authority: Authority | undefined
-  // Whether the chain this process knows has ended, for a relayed handle.
-  readonly ended: () => boolean
+  readonly secrets: { readonly values: ReadonlySet<string> }
+  readonly authority?: Authority | undefined
 }
 
 // Threads section 5.2: data that JSON cannot represent, a BigInt or a cycle, is refused at the call. Undefined is null.
@@ -38,9 +36,10 @@ const taken = (data: unknown): unknown => {
 
 // Rule 38: a plain handle's event is screened with its thread's set. A relayed one's is screened with its chain's full set
 // (subagents rule C36), read where the store fences the chain, and dropped once that chain has ended.
-const screenOf = ({ threadId, services, live, authority, ended }: Emitter) => {
+const screenOf = ({ thread, services, secrets, authority }: Emitter, ended: () => boolean) => {
+  const threadId = thread.id
   if (authority === undefined) {
-    return threadScreen(threadId, live, services)
+    return threadScreen(threadId, secrets.values, services)
   }
   const full = freshly(
     authority,
@@ -49,7 +48,18 @@ const screenOf = ({ threadId, services, live, authority, ended }: Emitter) => {
   return Effect.suspend(() => (ended() ? Effect.undefined : Effect.provideContext(full, services)))
 }
 
-export const emitEvent = (emitter: Emitter, eventType: unknown, data: unknown) => {
+// Whether check, the handle's check of the chain this process knows, refuses the call now.
+const refuses = (check: () => void) => {
+  try {
+    check()
+    return false
+  } catch {
+    return true
+  }
+}
+
+export const emitEvent = (emitter: Emitter, check: () => void, eventType: unknown, data: unknown) => {
+  check()
   if (typeof eventType !== "string" || eventType === "") {
     throw new InvalidArguments({ message: "emit takes a non-empty string event name" })
   }
@@ -57,6 +67,7 @@ export const emitEvent = (emitter: Emitter, eventType: unknown, data: unknown) =
   const frames = Context.get(emitter.services, LiveFrames)
   if (frames.live) {
     const timestamp = Effect.runSyncWith(emitter.services)(nowMicros)
-    frames.event(emitter.threadId, { eventType, data: value, timestamp, screen: screenOf(emitter) })
+    const screen = screenOf(emitter, () => refuses(check))
+    frames.event(emitter.thread.id, { eventType, data: value, timestamp, screen })
   }
 }
