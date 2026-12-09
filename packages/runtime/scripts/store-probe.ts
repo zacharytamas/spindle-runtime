@@ -327,8 +327,10 @@ const readProbeFiles = (threadId: string) =>
       const bytes = yield* files.readFile(threadId, at, external)
       const stream = yield* files.openStream(threadId, at, external)
       const hash = createHash("sha256")
-      for (let index = 0; stream !== null && index < stream.totalChunks; index++) {
-        hash.update(yield* files.readChunk(threadId, at, stream.contentId, index, external))
+      if (stream !== null) {
+        for (let index = 0; index < stream.totalChunks; index++) {
+          hash.update(yield* files.readChunk(threadId, at, stream.contentId, index, external))
+        }
       }
       read.push({
         record: yield* files.statFile(threadId, at, external),

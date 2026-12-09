@@ -60,15 +60,16 @@ export const responses = (wire: string) => {
     const chunked = field("transfer-encoding") === "chunked"
     let body = ""
     at = end + 4
-    if (!chunked) {
+    if (chunked) {
+      for (let size = 1; size > 0;) {
+        const line = wire.indexOf("\r\n", at)
+        size = Number.parseInt(wire.slice(at, line), 16)
+        body += wire.slice(line + 2, line + 2 + size)
+        at = line + 2 + size + 2
+      }
+    } else {
       body = wire.slice(at, at + Number(field("content-length") ?? 0))
       at += body.length
-    }
-    for (let size = 1; chunked && size > 0;) {
-      const line = wire.indexOf("\r\n", at)
-      size = Number.parseInt(wire.slice(at, line), 16)
-      body += wire.slice(line + 2, line + 2 + size)
-      at = line + 2 + size + 2
     }
     found.push({ status: status.split(" ")[1] ?? "", length: field("content-length"), chunked, body })
   }

@@ -148,7 +148,10 @@ describe("fix round 1, the durable stop", () => {
       yield* other.send(right, "pin the tree", { provider })
       named("left").leave.release()
       yield* Fiber.join(running)
-      for (let tries = 0; tries < 200 && reclaims === 0; tries++) {
+      for (let tries = 0; tries < 200; tries++) {
+        if (reclaims !== 0) {
+          break
+        }
         yield* Effect.yieldNow
       }
       for (let tries = 0; tries < 200; tries++) {

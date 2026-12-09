@@ -92,7 +92,10 @@ for (const same of [true, false]) {
       const admissions = yield* recordAdmissions
       const run = yield* Effect.forkScoped(sendMessage(caller, "go"))
       try {
-        while (!result && !run.pollUnsafe() && (yield* waits).length === 0) {
+        while (!run.pollUnsafe() && (yield* waits).length === 0) {
+          if (result) {
+            break
+          }
           yield* Effect.yieldNow
         }
         if (same) {
@@ -172,7 +175,10 @@ it.effect(
           const existing = yield* waits
           expect(existing).toEqual([{ child: grandId, origin_flow: (yield* row(ref))?.flow_id }])
           continueGrand.release()
-          while (!refusal && !peerRun.pollUnsafe() && (yield* waits).length === 1) {
+          while (!peerRun.pollUnsafe() && (yield* waits).length === 1) {
+            if (refusal) {
+              break
+            }
             yield* Effect.yieldNow
           }
           expect(yield* waits).toStrictEqual(existing)
