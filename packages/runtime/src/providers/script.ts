@@ -44,7 +44,7 @@ const failure = (message: string, code: string | undefined) =>
 export const scriptedProvider = (script: Script): LLMProviderInterface => {
   const cursors = new Map<List, number>()
   let calls = 0
-  const next = (model: string) => {
+  const nextChunks = (model: string) => {
     const keyed =
       script.byModel !== undefined && Object.hasOwn(script.byModel, model) ? script.byModel[model] : undefined
     const list = keyed ?? script
@@ -93,7 +93,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     name: "script",
     specificationVersion: "1",
     stream: async (request) => {
-      const chunks = next(request.model)
+      const chunks = nextChunks(request.model)
       return (async function* () {
         yield* chunks
       })()
@@ -103,7 +103,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       let reasoning: string | undefined
       let finish: Extract<ProviderStreamChunk, { type: "finish" }> | undefined
       const toolCalls = new Map<string, ProviderToolCallPart>()
-      for (const chunk of next(request.model)) {
+      for (const chunk of nextChunks(request.model)) {
         if (chunk.type === "content-delta") {
           content = (content ?? "") + chunk.delta
         } else if (chunk.type === "reasoning-delta") {
