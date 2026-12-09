@@ -36,7 +36,9 @@ const initialize = Effect.fnUntraced(function* (
     deadline,
     ThreadStore.use((threads) => threads.getThread(threadId)),
   ).pipe(Effect.catchTag("HandleExpired", () => Effect.undefined))
-  if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) return
+  if (thread === undefined || thread.parentId === null || thread.initializedAt !== null) {
+    return
+  }
   run.servesStart()
   const agent = yield* loadAgent(thread.agentId, true)
   // Design note rule C6: initialization redacts with its run's one set.
@@ -90,7 +92,9 @@ const labelWith =
   (label: string) =>
   <O extends ExecutionOptions>(settings: O): O => {
     const given = settings.observe
-    if (given === undefined) return settings
+    if (given === undefined) {
+      return settings
+    }
     const observe = bases.get(given) ?? given
     const labelled: NonNullable<ExecutionOptions["observe"]> = (event) =>
       observe(

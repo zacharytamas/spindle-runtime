@@ -28,7 +28,7 @@ const KEPT: ReadonlySet<string> = new Set([
   "tool_status",
   "subagent_id",
   "subagent_spawn_group_id",
-] satisfies ReadonlyArray<keyof Message>)
+] satisfies readonly (keyof Message)[])
 
 // M4-3b fix round 2, F3: the ids the projection keeps stay canonical, so a caller's references stay stable. A hook may
 // choose a message's id (Hooks section 4.1), and a nested record's parent_id copies its caller's, so an id can hold a
@@ -48,8 +48,9 @@ const projectAttachment = (attachment: AttachmentRef, redact: (text: string) => 
     const value = attachment[field]
     return typeof value === "string" && redact(value) !== value
   }
-  if (someIndex(ATTACHMENT_IDS, classified))
+  if (someIndex(ATTACHMENT_IDS, classified)) {
     throw new Error("publicMessages cannot publish an attachment identifier that holds a classified value")
+  }
   const projected = mapStrings(attachment, redact)
   return {
     ...projected,
@@ -65,8 +66,9 @@ const projectMessage = (message: Message, redact: (text: string) => string): Mes
     const id = message[field]
     return typeof id === "string" && redact(id) !== id
   }
-  if (someIndex(IDS, classified))
+  if (someIndex(IDS, classified)) {
     throw new Error("publicMessages cannot publish a message id that holds a classified value")
+  }
   const text = Object.entries(message).flatMap(([field, value]) =>
     typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : [],
   )
@@ -82,7 +84,9 @@ const projectMessage = (message: Message, redact: (text: string) => string): Mes
 // page's, and each record is projected as it is read.
 export const publicMessages = async (state: ThreadState, options?: GetMessagesOptions): Promise<MessagesResult> => {
   const services = servicesOf(state)
-  if (services === undefined) throw new TypeError("publicMessages takes a ThreadState that Spindle made")
+  if (services === undefined) {
+    throw new TypeError("publicMessages takes a ThreadState that Spindle made")
+  }
   const page = await state.getMessages(options)
   const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
   const redact = redactor(secrets)

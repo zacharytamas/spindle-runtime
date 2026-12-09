@@ -1,18 +1,27 @@
 import type { ControllerContext } from "@standardagents/spec"
+import { Data } from "effect"
 
 // Server design note rule 19: a controller's return converts once. A Response is sent as returned. Text, a byte stream,
 // nothing, and any other value each get their own status and type. A value with no JSON text is the endpoint's failure.
-class NotConvertible extends Error {}
+class NotConvertible extends Data.TaggedError("NotConvertible") {}
 
 export const converted = (value: unknown): Response => {
-  if (value instanceof Response) return value
-  if (typeof value === "string")
+  if (value instanceof Response) {
+    return value
+  }
+  if (typeof value === "string") {
     return new Response(value, { headers: { "content-type": "text/plain; charset=utf-8" } })
-  if (value instanceof ReadableStream)
+  }
+  if (value instanceof ReadableStream) {
     return new Response(value, { headers: { "content-type": "application/octet-stream" } })
-  if (value === null || value === undefined) return new Response(null, { status: 204 })
+  }
+  if (value === null || value === undefined) {
+    return new Response(null, { status: 204 })
+  }
   const text: unknown = JSON.stringify(value)
-  if (typeof text !== "string") throw new NotConvertible()
+  if (typeof text !== "string") {
+    throw new NotConvertible()
+  }
   return new Response(text, { headers: { "content-type": "application/json" } })
 }
 

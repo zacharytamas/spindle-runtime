@@ -32,15 +32,21 @@ const storedArgs = (context: ToolContext, row: ClaimedEffect, schema: ToolArgs, 
 // tool's do, so a validator that outlasts the timeout ends the attempt and the handler never starts.
 const attempt = Effect.fnUntraced(function* (row: ClaimedEffect, context: ToolContext) {
   const target = effectNamed(yield* Registry, row.target, { type: "global" }, false)
-  if (target === undefined) return "is no longer defined."
+  if (target === undefined) {
+    return "is no longer defined."
+  }
   const [description, schema, handler] = target.value
   const validator = new Callback()
   const args =
     schema === null
       ? undefined
       : yield* Effect.result(bounded(context, row, validator, storedArgs(context, row, schema, validator)))
-  if (args !== undefined && Result.isFailure(args)) return args.failure
-  if (context.execution.stopAtBoundary() || context.execution.signal.aborted) return undefined
+  if (args !== undefined && Result.isFailure(args)) {
+    return args.failure
+  }
+  if (context.execution.stopAtBoundary() || context.execution.signal.aborted) {
+    return undefined
+  }
   // The state's definition is the effect, so its lookups resolve in the effect's namespace.
   const tool: Loaded<FunctionTool> = {
     ...target.definition,
@@ -66,11 +72,15 @@ export const effectExecution = (row: ClaimedEffect) =>
   directExecution({ name: row.target, args: {}, from: undefined, writeCall: undefined }, (context) =>
     Effect.gen(function* () {
       const ending = yield* attempt(row, context)
-      if (ending === undefined) return
+      if (ending === undefined) {
+        return
+      }
       const warning = ending === "returned" ? undefined : `Effect ${row.target} ${ending}`
       const { thread, execution, secrets } = context
       // Fix round 2, F8: the receipt redacts the warning with what the run and its thread classify when it commits.
       const receipt = yield* (yield* RunStore).effectReceipt(thread.id, row.id, execution.flowId, secrets, warning)
-      if (receipt !== undefined) yield* (receipt.stale ? Effect.logInfo : Effect.logWarning)(receipt.text)
+      if (receipt !== undefined) {
+        yield* (receipt.stale ? Effect.logInfo : Effect.logWarning)(receipt.text)
+      }
     }),
   )

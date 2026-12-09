@@ -3,11 +3,15 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { chainExpired, pastSpan, SpanDeadline } from "#runtime/execution/abort-link.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
-import { type Declarations, declarationsOf, type Facts } from "#runtime/execution/definition-facts.ts"
-import { loadThreadSecrets, newSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { declarationsOf } from "#runtime/execution/definition-facts.ts"
+import type { Declarations, Facts } from "#runtime/execution/definition-facts.ts"
+import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
+import type { Secrets } from "#runtime/execution/env.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { crossingThreads, type Identity, identitiesAt } from "#runtime/store/database.ts"
-import { HandleExpired, originFlow, type Thread, type WriteOrigin } from "#runtime/store/model.ts"
+import { crossingThreads, identitiesAt } from "#runtime/store/database.ts"
+import type { Identity } from "#runtime/store/database.ts"
+import { HandleExpired, originFlow } from "#runtime/store/model.ts"
+import type { Thread, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -17,7 +21,9 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 // The declarations over a live set: their values join it, so redaction only widens (rule C28).
 const secretsOver = ({ secrets }: Declarations, values: Set<string>): Secrets => {
-  for (const value of secrets.values) values.add(value)
+  for (const value of secrets.values) {
+    values.add(value)
+  }
   return {
     ...newSecrets(values),
     names: new Set(secrets.names),
@@ -56,22 +62,34 @@ const threadsOf = (authority: Authority) => crossingThreads(authority.target.id,
 
 const made = (authority: Authority, facts: Facts, gate: Pick<Call, "agentId" | "terminated" | "identities">) => {
   const names = new Map<string, Set<string>>()
-  for (const threadId of threadsOf(authority)) names.set(threadId, new Set())
-  for (const link of authority.chain) for (const name of link.names ?? []) names.get(link.threadId)?.add(name)
+  for (const threadId of threadsOf(authority)) {
+    names.set(threadId, new Set())
+  }
+  for (const link of authority.chain) {
+    for (const name of link.names ?? []) {
+      names.get(link.threadId)?.add(name)
+    }
+  }
   return { authority, facts, ...gate, names } satisfies Call
 }
 
 const learn = (call: Call, threadId: string, declared: Declarations) => {
   const names = call.names.get(threadId) ?? new Set()
   call.names.set(threadId, names)
-  for (const name of declared.secrets.names) names.add(name)
-  for (const value of declared.secrets.values) call.authority.secrets.add(value)
+  for (const name of declared.secrets.names) {
+    names.add(name)
+  }
+  for (const value of declared.secrets.values) {
+    call.authority.secrets.add(value)
+  }
 }
 
 // Rule C41: each thread's declared names widen with the declarations of every identity the call reads for it.
 const declare = (call: Call, identities: ReadonlyMap<string, Identity>) =>
   Effect.sync(() => {
-    for (const [threadId, identity] of identities) learn(call, threadId, declarationsOf(call.facts, identity))
+    for (const [threadId, identity] of identities) {
+      learn(call, threadId, declarationsOf(call.facts, identity))
+    }
   })
 
 // Rule C42: the deadline is absolute, so the span it bounds started at the invocation. M4-3b fix round 3: it ends when
@@ -195,7 +213,9 @@ export const declareFor = (call: Call, threadId: string, identity: Identity) =>
 export const dispatch = (call: Call, threadId: string, names: Iterable<string>) => {
   const known = call.names.get(threadId) ?? new Set()
   call.names.set(threadId, known)
-  for (const name of names) known.add(name)
+  for (const name of names) {
+    known.add(name)
+  }
 }
 
 // Rule C44: target code under a chain the store checks returns data only from a moment at which its call was live. A
@@ -211,7 +231,7 @@ export const afterRead = <A, E, R>(threadId: string, origin: WriteOrigin, effect
 export const classification = (authority: Authority) =>
   Effect.gen(function* () {
     const call = yield* Current
-    const target = authority.target
+    const { target } = authority
     const identity = call?.identities.get(target.id) ?? target
     const declared = yield* declarations(identity)
     const secrets = yield* loadThreadSecrets(target.id, secretsOver(declared, authority.secrets))

@@ -2,13 +2,16 @@ import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CloseFiles, closeFiles, noFiles } from "#runtime/execution/crossing-files.ts"
+import { closeFiles, noFiles } from "#runtime/execution/crossing-files.ts"
+import type { CloseFiles } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { fullSetOf, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import type { Released, UpwardFacts } from "#runtime/store/RunStore.ts"
 import { stored, text, textColumn } from "#runtime/store/schema.ts"
-import { type ChildSecrets, classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt, writeStatusText } from "#runtime/store/SubagentStore.ts"
+import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 
 // Finding 10: a lost run left no live set behind, so its text is this constant, picked from the cause alone.
@@ -33,25 +36,35 @@ const closeText = (
   note: string,
 ) => {
   const header = `Subagent (reference: ${ref})`
-  if (cause === "execution_lost") return `${header} failed:${body(LOST)}`
-  if (cause === "max_session_turns")
+  if (cause === "execution_lost") {
+    return `${header} failed:${body(LOST)}`
+  }
+  if (cause === "max_session_turns") {
     return `${header} reached its turn limit without returning a result.${reply ? `\n\nLast reply:\n${reply}` : ""}`
-  if (cause === "session_stop" || cause === "state_stop_session")
+  }
+  if (cause === "session_stop" || cause === "state_stop_session") {
     return `${header} has returned the following result:${body(facts?.result)}${note}`
-  if (cause === "session_fail") return `${header} failed:${body(facts?.result)}${note}`
+  }
+  if (cause === "session_fail") {
+    return `${header} failed:${body(facts?.result)}${note}`
+  }
   return `${header} failed:${body(facts?.error)}`
 }
 
 // Rule 38 and review R5: what a close answers its waits with. A limit answers with its implicit text, and a lost run with
 // the fixed loss diagnostic.
-const answerText = (cause: string, facts: UpwardFacts | undefined, closing: string, note: string) =>
-  cause === "max_session_turns"
-    ? closing
-    : cause === "execution_lost"
-      ? LOST
-      : cause === "step_error" || cause === "fatal_error"
-        ? (facts?.error ?? "")
-        : `${facts?.result ?? ""}${note}`
+const answerText = (cause: string, facts: UpwardFacts | undefined, closing: string, note: string) => {
+  if (cause === "max_session_turns") {
+    return closing
+  }
+  if (cause === "execution_lost") {
+    return LOST
+  }
+  if (cause === "step_error" || cause === "fatal_error") {
+    return facts?.error ?? ""
+  }
+  return `${facts?.result ?? ""}${note}`
+}
 
 // Rules 33 and 38 and review R5: the waits' answers, redacted with what the child classifies when the close commits. R1:
 // every bound wait gets the same parent-local references.
@@ -61,16 +74,20 @@ const answerWaits =
     childId: string,
     released: Released,
     facts: UpwardFacts | undefined,
-    text: string,
+    summary: string,
     secrets: ReadonlySet<string>,
     files: CloseFiles,
   ) => {
     const wait = waits(sql)
     const redact = (value: string) => redactor(secrets)(stored(value))
-    if (released.session.kind !== "close") return wait.answerPending(childId, redact(text))
-    if (released.sessionId === null) return Effect.void
+    if (released.session.kind !== "close") {
+      return wait.answerPending(childId, redact(summary))
+    }
+    if (released.sessionId === null) {
+      return Effect.void
+    }
     const { cause, outcome } = released.session
-    const result = redact(answerText(cause, facts, text, files.note))
+    const result = redact(answerText(cause, facts, summary, files.note))
     return wait.answerSession(childId, released.sessionId, { outcome, result, attachments: files.refs })
   }
 
@@ -93,7 +110,7 @@ const entryOf =
     content: string,
     secrets: ReadonlySet<string>,
     now: number,
-    attachments: ReadonlyArray<AttachmentRef> = [],
+    attachments: readonly AttachmentRef[] = [],
   ) =>
     Effect.gen(function* () {
       const role = link.side === "a" ? "user" : "assistant"
@@ -118,8 +135,9 @@ const lastReply = (sql: SqlClient, childId: string, reply: NonNullable<UpwardFac
 const textOf =
   (sql: SqlClient) => (childId: string, released: Released, facts: UpwardFacts | undefined, note: string) =>
     Effect.gen(function* () {
-      if (released.session.kind !== "close")
+      if (released.session.kind !== "close") {
         return `Subagent (reference: ${childId}) failed to start:${body(facts?.error)}`
+      }
       const { cause } = released.session
       const recorded = cause === "max_session_turns" ? facts?.reply : undefined
       const reply = recorded === undefined ? undefined : yield* lastReply(sql, childId, recorded)
@@ -131,13 +149,19 @@ const textOf =
 const resultFiles = (sql: SqlClient, childId: string, parent: Link, released: Released, facts?: UpwardFacts) =>
   Effect.gen(function* () {
     const items = facts?.attachments ?? []
-    if (released.session.kind !== "close" || items.length === 0 || parent.terminated_at !== null) return noFiles
+    if (released.session.kind !== "close" || items.length === 0 || parent.terminated_at !== null) {
+      return noFiles
+    }
     const { cause } = released.session
-    if (cause !== "session_stop" && cause !== "session_fail") return noFiles
+    if (cause !== "session_stop" && cause !== "session_fail") {
+      return noFiles
+    }
     const heard =
       parent.parent_communication === "implicit" ||
       (released.sessionId !== null && (yield* waits(sql).bound(childId, released.sessionId)))
-    if (!heard || facts === undefined) return noFiles
+    if (!heard || facts === undefined) {
+      return noFiles
+    }
     return yield* closeFiles(sql, { source: childId, items, secrets: facts.secrets }, parent.parent_id)
   })
 
@@ -158,18 +182,26 @@ export const upward = (db: Database) => {
     woke: ((parentId: string) => void) | undefined,
   ) =>
     Effect.gen(function* () {
-      if (released.session.kind !== "close" && !released.failedStart) return
+      if (released.session.kind !== "close" && !released.failedStart) {
+        return
+      }
       const parent = yield* link(childId)
-      if (parent === undefined) return
+      if (parent === undefined) {
+        return
+      }
       const secrets = yield* classifiedAt(sql, childId, facts?.secrets ?? { values: new Set(), names: new Set() })
       const files = yield* resultFiles(sql, childId, parent, released, facts)
-      const text = yield* message(childId, released, facts, files.note)
-      yield* answer(childId, released, facts, text, secrets, files)
+      const summary = yield* message(childId, released, facts, files.note)
+      yield* answer(childId, released, facts, summary, secrets, files)
       // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
       const own =
         released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
-      if (own?.status !== undefined) yield* writeStatusText(sql)(childId, own.status, secrets)
-      if (parent.terminated_at !== null) return
+      if (own?.status !== undefined) {
+        yield* writeStatusText(sql)(childId, own.status, secrets)
+      }
+      if (parent.terminated_at !== null) {
+        return
+      }
       const now = yield* nowMicros
       let delivered = false
       if (own?.notify !== undefined) {
@@ -177,10 +209,12 @@ export const upward = (db: Database) => {
         delivered = true
       }
       if (parent.parent_communication === "implicit") {
-        yield* entry(parent, childId, text, secrets, now, files.refs)
+        yield* entry(parent, childId, summary, secrets, now, files.refs)
         delivered = true
       }
-      if (delivered) woke?.(parent.parent_id)
+      if (delivered) {
+        woke?.(parent.parent_id)
+      }
     })
 
   // Rule 40 and finding 10: a standalone notification commits when it is called, fenced on the child's own origin
@@ -189,14 +223,20 @@ export const upward = (db: Database) => {
     function* (childId: string, content: string, origin: WriteOrigin, known: ChildSecrets) {
       const row = yield* selectRun(childId)
       const refusal = yield* fence(childId, row, origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       const parent = yield* link(childId)
       const live = parent !== undefined && parent.terminated_at === null
       // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
       const secrets = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, childId, known))
-      if (live) yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      if (live) {
+        yield* entry(parent, childId, content, secrets, yield* nowMicros)
+      }
       const late = yield* fence(childId, row, origin)
-      if (late) return yield* late
+      if (late) {
+        return yield* late
+      }
       return live ? parent.parent_id : undefined
     },
     sql.withTransaction,

@@ -1,9 +1,13 @@
-import { type EndpointAccess, getEndpointAccess, isThreadEndpoint } from "@standardagents/spec"
+import { getEndpointAccess, isThreadEndpoint } from "@standardagents/spec"
+import type { EndpointAccess } from "@standardagents/spec"
 import { Effect, FileSystem, Path, Result } from "effect"
-import { type Issue, issue, type Package } from "#runtime/registry/definition.ts"
+import { issue } from "#runtime/registry/definition.ts"
+import type { Issue, Package } from "#runtime/registry/definition.ts"
 import { EXTENSIONS } from "#runtime/registry/load-directory.ts"
-import { type ImportFile, LoadError } from "#runtime/registry/load-error.ts"
-import { type Route, routeOf } from "#runtime/server/match.ts"
+import { LoadError } from "#runtime/registry/load-error.ts"
+import type { ImportFile } from "#runtime/registry/load-error.ts"
+import { routeOf } from "#runtime/server/match.ts"
+import type { Route } from "#runtime/server/match.ts"
 import { reserved } from "#runtime/server/routes.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -12,7 +16,7 @@ import { describeCause } from "#runtime/untrusted.ts"
 export interface Endpoint extends Route {
   readonly file: string
   readonly path: string
-  readonly value: (...args: ReadonlyArray<unknown>) => unknown
+  readonly value: (...args: readonly unknown[]) => unknown
   readonly controller: boolean
   readonly access: EndpointAccess
   // Server rule 36 and defect 13: the package of a packed endpoint, whose namespace its code resolves names in.
@@ -34,18 +38,22 @@ export const discoverEndpoints = Effect.fn("discoverEndpoints")(function* (root:
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const dir = path.join(root, "agents", "api")
-  const issues: Array<Issue> = []
-  const endpoints: Array<DiscoveredEndpoint> = []
-  if (!(yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => true)))) return { endpoints, issues }
+  const issues: Issue[] = []
+  const endpoints: DiscoveredEndpoint[] = []
+  if (!(yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => true)))) {
+    return { endpoints, issues }
+  }
   const entries = yield* Effect.result(fs.readDirectory(dir, { recursive: true }))
   if (Result.isFailure(entries)) {
     const file = path.relative(root, dir)
     issues.push(issue("definition_load_failed", file, "", `Spindle cannot read ${file}. ${entries.failure.message}`))
     return { endpoints, issues }
   }
-  for (const entry of entries.success.sort()) {
+  for (const entry of entries.success.toSorted()) {
     const extension = path.extname(entry)
-    if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/.test(entry) || path.basename(entry).startsWith(".")) continue
+    if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/u.test(entry) || path.basename(entry).startsWith(".")) {
+      continue
+    }
     const absolute = path.join(dir, entry)
     const file = path.relative(root, absolute)
     const spec = entry.slice(0, -extension.length).split(path.sep).join("/")
@@ -80,12 +88,12 @@ const loaded = (endpoint: DiscoveredEndpoint) =>
 // Rule 4: a route key belongs to one endpoint, local or packed. Client API design note rule 5: a reserved path belongs
 // to the runtime.
 export const endpointTable = Effect.fn("endpointTable")(function* (
-  discovered: ReadonlyArray<DiscoveredEndpoint>,
-  issues: Array<Issue>,
+  discovered: readonly DiscoveredEndpoint[],
+  issues: Issue[],
 ) {
   const results = yield* Effect.forEach(discovered, loaded, { concurrency: 16 })
   const owners = new Map<string, string>()
-  const endpoints: Array<Endpoint> = []
+  const endpoints: Endpoint[] = []
   for (const [index, result] of results.entries()) {
     const source = discovered[index] as DiscoveredEndpoint
     const report = (code: Issue["code"], message: string) => issues.push(issue(code, source.file, source.path, message))

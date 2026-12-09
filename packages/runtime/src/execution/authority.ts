@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { classify } from "#runtime/execution/call-context.ts"
 import type { HookCall } from "#runtime/execution/hooks.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
-import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
 import type { Chain, LinkRun, Thread, WriteOrigin } from "#runtime/store/model.ts"
 
 // The write call of the code that holds a handle, whose depth a crossing carries (rule C27).
@@ -147,7 +148,7 @@ export class Authority {
   })
 }
 
-export const cross = Authority.cross
+export const { cross } = Authority
 
 // Rule C12: an admission's provenance names the chain's last link, the immediate source.
 export const sourceOf = (authority: Authority) => authority.chain.at(-1)?.threadId

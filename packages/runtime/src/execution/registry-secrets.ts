@@ -1,15 +1,8 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import {
-  type Learned,
-  learnFacts,
-  learnValue,
-  newSecrets,
-  recording,
-  type Secrets,
-  variablesOf,
-} from "#runtime/execution/env.ts"
+import { learnFacts, learnValue, newSecrets, recording, variablesOf } from "#runtime/execution/env.ts"
+import type { Learned, Secrets } from "#runtime/execution/env.ts"
 import {
   declaredPromptTurn,
   declaredSides,
@@ -18,16 +11,13 @@ import {
   prepareSides,
 } from "#runtime/execution/prepare-sides.ts"
 import {
-  type DeclaredAgent,
-  type DeclaredPrompt,
   isAgentTool,
   isDeclaredAgent,
   isDeclaredPrompt,
   isFunctionTool,
   isPromptTool,
-  type Loaded,
-  type PromptSideValue,
 } from "#runtime/execution/turn.ts"
+import type { DeclaredAgent, DeclaredPrompt, Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -35,14 +25,14 @@ import { everyIndex } from "#runtime/untrusted.ts"
 // value only when its list of exempt agents names every agent of the group's scope. A null scope is a prompt no agent
 // owns, which only learning with no such list exempts.
 export interface Contribution {
-  readonly scope: ReadonlyArray<string> | null
-  readonly learned: ReadonlyArray<Learned>
+  readonly scope: readonly string[] | null
+  readonly learned: readonly Learned[]
 }
 
 type Scope = Contribution["scope"]
 
-const group = (into: Array<Contribution>, scope: Scope) => {
-  const learned: Array<Learned> = []
+const group = (into: Contribution[], scope: Scope) => {
+  const learned: Learned[] = []
   into.push({ scope, learned })
   return recording(learned)
 }
@@ -52,17 +42,19 @@ const forPrompt = (shared: Secrets) => ({ ...shared, names: new Set(shared.names
 
 // Quality review finding 1: a handoff target's contribution for a prompt's entry, keyed by target, prompt and entry name.
 // Every owner of the prompt scopes the same values, so the target's code runs once for the entry.
-type Prepared = Map<string, Array<Learned>>
+type Prepared = Map<string, Learned[]>
 
 const learnEntries = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   secrets: Secrets,
   scope: Scope,
-  into: Array<Contribution>,
+  into: Contribution[],
   prepared: Prepared,
 ) {
   for (const { tool, entry } of turn.tools.values()) {
-    if (!entry?.env) continue
+    if (!entry?.env) {
+      continue
+    }
     if (isAgentTool(tool)) {
       const key = JSON.stringify([tool.qualifiedName, turn.prompt.qualifiedName, entry.name])
       const learned = prepared.get(key) ?? []
@@ -72,17 +64,21 @@ const learnEntries = Effect.fnUntraced(function* (
         yield* Effect.ignoreCause(prepareSides(tool, newSecrets(recording(learned)), entry.env))
       }
       into.push({ scope: scope && [...scope, tool.qualifiedName], learned })
-    } else if (!isFunctionTool(tool))
+    } else if (!isFunctionTool(tool)) {
       yield* Effect.ignoreCause(preparePromptTool(turn, tool, forPrompt(secrets), entry.env))
+    }
   }
 })
 
-type Caller = { readonly agent: Loaded<AgentDefinition>; readonly side: "a" | "b" }
+interface Caller {
+  readonly agent: Loaded<AgentDefinition>
+  readonly side: "a" | "b"
+}
 
 const learnUnowned = Effect.fnUntraced(function* (
   caller: Caller,
   prompts: ReadonlySet<Loaded<DeclaredPrompt>>,
-  into: Array<Contribution>,
+  into: Contribution[],
   prepared: Prepared,
 ) {
   const values = group(into, null)
@@ -91,37 +87,50 @@ const learnUnowned = Effect.fnUntraced(function* (
     const nested = isPromptTool(prompt)
       ? yield* Effect.catchCause(preparePromptTool(caller, prompt, newSecrets(values)), () => Effect.undefined)
       : undefined
-    if (nested) return yield* learnEntries(nested.turn, nested.secrets, null, into, prepared)
+    if (nested) {
+      return yield* learnEntries(nested.turn, nested.secrets, null, into, prepared)
+    }
     const turn = yield* Effect.catchCause(declaredPromptTurn(caller.agent, prompt), () => Effect.undefined)
-    if (turn) yield* learnSideSecrets([turn], newSecrets(values), caller.agent)
+    if (turn) {
+      yield* learnSideSecrets([turn], newSecrets(values), caller.agent)
+    }
   })
-  for (const prompt of prompts) yield* Effect.ignoreCause(learnPrompt(prompt))
+  for (const prompt of prompts) {
+    yield* Effect.ignoreCause(learnPrompt(prompt))
+  }
 })
 
 // The instance values of every function tool's variables, which every exemption may skip.
-const learnToolVariables = Effect.fnUntraced(function* (into: Array<Contribution>) {
+const learnToolVariables = Effect.fnUntraced(function* (into: Contribution[]) {
   const { definitions } = yield* Registry
   const secrets = newSecrets(group(into, []))
   const names = new Set<string>()
   for (const definition of definitions) {
-    if (definition.kind !== "tool") continue
+    if (definition.kind !== "tool") {
+      continue
+    }
     yield* Effect.ignoreCause(
       Effect.sync(() => {
-        if (isFunctionTool(definition))
-          for (const variable of variablesOf(definition.value.variables)) names.add(variable.name)
+        if (isFunctionTool(definition)) {
+          for (const variable of variablesOf(definition.value.variables)) {
+            names.add(variable.name)
+          }
+        }
       }),
     )
   }
   for (const name of names) {
     const value = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
-    if (value !== undefined) learnValue(secrets, value, name, true)
+    if (value !== undefined) {
+      learnValue(secrets, value, name, true)
+    }
   }
 })
 
 // One agent's own contributions and those of its handoff entries. It returns the sides it prepared, if any.
 const learnAgent = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
-  into: Array<Contribution>,
+  into: Contribution[],
   prepared: Prepared,
 ) {
   const local = newSecrets(group(into, [agent.qualifiedName]))
@@ -133,25 +142,35 @@ const learnAgent = Effect.fnUntraced(function* (
     yield* Effect.ignoreCause(learnSideSecrets(declared, local, agent))
     return undefined
   }
-  for (const side of [sides.a, sides.b])
-    if (side.kind === "prompt")
+  for (const side of [sides.a, sides.b]) {
+    if (side.kind === "prompt") {
       yield* Effect.ignoreCause(learnEntries(side, local, [agent.qualifiedName], into, prepared))
+    }
+  }
   return sides
 })
 
 // Rule 28: every agent's contributions, computed outside SQLite once. Preparing a side runs the definition's code.
 export const registryContributions = Effect.fnUntraced(function* () {
   const { definitions } = yield* Registry
-  const into: Array<Contribution> = []
+  const into: Contribution[] = []
   const prepared: Prepared = new Map()
   yield* learnToolVariables(into)
   const prompts = new Set<Loaded<DeclaredPrompt>>(definitions.filter(isDeclaredPrompt))
   let caller: Caller | undefined
   for (const agent of definitions) {
-    if (!isDeclaredAgent(agent)) continue
+    if (!isDeclaredAgent(agent)) {
+      continue
+    }
     const sides = yield* Effect.catchCause(learnAgent(agent, into, prepared), () => Effect.undefined)
-    if (!sides) continue
-    for (const side of [sides.a, sides.b]) if (side.kind === "prompt") prompts.delete(side.prompt)
+    if (!sides) {
+      continue
+    }
+    for (const side of [sides.a, sides.b]) {
+      if (side.kind === "prompt") {
+        prompts.delete(side.prompt)
+      }
+    }
     const owner = sides.a.kind === "human" ? sides.b : sides.a
     if (caller === undefined && owner.kind !== "human") {
       // A by-name candidate has no known caller. Don't classify one agent's defaults under another agent's prompt.
@@ -159,7 +178,9 @@ export const registryContributions = Effect.fnUntraced(function* () {
       caller = { agent: { ...agent, value }, side: owner.side }
     }
   }
-  if (caller !== undefined && prompts.size) yield* learnUnowned(caller, prompts, into, prepared)
+  if (caller !== undefined && prompts.size) {
+    yield* learnUnowned(caller, prompts, into, prepared)
+  }
   return into
 })
 

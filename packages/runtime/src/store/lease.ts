@@ -39,7 +39,9 @@ const liveLease = (sql: SqlClient, own: ReadonlySet<string>) =>
   Effect.gen(function* () {
     const [lease] = yield* sql<{ holder_id: string; pid: number; started_at: number }>`
       SELECT holder_id, pid, started_at FROM server_lease`
-    if (lease === undefined || own.has(lease.holder_id) || lease.pid <= 0 || lease.pid === processId) return undefined
+    if (lease === undefined || own.has(lease.holder_id) || lease.pid <= 0 || lease.pid === processId) {
+      return undefined
+    }
     return (yield* processAlive(lease.pid)) ? lease : undefined
   })
 
@@ -63,8 +65,11 @@ export const leasedElsewhere = (sql: SqlClient, own: ReadonlySet<string>) =>
 export const refuseServe = (sql: SqlClient) =>
   Effect.gen(function* () {
     yield* refuseLease(sql)
-    for (const { pid } of yield* sql<{ pid: number }>`SELECT DISTINCT pid FROM holders`)
-      if (pid > 0 && pid !== processId && (yield* processAlive(pid))) return yield* new DatabaseHeld({ pid })
+    for (const { pid } of yield* sql<{ pid: number }>`SELECT DISTINCT pid FROM holders`) {
+      if (pid > 0 && pid !== processId && (yield* processAlive(pid))) {
+        return yield* new DatabaseHeld({ pid })
+      }
+    }
   })
 
 // M5-2 fix round 2: the runs a server's holder still claims, read just before that holder's release. The server's live

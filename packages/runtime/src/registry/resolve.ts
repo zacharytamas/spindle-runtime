@@ -1,5 +1,7 @@
-import { isVisibleInNamespace, type NamespaceContext, parseQualifiedName } from "@standardagents/spec"
-import { type Definition, type Issue, issue, type Kind, type Package } from "#runtime/registry/definition.ts"
+import { isVisibleInNamespace, parseQualifiedName } from "@standardagents/spec"
+import type { NamespaceContext } from "@standardagents/spec"
+import { issue } from "#runtime/registry/definition.ts"
+import type { Definition, Issue, Kind, Package } from "#runtime/registry/definition.ts"
 
 export type Resolution<K extends Kind = Kind> =
   | { readonly _tag: "Found"; readonly definition: Definition<K> }
@@ -15,39 +17,51 @@ const key = (kind: Kind, packageId: string | undefined, name: string) => `${kind
 export const indexName = (names: Map<string, Definition>, definition: Definition) => {
   const at = key(definition.kind, definition.package?.signature.packageId, definition.name)
   const earlier = names.get(at)
-  if (!earlier) names.set(at, definition)
+  if (!earlier) {
+    names.set(at, definition)
+  }
   return earlier
 }
 
 export const definitionIndex = (
-  definitions: ReadonlyArray<Definition>,
-  packages: ReadonlyArray<Package>,
-  issues: Array<Issue>,
+  definitions: readonly Definition[],
+  packages: readonly Package[],
+  issues: Issue[],
   // Fix rule F3: the entry agents that package.json files declare, loaded or not.
-  declared: ReadonlyArray<string> = [],
+  declared: readonly string[] = [],
 ) => {
   const agents = new Map(packages.map((pkg) => [pkg, new Map<string, Definition<"agent">>()]))
   for (const definition of definitions) {
-    if (!hasKind(definition, "agent") || !definition.package) continue
+    if (!hasKind(definition, "agent") || !definition.package) {
+      continue
+    }
     const exports = agents.get(definition.package)
-    if (exports && !exports.has(definition.name)) exports.set(definition.name, definition)
+    if (exports && !exports.has(definition.name)) {
+      exports.set(definition.name, definition)
+    }
   }
   const entryAgent = (pkg: Package, name: string) => agents.get(pkg)?.get(name)
-  for (const pkg of packages)
-    for (const name of pkg.entryAgents)
+  for (const pkg of packages) {
+    for (const name of pkg.entryAgents) {
       if (!entryAgent(pkg, name)) {
         const message = `${pkg.signature.packageId} lists entry agent ${name}, which it does not export`
         issues.push(issue("package_entry_agent_undefined", pkg.file, "", message))
       }
+    }
+  }
 
   // Identifier getters have finished and may have changed the shared package signature.
   const names = new Map<string, Definition>()
-  for (const definition of definitions) indexName(names, definition)
+  for (const definition of definitions) {
+    indexName(names, definition)
+  }
   const resolve = <K extends Kind>(kind: K, name: string, from: NamespaceContext): Resolution<K> => {
     const [packageId, shortName] = parseQualifiedName(name)
     const home = from.type === "packed" ? from.packageId : undefined
     const definition = names.get(key(kind, packageId ?? home, shortName))
-    if (definition === undefined || !hasKind(definition, kind)) return { _tag: "Missing" }
+    if (definition === undefined || !hasKind(definition, kind)) {
+      return { _tag: "Missing" }
+    }
     const signature = definition.package?.signature
     const isEntryPoint = kind === "agent" && definition.package?.entryAgents.includes(shortName) === true
     return isVisibleInNamespace(signature && { __package: signature }, from, isEntryPoint)

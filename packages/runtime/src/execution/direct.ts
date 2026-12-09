@@ -14,7 +14,8 @@ import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome } from "#runtime/execution/step.ts"
 import type { DirectCall, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
-import { failed, invokeTool, notRun, type ToolContext } from "#runtime/execution/tools.ts"
+import { failed, invokeTool, notRun } from "#runtime/execution/tools.ts"
+import type { ToolContext } from "#runtime/execution/tools.ts"
 import { loadAgent, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { FlowEnded } from "#runtime/store/model.ts"
@@ -32,12 +33,13 @@ const directSetup = (
 ) =>
   Effect.gen(function* () {
     const thread = yield* (yield* ThreadStore).getThread(threadId)
-    if (thread.terminated !== null || thread.status.state !== "running")
+    if (thread.terminated !== null || thread.status.state !== "running") {
       return yield* new FlowEnded({
         threadId,
         flowId: run.flowId,
-        why: thread.terminated !== null ? "terminated" : "superseded",
+        why: thread.terminated === null ? "superseded" : "terminated",
       })
+    }
     const agent = yield* loadAgent(thread.agentId, true)
     run.directSide = agent.value.sideA.human ? "b" : "a"
     const services = yield* Effect.context<Registry | Stores>()
@@ -113,7 +115,9 @@ const dispatchTool = (
       return true
     }
     const settled = yield* spanned(call.deadlineNanos, invoked).pipe(Effect.catchTag("HandleExpired", timedOut))
-    if (settled === undefined) return false
+    if (settled === undefined) {
+      return false
+    }
     // Rule C37: a crossing's result crosses back after the tool returns and before the run settles.
     outcome.result = yield* crossing.returned(settled, run.flowId)
     return true
@@ -121,18 +125,30 @@ const dispatchTool = (
 
 // The settled run's answer to the call that started it.
 const finishing = (call: DirectCall, outcome: Outcome) => (run: Execution, end: RunOutcome) => {
-  if (end.reason === "execution_lost") return Effect.succeed(failed(CLOSING.lost))
-  if (end.status === "failed") return Effect.fail(new SetupError({ message: end.error?.message ?? end.reason }))
-  if (run.displaced === "terminated") return Effect.succeed(failed(CLOSING.terminated))
-  if (run.signal.aborted) return Effect.succeed(outcome.entered ? failed(CLOSING.aborted) : notRun)
+  if (end.reason === "execution_lost") {
+    return Effect.succeed(failed(CLOSING.lost))
+  }
+  if (end.status === "failed") {
+    return Effect.fail(new SetupError({ message: end.error?.message ?? end.reason }))
+  }
+  if (run.displaced === "terminated") {
+    return Effect.succeed(failed(CLOSING.terminated))
+  }
+  if (run.signal.aborted) {
+    return Effect.succeed(outcome.entered ? failed(CLOSING.aborted) : notRun)
+  }
   // Rules C36 and C37: a refusal after the claim fails the call as it would before, and the run settles idle.
   const refusal = call.crossing?.refusal()
-  if (refusal) return Effect.fail(refusal)
-  if (!outcome.entered && run.stopAtBoundary()) return Effect.succeed(notRun)
+  if (refusal) {
+    return Effect.fail(refusal)
+  }
+  if (!outcome.entered && run.stopAtBoundary()) {
+    return Effect.succeed(notRun)
+  }
   return Effect.succeed(outcome.result)
 }
 
-export function directExecution(call: DirectCall, effect?: EffectAttempt) {
+export const directExecution = (call: DirectCall, effect?: EffectAttempt) => {
   const idle = { status: "idle" as const, reason: effect ? "effect" : "direct_tool" }
   const outcome: Outcome = { result: notRun, entered: false }
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {
@@ -154,9 +170,14 @@ export function directExecution(call: DirectCall, effect?: EffectAttempt) {
         Effect.provideService(SpanDeadline, deadline),
         Effect.catchTag("HandleExpired", timedOut),
       )
-      if (prepared === undefined) return idle
-      if (effect) yield* effect(prepared.toolContext)
-      else if (!(yield* dispatchTool(call, run, prepared, outcome, timedOut))) return idle
+      if (prepared === undefined) {
+        return idle
+      }
+      if (effect) {
+        yield* effect(prepared.toolContext)
+      } else if (!(yield* dispatchTool(call, run, prepared, outcome, timedOut))) {
+        return idle
+      }
       return run.stopAtBoundary() ?? idle
     })
     const report = (end: End) =>

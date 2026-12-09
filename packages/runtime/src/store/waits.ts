@@ -11,7 +11,7 @@ export interface WaitOrigin {
   readonly flowId: string
   readonly call?: { readonly seq: number; readonly id: string } | undefined
   // Design note rule C34: the flows that cannot settle before the call returns, its own and every flow of its chain.
-  readonly waiters?: ReadonlyArray<string> | undefined
+  readonly waiters?: readonly string[] | undefined
 }
 
 export type Outcome = "success" | "failure" | "limit" | "start_failed" | "failed_delivery"
@@ -20,11 +20,11 @@ export interface Answer {
   readonly outcome: Outcome
   readonly result: string
   // R1: the parent-local copies of a close's result attachments, the same references the implicit entry names.
-  readonly attachments?: ReadonlyArray<AttachmentRef> | undefined
+  readonly attachments?: readonly AttachmentRef[] | undefined
 }
 
 // R1: the stored column holds the references as JSON, or null when the answer has none.
-const refsOf = (column: string | null): ReadonlyArray<AttachmentRef> | undefined =>
+const refsOf = (column: string | null): readonly AttachmentRef[] | undefined =>
   column === null ? undefined : JSON.parse(column)
 
 // What an observer reads in one snapshot (review R6): the answer, the binding, termination, the open session, and
@@ -88,7 +88,7 @@ const lifecycle = (sql: SqlClient) => ({
 
   // Design note rule C34: whether the thread waits on one of the waiters. A thread waits on the flow that holds it, and on
   // every flow its holder waits on through an unanswered blocking wait, read from the stored waiters of every row.
-  waitsOn: (thread: string, waiters: ReadonlyArray<string>) =>
+  waitsOn: (thread: string, waiters: readonly string[]) =>
     Effect.map(
       sql<{ flow_id: string }>`WITH RECURSIVE reach(id) AS (SELECT ${thread}
           UNION SELECT w.child FROM reach JOIN threads t ON t.id = reach.id
@@ -161,15 +161,18 @@ const release = (sql: SqlClient) => ({
         SELECT w.outcome, ${sql.literal(textColumn("w.result", "result"))}, w.attachments, w.child, w.secret_names
         FROM subagent_waits w WHERE w.origin_flow = ${flowId} AND w.origin_seq = ${seq} AND w.origin_call = ${callId}`,
       ([found]) => {
-        if (found === undefined) return undefined
+        if (found === undefined) {
+          return undefined
+        }
         const secretNames = new Set<string>(JSON.parse(found.secret_names))
-        if (found.outcome !== null)
+        if (found.outcome !== null) {
           return {
             status: found.outcome === "success" ? ("success" as const) : ("error" as const),
             content: text(found.result),
             attachments: refsOf(found.attachments),
             secretNames,
           }
+        }
         return cascade ? { status: "error" as const, content: terminatedText(found.child), secretNames } : undefined
       },
     ),
@@ -202,8 +205,10 @@ const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
         FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
     ),
     (rows): WaitSnapshot | undefined => {
-      const row = rows[0]
-      if (row === undefined) return undefined
+      const [row] = rows
+      if (row === undefined) {
+        return undefined
+      }
       return {
         answer:
           row.outcome === null

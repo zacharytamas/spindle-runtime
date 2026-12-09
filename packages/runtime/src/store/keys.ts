@@ -44,6 +44,8 @@ export const keyCaller = (sql: SqlClient, credential: string) =>
     const hash = yield* digest(credential)
     const [row] = yield* sql<{ name: string; scope: KeyScope }>`SELECT name, scope FROM api_keys
       WHERE hash = ${hash} AND revoked_at IS NULL`
-    if (row === undefined) return null
+    if (row === undefined) {
+      return null
+    }
     return { id: `key:${row.name}`, username: row.name, role: "api", scope: row.scope } satisfies KeyCaller
   })

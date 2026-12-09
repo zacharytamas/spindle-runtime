@@ -19,26 +19,26 @@ Design note: docs/design/subagents.md section 6a. This is a dev probe. It reads 
 see is one that does not spell a fact by these names, and review has to catch that.`
 
 // Each fact and the spellings that build it or pass it on. A line that only declares a type is not a site.
-const FACTS: ReadonlyArray<readonly [string, RegExp]> = [
+const FACTS: readonly (readonly [string, RegExp])[] = [
   [
     "origin",
-    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/,
+    /kind: "(?:handle|flow)"|:\s*WriteOrigin\s*=|\bcontextOrigin\(|[(,]\s*external\s*[,)]|(?:^\s*|,\s*)\{\s*flowId(?::\s*[\w.]+)?\s*\}|[(,]\s*origin\s*\)/u,
   ],
-  ["chain", /\bchain\??:\s*[a-z[(]|:\s*Chain\s*=|\bchainOf\(|\bwithInitialization\(|[(,]\s*[\w.?]*\.chain\s*[,)]/],
+  ["chain", /\bchain\??:\s*[a-z[(]|:\s*Chain\s*=|\bchainOf\(|\bwithInitialization\(|[(,]\s*[\w.?]*\.chain\s*[,)]/u],
   [
     "secrets",
-    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]|[(,]\s*secrets\s*,/,
+    /\bnewSecrets\(|\bloadThreadSecrets\(|\bsecrets\??:\s*[a-z[{(.]|\bsourceSecrets\b|[(,]\s*[\w.?]*\.secrets(?:\??\.values)?\s*[,)]|[(,]\s*secrets\s*,/u,
   ],
-  ["deadline", /\bnew Callback\(|\bdeadlineNanos\??:\s*[a-z(]|[(,]\s*[\w.?]*deadlineNanos\s*[,)]|^\s*deadlineNanos,/],
-  ["settings", /\bchildOutput\(|\btree\.(?:open|wake)\(|\bopened\.set\(|\bthreadControl\(|\battach\(|\bclaimWith\(/],
-  ["handle", /\b[a-z][\w.]*\.of\(|\brelayedState\(|\.direct\(|\.queueMessage\(|\.queueTool\(|\.runAgent\(/],
+  ["deadline", /\bnew Callback\(|\bdeadlineNanos\??:\s*[a-z(]|[(,]\s*[\w.?]*deadlineNanos\s*[,)]|^\s*deadlineNanos,/u],
+  ["settings", /\bchildOutput\(|\btree\.(?:open|wake)\(|\bopened\.set\(|\bthreadControl\(|\battach\(|\bclaimWith\(/u],
+  ["handle", /\b[a-z][\w.]*\.of\(|\brelayedState\(|\.direct\(|\.queueMessage\(|\.queueTool\(|\.runAgent\(/u],
   // A write context carries the secret set and the origin into another thread's write pipeline.
-  ["write", /\b(?:injectMessage|updateMessage|commitMessage)\(\s*write\b/],
+  ["write", /\b(?:injectMessage|updateMessage|commitMessage)\(\s*write\b/u],
 ]
 
 // Words that name another thread, a handle on one, or the tree's settings.
 const CROSSING =
-  /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/
+  /\.of\(|\brelayedState\(|\.direct\(|\bgetChildThread\b|\bgetParentThread\b|\bchain\b|\bchainOf\b|(?<!\.\.)\.source\b|\bsourceSecrets\b|\breference\b|\bparentId\b|\bcall\.(?:secrets|chain|deadlineNanos)\b|\bchildOutput\(|\btree\.|\bopened\b|\bwithInitialization\(|\bthreadControl\(|\brelayed\b|\bdirect(?:Watermark|Execution)\b|\bdirect:/u
 
 // Design note rule C1: the members a relayed handle offers that pass a fact, the control method and the run that
 // invokeTool reaches from a handle, and the admission they and the lifecycle calls share. A relayed handle is made by
@@ -77,56 +77,65 @@ const MEMBERS = new Set([
   "admit",
 ])
 
-const MEMBER = /^\s*(?:async\s+)?([\w$]+)\s*(?::|\()/
+const MEMBER = /^\s*(?:async\s+)?(?<name>[\w$]+)\s*(?::|\()/u
 
 const DECLARATION = [
-  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+([\w$]+)/,
-  /^\s*(?:get\s+)?([\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/,
-  /^\s*(?:async\s+|get\s+)?([\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/,
+  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+(?<name>[\w$]+)/u,
+  /^\s*(?:get\s+)?(?<name>[\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/u,
+  /^\s*(?:async\s+|get\s+)?(?<name>[\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/u,
 ]
 
 const isTypeOnly = (line: string) =>
-  /^\s*(?:readonly\s+)?[\w$]+\??\s*:\s*(?:[A-Z"]|bigint\b|string\b|number\b|boolean\b)[^(=]*$/.test(line)
+  /^\s*(?:readonly\s+)?[\w$]+\??\s*:\s*(?:[A-Z"]|bigint\b|string\b|number\b|boolean\b)[^(=]*$/u.test(line)
 
 const isSkipped = (line: string) =>
-  /^\s*(?:\/\/|\*|\/\*|\||import\b|export\s+type\b|type\b)/.test(line) || isTypeOnly(line)
+  /^\s*(?:\/\/|\*|\/\*|\||import\b|export\s+type\b|type\b)/u.test(line) || isTypeOnly(line)
 
 // One line without its comment and its string contents, so an apostrophe in a comment cannot open a string.
 const withoutStrings = (line: string) =>
-  /^\s*(?:\/\/|\*|\/\*)/.test(line)
+  /^\s*(?:\/\/|\*|\/\*)/u.test(line)
     ? ""
-    : line.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""').replace(/\/\/.*$/, "")
+    : line.replaceAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/gu, '""').replace(/\/\/.*$/u, "")
 
 const indent = (line: string) => line.length - line.trimStart().length
 
-// The expression around a line: back to the bracket that holds it, and on until the brackets close again. Twelve lines
-// before it are context, where a handle or a target thread is usually named.
-const expressionAround = (lines: ReadonlyArray<string>, index: number) => {
-  let start = index
+const openingBracketLine = (lines: readonly string[], index: number) => {
   let depth = 0
-  search: for (let i = index - 1; i >= Math.max(0, index - 15); i--) {
+  for (let i = index - 1; i >= Math.max(0, index - 15); i--) {
     const text = withoutStrings(lines[i] ?? "")
     for (let c = text.length - 1; c >= 0; c--) {
       const ch = text[c]
-      if (ch === ")" || ch === "]" || ch === "}") depth++
-      else if (ch === "(" || ch === "[" || ch === "{") {
+      if (ch === ")" || ch === "]" || ch === "}") {
+        depth++
+      } else if (ch === "(" || ch === "[" || ch === "{") {
         if (depth === 0) {
-          start = i
-          break search
+          return i
         }
         depth--
       }
     }
   }
+  return index
+}
+
+// The expression around a line: back to the bracket that holds it, and on until the brackets close again. Twelve lines
+// before it are context, where a handle or a target thread is usually named.
+const expressionAround = (lines: readonly string[], index: number) => {
+  const start = openingBracketLine(lines, index)
   let open = 0
   let end = index
   for (let i = start; i < Math.min(lines.length, index + 15); i++) {
     for (const ch of withoutStrings(lines[i] ?? "")) {
-      if (ch === "(" || ch === "[" || ch === "{") open++
-      else if (ch === ")" || ch === "]" || ch === "}") open--
+      if (ch === "(" || ch === "[" || ch === "{") {
+        open++
+      } else if (ch === ")" || ch === "]" || ch === "}") {
+        open--
+      }
     }
     end = i
-    if (i >= index && open <= 0) break
+    if (i >= index && open <= 0) {
+      break
+    }
   }
   return lines
     .slice(Math.max(0, start - 12), end + 1)
@@ -137,17 +146,21 @@ const expressionAround = (lines: ReadonlyArray<string>, index: number) => {
 const declared = (line: string) => {
   for (const pattern of DECLARATION) {
     const name = pattern.exec(line)?.[1]
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
 }
 
 // The nearest declaration that holds the line, or the line's own declaration at the top level.
-const enclosingName = (lines: ReadonlyArray<string>, index: number) => {
+const enclosingName = (lines: readonly string[], index: number) => {
   const own = indent(lines[index] ?? "")
   for (let i = index - 1; i >= 0; i--) {
     const line = lines[i] ?? ""
     const name = indent(line) < own ? declared(line) : undefined
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
   return declared(lines[index] ?? "") ?? "(module)"
 }
@@ -159,35 +172,45 @@ const memberIn = (line: string) => {
 
 // The member or declaration of MEMBERS that the line opens, or else the nearest one whose body holds it,
 // walking out through each enclosing scope.
-const enclosingMember = (lines: ReadonlyArray<string>, index: number) => {
+const enclosingMember = (lines: readonly string[], index: number) => {
   const own = memberIn(lines[index] ?? "")
-  if (own !== undefined) return own
+  if (own !== undefined) {
+    return own
+  }
   let limit = indent(lines[index] ?? "")
   for (let i = index - 1; i >= 0 && limit > 0; i--) {
     const line = lines[i] ?? ""
     // A line that opens with a closing bracket ends a parameter list or a block, so it holds no scope of its own.
-    if (line.trim() === "" || /^\s*[)\]}]/.test(line) || indent(line) >= limit) continue
+    if (line.trim() === "" || /^\s*[)\]}]/u.test(line) || indent(line) >= limit) {
+      continue
+    }
     limit = indent(line)
     const name = memberIn(line)
-    if (name !== undefined) return name
+    if (name !== undefined) {
+      return name
+    }
   }
 }
 
 interface Site {
   readonly file: string
   readonly line: number
-  readonly facts: ReadonlyArray<string>
+  readonly facts: readonly string[]
   readonly name: string
   readonly crossing: boolean
   readonly code: string
 }
 
-const sitesIn = (file: string, lines: ReadonlyArray<string>): Array<Site> => {
-  const sites: Array<Site> = []
-  lines.forEach((line, index) => {
-    if (isSkipped(line)) return
+const sitesIn = (file: string, lines: readonly string[]): Site[] => {
+  const sites: Site[] = []
+  for (const [index, line] of lines.entries()) {
+    if (isSkipped(line)) {
+      continue
+    }
     const facts = FACTS.filter(([, pattern]) => pattern.test(line)).map(([fact]) => fact)
-    if (facts.length === 0) return
+    if (facts.length === 0) {
+      continue
+    }
     const member = enclosingMember(lines, index)
     sites.push({
       file,
@@ -197,7 +220,7 @@ const sitesIn = (file: string, lines: ReadonlyArray<string>): Array<Site> => {
       crossing: member !== undefined || CROSSING.test(expressionAround(lines, index)),
       code: line.trim(),
     })
-  })
+  }
   return sites
 }
 
@@ -246,15 +269,17 @@ const selfCheck = () => {
   )
 }
 
-const filesUnder = (dir: string): Array<string> =>
+const filesUnder = (dir: string): string[] =>
   fs
     .readdirSync(dir, { withFileTypes: true })
     .flatMap((entry) => {
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) return entry.name === "platform" ? [] : filesUnder(full)
+      if (entry.isDirectory()) {
+        return entry.name === "platform" ? [] : filesUnder(full)
+      }
       return entry.name.endsWith(".ts") ? [full] : []
     })
-    .sort()
+    .toSorted()
 
 const format = (site: Site) =>
   `${site.file}:${site.line}  ${site.facts.join(",")}  ${site.name}  ${site.code.length > 110 ? `${site.code.slice(0, 107)}...` : site.code}`
@@ -272,9 +297,15 @@ const main = () => {
     sitesIn(path.relative(root, file), fs.readFileSync(file, "utf8").split("\n")),
   )
   const crossing = sites.filter((site) => site.crossing)
-  for (const site of crossing) console.log(`allowed  ${format(site)}`)
+  for (const site of crossing) {
+    console.log(`allowed  ${format(site)}`)
+  }
   console.log(`\n${crossing.length} allowed crossing sites, ${sites.length - crossing.length} local sites`)
-  if (all) for (const site of sites.filter((site) => !site.crossing)) console.log(`local  ${format(site)}`)
+  if (all) {
+    for (const site of sites.filter((site) => !site.crossing)) {
+      console.log(`local  ${format(site)}`)
+    }
+  }
 }
 
 main()

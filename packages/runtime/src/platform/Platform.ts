@@ -1,4 +1,5 @@
-import { type Duration, Effect, type FileSystem, Layer, type Path, type Stdio, type Terminal } from "effect"
+import { Effect, Layer } from "effect"
+import type { Duration, FileSystem, Path, Stdio, Terminal } from "effect"
 import type { HttpServer } from "effect/http/HttpServer"
 import type { ServeError } from "effect/http/HttpServerError"
 import type { HttpServerRequest } from "effect/http/HttpServerRequest"
@@ -35,8 +36,8 @@ export interface Platform {
   readonly sealClassifications: (key: Uint8Array, rootId: string, plaintext: string) => string
   readonly openClassifications: (key: Uint8Array, rootId: string, envelope: string) => string
   // M4-6: a bootstrap request's envelopes, each under its own purpose tuple, which store/sealed.ts alone names.
-  readonly sealFor: (key: Uint8Array, purpose: ReadonlyArray<string>, plaintext: string) => string
-  readonly openFor: (key: Uint8Array, purpose: ReadonlyArray<string>, envelope: string) => string
+  readonly sealFor: (key: Uint8Array, purpose: readonly string[], plaintext: string) => string
+  readonly openFor: (key: Uint8Array, purpose: readonly string[], envelope: string) => string
   readonly keyId: (key: Uint8Array) => string
   // Server rule 8: an API key's digest, computed without yielding to the event loop.
   readonly sha256Hex: (text: string) => string

@@ -19,6 +19,6 @@ export const jsonBody = <S extends Schema.ConstraintDecoder<unknown>>(schema: S)
 
 // Rule 9: a query count is a decimal safe integer, or 400.
 export const queryCount = (text: string) => {
-  const count = /^[0-9]+$/.test(text) ? Number(text) : Number.NaN
+  const count = /^[0-9]+$/u.test(text) ? Number(text) : Number.NaN
   return Number.isSafeInteger(count) ? Effect.succeed(count) : Effect.fail(new InvalidBody())
 }

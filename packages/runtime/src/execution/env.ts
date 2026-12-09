@@ -1,7 +1,9 @@
 import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
-import { type Context, Effect, Predicate } from "effect"
+import { Effect, Predicate } from "effect"
+import type { Context } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import { INSTANCE_ORIGIN, type ThreadEnv, type WriteOrigin } from "#runtime/store/model.ts"
+import { INSTANCE_ORIGIN } from "#runtime/store/model.ts"
+import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -36,10 +38,14 @@ export interface Secrets {
 
 const initialCallers = new WeakMap<Set<string>, ReadonlySet<string>>()
 const learnedByName = new WeakMap<Set<string>, Map<string, Set<string>>>()
+const linkedSets = new WeakMap<Set<string>, readonly Set<string>[]>()
 
 const recordLearned = (set: Set<string>, name: string, value: string): void => {
-  if (set instanceof LinkedSecrets) {
-    set.recordLearned(name, value)
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    for (const member of members) {
+      recordLearned(member, name, value)
+    }
     return
   }
   let byValue = learnedByName.get(set)
@@ -63,12 +69,21 @@ export const recordSecret = (set: Set<string>, name: string, value: string): voi
 // Codex P1 & Copilot T3 on PR #70: whether a secret value was learned into this set from any env/instance source other
 // than exempt.
 export const hasLearnedOutside = (set: Set<string>, exempt: string, value: string, fromInstance = false): boolean => {
-  if (set instanceof LinkedSecrets) return set.hasLearnedOutside(exempt, value, fromInstance)
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    return someIndex(members, (member) => hasLearnedOutside(member, exempt, value, fromInstance))
+  }
   const names = learnedByName.get(set)?.get(value)
-  if (names === undefined) return false
+  if (names === undefined) {
+    return false
+  }
   for (const name of names) {
-    if (name === exempt) continue
-    if (fromInstance && name === `instance:${exempt}`) continue
+    if (name === exempt) {
+      continue
+    }
+    if (fromInstance && name === `instance:${exempt}`) {
+      continue
+    }
     return true
   }
   return false
@@ -76,7 +91,16 @@ export const hasLearnedOutside = (set: Set<string>, exempt: string, value: strin
 
 // Captures the values a caller supplied in a secret set before Spindle learns registry or thread rows into it.
 export const callerSecretsOf = (set: Set<string>): ReadonlySet<string> => {
-  if (set instanceof LinkedSecrets) return set.callerSecrets()
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    const union = new Set<string>()
+    for (const member of members) {
+      for (const value of callerSecretsOf(member)) {
+        union.add(value)
+      }
+    }
+    return union
+  }
   let captured = initialCallers.get(set)
   if (captured === undefined) {
     captured = new Set(set)
@@ -90,27 +114,20 @@ export const callerSecretsOf = (set: Set<string>): ReadonlySet<string> => {
 // are, before any output, its initialization's and its hold notices included. Review finding 4: each set starts with
 // what the other held, so the printer and the caller also cover what the other learned before the run.
 export class LinkedSecrets extends Set<string> {
-  readonly #sets: ReadonlyArray<Set<string>>
+  readonly #sets: readonly Set<string>[]
 
-  constructor(...sets: ReadonlyArray<Set<string>>) {
+  constructor(...sets: readonly Set<string>[]) {
     super()
-    for (const set of sets) callerSecretsOf(set)
+    for (const set of sets) {
+      callerSecretsOf(set)
+    }
     this.#sets = sets
-    for (const value of this.#union()) for (const set of sets) set.add(value)
-  }
-
-  callerSecrets(): ReadonlySet<string> {
-    const union = new Set<string>()
-    for (const set of this.#sets) for (const value of callerSecretsOf(set)) union.add(value)
-    return union
-  }
-
-  recordLearned(name: string, value: string): void {
-    for (const set of this.#sets) recordLearned(set, name, value)
-  }
-
-  hasLearnedOutside(exempt: string, value: string, fromInstance = false): boolean {
-    return someIndex(this.#sets, (set) => hasLearnedOutside(set, exempt, value, fromInstance))
+    linkedSets.set(this, sets)
+    for (const value of this.#union()) {
+      for (const set of sets) {
+        set.add(value)
+      }
+    }
   }
 
   static {
@@ -123,12 +140,18 @@ export class LinkedSecrets extends Set<string> {
 
   #union() {
     const union = new Set<string>()
-    for (const set of this.#sets) for (const value of set) union.add(value)
+    for (const set of this.#sets) {
+      for (const value of set) {
+        union.add(value)
+      }
+    }
     return union
   }
 
   override add(value: string) {
-    for (const set of this.#sets) set.add(value)
+    for (const set of this.#sets) {
+      set.add(value)
+    }
     return this
   }
 
@@ -138,12 +161,16 @@ export class LinkedSecrets extends Set<string> {
 
   override delete(value: string) {
     let deleted = false
-    for (const set of this.#sets) deleted = set.delete(value) || deleted
+    for (const set of this.#sets) {
+      deleted = set.delete(value) || deleted
+    }
     return deleted
   }
 
   override clear() {
-    for (const set of this.#sets) set.clear()
+    for (const set of this.#sets) {
+      set.clear()
+    }
   }
 
   override values() {
@@ -159,7 +186,9 @@ export class LinkedSecrets extends Set<string> {
   }
 
   override forEach(callback: (value: string, key: string, set: Set<string>) => void, thisArg?: unknown) {
-    for (const value of this.#union()) callback.call(thisArg, value, value, this)
+    for (const value of this.#union()) {
+      callback.call(thisArg, value, value, this)
+    }
   }
 
   override [Symbol.iterator]() {
@@ -167,7 +196,7 @@ export class LinkedSecrets extends Set<string> {
   }
 }
 
-export const newSecrets = (values: Set<string> = new Set(), exempt?: SecretExemption): Secrets => {
+export const newSecrets = (values = new Set<string>(), exempt?: SecretExemption): Secrets => {
   callerSecretsOf(values)
   return {
     names: new Set(),
@@ -195,32 +224,40 @@ const exempted = (secrets: Secrets, name: string, value: string, instance = fals
   skips(secrets.exempt, { name, value, instance })
 
 // Rule 28: the facts record what learning contributes into a set, so a later exemption filters it without learning again.
-const sinks = new WeakMap<Set<string>, Array<Learned>>()
+const sinks = new WeakMap<Set<string>, Learned[]>()
 
-export const recording = (learned: Array<Learned>) => {
+export const recording = (learned: Learned[]) => {
   const values = new Set<string>()
   sinks.set(values, learned)
   return values
 }
 
 export const learnValue = (secrets: Secrets, value: string, name?: string, instance = false) => {
-  if (name !== undefined && exempted(secrets, name, value, instance)) return
+  if (name !== undefined && exempted(secrets, name, value, instance)) {
+    return
+  }
   secrets.values.add(value)
   sinks.get(secrets.values)?.push({ value, name, instance })
 }
 
 export const learnFacts = (values: Set<string>, learned: Iterable<Learned>, exempt?: SecretExemption) => {
-  for (const item of learned) if (!skips(exempt, item)) values.add(item.value)
+  for (const item of learned) {
+    if (!skips(exempt, item)) {
+      values.add(item.value)
+    }
+  }
 }
 
 // Secrets are learned before validation runs, so a malformed declaration list contributes nothing.
-export const variablesOf = (variables: unknown): Array<VariableDefinition> =>
+export const variablesOf = (variables: unknown): VariableDefinition[] =>
   Array.isArray(variables)
     ? variables.filter((variable) => Predicate.isObject(variable) && typeof variable.name === "string")
     : []
 
-export const registerVariables = (secrets: Secrets, variables: ReadonlyArray<VariableDefinition>) => {
-  for (const { type, name } of variables) (type === "secret" ? secrets.names : secrets.declaredText).add(name)
+export const registerVariables = (secrets: Secrets, variables: readonly VariableDefinition[]) => {
+  for (const { type, name } of variables) {
+    ;(type === "secret" ? secrets.names : secrets.declaredText).add(name)
+  }
 }
 
 const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
@@ -229,7 +266,9 @@ const threadType = (secrets: Secrets, row: ThreadEnv): EnvValueType =>
 // Rule 47: a transferred row is a secret of this thread whatever its display type, which is what this returns.
 export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value) => {
   const type = threadType(secrets, row)
-  if (row.transfer) secrets.transferred.add(row.name)
+  if (row.transfer) {
+    secrets.transferred.add(row.name)
+  }
   if ((type === "secret" || row.transfer) && !exempted(secrets, row.name, row.value)) {
     secrets.values.add(row.value)
     recordLearned(secrets.values, row.name, row.value)
@@ -249,7 +288,9 @@ export const loadThreadSecrets = Effect.fnUntraced(function* (
   origin?: WriteOrigin,
 ) {
   const store = yield* ThreadStore
-  for (const row of yield* store.listEnv(threadId, origin)) learnRow(secrets, row)
+  for (const row of yield* store.listEnv(threadId, origin)) {
+    learnRow(secrets, row)
+  }
   return {
     ...secrets,
     threadEnv: (name: string, handle: WriteOrigin | undefined = origin) => store.getEnv(threadId, name, handle),
@@ -259,23 +300,26 @@ export const loadThreadSecrets = Effect.fnUntraced(function* (
 const own = (record: EnvRecord, name: string) =>
   record !== undefined && Object.hasOwn(record, name) && typeof record[name] === "string" ? record[name] : undefined
 
-function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
-  return (
-    secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
-  )
-}
+const secretDefault = (secrets: Secrets, name: string, source: keyof EnvScope) =>
+  secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
 
 const sources = ["agent", "toolEntry", "prompt"] as const
 
-function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
-  if (!Predicate.isObject(record)) return
+const learnRecord = (secrets: Secrets, source: keyof EnvScope, record: EnvRecord) => {
+  if (!Predicate.isObject(record)) {
+    return
+  }
   for (const [name, value] of Object.entries(record)) {
-    if (typeof value === "string" && secretDefault(secrets, name, source)) learnValue(secrets, value, name)
+    if (typeof value === "string" && secretDefault(secrets, name, source)) {
+      learnValue(secrets, value, name)
+    }
   }
 }
 
-export function learnDefaults(secrets: Secrets, scope: EnvScope) {
-  for (const source of sources) learnRecord(secrets, source, scope[source])
+export const learnDefaults = (secrets: Secrets, scope: EnvScope) => {
+  for (const source of sources) {
+    learnRecord(secrets, source, scope[source])
+  }
 }
 
 export const lookupEnv = Effect.fnUntraced(function* (
@@ -299,7 +343,9 @@ export const lookupEnv = Effect.fnUntraced(function* (
   // M4-5 fix round 2, F1: a definition's value has no origin of its own. A transfer gives it the resolving thread's.
   for (const source of sources) {
     const value = own(scope[source], name)
-    if (value === undefined) continue
+    if (value === undefined) {
+      continue
+    }
     const secret = secretDefault(secrets, name, source)
     const type = secret ? "secret" : "text"
     return { value, type, secret, transfer: false, fromInstance: false, origin: undefined } as const
@@ -328,11 +374,17 @@ export const flagEnabled = (scope: EnvScope, name: string, secrets: Secrets) =>
 // A definition or a thread row can hide an instance credential. Keep each classified value.
 export const learnVariable = Effect.fnUntraced(function* (scope: EnvScope, name: string, secrets: Secrets) {
   const row = yield* secrets.threadEnv(name)
-  if (row) learnRow(secrets, row)
+  if (row) {
+    learnRow(secrets, row)
+  }
   for (const source of sources) {
     const value = own(scope[source], name)
-    if (value !== undefined && secretDefault(secrets, name, source)) learnValue(secrets, value, name)
+    if (value !== undefined && secretDefault(secrets, name, source)) {
+      learnValue(secrets, value, name)
+    }
   }
   const instance = yield* Effect.orElseSucceed(instanceEnv(name), () => undefined)
-  if (instance !== undefined) learnValue(secrets, instance, name, true)
+  if (instance !== undefined) {
+    learnValue(secrets, instance, name, true)
+  }
 })

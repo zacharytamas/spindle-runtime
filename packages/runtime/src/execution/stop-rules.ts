@@ -3,7 +3,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 export interface StepFacts {
   readonly text: string | null
-  readonly calls: ReadonlyArray<{ readonly name: string; readonly problem?: string | undefined }>
+  readonly calls: readonly { readonly name: string; readonly problem?: string | undefined }[]
   readonly sideSteps: number
   readonly totalSteps: number
 }
@@ -20,7 +20,7 @@ interface StopRule {
 }
 
 // Runtime section 6 and Agents section 4 order the rules.
-const STOP_RULES: ReadonlyArray<StopRule> = [
+const STOP_RULES: readonly StopRule[] = [
   {
     reason: "session_stop",
     applies: (step, side) =>

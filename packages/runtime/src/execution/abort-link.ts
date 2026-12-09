@@ -1,13 +1,8 @@
 import { Clock, Context, Duration, Effect, Exit, Fiber } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
-import {
-  type Chain,
-  type FlowEnded,
-  HandleExpired,
-  type ThreadNotFound,
-  ThreadTerminated,
-} from "#runtime/store/model.ts"
+import { HandleExpired, ThreadTerminated } from "#runtime/store/model.ts"
+import type { Chain, FlowEnded, ThreadNotFound } from "#runtime/store/model.ts"
 import type { RunStore } from "#runtime/store/RunStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -36,9 +31,13 @@ export const SpanDeadline = Context.Reference<bigint | undefined>("spindle/SpanD
 
 export const pastSpan = Effect.gen(function* () {
   const deadline = yield* SpanDeadline
-  if (deadline === undefined) return
+  if (deadline === undefined) {
+    return
+  }
   const clock = yield* Clock.Clock
-  if ((yield* clock.monotonicTimeNanos) >= deadline) return yield* new HandleExpired()
+  if ((yield* clock.monotonicTimeNanos) >= deadline) {
+    return yield* new HandleExpired()
+  }
 })
 
 const runsOf = (chain: Chain) => chain.flatMap((link) => (link.run ? [link.run] : []))
@@ -48,7 +47,9 @@ const runsOf = (chain: Chain) => chain.flatMap((link) => (link.run ? [link.run] 
 export const pendingOn = (chain: Chain, operation: string) => {
   const releases = runsOf(chain).map((run) => run.track(operation))
   return () => {
-    for (const release of releases.splice(0)) release()
+    for (const release of releases.splice(0)) {
+      release()
+    }
   }
 }
 
@@ -57,18 +58,24 @@ export const onChainAbort = (chain: Chain, abort: () => void) => {
   const signals = runsOf(chain).map((run) => run.signal)
   let fired = false
   const listener = () => {
-    if (fired) return
+    if (fired) {
+      return
+    }
     fired = true
     abort()
   }
   const unlink = () => {
-    for (const signal of signals) signal.removeEventListener("abort", listener)
+    for (const signal of signals) {
+      signal.removeEventListener("abort", listener)
+    }
   }
   if (someIndex(signals, (signal) => signal.aborted)) {
     listener()
     return unlink
   }
-  for (const signal of signals) signal.addEventListener("abort", listener, { once: true })
+  for (const signal of signals) {
+    signal.addEventListener("abort", listener, { once: true })
+  }
   return unlink
 }
 
@@ -81,14 +88,19 @@ export const joinedSignal = (caller: AbortSignal | undefined) =>
       Effect.sync(() => {
         const controller = new AbortController()
         const forward = () => controller.abort(caller?.reason)
-        if (caller?.aborted) forward()
-        else caller?.addEventListener("abort", forward, { once: true })
+        if (caller?.aborted) {
+          forward()
+        } else {
+          caller?.addEventListener("abort", forward, { once: true })
+        }
         return { controller, forward }
       }),
       ({ controller, forward }, exit) =>
         Effect.sync(() => {
           caller?.removeEventListener("abort", forward)
-          if (Exit.hasInterrupts(exit)) controller.abort()
+          if (Exit.hasInterrupts(exit)) {
+            controller.abort()
+          }
         }),
     ),
     ({ controller }) => controller.signal,
@@ -102,7 +114,9 @@ const terminations = new WeakMap<Database, Map<string, Set<(terminated: ThreadTe
 
 export const announceTerminated = (database: Database, threadId: string, at: number) => {
   const ends = terminations.get(database)?.get(threadId) ?? []
-  for (const end of [...ends]) end(new ThreadTerminated({ threadId, terminated: at }))
+  for (const end of [...ends]) {
+    end(new ThreadTerminated({ threadId, terminated: at }))
+  }
 }
 
 const onTerminated = (database: Database, threadId: string, end: (terminated: ThreadTerminated) => void) => {
@@ -112,7 +126,9 @@ const onTerminated = (database: Database, threadId: string, end: (terminated: Th
   threads.set(threadId, ends.add(end))
   return () => {
     ends.delete(end)
-    if (ends.size === 0 && threads.get(threadId) === ends) threads.delete(threadId)
+    if (ends.size === 0 && threads.get(threadId) === ends) {
+      threads.delete(threadId)
+    }
   }
 }
 
@@ -156,7 +172,9 @@ export const targetGuard = (
   const watch = (interrupt: () => void) => {
     stop = interrupt
     const unlisten = onTerminated(database, threadId, end)
-    if (ended !== undefined) interrupt()
+    if (ended !== undefined) {
+      interrupt()
+    }
     return () => {
       stop = undefined
       unlisten()
@@ -180,7 +198,9 @@ export const untilChainAbort = <A, E, R>(
   // Rule C42: the work also ends at its call's deadline, as at an abort. An atomic step already entered finishes.
   deadline?: bigint,
 ) => {
-  if (runsOf(chain).length === 0 && guard === undefined && deadline === undefined) return work
+  if (runsOf(chain).length === 0 && guard === undefined && deadline === undefined) {
+    return work
+  }
   return Effect.gen(function* () {
     let aborted = false
     const fiber = yield* Effect.forkChild(work, { startImmediately: true })
@@ -204,10 +224,14 @@ export const untilChainAbort = <A, E, R>(
         timer?.interruptUnsafe()
       }),
     )
-    if (guard !== undefined && !aborted && Exit.isFailure(exit) && guard.ended() === undefined) yield* guard.check
+    if (guard !== undefined && !aborted && Exit.isFailure(exit) && guard.ended() === undefined) {
+      yield* guard.check
+    }
     const cause = aborted ? new HandleExpired() : guard?.ended()
     const decides = aborted ? Exit.hasInterrupts(exit) : cause !== undefined
-    if (Exit.isSuccess(exit) || cause === undefined || !decides) return yield* exit
+    if (Exit.isSuccess(exit) || cause === undefined || !decides) {
+      return yield* exit
+    }
     const stored = committed()
     return stored === undefined ? yield* cause : stored
   })

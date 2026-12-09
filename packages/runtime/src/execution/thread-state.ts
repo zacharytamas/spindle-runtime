@@ -11,34 +11,27 @@ import type {
 import { Cause, Context, Data, Effect, Exit, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { chainExpired } from "#runtime/execution/abort-link.ts"
-import { type Provenance, plainFields, plainMetadata, type SecretInArguments } from "#runtime/execution/admission.ts"
-import { type Authority, type CrossingSource, cross, sourceOf } from "#runtime/execution/authority.ts"
+import { plainFields, plainMetadata } from "#runtime/execution/admission.ts"
+import type { Provenance, SecretInArguments } from "#runtime/execution/admission.ts"
+import { cross, sourceOf } from "#runtime/execution/authority.ts"
+import type { Authority, CrossingSource } from "#runtime/execution/authority.ts"
 import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
-import { type Callback, linkRun } from "#runtime/execution/callback.ts"
+import { linkRun } from "#runtime/execution/callback.ts"
+import type { Callback } from "#runtime/execution/callback.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import { type AttachmentRefused, relayedMessage } from "#runtime/execution/crossing-files.ts"
+import { relayedMessage } from "#runtime/execution/crossing-files.ts"
+import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import { effectMethods } from "#runtime/execution/effect-schedule.ts"
-import {
-  type EnvScope,
-  learnRow,
-  loadThreadSecrets,
-  lookupEnv,
-  newSecrets,
-  recordSecret,
-  type Secrets,
-} from "#runtime/execution/env.ts"
+import { learnRow, loadThreadSecrets, lookupEnv, newSecrets, recordSecret } from "#runtime/execution/env.ts"
+import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
-import { copyMessage, type History } from "#runtime/execution/history.ts"
-import {
-  agentHooks,
-  type HookCall,
-  HookExpired,
-  type HookFailed,
-  type HookScope,
-  type HookSet,
-} from "#runtime/execution/hooks.ts"
-import { injectMessage, updateMessage, type WriteContext } from "#runtime/execution/messages.ts"
+import { copyMessage } from "#runtime/execution/history.ts"
+import type { History } from "#runtime/execution/history.ts"
+import { agentHooks, HookExpired } from "#runtime/execution/hooks.ts"
+import type { HookCall, HookFailed, HookScope, HookSet } from "#runtime/execution/hooks.ts"
+import { injectMessage, updateMessage } from "#runtime/execution/messages.ts"
+import type { WriteContext } from "#runtime/execution/messages.ts"
 import { handoffEntryEnv, prepareSides } from "#runtime/execution/prepare-sides.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
@@ -49,41 +42,25 @@ import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
-import {
-  describe,
-  failed,
-  invokeTool,
-  notRun,
-  type QueueRefused,
-  queueTarget,
-  type ToolContext,
-} from "#runtime/execution/tools.ts"
-import {
-  assignedAgent,
-  type FunctionTool,
-  type Loaded,
-  lookup,
-  lookupRaw,
-  otherSide,
-  SetupError,
-} from "#runtime/execution/turn.ts"
-import { type Definition, namespaceOf } from "#runtime/registry/definition.ts"
+import { describe, failed, invokeTool, notRun, queueTarget } from "#runtime/execution/tools.ts"
+import type { QueueRefused, ToolContext } from "#runtime/execution/tools.ts"
+import { assignedAgent, lookup, lookupRaw, otherSide, SetupError } from "#runtime/execution/turn.ts"
+import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import {
-  type Chain,
-  type FileRefused,
-  FlowEnded,
-  HandleExpired,
-  InvalidArguments,
-  invalid,
-  type SecretInValue,
-  type Thread,
-  type ThreadBusy,
-  type ThreadNotFound,
-  type ThreadTerminated,
-  type ValueNotJson,
-  type WriteOrigin,
+import { FlowEnded, HandleExpired, InvalidArguments, invalid } from "#runtime/store/model.ts"
+import type {
+  Chain,
+  FileRefused,
+  SecretInValue,
+  Thread,
+  ThreadBusy,
+  ThreadNotFound,
+  ThreadTerminated,
+  ValueNotJson,
+  WriteOrigin,
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -209,9 +186,13 @@ const readNow = <A, E>(
   member: string,
 ) => {
   const exit = Effect.runSyncExitWith(services)(effect)
-  if (Exit.isSuccess(exit)) return exit.value
+  if (Exit.isSuccess(exit)) {
+    return exit.value
+  }
   const failure = Cause.squash(exit.cause)
-  if (!Cause.isAsyncFiberError(failure)) throw failure
+  if (!Cause.isAsyncFiberError(failure)) {
+    throw failure
+  }
   failure.fiber.interruptUnsafe()
   throw new StoreBusy({ member })
 }
@@ -254,16 +235,12 @@ const notYet = (member: string, arrival: string) => () => {
 
 const notYetAsync =
   (member: string, arrival: string) =>
-  (..._args: ReadonlyArray<unknown>): Promise<never> =>
+  (..._args: readonly unknown[]): Promise<never> =>
     Promise.reject(
       new Error(`ThreadState.${member} is not available in this version of Spindle. It arrives with ${arrival}.`),
     )
 
-const executionState = (
-  record: ExecutionRecord,
-  readHistory: () => Array<Message>,
-  check: () => void,
-): ExecutionState => {
+const executionState = (record: ExecutionRecord, readHistory: () => Message[], check: () => void): ExecutionState => {
   const state: ExecutionState = {
     flowId: record.run.flowId,
     get currentSide() {
@@ -286,8 +263,12 @@ const executionState = (
     },
     forceTurn: (side) => {
       check()
-      if (side !== "a" && side !== "b") throw new InvalidArguments({ message: "forceTurn takes the side a or b" })
-      if (record.run.directSide === undefined) record.run.turns.pending = side
+      if (side !== "a" && side !== "b") {
+        throw new InvalidArguments({ message: "forceTurn takes the side a or b" })
+      }
+      if (record.run.directSide === undefined) {
+        record.run.turns.pending = side
+      }
     },
     stop: () => {
       check()
@@ -295,19 +276,18 @@ const executionState = (
     },
     abortSignal: record.run.signal,
     get promptPath() {
-      if (record.toolContext.promptPath) return [...record.toolContext.promptPath]
-      const active = record.run.turns.active
+      if (record.toolContext.promptPath) {
+        return [...record.toolContext.promptPath]
+      }
+      const { active } = record.run.turns
       return active?.kind === "prompt" ? [active.prompt.qualifiedName] : []
     },
   }
   // stoppedBy is absent until a stop, and a stop from outside comes from the side that is not running.
   Object.defineProperty(state, "stoppedBy", {
     enumerable: true,
-    get: () => {
-      return record.run.stopAtBoundary() !== undefined
-        ? (record.run.stoppedBy ?? otherSide(state.currentSide))
-        : undefined
-    },
+    get: () =>
+      record.run.stopAtBoundary() === undefined ? undefined : (record.run.stoppedBy ?? otherSide(state.currentSide)),
   })
   return state
 }
@@ -317,16 +297,21 @@ const executionState = (
 const lifetimeOf = (state: StateContext) => {
   const { call, authority } = state
   const owner = state.execution?.run
-  const ownExpiry = () =>
-    call?.pastDeadline === true
-      ? new HookExpired({ hook: call.hook, position: call.position })
-      : state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished
-        ? new HandleExpired()
-        : owner?.ended === true
-          ? new ExecutionEnded({ flowId: owner.flowId })
-          : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
-            ? new HandleExpired()
-            : undefined
+  const ownExpiry = () => {
+    if (call?.pastDeadline === true) {
+      return new HookExpired({ hook: call.hook, position: call.position })
+    }
+    if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished) {
+      return new HandleExpired()
+    }
+    if (owner?.ended === true) {
+      return new ExecutionEnded({ flowId: owner.flowId })
+    }
+    if (owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation) {
+      return new HandleExpired()
+    }
+    return undefined
+  }
   const chain = authority?.chain ?? state.chain ?? []
   const expired = () => ownExpiry() ?? (chainExpired(chain) ? new HandleExpired() : undefined)
   const ownOrigin: WriteOrigin = {
@@ -348,7 +333,9 @@ const stateBridge = (state: StateContext) => {
   const { owner, expired, ownOrigin, origin } = lifetimeOf(state)
   const check = () => {
     const refusal = expired()
-    if (refusal) throw refusal
+    if (refusal) {
+      throw refusal
+    }
   }
   const runPromise = Effect.runPromiseWith(services)
   // A call from a ThreadState of an execution ends when the execution is aborted, so terminate stops what it started.
@@ -361,16 +348,22 @@ const stateBridge = (state: StateContext) => {
     gate ? Effect.flatMap(spanned(authority.deadline, gate), (call) => within(call, effect)) : effect
   const run = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): Promise<A> => {
     const refused = expired()
-    if (refused) return Promise.reject(refused)
+    if (refused) {
+      return Promise.reject(refused)
+    }
     const pending = runPromise(gated(effect), signal)
-    if (!owner?.directSide) return pending
+    if (!owner?.directSide) {
+      return pending
+    }
     return pending.catch(async (error: unknown) => {
       // A termination can interrupt a pre-commit hook before its write reaches SQLite.
       if (
         owner.signal.aborted &&
+        // oxlint-disable-next-line unicorn/no-await-expression-member -- The read must stay behind the && so it runs only after an abort.
         (await runPromise(Context.get(services, ThreadStore).getThread(state.thread.id))).terminated !== null
-      )
+      ) {
         throw new FlowEnded({ threadId: state.thread.id, flowId: owner.flowId, why: "terminated" })
+      }
       throw error
     })
   }
@@ -378,26 +371,40 @@ const stateBridge = (state: StateContext) => {
   // passed gateNow before it got here.
   const runSync = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>): A => {
     const refused = expired()
-    if (refused !== undefined) throw refused
+    if (refused !== undefined) {
+      throw refused
+    }
     const exit = Effect.runSyncExitWith(services)(effect)
-    if (Exit.isSuccess(exit)) return exit.value
+    if (Exit.isSuccess(exit)) {
+      return exit.value
+    }
     const failure = Cause.squash(exit.cause)
     // Narrow recheck finding 1: a call that would wait for the connection is stopped before it writes, so its throw
     // means nothing was queued and a retry cannot run the tool twice.
-    if (Cause.isAsyncFiberError(failure)) failure.fiber.interruptUnsafe()
+    if (Cause.isAsyncFiberError(failure)) {
+      failure.fiber.interruptUnsafe()
+    }
     throw failure
   }
   // A relayed handle's properties and synchronous methods pass the gate too, which returns the target's current agent
   // and termination (review finding 13). Recheck regression 1: they cannot wait for a connection, so while another
   // transaction holds it they check only the chain this process knows, and the stopped gate runs no statement.
   const gateNow = () => {
-    if (gate === undefined) return undefined
+    if (gate === undefined) {
+      return undefined
+    }
     const refused = expired()
-    if (refused !== undefined) throw refused
+    if (refused !== undefined) {
+      throw refused
+    }
     const exit = Effect.runSyncExitWith(services)(gate)
-    if (Exit.isSuccess(exit)) return exit.value
+    if (Exit.isSuccess(exit)) {
+      return exit.value
+    }
     const failure = Cause.squash(exit.cause)
-    if (!Cause.isAsyncFiberError(failure)) throw failure
+    if (!Cause.isAsyncFiberError(failure)) {
+      throw failure
+    }
     failure.fiber.interruptUnsafe()
     return undefined
   }
@@ -411,19 +418,32 @@ const stateBridge = (state: StateContext) => {
 
 type Bridge = ReturnType<typeof stateBridge>
 
-function messageQuery(
-  messageStore: Context.Service.Shape<typeof MessageStore>,
-  threadId: string,
-  run: Bridge["run"],
-): ThreadState["getMessages"] {
-  return async (options = {}) => {
-    if (!Predicate.isObject(options)) return invalid("getMessages takes an options object")
+const messageQuery =
+  (
+    messageStore: Context.Service.Shape<typeof MessageStore>,
+    threadId: string,
+    run: Bridge["run"],
+  ): ThreadState["getMessages"] =>
+  async (options = {}) => {
+    if (!Predicate.isObject(options)) {
+      return invalid("getMessages takes an options object")
+    }
     const { order = "desc", includeSilent = false, limit, offset = 0, maxDepth } = options
-    if (order !== "asc" && order !== "desc") return invalid("order must be asc or desc")
-    if (typeof includeSilent !== "boolean") return invalid("includeSilent must be boolean")
-    if (limit !== undefined && typeof limit !== "number") return invalid("limit must be a number")
-    if (typeof offset !== "number") return invalid("offset must be a number")
-    if (maxDepth !== undefined && typeof maxDepth !== "number") return invalid("maxDepth must be a number")
+    if (order !== "asc" && order !== "desc") {
+      return invalid("order must be asc or desc")
+    }
+    if (typeof includeSilent !== "boolean") {
+      return invalid("includeSilent must be boolean")
+    }
+    if (limit !== undefined && typeof limit !== "number") {
+      return invalid("limit must be a number")
+    }
+    if (typeof offset !== "number") {
+      return invalid("offset must be a number")
+    }
+    if (maxDepth !== undefined && typeof maxDepth !== "number") {
+      return invalid("maxDepth must be a number")
+    }
     return run(
       messageStore.getMessages(threadId, {
         order,
@@ -434,15 +454,14 @@ function messageQuery(
       }),
     )
   }
-}
 
-function messageMethods(
+const messageMethods = (
   state: StateContext,
   { run, read, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
-> {
+> => {
   const messageStore = Context.get(state.services, MessageStore)
   const threadId = state.thread.id
   const write = {
@@ -467,14 +486,25 @@ function messageMethods(
     getMessage: (id) =>
       typeof id === "string" ? read(messageStore.getMessage(threadId, id)) : invalid("getMessage takes a string id"),
     injectMessage: async (input) => {
-      if (relayed) return run(relayed.injectMessage(input))
-      if (!Predicate.isObject(input)) return invalid("injectMessage takes a message object")
+      if (relayed) {
+        return run(relayed.injectMessage(input))
+      }
+      if (!Predicate.isObject(input)) {
+        return invalid("injectMessage takes a message object")
+      }
       const { role, content, silent, metadata } = input
-      if (role !== "user" && role !== "assistant" && role !== "system")
+      if (role !== "user" && role !== "assistant" && role !== "system") {
         return invalid("injectMessage takes the role user, assistant or system")
-      if (typeof content !== "string") return invalid("injectMessage takes string content")
-      if (silent !== undefined && typeof silent !== "boolean") return invalid("silent must be boolean")
-      if (metadata !== undefined && !isRecord(metadata)) return invalid("metadata must be an object")
+      }
+      if (typeof content !== "string") {
+        return invalid("injectMessage takes string content")
+      }
+      if (silent !== undefined && typeof silent !== "boolean") {
+        return invalid("silent must be boolean")
+      }
+      if (metadata !== undefined && !isRecord(metadata)) {
+        return invalid("metadata must be an object")
+      }
       return run(
         injectMessage(write, {
           role,
@@ -489,12 +519,22 @@ function messageMethods(
       )
     },
     updateMessage: async (id, updates) => {
-      if (relayed) return run(relayed.updateMessage(id, updates))
-      if (typeof id !== "string") return invalid("updateMessage takes a string id")
-      if (!Predicate.isObject(updates)) return invalid("updateMessage takes an updates object")
+      if (relayed) {
+        return run(relayed.updateMessage(id, updates))
+      }
+      if (typeof id !== "string") {
+        return invalid("updateMessage takes a string id")
+      }
+      if (!Predicate.isObject(updates)) {
+        return invalid("updateMessage takes an updates object")
+      }
       const patch = { ...updates }
-      if (patch.content !== undefined && typeof patch.content !== "string") return invalid("content must be a string")
-      if (patch.metadata !== undefined && !isRecord(patch.metadata)) return invalid("metadata must be an object")
+      if (patch.content !== undefined && typeof patch.content !== "string") {
+        return invalid("content must be a string")
+      }
+      if (patch.metadata !== undefined && !isRecord(patch.metadata)) {
+        return invalid("metadata must be an object")
+      }
       return run(updateMessage(write, id, patch).pipe(Effect.catchTag("HookFailed", writeFailure)))
     },
     deleteMessage: (id) =>
@@ -502,14 +542,18 @@ function messageMethods(
         ? run(
             Effect.tap(messageStore.deleteMessage(threadId, id, origin), (removed) =>
               Effect.sync(() => {
-                if (removed) write.history?.deleted(id)
+                if (removed) {
+                  write.history?.deleted(id)
+                }
               }),
             ),
           )
         : invalid("deleteMessage takes a string id"),
     queueMessage: (input) => {
       const { authority } = state
-      if (!relayed || authority === undefined) return run(state.control.queueMessage(input, state.secrets, origin))
+      if (!relayed || authority === undefined) {
+        return run(state.control.queueMessage(input, state.secrets, origin))
+      }
       return run(relayedMessage(input, authority, relayed, provenance))
     },
   }
@@ -519,31 +563,39 @@ function messageMethods(
 // write toward a parent names the child it came from. A value that is not an object is left for the check to refuse.
 // Recheck finding 10: the metadata is read once into plain data. Review R6: the provenance stays apart from it, so the
 // policy writes it after redacting the caller's metadata.
-type Relayed = { readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }
+interface Relayed {
+  readonly metadata?: Record<string, unknown>
+  readonly provenance: Provenance
+}
 const relayProvenance =
   (state: StateContext) =>
   (metadata: unknown): Result.Result<Relayed, ValueNotJson> => {
     const { authority } = state
     const source = authority && sourceOf(authority)
     const given = metadata === undefined ? {} : metadata
-    if (authority === undefined || source === undefined || !isRecord(given))
+    if (authority === undefined || source === undefined || !isRecord(given)) {
       return Result.succeed(
         metadata === undefined ? { provenance: {} } : { metadata: metadata as Record<string, unknown>, provenance: {} },
       )
+    }
     return Result.map(plainMetadata(given as object, authority.secrets), (plain) => ({
       metadata: plain,
       provenance: state.thread.parentId === source ? { forwarded_from: source } : { subagent_id: source },
     }))
   }
 
-function definitions(state: StateContext, { run, check }: Bridge) {
+const definitions = (state: StateContext, { run, check }: Bridge) => {
   const registry = Context.get(state.services, Registry)
   const load =
     (kind: "model" | "prompt" | "agent") =>
     <T = unknown>(name: string) => {
-      if (typeof name !== "string") return invalid(`load ${kind} takes a string name`)
+      if (typeof name !== "string") {
+        return invalid(`load ${kind} takes a string name`)
+      }
       return run(lookupRaw(kind, name, state.from)).then((found) => {
-        if (found === undefined) throw new Error(`No ${kind} named ${name} is defined`)
+        if (found === undefined) {
+          throw new Error(`No ${kind} named ${name} is defined`)
+        }
         return found.value as T
       })
     }
@@ -563,37 +615,48 @@ function definitions(state: StateContext, { run, check }: Bridge) {
   }
 }
 
-function environment(
+const environment = (
   state: StateContext,
   { run, read, origin }: Bridge,
-): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
+): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> => {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
   // Rule C18: a relayed handle classifies with its target's declarations, into its source's live set.
   const classified = state.classification ?? Effect.succeed({ secrets, scope: state.scope })
   return {
     env: async (name) => {
-      if (typeof name !== "string") return invalid("env takes a string name")
+      if (typeof name !== "string") {
+        return invalid("env takes a string name")
+      }
       const found = await read(
         Effect.flatMap(classified, (known) =>
-          Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
-            if (found?.secret)
-              recordSecret(known.secrets.values, found.fromInstance ? `instance:${name}` : name, found.value)
-            return found
+          Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (entry) => {
+            if (entry?.secret) {
+              recordSecret(known.secrets.values, entry.fromInstance ? `instance:${name}` : name, entry.value)
+            }
+            return entry
           }),
         ),
       )
-      if (found === undefined) throw new Error(`Environment variable ${name} has no value`)
+      if (found === undefined) {
+        throw new Error(`Environment variable ${name} has no value`)
+      }
       return found.value
     },
     instanceEnv: async (name) => {
-      if (typeof name !== "string") return invalid("instanceEnv takes a string name")
+      if (typeof name !== "string") {
+        return invalid("instanceEnv takes a string name")
+      }
       const value = await run(instanceEnv(name))
-      if (value !== undefined) recordSecret(secrets.values, `instance:${name}`, value)
+      if (value !== undefined) {
+        recordSecret(secrets.values, `instance:${name}`, value)
+      }
       return value
     },
     envType: async (name) => {
-      if (typeof name !== "string") return invalid("envType takes a string name")
+      if (typeof name !== "string") {
+        return invalid("envType takes a string name")
+      }
       return read(
         Effect.zipWith(classified, store.getEnv(state.thread.id, name, origin), (known, row) =>
           row ? learnRow(known.secrets, row) : "secret",
@@ -601,12 +664,19 @@ function environment(
       )
     },
     setEnv: async (name, value, options) => {
-      if (typeof name !== "string" || !name.length) return invalid("setEnv takes a non-empty string name")
-      if (typeof value !== "string") return invalid("setEnv takes a string value")
-      if (options !== undefined && !Predicate.isObject(options)) return invalid("setEnv takes an options object")
+      if (typeof name !== "string" || !name.length) {
+        return invalid("setEnv takes a non-empty string name")
+      }
+      if (typeof value !== "string") {
+        return invalid("setEnv takes a string value")
+      }
+      if (options !== undefined && !Predicate.isObject(options)) {
+        return invalid("setEnv takes an options object")
+      }
       const type = options?.type
-      if (type !== undefined && type !== "text" && type !== "secret")
+      if (type !== undefined && type !== "text" && type !== "secret") {
         return invalid("setEnv type must be text or secret")
+      }
       await run(
         Effect.map(setEnvInherited(state.thread.id, name, value, type, origin), (row) => {
           // Fix round 2, R6: a value the crossing's full set classifies joins the writer's live set, as rule C18 learns one.
@@ -633,24 +703,71 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
     ? callerSide(state.execution.toolContext.turn, state.execution.run)
     : (state.execution?.run.currentSide ?? null)
 
-function toolMethods(
+const toolMethods = (
   state: StateContext,
   { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
-): Pick<ThreadState, "invokeTool" | "queueTool"> {
+): Pick<ThreadState, "invokeTool" | "queueTool"> => {
+  const invokeInFlow = async (
+    execution: ExecutionRecord,
+    toolName: string,
+    args: Record<string, unknown>,
+    deadlineNanos: bigint | undefined,
+    writeCall: WriteContext["call"],
+  ) => {
+    const { run: owner, toolContext } = execution
+    const release = owner.track(`tool ${toolName}`)
+    let entered = false
+    try {
+      if (owner.stopAtBoundary()) {
+        return notRun
+      }
+      const result = await runPromise(
+        invokeTool(
+          { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
+          state.from,
+          state.caller,
+          toolName,
+          args,
+          () => {
+            entered = true
+          },
+          writeCall,
+        ),
+        signal,
+      )
+      return !entered && owner.stopAtBoundary() ? notRun : result
+    } catch (error) {
+      if (owner.promptFailure) {
+        throw owner.promptFailure
+      }
+      if (entered) {
+        throw error
+      }
+      return owner.signal.aborted || owner.stopAtBoundary()
+        ? notRun
+        : failed(`Preparing tool ${toolName} threw: ${describe(error)}`)
+    } finally {
+      release()
+    }
+  }
   return {
     // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
     // out the arguments.
     queueTool: (toolName, args) =>
       runSync(
         Effect.gen(function* () {
-          if (typeof toolName !== "string")
+          if (typeof toolName !== "string") {
             return yield* new InvalidArguments({ message: "queueTool takes a string name" })
+          }
           const given: unknown = args === undefined ? {} : args
-          if (relayed && state.authority) return yield* relayedQueueTool(state.authority, relayed, toolName, given)
-          if (!Predicate.isObject(given))
+          if (relayed && state.authority) {
+            return yield* relayedQueueTool(state.authority, relayed, toolName, given)
+          }
+          if (!Predicate.isObject(given)) {
             return yield* new InvalidArguments({
               message: `queueTool(${String(toolName)}) takes an object of arguments`,
             })
+          }
           const target = yield* queueTargetOf(state, toolName)
           const side = queuedSide(state, target)
           yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
@@ -658,14 +775,20 @@ function toolMethods(
       ),
     // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
     invokeTool: async (toolName, input) => {
-      if (relayed) return relayed.invokeTool(toolName, input, run)
+      if (relayed) {
+        return relayed.invokeTool(toolName, input, run)
+      }
       const args = input === undefined && state.caller ? {} : input
-      if (typeof toolName !== "string") return invalid("invokeTool takes a string name")
-      if (!Predicate.isObject(args)) return invalid("invokeTool takes an object of arguments")
+      if (typeof toolName !== "string") {
+        return invalid("invokeTool takes a string name")
+      }
+      if (!Predicate.isObject(args)) {
+        return invalid("invokeTool takes an object of arguments")
+      }
       check()
       const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
       const writeCall = state.call ?? state.writeCall
-      if (!state.execution)
+      if (!state.execution) {
         return runPromise(
           state.control.direct(
             {
@@ -686,40 +809,13 @@ function toolMethods(
             origin,
           ),
         )
-      const { run: owner, toolContext } = state.execution
-      const release = owner.track(`tool ${toolName}`)
-      let entered = false
-      try {
-        if (owner.stopAtBoundary()) return notRun
-        const result = await runPromise(
-          invokeTool(
-            { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
-            state.from,
-            state.caller,
-            toolName,
-            args,
-            () => {
-              entered = true
-            },
-            writeCall,
-          ),
-          signal,
-        )
-        return !entered && owner.stopAtBoundary() ? notRun : result
-      } catch (error) {
-        if (owner.promptFailure) throw owner.promptFailure
-        if (entered) throw error
-        return owner.signal.aborted || owner.stopAtBoundary()
-          ? notRun
-          : failed(`Preparing tool ${toolName} threw: ${describe(error)}`)
-      } finally {
-        release()
       }
+      return invokeInFlow(state.execution, toolName, args, deadlineNanos, writeCall)
     },
   }
 }
 
-function unavailableMethods(check: () => void) {
+const unavailableMethods = (check: () => void) => {
   const unavailable = (member: string, arrival: string) => () => {
     check()
     return notYet(member, arrival)()
@@ -744,21 +840,23 @@ function unavailableMethods(check: () => void) {
   }
 }
 
-function freezeArguments<T>(value: T): T {
+const freezeArguments = <T>(value: T): T => {
   if (value !== null && typeof value === "object") {
-    for (const child of Object.values(value)) freezeArguments(child)
+    for (const child of Object.values(value)) {
+      freezeArguments(child)
+    }
     Object.freeze(value)
   }
   return value
 }
 
 // Rules 40 to 42 and review R10: the one check of a value a child sends up. A root accepts any string (brief answer 2).
-const signalProblem = (state: StateContext, member: string, value: unknown) =>
-  typeof value !== "string"
-    ? `${member} takes a string`
-    : value === "" && state.thread.parentId !== null
-      ? `${member} takes a non-empty string`
-      : undefined
+const signalProblem = (state: StateContext, member: string, value: unknown) => {
+  if (typeof value !== "string") {
+    return `${member} takes a string`
+  }
+  return value === "" && state.thread.parentId !== null ? `${member} takes a non-empty string` : undefined
+}
 
 // Rules 40 and 41 and finding 10: a child's notification and label commit when called, in their own transactions fenced
 // on the caller's origin, and a notification then claims the parent. On a root a string writes nothing.
@@ -772,7 +870,9 @@ const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "
     write: (text: string) => Effect.Effect<void, E, Registry | Stores>,
   ) => {
     const problem = signalProblem(state, member, value)
-    if (problem !== undefined) return invalid(problem)
+    if (problem !== undefined) {
+      return invalid(problem)
+    }
     return bridge.run(state.thread.parentId === null ? Effect.void : write(value as string))
   }
   const { secrets } = state
@@ -792,16 +892,25 @@ const parentSignals = (state: StateContext, bridge: Bridge): Pick<ThreadState, "
 // Each escalation option passes the check its standalone method makes. Undefined refuses.
 const sessionOptions = (state: StateContext, options: unknown) => {
   try {
-    if (!Predicate.isObject(options) || Array.isArray(options) || !isPlain(options)) return undefined
+    if (!Predicate.isObject(options) || Array.isArray(options) || !isPlain(options)) {
+      return undefined
+    }
     const read = plainFields(options, ["result", "notifyParent", "status"], state.secrets.values)
-    if (Result.isFailure(read)) return undefined
+    if (Result.isFailure(read)) {
+      return undefined
+    }
     const { result, notifyParent, status } = read.success
-    if (result !== undefined && typeof result !== "string") return undefined
+    if (result !== undefined && typeof result !== "string") {
+      return undefined
+    }
     for (const [member, value] of [
       ["notifyParent", notifyParent],
       ["status", status],
-    ] as const)
-      if (value !== undefined && signalProblem(state, member, value) !== undefined) return undefined
+    ] as const) {
+      if (value !== undefined && signalProblem(state, member, value) !== undefined) {
+        return undefined
+      }
+    }
     return { result, notify: notifyParent, status } as {
       readonly result?: string | undefined
       readonly notify?: string | undefined
@@ -854,7 +963,9 @@ export const servicesOf = (state: ThreadState) => crossings.get(state)?.services
 
 export const relayFrom = (state: ThreadState, target: Thread) => {
   const crossing = crossings.get(state)
-  if (crossing === undefined) return Effect.die(new Error("Spindle made this ThreadState without its crossing"))
+  if (crossing === undefined) {
+    return Effect.die(new Error("Spindle made this ThreadState without its crossing"))
+  }
   return Effect.flatMap(cross(crossing.source, target), (authority) => relayedState(authority, crossing.control))
 }
 
@@ -866,17 +977,19 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
   // Rule C5: each lookup derives its handle's authority in one call.
   const relay = (target: Thread) =>
     Effect.flatMap(cross(source, target), (authority) => relayedState(authority, state.control))
-  const parentId = state.thread.parentId
+  const { parentId } = state.thread
   return {
     getChildThread: (id: string) =>
-      typeof id !== "string"
-        ? invalid("getChildThread takes a string reference id")
-        : bridge.run(
+      typeof id === "string"
+        ? bridge.run(
             Effect.gen(function* () {
-              if (!(yield* registry.isChild(threadId, id))) return null
+              if (!(yield* registry.isChild(threadId, id))) {
+                return null
+              }
               return yield* relay(yield* threads.getThread(id))
             }),
-          ),
+          )
+        : invalid("getChildThread takes a string reference id"),
     getParentThread: () =>
       bridge.run(parentId === null ? Effect.succeed(null) : Effect.flatMap(threads.getThread(parentId), relay)),
     // Rule C25: through a relayed handle they act as the target toward its own parent.
@@ -891,31 +1004,44 @@ const sessionMembers = (
   { run, read, check, origin, relayed }: Bridge,
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
-    if (typeof name !== "string" || !name.length) return invalid("runAgent takes a non-empty agent name")
-    if (relayed && state.authority) return run(relayedAgent(state.authority, relayed, name))
+    if (typeof name !== "string" || !name.length) {
+      return invalid("runAgent takes a non-empty agent name")
+    }
+    if (relayed && state.authority) {
+      return run(relayedAgent(state.authority, relayed, name))
+    }
     return run(
       Effect.gen(function* () {
         const agent = yield* lookup("agent", name, state.from)
-        if (!agent) return yield* new SetupError({ message: `No agent named ${name} is defined` })
+        if (!agent) {
+          return yield* new SetupError({ message: `No agent named ${name} is defined` })
+        }
         yield* state.control.runAgent(agent.qualifiedName, origin, state.secrets.values)
       }),
     )
   },
   stopSession: async (options = {}) => {
     check()
-    if (!state.execution) return invalid("stopSession needs an active execution")
+    if (!state.execution) {
+      return invalid("stopSession needs an active execution")
+    }
     const recorded = sessionOptions(state, options)
-    if (recorded === undefined)
+    if (recorded === undefined) {
       return invalid("stopSession takes an options object with optional string result, notifyParent and status")
+    }
     // A getter can run past the caller's deadline, so expiry is checked again before anything is recorded.
     check()
-    if (state.chain?.length) await run(Context.get(state.services, RunStore).readGate(state.thread.id, origin))
+    if (state.chain?.length) {
+      await run(Context.get(state.services, RunStore).readGate(state.thread.id, origin))
+    }
     state.execution.run.stopSession("state_stop_session", recorded)
   },
   // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
   emit: (event) => {
     check()
-    if (typeof event !== "string") throw new InvalidArguments({ message: "emit takes a string event name" })
+    if (typeof event !== "string") {
+      throw new InvalidArguments({ message: "emit takes a string event name" })
+    }
   },
   user: () => run(Effect.succeed(null)),
   status: () => read(relayed?.status ?? state.control.status),
@@ -934,15 +1060,15 @@ const valueMethods = (
         ? (read(threadStore.getValue(threadId, key)) as Promise<never>)
         : invalid("getValue takes a string key"),
     setValue: (key, value) =>
-      typeof key !== "string"
-        ? invalid("setValue takes a string key")
-        : run(
+      typeof key === "string"
+        ? run(
             state.authority
               ? Effect.flatMap(relayedValue(key, value, state.authority.secrets), (plain) =>
                   threadStore.setValue(threadId, key, plain, origin),
                 )
               : threadStore.setValue(threadId, key, value, origin),
-          ),
+          )
+        : invalid("setValue takes a string key"),
   }
 }
 
@@ -950,7 +1076,9 @@ const valueMethods = (
 // own copy, so a tool or a hook that changes it changes nothing that a later read sees.
 const executionOf = (state: StateContext, check: () => void) => {
   const record = state.execution
-  if (record === undefined) return null
+  if (record === undefined) {
+    return null
+  }
   const history = record.durableHistory ?? record.history
   const readHistory = () => {
     check()
@@ -963,7 +1091,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   const bridge = stateBridge(state)
   const { runPromise, origin, check, gateNow } = bridge
   const threadId = state.thread.id
-  let terminated = state.thread.terminated
+  let { terminated } = state.thread
   const args = freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments))
   // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
   let children: SubagentRegistryEntry[] | undefined
@@ -1002,14 +1130,20 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...sessionMembers(state, bridge),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
-      if (state.call?.pastDeadline) throw new HookExpired({ hook: state.call.hook, position: state.call.position })
-      if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline) throw new HandleExpired()
+      if (state.call?.pastDeadline) {
+        throw new HookExpired({ hook: state.call.hook, position: state.call.position })
+      }
+      if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline) {
+        throw new HandleExpired()
+      }
       terminated = await runPromise(bridge.relayed?.terminate ?? state.control.terminate(origin))
     },
     ...valueMethods(state, bridge),
     ...treeMembers(state, bridge),
   }
-  if (state.authority) gateFirst(handle, bridge)
+  if (state.authority) {
+    gateFirst(handle, bridge)
+  }
   crossings.set(handle, { source: crossingSource(state, bridge), control: state.control, services: state.services })
   return handle
 }
@@ -1036,15 +1170,18 @@ export const atRest = (
     const set: HookSet = agent === undefined ? { byPosition: new Map() } : yield* agentHooks(agent)
     const known = newSecrets(options.secrets)
     const learn = options.learn || set.byPosition.size > 0
-    if (learn) yield* learnRegistrySecrets(known)
+    if (learn) {
+      yield* learnRegistrySecrets(known)
+    }
     const secrets = yield* loadThreadSecrets(thread.id, known)
-    if (agent && learn)
+    if (agent && learn) {
       yield* Effect.ignore(
         Effect.flatMap(
           Effect.orElseSucceed(handoffEntryEnv(thread, thread.agentId), () => undefined),
           (env) => prepareSides(agent, secrets, env),
         ),
       )
+    }
     const base = {
       thread,
       services,
@@ -1073,7 +1210,7 @@ export const atRest = (
 const relayedState = (authority: Authority, control: ThreadControl) =>
   Effect.gen(function* () {
     const services = yield* Effect.context<Registry | Stores>()
-    const target = authority.target
+    const { target } = authority
     const agent = yield* assignedAgent(target.agentId)
     const hooks: HookScope = {
       set: { byPosition: new Map() },
