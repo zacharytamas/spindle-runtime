@@ -345,6 +345,17 @@ export const makeHub = (createHooked: boolean) => {
       discard: true,
     }),
   )
+  // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was
+  // captured before it, so a tool result's message_data precedes its tool_call_done even when the hub fiber lags.
+  const announce = (threadId: string, event: LiveEvent) =>
+    threads.has(threadId)
+      ? lock
+          .withPermits(1)(drain(() => Effect.undefined))
+          .pipe(
+            Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
+            Effect.andThen(deliverEvent(threadId, event)),
+          )
+      : Effect.void
   // Rules 36 and 39: a provider draft, projected as a read would project it, and its screened chunks, written before the
   // message commits.
   const publish = (threadId: string, frame: LiveFrame) => {
@@ -379,10 +390,13 @@ export const makeHub = (createHooked: boolean) => {
     )
   })
   // Rules 36 to 38: the sink serve's runs write live frames to. A draft is projected with the services serve holds.
-  const sink = (context: Context.Context<Effect.Services<ReturnType<typeof threadProjector>>>): LiveSink => ({
+  const sink = (
+    context: Context.Context<Effect.Services<ReturnType<typeof threadProjector>> | SqlClient>,
+  ): LiveSink => ({
     live: true,
     publish: (threadId, frame) => Effect.provideContext(publish(threadId, frame), context),
     event: enqueue,
+    announce: (threadId, event) => Effect.provideContext(announce(threadId, event), context),
   })
   return { register, unregister, boundary, open, pushEvent, sink, run }
 }

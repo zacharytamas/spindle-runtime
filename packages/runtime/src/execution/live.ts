@@ -36,9 +36,16 @@ export interface LiveSink {
   readonly publish: (threadId: string, frame: LiveFrame) => Effect.Effect<void>
   // Synchronous, because state.emit is (Threads section 1.2.2). The hub delivers what it enqueues in order.
   readonly event: (threadId: string, event: LiveEvent) => void
+  // Rule 34: a lifecycle event, delivered after every row its run committed before it.
+  readonly announce: (threadId: string, event: LiveEvent) => Effect.Effect<void>
 }
 
-const offline: LiveSink = { live: false, publish: () => Effect.void, event: () => undefined }
+const offline: LiveSink = {
+  live: false,
+  publish: () => Effect.void,
+  event: () => undefined,
+  announce: () => Effect.void,
+}
 
 export const LiveFrames = Context.Reference<LiveSink>("spindle/LiveFrames", { defaultValue: () => offline })
 
@@ -54,7 +61,7 @@ export const publishEvent = (threadId: string, live: ReadonlySet<string>, eventT
       return
     }
     const screen = threadScreen(threadId, live, yield* Effect.context<ScreenServices>())
-    frames.event(threadId, { eventType, data, timestamp: yield* nowMicros, screen })
+    yield* frames.announce(threadId, { eventType, data, timestamp: yield* nowMicros, screen })
   })
 
 // Rule 36: one provider attempt's draft. Every draft a connection received ends there, with its stored record under its

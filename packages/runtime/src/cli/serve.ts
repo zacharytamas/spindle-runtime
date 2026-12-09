@@ -152,7 +152,9 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         const unsettled: string[] = []
         // Client API design note rule 36: every run this server claims writes its live frames to the hub.
         const streams = makeStreams(args.maxStreams, yield* projectCreateHooked)
-        const live = streams.hub.sink(yield* Effect.provideContext(Effect.context<Registry | ThreadStore>(), stores))
+        const live = streams.hub.sink(
+          yield* Effect.provideContext(Effect.context<Registry | ThreadStore | SqlClient>(), stores),
+        )
         const holderId = yield* Effect.scoped(
           Effect.gen(function* () {
             // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders

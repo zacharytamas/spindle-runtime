@@ -107,6 +107,9 @@ describe("live thread events", () => {
       expect(records(frames).map((f) => f.data)).toContainEqual(
         expect.objectContaining({ role: "tool", tool_call_id: "job", tool_status: "success" }),
       )
+      // Rule 34: the stored result's frame precedes the event that announces it.
+      const result = frames.findIndex((f) => f.type === "message_data" && f.data.role === "tool")
+      expect(result).toBeLessThan(frames.findIndex(event("tool_call_done")))
       expect(frames.filter((f) => f.type === "event")).toEqual([
         {
           type: "event",
