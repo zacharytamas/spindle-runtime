@@ -1,0 +1,206 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Function } from "effect"
+import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const typescript = `
+import type { Absent } from './types-only'
+interface Point { x: number }
+type Label = Absent
+export type { Label }
+enum Axis { X = 4 }
+namespace Coords { export const offset = 3 }
+class Box<T> { constructor(public value: T) {} }
+const identity = <T>(v: T): T => v
+const point = { x: Axis.X + Coords.offset } satisfies Point
+const unchecked: string = identity(new Box(point as Point)).value.x
+export default unchecked`
+
+describe("runCode isolation", () => {
+  it.effect("isolates globals and intrinsic prototypes from the host and the next call", () =>
+    withCodeState(async (state) => {
+      const read = "export default [Object.hasOwn(globalThis, 'm6Global'), ({}).m6Object, [].m6Array]"
+      const write = `globalThis.m6Global = true
+        Object.defineProperty(Object.prototype, 'm6Object', { value: 1, configurable: true })
+        Object.defineProperty(Array.prototype, 'm6Array', { value: 2, configurable: true })`
+      await expect(state.runCode(`${write}\n${read}`)).resolves.toMatchObject({
+        status: "success",
+        result: [true, 1, 2],
+      })
+      expect(Object.hasOwn(globalThis, "m6Global")).toBe(false)
+      expect(Object.hasOwn(Object.prototype, "m6Object")).toBe(false)
+      expect(Object.hasOwn(Array.prototype, "m6Array")).toBe(false)
+      const next = await state.runCode("export default ['m6Global' in globalThis, 'm6Object' in {}, 'm6Array' in []]")
+      expect(next).toMatchObject({ status: "success", result: [false, false, false] })
+    }),
+  )
+
+  it.effect("provides sandbox intrinsics and omits ambient host capabilities", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        const forbidden = ['process', 'Buffer', 'Bun', 'require', 'fetch', 'console', 'setTimeout', 'setInterval',
+          'WebAssembly', 'SharedArrayBuffer', 'Atomics', 'DOMException', 'performance', 'eval']
+        const source = {items: [1]}
+        const copy = globalThis.structuredClone(source)
+        copy.items.push(2)
+        const random = Math.random()
+        export default {
+          ambient: forbidden.filter(name => name in globalThis),
+          clock: Number.isFinite(Date.now()), random: random >= 0 && random < 1,
+          promise: typeof Promise, microtask: typeof queueMicrotask,
+          original: source.items, clone: copy.items
+        }`,
+        { language: "javascript" },
+      )
+      expect(result).toMatchObject({
+        status: "success",
+        result: {
+          ambient: [],
+          clock: true,
+          random: true,
+          promise: "function",
+          microtask: "function",
+          original: [1],
+          clone: [1, 2],
+        },
+      })
+    }),
+  )
+
+  it.effect("disables eval and locks every dynamic function constructor", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(`
+        const outcomes = [
+          () => eval("1"), () => (0, eval)("1"), () => new Function("return 1"),
+          () => (() => {}).constructor("return 1"), () => (async () => {}).constructor("return 1"),
+          () => (function* () {}).constructor("return 1"), () => (async function* () {}).constructor("return 1"),
+          () => new (class extends Function {})("return 1")
+        ].map(call => { try { call(); return 'allowed' } catch (error) { return error.name } })
+        const props = [Object.getOwnPropertyDescriptor(globalThis, 'Function'),
+          ...[() => {}, async () => {}, function* () {}, async function* () {}].map(fn =>
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fn), 'constructor'))]
+        export default { outcomes, locked: props.map(p => p?.writable === false && p?.configurable === false) }`)
+      expect(result).toMatchObject({
+        status: "success",
+        result: {
+          outcomes: ["ReferenceError", "ReferenceError", ...Array.from({ length: 6 }, () => "TypeError")],
+          locked: [true, true, true, true, true],
+        },
+      })
+    }),
+  )
+
+  for (const language of [undefined, "typescript"] as const) {
+    it.effect(`erases types and transforms TypeScript without type checking in ${language ?? "default"} mode`, () =>
+      withCodeState(async (state) => {
+        const run = state.runCode(typescript, language && { language })
+        expect(run.running).toBe(true)
+        expect(run.reports).toEqual([])
+        const result = await run
+        expect(run.running).toBe(false)
+        expect(result).toStrictEqual({
+          status: "success",
+          result: 7,
+          reports: [],
+          logs: [],
+          durationMs: expect.any(Number),
+        })
+        expect(result.durationMs).toBeGreaterThanOrEqual(0)
+      }),
+    )
+  }
+
+  it.effect("preserves an explicit undefined default export on success", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode("export default undefined")
+      expect(result.status).toBe("success")
+      expect(Object.hasOwn(result, "result")).toBe(true)
+      expect(result.result).toBeUndefined()
+      expect(result).not.toHaveProperty("error")
+    }),
+  )
+
+  it.effect("reports a syntax error at its original TypeScript line and column", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode("enum Id { A, B }\n\nconst answer: number = ;\nexport default answer", {
+        filename: "entry.ts",
+      })
+      expect(result).toMatchObject({ status: "link_error", error: { filename: "entry.ts", line: 3, column: 24 } })
+      expect(result).not.toHaveProperty("result")
+    }),
+  )
+
+  it.effect("reports the original syntax location for TypeScript passed as JavaScript", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode("// first line\nconst x: number = 7\nexport default x", {
+        language: "javascript",
+        filename: "entry.js",
+      })
+      expect(result).toMatchObject({
+        status: "link_error",
+        error: { line: 2, column: 8, filename: "entry.js" },
+        reports: [],
+        logs: [],
+      })
+      expect(result).not.toHaveProperty("result")
+    }),
+  )
+
+  it.effect("rejects malformed source and options synchronously before admission", () =>
+    withCodeState(async (state) => {
+      const invalid: unknown[][] = [
+        [7],
+        ...[
+          null,
+          [],
+          "invalid",
+          { unknown: 0 },
+          { language: "js" },
+          { filename: "" },
+          { filename: "a\0b" },
+          { filename: "a\\b" },
+          { report: 42 },
+          { report: Function.constVoid, globals: { report: true } },
+          { imports: [] },
+          { imports: { pkg: 1 } },
+          { imports: { "./bad": {} } },
+          { modules: [] },
+          { modules: { "./bad": 3 } },
+          { modules: { "../bad": "" } },
+          { modules: { "./main.ts": "" }, filename: "main.ts" },
+          { globals: [] },
+          { globals: { "bad-name": 1 } },
+          { execute: [] },
+          { execute: { fn: "" } },
+          { execute: { args: 3 } },
+          { execute: { extra: 1 } },
+          ...[0, -1, 0.5, Infinity, Number.NaN, Number.MAX_SAFE_INTEGER + 1, "8"].map((memoryLimitBytes) => ({
+            memoryLimitBytes,
+          })),
+        ].map((options) => ["export default 1", options]),
+      ]
+      for (const args of invalid) {
+        expect(() => Reflect.apply(state.runCode, state, args), JSON.stringify(args)).toThrow(
+          expect.objectContaining({ _tag: "InvalidArguments" }),
+        )
+      }
+      await expect(state.runCode("export default true")).resolves.toMatchObject({ status: "success", result: true })
+    }),
+  )
+
+  it.effect("throwing option getters cannot consume execution slots", () =>
+    withCodeState(async (state) => {
+      const options = {
+        get filename(): string {
+          throw new Error("unreadable filename")
+        },
+      }
+      for (let i = 0; i <= 32; i++) {
+        expect(() => state.runCode("export default 1", options)).toThrow(
+          expect.objectContaining({ _tag: "InvalidArguments" }),
+        )
+      }
+      await expect(state.runCode("export default 7")).resolves.toMatchObject({ status: "success", result: 7 })
+    }),
+  )
+})

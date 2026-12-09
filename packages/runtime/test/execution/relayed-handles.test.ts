@@ -221,7 +221,24 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
   ),
 )
 
-const deferredMethods = ["getUserValue", "setUserValue", "listUserValues", "runCode"] as const
+it.effect("runCode returns the same export through local and relayed handles and checks expiry first", () =>
+  withHandles(({ ref, live, expired }) =>
+    Effect.gen(function* () {
+      expect(() => Reflect.apply(expired.runCode, expired, [42])).toThrow(
+        expect.objectContaining({ _tag: "HandleExpired" }),
+      )
+      const own = yield* stateAtRest(ref)
+      for (const state of [own, live]) {
+        expect(yield* Effect.promise(() => state.runCode("export default 42"))).toMatchObject({
+          status: "success",
+          result: 42,
+        })
+      }
+    }),
+  ),
+)
+
+const deferredMethods = ["getUserValue", "setUserValue", "listUserValues"] as const
 
 const exerciseSurface = async (handle: ThreadState, own: ThreadState) => {
   expect(handle).toMatchObject({
