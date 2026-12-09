@@ -2,6 +2,8 @@ import { describe, expect } from "@effect/vitest"
 import { defineHook, definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { external } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
   chunks,
   content,
@@ -14,6 +16,7 @@ import {
 } from "#runtime/test/server/live-frame-fixtures.ts"
 import type { Wire } from "#runtime/test/server/live-frame-fixtures.ts"
 import { bearer, prefix, streamTest } from "#runtime/test/server/stream-fixtures.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const reply = { chunks: [content("one "), reasoning("think "), content("two"), reasoning("twice"), finish] }
 const lifecycle = (frames: Wire[]) => records(frames).map(({ data }) => [data.id, data.status])
@@ -86,13 +89,17 @@ describe("live provider frames", () => {
   )
 
   streamTest(
-    "ends an aborted in-flight provider draft failed without storing it",
+    "ends an aborted in-flight provider draft failed after flushing held text, without storing it",
     Effect.gen(function* () {
       const hold = pause()
       const s = yield* liveServer({
-        provider: new ScriptedProvider([{ chunks: [content("partial"), hold.wait, finish] }]),
+        provider: new ScriptedProvider([{ chunks: [content("shown "), content("partial"), hold.wait, finish] }]),
       })
       yield* Effect.addFinalizer(() => Effect.sync(hold.release))
+      // "partial" could start this secret, so the redactor holds it back until the channel ends.
+      yield* ThreadStore.use((store) => store.setEnv("mine", "HELD", "partial-secret", "secret", external)).pipe(
+        Effect.provide(storeAt(s.db)),
+      )
       const peer = yield* s.subscribe()
       const sent = yield* s.post()
       yield* hold.entered
@@ -105,6 +112,10 @@ describe("live provider frames", () => {
         [id, "pending"],
         [id, "failed"],
       ])
+      expect(chunks(frames, "message_chunk")).toBe("shown partial")
+      expect(frames.findLastIndex((f) => f.type === "message_chunk")).toBeLessThan(
+        frames.findIndex((f) => f.type === "message_data" && f.data.status === "failed"),
+      )
       expect(yield* s.sql`SELECT id FROM messages WHERE role='assistant'`).toEqual([])
     }),
   )

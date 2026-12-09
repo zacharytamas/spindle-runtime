@@ -84,22 +84,24 @@ export const openDraft = Effect.fnUntraced(function* (record: Message, live: Rea
     chunk === ""
       ? Effect.void
       : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, rescreen: rescreen(screen, chunk) })
+  const flush = Effect.forEach(
+    channels,
+    (channel) => Effect.flatMap(redactors[channel].flush, (out) => send(channel, out)),
+    { concurrency: 1, discard: true },
+  )
+  // Server design note rule 15: a channel that ends flushes its held tail, redacted, so it precedes the failed draft.
   const fail = Effect.suspend(() => {
     if (ended) {
       return Effect.void
     }
     ended = true
-    return frames.publish(threadId, { kind: "draft", message: { ...record, status: "failed" } })
+    return Effect.andThen(flush, frames.publish(threadId, { kind: "draft", message: { ...record, status: "failed" } }))
   })
   yield* frames.publish(threadId, { kind: "draft", message: record })
   return {
     id: record.id,
     delta: (channel, text) => Effect.flatMap(redactors[channel].push(text), (out) => send(channel, out)),
-    flush: Effect.forEach(
-      channels,
-      (channel) => Effect.flatMap(redactors[channel].flush, (out) => send(channel, out)),
-      { concurrency: 1, discard: true },
-    ),
+    flush,
     storing: (id) => (id === record.id ? Effect.void : fail),
     stored: () => {
       ended = true
