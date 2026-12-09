@@ -246,7 +246,11 @@ export const makeHub = (createHooked: boolean) => {
               Effect.catchDefect(() =>
                 Effect.sync(() => {
                   if (frame.message !== undefined && frame.channel !== undefined) {
-                    connection.held.delete(heldKey(frame.message, frame.channel))
+                    const key = heldKey(frame.message, frame.channel)
+                    const existing = connection.held.get(key)
+                    if (existing !== undefined) {
+                      connection.held.set(key, { ...existing, text: "" })
+                    }
                   }
                 }),
               ),
