@@ -191,14 +191,14 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply. Rule 36 (B14):
   // a stored client send is never pending, so its draft always ends completed or failed (fix round 1, finding 3).
   const renamers: string[] = []
-  const settle = (next: Message, hook: string) => {
+  const settle = (next: Message, hook: string): Message => {
     if (reservedId === undefined) {
       return next
     }
     if (next.id !== reservedId) {
       renamers.push(hook)
     }
-    return { ...next, id: reservedId, status: next.status === "pending" ? "completed" : next.status }
+    return next.status === "pending" ? { ...next, id: reservedId, status: "completed" } : { ...next, id: reservedId }
   }
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
