@@ -1,6 +1,6 @@
 import { someIndex } from "#runtime/untrusted.ts"
 
-const REDACTED = "[redacted]"
+export const REDACTED = "[redacted]"
 
 const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
 

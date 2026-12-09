@@ -1,7 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { servicesOf } from "#runtime/execution/thread-state.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -89,10 +89,28 @@ export const publicMessages = async (state: ThreadState, options?: GetMessagesOp
   return { ...page, messages: page.messages.map((message) => projectMessage(message, redact)) }
 }
 
+// Client API design note rule 19 (Client API section 7 item 7): the preview is cut to this many code points.
+const PREVIEW_LENGTH = 200
+
+// Rule 19: the content is screened, its whitespace collapsed, and screened again, so a secret that collapsing joins is
+// caught. A cut that would split a [redacted] marker falls before it. Empty content previews as null.
+const previewOf = (content: string | null, redact: (text: string) => string) => {
+  if (content === null) return null
+  const points = Array.from(redact(redact(content).replace(/\s+/g, " ").trim()))
+  if (points.length === 0) return null
+  if (points.length <= PREVIEW_LENGTH) return points.join("")
+  // A marker that starts within its own length of the cut would cross it.
+  const first = PREVIEW_LENGTH - REDACTED.length + 1
+  const crossing = points
+    .slice(first, PREVIEW_LENGTH)
+    .findIndex((_, i) => points.slice(first + i, first + i + REDACTED.length).join("") === REDACTED)
+  return points.slice(0, crossing === -1 ? PREVIEW_LENGTH : first + crossing).join("")
+}
+
 // Rule 13: the thread's current secret set as a projector for the records the Client API returns. text redacts a label
 // or a tag. classifies tells a stable identifier that holds a classified value, which refuses its record: a redacted id
 // would change, and two could collide. message projects a message record and throws for such an id, and mimeType
-// sends a type that would redact as application/octet-stream.
+// sends a type that would redact as application/octet-stream. preview is a listing's last_message_preview (rule 19).
 export const threadProjector = (threadId: string) =>
   Effect.map(currentSecrets(threadId), (secrets) => {
     const text = redactor(secrets)
@@ -101,5 +119,6 @@ export const threadProjector = (threadId: string) =>
       classifies: (id: string) => text(id) !== id,
       message: (message: Message) => projectMessage(message, text),
       mimeType: (type: string) => mimeTypeOf(type, text),
+      preview: (content: string | null) => previewOf(content, text),
     }
   })
