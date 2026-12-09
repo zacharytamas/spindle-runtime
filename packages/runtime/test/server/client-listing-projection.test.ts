@@ -58,7 +58,9 @@ describe("client listing projection", () => {
     Effect.gen(function* () {
       const { sql, page } = yield* listing
       const marker = "fixture-label"
-      for (const id of ["public", "private"]) yield* thread(id, { agent: "sample/labeled" })
+      for (const id of ["public", "private"]) {
+        yield* thread(id, { agent: "sample/labeled" })
+      }
       yield* sql`UPDATE threads SET tags='["fixture-label","visible"]'`
       yield* classify("private", marker)
       expect((yield* page()).threads).toMatchObject(
@@ -130,9 +132,9 @@ describe("client listing projection", () => {
       yield* classify("room", secret)
       const faces = "🐟".repeat(200)
       for (const [id, at, content, expected] of [
-        ["long", 1, faces + "Z", faces],
-        ["fits", 2, "🐟".repeat(190) + secret + "Z", "🐟".repeat(190) + "[redacted]"],
-        ["crosses", 3, "🐟".repeat(195) + secret + "Z", "🐟".repeat(195)],
+        ["long", 1, `${faces}Z`, faces],
+        ["fits", 2, `${"🐟".repeat(190) + secret}Z`, `${"🐟".repeat(190)}[redacted]`],
+        ["crosses", 3, `${"🐟".repeat(195) + secret}Z`, "🐟".repeat(195)],
       ] as const) {
         yield* insert("room", id, at, { content })
         expect((yield* page()).threads).toMatchObject([{ last_message_preview: expected }])

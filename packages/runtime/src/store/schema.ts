@@ -304,7 +304,7 @@ export const isAttachmentRef = (value: unknown): value is AttachmentRef =>
   optionalString(value.description)
 
 const record = Schema.Record(Schema.String, Schema.Unknown)
-const queuedMessage = <R extends ReadonlyArray<"user" | "assistant" | "system">>(roles: R) =>
+const queuedMessage = <R extends readonly ("user" | "assistant" | "system")[]>(roles: R) =>
   Schema.Struct({
     role: Schema.Literals(roles),
     content: Schema.String,

@@ -27,7 +27,7 @@ const beforeListing = (key: Uint8Array) =>
         "0026_message_order": messageOrder,
       }),
     })
-    yield* thread("created", { owner: "key:operator", created: 9876543 })
+    yield* thread("created", { owner: "key:operator", created: 9_876_543 })
     yield* thread("ran", { parent: "created", agent: "second" })
     yield* thread("messaged")
     yield* thread("gone", { owner: "key:operator" })
@@ -84,9 +84,9 @@ describe("listing migration", () => {
             { name: "listing" },
           ])
           expect(yield* sql`SELECT id,last_activity_at FROM threads WHERE purged_at IS NULL ORDER BY id`).toEqual([
-            { id: "created", last_activity_at: 9876543 },
-            { id: "messaged", last_activity_at: 6234567 },
-            { id: "ran", last_activity_at: 5123456 },
+            { id: "created", last_activity_at: 9_876_543 },
+            { id: "messaged", last_activity_at: 6_234_567 },
+            { id: "ran", last_activity_at: 5_123_456 },
           ])
           for (const [level, counts] of [
             ["admin", [3, 2, 1]],
@@ -94,7 +94,7 @@ describe("listing migration", () => {
           ] as const) {
             yield* scope(level)
             for (const [i, filter] of ["", "&agent_id=assistant", "&agent_id=second"].entries()) {
-              expect((yield* page("?limit=0" + filter)).total, level + filter).toBe(counts[i])
+              expect((yield* page(`?limit=0${filter}`)).total, level + filter).toBe(counts[i])
             }
           }
         }).pipe(Effect.provide(Layer.merge(appLayer(), migrated)))

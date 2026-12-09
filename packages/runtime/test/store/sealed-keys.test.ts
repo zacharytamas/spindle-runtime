@@ -15,7 +15,7 @@ import {
   randomKey,
   raw,
   referenceKeyId,
-  seed,
+  seedSealed as seed,
   settings,
 } from "#runtime/test/store/sealed-fixtures.ts"
 import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"

@@ -26,7 +26,7 @@ const gatedReply = (text: string) => {
 const beforeSettlement = (runs: RunStore["Service"]) => {
   const entered = Promise.withResolvers<Parameters<typeof runs.settle>>()
   const release = Latch.makeUnsafe()
-  const settle = runs.settle
+  const { settle } = runs
   const spy = vi.spyOn(runs, "settle").mockImplementationOnce((...args) => {
     entered.resolve(args)
     return Effect.andThen(release.await, settle(...args))
@@ -49,7 +49,9 @@ const afterStopCommit = (sql: SqlClient, thread: string, flow: string) => {
   const release = Latch.makeUnsafe()
   const transaction = sql.withTransaction
   const pause = Effect.gen(function* () {
-    if (!(yield* fromStop) || Option.isSome(yield* Effect.serviceOption(sql.transactionService))) return
+    if (!(yield* fromStop) || Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+      return
+    }
     const [row] = yield* sql`SELECT * FROM threads WHERE id=${thread}`
     if (row?.stop_flow === flow) {
       committed.openUnsafe()

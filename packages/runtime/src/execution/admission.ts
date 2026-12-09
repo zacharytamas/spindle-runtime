@@ -44,7 +44,7 @@ export interface ClientAdmission {
   readonly role: ClientMessage["role"]
   readonly content: string
   readonly messageId: string
-  readonly files: ReadonlyArray<PendingFile>
+  readonly files: readonly PendingFile[]
 }
 
 export type Admission =

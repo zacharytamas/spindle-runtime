@@ -39,7 +39,9 @@ describe("POST thread stop", () => {
           yield* insert(id, "kept")
           yield* sql`UPDATE api_keys SET scope='owner' WHERE name='operator'`
           yield* sql`UPDATE threads SET owner='key:operator', work_held=1, run_since=1234, run_reason='handler_idle' WHERE id=${id}`
-          if (state === "terminated") yield* terminate(id)
+          if (state === "terminated") {
+            yield* terminate(id)
+          }
           const snapshot = Effect.gen(function* () {
             return {
               thread: yield* sql`SELECT * FROM threads WHERE id=${id}`,

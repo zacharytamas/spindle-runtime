@@ -189,9 +189,11 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   let owner: string | undefined
   // Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message keeps the id
   // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply.
-  const renamers: Array<string> = []
+  const renamers: string[] = []
   const settle = (next: Message, hook: string) => {
-    if (reservedId === undefined || next.id === reservedId) return next
+    if (reservedId === undefined || next.id === reservedId) {
+      return next
+    }
     renamers.push(hook)
     return { ...next, id: reservedId }
   }
@@ -216,10 +218,11 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   })
   const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check, settle })
   // Fix round 1, finding 3: the warning names the hooks and never the id, which a later classification could hold.
-  if (renamers.length > 0)
+  if (renamers.length > 0) {
     yield* Effect.logWarning(
       `Hooks ${renamers.join(", ")} (before_create_message) changed the id of a client send's message. Spindle kept the id the send returned and applied the hooks' other changes.`,
     )
+  }
   // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
   yield* loadThreadSecrets(write.threadId, write.secrets)
   // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so a
@@ -338,7 +341,9 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
   // finding 5 (requirement 2eb0a98d): a client send's 202 promised its id, so its message is never stored under another.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {
-      if (policy.reservedId !== undefined) return Effect.fail(error)
+      if (policy.reservedId !== undefined) {
+        return Effect.fail(error)
+      }
       const fresh = crypto.randomUUID()
       return Effect.logWarning(
         `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`,

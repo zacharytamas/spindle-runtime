@@ -13,7 +13,7 @@ import {
   rawRows,
   referenceKeyId,
   referenceOpen,
-  seed,
+  seedSealed as seed,
 } from "#runtime/test/store/sealed-fixtures.ts"
 import { callPeer, launch, otherRuntime, peer } from "#runtime/test/store/sealed-process-fixtures.ts"
 

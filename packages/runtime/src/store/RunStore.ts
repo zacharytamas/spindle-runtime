@@ -314,7 +314,7 @@ export interface Admitted {
 const withStored = <E extends { readonly message: ClientMessage }>(
   entry: E,
   content: string,
-  attachments: Array<AttachmentRef> | null,
+  attachments: AttachmentRef[] | null,
 ): E => {
   const { attachments: _, ...message } = entry.message
   return { ...entry, message: { ...message, content, ...(attachments && { attachments }) } }
@@ -325,6 +325,40 @@ const admissions = (db: Database) => {
   const { sql, selectRun, fence, enqueue, bounded } = db
   const writeFiles = pendingFiles(db)
   const claimRun = claiming(sql)
+  const persistQueuedAttachments = Effect.fnUntraced(function* (
+    threadId: string,
+    entry: QueueEntry,
+    files: readonly PendingFile[],
+    redact: (value: string) => string,
+  ) {
+    if (entry.kind !== "message" || !entry.message.attachments?.length) {
+      return entry
+    }
+    const listed = entry.message.attachments.filter(isAttachmentRef)
+    const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
+      redact,
+    })
+    // Fix round 1, finding 1 (client API section 12): a client send that would lose an attachment is not accepted.
+    if (entry.messageId !== undefined && (kept.attachments?.length ?? 0) < entry.message.attachments.length) {
+      return yield* new FileRefused({
+        path: "/attachments",
+        reason: "held a file whose path the thread classifies",
+      })
+    }
+    return withStored(entry, kept.content ?? "", kept.attachments)
+  })
+  const updateRootHold = Effect.fnUntraced(function* (threadId: string, human: HumanSend | undefined, seq: number) {
+    if (human === "clearHold") {
+      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0
+        WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
+    }
+    if (human) {
+      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+        settings_seq = ${seq}, script_holder = ${human.scriptHolder}
+        WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
+    }
+    return [] as readonly { readonly id: string }[]
+  })
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
   const admitted = Effect.fn("RunStore.admit")(function* <E = never, L = never>(
@@ -354,35 +388,13 @@ const admissions = (db: Database) => {
         : { entry: admission, files: given, redact: (value: string) => value }
     const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
     // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
-    let admitted = entry
-    if (entry.kind === "message" && entry.message.attachments?.length) {
-      const listed = entry.message.attachments.filter(isAttachmentRef)
-      const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
-        redact,
-      })
-      // Fix round 1, finding 1 (client API section 12): a client send that would lose an attachment is not accepted.
-      if (entry.messageId !== undefined && (kept.attachments?.length ?? 0) < entry.message.attachments.length) {
-        return yield* new FileRefused({
-          path: "/attachments",
-          reason: "held a file whose path the thread classifies",
-        })
-      }
-      admitted = withStored(entry, kept.content ?? "", kept.attachments)
-    }
+    const admitted = yield* persistQueuedAttachments(threadId, entry, files, redact)
     const now = yield* nowMicros
     // Server rule 22: an admission whose origin is no flow of the target wakes it. A flow origin that passed the fence
     // holds the target, so only a flow's own admission leaves the entry for the next trigger.
     const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
     // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
-    const [root] =
-      human === "clearHold"
-        ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0
-            WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
-        : human
-          ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
-              settings_seq = ${queued.seq}, script_holder = ${human.scriptHolder}
-              WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
-          : []
+    const [root] = yield* updateRootHold(threadId, human, queued.seq)
     if (waitForDelivery && claim) {
       yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
     }

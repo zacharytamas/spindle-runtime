@@ -44,7 +44,7 @@ describe("durable client sends", () => {
         const next = yield* listen(files)
         yield* until(
           "the cold worker to persist the accepted message",
-          Effect.map(history(files.db, thread), (rows) => rows.find((m) => m.id === id) !== undefined),
+          Effect.map(history(files.db, thread), (rows) => rows.some((m) => m.id === id)),
         )
         if (role !== "assistant") {
           yield* until(
@@ -79,7 +79,9 @@ describe("client send migration", () => {
           Effect.provide(storeAt(files.db)),
         )
         expect(rows).toHaveLength(2)
-        for (const row of rows) expect.soft(row).toHaveProperty("message_id", null)
+        for (const row of rows) {
+          expect.soft(row).toHaveProperty("message_id", null)
+        }
         expect
           .soft(
             yield* query(
@@ -95,9 +97,8 @@ describe("client send migration", () => {
         const server = yield* listen(files)
         yield* until(
           "a model reply to the migrated message",
-          Effect.map(
-            history(files.db, id),
-            (rows) => rows.find((m) => m.role === "assistant" && m.content === "ack: legacy") !== undefined,
+          Effect.map(history(files.db, id), (rows) =>
+            rows.some((m) => m.role === "assistant" && m.content === "ack: legacy"),
           ),
         )
         yield* shutdown(server.cli, files.db)

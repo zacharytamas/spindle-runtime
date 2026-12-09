@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -37,7 +38,7 @@ describe("client and tool message ids", () => {
       expect(yield* delivered(app.id, id)).toMatchObject({ id, content: "revised", metadata: { sawId: id } })
       const { messages } = yield* storedMessages(app.id)
       expect(messages.map((m) => m.id)).not.toContain("hook-chose-this")
-      expect(logs.filter((line) => line.includes("level=WARN")).join("\n")).toMatch(/\bid\b|messageId/i)
+      expect(logs.filter((line) => line.includes("level=WARN")).join("\n")).toMatch(/\bid\b|messageId/iu)
     }).pipe(
       Effect.provide(
         sendLayer(
@@ -59,7 +60,7 @@ describe("client and tool message ids", () => {
       const id = yield* receipt(yield* app.post({ role: "user", content: "rename me" }))
       expect(yield* delivered(app.id, id)).toMatchObject({ id, metadata: { sawId: id, laterSaw: id } })
       const warnings = logs.filter((line) => line.includes("level=WARN"))
-      expect(warnings.join("\n")).toMatch(/rename.*changed the id/)
+      expect(warnings.join("\n")).toMatch(/rename.*changed the id/u)
       expect(warnings.join("\n")).not.toContain(id)
     }).pipe(
       Effect.provide(
@@ -82,7 +83,9 @@ describe("client and tool message ids", () => {
       id: "hold",
       hook: "before_create_message",
       execute: async (_state, draft) => {
-        if (draft.content === "reserved") await release.opened
+        if (draft.content === "reserved") {
+          await release.opened
+        }
         return draft.content === "competing write" && target ? { ...draft, id: target } : draft
       },
     })

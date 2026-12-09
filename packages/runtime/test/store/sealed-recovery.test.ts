@@ -5,7 +5,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { main } from "#runtime/test/cli/processes.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { opened, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
+import { opened, randomKey, raw, referenceSeal, seedSealed as seed } from "#runtime/test/store/sealed-fixtures.ts"
 import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"
 
 const secret = "synthetic-recovery-canary"

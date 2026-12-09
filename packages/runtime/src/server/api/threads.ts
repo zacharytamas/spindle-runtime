@@ -20,7 +20,9 @@ type Projector = Effect.Success<ReturnType<typeof publishable>>
 // agent id. Labels are projected with the thread's secret set (rule 13).
 const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector) {
   const agent = yield* assignedAgent(thread.agentId)
-  if (agent === undefined) return { name: thread.agentId, title: thread.agentId }
+  if (agent === undefined) {
+    return { name: thread.agentId, title: thread.agentId }
+  }
   const { title, name, description, icon, sideA, sideB } = agent.value
   const [a, b] = [backingOf(sideA), backingOf(sideB)]
   return {
