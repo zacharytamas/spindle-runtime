@@ -1,7 +1,7 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
 import { Effect, Exit } from "effect"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
-import { flagEnabled, lookupEnv, newSecrets } from "#runtime/execution/env.ts"
+import { flagEnabled, lookupEnv, newSecrets, type Secrets } from "#runtime/execution/env.ts"
 import {
   isDeclaredAgent,
   isLoaded,
@@ -33,19 +33,27 @@ const acceptsEmpty = Effect.fnUntraced(function* (agent: Agent) {
 
 type Scope = Parameters<typeof lookupEnv>[0]
 
-// A value the scope's definitions or the instance give a name, without the thread's rows.
-const declaredIn = (scope: Scope, name: string) =>
-  Effect.map(
-    Effect.orElseSucceed(lookupEnv(scope, name, newSecrets()), () => undefined),
-    (found) => found !== undefined,
-  )
+// The env rows a thread of the walk holds: a child's are its transfers, each a value its parent's scope resolved, or null
+// for one the root's create can choose. A root's come from its create's env, so every name is the create's (undefined).
+type Rows = ReadonlyMap<string, string | null> | undefined
+
+const chosen = (rows: Rows, name: string) => rows === undefined || rows.get(name) === null
+
+// Looks up a name as the spawn would, rows first, then the scope's definitions and the instance.
+const knownRows = (rows: Rows): Secrets => ({
+  ...newSecrets(),
+  threadEnv: (name) => {
+    const value = rows?.get(name)
+    return Effect.succeed(
+      typeof value === "string" ? { name, value, type: "secret", transfer: true, origin: "" } : undefined,
+    )
+  },
+})
 
 // Rules 61 to 63 and section 16 item 5: whether every immediate descendant an agent's create spawns can be created.
-// rows names the env rows the thread holds: a child's are its transfers, and a root's come from its create's env, so
-// any name may be one (undefined). A transfer below the root needs a row or a value its parent's scope declares.
 const immediateCreatable = (
   agent: Agent,
-  rows: ReadonlySet<string> | undefined,
+  rows: Rows,
   ancestors: ReadonlyArray<string>,
 ): Effect.Effect<boolean, never, Registry> =>
   Effect.gen(function* () {
@@ -58,27 +66,30 @@ const immediateCreatable = (
     return true
   })
 
-// One relationship of a parent: true when it spawns nothing, or a child whose own tree can be created.
-// shortcut: an optional flag reads only its definition and instance values, so a row that turns one off is not seen;
-// read rows' values too if a project needs a flag-guarded relationship to rescue its creatability.
+// One relationship of a parent: true when it spawns nothing, or a child whose own tree can be created. A flag the root's
+// create can choose can be off, so its branch never blocks. A known flag reads as the spawn reads it.
 const childCreatable = Effect.fnUntraced(function* (
   parent: Agent,
   relationship: SubagentRelationship,
-  at: {
-    readonly scope: Scope
-    readonly rows: ReadonlySet<string> | undefined
-    readonly ancestors: ReadonlyArray<string>
-  },
+  at: { readonly scope: Scope; readonly rows: Rows; readonly ancestors: ReadonlyArray<string> },
 ) {
   if (!relationship.immediate) return true
+  const env = knownRows(at.rows)
   const flag = relationship.optional
-  if (typeof flag === "string" && !(yield* flagEnabled(at.scope, flag, newSecrets()))) return true
+  if (typeof flag === "string" && (chosen(at.rows, flag) || !(yield* flagEnabled(at.scope, flag, env)))) return true
   const child = yield* lookup("agent", relationship.agent, parent)
   if (child === undefined || at.ancestors.includes(child.qualifiedName) || !(yield* acceptsEmpty(child))) return false
-  const names = transferredNames(relationship)
-  for (const name of names)
-    if (at.rows !== undefined && !at.rows.has(name) && !(yield* declaredIn(at.scope, name))) return false
-  return yield* immediateCreatable(child, new Set(names), [...at.ancestors, child.qualifiedName])
+  const rows = new Map<string, string | null>()
+  for (const name of transferredNames(relationship)) {
+    if (chosen(at.rows, name)) {
+      rows.set(name, null)
+      continue
+    }
+    const found = yield* Effect.orElseSucceed(lookupEnv(at.scope, name, env), () => undefined)
+    if (found === undefined) return false
+    rows.set(name, found.value)
+  }
+  return yield* immediateCreatable(child, rows, [...at.ancestors, child.qualifiedName])
 })
 
 // Rule 15 (Client API section 5 item 6): a local agent or a packed package's entry agent, with both sides backed, whose
@@ -94,9 +105,11 @@ export const creatableFacts = Effect.fnUntraced(function* () {
   const creatable = new Map<string, Agent>()
   const seen = new Set<string>()
   for (const agent of (yield* Registry).definitions) {
-    if (!isDeclaredAgent(agent) || seen.has(agent.qualifiedName)) continue
+    // A definition that failed to load still claims its name, so a later duplicate stays hidden.
+    if (agent.kind !== "agent" || seen.has(agent.qualifiedName)) continue
     seen.add(agent.qualifiedName)
-    if (isLoaded(agent, "agent") && (yield* creatableRoot(agent))) creatable.set(agent.qualifiedName, agent)
+    if (isDeclaredAgent(agent) && isLoaded(agent, "agent") && (yield* creatableRoot(agent)))
+      creatable.set(agent.qualifiedName, agent)
   }
   return creatable
 })
