@@ -35,6 +35,7 @@ import listing from "#runtime/store/migrations/0027_listing.ts"
 import clientSend from "#runtime/store/migrations/0028_client_send.ts"
 import stop from "#runtime/store/migrations/0029_stop.ts"
 import deletion from "#runtime/store/migrations/0030_deletion.ts"
+import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -81,6 +82,7 @@ const migrate = Effect.suspend(() => {
       "0028_client_send": clientSend,
       "0029_stop": stop,
       "0030_deletion": deletion,
+      "0031_deletion_roots": deletionRoots,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.

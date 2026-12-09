@@ -65,6 +65,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         classified: threads.classified(id),
         deletionRoot: threads.deletionRoot(doomed.id),
         markDeletion: threads.markDeletion(doomed.id, Effect.void),
+        unfinishedDeletion: threads.unfinishedDeletion(doomed.id),
+        purgeDeletion: threads.purgeDeletion(doomed.id, [doomed.id]),
       },
       "spindle/MessageStore": {
         insertMessage: messages.insertMessage(id, { id: "m", role: "user", created_at: 1 }, external),
