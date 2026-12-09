@@ -1,4 +1,4 @@
-import { Effect, Semaphore } from "effect"
+import { Deferred, Effect, Fiber, Option, Semaphore } from "effect"
 import { beforeDeadline } from "#runtime/execution/deadline.ts"
 import { nowMicros, pastDeadline, requireThread, unyielding } from "#runtime/store/database.ts"
 import type { Database, Deadline } from "#runtime/store/database.ts"
@@ -6,7 +6,8 @@ import type { Database, Deadline } from "#runtime/store/database.ts"
 // Client API design note rule 26: one lock per tree root, held from a deletion's mark to its last transaction, so
 // deletions that intersect run one at a time. A root's entry lives only while a deletion holds or waits for it.
 // Only acquiring the lock is bounded by the deadline; once inside, the work enforces its own deadline so a committed
-// final purge is never discarded after commit.
+// final purge is never discarded after commit. A child fiber holds the permit via withPermits(1) so a deadline race
+// can never leak the semaphore permit.
 export const makeDeletionLocks = () => {
   const locks = new Map<string, { readonly semaphore: Semaphore.Semaphore; users: number }>()
   return <A, E, R, L = never>(root: string, effect: Effect.Effect<A, E, R>, deadline?: Deadline<L>) =>
@@ -27,16 +28,21 @@ export const makeDeletionLocks = () => {
               }
             }),
         )
-        const acquire = lock.semaphore.take(1)
-        const took =
-          deadline === undefined
-            ? Effect.as(acquire, undefined)
-            : Effect.flatMap(
-                beforeDeadline(acquire, deadline.at, () => Effect.asVoid(lock.semaphore.release(1))),
-                Effect.fromOption(deadline.late),
-              )
-        yield* Effect.acquireRelease(took, () => lock.semaphore.release(1))
-        return yield* effect
+        if (deadline === undefined) {
+          return yield* lock.semaphore.withPermits(1)(effect)
+        }
+        const entered = yield* Deferred.make<undefined>()
+        const done = yield* Deferred.make<undefined>()
+        const holder = yield* Effect.forkChild(
+          lock.semaphore.withPermits(1)(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(done))),
+        )
+        const got = yield* beforeDeadline(Deferred.await(entered), deadline.at)
+        if (Option.isNone(got)) {
+          yield* Deferred.succeed(done, undefined)
+          yield* Fiber.interrupt(holder)
+          return yield* Effect.fail(deadline.late())
+        }
+        return yield* Effect.ensuring(effect, Effect.andThen(Deferred.succeed(done, undefined), Fiber.await(holder)))
       }),
     )
 }
