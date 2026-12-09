@@ -241,7 +241,20 @@ export const makeHub = (createHooked: boolean) => {
       [...(threads.get(threadId) ?? [])],
       (connection) =>
         connection.send
-          ? Effect.ignore(write(connection, connection.send, frame, false))
+          ? write(connection, connection.send, frame, false).pipe(
+              Effect.ignore,
+              Effect.catchDefect(() =>
+                Effect.sync(() => {
+                  if (frame.message !== undefined && frame.channel !== undefined) {
+                    const key = heldKey(frame.message, frame.channel)
+                    const existing = connection.held.get(key)
+                    if (existing !== undefined) {
+                      connection.held.set(key, { ...existing, text: "" })
+                    }
+                  }
+                }),
+              ),
+            )
           : Effect.sync(() => connection.buffer.push(frame)),
       { concurrency: 1, discard: true },
     )
@@ -391,10 +404,21 @@ export const makeHub = (createHooked: boolean) => {
       return Effect.void
     }
     if (frame.kind === "draft") {
-      const send = Effect.flatMap(threadProjector(threadId), (project) => {
-        const data = project.message(frame.message)
-        const text = JSON.stringify({ type: "message_data", message_id: data.id, depth: data.depth, data })
-        return deliver(threadId, { kind: "draft", message: data, text })
+      const send = Effect.gen(function* () {
+        const services = yield* Effect.context<Effect.Services<ReturnType<typeof threadProjector>>>()
+        const draftText = Effect.map(threadProjector(threadId), (project) => {
+          const data = project.message(frame.message)
+          return {
+            data,
+            text: JSON.stringify({ type: "message_data", message_id: data.id, depth: data.depth, data }),
+          }
+        })
+        const { data, text } = yield* draftText
+        const rescreen = Effect.map(draftText, (next) => next.text).pipe(
+          Effect.provideContext(services),
+          skipped("the stream hub could not build a draft"),
+        )
+        return yield* deliver(threadId, { kind: "draft", message: data, text, rescreen })
       }).pipe(skipped("the stream hub could not build a draft"))
       // Drain captured rows before opening a new provider draft so stored user/tool messages precede it.
       return frame.message.status === "pending" ? Effect.andThen(drainQuiet, send) : send

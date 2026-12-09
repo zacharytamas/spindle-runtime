@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M4 closed on 2026-12-08, and with it version 1. The ledger has 1024 statements: 655 covered, 27 partial, 256 planned, 58 deferred, and 28 not testable. Over M4's seven pull requests covered statements went from 601 to 655: the Effects, Decisions and Endpoints pages, the scoped-variable bootstrap that M3b handed on, and encryption at rest. M4 left four statements partial for M7: three `scopedEnv` statements, where a short scoped value echoed by a child's own tool sits under the redaction floor, and the skills half of empty effect schedules. It left three partial with no milestone: a decision provider's two duties, and the definition-time check of an effect schedule, which no definition declares. `docs/plans/history.md` records what M4 cost. 2300 tests in 180 files run on Node and on Bun, and all pass.
+M5 closed on 2026-12-09. The ledger has 1052 statements: 830 covered, 24 partial, 108 planned, 58 deferred, and 32 not testable. Over M5's thirteen feature pull requests covered statements went from 655 to 830: the Thread Client API over HTTP and WebSocket (server lease, owners and scoped keys, agents listing, thread creation/update/listing/read/delete, message reads/delete/send, file reads, stop, ticketed streams, durable capture, live drafts and chunks, online redaction, synchronous `emit`, and tool lifecycle events). M5 moved three partial statements to `none` because Spindle ships no composition UI (`specification:agents:33001fe2`) or Client API client (`specification:threads/execution-state:1a0354bc`, `7029c151`). `docs/plans/history.md` records what M5 cost. 2615 tests in 237 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -30,11 +30,11 @@ M4 closed on 2026-12-08, and with it version 1. The ledger has 1024 statements: 
 | M3a, the thread filesystem | Closed on 2026-12-01 | 40 | none |
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
 | M4, a server | Closed on 2026-12-08, ending version 1 | 56 | none |
-| M5, the client API | | 0 | 6 partial, 149 planned |
+| M5, the client API | Closed on 2026-12-09 | 175 | none |
 | M6, code execution | | 0 | 52 planned |
-| M7, models and the rest | | 0 | 9 partial, 55 planned |
+| M7, models and the rest | | 0 | 9 partial, 56 planned |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
-| No milestone | See "Owed by no milestone" | 0 | 10 partial |
+| No milestone | See "Owed by no milestone" | 0 | 13 partial |
 
 Not-testable entries are left out of the last column.
 
@@ -42,8 +42,8 @@ Not-testable entries are left out of the last column.
 
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
-- **The order held.** M1c, M2a, M2b, M3a, M3b and M4 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
-- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, and 1024 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
+- **The order held.** M1c, M2a, M2b, M3a, M3b, M4 and M5 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
+- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, and 1052 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
   - Provider hardening moved from M7 to M1c. The operator decided it on 2026-11-27, and M1c built it.
@@ -54,17 +54,6 @@ This section checks the work against the list the operator accepted on 2026-11-2
 - **Two things Spindle did less of than the spec, on purpose, had no milestone.** These were the items that could drift without anyone noticing. On 2026-12-04 the operator gave both a milestone. M3b-6 widens relayed handles, and M4 adds encryption at rest. The operator's rule is to match the spec as closely as possible. "Owed by no milestone" now lists only what the spec or its package keeps Spindle from doing.
 
 ## What is left
-
-### M5, the client API
-
-- **Design and plan.** `docs/design/client-api.md` holds the rules and the operator's decisions of 2026-12-08, and `docs/plans/m5-client-api.md` holds the thirteen pull requests.
-- **Scope.** The Client API page (126 statements) and 23 statements on other pages that wait for it. 149 statements are planned.
-- **Partial statements to finish (6):**
-  - Unknown idle and failure codes in clients: `specification:threads/execution-state:1a0354bc` and `7029c151`.
-  - Silent messages in the ordinary lists: `specification:threads/messages:79171656`.
-  - A message stored while it is being generated: `specification:threads/messages:2d964c36`.
-  - Status changes without polling: `specification:threads/execution-state:ff3ed10f`.
-  - Telling the user a child's required hooks: `specification:agents:33001fe2`.
 
 ### M6, code execution
 
@@ -90,13 +79,15 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ## Owed by no milestone
 
-19 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 11 are below.
+22 ledger entries are tagged `none`. 8 are sentences from an example prompt and need nothing. The other 14 are below.
 
 - **Waiting on `@standardagents/spec` (6).** Each one closes when the package changes, and `DIVERGENCES.md` records each one.
   - The registry cannot tell whether `defineEffect` or `defineHook` made a definition: `specification:effects:b7593fb4`, `specification:hooks:f3dc7790` and `specification:hooks:ebcb97e7`.
   - The `name` of a message that `prefilter_llm_history` returns: `specification:hooks:5cf7c4b6`.
   - Images on a message seen from the assistant side: `infrastructure:runtime:a3bd2fbf` and `specification:prompts:49f402d9`.
 - **A decision provider's duties (2).** Spindle ships no decision provider (decision 5 of `docs/design/server.md`), so the provider's halves of `specification:threads/decisions:c9e5fbf1` and `specification:threads/decisions:7957b9cc` stay partial. `DIVERGENCES.md` records both under "A decision provider's duties".
+- **A composition UI's duty (1).** Spindle ships no composition UI, so the disclosure clause of `specification:agents:33001fe2` stays partial while composing activates parent hooks automatically. `DIVERGENCES.md` records it under "Parent hooks have no composition UI".
+- **A Client API client's duties (2).** Spindle ships no Client API client, so the client-side clauses of `specification:threads/execution-state:1a0354bc` and `7029c151` (treating unknown idle/failure codes as opaque) stay partial while the runtime sends stored codes unmapped and `spindle status` prints them raw.
 - **No declaration to check at definition time (1).** Handlers section 2 asks for an effect schedule that names a handler to be rejected at definition time, and no definition declares an effect schedule. `scheduleEffect` refuses such a name when it is called, so `specification:handlers:54c3a9d8` stays partial. `DIVERGENCES.md` records it under "An effect schedule is checked at the call".
 - **The application's duty (1).** Effects section 3 asks handlers to be idempotent (`specification:effects:b0cdd3c5`). Only the application controls its external service, so the entry is not testable. The runtime's half, replaying a lost run, is shown by the crash test that its reason cites.
 - **Where the spec contradicts itself (1).** Hooks section 1.3 and Runtime section 7.3.1 order parent hooks differently. Spindle follows Hooks section 1.3: `infrastructure:runtime:71c24464`.
@@ -160,6 +151,14 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 24. A settlement with no run behind it, an orphan's or a forced recovery's, cannot read the names a definition declares secret, because the store has no registry. Its give-up warning is redacted with the thread's rows and the tree's classifications only. It needs a definition that names an effect after a secret (M4-4, fix round 2).
 25. **Closed.** The endpoint fixtures under `fixtures/endpoints/agents/api/` now write their `aborted` marker synchronously (`markSync("aborted")`, ignoring `ENOENT` after teardown) instead of `void mark("aborted")`.
 26. A `serve` that refuses because a live command holds runs has already moved the migration record and applied migration 0024, because both happen when the database opens. The refusal writes no run, holder, or lease row (#105, audit).
+
+### M5
+
+1. In `server/hub.ts`, synchronous `state.emit` flushes from the event queue before the hub fiber drains `temp.frames`, so a row committed just before a synchronous `emit` can still arrive after that event. Ordering them requires sequence watermarks on captured rows (#122, fix round 1 / Bugbot).
+2. In `server/hub.ts`, live chunks, failed drafts, and queued events deliver without taking the hub lock, so a live frame emitted while a new connection is inside `register` before it joins `threads` is not buffered for that opening connection (#122, Bugbot).
+3. In `server/stream.ts`, a lingering deletion close can fall through into the 30 s heartbeat timer if the peer stalls on the close handshake for longer than a heartbeat interval, or race with `opening()` setting `slot.fenced` before `slot.close` runs (#120, Bugbot).
+4. In `test/execution/deletion-mark.test.ts`, the `expireOnCommit` transformer in the post-commit deadline regression test never observes `COMMIT` directly; Astra's independent `sql.afterCommit` probe and 500-request stress run verified the behavior (#121, recheck 1).
+5. In `test/server/deletion-lifecycle.test.ts`, the end-to-end live lane asserts the client-send draft and stored record; adding a provider `message_chunk` assertion now that M5-11 has landed would widen live-lane coverage (#121, build).
 
 ## Rules for the next milestones
 

@@ -1412,7 +1412,7 @@
 	},
 	"specification:agents:33001fe2": {
 		"status": "partial",
-		"milestone": "M5",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/execution/parent-hooks.test.ts > activates an enabled unspawned child and leaves an unreferenced installed package inert",
 			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
@@ -3974,13 +3974,14 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:c147b37c": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing",
-			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an already terminated thread write nothing"
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an already terminated thread write nothing",
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > stopping an idle thread sends no stream frame"
 		],
-		"reason": "The thread stream (section 16) does not exist yet, so the clause that a stop with no run in flight sends no stream frame waits for it. The tests show that such a stop updates no thread row and stores no message."
+		"reason": ""
 	},
 	"specification:threads/client-api:bef0bff6": {
 		"status": "covered",
@@ -4725,7 +4726,7 @@
 	},
 	"specification:threads/execution-state:1a0354bc": {
 		"status": "partial",
-		"milestone": "M5",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/conformance.test.ts > queue > Q06 starts a turn from a message queued to an idle thread, with its perspective and payload, and parks for the human",
@@ -4739,11 +4740,11 @@
 			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times",
 			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime idle reasons include session_stop and state_stop_session. The thread read sends a stored code unmapped, and spindle status prints it raw."
+		"reason": "Runtime idle reasons include session_stop and state_stop_session. The thread read sends a stored code unmapped, and spindle status prints it raw. Spindle ships no Client API client for the client-side clause."
 	},
 	"specification:threads/execution-state:7029c151": {
 		"status": "partial",
-		"milestone": "M5",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on",
@@ -4751,7 +4752,7 @@
 			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone",
 			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime failure reasons include session_fail. The thread read sends a stored code unmapped, and spindle status prints it raw."
+		"reason": "Runtime failure reasons include session_fail. The thread read sends a stored code unmapped, and spindle status prints it raw. Spindle ships no Client API client for the client-side clause."
 	},
 	"specification:threads/execution-state:37e4432c": {
 		"status": "covered",
@@ -4961,16 +4962,17 @@
 		"reason": ""
 	},
 	"specification:threads/messages:79171656": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages omits silent messages unless includeSilent is true",
 			"packages/runtime/test/conformance.test.ts > step loop > S33 passes ThreadState message reads, updates, and deletes through to thread storage",
 			"packages/runtime/test/conformance.test.ts > messages > M3 stores a silent and a visible injection alike and hides only the silent one from a default read",
 			"packages/runtime/test/cli/chat.test.ts > spindle chat > a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)",
-			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum",
+			"packages/runtime/test/server/stream-filters.test.ts > durable stream filters > applies inclusive depth and literal includeSilent per connection and always delivers thread status"
 		],
-		"reason": "ThreadState.getMessages and the store hide silent messages unless includeSilent is true, and M3 shows it for injected messages. The client API's message read does too (M5-5). M5-9 owes the stream's ordinary lists. The terminal client hides the stored silent injection."
+		"reason": ""
 	},
 	"specification:threads/messages:b93f89a4": {
 		"status": "covered",

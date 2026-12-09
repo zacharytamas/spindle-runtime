@@ -9,12 +9,14 @@ import { query, stored, until } from "#runtime/test/cli/processes.ts"
 import { connect } from "#runtime/test/server/socket.ts"
 import {
   accepted,
+  bearer,
   closeCode,
   frame,
   head,
   idle,
   openStream,
   path,
+  prefix,
   refused,
   server,
   snapshot,
@@ -224,6 +226,24 @@ describe("stream frames", () => {
         yield* peer.write(frame(8, String.fromCodePoint(3, 233)))
       }
       yield* s.exit.pipe(Effect.timeout("5 seconds"))
+    }),
+  )
+
+  streamTest(
+    "stopping an idle thread sends no stream frame",
+    Effect.gen(function* () {
+      const s = yield* server()
+      const peer = yield* openStream(s.port, path(), s.key)
+      yield* snapshot(peer, idle)
+      const response = yield* Effect.promise(() =>
+        fetch(`http://127.0.0.1:${s.port}${prefix}/threads/mine/stop`, {
+          method: "POST",
+          headers: bearer(s.key),
+        }),
+      )
+      expect(response.status).toBe(200)
+      yield* peer.send("stream_ping")
+      expect(yield* peer.next()).toEqual(pong)
     }),
   )
 })
