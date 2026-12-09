@@ -58,6 +58,7 @@ export default Effect.gen(function* () {
     ["threads_listing_agent", "agent_id, "],
     ["threads_listing_owner", "owner, "],
     ["threads_listing_owner_agent", "owner, agent_id, "],
-  ])
+  ]) {
     yield* sql.unsafe(`CREATE INDEX ${name} ON threads (${keys}last_activity_at, id) WHERE purged_at IS NULL`)
+  }
 })

@@ -27,7 +27,7 @@ const Report = Schema.Struct({
   ),
 })
 
-const lint = (sources: ReadonlyArray<string>, folder: string) =>
+const lint = (sources: readonly string[], folder: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -36,7 +36,9 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
-    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(scratch, ".oxlintrc.json"))
+    yield* fs.copyFile(path.join(root, "oxlint.config.ts"), path.join(scratch, "oxlint.config.ts"))
+    // The config imports the Ultracite presets, which resolve from the repository's node_modules.
+    yield* fs.symlink(path.join(root, "node_modules"), path.join(scratch, "node_modules"))
     yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
       sources,
@@ -59,19 +61,19 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
 describe("unsafe cast ban", () => {
   it.effect("rejects double casts and casts to any or never under packages/runtime/src", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
     }),
   )
 
   it.effect("allows narrowing, as const, satisfies, and single typed assertions", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
     }),
   )
 
   it.effect("leaves tests free to construct invalid inputs", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/test/probe")).toEqual([])
+      expect(yield* lint(rejected, "packages/runtime/test/probe")).toStrictEqual([])
     }),
   )
 })

@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SqlClient } from "effect/sql/SqlClient"
-import { CurrentTransformer, type Statement } from "effect/sql/Statement"
+import { CurrentTransformer } from "effect/sql/Statement"
+import type { Statement } from "effect/sql/Statement"
 import { appLayer } from "#runtime/test/server/app.ts"
 import { listing } from "#runtime/test/server/listing-fixtures.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
@@ -19,10 +20,11 @@ const measure = Effect.fn(function* (file: string, reads: Read[], filters: strin
     const columns = yield* sql<{ name: string }>`SELECT name FROM pragma_index_info(${index.name}) ORDER BY seqno`
     const names = columns.map((row) => row.name)
     if (
-      names.slice(0, filters.length).sort().join() === [...filters].sort().join() &&
-      names.slice(filters.length, filters.length + 2).join() === "last_activity_at,id"
-    )
+      names.slice(0, filters.length).toSorted().join(",") === filters.toSorted().join(",") &&
+      names.slice(filters.length, filters.length + 2).join(",") === "last_activity_at,id"
+    ) {
       matched.add(index.name)
+    }
   }
   const details: string[] = []
   for (const [query, args] of reads) {
@@ -30,25 +32,29 @@ const measure = Effect.fn(function* (file: string, reads: Read[], filters: strin
     details.push(...plan.map((row) => row.detail))
   }
   expect(reads.map(([query]) => query).join("\n"), "actual request reads exact maintained totals").toMatch(
-    /\bthread_counts\b/i,
+    /\bthread_counts\b/iu,
   )
-  const indexes = details.flatMap((detail) => /USING (?:COVERING )?INDEX (\S+)/i.exec(detail)?.[1] ?? [])
+  const indexes = details.flatMap(
+    (detail) => /USING (?:COVERING )?INDEX (?<name>\S+)/iu.exec(detail)?.groups?.name ?? [],
+  )
   expect(
     indexes.filter((name) => matched.has(name)),
     "page uses its live ordering index",
   ).not.toEqual([])
   const spawner = yield* ChildProcessSpawner
-  const replay = JSON.stringify(reads, (_, value: unknown) =>
-    value instanceof Uint8Array
-      ? { bytes: [...value] }
-      : typeof value === "bigint"
-        ? { integer: value.toString() }
-        : value,
-  )
+  const replay = JSON.stringify(reads, (_, value: unknown) => {
+    if (value instanceof Uint8Array) {
+      return { bytes: [...value] }
+    }
+    if (typeof value === "bigint") {
+      return { integer: value.toString() }
+    }
+    return value
+  })
   const output = yield* spawner
     .string(ChildProcess.make("python3", [counter, file, replay]), { includeStderr: true })
     .pipe(Effect.timeout("10 seconds"))
-  expect(output.trim(), "VM steps").toMatch(/^[1-9]\d*$/)
+  expect(output.trim(), "VM steps").toMatch(/^[1-9]\d*$/u)
   return Number(output.trim())
 })
 
@@ -59,7 +65,9 @@ const firstPages = (size: number) =>
       const { sql, page, scope } = yield* listing.pipe(
         Effect.provideService(CurrentTransformer, (statement) => {
           const compiled = statement.compile()
-          if (/^\s*(?:SELECT|WITH)\b/i.test(compiled[0])) reads.push(compiled)
+          if (/^\s*(?:SELECT|WITH)\b/iu.test(compiled[0])) {
+            reads.push(compiled)
+          }
           return Effect.succeed(statement)
         }),
       )
@@ -74,14 +82,14 @@ const firstPages = (size: number) =>
       // Bun leaves an EXPLAIN QUERY PLAN statement in progress, which refuses a later VACUUM, so every snapshot comes first.
       for (const level of levels) {
         yield* scope(level)
-        yield* sql`VACUUM INTO ${file + "-" + level}`
+        yield* sql`VACUUM INTO ${`${file}-${level}`}`
       }
       for (const level of levels) {
         yield* scope(level)
-        const snapshot = file + "-" + level
+        const snapshot = `${file}-${level}`
         for (const agent of [false, true]) {
           reads.length = 0
-          const result = yield* page("?limit=3" + (agent ? "&agent_id=assistant" : ""))
+          const result = yield* page(`?limit=3${agent ? "&agent_id=assistant" : ""}`)
           expect([result.threads.length, result.hasMore]).toEqual([3, true])
           const filters = [...(level === "owner" ? ["owner"] : []), ...(agent ? ["agent_id"] : [])]
           costs.push(yield* measure(snapshot, [...reads], filters))

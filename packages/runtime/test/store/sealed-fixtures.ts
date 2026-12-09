@@ -22,7 +22,7 @@ export const opened = (filename: string, key: string) => openDatabase(filename, 
 export const raw = <A, E>(filename: string, statement: (sql: SqlClient) => Effect.Effect<A, E>) =>
   SqlClient.use(statement).pipe(Effect.provide(SqliteLive({ filename })))
 
-export const seed = (value: string, name = "TOKEN") =>
+export const seedSealed = (value: string, name = "TOKEN") =>
   ThreadStore.use((store) =>
     Effect.gen(function* () {
       const { id } = yield* store.createThread({ agentId: "assistant" })

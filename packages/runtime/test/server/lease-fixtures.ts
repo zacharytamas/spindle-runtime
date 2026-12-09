@@ -4,7 +4,7 @@ import type { Layer, Scope } from "effect"
 import { PlatformLive } from "#platform"
 import { exists, query, setupWithPrefix, spindle, touch, until } from "#runtime/test/cli/processes.ts"
 import type { Child } from "#runtime/test/cli/processes.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import type { Files } from "#runtime/test/server/live.ts"
 
 type Services = Layer.Success<typeof PlatformLive> | Scope.Scope

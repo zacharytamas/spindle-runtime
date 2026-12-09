@@ -3,7 +3,15 @@ import { Effect, Result } from "effect"
 import { external } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { base64, bytesOf, opened, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
+import {
+  base64,
+  bytesOf,
+  opened,
+  randomKey,
+  raw,
+  referenceSeal,
+  seedSealed as seed,
+} from "#runtime/test/store/sealed-fixtures.ts"
 
 const token = "synthetic-envelope-canary"
 const damaged = (caseName: string, key: string, otherKey: string, id: string) =>

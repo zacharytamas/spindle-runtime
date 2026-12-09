@@ -2,7 +2,7 @@ import { expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { query, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
 import type { Child, SpawnOptions } from "#runtime/test/cli/processes.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 
 const rawClient = decodeURIComponent(new URL("../../scripts/raw-http.ts", import.meta.url).pathname)
 

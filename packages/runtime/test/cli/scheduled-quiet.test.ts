@@ -11,7 +11,7 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import { listen, seed, shutdown } from "#runtime/test/server/live.ts"
 
 const commandQuiet = () =>
