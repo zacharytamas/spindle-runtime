@@ -3408,45 +3408,66 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:03bfe8e9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > lists live roots and children for admin and only the caller's tree for owner"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:baf2d169": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > lists live roots and children for admin and only the caller's tree for owner",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > maintains all four totals through owner inheritance, ownerless insert, handoff, tombstone and delete"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:232cf635": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > orders by stored activity then descending id and advances activity only for newer messages or runs"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:9ad8428e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > pages filtered matches with exact total and hasMore including empty and beyond-end pages",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > maintains all four totals through owner inheritance, ownerless insert, handoff, tombstone and delete",
+			"packages/runtime/test/server/client-listing-cost.test.ts > listing query cost > bounds first-page and count VM steps across 100 and 10,000 threads for all four partial indexes"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:3011d2e9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > pages filtered matches with exact total and hasMore including empty and beyond-end pages",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > defaults to 50 threads and clamps an oversized limit to 1,000"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d66968a2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > orders by stored activity then descending id and advances activity only for newer messages or runs",
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:6a1b58e9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > falls back to the stored agent id for both name and title when its definition is gone",
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:76181117": {
@@ -3934,9 +3955,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:555fec05": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > lists live roots and children for admin and only the caller's tree for owner",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c2f310b3": {
@@ -8428,6 +8453,50 @@
 		"tests": [
 			"packages/runtime/test/execution/subagent-tools.test.ts > rule 11 a handler on relay side B creates a child through invokeTool",
 			"packages/runtime/test/execution/relayed-waits.test.ts > C34: the same blocking continuation of an independent child waits and returns its answer"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:1503af2b": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > defaults to 50 threads and clamps an oversized limit to 1,000",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > refuses invalid decimal limits and offsets with 400"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:8c911396": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > pages filtered matches with exact total and hasMore including empty and beyond-end pages",
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > refuses invalid decimal limits and offsets with 400"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:70c0b6b8": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-listing.test.ts > client thread listing > pages filtered matches with exact total and hasMore including empty and beyond-end pages"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:999cbc72": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > previews the newest visible message by time and screens again after collapsing whitespace",
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns null preview for a newest visible message with empty or null content",
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > cuts previews at 200 Unicode code points and keeps redaction markers whole at the cut"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:694d164f": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure"
 		],
 		"reason": ""
 	}

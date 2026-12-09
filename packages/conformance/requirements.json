@@ -9583,6 +9583,56 @@
 		"text": "The caller's creatable set is every agent for which the caller may create a thread (§6). Of a [packed](/0.2.0/distribution/packaging) package's agents, only its entry agents are in it. A non-primary agent is in it."
 	},
 	{
+		"id": "specification:threads/client-api:1503af2b",
+		"page": "specification:threads/client-api",
+		"line": 173,
+		"section": "7. Listing Threads",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `limit` | `50` | Maximum number of threads returned |"
+	},
+	{
+		"id": "specification:threads/client-api:8c911396",
+		"page": "specification:threads/client-api",
+		"line": 174,
+		"section": "7. Listing Threads",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `offset` | `0` | Number of threads skipped |"
+	},
+	{
+		"id": "specification:threads/client-api:70c0b6b8",
+		"page": "specification:threads/client-api",
+		"line": 175,
+		"section": "7. Listing Threads",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `agent_id` | — | Restricts the result to threads of the named agent |"
+	},
+	{
+		"id": "specification:threads/client-api:999cbc72",
+		"page": "specification:threads/client-api",
+		"line": 214,
+		"section": "7. Listing Threads",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`last_message_preview` is a plain-text excerpt of a recent message in the thread, or `null`. Its source message and length are runtime-defined."
+	},
+	{
+		"id": "specification:threads/client-api:694d164f",
+		"page": "specification:threads/client-api",
+		"line": 216,
+		"section": "7. Listing Threads",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`ThreadListEntry.status` is the [run state](/0.2.0/specification/threads/execution-state#4-run-status) only. It is not a `ThreadStatus` object."
+	},
+	{
 		"id": "specification:threads/client-api:fdff72ac",
 		"page": "specification:threads/client-api",
 		"line": 310,
