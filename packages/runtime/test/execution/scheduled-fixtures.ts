@@ -59,10 +59,10 @@ export const alarm = (run: (state: ThreadState, label: string) => Promise<void> 
   )
 
 export const worker = (
-  effects: NonNullable<ExtendedSetup["effects"]> = { alarm: alarm() },
+  effects?: NonNullable<ExtendedSetup["effects"]>,
   setup: Partial<ExtendedSetup> = {},
   options: Parameters<typeof makeLayer>[1] = {},
-) => makeLayer({ provider: new ScriptedProvider([]), effects, ...setup }, options)
+) => makeLayer({ provider: new ScriptedProvider([]), effects: effects ?? { alarm: alarm() }, ...setup }, options)
 
 // The messages of the warnings the runtime logs.
 export const warnings = (messages: string[]) =>

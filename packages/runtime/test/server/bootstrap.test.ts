@@ -29,7 +29,7 @@ const prepare = Effect.fn(function* (options?: Options) {
   const { headers } = yield* credential
   const path = `variables/${row.id}`
   const value = crypto.randomUUID()
-  const post = (values = { BOOT_VALUE: value }) => app.call(path, posted(headers, values))
+  const post = (values?: Record<string, unknown>) => app.call(path, posted(headers, values ?? { BOOT_VALUE: value }))
   return { app, row, path, headers, value, post }
 })
 

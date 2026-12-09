@@ -107,20 +107,15 @@ export const claimsOf = (seen: readonly (readonly [string, unknown])[], thread: 
   seen.filter(([claimed]) => claimed === thread)
 
 export const toolCall = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: args })
-export const createCall = (agent = "researcher", name = "r1", args: Record<string, unknown> = { topic: "tides" }) =>
-  toolCall("subagent_create", { agent, name, arguments: args })
+export const createCall = (agent = "researcher", name = "r1", args?: Record<string, unknown>) =>
+  toolCall("subagent_create", { agent, name, arguments: args ?? { topic: "tides" } })
 export const results = (id: string) =>
   Effect.map(storedMessages(id), (r) => r.messages.filter((m) => m.role === "tool"))
 export const invoke = (id: string, tool: string, args: Record<string, unknown> = {}) =>
   Effect.flatMap(stateAtRest(id), (state) => Effect.promise(() => state.invokeTool(tool, args)))
-export const createChild = (
-  id: string,
-  agent = "researcher",
-  name = "r1",
-  args: Record<string, unknown> = { topic: "tides" },
-) =>
+export const createChild = (id: string, agent = "researcher", name = "r1", args?: Record<string, unknown>) =>
   Effect.gen(function* () {
-    const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args })
+    const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args ?? { topic: "tides" } })
     expect(result, result.error).toMatchObject({ status: "success" })
     const value = JSON.parse(result.result ?? "null")
     expect(value).toEqual({ reference: expect.any(String), relationship: agent, status: "running" })

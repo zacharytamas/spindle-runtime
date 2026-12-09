@@ -121,9 +121,9 @@ export const Q26: Scenario = {
       const run = quiet(session.send(thread, "go"))
       await held.opened
       const state = await session.state(thread)
-      const queue = (label: string, args: Record<string, unknown> = { label }) => {
+      const queue = (label: string, args?: Record<string, unknown>) => {
         try {
-          state.queueTool("work", args)
+          state.queueTool("work", args ?? { label })
           return "accepted"
         } catch {
           return "threw"
