@@ -8,7 +8,10 @@ const attempts: readonly (readonly [
   ["../x", (state) => state.writeFile("../x", "x", "text/plain")],
   ["/a/./b", (state) => state.writeFile("/a/./b", "x", "text/plain")],
   ["NUL", (state) => state.writeFile("/a\u0000b", "x", "text/plain")],
-  ["4097 bytes", (state) => state.writeFile(`/${Array(17).fill("x".repeat(240)).join("/")}`, "x", "text/plain")],
+  [
+    "4097 bytes",
+    (state) => state.writeFile(`/${Array.from({ length: 17 }, () => "x".repeat(240)).join("/")}`, "x", "text/plain"),
+  ],
   ["rename a/b", (state) => state.renameFile("/notes", "a/b")],
 ]
 

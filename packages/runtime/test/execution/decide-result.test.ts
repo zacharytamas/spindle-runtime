@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { DecisionResult } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
 import { attempt } from "#conformance/scenarios/harness.ts"
 import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import type { DecisionStep } from "#conformance/ScriptedDecisionProvider.ts"
@@ -12,6 +12,8 @@ import {
   requestFor,
   resting,
 } from "#runtime/test/execution/decide-fixtures.ts"
+
+const field = (value: unknown, key: string) => (Predicate.hasProperty(value, key) ? value[key] : undefined)
 
 const misanswered = ["DecisionFailed", "The decision provider returned a result that does not answer the request"]
 
@@ -85,7 +87,7 @@ describe("decision result", () => {
         for (const [name, step] of Object.entries(cases)) {
           seen[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
             () => "done",
-            (error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")],
+            (error: unknown) => [field(error, "_tag"), field(error, "message")],
           )
         }
         return seen
@@ -113,7 +115,7 @@ describe("decision result", () => {
           } as never)
           .then(
             () => "done",
-            (error: unknown) => Reflect.get(Object(error), "_tag"),
+            (error: unknown) => field(error, "_tag"),
           )
       const outcomes = yield* Effect.promise(async () => ({
         emptyWithAnswers: await call({}, result.answers),

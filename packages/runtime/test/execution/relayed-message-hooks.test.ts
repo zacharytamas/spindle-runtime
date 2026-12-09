@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
 import type { AttachmentRef, Message, ThreadState } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Array as Arr, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -150,7 +150,7 @@ it.effect("C19: only a post-termination handle can inject and refused writes run
       }
       expect({ old, others, seen }).toStrictEqual({
         old: "ThreadTerminated",
-        others: Array(4).fill("ThreadTerminated"),
+        others: Arr.replicate("ThreadTerminated", 4),
         seen: [],
       })
       const inserted = await fresh.injectMessage(draft)

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
+import { Array as Arr, Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { z } from "zod"
@@ -165,7 +165,7 @@ it.effect(
         await outcome(async () => state.queueTool("send", { [secret]: 1n })),
         await outcome(async () => state.queueTool("send", { nested: throwing })),
       ])
-      expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(Array(4).fill("ValueNotJson"))
+      expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(Arr.replicate("ValueNotJson", 4))
       expect(outcomes.filter((text) => text.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
   },

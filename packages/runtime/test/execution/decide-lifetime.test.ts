@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
-import { Duration, Effect } from "effect"
+import { Duration, Effect, Predicate } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
@@ -16,6 +16,8 @@ import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { childHandle, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+
+const field = (value: unknown, key: string) => (Predicate.hasProperty(value, key) ? value[key] : undefined)
 
 const ignoringSignal = () => {
   const entered = gate()
@@ -98,9 +100,9 @@ const abortText = () => {
     const late = yield* Effect.promise(() => call)
     expect(
       [early, late].map((error) => ({
-        tag: Reflect.get(Object(error), "_tag"),
-        message: Reflect.get(Object(error), "message"),
-        cause: Reflect.get(Object(error), "cause"),
+        tag: field(error, "_tag"),
+        message: field(error, "message"),
+        cause: field(error, "cause"),
         discloses: disclosed(error).includes("fixture-abort"),
       })),
     ).toStrictEqual(
@@ -322,7 +324,7 @@ const errorScreenAbort = () => {
         setTimeout(resolve, 0, "waiting for the screen")
       })
       const settled = yield* Effect.promise(() => Promise.race([outcome, waiting]))
-      expect(Reflect.get(Object(settled), "_tag")).toBe("DecisionAborted")
+      expect(field(settled, "_tag")).toBe("DecisionAborted")
       expect(disclosed(settled)).not.toContain("public provider diagnostic")
     } finally {
       resume.release()
@@ -448,8 +450,8 @@ const recoveredSource = () => {
         const failed = relay.decide(optionsFor(providers.throwing.factory)).then(
           () => "returned",
           (error: unknown) => ({
-            tag: Reflect.get(Object(error), "_tag"),
-            message: Reflect.get(Object(error), "message"),
+            tag: field(error, "_tag"),
+            message: field(error, "message"),
           }),
         )
         yield* Effect.promise(() => reached(providers.success, succeeded, "answering provider"))

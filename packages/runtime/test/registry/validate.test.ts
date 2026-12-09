@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, Predicate } from "effect"
 import { PlatformLive } from "#platform"
 import type { Issue } from "#runtime/registry/definition.ts"
 import { describeImportFailure } from "#runtime/registry/load-error.ts"
@@ -752,7 +752,9 @@ describe("validate", () => {
           "handler",
           "effect",
         ])
-        const signatures = definitions.map((d) => Reflect.get(Object(d.value), "__package"))
+        const signatures = definitions.map((d) =>
+          Predicate.hasProperty(d.value, "__package") ? d.value.__package : undefined,
+        )
         expect(signatures).toStrictEqual(
           definitions.map(() => ({
             packageId: "standardagent-every-kind",

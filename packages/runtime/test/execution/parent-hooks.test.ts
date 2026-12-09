@@ -173,7 +173,7 @@ it.effect(
           }
           events.push(`${id}:${m.content}`)
           if (id === "broken") {
-            throw Error("refused")
+            throw new Error("refused")
           }
           return { ...m, content: `${m.content} ${id}` }
         },
@@ -188,7 +188,7 @@ it.effect(
           }
           events.push(id)
           if (id === "throws") {
-            throw Error("observer failed")
+            throw new Error("observer failed")
           }
         },
       })

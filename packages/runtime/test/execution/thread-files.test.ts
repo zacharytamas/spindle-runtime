@@ -2,7 +2,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
 import type { FileChunk, ThreadState, ToolDefinition } from "@standardagents/spec"
-import { Effect, Layer, Path } from "effect"
+import { Array as Arr, Effect, Layer, Path } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { z } from "zod"
@@ -18,7 +18,7 @@ const mime = "application/octet-stream"
 const text = "text/plain"
 const MiB = 1024 * 1024
 const utf8 = new TextEncoder()
-const fullPath = `/${Array(15).fill("x".repeat(255)).join("/")}/${"x".repeat(252)}`
+const fullPath = `/${Arr.replicate("x".repeat(255), 15).join("/")}/${"x".repeat(252)}`
 
 // A tool's exception becomes a tool result. Rethrow that exception to Vitest with its original stack.
 const withHandle = async (context: "tool" | "at rest", check: (state: ThreadState) => Promise<void>) => {
