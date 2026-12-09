@@ -33,7 +33,7 @@ describe("server keys", () => {
           expect(added.out).toHaveLength(1)
           const key = added.out[0] ?? ""
           expect(/^[\da-f]{64}$/u.test(key)).toBe(true)
-          expect(added.err.join("\n").includes(key)).toBe(false)
+          expect(added.err.join("\n")).not.toContain(key)
           keys.add(key)
         }
         expect(keys.size).toBe(2)
@@ -46,7 +46,7 @@ describe("server keys", () => {
           { name: "two", revoked: 1 },
         ])
         for (const key of keys) {
-          expect([...revoke.out, ...revoke.err].join("\n").includes(key)).toBe(false)
+          expect([...revoke.out, ...revoke.err].join("\n")).not.toContain(key)
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000,

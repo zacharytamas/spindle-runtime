@@ -619,7 +619,7 @@ describe("spindle and a queue entry that could not be delivered", () => {
           ],
         ])
         expect(read.out.join("\n")).not.toMatch(/private words|not json/u)
-        expect(read.out.join("\n").includes(String.fromCodePoint(27))).toBe(false)
+        expect(read.out.join("\n")).not.toContain(String.fromCodePoint(27))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

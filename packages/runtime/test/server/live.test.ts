@@ -24,7 +24,7 @@ describe("spindle serve", () => {
         expect(yield* query(files.db, "SELECT name,hash,revoked_at FROM api_keys")).toEqual([
           { name: "operator", hash, revoked_at: null },
         ])
-        expect(JSON.stringify(yield* query(files.db, "SELECT * FROM api_keys")).includes(key)).toBe(false)
+        expect(JSON.stringify(yield* query(files.db, "SELECT * FROM api_keys"))).not.toContain(key)
         const headers = { authorization: `Bearer ${key}` }
         for (const [path, h, status, auth] of [
           ["private", {}, 401, unauthorized],

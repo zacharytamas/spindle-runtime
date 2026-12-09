@@ -143,9 +143,7 @@ describe("activated backups", () => {
           }
           yield* fs.copyFile(db + suffix, copy + suffix)
           const bytes = yield* fs.readFile(copy + suffix)
-          expect(new TextDecoder("latin1").decode(bytes).includes(canary), "env-only plaintext in backup bytes").toBe(
-            false,
-          )
+          expect(new TextDecoder("latin1").decode(bytes), "env-only plaintext in backup bytes").not.toContain(canary)
         }
         const restored = yield* ThreadStore.use((store) => store.getEnv("old", "TOKEN")).pipe(
           Effect.provide(opened(copy, key)),

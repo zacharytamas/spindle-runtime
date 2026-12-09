@@ -73,7 +73,7 @@ const abandonedCliSend = Effect.fn(function* (files: Files, marker: string) {
   for (const suffix of ["", "-wal"]) {
     if (yield* exists(files.db + suffix)) {
       const data = yield* fs.readFile(files.db + suffix)
-      expect(new TextDecoder().decode(data).includes(marker)).toBe(false)
+      expect(new TextDecoder().decode(data)).not.toContain(marker)
     }
   }
   return id
