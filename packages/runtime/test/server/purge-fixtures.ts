@@ -111,7 +111,7 @@ export const deleteWithStreams = Effect.fn(function* (
   yield* Fiber.join(closing)
 })
 
-export const note = Effect.fn(function* ({ sql }: PurgeServer, thread: string) {
+export const seedNote = Effect.fn(function* ({ sql }: PurgeServer, thread: string) {
   yield* sql`INSERT INTO file_chunks(content_id,idx,data) VALUES ('note-bytes',0,x'6E6F7465')`
   yield* sql`INSERT INTO files(thread_id,path,parent,name,is_directory,mime_type,size,content_id,metadata,created_at,updated_at)
     VALUES (${thread},'/note','/','note',0,'text/plain',4,'note-bytes','{}',1,1)`

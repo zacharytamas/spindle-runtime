@@ -8,9 +8,9 @@ import {
   deleted,
   deleteWithStreams,
   gone,
-  note,
   purgeServer,
   responseBody,
+  seedNote,
   tree,
 } from "#runtime/test/server/purge-fixtures.ts"
 import { openStream, path, streamTest } from "#runtime/test/server/stream-fixtures.ts"
@@ -68,7 +68,7 @@ describe("DELETE thread", () => {
     Effect.gen(function* () {
       const s = yield* purgeServer()
       yield* tree(s)
-      yield* note(s, "C")
+      yield* seedNote(s, "C")
       yield* ensureAttachmentsDir(s.sql, "P", 1)
       const file = yield* copyFile(
         s.sql,

@@ -71,10 +71,9 @@ jobs:
           node-version: 22.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm fallow
       - if: github.event_name == 'pull_request'
         run: pnpm exec fallow audit --base "origin/$GITHUB_BASE_REF"
-      - if: github.event_name == 'push'
-        run: pnpm fallow
 
   requirements:
     name: requirements match the pinned spec

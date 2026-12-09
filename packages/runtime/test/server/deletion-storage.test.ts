@@ -5,7 +5,7 @@ import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
 import { exists, touch, until } from "#runtime/test/cli/processes.ts"
 import { receipt } from "#runtime/test/server/client-send-fixtures.ts"
-import { deleted, gone, note, purgeServer, responseBody, tree } from "#runtime/test/server/purge-fixtures.ts"
+import { deleted, gone, purgeServer, responseBody, seedNote, tree } from "#runtime/test/server/purge-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
 
 describe("thread purge storage", () => {
@@ -95,7 +95,7 @@ describe("thread purge storage", () => {
       const s = yield* purgeServer()
       yield* tree(s)
       const { sql } = s
-      yield* note(s, "G")
+      yield* seedNote(s, "G")
       yield* sql`INSERT INTO messages(id,thread_id,role,content,created_at,subagent_id) VALUES ('record','C','user','record',1,'G')`
       yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,disposition)
       VALUES ('G','message','{"role":"user","content":"queued"}',1,'failed_delivery')`
