@@ -4,20 +4,52 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Skip PRs that only change Markdown or docs. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "!docs/**"
-      - "packages/conformance/fixtures/**"
-      # Run `pnpm ignored` on a PR that adds a decision log or a review dump.
-      - "**/*.tsv"
-      - "docs/plans/trail/reviews/**"
-      - "docs/plans/media/**"
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Skip PRs that only change Markdown or docs. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
+          # Run `pnpm ignored` on a PR that adds a decision log or a review dump.
+          git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+          run=false
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              packages/conformance/fixtures/*|*.tsv|docs/plans/trail/reviews/*|docs/plans/media/*)
+                run=true
+                break
+                ;;
+              *.md|docs/*)
+                ;;
+              *)
+                run=true
+                break
+                ;;
+            esac
+          done < <(git diff --no-renames --name-only -z "$BASE_SHA...HEAD")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   check:
     name: check on ${{ matrix.runtime }}
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,6 +85,8 @@ jobs:
 
   fallow:
     name: dead code
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,13 +105,14 @@ jobs:
           node-version: 22.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm fallow
       - if: github.event_name == 'pull_request'
         run: pnpm exec fallow audit --base "origin/$GITHUB_BASE_REF"
-      - if: github.event_name == 'push'
-        run: pnpm fallow
 
   requirements:
     name: requirements match the pinned spec
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -85,3 +120,26 @@ jobs:
         with:
           node-version: 22.19.0
       - run: node scripts/spec-requirements.mjs --refresh --check
+
+  ci:
+    name: ci
+    if: always()
+    needs: [changes, check, fallow, requirements]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          CHECK: ${{ needs.check.result }}
+          FALLOW: ${{ needs.fallow.result }}
+          REQUIREMENTS: ${{ needs.requirements.result }}
+        run: |
+          if [ "$CHANGES" != "success" ]; then
+            echo "CI failed: changes=$CHANGES" >&2
+            exit 1
+          fi
+          for result in "$CHECK" "$FALLOW" "$REQUIREMENTS"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "CI failed: changes=$CHANGES check=$CHECK fallow=$FALLOW requirements=$REQUIREMENTS" >&2
+              exit 1
+            fi
+          done

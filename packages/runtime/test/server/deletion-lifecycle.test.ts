@@ -7,7 +7,7 @@ import { exists, touch, until } from "#runtime/test/cli/processes.ts"
 import { text } from "#runtime/test/server/app.ts"
 import { receipt } from "#runtime/test/server/client-send-fixtures.ts"
 import { nextFrame } from "#runtime/test/server/durable-frame-fixtures.ts"
-import { deleteWithStreams, note, purgeServer, responseBody, tree } from "#runtime/test/server/purge-fixtures.ts"
+import { deleteWithStreams, purgeServer, responseBody, seedNote, tree } from "#runtime/test/server/purge-fixtures.ts"
 import { openStream, path, streamTest, withTicket } from "#runtime/test/server/stream-fixtures.ts"
 
 describe("Client API deletion lifecycle", () => {
@@ -16,7 +16,7 @@ describe("Client API deletion lifecycle", () => {
     Effect.gen(function* () {
       const s = yield* purgeServer()
       yield* tree(s)
-      yield* note(s, "P")
+      yield* seedNote(s, "P")
       yield* s.sql`INSERT INTO messages(id,thread_id,role,content,created_at,status) VALUES ('record','P','user','kept',1,'completed')`
       const terminated = yield* Context.get(s.stores, RunStore).terminate("P", external)
       expect(yield* responseBody(yield* s.request("threads"), 200)).toMatchObject({

@@ -16,7 +16,7 @@
     "requirements": "node scripts/spec-requirements.mjs --check",
     "ledger": "node packages/conformance/src/ledger.ts node_modules/.cache/spindle/vitest.json",
     "ignored": "! git ls-files -ci --exclude-standard | grep .",
-    "check": "pnpm ignored && pnpm lint && pnpm typecheck && pnpm test && pnpm requirements && pnpm ledger",
+    "check": "pnpm ignored && pnpm lint && pnpm typecheck && pnpm test && pnpm requirements && pnpm ledger && pnpm fallow",
     "fix": "ultracite fix"
   },
   "devDependencies": {
