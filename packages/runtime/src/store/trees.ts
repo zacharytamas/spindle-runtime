@@ -231,7 +231,13 @@ export const claims = ({ sql, selectRun, runRows, fence }: Database, claimRun: C
         }
       }
       const [row] = yield* runRows(threadId)
-      if (row === undefined || row.terminated_at !== null) {
+      if (row === undefined) {
+        return false
+      }
+      if (row.deleting_at !== null) {
+        return yield* new ThreadDeleting({ threadId, deletingAt: row.deleting_at })
+      }
+      if (row.terminated_at !== null) {
         return false
       }
       return (
