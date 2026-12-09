@@ -7,6 +7,7 @@ import { Registry } from "#runtime/registry/service.ts"
 import { agentList } from "#runtime/server/api/agents.ts"
 import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
+import { sendMessage } from "#runtime/server/api/send.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
 import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
@@ -45,6 +46,8 @@ const REFUSALS = {
   message_not_found: [404, "Message not found."],
   message_busy: [409, "Message has an open tool call."],
   file_not_found: [404, "File not found."],
+  // Client API section 12 item 3: a send to a terminated thread.
+  thread_terminated: [423, "Thread is terminated."],
   // Client API design note rules 9 and 15: a body the route's schema refuses, and an id outside the creatable set.
   invalid_body: [400, "Invalid request body."],
   agent_not_found: [404, "Agent not found."],
@@ -281,6 +284,10 @@ const runtime = (
       return variables(method, thread.id, params.id ?? "", bytes)
     case "messages":
       return messagesRead(thread.id, url.searchParams)
+    case "send":
+      return sendMessage(thread, bytes, deadline).pipe(
+        Effect.catchTag("SendLate", () => logged(`POST messages thread ${thread.id}`, "endpoint_timeout")),
+      )
     case "message":
       return messageDelete(thread.id, params.messageId ?? "")
     case "file":
@@ -344,6 +351,7 @@ export const requestApp = (options: RequestOptions = {}) => {
       BootstrapRefused: ({ code, missing }) => answered(code, missing),
       MessageRefused: ({ code }) => answered(code),
       FileReadRefused: ({ code }) => answered(code),
+      SendRefused: ({ code }) => answered(code),
       InvalidBody: () => answered("invalid_body"),
       AgentNotFound: () => answered("agent_not_found"),
     }),

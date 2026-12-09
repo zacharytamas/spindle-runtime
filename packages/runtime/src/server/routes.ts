@@ -6,7 +6,7 @@ import { bestRoute, type Route, type Segment } from "#runtime/server/match.ts"
 
 export type RuntimeRoute = Route & {
   readonly access: "authenticated"
-  readonly runtime: "variables" | "thread" | "update" | "messages" | "message" | "file"
+  readonly runtime: "variables" | "thread" | "update" | "messages" | "send" | "message" | "file"
 }
 
 const access = "authenticated"
@@ -23,9 +23,10 @@ const VARIABLES: ReadonlyArray<RuntimeRoute> = ["GET", "POST"].map((method) => (
   runtime: "variables",
 }))
 
-// Client API sections 11, 13, and 14: message reads and deletes, and file reads on the raw segments after fs.
+// Client API sections 11 to 14: message reads, sends, and deletes, and file reads on the raw segments after fs.
 const THREAD_CLIENT: ReadonlyArray<RuntimeRoute> = [
   { method: "GET", pattern: [{ kind: "static", text: "messages" }], key: "GET /messages", access, runtime: "messages" },
+  { method: "POST", pattern: [{ kind: "static", text: "messages" }], key: "POST /messages", access, runtime: "send" },
   {
     method: "DELETE",
     pattern: [
