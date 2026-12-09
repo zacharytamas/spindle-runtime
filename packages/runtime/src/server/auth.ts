@@ -15,13 +15,14 @@ export const callerOf = (authorization: string | undefined) => {
   return credential === undefined ? Effect.succeed(null) : SqlClient.use((sql) => keyCaller(sql, credential))
 }
 
-export type Policy = (caller: KeyCaller, thread: Thread) => boolean
+// Rule 27 (B10): a policy reads the thread's id and owner alone, which an unfinished deletion records.
+export type Policy = (caller: KeyCaller, thread: Pick<Thread, "id" | "owner">) => boolean
 
 // Client API design note rule 7 and decision 2: one policy for every thread route, package endpoints' threadAccess, and
 // the bootstrap. An admin key reaches every thread, and an owner key the threads whose owner is its ThreadUser id.
 export const scoped: Policy = (caller, thread) => caller.scope === "admin" || thread.owner === caller.id
 
-export const threadAccess = (policy: Policy, caller: KeyCaller | null, thread: Thread) =>
+export const threadAccess = (policy: Policy, caller: KeyCaller | null, thread: Pick<Thread, "id" | "owner">) =>
   caller !== null && policy(caller, thread)
 
 // Package code gets the ThreadUser alone. The scope is the runtime's policy input, and the digest names the key.

@@ -5,6 +5,7 @@ import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { agentList } from "#runtime/server/api/agents.ts"
+import { threadDelete } from "#runtime/server/api/delete.ts"
 import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { sendMessage } from "#runtime/server/api/send.ts"
@@ -19,7 +20,7 @@ import { makeStreams } from "#runtime/server/connections.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
-import type { ClientRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
+import type { ClientRoute, DeleteRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
 import { clientRoute, dispatch } from "#runtime/server/routes.ts"
 import { prepareStream, runStream, streamCaller } from "#runtime/server/stream.ts"
 import { issueTicket } from "#runtime/server/tickets.ts"
@@ -119,24 +120,42 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
     return { url, threadId: path.threadId, ...found }
   })
 
-// Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
-// about thread ids. Client API design note rules 6 and 7: a tombstone is missing, and the scoped policy decides access.
-const admit = (
-  route: Endpoint | RuntimeRoute | StreamRoute,
-  threadId: string,
-  caller: KeyCaller | null,
-  policy: Policy,
-) =>
+// Client API design note rule 6: a tombstone is missing.
+const liveThread = (threadId: string) =>
   Effect.gen(function* () {
-    if (route.access === "authenticated" && caller === null) {
-      return yield* new Refused({ code: "unauthenticated" })
-    }
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId)).pipe(
       Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
     )
     if (thread.purgedAt !== null) {
       return yield* new Refused({ code: "thread_not_found" })
     }
+    return thread
+  })
+
+// Rule 27 (B10): a DELETE also reaches an unfinished deletion whose row an ancestor's deletion removed, with the owner
+// that deletion recorded, so its retry can complete.
+const deletable = (threadId: string) =>
+  Effect.catchTag(liveThread(threadId), "Refused", (refused) =>
+    Effect.flatMap(
+      ThreadStore.use((store) => store.unfinishedDeletion(threadId)),
+      (recorded) =>
+        recorded === undefined ? Effect.fail(refused) : Effect.succeed({ id: threadId, owner: recorded.owner }),
+    ),
+  )
+
+// Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
+// about thread ids. Client API design note rule 7: the scoped policy decides access.
+const admit = <T extends Pick<Thread, "id" | "owner">, E, R>(
+  route: Endpoint | RuntimeRoute | StreamRoute | DeleteRoute,
+  caller: KeyCaller | null,
+  policy: Policy,
+  lookup: Effect.Effect<T, E, R>,
+) =>
+  Effect.gen(function* () {
+    if (route.access === "authenticated" && caller === null) {
+      return yield* new Refused({ code: "unauthenticated" })
+    }
+    const thread = yield* lookup
     const access = threadAccess(policy, caller, thread)
     if (route.access === "authenticated" && !access) {
       return yield* new Refused({ code: "forbidden" })
@@ -375,7 +394,7 @@ const stream = (
     const initial = yield* beforeDeadline(
       Effect.gen(function* () {
         const caller = yield* streamCaller(request, found.url, streams)
-        const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+        const { thread } = yield* admit(found.route, caller, policy, liveThread(found.threadId))
         // Client API design note rule 26 (B1): a marked thread opens no stream.
         if (thread.deletingAt !== null) {
           return yield* new Refused({ code: "thread_not_found" })
@@ -462,18 +481,29 @@ export const requestApp = (options: RequestOptions = {}) => {
       return yield* stream(request, { ...found, route: found.route }, streams, policy, deadline)
     }
     const caller = yield* callerOf(request.headers.authorization)
-    const { thread, auth } = yield* admit(found.route, found.threadId, caller, policy)
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
-    const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
-    if (Option.isNone(bytes)) {
-      return yield* new Refused({ code: "body_timeout" })
+    const accept = Effect.flatMap(
+      beforeDeadline(intake(request, maxBody), deadline),
+      Effect.fromOption(() => new Refused({ code: "body_timeout" })),
+    )
+    if ("runtime" in found.route && found.route.runtime === "delete") {
+      yield* admit(found.route, caller, policy, deletable(found.threadId))
+      yield* accept
+      return yield* threadDelete(found.threadId, streams, deadline).pipe(
+        Effect.catchTags({
+          DeleteLate: () => logged(`DELETE thread ${found.threadId}`, "endpoint_timeout"),
+          ThreadNotFound: () => Effect.fail(new Refused({ code: "thread_not_found" })),
+        }),
+      )
     }
+    const { thread, auth } = yield* admit(found.route, caller, policy, liveThread(found.threadId))
+    const bytes = yield* accept
     if ("runtime" in found.route) {
-      return yield* runtime(found.route, found, request.method, thread, bytes.value, deadline)
+      return yield* runtime(found.route, found, request.method, thread, bytes, deadline)
     }
     const own = yield* owner(deadline)
-    const fresh = accepted(request, found.url, bytes.value, own.signal)
+    const fresh = accepted(request, found.url, bytes, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
     return yield* respond(invocation, own, deadline)
   }).pipe(
