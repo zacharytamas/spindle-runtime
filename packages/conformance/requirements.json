@@ -9751,5 +9751,105 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Delivery is at-most-once. The stream carries no history and no acknowledgements."
+	},
+	{
+		"id": "specification:threads/client-api:dce97a75",
+		"page": "specification:threads/client-api",
+		"line": 73,
+		"section": "3.3 Timestamps",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `event` frame `timestamp` | Milliseconds since the Unix epoch |"
+	},
+	{
+		"id": "specification:threads/client-api:501311e9",
+		"page": "specification:threads/client-api",
+		"line": 418,
+		"section": "16. Thread Stream",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `depth` | `0` | Maximum message depth delivered on this connection |"
+	},
+	{
+		"id": "specification:threads/client-api:1eb6762d",
+		"page": "specification:threads/client-api",
+		"line": 419,
+		"section": "16. Thread Stream",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `includeSilent` | `false` | `true` delivers [silent](/0.2.0/specification/threads/messages#32-presentation-silent) messages on this connection. Any other value is `false` |"
+	},
+	{
+		"id": "specification:threads/client-api:c1b536c6",
+		"page": "specification:threads/client-api",
+		"line": 420,
+		"section": "16. Thread Stream",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `reasoning` | absent | Any value other than the empty string, `0`, or `false` opts this connection in to `reasoning_chunk` frames |"
+	},
+	{
+		"id": "specification:threads/client-api:82f50387",
+		"page": "specification:threads/client-api",
+		"line": 440,
+		"section": "16.1 Server frames",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`message_chunk` carries a fragment of the visible content of the assistant message identified by `message_id`."
+	},
+	{
+		"id": "specification:threads/client-api:4a6ceb72",
+		"page": "specification:threads/client-api",
+		"line": 441,
+		"section": "16.1 Server frames",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`reasoning_chunk` carries a transient fragment of model reasoning that accompanies the assistant message identified by `message_id`."
+	},
+	{
+		"id": "specification:threads/client-api:9a2e45ac",
+		"page": "specification:threads/client-api",
+		"line": 442,
+		"section": "16.1 Server frames",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`event` carries one [`state.emit(eventType, data)`](/0.2.0/specification/threads#5-events) call. When the call passes no `data`, the frame's `data` is `null`."
+	},
+	{
+		"id": "specification:threads/client-api:016b65ec",
+		"page": "specification:threads/client-api",
+		"line": 457,
+		"section": "16.2 Delivery",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The content of a `message_data` frame is authoritative. It supersedes the `message_chunk` fragments received for the same `message_id`."
+	},
+	{
+		"id": "specification:threads/client-api:f58bb757",
+		"page": "specification:threads/client-api",
+		"line": 458,
+		"section": "16.2 Delivery",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The `reasoning` opt-in governs `reasoning_chunk` frames only. A `reasoning_chunk` fragment is transient: it is not stored, and it cannot be read back."
+	},
+	{
+		"id": "specification:threads:5e8c34e2",
+		"page": "specification:threads",
+		"line": 338,
+		"section": "5.1 Emitting Events",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
 	}
 ]

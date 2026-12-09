@@ -10,6 +10,7 @@ import type {
 } from "@standardagents/spec"
 import { Data, Effect, Exit, Predicate, Schedule, Scope, Stream } from "effect"
 import type { Fiber } from "effect"
+import type { AttemptDraft } from "#runtime/execution/live.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -69,6 +70,8 @@ export interface ModelResponse {
   readonly images: Set<number>
   providerTools: number
   finish: Finish | undefined
+  // Client API design note rule 36: the accepted attempt's draft, which storing the response ends.
+  draft?: AttemptDraft | undefined
 }
 
 const callOf = (response: ModelResponse, id: string): StreamedCall => {
@@ -318,11 +321,23 @@ const startCalls = (
     }
   })
 
+// Rule 36: content and reasoning deltas go out as the draft's chunks, through its online redactors.
+const sendDelta = (draft: AttemptDraft | undefined, chunk: ProviderStreamChunk) => {
+  if (draft === undefined) {
+    return Effect.void
+  }
+  if (chunk.type === "content-delta") {
+    return draft.delta("message_chunk", chunk.delta)
+  }
+  return chunk.type === "reasoning-delta" ? draft.delta("reasoning_chunk", chunk.delta) : Effect.void
+}
+
 const streamResponse = (
   provider: LLMProviderInterface,
   request: ProviderRequest,
   hooks: StreamedCalls | undefined,
   started: StreamedCall[],
+  draft: AttemptDraft | undefined,
 ) =>
   Effect.gen(function* () {
     // Start closing the iterator first, but let the failed attempt abort even if return() is still pending.
@@ -345,6 +360,7 @@ const streamResponse = (
       images: new Set(),
       providerTools: 0,
       finish: undefined,
+      draft,
     }
     const watchers = new Map<string, (delta: string) => { readonly value: unknown } | undefined>()
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
@@ -353,7 +369,8 @@ const streamResponse = (
       if (failure !== undefined) {
         return Effect.fail(failure)
       }
-      return hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
+      const calls = hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
+      return Effect.andThen(sendDelta(draft, chunk), calls)
     })
     const { finish } = response
     // A stream cut off before its finish chunk is an incomplete response, retried like a server error.
@@ -389,7 +406,7 @@ export interface ModelCall {
   metadataError?: string
 }
 
-export interface CallContext {
+export interface CallContext<R = never> {
   readonly scope?: Scope.Scope
   readonly stopped: () => boolean
   readonly waitForStop: Effect.Effect<void>
@@ -403,6 +420,8 @@ export interface CallContext {
   readonly pending: Fiber.Fiber<void>[]
   readonly record: (detail: string) => Effect.Effect<void>
   readonly streamed?: StreamedCalls
+  // Client API design note rule 36: opens one attempt's draft, undefined while no server serves the thread.
+  readonly draft?: Effect.Effect<AttemptDraft | undefined, never, R>
 }
 
 const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"]) => {
@@ -444,23 +463,21 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
   )
 }
 
-export const callModel = Effect.fn("callModel")(function* (context: CallContext, request: ProviderRequest) {
-  const requestOnce = Effect.gen(function* () {
-    const attempt = (yield* Schedule.CurrentMetadata).attempt + 1
-    if (context.stopped()) {
-      return undefined
-    }
-    const provider = yield* context.provider
-    yield* context.record(`${provider.name} ${request.model} attempt ${attempt}`)
-    if (context.stopped()) {
-      return undefined
-    }
-    const log: ModelCall = { step: context.step, attempt, model: request.model }
-    context.calls.push(log)
+// One request to the provider, under its attempt's draft. An accepted response flushes the draft's redactors, so every
+// chunk precedes the stored record (rule 39).
+const attemptOnce = (
+  context: Pick<CallContext<never>, "streamed" | "scope" | "pending" | "toolChoice">,
+  provider: LLMProviderInterface,
+  request: ProviderRequest,
+  log: ModelCall,
+  attempt: number,
+  draft: AttemptDraft | undefined,
+) =>
+  Effect.gen(function* () {
     const started: StreamedCall[] = []
     const abandon = () =>
       started.length === 0 || context.streamed === undefined ? Effect.void : context.streamed.abandoned(started)
-    const response = yield* streamResponse(provider, request, context.streamed, started).pipe(
+    const response = yield* streamResponse(provider, request, context.streamed, started, draft).pipe(
       Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
         Effect.gen(function* () {
@@ -498,11 +515,32 @@ export const callModel = Effect.fn("callModel")(function* (context: CallContext,
     context.pending.push(yield* context.scope ? Effect.forkIn(metadata, context.scope) : Effect.forkChild(metadata))
     const rejected = violation(response, context.toolChoice)
     if (rejected === undefined) {
+      yield* draft?.flush ?? Effect.void
       return response
     }
     log.rejected = rejected
     yield* abandon()
     return yield* new ResponseRejected({ message: `${rejected} after ${attempt} requests` })
+  })
+
+export const callModel = Effect.fn("callModel")(function* <R>(context: CallContext<R>, request: ProviderRequest) {
+  const requestOnce = Effect.gen(function* () {
+    const attempt = (yield* Schedule.CurrentMetadata).attempt + 1
+    if (context.stopped()) {
+      return undefined
+    }
+    const provider = yield* context.provider
+    yield* context.record(`${provider.name} ${request.model} attempt ${attempt}`)
+    if (context.stopped()) {
+      return undefined
+    }
+    const log: ModelCall = { step: context.step, attempt, model: request.model }
+    context.calls.push(log)
+    const draft = context.draft && (yield* context.draft)
+    // Rule 36: a failed, rejected, or interrupted attempt ends its draft failed, and a retry opens its own.
+    return yield* attemptOnce(context, provider, request, log, attempt, draft).pipe(
+      Effect.onError(() => draft?.fail ?? Effect.void),
+    )
   })
   const policy = Schedule.exponential(500).pipe(
     Schedule.upTo({ times: context.retries }),

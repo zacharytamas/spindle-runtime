@@ -1254,15 +1254,21 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:07d79ad5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit sends null for undefined and screens buffered data with the thread's current secrets",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers two updates to one message with their distinct event-time contents in order"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:f88cd91d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:af14c82f": {
@@ -1285,9 +1291,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:51d9e7cd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > withholds a hooked draft from ordinary subscribers and fails its old id on rename",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:144d6193": {
@@ -2013,9 +2022,12 @@
 		"reason": ""
 	},
 	"specification:hooks:cf1fb96d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes each lifecycle event when its tool hook is invoked, before the hook returns"
+		],
 		"reason": ""
 	},
 	"specification:hooks:e7ff07c0": {
@@ -2044,9 +2056,13 @@
 		"reason": ""
 	},
 	"specification:hooks:eaca9825": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes each lifecycle event when its tool hook is invoked, before the hook returns",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > announces tool_call_done once as an error for each call a stop aborts"
+		],
 		"reason": ""
 	},
 	"specification:hooks:8e371f2b": {
@@ -2906,21 +2922,29 @@
 		"reason": ""
 	},
 	"specification:threads:682ba8c5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks"
+		],
 		"reason": ""
 	},
 	"specification:threads:3568b54d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit returns undefined and rejects invalid event names and non-JSON data synchronously",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > relayed emit returns undefined and rejects invalid event names and non-JSON data synchronously"
+		],
 		"reason": ""
 	},
 	"specification:threads:b1cf2198": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit sends null for undefined and screens buffered data with the thread's current secrets",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > relayed emit sends null for undefined and screens buffered data with the parent's current secrets"
+		],
 		"reason": ""
 	},
 	"specification:threads:ef0531e9": {
@@ -3994,9 +4018,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:ec74a201": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d5f22ead": {
@@ -4018,9 +4045,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:84e9d49d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:4cb1d1f4": {
@@ -4050,21 +4080,28 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:8907e008": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e482b1ab": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c3567c46": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:f46bce0b": {
@@ -4076,9 +4113,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:a467d50b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > delivers events raised inside a nested prompt to a depth 0 connection"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:4f3c02b1": {
@@ -4104,15 +4145,21 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:50378f53": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e735b5ce": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:06170ebe": {
@@ -4241,9 +4288,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:593ff806": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:53df2faf": {
@@ -6080,13 +6131,15 @@
 		"reason": ""
 	},
 	"specification:threads/messages:2d964c36": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/store/messages.test.ts > ThreadStore > messages > appendMessages keeps each lifecycle status it receives",
-			"packages/runtime/test/conformance.test.ts > step loop > S14 stores every tool outcome as a named, linked result and keeps the loop running"
+			"packages/runtime/test/conformance.test.ts > step loop > S14 stores every tool outcome as a named, linked result and keeps the loop running",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > ends a rejected attempt failed and completes the retry under a fresh draft id"
 		],
-		"reason": "Spindle stores a message once the model finishes it and keeps a queued message in its queue until the drain stores it as completed, so no stored message is pending. A message stored while it is still being generated arrives with streaming in M5."
+		"reason": ""
 	},
 	"specification:threads/messages:37e69561": {
 		"status": "covered",
@@ -8797,6 +8850,91 @@
 			"packages/runtime/test/server/stream-opening.test.ts > stream opening boundary > folds a pre-boundary status into the snapshot exactly once and delivers the next status",
 			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > captures a watched write but no unwatched writes into temp.frames before drain",
 			"packages/runtime/test/server/stream-hub.test.ts > stream hub registration > delivers a frame captured before a registration to the held connection and never to the new one"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:dce97a75": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/stream-opening.test.ts > stream opening boundary > delivers a live event pushed while the connection opens after the initial snapshot"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:501311e9": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > filters nested drafts and both chunk channels at the stored depth and parent"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:1eb6762d": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > withholds a hooked draft from ordinary subscribers and fails its old id on rename",
+			"packages/runtime/test/server/stream-filters.test.ts > durable stream filters > applies inclusive depth and literal includeSilent per connection and always delivers thread status"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:c1b536c6": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side A's assistant draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > withholds reasoning chunks for an empty, 0 or false reasoning value and sends them for any other value"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:82f50387": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:4a6ceb72": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > withholds a hooked draft from ordinary subscribers and fails its old id on rename"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:9a2e45ac": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit sends null for undefined and screens buffered data with the thread's current secrets",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > relayed emit sends null for undefined and screens buffered data with the parent's current secrets"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:016b65ec": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > streams side B's user draft, ordered chunks and final record with reasoning opt-in",
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > supersedes the streamed chunks with the record a create hook edited under the same id"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:f58bb757": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-provider-frames.test.ts > live provider frames > withholds a hooked draft from ordinary subscribers and fails its old id on rename"
+		],
+		"reason": ""
+	},
+	"specification:threads:5e8c34e2": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit sends null for undefined and screens buffered data with the thread's current secrets"
 		],
 		"reason": ""
 	}

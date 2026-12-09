@@ -108,7 +108,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     )
     yield* record("drain", `tool ${name} ${call.id}`)
     yield* observe({ type: "message", message })
-    yield* callStarted(write.hooks, call)
+    yield* callStarted(write, call)
     const context = { ...toolContext, callerMessage: message, storedCall: { seq, id: call.id } }
     yield* completeCall(
       side,

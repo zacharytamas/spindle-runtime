@@ -4,16 +4,19 @@ import { assembleRequest, promptScope, validatedArguments } from "#runtime/execu
 import { callModel } from "#runtime/execution/call.ts"
 import type { ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
+import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
-import { commitMessage } from "#runtime/execution/messages.ts"
+import { openDraft } from "#runtime/execution/live.ts"
+import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import {
   argumentsOf,
+  draftMessage,
   reasoningSource,
   responseCalls,
   responseMessage,
@@ -21,7 +24,7 @@ import {
 } from "#runtime/execution/response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
-import { completeCall, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
+import { completeCall, doneEvent, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, resultOf, runToolCall, storedResult, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolCall, ToolContext } from "#runtime/execution/tools.ts"
@@ -310,7 +313,7 @@ export const prepareSide = Effect.fnUntraced(function* (
     toolContext,
     provider,
     view: historyView(turn, thread.executionStartSeq),
-    streamed: streamedHooks(hooks, turn),
+    streamed: streamedHooks(write, turn, yield* Effect.context<ScreenServices>()),
   } satisfies SideScope
   return scope
 })
@@ -342,6 +345,7 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
       message = inserted.message
       yield* thread.observe({ type: "message", message })
     }
+    yield* doneEvent(side.write, call, message.tool_status)
     yield* observeHooks(side.write.hooks, "tool_call_done", [hookCall(call, argumentsOf(call)), resultOf(message)], {
       cleanup: true,
       ...(index === 0 && { progress: done }),
@@ -400,6 +404,7 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
     const { toolContext, turn, write } = side
     const { run, record, observe } = thread
     const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls), {
+      draft: response.draft,
       onStored:
         thread.promptCallback && calls.length
           ? (seq) => {
@@ -425,7 +430,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       }
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
-      results.push(yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done))
+      results.push(
+        yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done, false),
+      )
       completed++
       done = { invoked: 0 }
       if (!run.stopAtBoundary()) {
@@ -436,6 +443,15 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
     }
     return { calls, results }
   })
+  // M5-11 fix round 1, finding 4: every call that started and never completed announces its end as an error, whether
+  // a deadline's cleanup stores its result or an abort leaves that to the run's settlement.
+  const unannounced = (beforeStatus = false) =>
+    Effect.suspend(() =>
+      Effect.forEach(calls.slice(completed), (call) => doneEvent(side.write, call, "error", beforeStatus), {
+        concurrency: 1,
+        discard: true,
+      }),
+    )
   return yield* work.pipe(
     Effect.onInterrupt(() =>
       callerSeq !== undefined &&
@@ -443,8 +459,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
+            Effect.ensuring(unannounced(false)),
           )
-        : Effect.void,
+        : unannounced(true),
     ),
   )
 })
@@ -490,6 +507,9 @@ export const promptStep = Effect.fnUntraced(function* (
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,
         ...(streamed && { streamed }),
+        draft: Effect.flatMap(draftRecord(side.write, draftMessage(turn)), (draft) =>
+          openDraft(draft, side.write.secrets.values, side.write.threadId),
+        ),
       },
       request,
     )
@@ -497,6 +517,7 @@ export const promptStep = Effect.fnUntraced(function* (
       if (completed && streamed) {
         yield* streamed.abandoned(completed.calls.values())
       }
+      yield* completed?.draft?.fail ?? Effect.void
       return undefined
     }
     if (completed) {
@@ -513,5 +534,7 @@ export const promptStep = Effect.fnUntraced(function* (
   if (!response) {
     return undefined
   }
-  return { response, ...(yield* storeResponse(side, thread, response)) }
+  // Rule 36: a response that is never stored ends its draft failed. Once stored, the draft has ended.
+  const stored = yield* storeResponse(side, thread, response).pipe(Effect.ensuring(response.draft?.fail ?? Effect.void))
+  return { response, ...stored }
 })

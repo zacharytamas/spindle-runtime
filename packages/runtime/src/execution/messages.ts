@@ -13,6 +13,7 @@ import {
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
 import type { HookCall, HookScope } from "#runtime/execution/hooks.ts"
+import type { AttemptDraft } from "#runtime/execution/live.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
@@ -149,6 +150,8 @@ interface WritePolicy {
   readonly atCommit?: ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage) | undefined
   // Client API design note rule 23: the id a client send reserved and returned, which no hook can change.
   readonly reservedId?: string
+  // Rule 36: a provider attempt's draft, whose id the message starts with and whose end the insert decides.
+  readonly draft?: Pick<AttemptDraft, "id" | "storing" | "stored"> | undefined
 }
 
 // Design note rule C38: what a relayed message write passes, so it learns that its own commit committed.
@@ -183,22 +186,23 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const { reservedId } = policy
   const original = messageOf(
     { ...draft, ...write.parent, attachments },
-    reservedId ?? crypto.randomUUID(),
+    reservedId ?? policy.draft?.id ?? crypto.randomUUID(),
     yield* nowMicros,
   )
   let owner: string | undefined
   // Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message keeps the id
   // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply. Rule 36 (B14):
-  // a stored client send is never pending, so its draft always ends completed or failed (fix round 1, finding 3).
+  // a stored message is never pending, so a draft always ends completed or failed (M5-11 fix round 1, finding 8).
   const renamers: string[] = []
   const settle = (next: Message, hook: string): Message => {
+    const ended: Message = next.status === "pending" ? { ...next, status: "completed" } : next
     if (reservedId === undefined) {
-      return next
+      return ended
     }
     if (next.id !== reservedId) {
       renamers.push(hook)
     }
-    return next.status === "pending" ? { ...next, id: reservedId, status: "completed" } : { ...next, id: reservedId }
+    return { ...ended, id: reservedId }
   }
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
@@ -273,6 +277,11 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   return { original, message, unsafeId, chooser, insert, after, redact, files: typed }
 })
 
+// Client API design note rule 36: a provider attempt's draft is the record its message would start as, pending, at the
+// depth and under the parent its write gives it.
+export const draftRecord = (write: WriteContext, draft: NewMessage) =>
+  Effect.map(nowMicros, (now) => messageOf({ ...draft, ...write.parent, status: "pending" }, crypto.randomUUID(), now))
+
 export const injectMessage = Effect.fn("injectMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
@@ -312,6 +321,15 @@ const committed = <A, E, R>(
   return Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
 }
 
+// Rule 36: the commit's note that it stored the message also ends the message's draft.
+const endingDraft = (draft: Pick<AttemptDraft, "stored"> | undefined, onStored: ((seq: number) => void) | undefined) =>
+  draft === undefined
+    ? onStored
+    : (seq: number) => {
+        draft.stored()
+        onStored?.(seq)
+      }
+
 export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
@@ -339,7 +357,8 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
         return retry === undefined ? Effect.fail(error) : attempt(messageId, retry, [])
       }),
     )
-  const insertOnce = (messageId: string) => attempt(messageId, message, files)
+  const insertOnce = (messageId: string) =>
+    Effect.andThen(policy.draft?.storing(messageId) ?? Effect.void, attempt(messageId, message, files))
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects. Fix round 1,
   // finding 5 (requirement 2eb0a98d): a client send's 202 promised its id, so its message is never stored under another.
   const storeMessage = insertOnce(id).pipe(
@@ -354,7 +373,8 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     }),
   )
   const seq = policy.dequeue
-  const onStored = seq === undefined ? policy.onStored : () => write.hooks.execution?.recordTaken(seq)
+  const onStored =
+    seq === undefined ? endingDraft(policy.draft, policy.onStored) : () => write.hooks.execution?.recordTaken(seq)
   const inserted = yield* onStored
     ? storeMessage.pipe(
         Effect.tap((row) => Effect.sync(() => onStored(row.seq))),

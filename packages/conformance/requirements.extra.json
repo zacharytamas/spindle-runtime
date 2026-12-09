@@ -2306,5 +2306,65 @@
     "section": "16.2 Delivery",
     "level": "MUST",
     "text": "Delivery is at-most-once. The stream carries no history and no acknowledgements."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "3.3 Timestamps",
+    "level": "MUST",
+    "text": "| `event` frame `timestamp` | Milliseconds since the Unix epoch |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16. Thread Stream",
+    "level": "MUST",
+    "text": "| `depth` | `0` | Maximum message depth delivered on this connection |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16. Thread Stream",
+    "level": "MUST",
+    "text": "| `includeSilent` | `false` | `true` delivers [silent](/0.2.0/specification/threads/messages#32-presentation-silent) messages on this connection. Any other value is `false` |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16. Thread Stream",
+    "level": "MUST",
+    "text": "| `reasoning` | absent | Any value other than the empty string, `0`, or `false` opts this connection in to `reasoning_chunk` frames |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.1 Server frames",
+    "level": "MUST",
+    "text": "`message_chunk` carries a fragment of the visible content of the assistant message identified by `message_id`."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.1 Server frames",
+    "level": "MUST",
+    "text": "`reasoning_chunk` carries a transient fragment of model reasoning that accompanies the assistant message identified by `message_id`."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.1 Server frames",
+    "level": "MUST",
+    "text": "`event` carries one [`state.emit(eventType, data)`](/0.2.0/specification/threads#5-events) call. When the call passes no `data`, the frame's `data` is `null`."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.2 Delivery",
+    "level": "MUST",
+    "text": "The content of a `message_data` frame is authoritative. It supersedes the `message_chunk` fragments received for the same `message_id`."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.2 Delivery",
+    "level": "MUST",
+    "text": "The `reasoning` opt-in governs `reasoning_chunk` frames only. A `reasoning_chunk` fragment is transient: it is not stored, and it cannot be read back."
+  },
+  {
+    "page": "specification:threads",
+    "section": "5.1 Emitting Events",
+    "level": "MUST",
+    "text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
   }
 ]

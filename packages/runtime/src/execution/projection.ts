@@ -1,21 +1,9 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
-import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
+import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
-import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { servicesOf } from "#runtime/execution/thread-state.ts"
-import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
-
-// Server design note rule 13: a record the runtime returns is one function of the stored row and of the thread's
-// secret set when it is read. The set is the thread's classified rows, the registry's declared values, and what its
-// tree's admissions classified. A value no source classifies any more is not redacted from history that echoed it.
-const currentSecrets = (threadId: string) =>
-  Effect.gen(function* () {
-    const known = newSecrets(new Set(yield* ThreadStore.use((store) => store.classified(threadId))))
-    yield* learnRegistrySecrets(known)
-    return (yield* loadThreadSecrets(threadId, known)).values
-  })
 
 // Every string field of a record is text it holds, a stored tool call id and the subagent labels the store joins in
 // included, and so is every key and string of its metadata and attachments. M4-3b fix round 1, F3: the projection keeps

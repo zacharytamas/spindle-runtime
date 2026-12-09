@@ -23,6 +23,7 @@ import { relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import { effectMethods } from "#runtime/execution/effect-schedule.ts"
+import { emitEvent } from "#runtime/execution/emit.ts"
 import { learnRow, loadThreadSecrets, lookupEnv, newSecrets, recordSecret } from "#runtime/execution/env.ts"
 import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -1036,13 +1037,8 @@ const sessionMembers = (
     }
     state.execution.run.stopSession("state_stop_session", recorded)
   },
-  // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
-  emit: (event) => {
-    check()
-    if (typeof event !== "string") {
-      throw new InvalidArguments({ message: "emit takes a string event name" })
-    }
-  },
+  // Client API design note rule 38: synchronous, and screened by the hub at delivery.
+  emit: (eventType, data) => emitEvent(state, check, eventType, data),
   user: () => run(Effect.succeed(null)),
   status: () => read(relayed?.status ?? state.control.status),
 })
