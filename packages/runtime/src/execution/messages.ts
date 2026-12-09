@@ -147,6 +147,8 @@ interface WritePolicy {
   readonly stored?: readonly AttachmentRef[]
   // Design note rule C36: a crossing's message, redacted again with the full set that the insert's transaction reads.
   readonly atCommit?: ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage) | undefined
+  // Client API design note rule 23: the id a client send reserved and returned, which no hook can change.
+  readonly reservedId?: string
 }
 
 // Design note rule C38: what a relayed message write passes, so it learns that its own commit committed.
@@ -178,8 +180,21 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   const redact = redactor(write.secrets.values)
   // Rule 19: a hook sees a reference's name and description redacted, so a path it builds from them holds no secret.
   const attachments = draft.attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? []) ?? null
-  const original = messageOf({ ...draft, ...write.parent, attachments }, crypto.randomUUID(), yield* nowMicros)
+  const { reservedId } = policy
+  const original = messageOf(
+    { ...draft, ...write.parent, attachments },
+    reservedId ?? crypto.randomUUID(),
+    yield* nowMicros,
+  )
   let owner: string | undefined
+  // Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message keeps the id
+  // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply.
+  const renamers: Array<string> = []
+  const settle = (next: Message, hook: string) => {
+    if (reservedId === undefined || next.id === reservedId) return next
+    renamers.push(hook)
+    return { ...next, id: reservedId }
+  }
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
     const problem = yield* subagentProblem(write.threadId, next, current).pipe(
@@ -199,7 +214,12 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     }
     owner = hook
   })
-  const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check })
+  const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check, settle })
+  // Fix round 1, finding 3: the warning names the hooks and never the id, which a later classification could hold.
+  if (renamers.length > 0)
+    yield* Effect.logWarning(
+      `Hooks ${renamers.join(", ")} (before_create_message) changed the id of a client send's message. Spindle kept the id the send returned and applied the hooks' other changes.`,
+    )
   // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
   yield* loadThreadSecrets(write.threadId, write.secrets)
   // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so a
@@ -314,9 +334,11 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
       }),
     )
   const insertOnce = (messageId: string) => attempt(messageId, message, files)
-  // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
+  // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects. Fix round 1,
+  // finding 5 (requirement 2eb0a98d): a client send's 202 promised its id, so its message is never stored under another.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {
+      if (policy.reservedId !== undefined) return Effect.fail(error)
       const fresh = crypto.randomUUID()
       return Effect.logWarning(
         `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`,

@@ -9,7 +9,7 @@ import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import type { NotJson } from "#runtime/store/json.ts"
 import { SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
-import type { QueuedMessage, QueueEntry } from "#runtime/store/model.ts"
+import type { ClientMessage, QueuedMessage, QueueEntry } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -36,8 +36,20 @@ export interface Writer {
 }
 
 // What a caller asks the queue to hold. Who wrote a message is the caller's trusted fact, never read from the payload.
+// Client API design note rule 23: a client send keeps its text as typed in any of the three roles, reserves the id its
+// 202 returns, and carries the new files that its admission's transaction stores.
+export interface ClientAdmission {
+  readonly kind: "message"
+  readonly author: "client"
+  readonly role: ClientMessage["role"]
+  readonly content: string
+  readonly messageId: string
+  readonly files: ReadonlyArray<PendingFile>
+}
+
 export type Admission =
   | { readonly kind: "message"; readonly author: "human"; readonly message: QueueMessageInput }
+  | ClientAdmission
   | {
       readonly kind: "message"
       readonly author: "code"
@@ -225,7 +237,7 @@ const codePolicy = (
   secrets: ReadonlySet<string>,
   provenance: Provenance,
   writer: Writer | undefined,
-): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { kind: "message" }> }, QueueRefused> => {
+): Effect.Effect<Admitted & { readonly entry: Extract<QueueEntry, { messageId?: undefined }> }, QueueRefused> => {
   const redact = redactor(secrets)
   const message = messageOf(snapshot, provenance)
   if (writer !== undefined) {
@@ -267,6 +279,15 @@ const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: Rea
     }
   })
 
+// Rule 23: the files' references start empty, and the queue's transaction fills them as it writes the files.
+const clientPolicy =
+  ({ role, content, messageId, files }: ClientAdmission, secrets: ReadonlySet<string>) =>
+  () => {
+    const attachments = files.map(pendingRef)
+    const message = { role, content, ...(attachments.length > 0 && { attachments }) }
+    return Effect.succeed({ entry: { kind: "message", message, messageId } as const, files, redact: redactor(secrets) })
+  }
+
 // A policy reads only inert data and the live set, so the queue's transaction can run it. A crossing's transaction
 // passes the full set it read (rule C36).
 type Policy = (full?: ReadonlySet<string>) => Effect.Effect<Admitted, QueueRefused | SecretInArguments | SecretInValue>
@@ -284,6 +305,9 @@ export const admissionPolicy = (
   }
   if (admission.kind === "message" && admission.author === "code") {
     return crossingMessage(admission.input, secrets, admission.provenance, admission.crossing)
+  }
+  if (admission.kind === "message" && admission.author === "client") {
+    return Effect.succeed(clientPolicy(admission, secrets))
   }
   const entry: QueueEntry =
     admission.kind === "agent"
