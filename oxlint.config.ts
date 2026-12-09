@@ -113,6 +113,9 @@ export default defineConfig({
         // Off: toBe(true) passes only for true, and toBeTruthy for any truthy value. The tests use the stricter matcher.
         "vitest/prefer-to-be-truthy": "off",
         "vitest/prefer-to-be-falsy": "off",
+        // Off: top-level tests are idiomatic here (the rule misses it.effect/it.live in 59 other test files anyway),
+        // and keeping suites flat keeps conformance ledger test names shorter and stable.
+        "vitest/require-top-level-describe": "off",
       },
     },
     {
