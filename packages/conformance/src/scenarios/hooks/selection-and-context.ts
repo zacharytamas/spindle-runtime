@@ -112,12 +112,15 @@ export const H21: Scenario = {
   run: async (driver) => {
     const calls: unknown[] = []
     const facts: unknown[] = []
-    const shape = (value: unknown): unknown =>
-      Array.isArray(value)
-        ? "array"
-        : typeof value === "object" && value !== null
-          ? Object.keys(value).filter((key) => ["id", "role", "status", "function", "content"].includes(key))
-          : typeof value
+    const shape = (value: unknown): unknown => {
+      if (Array.isArray(value)) {
+        return "array"
+      }
+      if (typeof value === "object" && value !== null) {
+        return Object.keys(value).filter((key) => ["id", "role", "status", "function", "content"].includes(key))
+      }
+      return typeof value
+    }
     const record =
       (name: string, give?: (args: unknown[]) => unknown) =>
       async (...args: unknown[]) => {

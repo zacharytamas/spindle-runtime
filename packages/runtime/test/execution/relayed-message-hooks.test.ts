@@ -242,12 +242,14 @@ it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", ()
       visits.push(state.threadId)
       // A broken depth counter must fail promptly without unbounded recursion.
       if (visits.length < 8) {
-        const other =
-          m.content === "local"
-            ? state
-            : state.children[0]
-              ? await childHandle(state, state.children[0].reference)
-              : await state.getParentThread()
+        let other: ThreadState | null
+        if (m.content === "local") {
+          other = state
+        } else if (state.children[0]) {
+          other = await childHandle(state, state.children[0].reference)
+        } else {
+          other = await state.getParentThread()
+        }
         expect.assert(other)
         const draft = { role: "user" as const, content: m.content === "local" ? "local" : "ping" }
         errors.push(await attempt(() => other.injectMessage(draft)))

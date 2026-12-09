@@ -156,7 +156,12 @@ export const declaredPromptTurn = Effect.fnUntraced(function* (
   const model = rawModel !== undefined && isDeclaredModel(rawModel) ? rawModel : undefined
   const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
   for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-    const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+    let name: unknown
+    if (typeof entry === "string") {
+      name = entry
+    } else if (Predicate.isObject(entry)) {
+      ;({ name } = entry)
+    }
     const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
     if (tool && !tools.has(tool.name)) {
       tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })

@@ -755,13 +755,15 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
     readable(
       threadId,
       origin,
-      Effect.flatMap(entry(threadId, path), (row) =>
-        row === undefined
-          ? Effect.succeed(null)
-          : row.is_directory === 1 || row.content_id === null
-            ? refuse(path, "is a directory, so it has no bytes to read")
-            : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) }),
-      ),
+      Effect.flatMap(entry(threadId, path), (row) => {
+        if (row === undefined) {
+          return Effect.succeed(null)
+        }
+        if (row.is_directory === 1 || row.content_id === null) {
+          return refuse(path, "is a directory, so it has no bytes to read")
+        }
+        return Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) })
+      }),
     ),
 
   readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>

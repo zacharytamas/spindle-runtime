@@ -120,9 +120,11 @@ for (const mode of ["control poll", "local replacement", "local termination", "s
         yield* TestClock.adjust("1 millis")
         expect(sent.pollUnsafe(), "the sender settled while the tool was still blocked").toBeDefined()
         const delivery = yield* Fiber.join(sent)
-        expect(delivery.outcome?.reason).toBe(
-          mode === "supervisor close" ? "aborted_by_user" : mode === "local termination" ? "aborted" : "execution_lost",
-        )
+        const expectedReasons: Record<string, string> = {
+          "supervisor close": "aborted_by_user",
+          "local termination": "aborted",
+        }
+        expect(delivery.outcome?.reason).toBe(expectedReasons[mode] ?? "execution_lost")
       }).pipe(
         Effect.provideContext(service),
         Effect.ensuring(Effect.sync(leave.release)),
@@ -482,13 +484,11 @@ describe("handler crash recovery and callback lifetimes (rules 12, 20, 21, §3)"
           yield* TestClock.adjust("1 millis")
           expect(sent.pollUnsafe(), "the sender settled while the handler was still blocked").toBeDefined()
           const delivery = yield* Fiber.join(sent)
-          expect(delivery.outcome?.reason).toBe(
-            mode === "supervisor close"
-              ? "aborted_by_user"
-              : mode === "local termination"
-                ? "aborted"
-                : "execution_lost",
-          )
+          const expectedReasons: Record<string, string> = {
+            "supervisor close": "aborted_by_user",
+            "local termination": "aborted",
+          }
+          expect(delivery.outcome?.reason).toBe(expectedReasons[mode] ?? "execution_lost")
         }).pipe(
           Effect.provideContext(service),
           Effect.ensuring(Effect.sync(leave.release)),

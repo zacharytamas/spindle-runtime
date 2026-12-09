@@ -78,12 +78,15 @@ const sessionActions = new Set<string>(["session_stop", "session_fail", "state_s
 const failures = new Set<string>(["step_error", "fatal_error", "execution_lost"])
 
 // Rule 5: what a close reports to the parent.
-const outcomeOf = (cause: string) =>
-  cause === "max_session_turns"
-    ? ("limit" as const)
-    : cause === "session_stop" || cause === "state_stop_session"
-      ? ("success" as const)
-      : ("failure" as const)
+const outcomeOf = (cause: string) => {
+  if (cause === "max_session_turns") {
+    return "limit" as const
+  }
+  if (cause === "session_stop" || cause === "state_stop_session") {
+    return "success" as const
+  }
+  return "failure" as const
+}
 
 // Design note rule 1, the one place a settlement's effect on the session is decided. A session-terminal action closes
 // whether or not the run took part. A run that took part closes on a failure and pauses otherwise. A run that took no
@@ -162,12 +165,12 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
   // M4-4 fix round 1, F9: one failed start notifies once, so a retry that fails again before an admission does not.
   const failedStart =
     facts.startFailed === true && !tookPart && status.state === "failed" && row.start_failed_at === null
-  const writes =
-    session.kind === "close"
-      ? sql`session_id = NULL, session_due = NULL, session_turns = 0`
-      : session.kind === "pause"
-        ? sql`session_due = ${facts.due ?? null}`
-        : sql.literal("session_due = session_due")
+  let writes = sql.literal("session_due = session_due")
+  if (session.kind === "close") {
+    writes = sql`session_id = NULL, session_due = NULL, session_turns = 0`
+  } else if (session.kind === "pause") {
+    writes = sql`session_due = ${facts.due ?? null}`
+  }
   return Effect.as(
     sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
       start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},

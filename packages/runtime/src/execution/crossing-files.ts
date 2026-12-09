@@ -187,8 +187,12 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
   })
 
 // The items an attachments value names: none, one path, or a list of paths and references.
-export const itemsOf = (value: unknown): readonly unknown[] =>
-  value == null ? [] : Array.isArray(value) ? value : [value]
+export const itemsOf = (value: unknown): readonly unknown[] => {
+  if (value == null) {
+    return []
+  }
+  return Array.isArray(value) ? value : [value]
+}
 
 // The copies a crossing's message names, or a refusal of the whole write (rule 53).
 const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: (text: string) => string) =>

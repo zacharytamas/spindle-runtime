@@ -8,12 +8,15 @@ import { noSubagent } from "#runtime/store/schema.ts"
 // A stored message's metadata and attachments come from JSON.parse, so they hold only plain objects, arrays, and
 // primitives. On Bun, structuredClone of a history took longer than reading it from the store, and this copy takes
 // a tenth of that time. Object.fromEntries keeps a "__proto__" key that JSON.parse made as an own key.
-const copyJson = <A>(value: A): A =>
-  typeof value !== "object" || value === null
-    ? value
-    : Array.isArray(value)
-      ? (value.map((member) => copyJson(member)) as A)
-      : (Object.fromEntries(Object.entries(value).map(([key, member]) => [key, copyJson(member)])) as A)
+const copyJson = <A>(value: A): A => {
+  if (typeof value !== "object" || value === null) {
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((member) => copyJson(member)) as A
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, copyJson(member)])) as A
+}
 
 export const copyMessage = (message: Message): Message => ({
   ...message,

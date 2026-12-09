@@ -21,7 +21,12 @@ const segmentOf = (text: string): Segment => {
   return param === undefined ? { kind: "static", text } : { kind: "param", name: param }
 }
 
-const keyText = (segment: Segment) => (segment.kind === "static" ? segment.text : segment.name === "*" ? "[*]" : "[]")
+const keyText = (segment: Segment) => {
+  if (segment.kind === "static") {
+    return segment.text
+  }
+  return segment.name === "*" ? "[*]" : "[]"
+}
 
 // An endpoint's file path below agents/api without its extension, or a packed key such as "status.get". The method is
 // the last dot-separated part of the file name when it names one in any case, and GET otherwise (rule 17). index maps to
@@ -97,7 +102,12 @@ export const threadPath = (pathname: string, prefix: string): ThreadPath => {
 }
 
 // Rank of each pattern segment for precedence: a static segment beats [], which beats [*] (Endpoints section 2).
-const rank = (segment: Segment) => (segment.kind === "static" ? 0 : segment.name === "*" ? 2 : 1)
+const rank = (segment: Segment) => {
+  if (segment.kind === "static") {
+    return 0
+  }
+  return segment.name === "*" ? 2 : 1
+}
 
 const capture = (pattern: readonly Segment[], segments: readonly string[]) => {
   const params: Record<string, string> = {}

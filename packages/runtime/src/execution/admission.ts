@@ -174,8 +174,12 @@ const crossingMessage = (
 // An item that carries data selects nothing, and the crossing refuses it as inline (decision D1).
 const selectors = (items: readonly unknown[]) =>
   items.flatMap((item) => {
-    const given =
-      typeof item === "string" ? item : Predicate.isObject(item) && item.data === undefined ? item.path : undefined
+    let given: unknown
+    if (typeof item === "string") {
+      given = item
+    } else if (Predicate.isObject(item) && item.data === undefined) {
+      given = item.path
+    }
     if (typeof given !== "string") {
       return []
     }

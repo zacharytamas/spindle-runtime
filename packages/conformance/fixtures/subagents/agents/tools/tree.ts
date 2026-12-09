@@ -11,12 +11,14 @@ export default defineTool({
     content: z.string().default(""),
   }),
   execute: async (state: ThreadState, { target, reference, action, content }) => {
-    const handle =
-      target === "self"
-        ? state
-        : target === "parent"
-          ? await state.getParentThread()
-          : await state.getChildThread(reference ?? state.children[0]?.reference ?? "missing")
+    let handle: ThreadState | null
+    if (target === "self") {
+      handle = state
+    } else if (target === "parent") {
+      handle = await state.getParentThread()
+    } else {
+      handle = await state.getChildThread(reference ?? state.children[0]?.reference ?? "missing")
+    }
     if (!handle) {
       return { status: "success", result: "null" }
     }

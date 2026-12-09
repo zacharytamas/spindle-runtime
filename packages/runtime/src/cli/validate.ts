@@ -13,16 +13,19 @@ const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\u2028": "\
 const oneLine = (text: string) =>
   text.replaceAll(/[\n\r\u2028\u2029]/gu, (separator) => ESCAPES[separator] ?? separator)
 
+const visibilityOf = (definition: Definition) => {
+  if (definition.package === undefined) {
+    return "global"
+  }
+  return definition.kind === "agent" && definition.package.entryAgents.includes(definition.name) ? "entry" : "internal"
+}
+
 const listRow = (definition: Definition) => [
   definition.kind,
   definition.qualifiedName,
   definition.package?.signature.packageId ?? "-",
   definition.name,
-  definition.package === undefined
-    ? "global"
-    : definition.kind === "agent" && definition.package.entryAgents.includes(definition.name)
-      ? "entry"
-      : "internal",
+  visibilityOf(definition),
 ]
 
 const table = (rows: readonly (readonly string[])[]) => {

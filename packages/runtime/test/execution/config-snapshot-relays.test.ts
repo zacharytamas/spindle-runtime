@@ -129,13 +129,15 @@ const runRelays = (created: string[]) =>
 
 const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message">>) => {
   const { setup } = treeSetup({}, { hooks: [pause] })
-  const agents = (setup.agents ?? []).map((a) =>
-    a.name === "asker"
-      ? defineAgent({ ...a, hooks: ["pause"] })
-      : a.name === "notes"
-        ? defineAgent({ ...a, name: "successor", exposeAsTool: true })
-        : a,
-  )
+  const agents = (setup.agents ?? []).map((a) => {
+    if (a.name === "asker") {
+      return defineAgent({ ...a, hooks: ["pause"] })
+    }
+    if (a.name === "notes") {
+      return defineAgent({ ...a, name: "successor", exposeAsTool: true })
+    }
+    return a
+  })
   const prompts = (setup.prompts ?? []).map((p) =>
     p.name === "notes"
       ? definePrompt({

@@ -116,12 +116,12 @@ export const resolveConfig = Effect.fn("resolveConfig")(function* (
   const config: Record<string, unknown> = {}
   for (const key of new Set([...Object.keys(slots), ...Object.keys(sources)])) {
     const slot = slots[key]
-    const value =
-      sources[key] === undefined
-        ? slot === undefined
-          ? undefined
-          : yield* fromSlot(key, slot, found)
-        : yield* fromSource(sources[key], slot, found)
+    let value: unknown
+    if (sources[key] !== undefined) {
+      value = yield* fromSource(sources[key], slot, found)
+    } else if (slot !== undefined) {
+      value = yield* fromSlot(key, slot, found)
+    }
     if (value !== undefined) {
       config[key] = value
     }

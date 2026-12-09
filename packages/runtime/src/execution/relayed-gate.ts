@@ -134,29 +134,32 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
     const invoke = method as (...args: readonly unknown[]) => unknown
     const isSync = Object.hasOwn(gateKind, key) && gateKind[key as GatedMethod] === "sync"
     // Rule C43: invokeTool's receipt screens its own rejections.
-    const value = taking.has(key)
-      ? async (...args: readonly unknown[]) => {
-          check()
-          if (key === "invokeTool") {
-            return invoke(...args)
-          }
-          // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
-          return key === "decide"
-            ? untilAborted(
-                reply(() => invoke(...args)),
-                signalOf(args[0]),
-              )
-            : reply(() => invoke(...args))
+    let value: (...args: readonly unknown[]) => unknown
+    if (taking.has(key)) {
+      value = async (...args: readonly unknown[]) => {
+        check()
+        if (key === "invokeTool") {
+          return invoke(...args)
         }
-      : isSync
-        ? (...args: readonly unknown[]) => {
-            gateNow()
-            return invoke(...args)
-          }
-        : async (...args: readonly unknown[]) => {
-            await awaitGate()
-            return reply(() => invoke(...args))
-          }
+        // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
+        return key === "decide"
+          ? untilAborted(
+              reply(() => invoke(...args)),
+              signalOf(args[0]),
+            )
+          : reply(() => invoke(...args))
+      }
+    } else if (isSync) {
+      value = (...args: readonly unknown[]) => {
+        gateNow()
+        return invoke(...args)
+      }
+    } else {
+      value = async (...args: readonly unknown[]) => {
+        await awaitGate()
+        return reply(() => invoke(...args))
+      }
+    }
     Reflect.defineProperty(handle, key, { ...descriptor, value })
   }
 }

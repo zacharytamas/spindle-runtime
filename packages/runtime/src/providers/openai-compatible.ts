@@ -292,21 +292,24 @@ const httpError = async (response: Response): Promise<ProviderError> => {
   )
 }
 
-const transportError = (cause: unknown, timedOut: boolean): ProviderError =>
-  cause instanceof ProviderError
-    ? cause
-    : timedOut
-      ? new ProviderError("The request to the endpoint timed out", "timeout", undefined, undefined, {
-          cause,
-          origin: ORIGIN,
-        })
-      : new ProviderError(
-          `The request to the endpoint failed: ${describeCause(cause)}`,
-          "unknown",
-          undefined,
-          undefined,
-          { cause, origin: ORIGIN },
-        )
+const transportError = (cause: unknown, timedOut: boolean): ProviderError => {
+  if (cause instanceof ProviderError) {
+    return cause
+  }
+  if (timedOut) {
+    return new ProviderError("The request to the endpoint timed out", "timeout", undefined, undefined, {
+      cause,
+      origin: ORIGIN,
+    })
+  }
+  return new ProviderError(
+    `The request to the endpoint failed: ${describeCause(cause)}`,
+    "unknown",
+    undefined,
+    undefined,
+    { cause, origin: ORIGIN },
+  )
+}
 
 const finishReason = (value: unknown): ProviderFinishReason => {
   switch (value) {

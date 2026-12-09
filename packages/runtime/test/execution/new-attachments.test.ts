@@ -437,13 +437,11 @@ describe("New file attachments", () => {
         if (problem === "aggregate over 256 MiB") {
           expect(row.content).toContain("second.txt")
         }
-        expect(row.content).toMatch(
-          problem === "invalid base64"
-            ? /base64/iu
-            : problem === "aggregate over 256 MiB"
-              ? /256\s*MiB|268435456/iu
-              : /\/attachments/u,
-        )
+        const expectedPattern: Record<string, RegExp> = {
+          "invalid base64": /base64/iu,
+          "aggregate over 256 MiB": /256\s*MiB|268435456/iu,
+        }
+        expect(row.content).toMatch(expectedPattern[problem] ?? /\/attachments/u)
         expect(row.attachments ?? []).toStrictEqual([])
         expect(yield* counts(sql)).toStrictEqual(before)
         if (problem === "parent is a file") {

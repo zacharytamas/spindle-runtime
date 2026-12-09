@@ -33,12 +33,12 @@ const valuesOf = (bytes: Uint8Array): Readonly<Record<string, string>> | undefin
 }
 
 // An unknown, consumed or expired request is no resource to GET. POST tells a replay or an owner change from a deadline.
-const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): BootstrapCode =>
-  ended === "unknown" || method === "GET"
-    ? "route_not_found"
-    : ended === "expired"
-      ? "env_request_expired"
-      : "env_request_conflict"
+const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): BootstrapCode => {
+  if (ended === "unknown" || method === "GET") {
+    return "route_not_found"
+  }
+  return ended === "expired" ? "env_request_expired" : "env_request_conflict"
+}
 
 export const variables = (method: string, parentId: string, requestId: string, bytes: Uint8Array) =>
   Effect.gen(function* () {

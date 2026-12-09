@@ -31,6 +31,21 @@ const storedArguments = (call: ToolCall) => {
 
 // A call is run only when the provider named it and finished its arguments as one JSON object. Its arguments are
 // serialized here, before any user code runs (review R7, N6).
+const callProblemOf = (call: {
+  readonly id: string
+  readonly name: string
+  readonly arguments: unknown
+  readonly argumentsText: string
+}) => {
+  if (call.name === "") {
+    return `The provider sent call ${call.id} without the name of a tool`
+  }
+  if (call.arguments === undefined) {
+    return `The model sent arguments for ${call.name} that are not a valid JSON object, so the tool did not run. It sent: ${preview(call.argumentsText)}`
+  }
+  return undefined
+}
+
 export const responseCalls = (response: ModelResponse): ToolCall[] =>
   [...response.calls.values()].map((call) => ({
     id: call.id,
@@ -38,12 +53,7 @@ export const responseCalls = (response: ModelResponse): ToolCall[] =>
     arguments: call.arguments,
     argumentsText: call.argumentsText,
     stored: serialized(call),
-    problem:
-      call.name === ""
-        ? `The provider sent call ${call.id} without the name of a tool`
-        : call.arguments === undefined
-          ? `The model sent arguments for ${call.name} that are not a valid JSON object, so the tool did not run. It sent: ${preview(call.argumentsText)}`
-          : undefined,
+    problem: callProblemOf(call),
   }))
 
 // Messages section 1.3: reasoning details go back only to the model that produced them, so the message records
@@ -217,12 +227,12 @@ export const stopToolOutcome = (
   }
   const property = turn.config.stopToolResponseProperty
   const parsed = parseJson(result.result)
-  const value =
-    property === undefined
-      ? (result.result ?? null)
-      : Predicate.isObject(parsed) && Object.hasOwn(parsed, property)
-        ? parsed[property]
-        : null
+  let value: unknown = null
+  if (property === undefined) {
+    value = result.result ?? null
+  } else if (Predicate.isObject(parsed) && Object.hasOwn(parsed, property)) {
+    value = parsed[property]
+  }
   return {
     tool: call.name,
     callId: call.id,

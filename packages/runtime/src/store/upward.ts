@@ -53,14 +53,18 @@ const closeText = (
 
 // Rule 38 and review R5: what a close answers its waits with. A limit answers with its implicit text, and a lost run with
 // the fixed loss diagnostic.
-const answerText = (cause: string, facts: UpwardFacts | undefined, closing: string, note: string) =>
-  cause === "max_session_turns"
-    ? closing
-    : cause === "execution_lost"
-      ? LOST
-      : cause === "step_error" || cause === "fatal_error"
-        ? (facts?.error ?? "")
-        : `${facts?.result ?? ""}${note}`
+const answerText = (cause: string, facts: UpwardFacts | undefined, closing: string, note: string) => {
+  if (cause === "max_session_turns") {
+    return closing
+  }
+  if (cause === "execution_lost") {
+    return LOST
+  }
+  if (cause === "step_error" || cause === "fatal_error") {
+    return facts?.error ?? ""
+  }
+  return `${facts?.result ?? ""}${note}`
+}
 
 // Rules 33 and 38 and review R5: the waits' answers, redacted with what the child classifies when the close commits. R1:
 // every bound wait gets the same parent-local references.

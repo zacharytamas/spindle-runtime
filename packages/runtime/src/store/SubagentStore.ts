@@ -108,16 +108,18 @@ type Lifecycle = "terminated" | "awaiting_human" | "failed" | "running" | "idle"
 type LifecycleFacts = Pick<SubagentRow, "terminated_at" | "session_id" | "session_due" | "run_state">
 
 // Design note section 1. session_due holds only a human-backed side (brief answer 2), so a set value is one.
-export const lifecycleOf = (row: LifecycleFacts): Lifecycle =>
-  row.terminated_at === null
-    ? row.session_id !== null && row.session_due !== null && row.run_state !== "running"
-      ? "awaiting_human"
-      : row.run_state === "failed"
-        ? "failed"
-        : row.run_state === "running"
-          ? "running"
-          : "idle"
-    : "terminated"
+export const lifecycleOf = (row: LifecycleFacts): Lifecycle => {
+  if (row.terminated_at !== null) {
+    return "terminated"
+  }
+  if (row.session_id !== null && row.session_due !== null && row.run_state !== "running") {
+    return "awaiting_human"
+  }
+  if (row.run_state === "failed") {
+    return "failed"
+  }
+  return row.run_state === "running" ? "running" : "idle"
+}
 
 // A label shows over idle and running, never over a state that needs attention.
 export const statusOf = (row: LifecycleFacts & Pick<SubagentRow, "status_text">): string => {

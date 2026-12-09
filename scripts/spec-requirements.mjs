@@ -126,7 +126,13 @@ const extract = (specDir) => {
         }
         if (!block.length) {
           blockLine = index + 1
-          blockKind = item ? "item" : row ? "row" : "paragraph"
+          if (item) {
+            blockKind = "item"
+          } else if (row) {
+            blockKind = "row"
+          } else {
+            blockKind = "paragraph"
+          }
         }
         block.push(line.replace(ITEM, "").trim())
         if (row) {
@@ -279,7 +285,13 @@ if (refresh && !check) {
 const byPage = new Map()
 for (const r of requirements) {
   const row = byPage.get(r.page) ?? { rfc2119: 0, lowercase: 0, curated: 0 }
-  row[r.curated ? "curated" : r.rfc2119 ? "rfc2119" : "lowercase"] += 1
+  let bucket = "lowercase"
+  if (r.curated) {
+    bucket = "curated"
+  } else if (r.rfc2119) {
+    bucket = "rfc2119"
+  }
+  row[bucket] += 1
   byPage.set(r.page, row)
 }
 if (!check) {

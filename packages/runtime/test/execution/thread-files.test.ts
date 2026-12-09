@@ -139,14 +139,14 @@ for (const context of ["at rest", "tool"] as const) {
 
     it("rules 1, 7; failure 7: copy ArrayBuffer, typed array slices and DataView before returning a promise", () =>
       check(async (state) => {
-        for (const kind of ["buffer", "typed array", "data view"]) {
+        for (const kind of ["buffer", "typed array", "data view"] as const) {
           const bytes = Uint8Array.of(0, 11, 12, 99)
-          const data =
-            kind === "buffer"
-              ? bytes.buffer
-              : kind === "typed array"
-                ? bytes.subarray(1, 3)
-                : new DataView(bytes.buffer, 1, 2)
+          const inputs = {
+            buffer: bytes.buffer,
+            "typed array": bytes.subarray(1, 3),
+            "data view": new DataView(bytes.buffer, 1, 2),
+          }
+          const data = inputs[kind]
           const expected = kind === "buffer" ? Uint8Array.of(0, 11, 12, 99) : Uint8Array.of(11, 12)
           // The spec type omits views, but Spindle accepts them at runtime.
           const writing = Reflect.apply(state.writeFile, state, [kind, data, mime])

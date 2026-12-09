@@ -378,12 +378,19 @@ export class Execution {
   #sessionFacts(end: End) {
     const agent = this.turns.agents.get(this.turns.agentName ?? "")
     const sides = agent?.sides
-    const human = sides?.a.kind === "human" ? "a" : sides?.b.kind === "human" ? "b" : null
+    let human: "a" | "b" | null = null
+    if (sides?.a.kind === "human") {
+      human = "a"
+    } else if (sides?.b.kind === "human") {
+      human = "b"
+    }
     const sessionAction =
       this.#stopSession?.reason ?? (this.#sessionEnd?.reason === "max_session_turns" ? "max_session_turns" : undefined)
+    const fallbackDue = toHuman.has(end.reason) ? human : null
+    const due = end.due === undefined ? fallbackDue : end.due
     return {
       sessionAction,
-      due: end.due === undefined ? (toHuman.has(end.reason) ? human : null) : end.due,
+      due,
       startFailed: this.#start && end.status === "failed",
       delivered: (parentId: string) => {
         this.#delivered = parentId
@@ -454,11 +461,14 @@ export class Execution {
     notify: NonNullable<ExecutionOptions["onHold"]>,
   ) {
     return Effect.gen({ self: this }, function* () {
-      const proposed = Exit.isSuccess(exit)
-        ? exit.value
-        : interrupted
-          ? this.abortEnd
-          : failure(exit.cause, this.directWatermark !== undefined)
+      let proposed: End | FlowEnded
+      if (Exit.isSuccess(exit)) {
+        proposed = exit.value
+      } else if (interrupted) {
+        proposed = this.abortEnd
+      } else {
+        proposed = failure(exit.cause, this.directWatermark !== undefined)
+      }
       if (proposed instanceof FlowEnded) {
         this.#abort.abort()
         return proposed
@@ -467,10 +477,10 @@ export class Execution {
       if (interrupted && this.#sessionEnd) {
         return this.#sessionEnd
       }
-      return (
-        (this.directSide && this.#stop && proposed.status === "idle" ? this.abortEnd : undefined) ??
-        (this.#stopSession ? this.abortEnd : notificationError ? failure(notificationError) : proposed)
-      )
+      if ((this.directSide && this.#stop && proposed.status === "idle") || this.#stopSession) {
+        return this.abortEnd
+      }
+      return notificationError ? failure(notificationError) : proposed
     })
   }
 

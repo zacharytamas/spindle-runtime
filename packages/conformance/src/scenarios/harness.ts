@@ -150,12 +150,15 @@ export const shape = (messages: readonly Message[]) =>
 export const history = (request: RecordedRequest | undefined) =>
   (request?.messages ?? []).filter((message) => message.role !== "system")
 
-export const sideOf = (message: ProviderMessage) =>
-  message.role === "assistant"
-    ? ["assistant", message.content ?? null, (message.toolCalls ?? []).map((call) => call.id)]
-    : message.role === "tool"
-      ? ["tool", message.toolCallId]
-      : [message.role, message.content]
+export const sideOf = (message: ProviderMessage) => {
+  if (message.role === "assistant") {
+    return ["assistant", message.content ?? null, (message.toolCalls ?? []).map((call) => call.id)]
+  }
+  if (message.role === "tool") {
+    return ["tool", message.toolCallId]
+  }
+  return [message.role, message.content]
+}
 
 export const counter = () => {
   let count = 0

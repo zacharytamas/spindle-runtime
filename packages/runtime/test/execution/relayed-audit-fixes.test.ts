@@ -172,13 +172,15 @@ for (const kind of ["create", "handoff"] as const) {
     const entered = gate()
     const release = gate()
     const { setup } = treeSetup()
-    const agents = (setup.agents ?? []).map((a) =>
-      a.name === "asker"
-        ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
-        : a.name === "notes" && kind === "handoff"
-          ? defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
-          : a,
-    )
+    const agents = (setup.agents ?? []).map((a) => {
+      if (a.name === "asker") {
+        return defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
+      }
+      if (a.name === "notes" && kind === "handoff") {
+        return defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
+      }
+      return a
+    })
     const prompts = (setup.prompts ?? []).map((p) =>
       p.name === "notes"
         ? definePrompt({
@@ -319,18 +321,17 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
       const config = ConfigProvider.make((path) =>
         !armed || !path.includes("AUDIT_OPTION")
           ? Effect.undefined
-          : Effect.flatMap(inTransaction, (inside) =>
-              inside
-                ? Effect.promise(async () => {
-                    held = true
-                    entered.release()
-                    await release.opened
-                    return undefined
-                  })
-                : waits === "everywhere"
-                  ? Effect.promise(async () => undefined)
-                  : Effect.undefined,
-            ),
+          : Effect.flatMap(inTransaction, (inside) => {
+              if (inside) {
+                return Effect.promise(async () => {
+                  held = true
+                  entered.release()
+                  await release.opened
+                  return undefined
+                })
+              }
+              return waits === "everywhere" ? Effect.promise(async () => undefined) : Effect.undefined
+            }),
       )
       return Effect.gen(function* () {
         const { live, ref } = yield* family

@@ -43,13 +43,15 @@ it.effect("control C29: recovering a caller releases a target-owned blocking wai
     const { setup } = treeSetup({}, { tools: { relay }, handlers: { hold } })
     const project = {
       ...setup,
-      agents: (setup.agents ?? []).map((a) =>
-        a.name === "asker"
-          ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes", blocking: true }] } })
-          : a.name === "notes"
-            ? defineAgent({ ...a, sideA: { handler: "hold" } })
-            : a,
-      ),
+      agents: (setup.agents ?? []).map((a) => {
+        if (a.name === "asker") {
+          return defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes", blocking: true }] } })
+        }
+        if (a.name === "notes") {
+          return defineAgent({ ...a, sideA: { handler: "hold" } })
+        }
+        return a
+      }),
     }
     return Effect.gen(function* () {
       const { id, ref, root } = yield* family
@@ -991,8 +993,9 @@ for (const handles of ["one handle", "two handles"] as const) {
       const newer = { name: "NEWER_LABEL", value: "second label" }
       let armed = false
       const { setup } = treeSetup()
+      const variableByPrompt: Record<string, typeof older> = { notes: older, helper: newer }
       const prompts = (setup.prompts ?? []).map((prompt) => {
-        const variable = prompt.name === "notes" ? older : prompt.name === "helper" ? newer : undefined
+        const variable = variableByPrompt[prompt.name]
         return variable
           ? definePrompt({
               ...prompt,

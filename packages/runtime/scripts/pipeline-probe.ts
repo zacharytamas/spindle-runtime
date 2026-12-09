@@ -146,16 +146,18 @@ const parse = (wire: Buffer) => {
     const length = header(lines, "content-length")
     const encoding = header(lines, "transfer-encoding")
     at = end + 4
-    const body =
-      encoding === undefined
-        ? length !== undefined
-          ? {
-              size: Math.min(Number(length), wire.length - at),
-              at: at + Number(length),
-              whole: at + Number(length) <= wire.length,
-            }
-          : { size: wire.length - at, at: wire.length, whole: true }
-        : chunkedBody(wire, at)
+    let body: { readonly size: number; readonly at: number; readonly whole: boolean }
+    if (encoding !== undefined) {
+      body = chunkedBody(wire, at)
+    } else if (length !== undefined) {
+      body = {
+        size: Math.min(Number(length), wire.length - at),
+        at: at + Number(length),
+        whole: at + Number(length) <= wire.length,
+      }
+    } else {
+      body = { size: wire.length - at, at: wire.length, whole: true }
+    }
     at = body.at
     const framing = [length && `length ${length}`, encoding && `te ${encoding}`].filter(Boolean).join(" ")
     replies.push(`${lines[0]?.slice(9, 12)} [${framing}] ${body.size}${body.whole ? "" : " cut"}`)

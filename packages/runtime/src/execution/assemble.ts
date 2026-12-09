@@ -274,16 +274,18 @@ const redactMessages = (messages: ProviderMessage[], redact: (text: string) => s
       }
       case "tool": {
         const { content } = message
+        if (typeof content === "string") {
+          return { ...message, content: redact(content) }
+        }
+        if (Array.isArray(content)) {
+          return { ...message, content: content.map(part) }
+        }
         return {
           ...message,
           content:
-            typeof content === "string"
-              ? redact(content)
-              : Array.isArray(content)
-                ? content.map(part)
-                : content.type === "text"
-                  ? { ...content, text: redact(content.text) }
-                  : { ...content, error: redact(content.error) },
+            content.type === "text"
+              ? { ...content, text: redact(content.text) }
+              : { ...content, error: redact(content.error) },
         }
       }
       case "assistant": {

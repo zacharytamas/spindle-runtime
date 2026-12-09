@@ -297,16 +297,21 @@ const executionState = (record: ExecutionRecord, readHistory: () => Message[], c
 const lifetimeOf = (state: StateContext) => {
   const { call, authority } = state
   const owner = state.execution?.run
-  const ownExpiry = () =>
-    call?.pastDeadline === true
-      ? new HookExpired({ hook: call.hook, position: call.position })
-      : state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished
-        ? new HandleExpired()
-        : owner?.ended === true
-          ? new ExecutionEnded({ flowId: owner.flowId })
-          : owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation
-            ? new HandleExpired()
-            : undefined
+  const ownExpiry = () => {
+    if (call?.pastDeadline === true) {
+      return new HookExpired({ hook: call.hook, position: call.position })
+    }
+    if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished) {
+      return new HandleExpired()
+    }
+    if (owner?.ended === true) {
+      return new ExecutionEnded({ flowId: owner.flowId })
+    }
+    if (owner?.signal.aborted || state.execution?.toolContext.generation !== owner?.turns.generation) {
+      return new HandleExpired()
+    }
+    return undefined
+  }
   const chain = authority?.chain ?? state.chain ?? []
   const expired = () => ownExpiry() ?? (chainExpired(chain) ? new HandleExpired() : undefined)
   const ownOrigin: WriteOrigin = {
@@ -835,12 +840,12 @@ const freezeArguments = <T>(value: T): T => {
 }
 
 // Rules 40 to 42 and review R10: the one check of a value a child sends up. A root accepts any string (brief answer 2).
-const signalProblem = (state: StateContext, member: string, value: unknown) =>
-  typeof value === "string"
-    ? value === "" && state.thread.parentId !== null
-      ? `${member} takes a non-empty string`
-      : undefined
-    : `${member} takes a string`
+const signalProblem = (state: StateContext, member: string, value: unknown) => {
+  if (typeof value !== "string") {
+    return `${member} takes a string`
+  }
+  return value === "" && state.thread.parentId !== null ? `${member} takes a non-empty string` : undefined
+}
 
 // Rules 40 and 41 and finding 10: a child's notification and label commit when called, in their own transactions fenced
 // on the caller's origin, and a notification then claims the parent. On a root a string writes nothing.

@@ -62,20 +62,22 @@ export const handlerProject = (setup: HandlerSetup): HandlerProject => {
       defineModel({ name, provider: provider.factory, model: `scripted-${name}` }),
     ),
   ]
-  const prompts =
-    setup.prompts === undefined
-      ? setup.provider === undefined
-        ? []
-        : [
-            definePrompt({
-              name: "assistant",
-              toolDescription: "Answers questions",
-              model: "scripted",
-              prompt: "You are a test assistant.",
-              tools: Object.keys(setup.tools ?? {}),
-            } as PromptDefinition),
-          ]
-      : [...setup.prompts]
+  let prompts: PromptDefinition[]
+  if (setup.prompts !== undefined) {
+    prompts = [...setup.prompts]
+  } else if (setup.provider === undefined) {
+    prompts = []
+  } else {
+    prompts = [
+      definePrompt({
+        name: "assistant",
+        toolDescription: "Answers questions",
+        model: "scripted",
+        prompt: "You are a test assistant.",
+        tools: Object.keys(setup.tools ?? {}),
+      } as PromptDefinition),
+    ]
+  }
   return {
     models,
     prompts,

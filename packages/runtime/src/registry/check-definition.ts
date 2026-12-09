@@ -173,10 +173,17 @@ export const site = (registry: Registry["Service"], issues: Issue[], definition:
 
 type Site = ReturnType<typeof site>
 
+const entryToolName = (entry: unknown) => {
+  if (typeof entry === "string") {
+    return entry
+  }
+  return Predicate.isObject(entry) ? entry.name : undefined
+}
+
 const toolNames = (prompt: unknown): string[] =>
   Predicate.isObject(prompt) && Array.isArray(prompt.tools)
     ? prompt.tools.flatMap((entry) => {
-        const name = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+        const name = entryToolName(entry)
         return typeof name === "string" ? [parseQualifiedName(name)[1]] : []
       })
     : []
@@ -476,7 +483,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
           continue
         }
       }
-      const name = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+      const name = entryToolName(entry)
       if (!isNonEmptyString(name)) {
         at.report("prompt_tool_undefined", path, `${path} must be a tool name or an object with a name`)
         continue

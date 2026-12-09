@@ -736,14 +736,12 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
             return { toolCalls: [{ id: `rec_${directDepthCalls}`, name: "recur", arguments: { n: directDepthCalls } }] }
           }
           const errTool = request.messages.find((m) => m.role === "tool")
-          const summary =
-            errTool?.role === "tool" && typeof errTool.content !== "string" && !Array.isArray(errTool.content)
-              ? errTool.content.type === "error"
-                ? `capped:${errTool.content.error}`
-                : errTool.content.text
-              : typeof errTool?.content === "string"
-                ? errTool.content
-                : "unwound"
+          let summary = "unwound"
+          if (errTool?.role === "tool" && typeof errTool.content !== "string" && !Array.isArray(errTool.content)) {
+            summary = errTool.content.type === "error" ? `capped:${errTool.content.error}` : errTool.content.text
+          } else if (typeof errTool?.content === "string") {
+            summary = errTool.content
+          }
           return { text: summary }
         }),
       )
@@ -1550,12 +1548,12 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                 ],
               },
               {
-                toolTimeout: (name) =>
-                  name === "long_parent"
-                    ? Duration.millis(200)
-                    : name === "fast_cap_sub"
-                      ? Duration.millis(40)
-                      : undefined,
+                toolTimeout: (name) => {
+                  if (name === "long_parent") {
+                    return Duration.millis(200)
+                  }
+                  return name === "fast_cap_sub" ? Duration.millis(40) : undefined
+                },
               },
             ),
           ),

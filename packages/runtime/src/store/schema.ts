@@ -252,12 +252,15 @@ export interface QueueRow {
   readonly queued_at: number
 }
 
-export const queuePayload = (entry: QueueEntry) =>
-  entry.kind === "message"
-    ? entry.message
-    : entry.kind === "agent"
-      ? { agentName: entry.agentName }
-      : { toolName: entry.toolName, toolKind: entry.toolKind, args: entry.args, side: entry.side }
+export const queuePayload = (entry: QueueEntry) => {
+  if (entry.kind === "message") {
+    return entry.message
+  }
+  if (entry.kind === "agent") {
+    return { agentName: entry.agentName }
+  }
+  return { toolName: entry.toolName, toolKind: entry.toolKind, args: entry.args, side: entry.side }
+}
 
 const attachment = Schema.Struct({
   type: Schema.Literal("file"),

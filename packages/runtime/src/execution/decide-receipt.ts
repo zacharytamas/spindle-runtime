@@ -84,12 +84,15 @@ const indices = (count: number) => {
 }
 
 // The option keys a choice answers with, or the level indices a score does. The request is in-process code's.
-const idsOf = (question: DecisionQuestion): readonly string[] | undefined =>
-  question.type === "choice" && Predicate.isObject(question.options)
-    ? Object.keys(question.options)
-    : question.type === "score" && Array.isArray(question.levels)
-      ? indices(question.levels.length)
-      : undefined
+const idsOf = (question: DecisionQuestion): readonly string[] | undefined => {
+  if (question.type === "choice" && Predicate.isObject(question.options)) {
+    return Object.keys(question.options)
+  }
+  if (question.type === "score" && Array.isArray(question.levels)) {
+    return indices(question.levels.length)
+  }
+  return undefined
+}
 
 // Fix round 3, F4: an answer echoes its question's kind as its type, and only the fields of that kind echo more. A
 // choice's choice is one of the option keys, and the keys of a choice's probabilities, or of a score's probabilities and
@@ -264,16 +267,21 @@ export const screen = (
   classified: (text: string, echoed?: Pick<ReadonlySet<string>, "has">) => boolean,
   { echo }: Expected,
 ): boolean => {
-  const visit = (item: unknown, at?: Echo): boolean =>
-    typeof item === "string"
-      ? classified(item, at?.value)
-      : Array.isArray(item)
-        ? someIndex(item, (member) => visit(member))
-        : Predicate.isObject(item) &&
-          someIndex(
-            Object.entries(item),
-            ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key)),
-          )
+  const visit = (item: unknown, at?: Echo): boolean => {
+    if (typeof item === "string") {
+      return classified(item, at?.value)
+    }
+    if (Array.isArray(item)) {
+      return someIndex(item, (member) => visit(member))
+    }
+    return (
+      Predicate.isObject(item) &&
+      someIndex(
+        Object.entries(item),
+        ([key, member]) => classified(key, at?.fields) || visit(member, at?.fields?.get(key)),
+      )
+    )
+  }
   return visit(plain, echo)
 }
 

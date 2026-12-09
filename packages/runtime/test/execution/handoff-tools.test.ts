@@ -94,9 +94,11 @@ describe("Agent handoff tools (M2b-4)", () => {
         expect(messages.find((m) => m.role === "tool")?.tool_status).toBe(
           scenario === "authorized agent" || scenario === "legacy name" ? "success" : "error",
         )
-        expect(packed.requests.map((request) => request.model)).toStrictEqual(
-          scenario === "authorized agent" ? ["entry"] : scenario === "legacy name" ? ["private"] : [],
-        )
+        const expectedModels: Record<string, string[]> = {
+          "authorized agent": ["entry"],
+          "legacy name": ["private"],
+        }
+        expect(packed.requests.map((request) => request.model)).toStrictEqual(expectedModels[scenario] ?? [])
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -1065,9 +1067,12 @@ describe("Agent handoff tools (M2b-4)", () => {
         const thread = yield* createThread("assistant")
         const { outcome } = yield* sendMessage(thread.id, "go")
         const status = binding === "sessionStatus"
-        expect(outcome?.reason).toBe(
-          status ? "stop_on_response" : binding === "sessionStop" ? "session_stop" : "session_fail",
-        )
+        const expectedReason = {
+          sessionStatus: "stop_on_response",
+          sessionStop: "session_stop",
+          sessionFail: "session_fail",
+        }[binding]
+        expect(outcome?.reason).toBe(expectedReason)
         expect(outcome?.trace.filter((e) => e.phase === "session").map((e) => e.detail)).toStrictEqual([
           `${binding} first`,
         ])

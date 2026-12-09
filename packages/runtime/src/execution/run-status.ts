@@ -52,12 +52,14 @@ export const transition = (from: ThreadStatus, event: RunEvent, now: number): Th
   if (!TRANSITIONS[from.state].includes(typeOf(event))) {
     return undefined
   }
-  const next =
-    event.type === "start"
-      ? { state: "running" as const, reason: null }
-      : event.type === "lose"
-        ? { state: "failed" as const, reason: "execution_lost" }
-        : { state: event.state, reason: event.reason }
+  let next: { readonly state: ThreadStatus["state"]; readonly reason: string | null }
+  if (event.type === "start") {
+    next = { state: "running", reason: null }
+  } else if (event.type === "lose") {
+    next = { state: "failed", reason: "execution_lost" }
+  } else {
+    next = { state: event.state, reason: event.reason }
+  }
   if (next.reason !== null && !reasonFits(next.state, next.reason)) {
     return undefined
   }

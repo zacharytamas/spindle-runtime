@@ -394,11 +394,14 @@ const exposedTools = Effect.fn("exposedTools")(function* (
     if (problem) {
       return yield* new SetupError({ message: problem })
     }
-    const schema = isFunctionTool(tool)
-      ? tool.value.args
-      : isAgentTool(tool)
-        ? (yield* handoffPrompt(tool))?.value.requiredSchema
-        : tool.value.requiredSchema
+    let schema: Parameters<typeof parametersOf>[0] | undefined
+    if (isFunctionTool(tool)) {
+      schema = tool.value.args
+    } else if (isAgentTool(tool)) {
+      schema = (yield* handoffPrompt(tool))?.value.requiredSchema
+    } else {
+      schema = tool.value.requiredSchema
+    }
     const parameters = yield* Effect.try({
       try: () => parametersOf(schema ?? null),
       catch: (cause) =>

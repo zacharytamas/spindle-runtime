@@ -48,13 +48,14 @@ const unreadableSlot = () => {
   const input = setup()
   Object.assign(input.provider.factory, { configSlots: { token: { defaultEnv: "BROKEN_SLOT", type: "text" } } })
   let recovered = false
-  const config = ConfigProvider.make(([name]) =>
-    name === "BROKEN_SLOT"
-      ? recovered
-        ? Effect.succeed(ConfigProvider.makeValue("back online"))
-        : Effect.fail(new ConfigProvider.SourceError({ message: "store offline" }))
-      : Effect.undefined,
-  )
+  const config = ConfigProvider.make(([name]) => {
+    if (name !== "BROKEN_SLOT") {
+      return Effect.undefined
+    }
+    return recovered
+      ? Effect.succeed(ConfigProvider.makeValue("back online"))
+      : Effect.fail(new ConfigProvider.SourceError({ message: "store offline" }))
+  })
   return fromRegistry(
     "Registry.layer",
     input,

@@ -232,8 +232,12 @@ const observers: Record<keyof ObserverArgs, string> = {
 const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
   after_system_message: {
     where: "after the system prompt is interpolated, before the history snapshot",
-    accept: (returned, current) =>
-      returned === null || returned === undefined ? current : typeof returned === "string" ? returned : INVALID,
+    accept: (returned, current) => {
+      if (returned === null || returned === undefined) {
+        return current
+      }
+      return typeof returned === "string" ? returned : INVALID
+    },
     expects: "a string, null, or undefined",
     kept: "kept the system message the hook was given",
   },
@@ -527,11 +531,14 @@ const pipeline = <V, E = never>(
         hook,
         call,
         (state) => {
-          const args = options.argsFor
-            ? [...options.argsFor(state)]
-            : options.shared
-              ? [...prefix]
-              : prefix.map((arg) => structuredClone(arg))
+          let args: unknown[]
+          if (options.argsFor) {
+            args = [...options.argsFor(state)]
+          } else if (options.shared) {
+            args = [...prefix]
+          } else {
+            args = prefix.map((arg) => structuredClone(arg))
+          }
           if (transform) {
             args.push(
               current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
