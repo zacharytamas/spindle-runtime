@@ -73,7 +73,7 @@ const seed = ({ page, section }) => {
   if (rule === undefined) {
     throw new Error(`No milestone rule matches ${page} section "${section}"`)
   }
-  const [, , milestone, status = "planned", reason = ""] = rule
+  const [_page, _pattern, milestone, status = "planned", reason = ""] = rule
   return { status, milestone, tests: [], reason }
 }
 

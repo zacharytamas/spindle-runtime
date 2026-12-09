@@ -186,7 +186,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
         { key: "starts", value: JSON.stringify([t.id]) },
       ])
     }
-    const [first, , , nested] = spawned
+    const [first, _second, _third, nested] = spawned
     for (const [thread, expected] of [
       [first, names],
       [nested, { WORK_ID: notebook }],
