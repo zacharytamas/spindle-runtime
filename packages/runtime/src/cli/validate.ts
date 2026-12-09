@@ -93,7 +93,9 @@ export const validateCommand = Command.make(
         ? Effect.acquireUseRelease(
             Effect.sync(() => {
               const { log, info, debug } = console
-              console.log = console.info = console.debug = console.error
+              console.log = console.error
+              console.info = console.error
+              console.debug = console.error
               return { log, info, debug }
             }),
             () => load,

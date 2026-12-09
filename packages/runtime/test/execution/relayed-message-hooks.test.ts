@@ -49,7 +49,8 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
       Effect.sync(() => {
         const draft = { role: "assistant" as const, content, metadata: { note: content } }
         const pending = live.injectMessage(draft)
-        draft.content = draft.metadata.note = "reused"
+        draft.content = "reused"
+        draft.metadata.note = "reused"
         return { pending }
       }),
     )
@@ -63,7 +64,8 @@ it.effect("C23: create and update hooks see redacted snapshots and the insert ke
       Effect.sync(() => {
         const patch = { content: `edit ${content}`, metadata: { edit: content } }
         const pending = live.updateMessage(message.id, patch)
-        patch.content = patch.metadata.edit = "reused"
+        patch.content = "reused"
+        patch.metadata.edit = "reused"
         return { pending }
       }),
     )
@@ -265,7 +267,8 @@ it.effect("C27: alternating hooks stop at NestedWriteTooDeep across threads", ()
     expect(localDepth).toBeGreaterThan(1)
     expect(localDepth).toBeLessThan(8)
     expect(errors).toContain("NestedWriteTooDeep")
-    errors.length = visits.length = 0
+    errors.length = 0
+    visits.length = 0
     yield* Effect.promise(() => live.injectMessage({ role: "user", content: "ping" }))
     expect(visits).toStrictEqual(Array.from({ length: localDepth }, (_, i) => (i % 2 === 0 ? ref : id)))
     expect(errors).toContain("NestedWriteTooDeep")
