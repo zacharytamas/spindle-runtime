@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
+import { makeHub } from "#runtime/server/hub.ts"
 import type { Tickets } from "#runtime/server/tickets.ts"
 import { makeTickets } from "#runtime/server/tickets.ts"
 import { liveHashes } from "#runtime/store/keys.ts"
@@ -17,10 +18,12 @@ export interface Slot {
   close?: (code: number) => Effect.Effect<void>
 }
 
-// One server's stream slots and tickets.
-export const makeStreams = (maxStreams = MAX_STREAMS) => {
+// One server's stream slots, tickets, and hub. Rule 36 (B14): createHooked says whether a before_create_message hook
+// could make a client send's message silent. Without the registry, a draft is treated as one that could be.
+export const makeStreams = (maxStreams = MAX_STREAMS, createHooked = true) => {
   const open = new Set<Slot>()
   const tickets: Tickets = makeTickets()
+  const hub = makeHub(createHooked)
   // Rule 29: synchronous, so concurrent handshakes can never pass the limit together. Undefined past it.
   const reserve = (threadId: string): Slot | undefined => {
     if (open.size >= maxStreams) {
@@ -65,6 +68,6 @@ export const makeStreams = (maxStreams = MAX_STREAMS) => {
       Effect.catch(() => Effect.logWarning("stream key recheck failed")),
     ),
   )
-  return { tickets, reserve, release, poll }
+  return { tickets, hub, reserve, release, poll }
 }
 export type Streams = ReturnType<typeof makeStreams>

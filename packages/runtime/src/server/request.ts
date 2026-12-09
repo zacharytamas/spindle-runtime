@@ -365,11 +365,11 @@ const stream = (
     const initial = yield* beforeDeadline(
       Effect.gen(function* () {
         const caller = yield* streamCaller(request, found.url, streams)
-        const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+        yield* admit(found.route, found.threadId, caller, policy)
         if (caller !== null) {
           slot.hash = caller.hash
         }
-        return yield* prepareStream(request, thread)
+        return yield* prepareStream(request, found.url, found.threadId)
       }),
       deadline,
     )
@@ -379,7 +379,7 @@ const stream = (
     if (slot.revoked) {
       return yield* new Refused({ code: "unauthenticated" })
     }
-    return yield* runStream(request, slot, initial.value)
+    return yield* runStream(request, slot, initial.value, streams.hub)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
 }
 
