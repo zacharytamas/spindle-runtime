@@ -199,8 +199,8 @@ const spawnProbe = (
       if (done) {
         throw new Error(`${subcommand} exited before it printed the expected line`)
       }
-      await new Promise<void>((wake) => {
-        waiters.push(wake)
+      await new Promise<void>((resolve) => {
+        waiters.push(resolve)
       })
     }
   }
