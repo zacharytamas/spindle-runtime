@@ -2207,6 +2207,36 @@
   },
   {
     "page": "specification:threads/client-api",
+    "section": "7. Listing Threads",
+    "level": "MUST",
+    "text": "| `limit` | `50` | Maximum number of threads returned |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "7. Listing Threads",
+    "level": "MUST",
+    "text": "| `offset` | `0` | Number of threads skipped |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "7. Listing Threads",
+    "level": "MUST",
+    "text": "| `agent_id` | — | Restricts the result to threads of the named agent |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "7. Listing Threads",
+    "level": "MUST",
+    "text": "`last_message_preview` is a plain-text excerpt of a recent message in the thread, or `null`. Its source message and length are runtime-defined."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "7. Listing Threads",
+    "level": "MUST",
+    "text": "`ThreadListEntry.status` is the [run state](/0.2.0/specification/threads/execution-state#4-run-status) only. It is not a `ThreadStatus` object."
+  },
+  {
+    "page": "specification:threads/client-api",
     "section": "11. Reading Messages",
     "level": "MUST",
     "text": "| `limit` | `100` | Maximum number of messages returned |"
