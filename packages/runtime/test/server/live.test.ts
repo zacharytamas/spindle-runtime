@@ -384,7 +384,7 @@ describe("ready and streamed bodies on the listener", () => {
         const server = yield* listen(files)
         const request = (kind: string, connection: string) =>
           `GET /threads/${id}/body/${kind} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${added.out[0]}\r\nConnection: ${connection}\r\n\r\n`
-        const bytes = String.fromCharCode(...Array.from({ length: 1024 }, (_, i) => i & 255))
+        const bytes = String.fromCodePoint(...Array.from({ length: 1024 }, (_, i) => i & 255))
         const text = { status: "200", length: null, chunked: true, body: "ready" }
         for (const [kind, length] of [
           ["declared", "1024"],
@@ -424,7 +424,7 @@ describe("pipelined requests behind a handler that waits across event-loop tasks
         const id = yield* seed(files)
         const key = yield* authorized(files)
         const server = yield* listen(files)
-        const bytes = String.fromCharCode(...Array.from({ length: 1024 }, (_, i) => i & 255))
+        const bytes = String.fromCodePoint(...Array.from({ length: 1024 }, (_, i) => i & 255))
         const text = { status: "200", length: null, chunked: true, body: "ready" }
         for (const [kind, length] of [
           ["waited", "1024"],

@@ -1,4 +1,5 @@
 import { Config, ConfigProvider, Effect, Layer, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { open, SqliteLive, seal } from "#platform"
 import type { Configuration } from "#runtime/execution/config-snapshot.ts"
@@ -12,7 +13,7 @@ import { processKey } from "#runtime/store/sealed.ts"
 const encoded = Effect.runSync(
   Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv()))),
 )
-const suiteKey = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+const suiteKey = Result.getOrThrow(Base64.decode(encoded))
 
 // The suite's key as a command reads it, for a test that gives a command an environment of its own, and as the startup
 // record of rule 26 holds it.

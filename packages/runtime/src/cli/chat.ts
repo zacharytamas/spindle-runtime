@@ -46,9 +46,9 @@ const escapeControls = (text: string) =>
     // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
     .replaceAll(
       /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
-      (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`,
+      (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`,
     )
-    .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
 const formatLines = (message: Message, chat: Printing, reply: boolean) => {

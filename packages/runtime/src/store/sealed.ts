@@ -1,4 +1,5 @@
 import { Data, Effect, FileSystem, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { keyId, open, openClassifications, openFor, seal, sealClassifications, sealFor } from "#platform"
 import type { ThreadEnv } from "#runtime/store/model.ts"
@@ -42,21 +43,12 @@ const FROM_FILE = "SPINDLE_ENCRYPTION_KEY_FILE"
 // The private record of rule 26, as M4-1's snapshot holds it.
 export type KeySettings = ReadonlyMap<string, Result.Result<string | undefined, unknown>>
 
-const canonical = (encoded: string) => {
-  try {
-    const binary = atob(encoded)
-    return btoa(binary) === encoded ? binary : undefined
-  } catch {
-    return undefined
-  }
-}
-
 // Rule 33: canonical padded base64 of exactly 32 bytes. The round trip refuses missing padding, set pad bits, and
 // whitespace. No message holds the text.
 const parsed = (encoded: string, source: string) => {
-  const binary = canonical(encoded)
-  return binary?.length === 32
-    ? Effect.succeed(Uint8Array.from(binary, (c) => c.charCodeAt(0)))
+  const decoded = Base64.decode(encoded)
+  return Result.isSuccess(decoded) && decoded.success.length === 32 && Base64.encode(decoded.success) === encoded
+    ? Effect.succeed(decoded.success)
     : Effect.fail(new InvalidEncryptionKey({ reason: `${source} must hold the canonical padded base64 of 32 bytes` }))
 }
 

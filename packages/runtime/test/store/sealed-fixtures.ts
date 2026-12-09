@@ -1,4 +1,5 @@
 import { Effect, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expect } from "vitest"
 import { SqliteLive } from "#platform"
@@ -9,8 +10,8 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export const direct = "SPINDLE_ENCRYPTION_KEY"
 export const fromFile = "SPINDLE_ENCRYPTION_KEY_FILE"
-export const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
-export const bytesOf = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+export const base64 = (bytes: Uint8Array) => Base64.encode(bytes)
+export const bytesOf = (text: string) => Result.getOrThrow(Base64.decode(text))
 export const randomKey = (length = 32) => base64(crypto.getRandomValues(new Uint8Array(length)))
 export const settings = (raw?: string, file?: string): Configuration["settings"] =>
   new Map([

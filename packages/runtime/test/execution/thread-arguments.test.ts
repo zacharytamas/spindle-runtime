@@ -722,7 +722,7 @@ describe("Thread arguments and prompt interpolation (M2b-2)", () => {
         0x20_68,
         0x20_69,
       ]
-      const dirty = `A\r\n\r\t\n${String.fromCharCode(...strippedCodes)}B`
+      const dirty = `A\r\n\r\t\n${String.fromCodePoint(...strippedCodes)}B`
       const provider = new ScriptedProvider([{ text: "done" }])
       const live = makeLayer({
         provider,

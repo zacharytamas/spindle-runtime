@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { z } from "zod"
 import { PlatformLive } from "#platform"
 import { exists, query, setup, until } from "#runtime/test/cli/processes.ts"
@@ -160,7 +161,7 @@ describe("bootstrap lifetime on disk", () => {
       Effect.gen(function* () {
         const test = yield* prepare()
         const { files, row, parent, headers } = test
-        const key = Uint8Array.from(atob(suiteEnv.SPINDLE_ENCRYPTION_KEY), (c) => c.charCodeAt(0))
+        const key = Result.getOrThrow(Base64.decode(suiteEnv.SPINDLE_ENCRYPTION_KEY))
         const sealed = yield* Effect.promise(async () =>
           (await requestCipher(row.id, key)).seal({ BOOT_VALUE: crypto.randomUUID() }),
         )

@@ -97,7 +97,7 @@ const base64Size = (text: string) =>
 // Each escape stands for one octet, and so does the one ASCII character that replaces it.
 const payloadSize = (payload: string, base64: boolean) =>
   base64
-    ? base64Size(payload.replaceAll(ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))))
+    ? base64Size(payload.replaceAll(ESCAPE, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))))
     : new TextEncoder().encode(payload.replaceAll(ESCAPE, "%")).length
 const printedData = (data: string) => {
   const url = parsedDataUrl(data)

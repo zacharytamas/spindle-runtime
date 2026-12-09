@@ -1,4 +1,5 @@
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { processKey } from "#runtime/store/sealed.ts"
 import { body } from "#runtime/test/server/app.ts"
@@ -80,13 +81,13 @@ export const requestCipher = async (id: string, raw: Uint8Array) => {
         key,
         new TextEncoder().encode(JSON.stringify(values)),
       )
-      return `v1.${btoa(String.fromCharCode(...iv, ...new Uint8Array(bytes)))}`
+      return `v1.${Base64.encode(Uint8Array.of(...iv, ...new Uint8Array(bytes)))}`
     },
     open: async (sealed: string) => {
       if (!sealed.startsWith("v1.")) {
         throw new Error("Missing v1 request envelope")
       }
-      const bytes = Uint8Array.from(atob(sealed.slice(3)), (c) => c.charCodeAt(0))
+      const bytes = Result.getOrThrow(Base64.decode(sealed.slice(3)))
       const plain = await crypto.subtle.decrypt(
         { name: "AES-GCM", iv: bytes.slice(0, 12), additionalData },
         key,
