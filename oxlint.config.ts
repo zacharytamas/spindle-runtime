@@ -54,6 +54,9 @@ export default defineConfig({
     // Off: Effect.gen adds an intermediate scope that makes grandparent-capturing helpers look unscoped, and one-off
     // helpers read better beside their sole caller or test than hoisted to module scope.
     "unicorn/consistent-function-scoping": "off",
+    // Off: the rule is AST-only and flags Effect's data-first two-argument Effect.map, Effect.flatMap, Option.map,
+    // Result.map and Flag.filter calls as Array#map(fn, thisArg).
+    "unicorn/no-array-method-this-argument": "off",
     "typescript/no-explicit-any": "error",
     "unicorn/no-useless-spread": "off",
     "unicorn/no-new-array": "off",
