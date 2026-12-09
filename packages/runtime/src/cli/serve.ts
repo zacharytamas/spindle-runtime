@@ -1,7 +1,7 @@
 import { Context, Duration, Effect, Layer, Path, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { HttpServer } from "effect/http"
-import { HttpServerLive, processId, Terminations } from "#platform"
+import { HttpServerLive, Terminations } from "#platform"
 import {
   commandRegistry,
   definitionErrors,
@@ -19,6 +19,7 @@ import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
+import { Serving } from "#runtime/store/lease.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ProjectBinding } from "#runtime/store/sqlite.ts"
 
@@ -86,14 +87,6 @@ const serving = (options: RequestOptions, listen: { readonly port: number; reado
     return HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address)
   })
 
-// Client API design note rules 1 and 4: the lease comes first, then the runs its dead holders left are settled, all
-// before the supervisor polls or the listener answers. The lease goes with its holder row when the scope closes.
-const holdDatabase = Effect.gen(function* () {
-  const runStore = yield* RunStore
-  yield* runStore.acquireHolder({ id: crypto.randomUUID(), pid: processId }, true)
-  yield* runStore.recoverLost()
-})
-
 export const serveCommand = Command.make("serve", serveFlags, (args) =>
   withOutput(({ secrets, identify }) =>
     Effect.gen(function* () {
@@ -108,10 +101,14 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         yield* definitionErrors(root)
         const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase))
         yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(stores))
-        yield* holdDatabase.pipe(Effect.provideContext(stores))
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
-        const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
+        // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders left
+        // are settled next, before the listener answers.
+        const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores))).pipe(
+          Effect.provideService(Serving, true),
+        )
+        yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
         const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
           Effect.provideContext(services),
         )
