@@ -129,7 +129,7 @@ describe("server lease compatibility", () => {
           expect(yield* recover.exit, recover.err.join("\n")).toBe(0)
           expect(recover.out.join("\n")).toContain(String(send.pid))
           expect((yield* stored(f.db, id)).status).toEqual(["failed", "execution_lost"])
-          expect(yield* query(f.db, "SELECT name FROM spindle_migrations WHERE migration_id=24")).toEqual([
+          expect(yield* query(f.db, "SELECT name FROM spindle_schema_migrations WHERE migration_id=24")).toEqual([
             { name: "server_lease" },
           ])
           expect(yield* leases(f.db)).toEqual([])

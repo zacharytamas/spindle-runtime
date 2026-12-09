@@ -69,20 +69,25 @@ const migrate = Effect.suspend(() => {
       "0023_env_requests": envRequests,
       "0024_server_lease": serverLease,
     }),
-    // Design note rule 34: a pre-M4 CLI reads effect_sql_migrations, finds it empty, and fails creating threads again.
-    table: "spindle_migrations",
+    // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
+    // fails creating threads again.
+    table: "spindle_schema_migrations",
   })
 })
 
-// Rule 34: before migrating, one transaction moves the record of a database a pre-M4 CLI migrated. A record left empty
-// by a pre-M4 CLI that failed on a moved database stays where it is.
+// Rule 34: before migrating, one transaction moves the record of a database an older CLI migrated. M5-2 fix round 1,
+// finding 1: it moves again from spindle_migrations, so a CLI from before the server lease cannot open a file this one
+// opened, and cannot run, serve, or recover beside a server. A record that an older CLI left empty after failing on a
+// moved database stays where it is. Of two older records, spindle_migrations is the newer one.
 const moveRecord = (sql: SqlClient) =>
   sql.withTransaction(
     Effect.gen(function* () {
-      const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema
-        WHERE type = 'table' AND name IN ('effect_sql_migrations', 'spindle_migrations')`
-      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations")
-        yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+      const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
+        AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
+      const names = new Set(tables.map((table) => table.name))
+      const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
+      if (older && !names.has("spindle_schema_migrations"))
+        yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
     }),
   )
 
