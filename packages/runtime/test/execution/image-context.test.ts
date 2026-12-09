@@ -201,8 +201,9 @@ describe("Images in requests", () => {
     )
   }
 
-  for (const change of ["replace", "move", "move and reattach", "delete"] as const) {
-    it(`rule 26: ${change} keeps the old tool description bound to its original path and content`, async () => {
+  it.each(["replace", "move", "move and reattach", "delete"] as const)(
+    "rule 26: %s keeps the old tool description bound to its original path and content",
+    async (change) => {
       const provider = new ScriptedProvider([
         { toolCalls: [call("A", "make")] },
         { toolCalls: [call("B", "change")] },
@@ -250,8 +251,8 @@ describe("Images in requests", () => {
         ])
         expect(provider.requests[1]?.messages.slice(-2)).toStrictEqual([original, lifted("A", "make")])
       })
-    })
-  }
+    },
+  )
 
   it.effect("rule 26: invalid references, unsupported records and out-of-range sizes keep their descriptions", () => {
     const provider = new ScriptedProvider([done])
@@ -470,54 +471,55 @@ describe("Images in requests", () => {
     })
   })
 
-  for (const hooked of [false, true]) {
-    it(`rule 29: error images keep the provider error envelope ${hooked ? "through an identity hook" : "without hooks"}`, async () => {
-      const provider = new ScriptedProvider([{ toolCalls: [call("A", "draw")] }, done])
-      const observed: unknown[] = []
-      const hook = defineHook({
-        id: "inspect",
-        hook: "prefilter_llm_history",
-        execute: async (_, messages) => {
-          observed.push(...messages.filter((m) => m.role === "tool"))
-          return messages
-        },
-      })
-      const fixture = setup(provider, {
-        tools: {
-          draw: defineTool({
-            description: "Drawing fails",
-            execute: async () => ({
-              status: "error" as const,
-              error: "could not draw",
-              attachments: [png],
-            }),
-          }),
-        },
-        ...(hooked && { hooks: [hook], prompt: { hooks: ["inspect"] } }),
-      })
-      await using(spindleDriver, fixture, async (session, id) => {
-        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
-        const body = caption("could not draw", refOf(await session.messages(id), "A"))
-        const initial = [
-          { role: "system", content: "You are a test assistant." },
-          { role: "user", content: "go" },
-        ]
-        lastHistory(provider)
-        expect(provider.requests[0]?.messages).toStrictEqual(initial)
-        if (hooked) {
-          expect(observed).toMatchObject([
-            { role: "tool", tool_status: "error", tool_call_id: "A", content: [text(body), image()] },
-          ])
-        }
-        expect(provider.requests[1]?.messages).toStrictEqual([
-          ...initial,
-          { role: "assistant", content: null, toolCalls: [call("A", "draw")] },
-          { role: "tool", toolCallId: "A", toolName: "draw", content: { type: "error", error: body } },
-          lifted("A", "draw"),
-        ])
-      })
+  it.each([
+    { hooked: false, label: "without hooks" },
+    { hooked: true, label: "through an identity hook" },
+  ])("rule 29: error images keep the provider error envelope $label", async ({ hooked }) => {
+    const provider = new ScriptedProvider([{ toolCalls: [call("A", "draw")] }, done])
+    const observed: unknown[] = []
+    const hook = defineHook({
+      id: "inspect",
+      hook: "prefilter_llm_history",
+      execute: async (_, messages) => {
+        observed.push(...messages.filter((m) => m.role === "tool"))
+        return messages
+      },
     })
-  }
+    const fixture = setup(provider, {
+      tools: {
+        draw: defineTool({
+          description: "Drawing fails",
+          execute: async () => ({
+            status: "error" as const,
+            error: "could not draw",
+            attachments: [png],
+          }),
+        }),
+      },
+      ...(hooked && { hooks: [hook], prompt: { hooks: ["inspect"] } }),
+    })
+    await using(spindleDriver, fixture, async (session, id) => {
+      await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
+      const body = caption("could not draw", refOf(await session.messages(id), "A"))
+      const initial = [
+        { role: "system", content: "You are a test assistant." },
+        { role: "user", content: "go" },
+      ]
+      lastHistory(provider)
+      expect(provider.requests[0]?.messages).toStrictEqual(initial)
+      if (hooked) {
+        expect(observed).toMatchObject([
+          { role: "tool", tool_status: "error", tool_call_id: "A", content: [text(body), image()] },
+        ])
+      }
+      expect(provider.requests[1]?.messages).toStrictEqual([
+        ...initial,
+        { role: "assistant", content: null, toolCalls: [call("A", "draw")] },
+        { role: "tool", toolCallId: "A", toolName: "draw", content: { type: "error", error: body } },
+        lifted("A", "draw"),
+      ])
+    })
+  })
 
   it("rule 29: a hook's error result holding a file part is refused, as every error with parts was", async () => {
     const provider = new ScriptedProvider([{ toolCalls: [call("A", "noop")] }, done])

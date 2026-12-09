@@ -220,27 +220,25 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
   )
 }
 
-for (const entry of entries) {
-  describe(entry, () => {
-    it.live("commits relayed writes, creates, handoff and synchronous admission with the provider offline", () => {
-      const settings = startupOnly({ STABLE: "startup value" })
-      const created: string[] = []
-      return fromRegistry(
-        entry,
-        relaySetup(created),
-        settings.config,
-        Effect.gen(function* () {
-          settings.close()
-          yield* runRelays(created)
-          expect(settings.startup.filter((name) => name === "STABLE")).toStrictEqual(["STABLE"])
-          expect(settings.late).toStrictEqual([])
-        }),
-      )
-    })
-
-    it.effect(
-      "a handoff between the gate and commit reclassifies the stored message without waiting or replaying its hook",
-      () => handoffBetweenGateAndCommit(entry),
+describe.each(entries)("%s", (entry) => {
+  it.live("commits relayed writes, creates, handoff and synchronous admission with the provider offline", () => {
+    const settings = startupOnly({ STABLE: "startup value" })
+    const created: string[] = []
+    return fromRegistry(
+      entry,
+      relaySetup(created),
+      settings.config,
+      Effect.gen(function* () {
+        settings.close()
+        yield* runRelays(created)
+        expect(settings.startup.filter((name) => name === "STABLE")).toStrictEqual(["STABLE"])
+        expect(settings.late).toStrictEqual([])
+      }),
     )
   })
-}
+
+  it.effect(
+    "a handoff between the gate and commit reclassifies the stored message without waiting or replaying its hook",
+    () => handoffBetweenGateAndCommit(entry),
+  )
+})

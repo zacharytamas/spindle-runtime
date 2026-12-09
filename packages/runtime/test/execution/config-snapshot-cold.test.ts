@@ -132,29 +132,27 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
     )
   })
 
-for (const entry of entries) {
-  describe(entry, () => {
-    it.effect("the first write classifies every plain and handoff identity in one commit", () =>
-      Effect.gen(function* () {
-        const database = yield* Layer.build(inMemory)
-        const prior = yield* Effect.provide(persisted, database)
-        const births: string[] = []
-        const config = ConfigProvider.make((path) =>
-          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
-        )
-        yield* fromRegistry(
-          entry,
-          coldSetup(births),
-          config,
-          Effect.gen(function* () {
-            yield* firstWrite(prior)
-            expect(births).toStrictEqual([])
-            const root = yield* createThread("assistant")
-            expect(births).toStrictEqual([root.id])
-          }),
-          Layer.succeedContext(database),
-        )
-      }),
-    )
-  })
-}
+describe.each(entries)("%s", (entry) => {
+  it.effect("the first write classifies every plain and handoff identity in one commit", () =>
+    Effect.gen(function* () {
+      const database = yield* Layer.build(inMemory)
+      const prior = yield* Effect.provide(persisted, database)
+      const births: string[] = []
+      const config = ConfigProvider.make((path) =>
+        path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
+      )
+      yield* fromRegistry(
+        entry,
+        coldSetup(births),
+        config,
+        Effect.gen(function* () {
+          yield* firstWrite(prior)
+          expect(births).toStrictEqual([])
+          const root = yield* createThread("assistant")
+          expect(births).toStrictEqual([root.id])
+        }),
+        Layer.succeedContext(database),
+      )
+    }),
+  )
+})

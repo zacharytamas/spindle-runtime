@@ -85,8 +85,9 @@ test("keeps shared call metadata shared inside a prefilter and isolates its fail
   ).toStrictEqual(["original", "original"])
 })
 
-for (const defect of ["orphan", "hidden peer", "split"] as const) {
-  test(`rejects filter_messages history with a pairing defect (${defect})`, async () => {
+test.each(["orphan", "hidden peer", "split"] as const)(
+  "rejects filter_messages history with a pairing defect (%s)",
+  async (defect) => {
     const provider = new ScriptedProvider([{ text: "unexpected" }])
     const filter = defineHook({
       id: "break_group",
@@ -112,8 +113,8 @@ for (const defect of ["orphan", "hidden peer", "split"] as const) {
     const outcome = await runTurn(spindleDriver, { provider, hooks: [filter], prompt: { hooks: [filter.id] } }, "go")
     expect(outcome?.reason).toBe("fatal_error")
     expect(provider.requests).toHaveLength(0)
-  })
-}
+  },
+)
 
 test("rejects prefilter history with invalid JSON in a tool call's arguments", () => {
   const call = { id: "one", function: { name: "echo", arguments: "{" } }

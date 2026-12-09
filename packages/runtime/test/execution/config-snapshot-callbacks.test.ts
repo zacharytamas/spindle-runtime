@@ -65,46 +65,42 @@ const callbacks = (record: (kind: string) => void) => {
   }
 }
 
-for (const entry of entries) {
-  describe(entry, () => {
-    it.effect("runs every kind of definition callback outside the SQLite writer lock", () =>
-      withDatabaseFile((filename) =>
-        Effect.gen(function* () {
-          const locked = yield* lockProbe(filename)
-          const observations: { kind: string; held: boolean }[] = []
-          const input = callbacks((kind) => observations.push({ kind, held: locked() }))
-          const config = ConfigProvider.fromEnvRecord({ DISPLAY: "child title" })
-          yield* fromRegistry(
-            entry,
-            input,
-            config,
-            Effect.gen(function* () {
-              const sql = yield* SqlClient
-              expect(locked()).toBe(false)
-              expect(yield* sql.withTransaction(Effect.sync(locked))).toBe(true)
-              const root = yield* createThread("assistant")
-              const [child] = yield* SubagentStore.use((s) => s.list(root.id))
-              expect.assert(child)
-              yield* settled(child.reference)
-              const user = yield* stateAtRest(root.id)
-              expect(yield* Effect.promise(() => user.invokeTool("work", { label: "label" }))).toStrictEqual(
-                ok("LABEL"),
-              )
-              yield* sendMessage(child.reference, "handle this")
-              yield* sendMessage(root.id, "answer this")
-              const kinds = observations.map((observation) => observation.kind)
-              expect(new Set(kinds)).toStrictEqual(
-                new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"]),
-              )
-              for (const kind of ["hook", "tool", "handler"]) {
-                expect(kinds.filter((seen) => seen === kind)).toStrictEqual([kind])
-              }
-              expect(observations.filter((observation) => observation.held)).toStrictEqual([])
-            }),
-            storeAt(filename),
-          )
-        }),
-      ),
-    )
-  })
-}
+describe.each(entries)("%s", (entry) => {
+  it.effect("runs every kind of definition callback outside the SQLite writer lock", () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const locked = yield* lockProbe(filename)
+        const observations: { kind: string; held: boolean }[] = []
+        const input = callbacks((kind) => observations.push({ kind, held: locked() }))
+        const config = ConfigProvider.fromEnvRecord({ DISPLAY: "child title" })
+        yield* fromRegistry(
+          entry,
+          input,
+          config,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient
+            expect(locked()).toBe(false)
+            expect(yield* sql.withTransaction(Effect.sync(locked))).toBe(true)
+            const root = yield* createThread("assistant")
+            const [child] = yield* SubagentStore.use((s) => s.list(root.id))
+            expect.assert(child)
+            yield* settled(child.reference)
+            const user = yield* stateAtRest(root.id)
+            expect(yield* Effect.promise(() => user.invokeTool("work", { label: "label" }))).toStrictEqual(ok("LABEL"))
+            yield* sendMessage(child.reference, "handle this")
+            yield* sendMessage(root.id, "answer this")
+            const kinds = observations.map((observation) => observation.kind)
+            expect(new Set(kinds)).toStrictEqual(
+              new Set(["default", "refinement", "transform", "factory", "hook", "tool", "handler"]),
+            )
+            for (const kind of ["hook", "tool", "handler"]) {
+              expect(kinds.filter((seen) => seen === kind)).toStrictEqual([kind])
+            }
+            expect(observations.filter((observation) => observation.held)).toStrictEqual([])
+          }),
+          storeAt(filename),
+        )
+      }),
+    ),
+  )
+})

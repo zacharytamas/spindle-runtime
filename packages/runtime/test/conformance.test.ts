@@ -13,69 +13,49 @@ import { S22 } from "#conformance/scenarios/step-loop/provider-responses.ts"
 import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 describe("step loop", () => {
-  for (const scenario of stepLoopScenarios) {
-    it(scenario.name, ({ onTestFinished }) => {
-      if (scenario === S22) {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync")
-        onTestFinished(() => {
-          vi.useRealTimers()
-        })
-      }
-      return scenario.run(spindleDriver)
-    })
-  }
+  it.for(stepLoopScenarios)("$name", (scenario, { onTestFinished }) => {
+    if (scenario === S22) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync")
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+    }
+    return scenario.run(spindleDriver)
+  })
 })
 
 describe("messages", () => {
-  for (const scenario of messageScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(messageScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("hooks", () => {
-  for (const scenario of hookScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(hookScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("queue", () => {
-  for (const scenario of queueScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(queueScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("ownership", () => {
-  for (const scenario of ownershipScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(ownershipScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("run status", () => {
-  for (const scenario of runStatusScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(runStatusScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("integrity", () => {
-  for (const scenario of integrityScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(integrityScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("sides", () => {
-  for (const scenario of sideScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(sideScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("handlers", () => {
-  for (const scenario of handlerScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(handlerScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })
 
 describe("direct execution", () => {
-  for (const scenario of directExecutionScenarios) {
-    it(scenario.name, () => scenario.run(spindleDriver))
-  }
+  it.each(directExecutionScenarios)("$name", (scenario) => scenario.run(spindleDriver))
 })

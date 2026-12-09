@@ -515,8 +515,9 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
     expect(messages[0]).toMatchObject({ toolCalls: [{ id: expect.stringMatching(/^queued-/u), name: "work" }] })
   })
 
-  for (const delivery of ["queued", "injected"] as const) {
-    it(`rule 61: B sees the opening send and the ${delivery} message from A's handoff tool`, async () => {
+  it.each(["queued", "injected"] as const)(
+    "rule 61: B sees the opening send and the %s message from A's handoff tool",
+    async (delivery) => {
       const publish = defineTool({
         description: "Send a note to the reviewer",
         execute: async (state) => {
@@ -547,8 +548,8 @@ describe("turnStartSeq boundary and performance guard (rule 3, §5)", () => {
         ...(delivery === "queued" ? [["user", "draft"]] : []),
         ["user", "review note"],
       ])
-    })
-  }
+    },
+  )
 
   it("rule 61: a preamble stored by before_create_message precedes the delivery in the request", async () => {
     const prepend = defineHook({
