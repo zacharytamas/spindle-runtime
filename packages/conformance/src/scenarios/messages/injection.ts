@@ -1,6 +1,8 @@
-import { defineHook, defineTool, type HookExecutionContext, type Message, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { HookExecutionContext, Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, ok, rolesFor, type Scenario, SIDES, sideOf, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, rolesFor, SIDES, sideOf, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { contents } from "#conformance/scenarios/messages/fixtures.ts"
@@ -10,11 +12,11 @@ export const M1: Scenario = {
   requirements: ["41d77a88", "8254ece3", "8cefb16e", "22cf59fa", "b74ef581", "73bce32e", "4fcc1f95"],
   run: async (driver) => {
     for (const humanOn of SIDES) {
-      const before: Array<Message> = []
-      const after: Array<Message> = []
-      const filtered: Array<Array<string>> = []
-      const live: Array<Array<string>> = []
-      const seen: Array<unknown> = []
+      const before: Message[] = []
+      const after: Message[] = []
+      const filtered: string[][] = []
+      const live: string[][] = []
+      const seen: unknown[] = []
       const liveIds = (state: ThreadState) => (state.execution?.messageHistory ?? []).map((message) => message.id)
       const hooks = [
         defineHook({
@@ -45,7 +47,9 @@ export const M1: Scenario = {
           hook: "tool_call_done",
           id: "after_tool",
           execute: async (state, toolCall) => {
-            if (toolCall.id === "c_inject") live.push(liveIds(state))
+            if (toolCall.id === "c_inject") {
+              live.push(liveIds(state))
+            }
           },
         }),
       ]
@@ -108,7 +112,7 @@ export const M2: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      const calls: Array<unknown> = []
+      const calls: unknown[] = []
       const record =
         (id: string) =>
         async (state: ThreadState, message: Message, context: HookExecutionContext): Promise<Message> => {
@@ -191,8 +195,8 @@ export const M9: Scenario = {
     // filter_messages sees for the request of the same execution, so a stale or invented execution cannot pass.
     for (const humanOn of SIDES) {
       const { human, model } = rolesFor(humanOn)
-      const created: Array<[string, string | null, string | null]> = []
-      const requests: Array<string | null> = []
+      const created: [string, string | null, string | null][] = []
+      const requests: (string | null)[] = []
       let toolFlow: string | undefined
       const record =
         (id: string) =>
@@ -277,10 +281,10 @@ export const M3: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      const created: Array<string | null> = []
-      const filtered: Array<Array<unknown>> = []
-      const prefiltered: Array<Array<unknown>> = []
-      const reads: Array<unknown> = []
+      const created: (string | null)[] = []
+      const filtered: unknown[][] = []
+      const prefiltered: unknown[][] = []
+      const reads: unknown[] = []
       const hooks = [
         defineHook({
           hook: "before_create_message",
@@ -320,9 +324,11 @@ export const M3: Scenario = {
           execute: async (state: ThreadState) => {
             const loud = await state.injectMessage({ role: human, content: "loud note" })
             const quiet = await state.injectMessage({ role: human, content: "quiet note", silent: true })
-            reads.push([loud.silent, quiet.silent])
-            reads.push(contents((await state.getMessages({ order: "asc" })).messages))
-            reads.push(contents((await state.getMessages({ order: "asc", includeSilent: true })).messages))
+            reads.push(
+              [loud.silent, quiet.silent],
+              contents((await state.getMessages({ order: "asc" })).messages),
+              contents((await state.getMessages({ order: "asc", includeSilent: true })).messages),
+            )
             return ok("injected")
           },
         }),

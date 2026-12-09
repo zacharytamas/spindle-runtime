@@ -14,10 +14,10 @@ export interface RecordedDecision {
 export type DecisionStep = DecisionResult | ((call: RecordedDecision) => DecisionResult | Promise<DecisionResult>)
 
 export class ScriptedDecisionProvider {
-  readonly requests: Array<RecordedDecision> = []
-  private readonly steps: Array<DecisionStep>
+  readonly requests: RecordedDecision[] = []
+  private readonly steps: DecisionStep[]
 
-  constructor(steps: ReadonlyArray<DecisionStep>) {
+  constructor(steps: readonly DecisionStep[]) {
     this.steps = [...steps]
   }
 
@@ -30,7 +30,9 @@ export class ScriptedDecisionProvider {
       const recorded = { config: { ...config }, request: { ...structuredClone(data), ...(signal && { signal }) } }
       this.requests.push(recorded)
       const step = this.steps.shift()
-      if (step === undefined) throw new Error("The decision script has no step left")
+      if (step === undefined) {
+        throw new Error("The decision script has no step left")
+      }
       const result = typeof step === "function" ? await step(recorded) : step
       // The script supplies the answer for this invocation's questions, including intentionally unsafe receipts.
       return result as DecisionResult<Q>

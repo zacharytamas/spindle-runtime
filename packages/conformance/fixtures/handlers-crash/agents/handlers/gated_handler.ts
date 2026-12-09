@@ -12,8 +12,12 @@ export default defineHandler({
       fs.writeFileSync(path.join(dir, `handler-entered-${label}`), "")
       if (fs.existsSync(path.join(dir, `hold-${label}`))) {
         while (!fs.existsSync(path.join(dir, `release-${label}`))) {
-          if (state.execution?.abortSignal.aborted) break
-          await new Promise((resolve) => setTimeout(resolve, 10))
+          if (state.execution?.abortSignal.aborted) {
+            break
+          }
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 10)
+          })
         }
       }
     }

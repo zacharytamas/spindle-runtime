@@ -25,5 +25,5 @@ export const __meta = {
   packageId: "standardagent-prerelease",
   version: "1.2.3-beta.1+build.5",
   entryAgents: ["opener"],
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
 }

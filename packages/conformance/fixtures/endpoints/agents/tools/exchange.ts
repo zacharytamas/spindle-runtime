@@ -1,4 +1,5 @@
 import { defineTool } from "@standardagents/spec"
+
 export default defineTool({
   description: "Read the endpoint's value and replace it",
   execute: async (state) => {

@@ -1,41 +1,38 @@
-import {
-  type AgentDefinition,
-  defineAgent,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type HandlerDefinition,
-  type ModelDefinition,
-  type PromptDefinition,
-  type ThreadState,
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type {
+  AgentDefinition,
+  HandlerDefinition,
+  ModelDefinition,
+  PromptDefinition,
+  ThreadState,
 } from "@standardagents/spec"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
-import { type HandlerProject, type HandlerSetup, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import { handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import type { HandlerProject, HandlerSetup } from "#conformance/scenarios/handlers/fixtures.ts"
 import { ok, quiet } from "#conformance/scenarios/harness.ts"
 import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export interface PackedProject {
   readonly packageId: string
-  readonly entryAgents?: ReadonlyArray<string>
-  readonly agents?: ReadonlyArray<AgentDefinition>
-  readonly prompts?: ReadonlyArray<PromptDefinition>
-  readonly models?: ReadonlyArray<ModelDefinition>
+  readonly entryAgents?: readonly string[]
+  readonly agents?: readonly AgentDefinition[]
+  readonly prompts?: readonly PromptDefinition[]
+  readonly models?: readonly ModelDefinition[]
   readonly tools?: Project["tools"]
   readonly hooks?: Project["hooks"]
   readonly handlers?: Readonly<Record<string, HandlerDefinition>>
 }
 
 export interface DirectProject extends HandlerProject {
-  readonly packages?: ReadonlyArray<PackedProject>
+  readonly packages?: readonly PackedProject[]
 }
 
 export interface DirectSetup extends Omit<HandlerSetup, "sideA" | "sideB"> {
   readonly sideA?: HandlerSetup["sideA"]
   readonly sideB?: HandlerSetup["sideB"]
   readonly prompt?: Partial<PromptDefinition>
-  readonly models?: ReadonlyArray<ModelDefinition>
-  readonly packages?: ReadonlyArray<PackedProject>
+  readonly models?: readonly ModelDefinition[]
+  readonly packages?: readonly PackedProject[]
   readonly agentName?: string
 }
 
@@ -114,7 +111,7 @@ export const raceGate = async (opened: Promise<void>, pending: Promise<unknown>,
   ])
 }
 
-export const storageHooks = (fired: Array<string>) => [
+export const storageHooks = (fired: string[]) => [
   defineHook({
     hook: "tool_call_started",
     id: "de_t_started",
@@ -166,7 +163,7 @@ export const STORAGE_HOOK_IDS = [
 export const promptAgent = (
   name: string,
   provider: ScriptedProvider,
-  options: { readonly includeChat?: boolean; readonly side?: "a" | "b"; readonly tools?: Array<string> } = {},
+  options: { readonly includeChat?: boolean; readonly side?: "a" | "b"; readonly tools?: string[] } = {},
 ) => {
   const modelName = `${name}_model`
   const promptName = `${name}_prompt`

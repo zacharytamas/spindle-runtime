@@ -55,8 +55,8 @@ const THREAD: RuntimeRoute = { method: "GET", pattern: [], key: "GET", access: "
 // Client API section 9: PATCH {prefix}/threads/{threadId}.
 const UPDATE: RuntimeRoute = { method: "PATCH", pattern: [], key: "PATCH", access: "authenticated", runtime: "update" }
 
-// Client API sections 5 and 6: the routes directly below {prefix}, outside any thread. Each is authenticated.
-const CLIENT = { "GET agents": "agents", "POST threads": "create" } as const
+// Client API sections 5, 6, and 7: the routes directly below {prefix}, outside any thread. Each is authenticated.
+const CLIENT = { "GET agents": "agents", "POST threads": "create", "GET threads": "list" } as const
 export type ClientRoute = (typeof CLIENT)[keyof typeof CLIENT]
 export const clientRoute = (method: string, pathname: string, prefix: string): ClientRoute | undefined => {
   if (!pathname.startsWith(`${prefix}/`)) {

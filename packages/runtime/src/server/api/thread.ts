@@ -42,13 +42,25 @@ const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector)
 })
 
 // Rule 13: a record whose stable identifiers hold a classified value is refused.
-const publishable = Effect.fnUntraced(function* (thread: Thread) {
+export const publishable = Effect.fnUntraced(function* (thread: Thread) {
   const project = yield* threadProjector(thread.id)
   const identifiers = [thread.id, thread.agentId, thread.parentId, thread.owner]
   if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) {
     return yield* new Unpublishable()
   }
   return project
+})
+
+// Rules 8, 11, and 13: the stored row's fields that a read and a listing entry share. user_id is the owner, created_at
+// is whole seconds, and terminated stays microseconds.
+export const threadFields = (thread: Thread, project: Projector) => ({
+  id: thread.id,
+  agent_id: thread.agentId,
+  user_id: thread.owner,
+  tags: thread.tags.map(project.text),
+  parent: thread.parentId,
+  terminated: thread.terminated === null ? null : microseconds(thread.terminated),
+  created_at: wholeSeconds(thread.createdAt),
 })
 
 // Client API section 8 and design note rules 8, 11, 12, and 16: the stored row, read the same on a terminated thread.
@@ -58,15 +70,7 @@ export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
   const project = yield* publishable(thread)
   const { state, since, reason } = thread.status
   const body = {
-    thread: {
-      id: thread.id,
-      agent_id: thread.agentId,
-      user_id: thread.owner,
-      tags: thread.tags.map(project.text),
-      parent: thread.parentId,
-      terminated: thread.terminated === null ? null : microseconds(thread.terminated),
-      created_at: wholeSeconds(thread.createdAt),
-    },
+    thread: threadFields(thread, project),
     agent: yield* agentOf(thread, project),
     status: { state, since: microseconds(since), reason },
   }

@@ -1,4 +1,5 @@
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
 import {
@@ -9,16 +10,8 @@ import {
   usingDirectPeer,
 } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
-import {
-  attempt,
-  gate,
-  history,
-  ok,
-  quiet,
-  type Scenario,
-  sideOf,
-  waitForAdmission,
-} from "#conformance/scenarios/harness.ts"
+import { attempt, gate, history, ok, quiet, sideOf, sleep, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const runValidationAndTermination = async (driver: RuntimeDriver) => {
@@ -39,7 +32,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
     hook: "filter_messages",
     id: "slow_run_agent",
     execute: async (state, messages) => {
-      await new Promise((resolve) => setTimeout(resolve, 180))
+      await sleep(180)
       expiredHookTag = await attempt(() => state.runAgent("helper"))
       lateDone.release()
       return messages
@@ -78,7 +71,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
       expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
       await lateDone.opened
       expect(expiredHookTag).toBe("HookExpired")
-      expect(await attempt(() => savedToolHandle?.runAgent("helper"))).toMatch(/^(HandleExpired|ExecutionEnded)$/)
+      expect(await attempt(() => savedToolHandle?.runAgent("helper"))).toMatch(/^(?:HandleExpired|ExecutionEnded)$/u)
 
       // Rule 55: terminated thread rejects handles created before and after termination without queuing.
       const beforeTerm = await session.state(thread)
@@ -133,9 +126,10 @@ const runAtRestAndPackedNamespace = async (driver: RuntimeDriver) => {
 
       // Rule 56: runAgent resolves Promise<void> immediately after commit without waiting for completion.
       let resolvedBeforeRelease = false
-      const trigger = rest.runAgent("finalizer").then(() => {
+      const trigger = (async () => {
+        await rest.runAgent("finalizer")
         resolvedBeforeRelease = true
-      })
+      })()
       try {
         await trigger
         await enteredFinalizer.opened
@@ -221,7 +215,7 @@ export const DE09: Scenario = {
   requirements: [],
   run: async (driver) => {
     // Part 1: Tool queues a message, then runAgent("one"), then runAgent("two") -> strict FIFO, pause before agent entry.
-    const order: Array<string> = []
+    const order: string[] = []
     const primaryProvider = new ScriptedProvider([
       { toolCalls: [{ id: "c_sched", name: "schedule_agents", arguments: {} }] },
       (req) => {
@@ -290,7 +284,7 @@ export const DE09: Scenario = {
     const release = gate()
     let inFlight = 0
     let overlapped = false
-    const extOrder: Array<string> = []
+    const extOrder: string[] = []
     const hold = gatedTool(entered, release, () => {
       inFlight += 1
       extOrder.push("primary-tool-start")
@@ -305,7 +299,9 @@ export const DE09: Scenario = {
     ])
     const extTargetProvider = new ScriptedProvider([
       () => {
-        if (inFlight > 0) overlapped = true
+        if (inFlight > 0) {
+          overlapped = true
+        }
         extOrder.push("target-ran")
         return { text: "target-finished" }
       },
@@ -354,8 +350,8 @@ export const DE10: Scenario = {
   name: "DE10 (rule 59) runAgent targeting a handler-only agent settles handler_idle on empty queue and keeps the override active for a following queued message",
   requirements: [],
   run: async (driver) => {
-    const receivedSingle: Array<string | null> = []
-    const receivedDual: Array<string> = []
+    const receivedSingle: (string | null)[] = []
+    const receivedDual: string[] = []
     const single_handler = handlerOf(async (state, message) => {
       receivedSingle.push(message.content)
       await state.setValue("handled_by", "single_handler")
@@ -411,10 +407,11 @@ export const DE10: Scenario = {
           release.release()
         }
         await running
-        await waitForAdmission(
-          async () =>
-            (await peer.inspect(thread)).status.state === "idle" && (await peer.inspect(thread)).queue.length === 0,
-        )
+        // One inspection, so idle and the empty queue hold at the same moment.
+        await waitForAdmission(async () => {
+          const { status, queue } = await peer.inspect(thread)
+          return status.state === "idle" && queue.length === 0
+        })
         expect(receivedSingle).toEqual(["for-single"])
         expect(receivedDual).toEqual(["a:for-dual", "b:from-dual-a"])
         expect((await peer.inspect(thread)).values).toMatchObject({ handled_by: "single_handler" })

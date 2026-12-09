@@ -18,7 +18,7 @@ class Unpublishable extends Data.TaggedError("Unpublishable") {}
 const MAX_PAGE = 1000
 
 // Rule 9: a count is a decimal safe integer, or 400.
-const countOf = (query: URLSearchParams, name: string, fallback: number) => {
+export const countOf = (query: URLSearchParams, name: string, fallback: number) => {
   const given = query.get(name)
   return given === null
     ? Effect.succeed(fallback)

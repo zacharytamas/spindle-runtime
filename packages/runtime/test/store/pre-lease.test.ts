@@ -63,6 +63,7 @@ describe("server lease format boundary", () => {
           { migration_id: 24, name: "server_lease" },
           { migration_id: 25, name: "owners" },
           { migration_id: 26, name: "message_order" },
+          { migration_id: 27, name: "listing" },
           { migration_id: 28, name: "client_send" },
         ])
         expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name = 'spindle_migrations'`)).toEqual(

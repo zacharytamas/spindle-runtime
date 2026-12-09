@@ -1,5 +1,6 @@
 import { defineTool } from "@standardagents/spec"
 import { read } from "../../gate.ts"
+
 export default defineTool({
   description: "Report a generated marker from the test gate",
   execute: async (state) => {

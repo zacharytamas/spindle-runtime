@@ -9,4 +9,9 @@ export const tools = {
     throw new Error("network: the registry is unreachable")
   },
 }
-export const __meta = { packageId: "standardagent-colon", version: "1.0.0", entryAgents: [], packedAt: 1764028800000 }
+export const __meta = {
+  packageId: "standardagent-colon",
+  version: "1.0.0",
+  entryAgents: [],
+  packedAt: 1_764_028_800_000,
+}

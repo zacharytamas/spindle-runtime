@@ -1,4 +1,5 @@
 import { defineHook } from "@standardagents/spec"
+
 export default defineHook({
   id: "keeper_init",
   hook: "after_thread_created",

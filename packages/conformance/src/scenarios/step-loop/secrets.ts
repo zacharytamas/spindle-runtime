@@ -1,27 +1,9 @@
-import {
-  defineHook,
-  definePrompt,
-  defineProvider,
-  defineTool,
-  type Message,
-  type PromptDefinition,
-  ProviderError,
-  providerEnv,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, definePrompt, defineProvider, defineTool, ProviderError, providerEnv } from "@standardagents/spec"
+import type { Message, PromptDefinition, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import {
-  callsOf,
-  firstToolResult,
-  history,
-  holding,
-  ok,
-  type Scenario,
-  type Setup,
-  toolResults,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { callsOf, firstToolResult, history, holding, ok, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S26: Scenario = {
@@ -45,7 +27,7 @@ export const S26: Scenario = {
         execute: async () => ok("unused"),
       }),
     }
-    const cases: Array<[PromptDefinition["variables"], NonNullable<Setup["tools"]>]> = [
+    const cases: [PromptDefinition["variables"], NonNullable<Setup["tools"]>][] = [
       [[{ name: "API_TOKEN", type: "secret", required: true, description: "Token" }], {}],
       [undefined, {}],
       [[{ name: "API_TOKEN", type: "text", required: true, description: "Token" }], declaresSecret],
@@ -131,7 +113,7 @@ export const S26d: Scenario = {
       }),
     }
     const keyed = new ScriptedProvider([{ text: "never" }])
-    const refusedCases: Array<[string, Setup, RegExp]> = [
+    const refusedCases: [string, Setup, RegExp][] = [
       [
         "a tool entry gives the secret variable another value",
         {
@@ -146,7 +128,7 @@ export const S26d: Scenario = {
             tools: [{ name: "reads_token", env: { API_TOKEN: "decoy" } }],
           } as Partial<PromptDefinition>,
         },
-        /^Prompt assistant interpolates variable API_TOKEN, which a declaration or the provider config marks secret/,
+        /^Prompt assistant interpolates variable API_TOKEN, which a declaration or the provider config marks secret/u,
       ],
       [
         "the provider config reads the variable as a secret and the agent gives it a value",
@@ -165,7 +147,7 @@ export const S26d: Scenario = {
             variables: [{ name: "SERVICE_KEY", type: "text", required: true, description: "Key" }],
           } as Partial<PromptDefinition>,
         },
-        /^Prompt assistant interpolates variable SERVICE_KEY, which a declaration or the provider config marks secret/,
+        /^Prompt assistant interpolates variable SERVICE_KEY, which a declaration or the provider config marks secret/u,
       ],
     ]
     for (const [label, setup, message] of refusedCases) {
@@ -236,7 +218,7 @@ export const S26e: Scenario = {
         const outcome = await session.send(thread, "go")
         expect([outcome.status, outcome.reason]).toEqual(["failed", "fatal_error"])
         expect(outcome.error?.message).toMatch(
-          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/,
+          /^Prompt assistant interpolates variable DISPLAY, whose value comes from/u,
         )
         expect(holding(outcome, instance.DISPLAY)).toEqual([])
       },
@@ -296,7 +278,7 @@ export const S26f: Scenario = {
   requirements: [],
   run: async (driver) => {
     const marker = "INJECT-MARKER-3d1"
-    const written: Array<Message> = []
+    const written: Message[] = []
     const tools = {
       scribe: defineTool({
         description: "Writes into the thread",
@@ -574,8 +556,9 @@ export const S26b: Scenario = {
           "floor [redacted] short Q7z blank[        ]",
           { error_code: "denied", error_data: { quoted: "[redacted]", nested: ["[redacted]", "Q7z"], count: 7 } },
         ])
-        for (const secret of [instance.FLOOR_TOKEN, instance.QUOTED_TOKEN])
+        for (const secret of [instance.FLOOR_TOKEN, instance.QUOTED_TOKEN]) {
           expect(holding([stored, provider.requests, outcome], secret)).toEqual([])
+        }
       },
       { instanceEnv: instance },
     )

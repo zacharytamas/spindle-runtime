@@ -5,18 +5,25 @@
 // "done", and anything else gets "ack: " and the texts of the trailing user messages.
 import fs from "node:fs"
 import path from "node:path"
-import { defineModel, type LLMProviderInterface, type ProviderRequest } from "@standardagents/spec"
+import { defineModel } from "@standardagents/spec"
+import type { LLMProviderInterface, ProviderRequest } from "@standardagents/spec"
 
 const gate = () => {
   const dir = process.env.SPINDLE_GATE_DIR
-  if (dir === undefined) throw new Error("SPINDLE_GATE_DIR is not set")
+  if (dir === undefined) {
+    throw new Error("SPINDLE_GATE_DIR is not set")
+  }
   return dir
 }
 
 const wait = async (file: string, signal: AbortSignal | undefined) => {
   while (!fs.existsSync(file)) {
-    if (signal?.aborted === true) throw new Error("the request was aborted")
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    if (signal?.aborted === true) {
+      throw new Error("the request was aborted")
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10)
+    })
   }
 }
 
@@ -27,14 +34,17 @@ const textOf = (content: unknown) => (typeof content === "string" ? content : JS
 const answer = (request: ProviderRequest) => {
   const history = request.messages.filter((message) => message.role !== "system")
   const last = history.at(-1)
-  if (last?.role === "tool") return { text: "done", calls: [] }
+  if (last?.role === "tool") {
+    return { text: "done", calls: [] }
+  }
   if (last?.role === "user" && typeof last.content === "string" && last.content.startsWith("call:")) {
-    const calls = JSON.parse(last.content.slice("call:".length)) as Array<{ name: string; arguments: object }>
+    const calls = JSON.parse(last.content.slice("call:".length)) as { name: string; arguments: object }[]
     return { text: null, calls }
   }
-  const trailing: Array<string> = []
-  for (let index = history.length - 1; index >= 0 && history[index]?.role === "user"; index--)
+  const trailing: string[] = []
+  for (let index = history.length - 1; index >= 0 && history[index]?.role === "user"; index--) {
     trailing.unshift(textOf(history[index]?.content))
+  }
   return { text: `ack: ${trailing.join(" | ")}`, calls: [] }
 }
 
@@ -54,7 +64,9 @@ const provider: LLMProviderInterface = {
     }
     const { text, calls } = answer(request)
     return (async function* () {
-      if (text !== null) yield { type: "content-delta" as const, delta: text }
+      if (text !== null) {
+        yield { type: "content-delta" as const, delta: text }
+      }
       for (const [index, call] of calls.entries()) {
         const id = `call-${process.pid}-${n}-${index}`
         yield { type: "tool-call-start" as const, id, name: call.name }

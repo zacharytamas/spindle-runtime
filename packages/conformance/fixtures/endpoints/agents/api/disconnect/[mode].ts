@@ -1,5 +1,6 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
 import { mark, markSync, wait } from "../../../gate.ts"
+
 export default defineThreadEndpoint(
   async (req, state, params) => {
     req.signal.addEventListener(
@@ -29,7 +30,9 @@ export default defineThreadEndpoint(
       )
     }
     const write = async () => {
-      if (params.mode === "admitted") return state.injectMessage({ role: "user", content: "write held in hook" })
+      if (params.mode === "admitted") {
+        return state.injectMessage({ role: "user", content: "write held in hook" })
+      }
       await mark("entered")
       await wait("release")
       return state.setValue("late", true)

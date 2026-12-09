@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import process from "node:process"
-import { Result, Schema, type SchemaAST } from "effect"
+import { Result, Schema } from "effect"
+import type { SchemaAST } from "effect"
 
 export const MAX_REQUIREMENTS_PER_TEST = 8
 
@@ -12,8 +13,8 @@ const LedgerEntry = Schema.Struct({
   reason: Schema.String,
 })
 
-const Ledger = Schema.Record(Schema.String, LedgerEntry)
-export type Ledger = typeof Ledger.Type
+const LedgerSchema = Schema.Record(Schema.String, LedgerEntry)
+export type Ledger = typeof LedgerSchema.Type
 
 const Requirements = Schema.Array(Schema.Struct({ id: Schema.String }))
 
@@ -34,22 +35,25 @@ const decode =
   (input: unknown): Result.Result<S["Type"], string> =>
     Result.mapError(
       Schema.decodeUnknownResult(schema, options)(input),
-      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/g, " ")}`,
+      (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`,
     )
 
-export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "error" })
+export const decodeLedger = decode(LedgerSchema, "ledger.json", { onExcessProperty: "error" })
 
-export const duplicateKeys = (json: string): Array<string> => {
-  const duplicates: Array<string> = []
-  const frames: Array<{ readonly path: string; readonly seen: Set<string>; last: string }> = []
-  for (const [token, key, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/g)) {
+export const duplicateKeys = (json: string): string[] => {
+  const duplicates: string[] = []
+  const frames: { readonly path: string; readonly seen: Set<string>; last: string }[] = []
+  for (const [token, key, colon] of json.matchAll(/(?<key>"(?:[^"\\]|\\.)*")(?<colon>\s*:)?|[{}[\]]/gu)) {
     const frame = frames.at(-1)
     if (token === "{" || token === "[") {
       frames.push({ path: frame === undefined ? "" : `${frame.path}${frame.last}.`, seen: new Set(), last: "" })
-    } else if (token === "}" || token === "]") frames.pop()
-    else if (frame !== undefined && key !== undefined && colon !== undefined) {
+    } else if (token === "}" || token === "]") {
+      frames.pop()
+    } else if (frame !== undefined && key !== undefined && colon !== undefined) {
       const name: string = JSON.parse(key)
-      if (frame.seen.has(name)) duplicates.push(`${frame.path}${name}`)
+      if (frame.seen.has(name)) {
+        duplicates.push(`${frame.path}${name}`)
+      }
       frame.seen.add(name)
       frame.last = name
     }
@@ -62,54 +66,81 @@ const slashes = (file: string) => file.replaceAll("\\", "/")
 export const testStatuses = (
   report: typeof VitestReport.Type,
   root: string,
-): ReadonlyMap<string, ReadonlyArray<string>> => {
-  const statuses = new Map<string, Array<string>>()
+): ReadonlyMap<string, readonly string[]> => {
+  const statuses = new Map<string, string[]>()
   const add = (name: string, status: string) => statuses.set(name, [...(statuses.get(name) ?? []), status])
   for (const file of report.testResults) {
     const relative = path.posix.relative(slashes(root), slashes(file.name))
-    if (file.status === "failed") add(relative, "failed")
-    for (const test of file.assertionResults)
+    if (file.status === "failed") {
+      add(relative, "failed")
+    }
+    for (const test of file.assertionResults) {
       add([relative, ...test.ancestorTitles, test.title].join(" > "), test.status)
+    }
   }
   return statuses
 }
 
+const checkEntry = (
+  id: string,
+  entry: Ledger[string],
+  known: ReadonlySet<string>,
+  tests: ReadonlyMap<string, readonly string[]>,
+  citations: Map<string, number>,
+  problems: string[],
+): void => {
+  if (!known.has(id)) {
+    problems.push(`${id} is stale because requirements.json does not contain it`)
+    return
+  }
+  const claimsCoverage = entry.status === "covered" || entry.status === "partial"
+  if (claimsCoverage && entry.tests.length === 0) {
+    problems.push(`${id} is ${entry.status} but names no test`)
+  }
+  if (entry.status !== "covered" && entry.status !== "planned" && entry.reason.trim() === "") {
+    problems.push(`${id} is ${entry.status} but gives no reason`)
+  }
+  for (const test of entry.tests) {
+    citations.set(test, (citations.get(test) ?? 0) + 1)
+    if (claimsCoverage && test.toLowerCase().startsWith("packages/conformance/test/")) {
+      problems.push(`${id} is covered by a test of the ledger tool, not of the runtime: ${test}`)
+    }
+    const statuses = tests.get(test)
+    if (statuses === undefined) {
+      problems.push(`${id} names a test that does not exist: ${test}`)
+    } else if (statuses.length > 1) {
+      problems.push(`${id} names a test that ${statuses.length} tests share: ${test}`)
+    } else if (statuses[0] !== "passed") {
+      problems.push(`${id} names a test that did not pass (${statuses[0]}): ${test}`)
+    }
+  }
+}
+
 export const checkLedger = (
-  requirementIds: ReadonlyArray<string>,
+  requirementIds: readonly string[],
   ledger: Ledger,
-  tests: ReadonlyMap<string, ReadonlyArray<string>>,
-): Array<string> => {
-  const problems: Array<string> = []
+  tests: ReadonlyMap<string, readonly string[]>,
+): string[] => {
+  const problems: string[] = []
   for (const [test, statuses] of tests) {
-    if (statuses.includes("failed")) problems.push(`${test} failed in the Vitest report`)
+    if (statuses.includes("failed")) {
+      problems.push(`${test} failed in the Vitest report`)
+    }
   }
   const known = new Set(requirementIds)
   for (const id of requirementIds) {
-    if (!Object.hasOwn(ledger, id)) problems.push(`${id} has no ledger entry`)
+    if (!Object.hasOwn(ledger, id)) {
+      problems.push(`${id} has no ledger entry`)
+    }
   }
   const citations = new Map<string, number>()
   for (const [id, entry] of Object.entries(ledger)) {
-    if (!known.has(id)) {
-      problems.push(`${id} is stale because requirements.json does not contain it`)
-      continue
-    }
-    const claimsCoverage = entry.status === "covered" || entry.status === "partial"
-    if (claimsCoverage && entry.tests.length === 0) problems.push(`${id} is ${entry.status} but names no test`)
-    if (entry.status !== "covered" && entry.status !== "planned" && entry.reason.trim() === "")
-      problems.push(`${id} is ${entry.status} but gives no reason`)
-    for (const test of entry.tests) {
-      citations.set(test, (citations.get(test) ?? 0) + 1)
-      if (claimsCoverage && test.toLowerCase().startsWith("packages/conformance/test/"))
-        problems.push(`${id} is covered by a test of the ledger tool, not of the runtime: ${test}`)
-      const statuses = tests.get(test)
-      if (statuses === undefined) problems.push(`${id} names a test that does not exist: ${test}`)
-      else if (statuses.length > 1) problems.push(`${id} names a test that ${statuses.length} tests share: ${test}`)
-      else if (statuses[0] !== "passed") problems.push(`${id} names a test that did not pass (${statuses[0]}): ${test}`)
-    }
+    checkEntry(id, entry, known, tests, citations, problems)
   }
   for (const [test, count] of citations) {
-    if (count > MAX_REQUIREMENTS_PER_TEST)
+    if (count > MAX_REQUIREMENTS_PER_TEST) {
       problems.push(`${test} is named by ${count} requirement ids, more than ${MAX_REQUIREMENTS_PER_TEST}`)
+    }
   }
   return problems
 }
@@ -123,7 +154,9 @@ if (import.meta.main) {
   const conformance = path.join(import.meta.dirname, "..")
   const read = (file: string) => fs.readFileSync(file, "utf8")
   const orExit = <A>(result: Result.Result<A, string>): A => {
-    if (Result.isSuccess(result)) return result.success
+    if (Result.isSuccess(result)) {
+      return result.success
+    }
     console.error(result.failure)
     process.exit(1)
   }
@@ -141,7 +174,9 @@ if (import.meta.main) {
     ...checkLedger(requirementIds, ledger, tests),
   ]
   if (problems.length > 0) {
-    for (const problem of problems) console.error(problem)
+    for (const problem of problems) {
+      console.error(problem)
+    }
     console.error(`ledger failed, ${problems.length} problems`)
     process.exit(1)
   }

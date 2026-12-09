@@ -1,17 +1,10 @@
-import { defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { DriverRunOutcome } from "#conformance/RuntimeDriver.ts"
-import {
-  firstToolResult,
-  ok,
-  runTurn,
-  type Scenario,
-  shape,
-  stubTool,
-  toolResults,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { firstToolResult, ok, runTurn, shape, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S17: Scenario = {
@@ -163,12 +156,12 @@ export const S19: Scenario = {
   name: "S19 counts maxSteps per side and per turn and exposes the counters to tools",
   requirements: ["d80e4c71", "bc5ba253", "c5ab8a06", "ffcb95d1", "77517ef7", "5c3c3e89", "0700c380", "903da2e2"],
   run: async (driver) => {
-    const probes: Array<unknown> = []
+    const probes: unknown[] = []
     const tools = {
       probe: defineTool({
         description: "Report execution state",
         execute: async (state: ThreadState) => {
-          const execution = state.execution
+          const { execution } = state
           probes.push([
             execution?.currentSide,
             execution?.promptPath,

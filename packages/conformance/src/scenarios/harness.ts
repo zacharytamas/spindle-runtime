@@ -1,34 +1,26 @@
-import {
-  type AgentDefinition,
-  defineAgent,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type Message,
-  type ModelDefinition,
-  type PromptDefinition,
-  type ProviderMessage,
-} from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AgentDefinition, Message, ModelDefinition, PromptDefinition, ProviderMessage } from "@standardagents/spec"
+import { Function } from "effect"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession, SendOptions } from "#conformance/RuntimeDriver.ts"
 import type { RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export interface Scenario {
   readonly name: string
   // The requirement ids, without the page prefix, that the scenario proves. The ledger holds the full ids.
-  readonly requirements: ReadonlyArray<string>
+  readonly requirements: readonly string[]
   readonly run: (driver: RuntimeDriver) => Promise<void>
 }
 
 export interface Setup {
   readonly provider: ScriptedProvider
   readonly prompt?: Partial<PromptDefinition>
-  readonly prompts?: ReadonlyArray<PromptDefinition>
+  readonly prompts?: readonly PromptDefinition[]
   readonly side?: Partial<AgentDefinition["sideA"]>
   readonly agent?: Partial<AgentDefinition>
-  readonly agents?: ReadonlyArray<AgentDefinition>
+  readonly agents?: readonly AgentDefinition[]
   readonly humanOn?: "a" | "b"
   readonly model?: Partial<ModelDefinition>
-  readonly models?: ReadonlyArray<ModelDefinition>
+  readonly models?: readonly ModelDefinition[]
   readonly tools?: Project["tools"]
   readonly hooks?: Project["hooks"]
 }
@@ -117,25 +109,30 @@ export const quiet = <A>(promise: Promise<A>): Promise<A> => {
 }
 
 export const gate = () => {
-  let release: () => void = () => {}
+  let release: () => void = Function.constVoid
   const opened = new Promise<void>((resolve) => {
     release = resolve
   })
   return { release, opened }
 }
 
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+
 export const ok = (result: string) => ({ status: "success" as const, result })
 
 export const callsOf = (message: Message | undefined) =>
-  JSON.parse(message?.tool_calls ?? "[]") as Array<{
+  JSON.parse(message?.tool_calls ?? "[]") as {
     id: string
     type: string
     function: { name: string; arguments: string }
-  }>
+  }[]
 
 // Every key and string inside a value, and inside each string that holds JSON, so that a search finds a value under
 // any field and inside a JSON column, decoded.
-const stringsIn = (value: unknown): Array<string> => {
+const stringsIn = (value: unknown): string[] => {
   if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value)
@@ -144,24 +141,29 @@ const stringsIn = (value: unknown): Array<string> => {
       return [value]
     }
   }
-  if (typeof value !== "object" || value === null) return []
+  if (typeof value !== "object" || value === null) {
+    return []
+  }
   return Object.entries(value).flatMap(([key, member]) => [key, ...stringsIn(member)])
 }
 
 export const holding = (value: unknown, secret: string) => stringsIn(value).filter((text) => text.includes(secret))
 
-export const shape = (messages: ReadonlyArray<Message>) =>
+export const shape = (messages: readonly Message[]) =>
   messages.map((message) => [message.role, message.role === "tool" ? message.tool_call_id : message.content])
 
 export const history = (request: RecordedRequest | undefined) =>
   (request?.messages ?? []).filter((message) => message.role !== "system")
 
-export const sideOf = (message: ProviderMessage) =>
-  message.role === "assistant"
-    ? ["assistant", message.content ?? null, (message.toolCalls ?? []).map((call) => call.id)]
-    : message.role === "tool"
-      ? ["tool", message.toolCallId]
-      : [message.role, message.content]
+export const sideOf = (message: ProviderMessage) => {
+  if (message.role === "assistant") {
+    return ["assistant", message.content ?? null, (message.toolCalls ?? []).map((call) => call.id)]
+  }
+  if (message.role === "tool") {
+    return ["tool", message.toolCallId]
+  }
+  return [message.role, message.content]
+}
 
 export const counter = () => {
   let count = 0
@@ -187,15 +189,17 @@ export const rolesFor = (humanOn: "a" | "b") =>
 export const stubTool = (description: string, result: string) =>
   defineTool({ description, execute: async () => ok(result) })
 
-export const toolResults = <M extends { readonly role: string }>(messages: ReadonlyArray<M>) =>
+export const toolResults = <M extends { readonly role: string }>(messages: readonly M[]) =>
   messages.filter((message) => message.role === "tool")
-export const firstToolResult = (messages: ReadonlyArray<Message>) => messages.find((message) => message.role === "tool")
+export const firstToolResult = (messages: readonly Message[]) => messages.find((message) => message.role === "tool")
 
 // Give asynchronous admissions the same bounded wait before inspecting the outcome.
 export const waitForAdmission = async (admitted: () => Promise<boolean>) => {
   for (let tries = 0; tries < 500; tries++) {
-    if (await admitted()) return
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    if (await admitted()) {
+      return
+    }
+    await sleep(10)
   }
   throw new Error("Admission did not happen within 500 polls")
 }

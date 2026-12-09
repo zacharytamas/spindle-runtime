@@ -1,4 +1,5 @@
-import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ExecutionState, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import {
   callsOf,
@@ -6,11 +7,11 @@ import {
   gate,
   history,
   ok,
-  type Scenario,
   SIDES,
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { noop } from "#conformance/scenarios/queue/fixtures.ts"
@@ -29,7 +30,7 @@ export const Q11: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       let execution: ExecutionState | null = null
-      const ran: Array<string> = []
+      const ran: string[] = []
       const held = gate()
       const release = gate()
       const keep = defineHook({
@@ -97,7 +98,7 @@ export const Q12: Scenario = {
       const release = gate()
       let finished = false
       let execution: ExecutionState | null = null
-      const observed: Array<unknown> = []
+      const observed: unknown[] = []
       // The tool exposes its execution, so that the test calls stop while the tool runs. A watching tool also ends
       // when the abort signal fires, and stop does not fire it.
       const hold = defineTool({
@@ -107,14 +108,19 @@ export const Q12: Scenario = {
           const signal = state.execution?.abortSignal
           held.release()
           await (watching
-            ? Promise.race([release.opened, new Promise((resolve) => signal?.addEventListener("abort", resolve))])
+            ? Promise.race([
+                release.opened,
+                new Promise((resolve) => {
+                  signal?.addEventListener("abort", resolve)
+                }),
+              ])
             : release.opened)
           observed.push({ stopped: state.execution?.stopped, aborted: signal?.aborted })
           finished = true
           return ok("held")
         },
       })
-      const ran: Array<string> = []
+      const ran: string[] = []
       const second = defineTool({
         description: "Record that it ran",
         execute: async () => {
@@ -170,7 +176,9 @@ export const Q18: Scenario = {
       hook: "before_create_message",
       id: "stop_before_create",
       execute: async (state, message) => {
-        if (message.metadata?.queued === true) state.execution?.stop()
+        if (message.metadata?.queued === true) {
+          state.execution?.stop()
+        }
         return message
       },
     })
@@ -178,7 +186,9 @@ export const Q18: Scenario = {
       hook: "after_create_message",
       id: "stop_after_create",
       execute: async (state, message) => {
-        if (message.metadata?.queued === true) state.execution?.stop()
+        if (message.metadata?.queued === true) {
+          state.execution?.stop()
+        }
       },
     })
     const seen: Record<string, unknown> = {}
@@ -199,7 +209,7 @@ export const Q18: Scenario = {
           ;(await session.state(thread)).queueTool("worker", {})
           const outcome = await session.settled(thread)
           const stored = await session.messages(thread)
-          const call = callsOf(stored.find((message) => message.metadata?.queued === true))[0]
+          const [call] = callsOf(stored.find((message) => message.metadata?.queued === true))
           const results = toolResults(stored)
           seen[hook.id] = {
             entries,
@@ -208,7 +218,7 @@ export const Q18: Scenario = {
             results: results.map((m) => [
               m.tool_call_id === call?.id,
               m.tool_status,
-              /did not run/.test(m.content ?? ""),
+              /did not run/u.test(m.content ?? ""),
             ]),
           }
         },
@@ -253,7 +263,7 @@ export const Q20: Scenario = {
   requirements: [],
   run: async (driver) => {
     let entries = 0
-    const calls: Array<string> = []
+    const calls: string[] = []
     const worker = defineTool({
       description: "Count each run",
       execute: async () => {
@@ -335,7 +345,7 @@ export const Q21: Scenario = {
           seen[hook.id] = {
             entries,
             outcome: [outcome.status, outcome.reason],
-            results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/.test(m.content ?? "")]),
+            results: results.map((m) => [m.tool_call_id, m.tool_status, /did not run/u.test(m.content ?? "")]),
           }
         },
       )

@@ -6,7 +6,7 @@ import { H22, H22b, H22c, H22d } from "#conformance/scenarios/hooks/secrets.ts"
 import { H8, H21 } from "#conformance/scenarios/hooks/selection-and-context.ts"
 import { H12, H12b, H12c, H12d, H12e, H13, H14 } from "#conformance/scenarios/hooks/tool-lifecycle.ts"
 
-export const hookScenarios: ReadonlyArray<Scenario> = [
+export const hookScenarios: readonly Scenario[] = [
   H8,
   H9,
   H9b,

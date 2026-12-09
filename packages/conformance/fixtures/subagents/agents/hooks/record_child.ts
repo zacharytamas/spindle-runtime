@@ -1,4 +1,5 @@
 import { defineHook } from "@standardagents/spec"
+
 export default defineHook({
   id: "record_child",
   hook: "after_subagent_created",

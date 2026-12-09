@@ -1,6 +1,8 @@
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, ok, runTurn, type Scenario, stubTool, usingPeer } from "#conformance/scenarios/harness.ts"
+import { history, ok, runTurn, stubTool, usingPeer } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 

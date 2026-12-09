@@ -1,6 +1,8 @@
-import { defineHook, defineTool, type ExecutionState, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ExecutionState, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ok, type Scenario, SIDES, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { ok, SIDES, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { forceTool, probeTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -19,7 +21,7 @@ export const T09: Scenario = {
   name: "T09 (rules 14, 16) forceTurn routes to the opposite prompt side without aborting siblings and forces the same side into a fresh turn",
   requirements: ["0b7bee20", "7d581abd"],
   run: async (driver) => {
-    const events: Array<string> = []
+    const events: string[] = []
     const tools = {
       kick_b: forceTool("b", () => events.push("kick_b")),
       sibling: defineTool({
@@ -60,7 +62,7 @@ export const T09: Scenario = {
     )
     expect([providerA.requests.length, providerB.requests.length]).toEqual([1, 1])
     // Forcing the same side starts a fresh turn with sideSteps reset to 0 and runs without a new message.
-    const probes: Array<unknown> = []
+    const probes: unknown[] = []
     const sameTools = {
       probe: probeTool(probes, () => "probed"),
       again_a: forceTool("a"),
@@ -78,7 +80,7 @@ export const T09: Scenario = {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "max_side_steps", steps: 4 })
       },
     )
-    expect(probes.map((p) => (p as Array<unknown>).slice(1))).toEqual([
+    expect(probes.map((p) => (p as unknown[]).slice(1))).toEqual([
       ["a", ["assistant"], 1, 1, 0],
       ["a", ["assistant"], 3, 3, 0],
       ["a", ["assistant"], 4, 4, 0],
@@ -179,14 +181,15 @@ export const T11: Scenario = {
   run: async (driver) => {
     await verifyLastWriteWins(driver, "b", "a")
     await verifyLastWriteWins(driver, "a", "b")
-    const caught: Array<string> = []
+    const caught: string[] = []
     let savedExecution: ExecutionState | null = null
     const badHook = defineHook({
       hook: "after_create_message",
       id: "bad_force_hook",
       execute: async (state, message) => {
-        if (message.role === "assistant" && message.content === "final")
-          Reflect.apply(state.execution?.forceTurn as (...a: Array<unknown>) => void, state.execution, ["invalid"])
+        if (message.role === "assistant" && message.content === "final") {
+          Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, ["invalid"])
+        }
       },
     })
     const tools = {
@@ -194,19 +197,20 @@ export const T11: Scenario = {
         description: "Test invalid sides and save execution handle",
         execute: async (state: ThreadState) => {
           savedExecution = state.execution
-          for (const bad of ["c", "", null, 1])
+          for (const bad of ["c", "", null, 1]) {
             caught.push(
               syncTag(() =>
-                Reflect.apply(state.execution?.forceTurn as (...a: Array<unknown>) => void, state.execution, [bad]),
+                Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, [bad]),
               ),
             )
+          }
           return ok("checked")
         },
       }),
       uncaught_invalid: defineTool({
         description: "Throw InvalidArguments uncaught",
         execute: async (state: ThreadState) => {
-          Reflect.apply(state.execution?.forceTurn as (...a: Array<unknown>) => void, state.execution, ["c"])
+          Reflect.apply(state.execution?.forceTurn as (...a: unknown[]) => void, state.execution, ["c"])
           return ok("unreachable")
         },
       }),
@@ -234,12 +238,12 @@ export const T11: Scenario = {
         expect(session.logs().some((line) => line.includes("bad_force_hook"))).toBe(true)
         const expired = syncTag(() =>
           Reflect.apply(
-            (savedExecution as ExecutionState | null)?.forceTurn as (...a: Array<unknown>) => void,
+            (savedExecution as ExecutionState | null)?.forceTurn as (...a: unknown[]) => void,
             savedExecution,
             ["c"],
           ),
         )
-        expect(expired).toMatch(/^(HandleExpired|ExecutionEnded)$/)
+        expect(expired).toMatch(/^(?:HandleExpired|ExecutionEnded)$/u)
       },
     )
   },

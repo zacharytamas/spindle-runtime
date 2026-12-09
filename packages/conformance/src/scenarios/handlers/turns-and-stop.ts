@@ -1,7 +1,9 @@
-import { definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { handlerOf, sendWith, usingHandler, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
-import { ok, type Scenario, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { ok, statusOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { forceTool } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -14,7 +16,7 @@ export const HD10: Scenario = {
     // Part 1: prompt x handler with maxSessionTurns: 3.
     // Prompt A takes a 2-step turn (1 session turn, 2 messages persisted). Handler B takes 2 turns (session turns 2 & 3).
     // Even if Handler B injects a reply and queues another message on turn 3, maxSessionTurns stops the session!
-    const seenB: Array<string | null> = []
+    const seenB: (string | null)[] = []
     const replying_b = handlerOf(async (state, message) => {
       seenB.push(message.content)
       if (message.content === "A2") {
@@ -67,7 +69,7 @@ export const HD10: Scenario = {
     )
 
     // Part 2: durable maxSessionTurns on handler x human across sends and peers.
-    const seenHuman: Array<string | null> = []
+    const seenHuman: (string | null)[] = []
     const counter_handler = handlerOf(async (_state, message) => {
       seenHuman.push(message.content)
     })
@@ -208,7 +210,7 @@ export const HD12: Scenario = {
           (error: unknown) => (error instanceof Error ? error.message : String(error)),
         )
         expect(atRestOutcome).not.toBe("resolved")
-        expect(atRestOutcome).not.toMatch(/not available in this version/i)
+        expect(atRestOutcome).not.toMatch(/not available in this version/iu)
 
         // Turn 1: handler A -> Turn 2: prompt B ("B1") -> Turn 3: handler A calls stopSession() + forceTurn("b").
         const stopped = await sendWith(session, thread, "start")

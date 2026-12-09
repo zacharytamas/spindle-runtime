@@ -1,6 +1,8 @@
-import { defineTool, ProviderError, type ThreadState } from "@standardagents/spec"
+import { defineTool, ProviderError } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, ok, type Scenario, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { probeTool, usingDual } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -17,7 +19,7 @@ export const T01: Scenario = {
   name: "T01 (rules 1, 2, 4, 5, 32) alternates prompt x prompt A to B to A with reused tool call IDs and independent step counts",
   requirements: ["b8f7cd7e", "853d2427", "ffcb95d1", "77517ef7", "5c3c3e89", "0700c380", "903da2e2", "7d581abd"],
   run: async (driver) => {
-    const probes: Array<unknown> = []
+    const probes: unknown[] = []
     let workRuns = 0
     const tools = {
       work_tool: probeTool(probes, () => `work-${++workRuns}`),
@@ -72,10 +74,10 @@ export const T01: Scenario = {
         ])
       },
     )
-    const flows = probes.map((p) => (p as Array<unknown>)[0])
+    const flows = probes.map((p) => (p as unknown[])[0])
     expect(typeof flows[0]).toBe("string")
     expect(flows).toEqual([flows[0], flows[0], flows[0]])
-    expect(probes.map((p) => (p as Array<unknown>).slice(1))).toEqual([
+    expect(probes.map((p) => (p as unknown[]).slice(1))).toEqual([
       ["a", ["worker"], 1, 1, 0],
       ["b", ["reviewer"], 3, 2, 1],
       ["a", ["worker"], 5, 3, 2],
@@ -93,7 +95,7 @@ export const T01: Scenario = {
       ["tool", "shared_id"],
     ])
     expect(toolResults(history(providerB.requests[1])).map((m) => m.content)).toEqual(["review-1"])
-    expect(JSON.stringify(providerB.requests)).not.toMatch(/work_tool|work-1|work-2/)
+    expect(JSON.stringify(providerB.requests)).not.toMatch(/work_tool|work-1|work-2/u)
     expect(history(providerA.requests[2]).map(sideOf)).toEqual([
       ["user", "start task"],
       ["assistant", "working", ["shared_id"]],
@@ -103,7 +105,7 @@ export const T01: Scenario = {
       ["user", "needs revision"],
     ])
     expect(toolResults(history(providerA.requests[3])).map((m) => m.content)).toEqual(["work-1", "work-2"])
-    expect(JSON.stringify(providerA.requests)).not.toMatch(/review_tool|review-1/)
+    expect(JSON.stringify(providerA.requests)).not.toMatch(/review_tool|review-1/u)
   },
 }
 
@@ -156,8 +158,9 @@ export const T02: Scenario = {
       ["assistant", "A done", []],
       ["user", "B done"],
     ])
-    for (const request of [...providerA.requests, ...providerB.requests])
+    for (const request of [...providerA.requests, ...providerB.requests]) {
       expect(history(request).filter((m) => m.role === "user" && m.content === "")).toEqual([])
+    }
     // Also verify opposite-side tool-call-only omission on a single-prompt agent with seeded human-side tool calls.
     const single = new ScriptedProvider([{ text: "ok" }])
     await using(driver, { provider: single, prompt: { includeChat: true } }, async (session, thread) => {

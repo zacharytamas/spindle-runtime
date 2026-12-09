@@ -31,7 +31,7 @@ export const tools = {}
 export const __meta = {
   packageId: "standardagent-gate",
   version: "1.0.0",
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
   entryAgents: ["gate", "unavailable"],
   parentHooks: { gate: parentHooks },
 }

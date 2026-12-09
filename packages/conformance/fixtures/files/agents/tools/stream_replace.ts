@@ -8,12 +8,16 @@ export default defineTool({
   execute: async (state) => {
     await state.writeFile("/big.bin", new Uint8Array(5 * MiB), "application/octet-stream")
     const stream = await state.readFileStream("/big.bin")
-    if (stream === null) return { status: "error", error: "no stream" }
+    if (stream === null) {
+      return { status: "error", error: "no stream" }
+    }
     const iterator = stream[Symbol.asyncIterator]()
-    const seen: Array<{ index: number; totalChunks: number }> = []
+    const seen: { index: number; totalChunks: number }[] = []
     for (let n = 0; n < 2; n++) {
       const { value } = await iterator.next()
-      if (value) seen.push({ index: value.index, totalChunks: value.totalChunks })
+      if (value) {
+        seen.push({ index: value.index, totalChunks: value.totalChunks })
+      }
     }
     await state.writeFile("/big.bin", "replaced", "text/plain")
     let third: string

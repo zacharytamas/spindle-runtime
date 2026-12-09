@@ -16,15 +16,20 @@ export default defineThreadEndpoint(
       new ReadableStream({
         start(controller) {
           controller.enqueue(encoder.encode("A"))
-          void wait("release").then(
-            () => {
-              try {
-                controller.enqueue(encoder.encode("B"))
-                controller.close()
-              } catch {}
-            },
-            () => {},
-          )
+          const finish = async () => {
+            try {
+              await wait("release")
+            } catch {
+              return
+            }
+            try {
+              controller.enqueue(encoder.encode("B"))
+              controller.close()
+            } catch {
+              // The stream may already be cancelled after the deadline.
+            }
+          }
+          void finish()
         },
         cancel() {
           return mark("cancelled")

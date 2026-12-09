@@ -1,4 +1,5 @@
 import { defineController } from "@standardagents/spec"
+
 export const __meta = { packageId: "replies", version: "1.0.0", entryAgents: [], packedAt: 0 }
 export const agents = {}
 export const tools = {}
@@ -11,7 +12,7 @@ export const threadEndpoints = {
     defineController(
       async ({ req, caller, url, params, env, agentNames, promptNames, modelNames, handlerNames }) => {
         switch (params.form) {
-          case "context":
+          case "context": {
             return {
               url: url.href,
               request: req.url,
@@ -25,23 +26,30 @@ export const threadEndpoints = {
               modelNames,
               handlerNames,
             }
-          case "response":
+          }
+          case "response": {
             return new Response("own", { status: 409, headers: { "x-owner": "package" } })
-          case "text":
+          }
+          case "text": {
             return "café"
-          case "stream":
+          }
+          case "stream": {
             return new ReadableStream({
               start(c) {
                 c.enqueue(new Uint8Array([0, 255]))
                 c.close()
               },
             })
-          case "null":
+          }
+          case "null": {
             return null
-          case "void":
+          }
+          case "void": {
             return
-          case "object":
+          }
+          case "object": {
             return { answer: 42 }
+          }
           case "cycle": {
             const value = {}
             value.self = value
@@ -52,11 +60,14 @@ export const threadEndpoints = {
             const child = url.searchParams.get("child")
             const target = child === null ? env.state : await env.state.getChildThread(child)
             const call = (name) =>
-              target.scheduleEffect(name, { key: crypto.randomUUID() }, 100000).then(
+              target.scheduleEffect(name, { key: crypto.randomUUID() }, 100_000).then(
                 () => "scheduled",
                 (error) => error._tag,
               )
             return { local: await call("alarm"), qualified: await call("replies/alarm") }
+          }
+          default: {
+            break
           }
         }
       },

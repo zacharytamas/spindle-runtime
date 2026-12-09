@@ -6,7 +6,9 @@ export default defineTool({
   description: "Return a new PNG attachment",
   execute: async () => {
     const bytes = new Uint8Array(Number(process.env.SPINDLE_ATTACHMENT_MIB ?? 2) * 1024 * 1024)
-    for (let i = 0; i < bytes.length; i++) bytes[i] = (i % 251) ^ (i >>> 20)
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = (i % 251) ^ (i >>> 20)
+    }
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
     const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
     return {

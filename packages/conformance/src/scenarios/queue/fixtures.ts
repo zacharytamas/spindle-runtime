@@ -1,4 +1,5 @@
-import { type AttachmentRef, defineTool } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { AttachmentRef } from "@standardagents/spec"
 import { z } from "zod"
 import { history, ok, stubTool } from "#conformance/scenarios/harness.ts"
 import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
@@ -13,10 +14,11 @@ export const noop = stubTool("Do nothing", "noop")
 
 // A response whose text names the user messages that the request ends with, so that a request shows what it held.
 export const acknowledge = (request: RecordedRequest) => {
-  const trailing: Array<string> = []
+  const trailing: string[] = []
   const messages = history(request)
-  for (let index = messages.length - 1; index >= 0 && messages[index]?.role === "user"; index--)
+  for (let index = messages.length - 1; index >= 0 && messages[index]?.role === "user"; index--) {
     trailing.unshift(String(messages[index]?.content))
+  }
   return { text: `ack: ${trailing.join(" | ")}` }
 }
 
