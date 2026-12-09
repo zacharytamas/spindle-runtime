@@ -1,4 +1,4 @@
-import type { AttachmentRef } from "@standardagents/spec"
+import type { AttachmentRef, Message } from "@standardagents/spec"
 import { Effect } from "effect"
 import { learnDefaults } from "#runtime/execution/env.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
@@ -111,6 +111,9 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     )
   })
 
+// Client API design note rule 23: a system message is routed and prompts as a user message would. History keeps its role.
+export const perspectiveOf = (role: Message["role"]) => (role === "assistant" ? "assistant" : "user")
+
 // A tool queued at rest belongs to the first prompt side, or the first handler if there is no prompt.
 export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
   if (entry?.kind === "tool" && entry.side && sides[entry.side].kind !== "human") return sides[entry.side]
@@ -118,8 +121,7 @@ export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
     if (sides.a.kind === "prompt") return sides.a
     return sides.b.kind === "prompt" || sides.a.kind === "human" ? sides.b : sides.a
   }
-  // Client API design note rule 23: a system message starts the turn a user message would.
-  const target = entry.message.role === "assistant" ? sides.b : sides.a
+  const target = perspectiveOf(entry.message.role) === "assistant" ? sides.b : sides.a
   return target.kind === "human" ? sides[otherSide(target.side)] : target
 }
 
@@ -160,7 +162,7 @@ export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: 
       continue
     }
     const message = yield* deliverQueued(thread, entry)
-    if (message && message.role !== roleOf(side.turn.side)) prompted = true
+    if (message && perspectiveOf(message.role) !== roleOf(side.turn.side)) prompted = true
   }
   if (!drained) yield* record("drain", "none")
   return prompted
