@@ -188,14 +188,17 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
   )
   let owner: string | undefined
   // Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message keeps the id
-  // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply.
+  // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply. Rule 36 (B14):
+  // a stored client send is never pending, so its draft always ends completed or failed (fix round 1, finding 3).
   const renamers: string[] = []
   const settle = (next: Message, hook: string) => {
-    if (reservedId === undefined || next.id === reservedId) {
+    if (reservedId === undefined) {
       return next
     }
-    renamers.push(hook)
-    return { ...next, id: reservedId }
+    if (next.id !== reservedId) {
+      renamers.push(hook)
+    }
+    return { ...next, id: reservedId, status: next.status === "pending" ? "completed" : next.status }
   }
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {

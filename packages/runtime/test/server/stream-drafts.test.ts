@@ -80,6 +80,19 @@ describe("client send stream drafts", () => {
     }),
   )
 
+  streamTest(
+    "stores a send completed when a create hook returns it pending",
+    Effect.gen(function* () {
+      const s = yield* sendFixture("stream-drafts", "recipient")
+      const inclusive = yield* s.subscribe("?includeSilent=true")
+      const id = yield* s.post("unsettled")
+      yield* expectRecord(inclusive, id, "pending", "unsettled")
+      yield* s.drain
+      yield* expectRecord(inclusive, id, "completed", "unsettled")
+      expect(yield* s.sql`SELECT status FROM messages WHERE id=${id}`).toEqual([{ status: "completed" }])
+    }),
+  )
+
   for (const [agent, owner] of [
     ["recipient", "current agent"],
     ["assistant", "reachable handoff agent"],

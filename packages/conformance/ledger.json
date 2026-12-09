@@ -3802,7 +3802,8 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId",
-			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > ends a failed_delivery draft with failed under the HTTP 202 messageId"
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > ends a failed_delivery draft with failed under the HTTP 202 messageId",
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > stores a send completed when a create hook returns it pending"
 		],
 		"reason": ""
 	},
