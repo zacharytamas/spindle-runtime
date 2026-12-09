@@ -143,6 +143,7 @@ export const S14: Scenario = {
       weird: defineTool({
         description: "Throws a value",
         execute: async () => {
+          // oxlint-disable-next-line no-throw-literal -- conformance test verifies formatting of a non-Error throw
           throw { reason: 42 }
         },
       }),
@@ -255,6 +256,7 @@ export const S14b: Scenario = {
       thrower: defineTool({
         description: "Throws a plain object",
         execute: async () => {
+          // oxlint-disable-next-line no-throw-literal -- conformance test verifies formatting of a non-Error throw
           throw { reason: "quota", retry: false }
         },
       }),
