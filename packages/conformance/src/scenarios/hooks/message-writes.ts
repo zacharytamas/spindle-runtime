@@ -211,12 +211,10 @@ export const H9b: Scenario = {
           outcomes.push(
             [own.id, own.created_at, (await state.getMessage("chosen_id"))?.content],
             (await state.injectMessage({ role: "user", content: "json metadata" })).metadata,
-          )
-          outcomes.push(
             await settle(state.injectMessage({ role: "user", content: "taken id" })),
             await settle(state.injectMessage({ role: "user", content: "bad shape" })),
+            await settle(state.updateMessage(own.id, { content: "stamped" })),
           )
-          outcomes.push(await settle(state.updateMessage(own.id, { content: "stamped" })))
           const passed = { content: "kept key", silent: true } as { content: string }
           outcomes.push(await settle(state.updateMessage(own.id, passed).then((message) => message.content)))
           return ok("probed")
@@ -366,12 +364,10 @@ export const H10: Scenario = {
           outcomes.push(
             (await state.getMessage(kept.id))?.content,
             await settle(state.updateMessage(kept.id, { content: "veto update" })),
-          )
-          outcomes.push(
             (await state.getMessage(kept.id))?.content,
             await settle(state.updateMessage(kept.id, { content: "after update" })),
+            (await state.getMessage(kept.id))?.content,
           )
-          outcomes.push((await state.getMessage(kept.id))?.content)
           return ok("wrote")
         },
       }),
@@ -426,8 +422,8 @@ export const H18: Scenario = {
             returned.push(
               await state.injectMessage({ role: "user", content: "from B", metadata: { n: 1 } }),
               await state.injectMessage({ role: "assistant", content: "from A", silent: true }),
+              await state.injectMessage({ role: "system", content: "", silent: false }),
             )
-            returned.push(await state.injectMessage({ role: "system", content: "", silent: false }))
             return ok("injected")
           },
         }),

@@ -82,8 +82,8 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       chunks.push(
         { type: "tool-call-start", id, name: call.name },
         { type: "tool-call-delta", id, argumentsDelta: JSON.stringify(call.arguments) },
+        { type: "tool-call-done", id, arguments: { ...call.arguments } },
       )
-      chunks.push({ type: "tool-call-done", id, arguments: { ...call.arguments } })
     }
     const finishReason = (response.toolCalls ?? []).length > 0 ? "tool_calls" : "stop"
     chunks.push({ type: "finish", finishReason, usage })

@@ -324,8 +324,11 @@ export const M3: Scenario = {
           execute: async (state: ThreadState) => {
             const loud = await state.injectMessage({ role: human, content: "loud note" })
             const quiet = await state.injectMessage({ role: human, content: "quiet note", silent: true })
-            reads.push([loud.silent, quiet.silent], contents((await state.getMessages({ order: "asc" })).messages))
-            reads.push(contents((await state.getMessages({ order: "asc", includeSilent: true })).messages))
+            reads.push(
+              [loud.silent, quiet.silent],
+              contents((await state.getMessages({ order: "asc" })).messages),
+              contents((await state.getMessages({ order: "asc", includeSilent: true })).messages),
+            )
             return ok("injected")
           },
         }),

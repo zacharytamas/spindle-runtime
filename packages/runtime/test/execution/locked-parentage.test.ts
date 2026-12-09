@@ -137,11 +137,8 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
             results.push(
               ["tool:parent", await attempt(() => state.injectMessage({ role: "user", content: "bad-parent" }))],
               ["tool:depth", await attempt(() => state.injectMessage({ role: "user", content: "bad-depth" }))],
+              ["tool:omit-ok", await attempt(() => state.injectMessage({ role: "user", content: "omit-ok" }))],
             )
-            results.push([
-              "tool:omit-ok",
-              await attempt(() => state.injectMessage({ role: "user", content: "omit-ok" })),
-            ])
             return ok("checked")
           },
         }),
@@ -187,11 +184,11 @@ describe("Runtime-owned parentage, depth, and AttachmentRef whitelist (M2b-2)", 
             "rest:depth",
             yield* Effect.promise(() => attempt(() => rest.injectMessage({ role: "user", content: "bad-depth" }))),
           ],
+          [
+            "rest:omit-ok",
+            yield* Effect.promise(() => attempt(() => rest.injectMessage({ role: "user", content: "omit-ok" }))),
+          ],
         )
-        results.push([
-          "rest:omit-ok",
-          yield* Effect.promise(() => attempt(() => rest.injectMessage({ role: "user", content: "omit-ok" }))),
-        ])
 
         const delivery = yield* sendMessage(thread.id, "go")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
