@@ -58,7 +58,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
 ### M6, code execution
 
 - **Scope.** The Code Execution page and Runtime section 14. 52 statements are planned.
-- **First step.** A prototype that compares engines. Nothing is built before it reports, and this is the largest unknown left.
+- **First step.** The engine comparison prototype reported across Node 22.22.3, Node 24.10.0, and Bun 1.4.5, and the operator approved QuickJS-NG WASM on 2026-12-09. `docs/design/code-execution.md` holds the design note and `docs/plans/m6-code-execution.md` holds the four-PR build plan; ready for the pre-code design review pass before M6-1 tests.
 
 ### M7, models and the rest
 
@@ -228,3 +228,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 
 - **Question 5 (trust boundary).** In-process definitions, tools, hooks, and handlers are trusted code that may have bugs. Defend against accidental failures (crashes, timeouts, wrong shapes, expired handles, normal-path secret redaction) and do not add hostile-JS armor. External boundaries (HTTP/WS endpoints and streams in M4–M5, sandboxed `runCode` in M6) are untrusted and adversarial. `docs/design/user-code-at-the-edge.md` records the rule; the M4 design note settles HTTP/WS auth and stream redaction details.
 - **Process tightening.** Design notes take at most one adversarial pass before tests; automated bot comments batch into Fix Round 1 or 2 with no sequential bot-fix loop after Round 2; hostile in-process JS and non-secret debug-output corners do not block merges; plan artifacts stay light (Rule 8).
+
+### M6 code execution engine, decided by the operator on 2026-12-09
+
+- **QuickJS-NG WASM** (`quickjs-emscripten-core@0.32.0` + `@jitl/quickjs-ng-wasmfile-release-sync@0.32.0`) inside a pooled Worker with `amaro@1.3.0` TypeScript erasure, chosen over `psychoscript`, `node:vm`, `isolated-vm`, and `ses`. Only QuickJS-NG satisfies fresh isolate creation, byte-level `memoryLimitBytes`, multi-file ES modules, `import.meta.url`, TLA, full structured clone + proxies, and `libregexp` interruption identically across Node 22, Node 24, and Bun 1.4.5. `docs/design/code-execution.md` section 8 records this decision and its two-way-door details.
