@@ -39,10 +39,22 @@ export const isMain = (meta: ImportMeta): boolean => {
 // a connection whose next request is pipelined while the first handler waits across an event-loop task, and Bun's
 // node:http answers both in order. One listener also gives both runtimes the same framing and body limit.
 export const HttpServerLive = lazyHttpServer(async () => {
-  const [{ createServer }, { layerServer }] = await Promise.all([
+  const [{ createServer }, { layerServer }, { WebSocket }] = await Promise.all([
     import("node:http"),
     import("@effect/platform-node/NodeHttpServer"),
+    import("@effect/platform-node/NodeWS"),
   ])
+  // ws, and Bun's shim of it, build each server WebSocket from this option and hand the upgraded socket to its
+  // setSocket, which @types/ws leaves out. Bun's shim uses what setSocket returns. Question 1's test pins both.
+  const found: unknown = Reflect.get(WebSocket.prototype, "setSocket")
+  if (typeof found !== "function") throw new Error("the WebSocket class has no setSocket")
+  const setSocket = found
+  class Counted extends WebSocket {
+    setSocket(socket: object, ...rest: Array<unknown>): unknown {
+      webSockets.set(socket, this)
+      return setSocket.call(this, socket, ...rest)
+    }
+  }
   // M5-1: TCP keepalive finds the vanished peer of an idle stream, probing after 60 seconds, Spindle's choice. Question 3:
   // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
   return ({ port, host, gracefulShutdownTimeout, websocket, httpTimeouts }) =>
@@ -51,8 +63,13 @@ export const HttpServerLive = lazyHttpServer(async () => {
       host,
       gracefulShutdownTimeout,
       // Rule 29: with permessage-deflate off, ws never parses an extension header.
-      websocket: { ...websocket, perMessageDeflate: false },
+      websocket: { ...websocket, perMessageDeflate: false, WebSocket: Counted },
     })
 })
 
-export const outboundBytes: Platform["outboundBytes"] = (request) => toIncomingMessage(request).socket.writableLength
+// Each upgraded socket's WebSocket. Bun's WebSocket writes beneath the socket, whose writableLength stays 0, while
+// bufferedAmount counts its pending bytes on both runtimes, and on Node includes the socket's writableLength.
+const webSockets = new WeakMap<object, { readonly bufferedAmount: number }>()
+
+export const outboundBytes: Platform["outboundBytes"] = (request) =>
+  webSockets.get(toIncomingMessage(request).socket)?.bufferedAmount ?? 0

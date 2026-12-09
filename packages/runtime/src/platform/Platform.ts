@@ -56,8 +56,8 @@ export interface Platform {
       readonly connectionsCheckingInterval: number
     }
   }) => Layer.Layer<HttpServer, ServeError>
-  // Client API rule 32: the bytes written to a request's connection that the kernel has not taken yet. M5-1 question 1:
-  // on Bun this reads 0, because Bun's WebSocket writes beneath the socket object its node:http hands over.
+  // Client API rule 32: the bytes a request's WebSocket has written that the kernel has not taken yet, or 0 before its
+  // handshake.
   readonly outboundBytes: (request: HttpServerRequest) => number
 }
 
