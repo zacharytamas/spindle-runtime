@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, type Layer, type Scope } from "effect"
+import { Effect, FileSystem } from "effect"
+import type { Layer, Scope } from "effect"
 import { PlatformLive } from "#platform"
 import { chat, fixture, prompt } from "#runtime/test/cli/chat-process.ts"
 import { exists, query, setupWithPrefix, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
@@ -10,8 +11,8 @@ const setup = setupWithPrefix("spindle-m3b-tree-")
 const scenario = (
   name: string,
   body: () => Effect.Effect<void, unknown, Layer.Success<typeof PlatformLive> | Scope.Scope>,
-) => it.live(name, () => body().pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 40000)
-const writeScript = (path: string, byModel: Record<string, { responses: ReadonlyArray<unknown>; repeat?: boolean }>) =>
+) => it.live(name, () => body().pipe(Effect.timeout("35 seconds"), Effect.scoped, Effect.provide(PlatformLive)), 40_000)
+const writeScript = (path: string, byModel: Record<string, { responses: readonly unknown[]; repeat?: boolean }>) =>
   FileSystem.FileSystem.use((fs) =>
     fs.writeFileString(
       path,
@@ -39,11 +40,12 @@ for (const file of [false, true]) {
           file ? db : ":memory:",
         ])
         expect(yield* run.exit, run.err.join("\n")).toBe(0)
-        expect(run.out.join("\n")).toMatch(/\[r1\].*Tidal reply\./)
-        if (file)
+        expect(run.out.join("\n")).toMatch(/\[r1\].*Tidal reply\./u)
+        if (file) {
           expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
             { run_state: "idle" },
           ])
+        }
       }),
   )
 }
@@ -163,7 +165,7 @@ for (const interrupts of [1, 2, 3]) {
             )
           }),
         )
-        expect(yield* entered).toEqual([true, true])
+        expect(yield* entered).toStrictEqual([true, true])
         if (interrupts === 1) {
           yield* query(
             db,
@@ -173,28 +175,31 @@ for (const interrupts of [1, 2, 3]) {
         yield* session.signal("SIGINT")
         yield* until(
           "stop acknowledgement",
-          Effect.sync(() => /stopping.*current operation/i.test(session.out())),
+          Effect.sync(() => /stopping.*current operation/iu.test(session.out())),
         )
         if (interrupts >= 2) {
           yield* session.signal("SIGINT")
-          for (const name of ["one", "two"]) yield* until(`abort ${name}`, exists(at(`tool-aborted-${name}`)))
+          for (const name of ["one", "two"]) {
+            yield* until(`abort ${name}`, exists(at(`tool-aborted-${name}`)))
+          }
         } else {
           expect(yield* query(db, "SELECT run_state FROM threads WHERE parent_id IS NOT NULL")).toEqual([
             { run_state: "running" },
             { run_state: "running" },
           ])
-          for (const name of ["one", "two"]) yield* touch(at(`release-${name}`))
+          for (const name of ["one", "two"]) {
+            yield* touch(at(`release-${name}`))
+          }
         }
         yield* prompt(session, 2)
-        if (interrupts === 3) yield* session.signal("SIGINT")
-        else yield* session.end
+        yield* interrupts === 3 ? session.signal("SIGINT") : session.end
         expect(yield* session.exit).toBe(0)
-        expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toEqual([])
+        expect(yield* query(db, "SELECT id FROM threads WHERE run_state='running'")).toStrictEqual([])
         expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual(
           Array.from({ length: 2 }, () => ({ run_reason: "aborted_by_user" })),
         )
         if (interrupts === 1) {
-          expect(session.out()).toMatch(/queued work remains on 1 thread/)
+          expect(session.out()).toMatch(/queued work remains on 1 thread/u)
           expect(yield* query(db, "SELECT wake FROM queue WHERE disposition='pending'")).toEqual([{ wake: 1 }])
         }
       }),
@@ -209,7 +214,7 @@ scenario("decision 5 chat prints the child's labeled reply before the next promp
     yield* prompt(session, 1)
     yield* session.type("go\n")
     yield* prompt(session, 2)
-    expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/)
+    expect(session.out()).toMatch(/\[r1\].*Tidal reply\.[\s\S]*\n> $/u)
     yield* session.end
     expect(yield* session.exit).toBe(0)
   }),
@@ -224,11 +229,13 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
     const run = yield* spindle(gate, ["run", "lead", "-m", "go", ...flags, "--db", db, "--script", at("presses.json")])
     const output = () => run.err.join("\n")
     try {
-      for (const name of ["one", "lead"]) yield* until(`${name} to enter its hold`, exists(at(`tool-entered-${name}`)))
+      for (const name of ["one", "lead"]) {
+        yield* until(`${name} to enter its hold`, exists(at(`tool-entered-${name}`)))
+      }
       yield* run.signal("SIGINT")
       yield* until(
         "stop acknowledgement",
-        Effect.sync(() => /stopping thread/.test(output())),
+        Effect.sync(() => /stopping thread/u.test(output())),
       )
       yield* touch(at("release-lead"))
       yield* until(
@@ -243,8 +250,8 @@ scenario("decision 5 run keeps one Ctrl-C count across delivery and the quiet wa
       yield* touch(at("release-one"))
     }
     expect(yield* run.exit, run.err.join("\n")).toBe(0)
-    expect(output().match(/stopping thread/g)).toHaveLength(1)
-    expect(output()).toMatch(/aborting thread/)
+    expect(output().match(/stopping thread/gu)).toHaveLength(1)
+    expect(output()).toMatch(/aborting thread/u)
     expect(yield* query(db, "SELECT run_reason FROM threads WHERE parent_id IS NOT NULL")).toEqual([
       { run_reason: "aborted_by_user" },
     ])
@@ -263,7 +270,7 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
       },
       asker: { responses: [{ text: "Asker reply." }], repeat: true },
     })
-    const handlerReply = /\[e1\] Echo handler reply\./
+    const handlerReply = /\[e1\] Echo handler reply\./u
     const run = yield* spindle(gate, ["run", "echo_lead", "-m", "go", ...flags, "--script", at("echo.json")])
     expect(yield* run.exit, run.err.join("\n")).toBe(0)
     expect(run.out.join("\n")).toMatch(handlerReply)
@@ -271,7 +278,7 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
     yield* prompt(session, 1)
     yield* session.type("go\n")
     yield* prompt(session, 2)
-    expect(session.out()).toMatch(/\[e1\] Asker reply\./)
+    expect(session.out()).toMatch(/\[e1\] Asker reply\./u)
     expect(session.out()).toMatch(handlerReply)
     yield* session.end
     expect(yield* session.exit).toBe(0)
@@ -280,8 +287,8 @@ scenario("decision 5 chat prints a child's handler reply that run prints", () =>
 
 scenario("decision 6 a delivery after the lead's last drain takes another model step in the addressed send flow", () =>
   Effect.gen(function* () {
-    const { gate, db, at } = yield* setup,
-      fs = yield* FileSystem.FileSystem
+    const { gate, db, at } = yield* setup
+    const fs = yield* FileSystem.FileSystem
     const seed = yield* spindle(gate, [
       "run",
       "lead",
@@ -302,7 +309,9 @@ scenario("decision 6 a delivery after the lead's last drain takes another model 
     yield* touch(at("hold-final-response"))
     const send = yield* spindle(gate, ["send", id, "-m", "race", ...flags, "--db", db, "--script", at("race.json")])
     try {
-      for (const name of ["child", "final-response"]) yield* until(name, exists(at(`tool-entered-${name}`)))
+      for (const name of ["child", "final-response"]) {
+        yield* until(name, exists(at(`tool-entered-${name}`)))
+      }
       yield* touch(at("release-child"))
       yield* until(
         "child to settle",
@@ -317,13 +326,13 @@ scenario("decision 6 a delivery after the lead's last drain takes another model 
     }
     expect(yield* send.exit, send.err.join("\n")).toBe(0)
     const [addressed] = yield* query(db, "SELECT flow_id FROM messages WHERE thread_id=? AND content='race'", [id])
-    expect(addressed?.flow_id).toEqual(expect.any(String))
+    expect(addressed?.flow_id).toStrictEqual(expect.any(String))
     const replies = yield* query(
       db,
       "SELECT content FROM messages WHERE thread_id=? AND flow_id=? AND role='assistant' AND content IS NOT NULL ORDER BY seq",
       [id, addressed?.flow_id],
     )
-    expect(replies.map((r) => r.content)).toEqual(["Lead settled.", "Lead settled."])
+    expect(replies.map((r) => r.content)).toStrictEqual(["Lead settled.", "Lead settled."])
   }),
 )
 scenario(
@@ -345,7 +354,7 @@ scenario(
       expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
       const parent = yield* threadIn(seed)
       const [child] = yield* query(db, "SELECT id FROM threads WHERE parent_id=?", [parent])
-      expect(child?.id).toEqual(expect.any(String))
+      expect(child?.id).toStrictEqual(expect.any(String))
       yield* writeScript(at("finish.json"), {
         finisher: { responses: [{ toolCalls: [call("finish", { result: "done" })] }] },
         lead: { responses: [{ text: "Parent received done." }] },
@@ -364,7 +373,7 @@ scenario(
       expect(yield* send.exit, send.err.join("\n")).toBe(0)
       expect(send.out.join("\n")).toContain("Parent received done.")
       expect(yield* query(db, "SELECT run_state FROM threads WHERE id=?", [parent])).toEqual([{ run_state: "idle" }])
-      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toEqual([])
+      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [parent])).toStrictEqual([])
       expect(
         yield* query(db, "SELECT subagent_id FROM messages WHERE thread_id=? AND subagent_id=?", [parent, child?.id]),
       ).toEqual([{ subagent_id: child?.id }])

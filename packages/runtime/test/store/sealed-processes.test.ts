@@ -36,12 +36,16 @@ describe("independent database openers", () => {
             (key, i) => Effect.forkScoped(launch(platformName, peer, ["race", db, "old", String(i)], key)),
             { concurrency: 2 },
           )
-          for (const i of [0, 1]) yield* until(`open ${i} ready`, fs.exists(`${db}.ready-${i}`))
+          for (const i of [0, 1]) {
+            yield* until(`open ${i} ready`, fs.exists(`${db}.ready-${i}`))
+          }
           yield* fs.writeFileString(`${db}.go`, "")
           const outputs = yield* Effect.forEach(children, Fiber.join, { concurrency: 2 })
           const answers = outputs.map((o) => {
             expect(o.code, o.err).toBe(0)
-            for (const key of keys) expect(o.out + o.err).not.toContain(key)
+            for (const key of keys) {
+              expect(o.out + o.err).not.toContain(key)
+            }
             return JSON.parse(o.out)
           })
           expect(
@@ -58,7 +62,7 @@ describe("independent database openers", () => {
           expect((yield* callPeer(["read", db, "old"], keys[1 - winner])).error).toBe("EncryptionKeyMismatch")
         }),
       ),
-    15000,
+    15_000,
   )
 })
 
@@ -72,7 +76,7 @@ describe("cross-process keys", () => {
           const id = yield* seed("from writer").pipe(Effect.provide(opened(db, key)))
           const [first] = yield* raw(db, rawRows)
           expect.assert(first)
-          expect(yield* callPeer(["exchange", db, id], key, yield* otherRuntime)).toEqual({
+          expect(yield* callPeer(["exchange", db, id], key, yield* otherRuntime)).toStrictEqual({
             runtime: platformName === "node" ? "bun" : "node",
             value: "from writer",
           })
@@ -83,11 +87,12 @@ describe("cross-process keys", () => {
           for (const [row, value] of [
             [first, "from writer"],
             [second, "from peer"],
-          ] as const)
+          ] as const) {
             expect(yield* Effect.promise(() => referenceOpen(key, id, "TOKEN", row.payload))).toBe(value)
+          }
         }),
       ),
-    15000,
+    15_000,
   )
 
   it.live(
@@ -96,11 +101,11 @@ describe("cross-process keys", () => {
       Effect.gen(function* () {
         const [a, b] = yield* Effect.all([callPeer(["memory"]), callPeer(["memory"])], { concurrency: 2 })
         for (const pair of [a, b]) {
-          expect(pair.first).toMatch(/^[0-9a-f]{32}$/)
+          expect(pair.first).toMatch(/^[0-9a-f]{32}$/u)
           expect(pair.second).toBe(pair.first)
         }
         expect(a.first).not.toBe(b.first)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    15000,
+    15_000,
   )
 })

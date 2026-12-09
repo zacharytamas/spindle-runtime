@@ -1,16 +1,13 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineHook,
-  defineTool,
-  type LLMMessage,
-  ProviderError,
-  type ProviderRequest,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, defineTool, ProviderError } from "@standardagents/spec"
+import type { LLMMessage, ProviderRequest, ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { z } from "zod"
-import { holding, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { holding, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
@@ -30,7 +27,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () => {
       const secret = "sk-final-98765432"
       const shortSecret = "short07"
-      const observed: Array<ProviderRequest> = []
+      const observed: ProviderRequest[] = []
 
       const hooks = [
         defineHook({
@@ -48,7 +45,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           execute: async (state, messages) => {
             const s = await state.env("LONG_SEC")
             const sh = await state.env("SHORT_SEC")
-            const synthetic: Array<LLMMessage> = [
+            const synthetic: LLMMessage[] = [
               ...messages,
               { role: "system", content: `extra-sys=${s} short=${sh}` },
               { role: "user", content: `user-text=${s} short=${sh}` },
@@ -190,19 +187,19 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           expect(req?.tools?.[0]?.function.description).toBe(`Static description mentioning ${secret}`)
 
           const msgs = req?.messages ?? []
-          expect(msgs[0]).toEqual({
+          expect(msgs[0]).toStrictEqual({
             role: "system",
             content: `You are a test assistant. sys=[redacted] short=${shortSecret}`,
           })
-          expect(msgs[2]).toEqual({
+          expect(msgs[2]).toStrictEqual({
             role: "system",
             content: `extra-sys=[redacted] short=${shortSecret}`,
           })
-          expect(msgs[3]).toEqual({
+          expect(msgs[3]).toStrictEqual({
             role: "user",
             content: `user-text=[redacted] short=${shortSecret}`,
           })
-          expect(msgs[4]).toEqual({
+          expect(msgs[4]).toStrictEqual({
             role: "user",
             content: [
               { type: "text", text: `part-text=[redacted] short=${shortSecret}` },
@@ -225,7 +222,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               },
             ],
           })
-          expect(msgs[5]).toEqual({
+          expect(msgs[5]).toStrictEqual({
             role: "assistant",
             content: `asst-text=[redacted] short=${shortSecret}`,
             reasoning: `asst-reason=[redacted] short=${shortSecret}`,
@@ -243,7 +240,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               },
             ],
           })
-          expect(msgs[6]).toEqual({
+          expect(msgs[6]).toStrictEqual({
             role: "tool",
             toolCallId: secret,
             toolName: secret,
@@ -258,7 +255,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             ],
           })
           // Rule 29 of the thread files note: a tool result's images move to a labelled user message after its group.
-          expect(msgs[7]).toEqual({
+          expect(msgs[7]).toStrictEqual({
             role: "user",
             content: [
               { type: "text", text: "[Images from tool call [redacted] ([redacted])]" },
@@ -270,7 +267,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
               },
             ],
           })
-          expect(msgs[9]).toEqual({
+          expect(msgs[9]).toStrictEqual({
             role: "tool",
             toolCallId: "err-call-1",
             toolName: "helper",
@@ -306,7 +303,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       const thread = yield* createThread("assistant")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome?.reason).toBe("stop_on_response")
-      expect(provider.requests[0]?.messages.at(-1)).toEqual({
+      expect(provider.requests[0]?.messages.at(-1)).toStrictEqual({
         role: "assistant",
         content: "earlier",
         reasoningDetails: [{ type: "summary", text: "kept", data: "signature" }],
@@ -373,7 +370,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       Effect.gen(function* () {
         const lateSecret = "late-learned-secret-42"
         for (const position of ["filter_messages", "prefilter_llm_history"] as const) {
-          const observed: Array<ProviderRequest> = []
+          const observed: ProviderRequest[] = []
           const hook =
             position === "filter_messages"
               ? defineHook({
@@ -420,12 +417,12 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(provider.requests, position).toHaveLength(1)
             expect(observed, position).toHaveLength(1)
             for (const req of [observed[0], provider.requests[0]]) {
-              expect(req?.messages, position).toEqual([
+              expect(req?.messages, position).toStrictEqual([
                 { role: "system", content: "System mentions [redacted]." },
                 { role: "user", content: "user mentions [redacted]" },
               ])
             }
-            expect(holding([observed, provider.requests], lateSecret), position).toEqual([])
+            expect(holding([observed, provider.requests], lateSecret), position).toStrictEqual([])
           }).pipe(Effect.provide(live))
         }
       }),
@@ -436,7 +433,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () => {
       const secret = "replay-secret-8877"
       let receivedArgs: unknown
-      const observed: Array<ProviderRequest> = []
+      const observed: ProviderRequest[] = []
       const tools = {
         echo_args: defineTool({
           description: "Records its arguments",
@@ -490,7 +487,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             }),
         })
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
-        expect(receivedArgs).toEqual({ [secret]: `arg-${secret}`, plain: "ok" })
+        expect(receivedArgs).toStrictEqual({ [secret]: `arg-${secret}`, plain: "ok" })
 
         const stored = (yield* storedMessages(thread.id)).messages
         expect(stored[0]?.content).toBe(`human ${secret}`)
@@ -505,7 +502,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         expect(provider.requests).toHaveLength(2)
         expect(observed).toHaveLength(2)
         for (const req of [observed[1], provider.requests[1]]) {
-          expect(req?.messages.slice(1)).toEqual([
+          expect(req?.messages.slice(1)).toStrictEqual([
             { role: "user", content: "human [redacted]" },
             {
               role: "assistant",
@@ -536,7 +533,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
     () =>
       Effect.gen(function* () {
         const callSecret = "call-secret-99887766"
-        const assistantCall = (ids: ReadonlyArray<string>): LLMMessage => ({
+        const assistantCall = (ids: readonly string[]): LLMMessage => ({
           role: "assistant",
           content: null,
           tool_calls: ids.map((id) => ({
@@ -552,7 +549,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           content: "ok",
         })
 
-        const prefilterCases: ReadonlyArray<readonly [string, (base: Array<LLMMessage>) => Array<LLMMessage>]> = [
+        const prefilterCases: readonly (readonly [string, (base: LLMMessage[]) => LLMMessage[]])[] = [
           ["unanswered call in multi-call group", (base) => [...base, assistantCall(["a", "b"]), toolMsg("a")]],
           ["trailing assistant tool call with no result", (base) => [...base, assistantCall(["a"])]],
           ["orphan tool result", (base) => [...base, toolMsg("orphan")]],
@@ -584,7 +581,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         ]
 
         for (const [label, rewrite] of prefilterCases) {
-          const observed: Array<ProviderRequest> = []
+          const observed: ProviderRequest[] = []
           const hook = defineHook({
             hook: "prefilter_llm_history",
             id: "break_group",
@@ -603,7 +600,9 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             const delivery = yield* sendMessage(thread.id, "go", {
               observe: (event) =>
                 Effect.sync(() => {
-                  if (event.type === "request") observed.push(event.request)
+                  if (event.type === "request") {
+                    observed.push(event.request)
+                  }
                 }),
             })
             expect(delivery.outcome, label).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
@@ -614,7 +613,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             expect(
               (yield* storedMessages(thread.id)).messages.map((m) => [m.role, m.content]),
               label,
-            ).toEqual([["user", "go"]])
+            ).toStrictEqual([["user", "go"]])
           }).pipe(Effect.provide(live))
         }
 
@@ -626,7 +625,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         const tools = {
           noop: defineTool({ description: "Noop", execute: async () => ok("ran") }),
         }
-        const observedFilter: Array<ProviderRequest> = []
+        const observedFilter: ProviderRequest[] = []
         const filterProvider = new ScriptedProvider([
           { toolCalls: [{ id: "c1", name: "noop", arguments: {} }] },
           { text: "never" },
@@ -642,13 +641,19 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const delivery = yield* sendMessage(thread.id, "go", {
             observe: (event) =>
               Effect.sync(() => {
-                if (event.type === "request") observedFilter.push(event.request)
+                if (event.type === "request") {
+                  observedFilter.push(event.request)
+                }
               }),
           })
           expect(delivery.outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 1 })
           expect(filterProvider.requests).toHaveLength(1)
           expect(observedFilter).toHaveLength(1)
-          expect((yield* storedMessages(thread.id)).messages.map((m) => m.role)).toEqual(["user", "assistant", "tool"])
+          expect((yield* storedMessages(thread.id)).messages.map((m) => m.role)).toStrictEqual([
+            "user",
+            "assistant",
+            "tool",
+          ])
         }).pipe(Effect.provide(filterLive))
       }),
   )
@@ -719,7 +724,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             message: "err [redacted]",
             upstream: "upstream [redacted]",
           })
-          expect(holding(delivery.outcome, secret)).toEqual([])
+          expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: errorProvider, tools: declares }, { PROV_SEC: secret })))
 
         const plainMetaProvider = new ScriptedProvider([{ text: "done" }], {
@@ -728,11 +733,11 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
         yield* Effect.gen(function* () {
           const thread = yield* createThread("assistant")
           const delivery = yield* sendMessage(thread.id, "go")
-          expect(delivery.outcome?.modelCalls[0]?.metadata).toEqual({
+          expect(delivery.outcome?.modelCalls[0]?.metadata).toStrictEqual({
             "[redacted]": "val [redacted]",
             nested: { key: "[redacted]" },
           })
-          expect(holding(delivery.outcome, secret)).toEqual([])
+          expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: plainMetaProvider, tools: declares }, { PROV_SEC: secret })))
 
         const metaErrorProvider = new ScriptedProvider([{ text: "done" }], {
@@ -744,7 +749,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const thread = yield* createThread("assistant")
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome?.modelCalls[0]?.metadataError).toContain("meta failed [redacted]")
-          expect(holding(delivery.outcome, secret)).toEqual([])
+          expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: metaErrorProvider, tools: declares }, { PROV_SEC: secret })))
 
         const cyclicProvider = new ScriptedProvider([{ text: "done" }], {
@@ -758,7 +763,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const thread = yield* createThread("assistant")
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome?.modelCalls[0]?.metadata).toBeNull()
-          expect(holding(delivery.outcome, secret)).toEqual([])
+          expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: cyclicProvider, tools: declares }, { PROV_SEC: secret })))
 
         class CustomMeta {
@@ -774,7 +779,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
           const thread = yield* createThread("assistant")
           const delivery = yield* sendMessage(thread.id, "go")
           expect(delivery.outcome?.modelCalls[0]?.metadata).toBeNull()
-          expect(holding(delivery.outcome, secret)).toEqual([])
+          expect(holding(delivery.outcome, secret)).toStrictEqual([])
         }).pipe(Effect.provide(makeLayer({ provider: nonPlainProvider, tools: declares }, { PROV_SEC: secret })))
       }),
   )
@@ -786,13 +791,17 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       yield* sendMessage(thread.id, "go", {
         observe: (event) =>
           Effect.sync(() => {
-            if (event.type !== "request") return
-            const first = event.request.messages[0]
-            if (first) first.content = "tampered"
+            if (event.type !== "request") {
+              return
+            }
+            const [first] = event.request.messages
+            if (first) {
+              first.content = "tampered"
+            }
             event.request.messages.push({ role: "tool", toolCallId: "orphan", toolName: "x", content: "x" })
           }),
       })
-      expect(provider.requests[0]?.messages).toEqual([
+      expect(provider.requests[0]?.messages).toStrictEqual([
         { role: "system", content: "You are a test assistant." },
         { role: "user", content: "go" },
       ])
@@ -802,7 +811,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
   it.effect("rule 6: provider options that cannot be cloned still reach the provider as given", () => {
     const onChunk = () => undefined
     const scripted = new ScriptedProvider([{ text: "done" }])
-    const received: Array<unknown> = []
+    const received: unknown[] = []
     const stream = scripted.stream.bind(scripted)
     scripted.stream = ({ providerOptions, ...request }) => {
       received.push(providerOptions?.onChunk)
@@ -812,7 +821,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
       const thread = yield* createThread("assistant")
       const delivery = yield* sendMessage(thread.id, "go", { observe: () => Effect.void })
       expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-      expect(received).toEqual([onChunk])
+      expect(received).toStrictEqual([onChunk])
     }).pipe(Effect.provide(makeLayer({ provider: scripted, model: { model: "m", providerOptions: { onChunk } } })))
   })
 })

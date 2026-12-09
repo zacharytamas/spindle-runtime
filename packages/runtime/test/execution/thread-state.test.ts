@@ -1,11 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineHook,
-  defineTool,
-  type ExecutionState,
-  type SkillsNamespace,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ExecutionState, SkillsNamespace, ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expectTypeOf } from "vitest"
@@ -103,45 +98,56 @@ const executionMembers = [
 // Threads section 11.3 (specification/threads.md:602-604): a method that returns a promise throws on invalid
 // parameters, so the call returns a promise and the promise rejects. A synchronous throw, a resolution, a storage
 // error, or a crash on the wrong type inside the method does not count as a refusal.
-async function refusal(call: () => unknown): Promise<string> {
+const refusal = async (call: () => unknown): Promise<string> => {
   let returned: unknown
   try {
     returned = call()
-  } catch (cause) {
-    return `threw synchronously: ${String(cause)}`
+  } catch (error) {
+    return `threw synchronously: ${String(error)}`
   }
-  if (!(returned instanceof Promise)) return `returned ${String(returned)}, not a promise`
+  if (!(returned instanceof Promise)) {
+    return `returned ${String(returned)}, not a promise`
+  }
   try {
     return `resolved ${JSON.stringify(await returned)}`
-  } catch (cause) {
-    const tag = typeof cause === "object" && cause !== null ? Reflect.get(cause, "_tag") : undefined
-    if (tag === "SqlError") return "rejected with a storage error"
-    const message = cause instanceof Error ? cause.message : String(cause)
-    if (/is not a function|Cannot read properties|Cannot destructure|is not iterable/.test(message))
+  } catch (error) {
+    const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined
+    if (tag === "SqlError") {
+      return "rejected with a storage error"
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    if (/is not a function|Cannot read properties|Cannot destructure|is not iterable/u.test(message)) {
       return `crashed: ${message}`
+    }
     return "refused"
   }
 }
 
 const refusals = async (calls: Record<string, () => unknown>) => {
   const outcomes: Record<string, string> = {}
-  for (const [name, call] of Object.entries(calls)) outcomes[name] = await refusal(call)
+  for (const [name, call] of Object.entries(calls)) {
+    outcomes[name] = await refusal(call)
+  }
   return outcomes
 }
 
 const allRefused = (calls: Record<string, unknown>) =>
   Object.fromEntries(Object.keys(calls).map((name) => [name, "refused"]))
 
-function members(value: object) {
+const members = (value: object) => {
   const keys = new Set<PropertyKey>(Reflect.ownKeys(value))
   for (
     let parent = Object.getPrototypeOf(value);
     parent && parent !== Object.prototype;
     parent = Object.getPrototypeOf(parent)
   ) {
-    for (const key of Reflect.ownKeys(parent)) if (key !== "constructor") keys.add(key)
+    for (const key of Reflect.ownKeys(parent)) {
+      if (key !== "constructor") {
+        keys.add(key)
+      }
+    }
   }
-  return [...keys].map(String).sort()
+  return [...keys].map(String).toSorted()
 }
 
 describe("ThreadState", () => {
@@ -171,16 +177,16 @@ describe("ThreadState", () => {
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "survey", arguments: {} }] }, { text: "done" }])
     await using(spindleDriver, { provider, tools: { survey } }, async (session, thread) => {
       const expected = {
-        state: [...fields, ...methods].sort(),
-        skills: [...skillMethods].sort(),
+        state: [...fields, ...methods].toSorted(),
+        skills: [...skillMethods].toSorted(),
         execution: null,
         nonFunctions: [],
       }
-      expect(inspect(await session.state(thread))).toEqual(expected)
+      expect(inspect(await session.state(thread))).toStrictEqual(expected)
       await session.send(thread, "go")
-      expect(active).toEqual({
+      expect(active).toStrictEqual({
         ...expected,
-        execution: [...executionMembers].sort(),
+        execution: [...executionMembers].toSorted(),
       })
     })
   })
@@ -188,25 +194,25 @@ describe("ThreadState", () => {
   it("returns the documented empty values on an unused root thread", async () => {
     await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
       const state = await session.state(thread)
-      expect(await state.getMessages()).toEqual({ messages: [], total: 0, hasMore: false })
-      expect(await state.getMessage("missing")).toBeNull()
-      expect(await state.deleteMessage("missing")).toBe(false)
-      expect(await state.getValue("missing")).toBeNull()
-      expect(await state.getChildThread("missing")).toBeNull()
-      expect(await state.getParentThread()).toBeNull()
-      expect(state.children).toEqual([])
-      expect(await state.user()).toBeNull()
-      expect(await state.envType("missing")).toBe("secret")
+      await expect(state.getMessages()).resolves.toStrictEqual({ messages: [], total: 0, hasMore: false })
+      await expect(state.getMessage("missing")).resolves.toBeNull()
+      await expect(state.deleteMessage("missing")).resolves.toBe(false)
+      await expect(state.getValue("missing")).resolves.toBeNull()
+      await expect(state.getChildThread("missing")).resolves.toBeNull()
+      await expect(state.getParentThread()).resolves.toBeNull()
+      expect(state.children).toStrictEqual([])
+      await expect(state.user()).resolves.toBeNull()
+      await expect(state.envType("missing")).resolves.toBe("secret")
     })
   })
 
   it("redacts both the supplied secret and its stored Unicode spelling after setEnv", async () => {
     await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
       const state = await session.state(thread)
-      const supplied = "credential-\ud800-value"
+      const supplied = "credential-\uD800-value"
       await state.setEnv("TOKEN", supplied)
       const stored = await state.env("TOKEN")
-      expect(stored).toBe("credential-\ufffd-value")
+      expect(stored).toBe("credential-\uFFFD-value")
       const message = await state.injectMessage({ role: "user", content: `${supplied} and ${stored}` })
       expect(message.content).toBe("[redacted] and [redacted]")
     })
@@ -224,8 +230,8 @@ describe("ThreadState", () => {
       async (session, thread) => {
         const rest = await session.state(thread)
         await rest.setEnv("LABEL", "public-label", { type: "text" })
-        expect(await rest.invokeTool("inspect", {})).toMatchObject({ status: "success", result: "secret" })
-        expect(await rest.envType("LABEL")).toBe("text")
+        await expect(rest.invokeTool("inspect", {})).resolves.toMatchObject({ status: "success", result: "secret" })
+        await expect(rest.envType("LABEL")).resolves.toBe("text")
       },
     )
   })
@@ -234,9 +240,9 @@ describe("ThreadState", () => {
     const session = await spindleDriver.load({ agents: [], prompts: [], models: [] })
     try {
       const state = await session.state(await session.createThread("assistant"))
-      expect(state.getAgentNames()).toEqual([])
-      expect(state.getPromptNames()).toEqual([])
-      expect(state.getModelNames()).toEqual([])
+      expect(state.getAgentNames()).toStrictEqual([])
+      expect(state.getPromptNames()).toStrictEqual([])
+      expect(state.getModelNames()).toStrictEqual([])
     } finally {
       await session.close()
     }
@@ -245,13 +251,13 @@ describe("ThreadState", () => {
   it("accepts omitted message options and distinguishes an absent instance variable from a required lookup", async () => {
     await using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, thread) => {
       const state = await session.state(thread)
-      expect(await state.setStatus("ready")).toBeUndefined()
+      await expect(state.setStatus("ready")).resolves.toBeUndefined()
       const message = await state.injectMessage({ role: "user", content: "note" })
       expect(message).toMatchObject({ silent: false, metadata: {}, prompt: null })
-      expect((await state.getMessages()).messages).toEqual([message])
-      expect(await state.updateMessage(message.id, {})).toEqual(message)
+      expect((await state.getMessages()).messages).toStrictEqual([message])
+      await expect(state.updateMessage(message.id, {})).resolves.toStrictEqual(message)
       expect(state.instanceEnv).toBeTypeOf("function")
-      expect(await state.instanceEnv?.("missing")).toBeUndefined()
+      await expect(state.instanceEnv?.("missing")).resolves.toBeUndefined()
       await expect(state.env("missing")).rejects.toThrow("has no value")
     })
   })
@@ -276,10 +282,11 @@ describe("ThreadState", () => {
       expect(() => Reflect.apply(state.queueTool, state, ["noop", null])).toThrow(
         expect.objectContaining({ _tag: "InvalidArguments" }),
       )
-      for (const options of [{ limit: -1 }, { offset: -1 }, { maxDepth: -1 }])
+      for (const options of [{ limit: -1 }, { offset: -1 }, { maxDepth: -1 }]) {
         await expect(state.getMessages(options)).rejects.toMatchObject({ _tag: "InvalidMessagesQuery" })
-      await expect(state.getValue("\ud800")).rejects.toMatchObject({ _tag: "KeyNotWellFormed" })
-      await expect(state.setValue("\ud800", 1)).rejects.toMatchObject({ _tag: "KeyNotWellFormed" })
+      }
+      await expect(state.getValue("\uD800")).rejects.toMatchObject({ _tag: "KeyNotWellFormed" })
+      await expect(state.setValue("\uD800", 1)).rejects.toMatchObject({ _tag: "KeyNotWellFormed" })
       await expect(state.setValue("bad", Infinity)).rejects.toMatchObject({ _tag: "ValueNotJson" })
       await expect(state.loadModel("absent")).rejects.toThrow("No model named absent")
       await expect(state.loadPrompt("absent")).rejects.toThrow("No prompt named absent")
@@ -308,8 +315,9 @@ describe("ThreadState", () => {
           status: () => state.status(),
           terminate: () => state.terminate(),
         }
-        for (const [name, invoke] of Object.entries(operations))
+        for (const [name, invoke] of Object.entries(operations)) {
           await expect(invoke(), name).rejects.toMatchObject({ _tag: "SqlError" })
+        }
         expect(() => state.queueTool("noop", {})).toThrow(expect.objectContaining({ _tag: "SqlError" }))
       })
     }).pipe(
@@ -347,7 +355,10 @@ describe("ThreadState", () => {
         const { outcome } = yield* sendMessage(id, "go", { secrets, retries: 0, stepCap: 1 })
         expect(secrets.has("prompt-marker")).toBe(true)
         expect(secrets.has("entry-marker")).toBe(true)
-        expect(providerA.requests[0]?.messages[0]).toEqual({ role: "system", content: "System text with [redacted]" })
+        expect(providerA.requests[0]?.messages[0]).toStrictEqual({
+          role: "system",
+          content: "System text with [redacted]",
+        })
         expect(outcome).toMatchObject({ status: "idle", reason: "max_total_steps", steps: 1 })
         expect(providerB.requests).toHaveLength(0)
         expect(providerA.requests).toHaveLength(1)
@@ -367,7 +378,7 @@ describe("ThreadState", () => {
       const state = yield* stateAtRest(id)
       yield* Effect.promise(() => state.injectMessage({ role: "user", content: "marker-one" }))
       const stored = yield* Effect.promise(() => state.getMessages())
-      expect(stored.messages.map((message) => message.content)).toEqual(["[redacted]"])
+      expect(stored.messages.map((message) => message.content)).toStrictEqual(["[redacted]"])
     }).pipe(
       Effect.provide(
         Layer.mergeAll(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory)).pipe(
@@ -422,9 +433,9 @@ describe("ThreadState", () => {
             (value) => ({ resolved: value }),
             () => ({ rejected: true }),
           )
-        expect(await settle("SPINDLE_PRESENT")).toEqual({ resolved: "present value" })
-        expect(await settle("SPINDLE_ABSENT")).toEqual({ resolved: undefined })
-        expect(await settle("SPINDLE_UNREADABLE")).toEqual({ rejected: true })
+        await expect(settle("SPINDLE_PRESENT")).resolves.toStrictEqual({ resolved: "present value" })
+        await expect(settle("SPINDLE_ABSENT")).resolves.toStrictEqual({ resolved: undefined })
+        await expect(settle("SPINDLE_UNREADABLE")).resolves.toStrictEqual({ rejected: true })
         await expect(state.env("SPINDLE_UNREADABLE")).rejects.toThrow("read failed")
         await expect(state.env("SPINDLE_ABSENT")).rejects.toThrow("has no value")
       })
@@ -451,7 +462,7 @@ describe("ThreadState", () => {
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const state = yield* stateAtRest(id)
-      yield* Effect.promise(async () => expect(await state.getMessages()).toMatchObject({ messages: [] }))
+      yield* Effect.promise(async () => await expect(state.getMessages()).resolves.toMatchObject({ messages: [] }))
       const supervisor = yield* ThreadSupervisor
       expect((yield* supervisor.send(id, "go")).outcome).toMatchObject({ status: "idle", steps: 1 })
       const sql = yield* SqlClient
@@ -488,16 +499,16 @@ describe("ThreadState", () => {
       const ids = async (options?: Parameters<ThreadState["getMessages"]>[0]) =>
         (await state.getMessages(options)).messages.map((message) => message.id)
       // Messages section 2.1 (specification/threads/messages.md:98): order is 'asc' or 'desc', and 'desc' is the default.
-      expect(await ids({ order: "asc" })).toEqual([first.id, second.id])
-      expect(await ids({ order: "desc" })).toEqual([second.id, first.id])
-      expect(await ids({})).toEqual([second.id, first.id])
-      expect(await ids()).toEqual([second.id, first.id])
+      await expect(ids({ order: "asc" })).resolves.toStrictEqual([first.id, second.id])
+      await expect(ids({ order: "desc" })).resolves.toStrictEqual([second.id, first.id])
+      await expect(ids({})).resolves.toStrictEqual([second.id, first.id])
+      await expect(ids()).resolves.toStrictEqual([second.id, first.id])
       const calls = {
         sideways: () => Reflect.apply(state.getMessages, state, [{ order: "sideways" }]),
         uppercase: () => Reflect.apply(state.getMessages, state, [{ order: "ASC" }]),
         number: () => Reflect.apply(state.getMessages, state, [{ order: 1 }]),
       }
-      expect(await refusals(calls)).toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
     })
   })
 
@@ -520,15 +531,15 @@ describe("ThreadState", () => {
         "setValue(42)": () => Reflect.apply(state.setValue, state, [42, "stored"]),
         "setValue(null)": () => Reflect.apply(state.setValue, state, [null, "stored"]),
       }
-      expect(await refusals(calls)).toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
       // A refused write stores nothing under the key that the number or null would become as text.
-      expect(await state.getValue("42")).toBeNull()
-      expect(await state.getValue("null")).toBeNull()
-      expect(await state.getMessage(message.id)).toEqual(message)
-      expect(await state.deleteMessage(doomed.id)).toBe(true)
-      expect(await state.getMessage(doomed.id)).toBeNull()
+      await expect(state.getValue("42")).resolves.toBeNull()
+      await expect(state.getValue("null")).resolves.toBeNull()
+      await expect(state.getMessage(message.id)).resolves.toStrictEqual(message)
+      await expect(state.deleteMessage(doomed.id)).resolves.toBe(true)
+      await expect(state.getMessage(doomed.id)).resolves.toBeNull()
       await state.setValue("key", "value")
-      expect(await state.getValue("key")).toBe("value")
+      await expect(state.getValue("key")).resolves.toBe("value")
     })
   })
 
@@ -541,10 +552,10 @@ describe("ThreadState", () => {
         "injectMessage()": () => Reflect.apply(state.injectMessage, state, []),
         "injectMessage(text)": () => Reflect.apply(state.injectMessage, state, ["hello"]),
       }
-      expect(await refusals(calls)).toEqual(allRefused(calls))
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
       expect((await state.getMessages()).total).toBe(0)
       const message = await state.injectMessage({ role: "user", content: "legal" })
-      expect((await state.getMessages()).messages).toEqual([message])
+      expect((await state.getMessages()).messages).toStrictEqual([message])
     })
   })
 
@@ -577,12 +588,12 @@ describe("ThreadState", () => {
         "updateMessage(id, metadata number)": () =>
           Reflect.apply(state.updateMessage, state, [message.id, { metadata: 42 }]),
       }
-      expect(await refusals(calls)).toEqual(allRefused(calls))
-      expect((await state.getMessages({ includeSilent: true })).messages).toEqual([message])
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
+      expect((await state.getMessages({ includeSilent: true })).messages).toStrictEqual([message])
       const silent = await state.injectMessage({ role: "system", content: "s", silent: true, metadata: { b: 2 } })
-      expect((await state.getMessages({ includeSilent: false })).messages).toEqual([message])
+      expect((await state.getMessages({ includeSilent: false })).messages).toStrictEqual([message])
       expect((await state.getMessages({ includeSilent: true })).total).toBe(2)
-      expect(await state.updateMessage(silent.id, { metadata: { c: 3 } })).toMatchObject({
+      await expect(state.updateMessage(silent.id, { metadata: { c: 3 } })).resolves.toMatchObject({
         metadata: { b: 2, c: 3 },
       })
     })
@@ -605,22 +616,22 @@ describe("ThreadState", () => {
         "setStatus(42)": () => Reflect.apply(state.setStatus, state, [42]),
         "setStatus()": () => Reflect.apply(state.setStatus, state, []),
       }
-      expect(await refusals(calls)).toEqual(allRefused(calls))
-      expect(await state.getChildThread("missing")).toBeNull()
-      expect(await state.instanceEnv?.("SPINDLE_TEST_ABSENT_VARIABLE")).toBeUndefined()
-      expect(await state.envType("missing")).toBe("secret")
-      expect(await state.setStatus("ready")).toBeUndefined()
+      await expect(refusals(calls)).resolves.toStrictEqual(allRefused(calls))
+      await expect(state.getChildThread("missing")).resolves.toBeNull()
+      await expect(state.instanceEnv?.("SPINDLE_TEST_ABSENT_VARIABLE")).resolves.toBeUndefined()
+      await expect(state.envType("missing")).resolves.toBe("secret")
+      await expect(state.setStatus("ready")).resolves.toBeUndefined()
       // setStatus(status: string): the empty string is a string, and threads.md:542 makes the call a no-op here.
-      expect(await state.setStatus("")).toBeUndefined()
+      await expect(state.setStatus("")).resolves.toBeUndefined()
     })
   })
 
   it("refuses invokeTool arguments that are not an object inside a calling tool", async () => {
     let outcomes: Record<string, string> = {}
-    let legal: Array<unknown> = []
+    let legal: unknown[] = []
     const caller = defineTool({
       description: "Invoke noop with each kind of arguments",
-      uses: ["noop"] as Array<string>,
+      uses: ["noop"] as string[],
       execute: async (state: ThreadState) => {
         // Threads section 12 declares invokeTool(toolName: string, args: Record<string, unknown>), and the package
         // lets a tool with a uses list leave the arguments out. Tools section 2.1 (specification/tools.md:44) turns
@@ -642,7 +653,7 @@ describe("ThreadState", () => {
       { provider, tools: { caller, noop: stubTool("Do nothing", "ok") }, prompt: { tools: ["caller"] } },
       async (session, thread) => {
         await session.send(thread, "go")
-        expect(outcomes).toEqual(
+        expect(outcomes).toStrictEqual(
           allRefused({
             "invokeTool(42, {})": 0,
             "invokeTool(noop, null)": 0,
@@ -651,7 +662,7 @@ describe("ThreadState", () => {
             "invokeTool(noop, text)": 0,
           }),
         )
-        expect(legal).toEqual([
+        expect(legal).toStrictEqual([
           { status: "success", result: "ok" },
           { status: "success", result: "ok" },
         ])
@@ -662,7 +673,7 @@ describe("ThreadState", () => {
   it.effect(
     "rules 6, 7: state.context is shared across delivery hooks, prompt hooks, and tools without leaking into thread arguments",
     () => {
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const hooks = [
         defineHook({
           hook: "before_create_message",
@@ -707,13 +718,13 @@ describe("ThreadState", () => {
         const thread = yield* threads.createThread({ agentId: "assistant", arguments: { shirt_size: "L" } })
         yield* sendMessage(thread.id, "first")
         const rest = yield* stateAtRest(thread.id)
-        expect(rest.arguments).toEqual({ shirt_size: "L" })
-        expect(rest.context).toEqual({})
+        expect(rest.arguments).toStrictEqual({ shirt_size: "L" })
+        expect(rest.context).toStrictEqual({})
         expect(yield* sql<{ arguments: string }>`SELECT arguments FROM threads WHERE id = ${thread.id}`).toEqual([
           { arguments: '{"shirt_size":"L"}' },
         ])
         yield* sendMessage(thread.id, "second")
-        expect(seen).toEqual([
+        expect(seen).toStrictEqual([
           ["delivery", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes" }],
           ["prompt", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes", fromPrompt: "yes" }],
           ["tool", { shirt_size: "L" }, { shirt_size: "XL", fromDelivery: "yes", fromPrompt: "yes", fromTool: "yes" }],

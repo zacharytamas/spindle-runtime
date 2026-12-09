@@ -25,7 +25,9 @@ describe("transaction snapshot misses", () => {
             lookup.pipe(
               Effect.tapCause((cause) =>
                 Effect.sync(() => {
-                  if (Cause.hasDies(cause)) defect = Cause.squash(cause)
+                  if (Cause.hasDies(cause)) {
+                    defect = Cause.squash(cause)
+                  }
                 }),
               ),
               Effect.ignoreCause,

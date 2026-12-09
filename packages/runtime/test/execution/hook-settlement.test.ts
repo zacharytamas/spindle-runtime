@@ -1,5 +1,6 @@
-import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { expect, it, test } from "@effect/vitest"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { attempt, gate, ok, project, quiet, using } from "#conformance/scenarios/harness.ts"
@@ -48,7 +49,7 @@ it.effect("refuses a write submitted by a hook before its timeout that reaches S
     yield* TestClock.adjust("30 seconds")
     expect((yield* Fiber.join(sent)).status).toMatchObject({ state: "idle", reason: "stop_on_response" })
     release.release()
-    expect(yield* Effect.promise(async () => submitted)).toMatch(/^(FlowEnded|HandleExpired)$/)
+    expect(yield* Effect.promise(async () => submitted)).toMatch(/^(?:FlowEnded|HandleExpired)$/u)
     expect(yield* ThreadStore.use((store) => store.getValue(id, "late"))).toBeNull()
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
@@ -64,7 +65,9 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
     id: "incoming",
     hook: "after_create_message",
     execute: async (state, message) => {
-      if (message.content !== "go") return
+      if (message.content !== "go") {
+        return
+      }
       entered.release()
       await release.opened
       result = await attempt(() => state.setValue("stale", 1))
@@ -88,7 +91,7 @@ it.effect("refuses an inbound hook's write when recovery displaced its flow befo
   )
 })
 
-it("finishes inbound delivery on stop and runs the pending tool once on the next send", async () => {
+test("finishes inbound delivery on stop and runs the pending tool once on the next send", async () => {
   let ran = 0
   let kept: ThreadState | undefined
   const hook = defineHook({
@@ -109,23 +112,27 @@ it("finishes inbound delivery on stop and runs the pending tool once on the next
     spindleDriver,
     { provider, tools: { count }, hooks: [hook], agent: { hooks: [hook.id] } },
     async (session, thread) => {
-      expect(await session.send(thread, "first")).toMatchObject({ status: "idle", reason: "aborted", steps: 0 })
-      expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first"])
-      expect((await session.inspect(thread)).queue.map((q) => q.kind)).toEqual(["tool"])
+      await expect(session.send(thread, "first")).resolves.toMatchObject({
+        status: "idle",
+        reason: "aborted",
+        steps: 0,
+      })
+      expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first"])
+      expect((await session.inspect(thread)).queue.map((q) => q.kind)).toStrictEqual(["tool"])
       expect(ran).toBe(0)
       expect(kept?.execution?.abortSignal.aborted).toBe(false)
       const staleWrite = () => attempt(() => kept?.injectMessage({ role: "user", content: "late" }))
-      expect(await staleWrite()).toBe("HandleExpired")
-      expect(await session.send(thread, "next")).toMatchObject({ status: "idle", steps: 1 })
+      await expect(staleWrite()).resolves.toBe("HandleExpired")
+      await expect(session.send(thread, "next")).resolves.toMatchObject({ status: "idle", steps: 1 })
       expect(ran).toBe(1)
       await (await session.state(thread)).terminate()
-      expect(await staleWrite()).toMatch(/^(HandleExpired|ThreadTerminated)$/)
-      expect((await session.messages(thread)).map((m) => m.content)).toEqual(["first", null, "1", "next", "done"])
+      await expect(staleWrite()).resolves.toMatch(/^(?:HandleExpired|ThreadTerminated)$/u)
+      expect((await session.messages(thread)).map((m) => m.content)).toStrictEqual(["first", null, "1", "next", "done"])
     },
   )
 })
 
-it("holds the delivering flow until its inbound hook returns after an abort", async () => {
+test("holds the delivering flow until its inbound hook returns after an abort", async () => {
   const entered = gate()
   const aborted = gate()
   const leave = gate()
@@ -133,7 +140,9 @@ it("holds the delivering flow until its inbound hook returns after an abort", as
     hook: "after_create_message",
     id: "observe_abort",
     execute: async (state, message) => {
-      if (message.content !== "first" || !state.execution) return
+      if (message.content !== "first" || !state.execution) {
+        return
+      }
       const { abortSignal } = state.execution
       abortSignal.addEventListener("abort", aborted.release, { once: true })
       entered.release()
@@ -146,11 +155,11 @@ it("holds the delivering flow until its inbound hook returns after an abort", as
     await entered.opened
     const owner = (await session.inspect(thread)).claim
     try {
-      expect(await session.abort(thread)).toBe(true)
+      await expect(session.abort(thread)).resolves.toBe(true)
       await aborted.opened
       await (await session.state(thread)).queueMessage({ role: "user", content: "next" })
       const held = await session.inspect(thread)
-      expect(held.claim).toEqual(owner)
+      expect(held.claim).toStrictEqual(owner)
       expect(held.status.state).toBe("running")
       expect(held.queue).toHaveLength(1)
       expect(provider.requests).toHaveLength(0)
@@ -160,10 +169,10 @@ it("holds the delivering flow until its inbound hook returns after an abort", as
     await first
     await session.settled(thread)
     const stored = await session.inspect(thread)
-    expect(stored.messages.map((m) => m.content)).toEqual(["first", "next", "done"])
+    expect(stored.messages.map((m) => m.content)).toStrictEqual(["first", "next", "done"])
     expect(stored.messages[0]?.flowId).toBe(owner?.flowId)
     expect(stored.messages[1]?.flowId).not.toBe(owner?.flowId)
-    expect(stored.queue).toEqual([])
+    expect(stored.queue).toStrictEqual([])
     expect(stored.claim).toBeNull()
   })
 })

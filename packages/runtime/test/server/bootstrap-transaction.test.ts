@@ -14,10 +14,10 @@ import { children, posted, seedPending } from "#runtime/test/server/bootstrap-fi
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
-function blockingFixture(db: string) {
-  const announced = gate(),
-    waiting = gate(),
-    release = gate()
+const blockingFixture = (db: string) => {
+  const announced = gate()
+  const waiting = gate()
+  const release = gate()
   const observed: Record<string, unknown>[][] = []
   const snapshot = (child: string) =>
     Effect.runPromise(
@@ -80,8 +80,8 @@ describe("blocking bootstrap", () => {
         return Effect.gen(function* () {
           const app = yield* open({}, "bootstrap_parent")
           const runs = yield* RunStore
-          const holder = crypto.randomUUID(),
-            flowId = crypto.randomUUID()
+          const holder = crypto.randomUUID()
+          const flowId = crypto.randomUUID()
           yield* runs.acquireHolder({ id: holder, pid: processId })
           yield* runs.claimDirect(app.id, { holder, flowId })
           const row = yield* seedPending(app.id, flowId)
@@ -102,10 +102,10 @@ describe("blocking bootstrap", () => {
           ])
           release.release()
           const done = yield* Fiber.join(send)
-          expect([done.status, yield* json(done)]).toEqual([201, { reference: child.id }])
+          expect([done.status, yield* json(done)]).toStrictEqual([201, { reference: child.id }])
         }).pipe(Effect.provide(layer))
       }),
-    15000,
+    15_000,
   )
 })
 
@@ -130,9 +130,9 @@ const hookedLayer = (hook: ReturnType<typeof defineHook>, options?: Parameters<t
 
 describe("bootstrap deadline", () => {
   it.live("answers at the commit within the request deadline while the creation hook still runs", () => {
-    const entered = gate(),
-      release = gate(),
-      finished = gate()
+    const entered = gate()
+    const release = gate()
+    const finished = gate()
     const hook = defineHook({
       id: "slow",
       hook: "after_subagent_created",
@@ -156,7 +156,7 @@ describe("bootstrap deadline", () => {
       expect.assert(Option.isSome(answered), "POST waited for the creation hook")
       const [child] = yield* children(app.id)
       expect.assert(child, "the POST booted no child")
-      expect([answered.value.status, yield* json(answered.value)]).toEqual([201, { reference: child.id }])
+      expect([answered.value.status, yield* json(answered.value)]).toStrictEqual([201, { reference: child.id }])
       expect(elapsed).toBeLessThan(deadline)
       // The hook still runs, under the supervisor, after the response.
       yield* Effect.promise(() => entered.opened)
@@ -179,8 +179,9 @@ describe("bootstrap deadline", () => {
       expect(boot.status).toBe(201)
       const limit = `did not settle within ${Duration.format(Duration.millis(50))}`
       const cut = Effect.gen(function* () {
-        while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit)))
+        while (!logs.some((line) => line.includes("Hook stuck") && line.includes(limit))) {
           yield* Effect.sleep("20 millis")
+        }
       })
       // The default limit is 30 seconds, so a hook cut well before that ran under the configured one.
       const seen = yield* Effect.timeoutOption(cut, "3 seconds")
@@ -200,7 +201,7 @@ describe("bootstrap deadline", () => {
       yield* ThreadSupervisor.use((s) => s.background("any-thread", Effect.asVoid(work)))
       const seen = yield* Deferred.await(limit).pipe(Effect.timeoutOption("3 seconds"))
       yield* sql`ALTER TABLE threads_away RENAME TO threads`
-      expect(Option.map(seen, Duration.toMillis)).toEqual(Option.some(50))
+      expect(Option.map(seen, Duration.toMillis)).toStrictEqual(Option.some(50))
     }).pipe(Effect.provide(hookedLayer(hook, { defaults: { hookLimit: 50 } })))
   })
 })

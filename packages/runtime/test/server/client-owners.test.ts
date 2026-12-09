@@ -22,7 +22,7 @@ describe("client key scope", () => {
         const flags = scope === "admin" ? ["--admin"] : []
         const cli = yield* spindle(f.gate, ["key", "add", "writer", ...flags, "--db", f.db])
         expect(yield* cli.exit, cli.err.join("\n")).toBe(0)
-        expect(cli.out).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)])
+        expect(cli.out).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u)])
         expect(yield* query(f.db, "SELECT * FROM api_keys WHERE name='writer'")).toMatchObject([{ scope }])
       }),
     )
@@ -54,9 +54,10 @@ describe("client key scope", () => {
       for (const [id, parent] of [
         ["child", "root"],
         ["grandchild", "child"],
-      ] as const)
+      ] as const) {
         yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at, parent_id)
           VALUES (${id}, 'assistant', '{}', 2, ${parent})`
+      }
       expect(yield* sql`SELECT id, owner FROM threads ORDER BY created_at, id`).toEqual([
         { id: "root", owner: "key:operator" },
         { id: "child", owner: "key:operator" },
@@ -81,25 +82,32 @@ describe("client thread access", () => {
         for (const suffix of ["", "/private"]) {
           const r = yield* get(cliTree, suffix)
           expect.soft(r.status, `${scope} on CLI thread${suffix}`).toBe(scope === "admin" ? 200 : 403)
-          if (scope === "owner") expect.soft(yield* json(r)).toEqual(forbidden)
-          else if (suffix === "") expect.soft(yield* json(r)).toMatchObject({ thread: { id: cliTree, user_id: null } })
+          if (scope === "owner") {
+            expect.soft(yield* json(r)).toEqual(forbidden)
+          } else if (suffix === "") {
+            expect.soft(yield* json(r)).toMatchObject({ thread: { id: cliTree, user_id: null } })
+          }
         }
-        if (scope === "owner")
+        if (scope === "owner") {
           yield* query(
             f.db,
             "INSERT INTO threads(id, agent_id, arguments, created_at, owner) VALUES ('mine','assistant','{}',1,'key:owner'), ('theirs','assistant','{}',1,'key:other')",
           )
+        }
         for (const id of ["mine", "theirs"]) {
           const allowed = scope === "admin" || id === "mine"
           for (const suffix of ["", "/private"]) {
             const r = yield* get(id, suffix)
             expect.soft(r.status, `${scope} reading ${id}${suffix}`).toBe(allowed ? 200 : 403)
-            if (!allowed) expect.soft(yield* json(r)).toEqual(forbidden)
-            else if (suffix === "")
+            if (!allowed) {
+              expect.soft(yield* json(r)).toEqual(forbidden)
+            } else if (suffix === "") {
               expect
                 .soft(yield* json(r))
                 .toMatchObject({ thread: { id, user_id: id === "mine" ? "key:owner" : "key:other" } })
-            else expect.soft(yield* json(r)).toMatchObject({ threadAccess: true })
+            } else {
+              expect.soft(yield* json(r)).toMatchObject({ threadAccess: true })
+            }
           }
           const pub = yield* get(id, "/public")
           expect.soft([pub.status, yield* json(pub)]).toEqual([

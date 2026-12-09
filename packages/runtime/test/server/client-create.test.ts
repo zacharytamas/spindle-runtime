@@ -83,12 +83,16 @@ describe("client agent listing", () => {
     Effect.gen(function* () {
       const { headers, request, create } = yield* creationClient
       for (const query of ["", "?primary=false", "?primary=TRUE"]) {
-        const r = yield* request("agents" + query, { headers })
+        const r = yield* request(`agents${query}`, { headers })
         expect(r.status).toBe(200)
         const { agents } = listOf.parse(yield* json(r))
         expect(agents).toHaveLength(2)
         expect(agents).toEqual(expect.arrayContaining([localRow, packedRow]))
-        if (query === "") for (const agent of agents) yield* create(agent.id)
+        if (query === "") {
+          for (const agent of agents) {
+            yield* create(agent.id)
+          }
+        }
       }
     }).pipe(Effect.provide(catalog)),
   )
@@ -130,7 +134,7 @@ describe("client thread creation", () => {
 
   it.effect("seals the request env and transfers it to the immediate child before its creation hook", () => {
     const value = crypto.randomUUID()
-    const observed: Array<[string, string | null | undefined]> = []
+    const observed: [string, string | null | undefined][] = []
     const birth = defineHook({
       id: "birth",
       hook: "after_thread_created",
@@ -186,7 +190,7 @@ describe("client thread creation", () => {
         .strictObject({
           mode: z
             .string()
-            .regex(/^input$/)
+            .regex(/^input$/u)
             .default("rendered"),
         })
         .refine(() => {

@@ -12,8 +12,8 @@ import { server } from "#runtime/test/execution/durable-work-fixtures.ts"
 import { settled } from "#runtime/test/execution/tree-fixtures.ts"
 
 const blockedCall = (kind: "tool" | "hook") => {
-  const entered = gate(),
-    leave = gate()
+  const entered = gate()
+  const leave = gate()
   const wait = async () => {
     entered.release()
     await leave.opened
@@ -29,7 +29,9 @@ const blockedCall = (kind: "tool" | "hook") => {
     id: "hold_inbound",
     hook: "after_create_message",
     execute: async (_state, m) => {
-      if (kind === "hook" && m.content === "deadline") await wait()
+      if (kind === "hook" && m.content === "deadline") {
+        await wait()
+      }
     },
   })
   const provider = new ScriptedProvider([
@@ -76,7 +78,7 @@ describe("durable CLI timeouts", () => {
               yield* Effect.promise(() => state.queueMessage({ role: "user", content: "deadline" }))
               yield* Effect.promise(() => block.entered.opened)
               yield* TestClock.adjust(kind === "tool" ? "999 millis" : "1999 millis")
-              expect(yield* result).toEqual([])
+              expect(yield* result).toStrictEqual([])
               yield* TestClock.adjust("1 milli")
               atDeadline = yield* result
             } finally {
@@ -90,7 +92,7 @@ describe("durable CLI timeouts", () => {
             )
           }).pipe(Effect.provide(server(db, block.setup).pipe(Layer.provideMerge(TestClock.layer()))))
         }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-      15000,
+      15_000,
     )
   }
 })

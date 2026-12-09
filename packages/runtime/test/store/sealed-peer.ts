@@ -24,13 +24,17 @@ Effect.gen(function* () {
   if (action === "race") {
     const fs = yield* FileSystem.FileSystem
     yield* fs.writeFileString(`${db}.ready-${slot}`, "")
-    while (!(yield* fs.exists(`${db}.go`))) yield* Effect.sleep("5 millis")
+    while (!(yield* fs.exists(`${db}.go`))) {
+      yield* Effect.sleep("5 millis")
+    }
   }
   const result = yield* Effect.result(
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const row = yield* store.getEnv(id, "TOKEN")
-      if (action === "exchange") yield* store.setEnv(id, "TOKEN", "from peer", "secret", external)
+      if (action === "exchange") {
+        yield* store.setEnv(id, "TOKEN", "from peer", "secret", external)
+      }
       return row?.value
     }).pipe(Effect.provide(openDatabase(db, snapshot.settings))),
   )

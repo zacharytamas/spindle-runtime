@@ -26,7 +26,7 @@ describe("index checks", () => {
       visited.push(index)
       return visited.length < 10
     })
-    expect(visited).toEqual([0, 1, 2])
+    expect(visited).toStrictEqual([0, 1, 2])
     expect(someIndex(growing(3), (_, index) => index >= 3)).toBe(false)
   })
 

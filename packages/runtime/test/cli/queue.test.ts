@@ -1,3 +1,4 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
 import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
@@ -9,7 +10,6 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 import {
-  type Child,
   entries,
   exists,
   lines,
@@ -24,11 +24,12 @@ import {
   until,
   whileFrozen,
 } from "#runtime/test/cli/processes.ts"
+import type { Child } from "#runtime/test/cli/processes.ts"
 
 const storeAt = (filename: string) =>
   Layer.fresh(settingsStores(filename).pipe(Layer.provideMerge(SqliteLive({ filename }))))
 
-const shape = (messages: ReadonlyArray<Message>) =>
+const shape = (messages: readonly Message[]) =>
   messages.map((message) => [message.role, message.role === "tool" ? message.tool_status : message.content])
 
 const setup = setupWithPrefix("spindle-queue-")
@@ -63,10 +64,10 @@ describe("spindle across processes", () => {
         const [owner, waiter] = queued(a) ? [b, a] : [a, b]
         const status = yield* spindle(gate, ["status", thread, "--db", db])
         expect(yield* status.exit).toBe(0)
-        expect(status.out[0]).toMatch(/^running none since /)
+        expect(status.out[0]).toMatch(/^running none since /u)
         expect(status.out[1]).toBe(`held by process ${owner.pid}`)
         yield* touch(at("release-model"))
-        expect([yield* owner.exit, yield* waiter.exit]).toEqual([0, 0])
+        expect([yield* owner.exit, yield* waiter.exit]).toStrictEqual([0, 0])
         const requests = (yield* entries(gate)).filter((name) => name.startsWith("request-"))
         expect(
           requests.every(
@@ -77,8 +78,8 @@ describe("spindle across processes", () => {
           Effect.map(store.getMessages(thread, { order: "asc", includeSilent: true }), (result) => result.messages),
         ).pipe(Effect.provide(storeAt(db)))
         const human = messages.filter((message) => message.role === "user").map((message) => message.content)
-        expect(human.slice(0, 1)).toEqual(["setup"])
-        expect([...human.slice(1)].sort()).toEqual(["alpha", "beta"])
+        expect(human.slice(0, 1)).toStrictEqual(["setup"])
+        expect([...human.slice(1)].toSorted()).toStrictEqual(["alpha", "beta"])
         expect(waiter.err.at(-1)).toBe(`spindle: idle (stop_on_response), thread ${thread}`)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
@@ -149,12 +150,12 @@ describe("spindle across processes", () => {
           expect(sender.err.at(-1)).toMatch(
             code === 1
               ? `spindle: the run of thread ${thread} ended execution_lost. Your message is still queued and the next run of this thread will deliver it.`
-              : /^spindle: idle \(stop_on_response\)/,
+              : /^spindle: idle \(stop_on_response\)/u,
           )
         }
         expect(
           shape((yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages),
-        ).toEqual([
+        ).toStrictEqual([
           ["user", "first"],
           ["user", "x"],
           ["user", "y"],
@@ -217,7 +218,7 @@ describe("spindle across processes", () => {
         // whether the sender first reported the loss or not.
         expect([0, 1]).toContain(yield* token.exit)
         const stored = (yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages
-        expect(shape(stored)).toEqual([
+        expect(shape(stored)).toStrictEqual([
           ["user", `call:${calls}`],
           ["assistant", null],
           ["tool", "success"],
@@ -233,11 +234,11 @@ describe("spindle across processes", () => {
         expect(yield* runStore.queueLength(thread)).toBe(0)
         const after = yield* spindle(gate, ["send", thread, "-m", "after", ...project, "--db", db])
         expect(yield* after.exit).toBe(0)
-        expect(after.out).toEqual(["ack: after"])
-        expect(yield* lines(at("tool-log"))).toEqual(["echo one", "b"])
+        expect(after.out).toStrictEqual(["ack: after"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["echo one", "b"])
         expect(
           shape((yield* messageStore.getMessages(thread, { order: "asc", includeSilent: true })).messages).slice(6),
-        ).toEqual([
+        ).toStrictEqual([
           ["user", "after"],
           ["assistant", "ack: after"],
         ])
@@ -274,10 +275,10 @@ describe("spindle across processes", () => {
         expect(yield* exists(at("tool-aborted-t"))).toBe(true)
         const status = yield* spindle(gate, ["status", thread, "--db", db])
         expect(yield* status.exit).toBe(0)
-        expect(status.out).toEqual([
-          expect.stringMatching(/^idle aborted since /),
+        expect(status.out).toStrictEqual([
+          expect.stringMatching(/^idle aborted since /u),
           "queued 1",
-          expect.stringMatching(/^terminated \d{4}-\d\d-\d\dT.*Z \(\d{16}\)$/),
+          expect.stringMatching(/^terminated \d{4}-\d\d-\d\dT.*Z \(\d{16}\)$/u),
         ])
         const refusal = `thread ${thread} is terminated, so it takes no new message, queued work, or execution`
         const send = yield* spindle(gate, ["send", thread, "-m", "late", ...project, "--db", db])
@@ -289,10 +290,10 @@ describe("spindle across processes", () => {
         ]) {
           const refused = yield* spawn(gate, probe, [...args, "--thread", thread, ...project, "--db", db])
           expect(yield* refused.exit).toBe(1)
-          expect(refused.out).toEqual([`refused ${refusal}`])
+          expect(refused.out).toStrictEqual([`refused ${refusal}`])
         }
         expect((yield* entries(gate)).filter((name) => name.startsWith("request-"))).toHaveLength(1)
-        expect(yield* lines(at("tool-log"))).toEqual(["t"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["t"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -345,8 +346,8 @@ describe("spindle across processes", () => {
         expect(waiter.err.at(-1)).toBe(
           "spindle: Your message is still queued and the next run of this thread will deliver it.",
         )
-        expect(yield* store.holderOf(thread)).toEqual(claim)
-        expect(yield* peek).toEqual(entry)
+        expect(yield* store.holderOf(thread)).toStrictEqual(claim)
+        expect(yield* peek).toStrictEqual(entry)
         yield* touch(at("release-owner"))
         expect(yield* owner.exit).toBe(0)
         expect(owner.out.at(-1)).toBe("ack: waiting")
@@ -371,7 +372,7 @@ describe("spindle across processes", () => {
         yield* touch(at("release-a"))
         expect(yield* run.exit).toBe(0)
         expect(run.err.at(-1)).toBe(`spindle: idle (aborted_by_user) after 1 step, thread ${thread}`)
-        expect(run.out).toEqual([
+        expect(run.out).toStrictEqual([
           `[tool call] hold {"name":"a"}`,
           "[tool result] hold success: released a, aborted false",
         ])
@@ -396,7 +397,7 @@ describe("spindle across processes", () => {
         )
         yield* run.signal("SIGINT")
         expect(yield* run.exit).toBe(0)
-        expect(run.err.slice(-2)).toEqual([
+        expect(run.err.slice(-2)).toStrictEqual([
           `spindle: aborting thread ${thread}`,
           `spindle: idle (aborted_by_user) after 1 step, thread ${thread}`,
         ])
@@ -408,7 +409,7 @@ describe("spindle across processes", () => {
         expect((yield* threadStore.getThread(thread)).terminated).toBeNull()
         const next = yield* spindle(gate, ["send", thread, "-m", "next", ...project, "--db", db])
         expect(yield* next.exit).toBe(0)
-        expect(next.out).toEqual(["ack: next"])
+        expect(next.out).toStrictEqual(["ack: next"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -425,10 +426,10 @@ describe("spindle across processes", () => {
           "both processes to be inside a model call at once",
           Effect.map(entries(gate), (names) => names.filter((name) => name.startsWith("model-entered-")).length === 2),
         )
-        expect((yield* entries(gate)).filter((name) => name.startsWith("model-left-"))).toEqual([])
+        expect((yield* entries(gate)).filter((name) => name.startsWith("model-left-"))).toStrictEqual([])
         yield* touch(at("release-model"))
-        expect([yield* one.exit, yield* two.exit]).toEqual([0, 0])
-        expect([one.out, two.out]).toEqual([["ack: one"], ["ack: two"]])
+        expect([yield* one.exit, yield* two.exit]).toStrictEqual([0, 0])
+        expect([one.out, two.out]).toStrictEqual([["ack: one"], ["ack: two"]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

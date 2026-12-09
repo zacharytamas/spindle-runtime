@@ -33,8 +33,9 @@ export const openPreLease = Effect.gen(function* () {
     Effect.gen(function* () {
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema
         WHERE type = 'table' AND name IN ('effect_sql_migrations', 'spindle_migrations')`
-      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations")
+      if (tables.length === 1 && tables[0]?.name === "effect_sql_migrations") {
         yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
+      }
     }),
   )
   return yield* Migrator.make({})({

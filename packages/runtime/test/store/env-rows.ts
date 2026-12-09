@@ -1,8 +1,10 @@
 import { Config, ConfigProvider, Effect, Layer, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { open, SqliteLive, seal } from "#platform"
 import type { Configuration } from "#runtime/execution/config-snapshot.ts"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import { processKey } from "#runtime/store/sealed.ts"
 
 // Design note rule 32: SQL cannot read or write a sealed value, so a test that inspects or seeds thread_env directly
@@ -11,7 +13,7 @@ import { processKey } from "#runtime/store/sealed.ts"
 const encoded = Effect.runSync(
   Config.String("SPINDLE_ENCRYPTION_KEY").pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv()))),
 )
-const suiteKey = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+const suiteKey = Result.getOrThrow(Base64.decode(encoded))
 
 // The suite's key as a command reads it, for a test that gives a command an environment of its own, and as the startup
 // record of rule 26 holds it.
@@ -48,7 +50,7 @@ const plainRows = (sql: SqlClient) =>
 // The columns a test names, of the rows it picks, as a SELECT of those columns returns them.
 export const plainSelect = <K extends keyof PlainRow>(
   sql: SqlClient,
-  columns: ReadonlyArray<K>,
+  columns: readonly K[],
   where: (row: PlainRow) => boolean = () => true,
 ) =>
   Effect.map(plainRows(sql), (rows) =>
@@ -58,7 +60,7 @@ export const plainSelect = <K extends keyof PlainRow>(
 // The same, on a connection of the test's own to a database file.
 export const plainSelectAt = <K extends keyof PlainRow>(
   db: string,
-  columns: ReadonlyArray<K>,
+  columns: readonly K[],
   where?: (row: PlainRow) => boolean,
 ) =>
   SqlClient.use((sql) => plainSelect(sql, columns, where)).pipe(

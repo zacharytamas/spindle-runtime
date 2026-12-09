@@ -7,16 +7,8 @@ import { processKey } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { setup } from "#runtime/test/cli/processes.ts"
 import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
-import {
-  appLayer,
-  body,
-  credential,
-  json,
-  missing,
-  type Options,
-  open,
-  unauthorized,
-} from "#runtime/test/server/app.ts"
+import { appLayer, body, credential, json, missing, open, unauthorized } from "#runtime/test/server/app.ts"
+import type { Options } from "#runtime/test/server/app.ts"
 import {
   children,
   conflict,
@@ -37,7 +29,7 @@ const prepare = Effect.fn(function* (options?: Options) {
   const { headers } = yield* credential
   const path = `variables/${row.id}`
   const value = crypto.randomUUID()
-  const post = (values = { BOOT_VALUE: value }) => app.call(path, posted(headers, values))
+  const post = (values?: Record<string, unknown>) => app.call(path, posted(headers, values ?? { BOOT_VALUE: value }))
   return { app, row, path, headers, value, post }
 })
 
@@ -45,9 +37,11 @@ const reply = (r: Response) => Effect.map(json(r), (value) => [r.status, value])
 const secretAt = (id: string) =>
   Effect.flatMap(stateAtRest(id), (s) =>
     Effect.promise(() =>
-      s.env("BOOT_VALUE").catch((e: unknown) => {
-        if (e instanceof Error && e.message.includes("BOOT_VALUE has no value")) return undefined
-        throw e
+      s.env("BOOT_VALUE").catch((error: unknown) => {
+        if (error instanceof Error && error.message.includes("BOOT_VALUE has no value")) {
+          return undefined
+        }
+        throw error
       }),
     ),
   )
@@ -58,8 +52,8 @@ describe("bootstrap routes", () => {
       let allowed = false
       const { app, headers, path } = yield* prepare({ prefix: "/svc", policy: () => allowed })
       for (const method of ["GET", "POST"]) {
-        expect(yield* reply(yield* app.send(`unknown/${path}`, { method }))).toEqual([401, unauthorized])
-        expect(yield* reply(yield* app.call(path, { method, headers }))).toEqual([
+        expect(yield* reply(yield* app.send(`unknown/${path}`, { method }))).toStrictEqual([401, unauthorized])
+        expect(yield* reply(yield* app.call(path, { method, headers }))).toStrictEqual([
           403,
           body("forbidden", "Thread access denied."),
         ])
@@ -67,13 +61,13 @@ describe("bootstrap routes", () => {
       allowed = true
       const other = yield* ThreadStore.use((s) => s.createThread({ agentId: "bootstrap_parent" }))
       for (const method of ["GET", "POST"]) {
-        expect(yield* reply(yield* app.send(`${other.id}/${path}`, { method, headers }))).toEqual([404, missing])
+        expect(yield* reply(yield* app.send(`${other.id}/${path}`, { method, headers }))).toStrictEqual([404, missing])
       }
       const get = () => Effect.flatMap(app.call(path, { headers }), reply)
-      expect(yield* get()).toEqual([200, { required: ["BOOT_VALUE"], missing: ["BOOT_VALUE"] }])
+      expect(yield* get()).toStrictEqual([200, { required: ["BOOT_VALUE"], missing: ["BOOT_VALUE"] }])
       const state = yield* stateAtRest(app.id)
       yield* Effect.promise(() => state.setEnv("BOOT_VALUE", crypto.randomUUID()))
-      expect(yield* get()).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+      expect(yield* get()).toStrictEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
     }).pipe(Effect.provide(appLayer())),
   )
 
@@ -94,9 +88,9 @@ describe("bootstrap routes", () => {
           headers: { ...headers, "content-type": "application/json" },
           body: wire,
         })
-        expect(yield* reply(response)).toEqual([400, refusal])
+        expect(yield* reply(response)).toStrictEqual([400, refusal])
         expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
-        expect(yield* children(app.id)).toEqual([])
+        expect(yield* children(app.id)).toStrictEqual([])
       }
       expect((yield* app.call(path, posted(headers, { BOOT_VALUE: value }))).status).toBe(201)
     }).pipe(Effect.provide(appLayer())),
@@ -111,11 +105,14 @@ describe("bootstrap staged values", () => {
       const row = yield* staged(app.id, null, value)
       const { headers } = yield* credential
       const path = `variables/${row.id}`
-      expect(yield* reply(yield* app.call(path, { headers }))).toEqual([200, { required: ["BOOT_VALUE"], missing: [] }])
+      expect(yield* reply(yield* app.call(path, { headers }))).toStrictEqual([
+        200,
+        { required: ["BOOT_VALUE"], missing: [] },
+      ])
       const boot = yield* app.call(path, posted(headers, {}))
       const [child] = yield* children(app.id)
       expect.assert(child, "the staged answer booted no child")
-      expect(yield* reply(boot)).toEqual([201, { reference: child.id }])
+      expect(yield* reply(boot)).toStrictEqual([201, { reference: child.id }])
       expect(yield* secretAt(child.id)).toBe(value)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
@@ -134,9 +131,9 @@ describe("bootstrap transfer", () => {
       const r = yield* post()
       const created = (yield* children(app.id)).filter((c) => c.id !== sibling.id)
       expect(created, "children added by this POST").toHaveLength(1)
-      const child = created[0]
+      const [child] = created
       expect.assert(child)
-      expect(yield* reply(r)).toEqual([201, { reference: child.id }])
+      expect(yield* reply(r)).toStrictEqual([201, { reference: child.id }])
       expect(yield* store.getThread(child.id)).toMatchObject({
         agentId: "bootstrap_worker",
         creationArguments: { topic: "original topic" },
@@ -144,13 +141,13 @@ describe("bootstrap transfer", () => {
       expect(yield* sql`SELECT thread_name FROM subagents WHERE reference=${child.id}`).toEqual([
         { thread_name: "original name" },
       ])
-      expect([yield* secretAt(app.id), yield* secretAt(sibling.id), yield* secretAt(child.id)]).toEqual([
+      expect([yield* secretAt(app.id), yield* secretAt(sibling.id), yield* secretAt(child.id)]).toStrictEqual([
         undefined,
         undefined,
         value,
       ])
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
-      expect(yield* reply(yield* app.call(path, { headers }))).toEqual([404, missing])
+      expect(yield* reply(yield* app.call(path, { headers }))).toStrictEqual([404, missing])
     }).pipe(Effect.provide(appLayer())),
   )
 })
@@ -162,18 +159,18 @@ describe("bootstrap atomicity", () => {
       const sql = yield* SqlClient
       yield* sql`CREATE TABLE births(thread TEXT, wake INTEGER, payload TEXT)`
       yield* sql`CREATE TRIGGER observe_wake AFTER INSERT ON queue BEGIN INSERT INTO births VALUES(NEW.thread_id,NEW.wake,NEW.payload); END`
-      const a = crypto.randomUUID(),
-        b = crypto.randomUUID()
+      const a = crypto.randomUUID()
+      const b = crypto.randomUUID()
       const replies = yield* Effect.all([post({ BOOT_VALUE: a }), post({ BOOT_VALUE: b })], { concurrency: 2 })
       expect(yield* sql`SELECT wake,json_extract(payload,'$.content') AS content FROM births`).toEqual([
         { wake: 1, content: "original topic" },
       ])
       const made = yield* children(app.id)
       expect(made).toHaveLength(1)
-      const child = made[0]
+      const [child] = made
       expect.assert(child)
       const results = yield* Effect.forEach(replies, reply, { concurrency: 1 })
-      expect(results.sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+      expect(results.toSorted((a, b) => Number(a[0]) - Number(b[0]))).toStrictEqual([
         [201, { reference: child.id }],
         [409, conflict],
       ])
@@ -191,13 +188,13 @@ describe("bootstrap atomicity", () => {
       yield* sql`CREATE TRIGGER abort_boot AFTER INSERT ON subagents BEGIN INSERT INTO blocked VALUES(1); END`
       const failed = yield* post()
       expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
-      expect(yield* children(app.id)).toEqual([])
-      expect(yield* sql`SELECT * FROM queue`).toEqual([])
-      expect(yield* sql`SELECT * FROM thread_env`).toEqual([])
+      expect(yield* children(app.id)).toStrictEqual([])
+      expect(yield* sql`SELECT * FROM queue`).toStrictEqual([])
+      expect(yield* sql`SELECT * FROM thread_env`).toStrictEqual([])
       yield* sql`DROP TRIGGER abort_boot`
       const retried = yield* post()
       expect(yield* children(app.id), "one committed child after removing the fault").toHaveLength(1)
-      expect(yield* reply(failed)).toEqual([500, body("internal_error", "Internal server error.")])
+      expect(yield* reply(failed)).toStrictEqual([500, body("internal_error", "Internal server error.")])
       expect(retried.status).toBe(201)
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
     }).pipe(Effect.provide(appLayer())),
@@ -210,8 +207,9 @@ const storedText = SqlClient.use((sql) =>
     const chunks: string[] = []
     for (const { name } of tables) {
       for (const row of yield* sql`SELECT * FROM ${sql(name)}`) {
-        for (const value of Object.values(row))
+        for (const value of Object.values(row)) {
           chunks.push(value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value))
+        }
       }
     }
     return chunks.join("\n")
@@ -225,9 +223,10 @@ describe("bootstrap confidentiality", () => {
       const { app, row, path, post, value, headers } = yield* prepare()
       const sql = yield* SqlClient
       yield* sql`CREATE TABLE observed(sealed TEXT)`
-      for (const op of ["INSERT", "UPDATE"])
+      for (const op of ["INSERT", "UPDATE"]) {
         yield* sql.unsafe(`CREATE TRIGGER capture_${op} AFTER ${op} ON env_requests WHEN NEW.sealed_values IS NOT NULL
           BEGIN INSERT INTO observed VALUES(NEW.sealed_values); END`)
+      }
       const before = yield* app.call(path, { headers })
       const rejected = yield* app.call(path, posted(headers, { BOOT_VALUE: value, [value]: value }))
       yield* sql`CREATE TRIGGER refuse_birth BEFORE INSERT ON subagents BEGIN SELECT RAISE(ABORT, 'boot refused'); END`
@@ -239,17 +238,17 @@ describe("bootstrap confidentiality", () => {
       const [saved] = yield* sql<{ sealed: string }>`SELECT sealed FROM observed`
       expect.assert(saved, "no request-bound ciphertext was written")
       const cipher = yield* Effect.promise(() => requestCipher(row.id, processKey))
-      expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toEqual({ BOOT_VALUE: value })
+      expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toStrictEqual({ BOOT_VALUE: value })
       const other = yield* Effect.promise(() => requestCipher(crypto.randomUUID(), processKey))
-      yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow())
+      yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow(Error))
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       const outputs = yield* Effect.forEach([before, rejected, failed, accepted, replay, after], reply, {
         concurrency: 1,
       })
-      expect(outputs.map(([status]) => status)).toEqual([200, 400, 500, 201, 409, 404])
-      expect(outputs[1]).toEqual([400, invalidValues])
-      expect(outputs[2]).toEqual([500, body("internal_error", "Internal server error.")])
-      expect(outputs[4]).toEqual([409, conflict])
+      expect(outputs.map(([status]) => status)).toStrictEqual([200, 400, 500, 201, 409, 404])
+      expect(outputs[1]).toStrictEqual([400, invalidValues])
+      expect(outputs[2]).toStrictEqual([500, body("internal_error", "Internal server error.")])
+      expect(outputs[4]).toStrictEqual([409, conflict])
       expect(logs.some((line) => line.includes("500"))).toBe(true)
       expect(JSON.stringify(outputs)).not.toContain(value)
       expect(logs.join("\n")).not.toContain(value)

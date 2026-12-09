@@ -25,7 +25,7 @@ const snapshot = (id: string) =>
     }),
   )
 
-for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as const)
+for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as const) {
   it.effect(`${op} rolls back closing results when releasing the claim fails`, () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
@@ -48,12 +48,13 @@ for (const op of ["settle", "terminate", "recoverThread", "recoverLost"] as cons
       }
       const operation: Effect.Effect<unknown, unknown> = operations[op]
       expect(yield* Effect.flip(operation)).toMatchObject({ _tag: "SqlError" })
-      expect(yield* snapshot(id)).toEqual(before)
+      expect(yield* snapshot(id)).toStrictEqual(before)
       yield* sql`DROP TRIGGER no_release`
       yield* operation
       expect((yield* snapshot(id)).messages).toHaveLength(2)
     }).pipe(Effect.provide(inMemory)),
   )
+}
 
 it.effect("admit rolls back the queue insert when claiming the thread fails", () =>
   Effect.gen(function* () {
@@ -63,7 +64,7 @@ it.effect("admit rolls back the queue insert when claiming the thread fails", ()
     const before = yield* snapshot(id)
     yield* sql`CREATE TRIGGER no_claim BEFORE UPDATE OF flow_id ON threads WHEN NEW.flow_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'claim refused'); END`
     expect(yield* Effect.flip(runs.admit(id, entry, claim, external))).toMatchObject({ _tag: "SqlError" })
-    expect(yield* snapshot(id)).toEqual(before)
+    expect(yield* snapshot(id)).toStrictEqual(before)
   }).pipe(Effect.provide(inMemory)),
 )
 
@@ -117,7 +118,7 @@ it.effect("only the owning flow can set aside an unreadable queue entry", () =>
   }).pipe(Effect.provide(inMemory)),
 )
 
-for (const change of ["flow", "process"] as const)
+for (const change of ["flow", "process"] as const) {
   it.effect(`recoverLost rechecks the ${change} under the write lock`, () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
@@ -136,8 +137,9 @@ for (const change of ["flow", "process"] as const)
       let changed = false
       const betweenReads: Statement.Transformer = (statement) =>
         Effect.gen(function* () {
-          if (!Option.isSome(yield* Effect.serviceOption(sql.transactionService))) sawUnlocked = true
-          else if (!changed) {
+          if (!Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+            sawUnlocked = true
+          } else if (!changed) {
             expect(sawUnlocked).toBe(true)
             changed = true
             yield* Effect.orDie(replace)
@@ -148,7 +150,8 @@ for (const change of ["flow", "process"] as const)
         .recoverLost(id)
         .pipe(Effect.provideService(Statement.CurrentTransformer, betweenReads))
       expect(changed).toBe(true)
-      expect(recovered).toEqual([])
+      expect(recovered).toStrictEqual([])
       expect((yield* threads.getThread(id)).status.state).toBe("running")
     }).pipe(Effect.provide(inMemory)),
   )
+}

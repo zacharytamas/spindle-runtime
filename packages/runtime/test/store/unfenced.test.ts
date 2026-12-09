@@ -12,7 +12,7 @@ describe("ThreadStore without a fence", () => {
   it.effect("offers no takeQueue, no raw setStatus, and no raw enqueue", () =>
     Effect.gen(function* () {
       const store: object = { ...(yield* ThreadStore), ...(yield* MessageStore), ...(yield* RunStore) }
-      expect(["takeQueue", "setStatus", "enqueue"].filter((name) => name in store)).toEqual([])
+      expect(["takeQueue", "setStatus", "enqueue"].filter((name) => name in store)).toStrictEqual([])
     }).pipe(Effect.provide(inMemory)),
   )
 })

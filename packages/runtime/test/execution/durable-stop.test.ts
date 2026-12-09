@@ -3,8 +3,9 @@ import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { LockTimeoutError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
-import { gate } from "#conformance/scenarios/harness.ts"
-import { type RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
 import { watching } from "#runtime/execution/blocking.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -32,7 +33,7 @@ const lastText = (request: RecordedRequest) => {
 }
 const routed = (named: ReturnType<typeof gates>) => async (request: RecordedRequest) => {
   const text = lastText(request)
-  const name = /^wait:(.+)$/.exec(text)?.[1]
+  const name = /^wait:(?<name>.+)$/u.exec(text)?.groups?.name
   if (name !== undefined) {
     named(name).entered.release()
     await named(name).leave.opened
@@ -63,12 +64,14 @@ const replies = (id: string) =>
       (rows) => rows.map((message) => message.content),
     ),
   )
-const entered = (named: ReturnType<typeof gates>, ...names: Array<string>) =>
+const entered = (named: ReturnType<typeof gates>, ...names: string[]) =>
   Effect.promise(() => Promise.all(names.map((name) => named(name).entered.opened)))
 const queued = (id: string, content: string) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 1000; tries++) {
-      if ((yield* pending(id)).some((entry) => entry.content === content)) return
+      if ((yield* pending(id)).some((entry) => entry.content === content)) {
+        return
+      }
       yield* Effect.yieldNow
     }
     return yield* Effect.die(new Error(`${content} never queued on ${id}`))
@@ -124,7 +127,9 @@ describe("fix round 1, the durable stop", () => {
         Effect.succeed({
           ...store,
           claim: (...args: Parameters<typeof store.claim>) => {
-            if (args[2] !== undefined && "seq" in args[2]) reclaims++
+            if (args[2] !== undefined && "seq" in args[2]) {
+              reclaims++
+            }
             return store.claim(...args)
           },
         }),
@@ -143,8 +148,15 @@ describe("fix round 1, the durable stop", () => {
       yield* other.send(right, "pin the tree", { provider })
       named("left").leave.release()
       yield* Fiber.join(running)
-      for (let tries = 0; tries < 200 && reclaims === 0; tries++) yield* Effect.yieldNow
-      for (let tries = 0; tries < 200; tries++) yield* Effect.yieldNow
+      for (let tries = 0; tries < 200; tries++) {
+        if (reclaims !== 0) {
+          break
+        }
+        yield* Effect.yieldNow
+      }
+      for (let tries = 0; tries < 200; tries++) {
+        yield* Effect.yieldNow
+      }
       const beforePoll = reclaims
       yield* polls
       const delivery = yield* Fiber.join(sender)
@@ -153,7 +165,7 @@ describe("fix round 1, the durable stop", () => {
         status: delivery.status.state,
         pending: yield* pending(left),
         replies: (yield* replies(left)).at(-1),
-      }).toEqual({ beforePoll: 1, status: "idle", pending: [], replies: installed.text })
+      }).toStrictEqual({ beforePoll: 1, status: "idle", pending: [], replies: installed.text })
     }).pipe(Effect.scoped, Effect.provide(makeLayer(script.setup, { stores: counting })))
   })
 
@@ -173,7 +185,7 @@ describe("fix round 1, the durable stop", () => {
       yield* pendingWake(left, "committed elsewhere")
       yield* polls
       yield* settled(left)
-      expect({ cleared, pending: yield* pending(left), replies: yield* replies(left) }).toEqual({
+      expect({ cleared, pending: yield* pending(left), replies: yield* replies(left) }).toStrictEqual({
         cleared: 0,
         pending: [],
         replies: ["ack: committed elsewhere"],
@@ -196,7 +208,7 @@ describe("fix round 1, the durable stop", () => {
       const roots = { opened: yield* held(opened), stopped: yield* held(stopped) }
       named("stopped").leave.release()
       yield* Fiber.join(running)
-      expect(roots).toEqual({ opened: 0, stopped: 1 })
+      expect(roots).toStrictEqual({ opened: 0, stopped: 1 })
     }).pipe(Effect.provide(gatedTree(named).layer))
   })
 
@@ -238,13 +250,13 @@ describe("fix round 1, the durable stop", () => {
       )
       named("parent").leave.release()
       yield* Fiber.join(running)
-      expect(after).toEqual({ held: 1, pending: [], replies: ["child answer"] })
+      expect(after).toStrictEqual({ held: 1, pending: [], replies: ["child answer"] })
     }).pipe(Effect.provide(fixture.layer))
   })
 
   // Audit finding 6: the hold is written before the stop returns. A lock another connection keeps past the busy
   // timeout is retried, and a hold that still cannot be written fails the stop, which holds nothing.
-  for (const failures of [1, 3])
+  for (const failures of [1, 3]) {
     it.effect(
       `item 6 a stop whose hold write is busy ${failures === 1 ? "once retries it" : "every time fails"}`,
       () => {
@@ -256,7 +268,7 @@ describe("fix round 1, the durable stop", () => {
           RunStore.use((store) =>
             Effect.succeed({
               ...store,
-              holdTrees: (threadIds: ReadonlyArray<string>) =>
+              holdTrees: (threadIds: readonly string[]) =>
                 Effect.suspend(() => (busy-- > 0 ? Effect.fail(lockTimeout) : store.holdTrees(threadIds))),
             }),
           ),
@@ -287,6 +299,7 @@ describe("fix round 1, the durable stop", () => {
         }).pipe(Effect.provide(makeLayer(gatedTree(named).setup, { stores: flaky })))
       },
     )
+  }
 })
 
 // Sends to the root with a secret set that only this send and its run hold, stops the run in its model call, and
@@ -313,9 +326,9 @@ describe("quality review, what a stop keeps", () => {
       const local = yield* ThreadSupervisor
       const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
       const { stopped, secrets } = yield* stoppedSend(local, root, named)
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      yield* Effect.promise(() => sleep(0))
       collectGarbage()
-      expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toEqual({
+      expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toStrictEqual({
         stopped: true,
         held: 1,
         collected: true,

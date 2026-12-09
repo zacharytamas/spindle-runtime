@@ -23,7 +23,7 @@ it.effect(
     const fresh = "fixture-new-value"
     let hookClass: string | undefined
     let activeClassified: boolean | undefined
-    let observed: Array<string> | undefined
+    let observed: string[] | undefined
     const init = defineHook({
       id: "initialize",
       hook: "after_thread_created",
@@ -41,9 +41,10 @@ it.effect(
         const sql = yield* SqlClient
         const settle: typeof store.settle = (...args) => {
           const facts = args[3].upward
-          if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined)
+          if (!args[3].direct || args[3].sessionAction !== "state_stop_session" || facts === undefined) {
             return store.settle(...args)
-          observed = Array.from(facts.secrets.names)
+          }
+          observed = [...facts.secrets.names]
           return Effect.flatMap(classifiedAt(sql, args[0], facts.secrets), (set) => {
             activeClassified = set.has(fresh)
             return store.settle(...args)
@@ -88,7 +89,7 @@ it.effect(
   },
 )
 
-for (const refuse of [true, false])
+for (const refuse of [true, false]) {
   it.effect(
     `rule 41 an abort keeps holding an entered status tool's callback when its label write ${refuse ? "fails" : "succeeds"}`,
     () => {
@@ -112,14 +113,15 @@ for (const refuse of [true, false])
         const parent = yield* env.park
         const child = yield* childOf(parent.id)
         const sql = yield* SqlClient
-        if (refuse)
+        if (refuse) {
           yield* sql`CREATE TEMP TRIGGER failed_label BEFORE UPDATE OF status_text ON subagents
           WHEN NEW.status_text = 'in progress' BEGIN SELECT RAISE(FAIL, 'simulated status write failure'); END`
+        }
         const run = yield* Effect.forkScoped(sendMessage(child, "go"))
         yield* Effect.promise(() => entered.opened)
         yield* (yield* ThreadSupervisor).abort(child)
         yield* TestClock.adjust("1 millis")
-        const atAbort = (yield* sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id = ${child}`)[0]
+        const [atAbort] = yield* sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id = ${child}`
         yield* Effect.forkScoped(sendMessage(child, "second command"))
         yield* TestClock.adjust("1 millis")
         const secondStored = (yield* storedMessages(child)).messages.some((m) => m.content === "a successor reply")
@@ -131,3 +133,4 @@ for (const refuse of [true, false])
       }).pipe(Effect.provide(env.layer))
     },
   )
+}

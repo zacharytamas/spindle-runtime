@@ -1,4 +1,5 @@
-import { Effect, Fiber, FileSystem, Layer, Path, type Scope, Stream } from "effect"
+import { Effect, Fiber, FileSystem, Layer, Path, Stream } from "effect"
+import type { Scope } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -17,8 +18,8 @@ export const queueFixtureArgs = ["--dir", fixture]
 
 export interface Child {
   readonly pid: number
-  readonly out: Array<string>
-  readonly err: Array<string>
+  readonly out: string[]
+  readonly err: string[]
   readonly exit: Effect.Effect<number, unknown>
   // Sends the signal and returns. A process that a signal killed has no exit code, so exit reads -1 for it.
   readonly signal: (signal: "SIGKILL" | "SIGINT" | "SIGTERM" | "SIGHUP") => Effect.Effect<void, never, Scope.Scope>
@@ -33,7 +34,7 @@ export interface SpawnOptions {
   readonly cwd?: string
 }
 
-const collectLines = (stream: Stream.Stream<string, unknown>, into: Array<string>) =>
+const collectLines = (stream: Stream.Stream<string, unknown>, into: string[]) =>
   stream.pipe(
     Stream.splitLines,
     Stream.runForEach((line) => Effect.sync(() => into.push(line))),
@@ -41,7 +42,7 @@ const collectLines = (stream: Stream.Stream<string, unknown>, into: Array<string
 
 export const startCommand = (
   gate: string,
-  words: ReadonlyArray<string>,
+  words: readonly string[],
   read: (channel: "out" | "err", text: Stream.Stream<string, unknown>) => Effect.Effect<void, unknown>,
   options: Pick<ChildProcess.CommandOptions, "env" | "stdin" | "cwd"> = {},
 ) =>
@@ -69,7 +70,7 @@ export const startCommand = (
     } satisfies Pick<Child, "pid" | "exit" | "signal">
   })
 
-export const spawn = (gate: string, script: string, args: ReadonlyArray<string>, options: SpawnOptions = {}) =>
+export const spawn = (gate: string, script: string, args: readonly string[], options: SpawnOptions = {}) =>
   Effect.gen(function* () {
     const shifted = options.clockShiftMs !== undefined
     const words = [
@@ -80,7 +81,7 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
       script,
       ...args,
     ]
-    const output: { out: Array<string>; err: Array<string> } = { out: [], err: [] }
+    const output: { out: string[]; err: string[] } = { out: [], err: [] }
     const child = yield* startCommand(gate, words, (channel, text) => collectLines(text, output[channel]), {
       env: { ...(shifted && { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) }), ...options.env },
       ...(options.cwd && { cwd: options.cwd }),
@@ -88,24 +89,28 @@ export const spawn = (gate: string, script: string, args: ReadonlyArray<string>,
     return { ...child, ...output } satisfies Child
   })
 
-export const spindle = (gate: string, args: ReadonlyArray<string>, options?: SpawnOptions) =>
+export const spindle = (gate: string, args: readonly string[], options?: SpawnOptions) =>
   spawn(gate, main, args, options)
 
 // Runs a system command to its end and returns what it printed.
-const command = (name: string, args: ReadonlyArray<string>) =>
+const command = (name: string, args: readonly string[]) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner
     const handle = yield* spawner
       .spawn(ChildProcess.make(name, [...args]))
-      .pipe(Effect.catch((cause) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause }))))
-    const out: Array<string> = []
-    const err: Array<string> = []
+      .pipe(
+        Effect.catch((error) => Effect.die(new Error(`Could not start ${name} ${args.join(" ")}`, { cause: error }))),
+      )
+    const out: string[] = []
+    const err: string[] = []
     yield* Effect.all(
       [collectLines(Stream.decodeText(handle.stdout), out), collectLines(Stream.decodeText(handle.stderr), err)],
       { concurrency: 2 },
     )
     const code = yield* handle.exitCode
-    if (code !== 0) return yield* Effect.die(new Error(`${name} ${args.join(" ")} exited ${code}: ${err.join("\n")}`))
+    if (code !== 0) {
+      return yield* Effect.die(new Error(`${name} ${args.join(" ")} exited ${code}: ${err.join("\n")}`))
+    }
     return out
   }).pipe(Effect.scoped)
 
@@ -113,7 +118,9 @@ const command = (name: string, args: ReadonlyArray<string>) =>
 export const until = <E, R>(what: string, check: Effect.Effect<boolean, E, R>) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 1500; tries++) {
-      if (yield* check) return
+      if (yield* check) {
+        return
+      }
       yield* Effect.sleep("20 millis")
     }
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
@@ -178,7 +185,7 @@ export const setup = setupWithPrefix("spindle-ownership-")
 type Row = Record<string, unknown>
 
 // One statement on a connection of the test's own, which no command uses.
-export const query = (db: string, statement: string, parameters: ReadonlyArray<unknown> = []) =>
+export const query = (db: string, statement: string, parameters: readonly unknown[] = []) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient
     return yield* sql.unsafe<Row>(statement, parameters)

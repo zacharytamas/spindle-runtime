@@ -1,13 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -18,8 +11,8 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("C21: runAgent wakes an idle child exactly once and preserves its assigned agent", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const env = treeSetup({
     byModel: {
       notes: {
@@ -44,7 +37,7 @@ it.effect("C21: runAgent wakes an idle child exactly once and preserves its assi
       release.release()
     }
     yield* settled(ref)
-    expect((yield* admissions(ref)).map((r) => [r.kind, JSON.parse(r.payload).agentName, r.wake])).toEqual([
+    expect((yield* admissions(ref)).map((r) => [r.kind, JSON.parse(r.payload).agentName, r.wake])).toStrictEqual([
       ["agent", "notes", 1],
     ])
     expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("notes reply")
@@ -54,8 +47,8 @@ it.effect("C21: runAgent wakes an idle child exactly once and preserves its assi
 })
 
 it.effect("C21: a running child takes runAgent entries in admission order", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const order: string[] = []
   const reply = (name: string) => () => {
     order.push(name)
@@ -82,19 +75,19 @@ it.effect("C21: a running child takes runAgent entries in admission order", () =
     yield* Effect.promise(() => entered.opened)
     try {
       const original = yield* row(ref)
-      expect(original?.flow_id).toEqual(expect.any(String))
+      expect(original?.flow_id).toStrictEqual(expect.any(String))
       yield* Effect.promise(async () => {
         await live.runAgent("notes")
         await live.runAgent("watcher")
       })
       expect((yield* row(ref))?.flow_id).toBe(original?.flow_id)
-      expect(order).toEqual([])
+      expect(order).toStrictEqual([])
     } finally {
       release.release()
     }
     yield* Fiber.join(send)
     yield* settled(ref)
-    expect(order).toEqual(["asker", "notes", "watcher"])
+    expect(order).toStrictEqual(["asker", "notes", "watcher"])
     expect((yield* row(ref))?.agent_id).toBe("asker")
   }).pipe(Effect.provide(env.layer))
 })
@@ -109,8 +102,8 @@ it.effect("C21: expired and terminated runAgent calls admit nothing", () => {
     yield* settled(ref)
     yield* Effect.promise(() => own.terminate())
     const dead = yield* Effect.promise(() => attempt(() => live.runAgent("notes")))
-    expect([late, accepted, dead]).toEqual(["HandleExpired", "done", "ThreadTerminated"])
-    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).agentName)).toEqual(["notes"])
+    expect([late, accepted, dead]).toStrictEqual(["HandleExpired", "done", "ThreadTerminated"])
+    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).agentName)).toStrictEqual(["notes"])
   }).pipe(Effect.provide(env.layer))
 })
 
@@ -151,7 +144,9 @@ const writerPackage = (kind: WriterKind, relay: (s: ThreadState) => Promise<void
         id: "relay",
         hook: "before_create_message",
         execute: async (s, m) => {
-          if (m.content === "go") await relay(s)
+          if (m.content === "go") {
+            await relay(s)
+          }
           return m
         },
       }),
@@ -181,13 +176,12 @@ for (const kind of ["tool", "hook", "handler"] as const) {
       const { id } = yield* createThread(kind === "hook" ? "assistant" : "writer/owner")
       const { id: ref } = yield* seedChild(id)
       const admissions = yield* recordAdmissions
-      if (kind === "tool") yield* invoke(id, "relay")
-      else yield* sendMessage(id, "go")
-      expect(observations).toEqual(["done"])
+      yield* kind === "tool" ? invoke(id, "relay") : sendMessage(id, "go")
+      expect(observations).toStrictEqual(["done"])
       yield* settled(ref)
       expect(
         (yield* admissions(ref)).filter((r) => r.kind === "agent").map((r) => JSON.parse(r.payload).agentName),
-      ).toEqual(["writer/notes"])
+      ).toStrictEqual(["writer/notes"])
       expect((yield* storedMessages(ref)).messages.map((m) => m.content)).toContain("packed notes ran")
     }).pipe(Effect.provide(layer))
   })

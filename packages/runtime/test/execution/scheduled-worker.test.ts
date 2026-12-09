@@ -18,7 +18,7 @@ const migration = () =>
     const sql = yield* SqlClient
     expect(yield* sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
     const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('effects')`
-    expect(cols.map((c) => c.name)).toEqual(
+    expect(cols.map((c) => c.name)).toStrictEqual(
       expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"]),
     )
     const indexes = yield* sql<{ name: string; partial: number; ddl: string }>`SELECT l.name,l.partial,s.sql AS ddl
@@ -28,12 +28,12 @@ const migration = () =>
       const [column] = yield* sql`SELECT name FROM pragma_index_info(${index.name}) WHERE seqno=0`
       keys.push({ column: column?.name, partial: index.partial, ddl: index.ddl })
     }
-    expect(keys).toEqual(
+    expect(keys).toStrictEqual(
       expect.arrayContaining([
         expect.objectContaining({
           column: "scheduled_at",
           partial: 1,
-          ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/i),
+          ddl: expect.stringMatching(/where\s+["`[]?flow_id["`\]]?\s+is\s+null/iu),
         }),
         expect.objectContaining({ column: "thread_id", partial: 0 }),
       ]),
@@ -59,10 +59,12 @@ const directAlarm = () => {
     yield* settled(state.threadId)
     expect(running).toMatchObject({ run_state: "running", flow_id: expect.any(String) })
     expect(lease).toMatchObject({ id, flow_id: running?.flow_id })
-    expect(observations).toEqual([{ label: "original", thread: state.threadId, flow: running?.flow_id, steps: 0 }])
+    expect(observations).toStrictEqual([
+      { label: "original", thread: state.threadId, flow: running?.flow_id, steps: 0 },
+    ])
     expect(yield* row(state.threadId)).toMatchObject({ run_state: "idle", run_reason: "effect" })
-    expect(yield* rowsOf(state.threadId)).toEqual([])
-    expect((yield* storedMessages(state.threadId)).messages).toEqual([])
+    expect(yield* rowsOf(state.threadId)).toStrictEqual([])
+    expect((yield* storedMessages(state.threadId)).messages).toStrictEqual([])
     expect(provider.requests).toHaveLength(0)
   }).pipe(Effect.ensuring(Effect.sync(release.release)), Effect.provide(worker({ alarm: effect }, { provider })))
 }
@@ -96,7 +98,7 @@ const modelStep = () => {
     yield* Effect.promise(() => entered.opened)
     const flow = (yield* row(state.threadId))?.flow_id
     yield* polls
-    expect(order).toEqual([])
+    expect(order).toStrictEqual([])
     const queued = yield* rowsOf(state.threadId)
     leave.release()
     expect((yield* Fiber.join(send)).outcome).toMatchObject({ flowId: flow, steps: 2 })
@@ -123,7 +125,7 @@ const modelStep = () => {
 }
 
 const busyAlarm = () => {
-  const seen: Array<[string, string | undefined]> = []
+  const seen: [string, string | undefined][] = []
   const release = gate()
   const entered = gate()
   const provider = new ScriptedProvider([
@@ -141,16 +143,17 @@ const busyAlarm = () => {
     for (const [label, due] of [
       ["later", 2],
       ["first", 1],
-    ] as const)
+    ] as const) {
       yield* seedEffect(state.threadId, { args: { label }, due })
+    }
     yield* polls
-    expect(seen).toEqual([])
+    expect(seen).toStrictEqual([])
     expect(yield* row(state.threadId)).toMatchObject({ flow_id: flow, run_state: "running" })
     release.release()
     yield* Fiber.join(send)
     yield* polls
     yield* settled(state.threadId)
-    expect(seen.map(([label]) => label)).toEqual(["first", "later"])
+    expect(seen.map(([label]) => label)).toStrictEqual(["first", "later"])
     expect(new Set([flow, ...seen.map(([, f]) => f)]).size).toBe(3)
     expect(seen.every(([, f]) => typeof f === "string")).toBe(true)
     expect(provider.requests).toHaveLength(1)
@@ -170,7 +173,7 @@ const busyAlarm = () => {
 }
 
 const queuedMessage = () => {
-  const effectFlows: Array<string | undefined> = []
+  const effectFlows: (string | undefined)[] = []
   const provider = new ScriptedProvider([{ text: "follow-up" }])
   const release = gate()
   const effect = alarm(async (s) => {
@@ -197,11 +200,11 @@ const queuedMessage = () => {
         { role: "assistant", content: "follow-up" },
       ],
     })
-    expect(effectFlows).toEqual([expect.any(String)])
-    expect(messages[0]?.flow_id).toEqual(expect.any(String))
+    expect(effectFlows).toStrictEqual([expect.any(String)])
+    expect(messages[0]?.flow_id).toStrictEqual(expect.any(String))
     expect(messages[1]?.flow_id).toBe(messages[0]?.flow_id)
     expect(messages[1]?.flow_id).not.toBe(effectFlows[0])
-    expect(yield* rowsOf(state.threadId)).toEqual([])
+    expect(yield* rowsOf(state.threadId)).toStrictEqual([])
   }).pipe(Effect.ensuring(Effect.sync(release.release)), Effect.provide(worker({ alarm: effect }, { provider })))
 }
 
@@ -218,7 +221,7 @@ const heldTree = () => {
     yield* ThreadSupervisor.use((s) => s.send(root.threadId, "resume"))
     yield* polls
     yield* settled(id)
-    expect(seen).toEqual([id])
+    expect(seen).toStrictEqual([id])
   }).pipe(
     Effect.provide(
       worker(
@@ -239,12 +242,14 @@ const terminatedTree = () => {
     const root = yield* own
     const other = yield* own
     const { id } = yield* seedChild(root.threadId, "assistant")
-    for (const thread of [root.threadId, id, other.threadId]) yield* seedEffect(thread)
+    for (const thread of [root.threadId, id, other.threadId]) {
+      yield* seedEffect(thread)
+    }
     yield* Effect.promise(() => root.terminate())
     const remaining = [...(yield* rowsOf(root.threadId)), ...(yield* rowsOf(id))]
     yield* polls
     yield* settled(other.threadId)
-    expect({ remaining, seen }).toEqual({ remaining: [], seen: [other.threadId] })
+    expect({ remaining, seen }).toStrictEqual({ remaining: [], seen: [other.threadId] })
   }).pipe(
     Effect.provide(
       worker({
@@ -290,7 +295,7 @@ const durableAdmission = () => {
     const state = yield* own
     yield* seedEffect(state.threadId)
     yield* polls
-    expect(yield* rowsOf(state.threadId)).toEqual([])
+    expect(yield* rowsOf(state.threadId)).toStrictEqual([])
     expect(yield* pending(state.threadId)).toEqual([{ wake: 1, content: "from the alarm" }])
     yield* ThreadSupervisor.use((s) => s.abortAll(true))
     release.release()
@@ -298,7 +303,7 @@ const durableAdmission = () => {
     expect(provider.requests).toHaveLength(0)
     yield* polls
     yield* settled(state.threadId)
-    expect({ requests: provider.requests.length, pending: yield* pending(state.threadId) }).toEqual({
+    expect({ requests: provider.requests.length, pending: yield* pending(state.threadId) }).toStrictEqual({
       requests: 1,
       pending: [],
     })
@@ -318,7 +323,7 @@ const treeScanPlan = () =>
     yield* sql`WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<2000)
       INSERT INTO threads(id,agent_id,parent_id,root_id,arguments,created_at,initialized_at)
       SELECT 'idle-'||k,'assistant',${state.threadId},${state.threadId},'{}',0,1 FROM n`
-    const spans: Array<Tracer.NativeSpan> = []
+    const spans: Tracer.NativeSpan[] = []
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options)
@@ -331,15 +336,15 @@ const treeScanPlan = () =>
       const text = span.attributes.get("db.query.text")
       return typeof text === "string" ? [text] : []
     })
-    expect({ due, statements: statements.length }).toEqual({ due: [state.threadId], statements: 1 })
+    expect({ due, statements: statements.length }).toStrictEqual({ due: [state.threadId], statements: 1 })
     const text = String(statements[0])
     const plan = yield* sql.unsafe<{ detail: string }>(
       `EXPLAIN QUERY PLAN ${text}`,
-      Array.from(text.matchAll(/\?/g), () => null),
+      Array.from(text.matchAll(/\?/gu), () => null),
     )
     const details = plan.map((step) => step.detail)
-    expect(details).toEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
-    expect(details.filter((detail) => /\btree\b|RECURSIVE|SCAN t\b|threads_by_parent/.test(detail))).toEqual([])
+    expect(details).toStrictEqual(expect.arrayContaining([expect.stringContaining("effects_due")]))
+    expect(details.filter((detail) => /\btree\b|RECURSIVE|SCAN t\b|threads_by_parent/u.test(detail))).toStrictEqual([])
   }).pipe(Effect.provide(worker()))
 
 describe("scheduled effect worker", () => {

@@ -1,5 +1,6 @@
-import { expect, it } from "@effect/vitest"
-import { type AttachmentRef, defineHook, defineTool, type ThreadState, type ToolResult } from "@standardagents/spec"
+import { expect, it, test } from "@effect/vitest"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, ThreadState, ToolResult } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
@@ -17,7 +18,7 @@ import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const fileRef = (id: string, path: string) => FileStore.use((s) => s.attachmentRef(id, parseFilePath(path), external))
-const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const copyPath = /^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu
 
 it.effect("C37: the returned result is redacted before two independent parent states consume it", () => {
   const read = defineTool({
@@ -38,9 +39,10 @@ it.effect("C37: the returned result is redacted before two independent parent st
     const { id, live, root } = yield* family
     const other = yield* stateAtRest(id)
     const result = yield* Effect.promise(() => live.invokeTool("read", {}))
-    for (const state of [root, other])
+    for (const state of [root, other]) {
       yield* Effect.promise(() => state.injectMessage({ role: "assistant", content: result.result ?? "" }))
-    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toEqual(["[redacted]", "[redacted]"])
+    }
+    expect((yield* storedMessages(id)).messages.map((m) => m.content)).toStrictEqual(["[redacted]", "[redacted]"])
     expect(result).toMatchObject({
       status: "error",
       error: "[redacted]",
@@ -78,7 +80,7 @@ it.effect("C37: the caller can attach the returned file despite a different file
     )
     yield* settled(id)
     const stored = (yield* storedMessages(id)).messages.find((m) => m.content === "attached")?.attachments?.[0]
-    expect(stored).toEqual(result.attachments?.[0])
+    expect(stored).toStrictEqual(result.attachments?.[0])
     expect.assert(stored)
     expect(yield* fileRef(id, stored.path)).toMatchObject({ id: source.id })
     expect(new TextDecoder().decode(yield* Effect.promise(() => root.readFile(stored.path)) ?? undefined)).toBe("child")
@@ -104,7 +106,9 @@ for (const status of ["success", "error"] as const) {
     return Effect.gen(function* () {
       const { id, ref, own, live } = yield* family
       const paths = ["/keep", "/missing", "/changed"] as const
-      for (const path of paths) yield* Effect.promise(() => own.writeFile(path, path, "text/plain"))
+      for (const path of paths) {
+        yield* Effect.promise(() => own.writeFile(path, path, "text/plain"))
+      }
       const good = yield* fileRef(ref, paths[0])
       items = [
         good,
@@ -118,7 +122,9 @@ for (const status of ["success", "error"] as const) {
       })
       const result = yield* Effect.promise(() => live.invokeTool("give", {}))
       expect(result).toMatchObject({ status, attachments: [{ id: good.id, path: expect.stringMatching(copyPath) }] })
-      for (const text of ["original text", "missing", "changed", "inline"]) expect(result.result).toContain(text)
+      for (const text of ["original text", "missing", "changed", "inline"]) {
+        expect(result.result).toContain(text)
+      }
       expect(yield* Effect.promise(() => own.getValue("actions"))).toBe(1)
       const sql = yield* SqlClient
       expect(yield* sql`SELECT content_id FROM files WHERE thread_id=${id} AND parent='/attachments'`).toEqual([
@@ -164,14 +170,14 @@ it.effect("C37: a bare path returned where a versioned reference is required is 
     const result = readResult({ status: "success", result: "report", attachments: ["/report"] })
     expect.assert(result)
     const received = yield* crossedResult(yield* SqlClient, result, ref, id, new Set())
-    expect({ copied: received.attachments?.length ?? 0, status: received.status }).toEqual({
+    expect({ copied: received.attachments?.length ?? 0, status: received.status }).toStrictEqual({
       copied: 0,
       status: "success",
     })
     expect(received.result).toContain("did not copy /report")
-    expect(yield* (yield* SqlClient)`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments'`).toEqual(
-      [],
-    )
+    expect(
+      yield* (yield* SqlClient)`SELECT path FROM files WHERE thread_id=${id} AND parent='/attachments'`,
+    ).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
@@ -183,7 +189,9 @@ it.effect("C20: a target hook and a two-hop handle resolve the same attachment p
     id: "forward",
     hook: "before_create_message",
     execute: async (s, m) => {
-      if (m.content === "forward") await send(await firstChild(s), "hook writer")
+      if (m.content === "forward") {
+        await send(await firstChild(s), "hook writer")
+      }
       return m
     },
   })
@@ -195,14 +203,14 @@ it.effect("C20: a target hook and a two-hop handle resolve the same attachment p
       await root.writeFile(path, "root", "text/plain")
       await own.writeFile(path, "child", "text/plain")
     })
-    const rootFile = yield* fileRef(id, path),
-      childFile = yield* fileRef(ref, path)
+    const rootFile = yield* fileRef(id, path)
+    const childFile = yield* fileRef(ref, path)
     yield* Effect.promise(async () => {
       await send(await childHandle(live, leaf.id), "root writer")
       await live.injectMessage({ role: "assistant", content: "forward" })
     })
     yield* settled(leaf.id)
-    const messages = (yield* storedMessages(leaf.id)).messages
+    const { messages } = yield* storedMessages(leaf.id)
     for (const [content, file] of [
       ["hook writer", childFile],
       ["root writer", rootFile],
@@ -218,8 +226,8 @@ it.effect("C20: a target hook and a two-hop handle resolve the same attachment p
 
 it.effect("C28: a direct tool learns into the tree's printer and the writer's next output", () => {
   const learned = "child_print_token_43809"
-  const printing = new Set<string>(),
-    logs: string[] = []
+  const printing = new Set<string>()
+  const logs: string[] = []
   const observer = defineHook({
     id: `report_${learned}`,
     hook: "after_create_message",
@@ -247,7 +255,7 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
       id,
       printing,
       Effect.gen(function* () {
-        expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toEqual(ok("learned"))
+        expect(yield* Effect.promise(() => live.invokeTool("learn", {}))).toStrictEqual(ok("learned"))
         return yield* Effect.promise(() => root.injectMessage({ role: "assistant", content: `derived ${learned}` }))
       }),
     )
@@ -260,11 +268,12 @@ it.effect("C28: a direct tool learns into the tree's printer and the writer's ne
 
 // Fix round 1, S1: the return requires every link of the caller's chain, with or without attachments. A hook that
 // returned without awaiting the call has ended its link, so the return is refused and copies nothing.
-for (const files of [false, true])
+for (const files of [false, true]) {
   it.effect(`C37: a ${files ? "file" : "text-only"} return after the calling hook returns is refused`, () => {
-    const entered = gate(),
-      finish = gate()
-    let receipt: Promise<string> | undefined, file: AttachmentRef | undefined
+    const entered = gate()
+    const finish = gate()
+    let receipt: Promise<string> | undefined
+    let file: AttachmentRef | undefined
     const work = defineTool({
       description: "Finish the receipt",
       execute: async () => {
@@ -297,15 +306,16 @@ for (const files of [false, true])
       expect(yield* Effect.promise(() => pending)).toBe("HandleExpired")
       expect(yield* row(ref)).toMatchObject({ flow_id: null, run_state: "idle", run_reason: "direct_tool" })
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toEqual([])
+      expect(yield* sql`SELECT path FROM files WHERE thread_id=${id} AND path LIKE '/attachments%'`).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup({}, { agent: { hooks: ["fire"] }, hooks: [fire], tools: { work } }).layer))
   })
+}
 
 // Fix round 2, T8: the final return redacts every field the caller sees, each attachment display field included. The
 // copy commits, then a separate state classifies the caption the returned reference shows, before the call settles.
 it.effect("C37: the final return redacts a returned reference's display fields classified after its copy", () => {
-  const copied = gate(),
-    finish = gate()
+  const copied = gate()
+  const finish = gate()
   const caption = "sample-caption"
   let ref: AttachmentRef
   const give = defineTool({
@@ -335,7 +345,7 @@ it.effect("C37: the final return redacts a returned reference's display fields c
     const separate = yield* stateAtRest(child)
     const pending = live.invokeTool("give", {})
     const sql = yield* SqlClient
-    let stored: ReadonlyArray<{ path: string; content_id: string }>
+    let stored: readonly { path: string; content_id: string }[]
     try {
       yield* Effect.promise(() => reached(copied, pending, "committed copy"))
       stored = yield* sql<{ path: string; content_id: string }>`SELECT path, content_id FROM files
@@ -357,7 +367,7 @@ it.effect("C37: the final return redacts a returned reference's display fields c
 })
 
 // Fix round 2, T8: the final redactor itself, on a copied reference's shape. Its version and its path are kept.
-it("C37: final redaction covers display fields of an already copied reference", () => {
+test("C37: final redaction covers display fields of an already copied reference", () => {
   const caption = "sample-caption"
   const copy: AttachmentRef = {
     type: "file",
@@ -369,7 +379,7 @@ it("C37: final redaction covers display fields of an already copied reference", 
     size: 1,
   }
   const result = redactedResult({ ...ok(caption), attachments: [copy] }, new Set([caption]))
-  expect(result).toEqual({
+  expect(result).toStrictEqual({
     ...ok("[redacted]"),
     attachments: [{ ...copy, name: "[redacted]", description: "[redacted]" }],
   })
@@ -393,14 +403,14 @@ it.effect("C37: a return whose every item is dropped needs no writable receiver"
     const parent = yield* Effect.promise(() => own.getParentThread())
     expect.assert(parent)
     yield* Effect.promise(() => own.terminate())
-    expect(yield* Effect.promise(() => parent.invokeTool("textOnly", {}))).toEqual(ok("ready"))
+    expect(yield* Effect.promise(() => parent.invokeTool("textOnly", {}))).toStrictEqual(ok("ready"))
     const received = yield* Effect.promise(() =>
       parent.invokeTool("give", {}).then(
         (r) => ({ status: r.status, dropped: r.result?.includes("did not copy") }),
-        (e: unknown) => ({ error: e instanceof Error ? e.name : String(e) }),
+        (error: unknown) => ({ error: error instanceof Error ? error.name : String(error) }),
       ),
     )
-    expect({ actions, received }).toEqual({ actions: 1, received: { status: "success", dropped: true } })
+    expect({ actions, received }).toStrictEqual({ actions: 1, received: { status: "success", dropped: true } })
   }).pipe(Effect.provide(treeSetup({}, { tools: { give, textOnly } }).layer))
 })
 
@@ -424,6 +434,6 @@ it.effect("C37: a return with a file to copy into a terminated receiver copies n
     expect({
       received,
       copies: yield* sql`SELECT path FROM files WHERE thread_id=${child} AND path LIKE '/attachments/%'`,
-    }).toEqual({ received: "ThreadTerminated", copies: [] })
+    }).toStrictEqual({ received: "ThreadTerminated", copies: [] })
   }).pipe(Effect.provide(treeSetup({}, { tools: { give } }).layer))
 })

@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, callsOf, ok } from "#conformance/scenarios/harness.ts"
@@ -91,7 +92,7 @@ const reads = (messageId: string): Record<string, (handle: ThreadState) => unkno
   instanceEnv: (handle) => handle.instanceEnv?.("NOT_SET"),
 })
 
-for (const method of Object.keys(reads("")))
+for (const method of Object.keys(reads(""))) {
   it.effect(`rules C1 and C14 a relayed ${method} reads while its chain holds and rejects once it has ended`, () =>
     withHandles(({ ref, live, expired }) =>
       Effect.gen(function* () {
@@ -105,6 +106,7 @@ for (const method of Object.keys(reads("")))
       }),
     ),
   )
+}
 
 it.effect("C14: the three code-running members check expiry before invalid arguments", () =>
   withHandles(({ live, expired }) =>
@@ -144,12 +146,12 @@ it.effect(
           ),
           await attempt(() => expired.queueMessage({ role: "user", content: "late" })),
         ])
-        expect(outcomes).toEqual(["done", "HandleExpired"])
+        expect(outcomes).toStrictEqual(["done", "HandleExpired"])
         const messages = yield* delivered(ref)
         expect(messages.filter((m) => m.content === "down [redacted]")).toMatchObject([
           { role: "user", metadata: { note: "[redacted]", forwarded_from: id } },
         ])
-        expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toEqual([])
+        expect(messages.filter((m) => m.content === "late" || JSON.stringify(m).includes(secret))).toStrictEqual([])
       }),
     ),
 )
@@ -164,9 +166,9 @@ it.effect("rules C7, C9 and C15 a relayed queueTool refuses a secret of the sour
         await attempt(() => expired.queueTool("keep", {})),
         await attempt(() => live.queueTool("keep", {})),
       ])
-      expect(outcomes).toEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
+      expect(outcomes).toStrictEqual(["SecretInArguments", "SecretInArguments", "HandleExpired", "done"])
       const queued = (yield* delivered(ref)).filter((m) => m.metadata?.queued === true)
-      expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toEqual([
+      expect(queued.map((m) => callsOf(m).map((call) => [call.function.name, call.function.arguments]))).toStrictEqual([
         [["keep", "{}"]],
       ])
     }),
@@ -182,12 +184,11 @@ it.effect("rules C7 and C17 a relayed setValue refuses a secret of the source an
         await attempt(() => expired.setValue("late", "value")),
         await attempt(() => live.setValue("result", { text: "plain" })),
       ])
-      expect(outcomes).toEqual(["SecretInValue", "HandleExpired", "done"])
+      expect(outcomes).toStrictEqual(["SecretInValue", "HandleExpired", "done"])
       const own = yield* stateAtRest(ref)
-      expect(yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")])).toEqual([
-        { text: "plain" },
-        null,
-      ])
+      expect(
+        yield* Effect.promise(async () => [await own.getValue("result"), await own.getValue("late")]),
+      ).toStrictEqual([{ text: "plain" }, null])
     }),
   ),
 )
@@ -222,7 +223,7 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
 
 const deferredMethods = ["getUserValue", "setUserValue", "listUserValues", "runCode"] as const
 
-async function exerciseSurface(handle: ThreadState, own: ThreadState) {
+const exerciseSurface = async (handle: ThreadState, own: ThreadState) => {
   expect(handle).toMatchObject({
     threadId: own.threadId,
     agentId: own.agentId,
@@ -235,41 +236,45 @@ async function exerciseSurface(handle: ThreadState, own: ThreadState) {
     context: {},
   })
   handle.emit("progress", {})
-  expect(await attempt(() => handle.stopSession())).toBe("InvalidArguments")
+  await expect(attempt(() => handle.stopSession())).resolves.toBe("InvalidArguments")
   for (const method of deferredMethods) {
     const local = await attempt(() => Reflect.apply(own[method], own, []))
     expect(local).toContain("not available")
-    expect(await attempt(() => Reflect.apply(handle[method], handle, []))).toBe(local)
+    await expect(attempt(() => Reflect.apply(handle[method], handle, []))).resolves.toBe(local)
   }
   // M4-4: the scheduling members act on the target through the handle as on its own state.
   for (const state of [own, handle]) {
-    expect(await attempt(() => state.scheduleEffect("no_such_effect", {}))).toBe("QueueRefused")
-    expect(await state.getScheduledEffects()).toEqual([])
-    expect(await state.removeScheduledEffect(crypto.randomUUID())).toBe(false)
+    await expect(attempt(() => state.scheduleEffect("no_such_effect", {}))).resolves.toBe("QueueRefused")
+    await expect(state.getScheduledEffects()).resolves.toStrictEqual([])
+    await expect(state.removeScheduledEffect(crypto.randomUUID())).resolves.toBe(false)
   }
   for (const method of ["list", "get", "readFile", "install", "setEnabled", "remove"] as const) {
     const local = await attempt(() => Reflect.apply(own.skills[method], own.skills, []))
     expect(local).toContain("not available")
-    expect(await attempt(() => Reflect.apply(handle.skills[method], handle.skills, []))).toBe(local)
+    await expect(attempt(() => Reflect.apply(handle.skills[method], handle.skills, []))).resolves.toBe(local)
   }
   await handle.setValue("k", "on target")
   await handle.setEnv("NOTE", "source", { type: "text" })
   await handle.mkdirFile("/folder")
   await handle.writeFile("/note.txt", "hello", "text/plain")
   const m = await handle.injectMessage({ role: "assistant", content: "insert" })
-  for (const [method, read] of Object.entries(reads(m.id)))
-    expect(await attempt(() => read(handle)), method).toBe("done")
-  expect(await handle.getValue("k")).toBe("on target")
-  expect(await handle.env("NOTE")).toBe("source")
-  expect(await handle.updateMessage(m.id, { content: "update" })).toMatchObject({ content: "update" })
-  expect(await own.getMessage(m.id)).toMatchObject({ content: "update" })
-  expect(await handle.deleteMessage(m.id)).toBe(true)
+  for (const [method, read] of Object.entries(reads(m.id))) {
+    await expect(
+      attempt(() => read(handle)),
+      method,
+    ).resolves.toBe("done")
+  }
+  await expect(handle.getValue("k")).resolves.toBe("on target")
+  await expect(handle.env("NOTE")).resolves.toBe("source")
+  await expect(handle.updateMessage(m.id, { content: "update" })).resolves.toMatchObject({ content: "update" })
+  await expect(own.getMessage(m.id)).resolves.toMatchObject({ content: "update" })
+  await expect(handle.deleteMessage(m.id)).resolves.toBe(true)
   await handle.moveFile("/note.txt", "/folder/note")
   await handle.renameFile("/folder/note", "renamed")
   await handle.unlinkFile("/folder/renamed")
   await handle.rmdirFile("/folder")
-  expect(await own.statFile("/folder")).toBeNull()
-  expect(await handle.invokeTool("identify", {})).toEqual(ok(own.threadId))
+  await expect(own.statFile("/folder")).resolves.toBeNull()
+  await expect(handle.invokeTool("identify", {})).resolves.toStrictEqual(ok(own.threadId))
   await handle.setStatus("available")
   await handle.notifyParent("progress")
 }
@@ -291,7 +296,7 @@ it.effect("C1: parent and child lookups expose the full at-rest ThreadState surf
       yield* settled(target.threadId)
       yield* Effect.promise(() => handle.runAgent("notes"))
       yield* settled(target.threadId)
-      const messages = (yield* storedMessages(target.threadId)).messages
+      const { messages } = yield* storedMessages(target.threadId)
       expect(messages).toContainEqual(expect.objectContaining({ content: "queued" }))
       expect(messages).toContainEqual(
         expect.objectContaining({ role: "tool", name: "identify", content: target.threadId }),

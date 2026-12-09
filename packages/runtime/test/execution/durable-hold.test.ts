@@ -110,7 +110,7 @@ const resumeStoppedChild = () =>
         { content: "waiting" },
         { content: "also waiting" },
       ])
-      expect(yield* pending(child)).toEqual([])
+      expect(yield* pending(child)).toStrictEqual([])
       expect(fixture.providers.asker.requests).toHaveLength(1)
     }).pipe(Effect.provide(server(db, fixture.setup).pipe(Layer.provideMerge(TestClock.layer()))))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -142,8 +142,7 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
           }
         }),
       )
-      if (ending === "orderly exit") yield* owner.end
-      else yield* owner.signal("SIGKILL")
+      yield* ending === "orderly exit" ? owner.end : owner.signal("SIGKILL")
       const exit = yield* owner.exit
       expect(exit).toBe(ending === "orderly exit" ? 0 : -1)
       const atExit = (yield* row(id))?.work_held
@@ -161,11 +160,13 @@ const checkScriptOwner = (ending: "orderly exit" | "process death") =>
         whileLive: { calls: 0, hold: 0, pending: [{ content: "while alive", wake: 1 }] },
         after: { calls: 0, pending: expect.arrayContaining([{ content: "after exit", wake: 1 }]), hold: 1 },
       })
-      if (ending === "orderly exit") expect(atExit).toBe(1)
+      if (ending === "orderly exit") {
+        expect(atExit).toBe(1)
+      }
       yield* supervisor.send(id, "resume with this provider")
       yield* polls
       yield* settled(child)
-      expect(yield* pending(child)).toEqual([])
+      expect(yield* pending(child)).toStrictEqual([])
       expect(foreign.requests).toHaveLength(2)
     }).pipe(Effect.provide(server(db, { provider: foreign }).pipe(Layer.provideMerge(TestClock.layer()))))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -174,14 +175,14 @@ describe("durable tree hold", () => {
   it.live(
     "a foreign scanner leaves the stopped root's child queued until a human sends to the tree",
     resumeStoppedChild,
-    30000,
+    30_000,
   )
 
   for (const ending of ["orderly exit", "process death"] as const) {
     it.live(
       `a live --script tree refuses a foreign claim and is held after ${ending}`,
       () => checkScriptOwner(ending),
-      30000,
+      30_000,
     )
   }
 })

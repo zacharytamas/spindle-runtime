@@ -1,17 +1,12 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import {
-  defineHook,
-  defineModel,
-  defineProvider,
-  defineTool,
-  type ProviderError,
-  type ProviderFactoryWithOptions,
-  type ProviderMessage,
-  type ProviderReasoningDetail,
-  type ProviderRequest,
-  type ProviderStreamChunk,
-  providerConst,
-  providerEnv,
+import { defineHook, defineModel, defineProvider, defineTool, providerConst, providerEnv } from "@standardagents/spec"
+import type {
+  ProviderError,
+  ProviderFactoryWithOptions,
+  ProviderMessage,
+  ProviderReasoningDetail,
+  ProviderRequest,
+  ProviderStreamChunk,
 } from "@standardagents/spec"
 import { ConfigProvider, Effect, Exit, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -33,13 +28,13 @@ interface Sent {
   readonly body: Record<string, unknown>
 }
 
-const sse = (events: ReadonlyArray<unknown>) =>
+const sse = (events: readonly unknown[]) =>
   new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`, {
     headers: { "content-type": "text/event-stream" },
   })
 
 const transport = (answer: (sent: Sent) => Response) => {
-  const sent: Array<Sent> = []
+  const sent: Sent[] = []
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const entry = { url: String(input), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) }
     sent.push(entry)
@@ -109,8 +104,10 @@ const request: ProviderRequest = {
 }
 
 const collect = async (chunks: AsyncIterable<ProviderStreamChunk>) => {
-  const all: Array<ProviderStreamChunk> = []
-  for await (const chunk of chunks) all.push(chunk)
+  const all: ProviderStreamChunk[] = []
+  for await (const chunk of chunks) {
+    all.push(chunk)
+  }
   return all
 }
 
@@ -127,7 +124,7 @@ describe("openaiCompatible", () => {
     })
     await provider.generate(request)
     await collect(await provider.stream(request))
-    expect(sent.map((entry) => entry.url)).toEqual([
+    expect(sent.map((entry) => entry.url)).toStrictEqual([
       "http://backend.test/v1/chat/completions",
       "http://backend.test/v1/chat/completions",
     ])
@@ -135,7 +132,7 @@ describe("openaiCompatible", () => {
       expect(entry.headers.get("authorization")).toBe("Bearer key-1")
       expect(entry.headers.get("x-account")).toBe("acct-7")
     }
-    expect([sent[0]?.body.stream, sent[1]?.body.stream]).toEqual([undefined, true])
+    expect([sent[0]?.body.stream, sent[1]?.body.stream]).toStrictEqual([undefined, true])
   })
 
   it("sends no Authorization header when the key is empty", async () => {
@@ -151,8 +148,8 @@ describe("openaiCompatible", () => {
       })
     const error = await openaiCompatible({ apiKey: "", timeout: 20, fetch })
       .generate(request)
-      .catch((cause) => cause)
-    expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+      .catch((error_) => error_)
+    expect([error.code, error.isRetryable, error.origin]).toStrictEqual(["timeout", true, "provider:openai_compatible"])
   })
 
   it("fails a body that outlives the timeout slot after the headers arrived with a timeout ProviderError", async () => {
@@ -164,15 +161,20 @@ describe("openaiCompatible", () => {
       )
     const provider = openaiCompatible({ apiKey: "", timeout: 20, fetch })
     const failures = [
-      await provider.generate(request).catch((cause) => cause),
-      await collect(await provider.stream(request)).catch((cause) => cause),
+      await provider.generate(request).catch((error) => error),
+      await collect(await provider.stream(request)).catch((error) => error),
     ]
-    for (const error of failures)
-      expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+    for (const error of failures) {
+      expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
+        "timeout",
+        true,
+        "provider:openai_compatible",
+      ])
+    }
     const malformed = await openaiCompatible({ apiKey: "", fetch: async () => new Response("not json") })
       .generate(request)
-      .catch((cause) => cause)
-    expect([malformed.constructor.name, malformed.code, malformed.origin]).toEqual([
+      .catch((error) => error)
+    expect([malformed.constructor.name, malformed.code, malformed.origin]).toStrictEqual([
       "ProviderError",
       "unknown",
       "provider:openai_compatible",
@@ -190,7 +192,9 @@ describe("openaiCompatible", () => {
           new ReadableStream({
             pull(controller) {
               init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true })
-              if (init?.signal && cancelDuringRead) caller.abort(new DOMException("cancelled", "AbortError"))
+              if (init?.signal && cancelDuringRead) {
+                caller.abort(new DOMException("cancelled", "AbortError"))
+              }
             },
           }),
           { status: 401 },
@@ -217,29 +221,38 @@ describe("openaiCompatible", () => {
     const transports = [
       erroring(deadline()),
       erroring(new TypeError("terminated", { cause: { code: "UND_ERR_BODY_TIMEOUT" } })),
-      async () => Promise.reject(new TypeError("fetch failed", { cause: wrapped })),
+      async () => {
+        throw new TypeError("fetch failed", { cause: wrapped })
+      },
     ]
     for (const fetch of transports) {
       const provider = openaiCompatible({ apiKey: "", fetch })
       const failures = [
-        await provider.generate(request).catch((cause) => cause),
+        await provider.generate(request).catch((error) => error),
         await provider
           .stream(request)
           .then(collect)
-          .catch((cause) => cause),
+          .catch((error) => error),
       ]
-      for (const error of failures)
-        expect([error.code, error.isRetryable, error.origin]).toEqual(["timeout", true, "provider:openai_compatible"])
+      for (const error of failures) {
+        expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
+          "timeout",
+          true,
+          "provider:openai_compatible",
+        ])
+      }
     }
     const cancel = new AbortController()
     cancel.abort(deadline())
     const cancelled = await openaiCompatible({
       apiKey: "",
-      fetch: async (_input, init) => Promise.reject(init?.signal?.reason),
+      fetch: async (_input, init) => {
+        throw init?.signal?.reason
+      },
     })
       .generate({ ...request, signal: cancel.signal })
-      .catch((cause) => cause)
-    expect([cancelled.code, cancelled.isRetryable]).toEqual(["unknown", false])
+      .catch((error) => error)
+    expect([cancelled.code, cancelled.isRetryable]).toStrictEqual(["unknown", false])
   })
 
   it("maps the standard request to chat completions, and a reasoning level replaces only the native effort", () => {
@@ -256,7 +269,7 @@ describe("openaiCompatible", () => {
         { type: "function", function: { name: "lookup", description: "Look up", parameters: { type: "object" } } },
       ],
     })
-    expect(body.messages).toEqual([
+    expect(body.messages).toStrictEqual([
       { role: "system", content: "Be brief." },
       { role: "user", content: "Weather?" },
       {
@@ -291,7 +304,7 @@ describe("openaiCompatible", () => {
   it("streams chunk by chunk and gives no tool-call-done to a call whose arguments are not a JSON object", async () => {
     const { fetch } = transport(() => sse(streamed))
     const chunks = await collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))
-    expect(chunks).toEqual([
+    expect(chunks).toStrictEqual([
       { type: "reasoning-delta", delta: "Thinking. " },
       { type: "content-delta", delta: "It is " },
       { type: "tool-call-start", id: "call_a", name: "lookup" },
@@ -318,7 +331,7 @@ describe("openaiCompatible", () => {
     for (const ending of ["", "\n", "\r\n", "\r"]) {
       const body = streamed.map((event) => `data: ${JSON.stringify(event)}`).join("\n\n") + ending
       const { fetch } = transport(() => new Response(body))
-      expect(await collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).toEqual(whole)
+      await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toStrictEqual(whole)
     }
   })
 
@@ -328,24 +341,28 @@ describe("openaiCompatible", () => {
     )
     const body = `${streamed.map((event) => `data: ${JSON.stringify(event)}\n`).join("")}data: [DONE]\n`
     const { fetch } = transport(() => new Response(body))
-    expect(await collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).toEqual(whole)
+    await expect(collect(await openaiCompatible({ apiKey: "", fetch }).stream(request))).resolves.toStrictEqual(whole)
     // The endpoint keeps the connection open after the sentinel. The response is over all the same.
     const open = new ReadableStream<Uint8Array>({
       start: (controller) => controller.enqueue(new TextEncoder().encode(body)),
     })
     const held = transport(() => new Response(open))
-    expect(await collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request))).toEqual(whole)
+    await expect(
+      collect(await openaiCompatible({ apiKey: "", fetch: held.fetch }).stream(request)),
+    ).resolves.toStrictEqual(whole)
   })
 
   it("ends a stream cut off before a finish reason with a retryable error and no tool-call-done", async () => {
     const cut = streamed.slice(0, 5).map((event) => `data: ${JSON.stringify(event)}\n\n`)
     for (const ending of ["data: [DONE]\n\n", ""]) {
       const { fetch } = transport(() => new Response(`${cut.join("")}${ending}`))
-      const seen: Array<string> = []
+      const seen: string[] = []
       const error = await (async () => {
-        for await (const chunk of await openaiCompatible({ apiKey: "", fetch }).stream(request)) seen.push(chunk.type)
-      })().catch((cause) => cause)
-      expect([error.code, error.isRetryable, error.origin]).toEqual([
+        for await (const chunk of await openaiCompatible({ apiKey: "", fetch }).stream(request)) {
+          seen.push(chunk.type)
+        }
+      })().catch((error_) => error_)
+      expect([error.code, error.isRetryable, error.origin]).toStrictEqual([
         "server_error",
         true,
         "provider:openai_compatible",
@@ -398,12 +415,15 @@ describe("openaiCompatible", () => {
       entry.body.stream === true ? sse(fragments) : Response.json({ choices: [{ message, finish_reason: "stop" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
-    const standard: Array<ProviderReasoningDetail> = [
+    const standard: ProviderReasoningDetail[] = [
       { type: "text", text: "step one", data: "sig-1", format: "anthropic-claude-v1" },
       { type: "summary", id: "s1", text: "short", data: "sig-2" },
       { type: "encrypted", data: "blob" },
     ]
-    expect(await provider.generate(request)).toMatchObject({ reasoning: "Think. ", reasoningDetails: standard })
+    await expect(provider.generate(request)).resolves.toMatchObject({
+      reasoning: "Think. ",
+      reasoningDetails: standard,
+    })
     const chunks = await collect(await provider.stream(request))
     expect(chunks.at(-1)).toMatchObject({ type: "finish", reasoningDetails: standard })
     const replayed = requestBody(
@@ -413,7 +433,7 @@ describe("openaiCompatible", () => {
       },
       false,
     )
-    expect(replayed.messages).toEqual([
+    expect(replayed.messages).toStrictEqual([
       { role: "assistant", content: "Done.", reasoning_content: "Think. ", reasoning_details: wire },
     ])
   })
@@ -432,19 +452,19 @@ describe("openaiCompatible", () => {
     const provider = openaiCompatible({ apiKey: "", fetch })
     const excluding = { ...request, reasoning: { exclude: true } }
     const generated = await provider.generate(excluding)
-    expect([generated.content, generated.reasoning, generated.reasoningDetails]).toEqual([
+    expect([generated.content, generated.reasoning, generated.reasoningDetails]).toStrictEqual([
       "Done.",
       undefined,
       undefined,
     ])
     const chunks = await collect(await provider.stream(excluding))
     expect(JSON.stringify(chunks)).not.toContain("hidden")
-    expect(chunks.map((chunk) => chunk.type)).toEqual(["content-delta", "content-done", "finish"])
+    expect(chunks.map((chunk) => chunk.type)).toStrictEqual(["content-delta", "content-done", "finish"])
   })
 
   it("returns from generate the same text, reasoning, call, and finish that stream yields", async () => {
     const { fetch } = transport(() => Response.json(generated))
-    expect(await openaiCompatible({ apiKey: "", fetch }).generate(request)).toEqual({
+    await expect(openaiCompatible({ apiKey: "", fetch }).generate(request)).resolves.toStrictEqual({
       content: "It is raining.",
       reasoning: "Thinking. ",
       toolCalls: [{ id: "call_a", name: "lookup", arguments: { q: "rain" } }],
@@ -456,10 +476,13 @@ describe("openaiCompatible", () => {
 
   it("throws a typed ProviderError with the status, retry delay, and origin of an HTTP failure", async () => {
     const answers = [
-      new Response(JSON.stringify({ error: { message: "slow down" } }), {
-        status: 429,
-        headers: { "retry-after": "3" },
-      }),
+      Response.json(
+        { error: { message: "slow down" } },
+        {
+          status: 429,
+          headers: { "retry-after": "3" },
+        },
+      ),
       new Response("nope", { status: 401 }),
       new Response("forbidden", { status: 403 }),
       new Response("bad", { status: 400 }),
@@ -467,9 +490,11 @@ describe("openaiCompatible", () => {
     ]
     const { fetch } = transport(() => answers.shift() ?? new Response("", { status: 500 }))
     const provider = openaiCompatible({ apiKey: "", fetch })
-    const failures: Array<ProviderError> = []
-    for (let index = 0; index < 5; index++) failures.push(await provider.generate(request).catch((error) => error))
-    expect(failures.map((error) => [error.code, error.statusCode, error.retryAfter, error.origin])).toEqual([
+    const failures: ProviderError[] = []
+    for (let index = 0; index < 5; index++) {
+      failures.push(await provider.generate(request).catch((error) => error))
+    }
+    expect(failures.map((error) => [error.code, error.statusCode, error.retryAfter, error.origin])).toStrictEqual([
       ["rate_limit", 429, 3, "provider:openai_compatible"],
       ["auth_error", 401, undefined, "provider:openai_compatible"],
       ["auth_error", 403, undefined, "provider:openai_compatible"],
@@ -535,7 +560,7 @@ describe("provider config slots", () => {
       expect(sent[0]?.headers.get("x-account")).toBe("acct-9")
       expect(sent[0]?.headers.get("x-beta")).toBe("on")
       expect(sent[0]?.headers.has("x-unset")).toBe(false)
-      expect([[...secrets.names], [...secrets.values]]).toEqual([
+      expect([[...secrets.names], [...secrets.values]]).toStrictEqual([
         ["LANE_API_KEY", "LANE_ACCOUNT", "LANE_UNSET"],
         ["lane-key", "acct-9"],
       ])
@@ -551,7 +576,7 @@ describe("provider config slots", () => {
         const fixed = defineProvider({ name: "fixed_key", baseProvider: openaiCompatible, config: { apiKey } })
         const { sent, secrets } = yield* build(fixed, {})
         expect(sent[0]?.headers.get("authorization")).toBe(`Bearer ${value}`)
-        expect([[...secrets.names], [...secrets.values]]).toEqual([[], [value]])
+        expect([[...secrets.names], [...secrets.values]]).toStrictEqual([[], [value]])
       }
     }),
   )
@@ -568,7 +593,7 @@ describe("provider config slots", () => {
       expect(bare.sent[0]?.url).toBe("https://api.openai.com/v1/chat/completions")
       expect(bare.sent[0]?.headers.has("authorization")).toBe(false)
       expect(openaiCompatible.configSlots?.apiKey).toMatchObject({ type: "secret", defaultEnv: "OPENAI_API_KEY" })
-      expect([[...withEnv.secrets.names], [...withEnv.secrets.values]]).toEqual([["OPENAI_API_KEY"], ["env-key"]])
+      expect([[...withEnv.secrets.names], [...withEnv.secrets.values]]).toStrictEqual([["OPENAI_API_KEY"], ["env-key"]])
     }),
   )
 
@@ -578,7 +603,7 @@ describe("provider config slots", () => {
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) {
         const error = exit.cause.reasons.find((reason) => reason._tag === "Fail")
-        expect(error?._tag === "Fail" ? error.error : undefined).toEqual(
+        expect(error?._tag === "Fail" ? error.error : undefined).toStrictEqual(
           new SetupError({ message: "The provider of model lane needs LANE_BASE_URL, which has no value" }),
         )
       }
@@ -587,7 +612,7 @@ describe("provider config slots", () => {
 
   it.effect("builds an extension with createFetch again for each request, with the thread state", () =>
     Effect.gen(function* () {
-      const states: Array<unknown> = []
+      const states: unknown[] = []
       const { sent, fetch } = transport(() => Response.json(generated))
       const perRequest = defineProvider({
         name: "per_request",
@@ -606,8 +631,8 @@ describe("provider config slots", () => {
         const instance = yield* next.build
         yield* Effect.promise(() => instance.generate(request))
       }
-      expect(states).toEqual([state, state])
-      expect(sent.map((entry) => entry.url)).toEqual([
+      expect(states).toStrictEqual([state, state])
+      expect(sent.map((entry) => entry.url)).toStrictEqual([
         "http://tunnel.test/v1/chat/completions",
         "http://tunnel.test/v1/chat/completions",
       ])
@@ -616,7 +641,7 @@ describe("provider config slots", () => {
 
   it.effect("hands the executing thread's state to a request-scoped override", () =>
     Effect.gen(function* () {
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const overridden = defineProvider({
         name: "overridden",
         baseProvider: openaiCompatible,
@@ -642,7 +667,7 @@ describe("provider config slots", () => {
       const instance = configured.provider
       yield* Effect.promise(() => instance.generate(request))
       yield* Effect.promise(async () => collect(await instance.stream(request)))
-      expect(seen).toEqual([
+      expect(seen).toStrictEqual([
         ["generate", state],
         ["stream", state],
       ])
@@ -651,7 +676,7 @@ describe("provider config slots", () => {
 
   it.effect("fails setup when the model's provider factory throws or returns something that is not a provider", () =>
     Effect.gen(function* () {
-      const failures: Array<string> = []
+      const failures: string[] = []
       for (const factory of [
         () => ({ name: "half" }),
         () => {
@@ -665,7 +690,7 @@ describe("provider config slots", () => {
         const reason = Exit.isFailure(exit) ? exit.cause.reasons.find((r) => r._tag === "Fail") : undefined
         failures.push(reason?._tag === "Fail" ? (reason.error as SetupError).message : "succeeded")
       }
-      expect(failures).toEqual([
+      expect(failures).toStrictEqual([
         "The provider factory of model lane failed: it did not return an object with generate and stream methods",
         "The provider factory of model lane failed: no credentials",
       ])
@@ -677,11 +702,13 @@ describe("provider config slots", () => {
 // working. The event-stream rules come from the WHATWG HTML standard, section 9.2 Server-sent events, "Interpreting
 // an event stream".
 describe("openaiCompatible event stream", () => {
-  const chunked = (parts: ReadonlyArray<Uint8Array>) =>
+  const chunked = (parts: readonly Uint8Array[]) =>
     new Response(
       new ReadableStream<Uint8Array>({
         start: (controller) => {
-          for (const part of parts) controller.enqueue(part)
+          for (const part of parts) {
+            controller.enqueue(part)
+          }
           controller.close()
         },
       }),
@@ -707,7 +734,7 @@ describe("openaiCompatible event stream", () => {
         "",
         "",
       ].join(eol)
-      expect(await streamOf(() => new Response(body))).toEqual([
+      await expect(streamOf(() => new Response(body))).resolves.toStrictEqual([
         { type: "content-delta", delta: "Hel" },
         { type: "content-delta", delta: "lo" },
         { type: "content-done" },
@@ -729,14 +756,16 @@ describe("openaiCompatible event stream", () => {
       `: OPENROUTER PROCESSING\n\n${lines.map((line) => `:keep-alive\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
       `${lines.map((line, index) => `id: ${index}\nevent: message\ndata: ${line}\n\n`).join("")}data: [DONE]\n\n`,
     ]
-    for (const body of forms) expect(await streamOf(() => new Response(body))).toEqual(whole)
+    for (const body of forms) {
+      await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
+    }
   })
 
   // An empty data field after a complete event adds nothing to it. It must not start an event of its own.
   it("ignores an empty data field that follows a complete event", async () => {
     const whole = await streamOf(() => sse(streamed))
     const body = `${streamed.map((event) => `data: ${JSON.stringify(event)}\ndata:\n\n`).join("")}data: [DONE]\n\n`
-    expect(await streamOf(() => new Response(body))).toEqual(whole)
+    await expect(streamOf(() => new Response(body))).resolves.toStrictEqual(whole)
   })
 
   // An endpoint that sends no blank lines must not make each event wait for the one after it. A chat shows a delta
@@ -748,9 +777,11 @@ describe("openaiCompatible event stream", () => {
     })
     const { fetch } = transport(() => new Response(body))
     const chunks = (await openaiCompatible({ apiKey: "", fetch }).stream(request))[Symbol.asyncIterator]()
-    const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), 500))
+    const late = new Promise<"late">((resolve) => {
+      setTimeout(() => resolve("late"), 500)
+    })
     const first = await Promise.race([chunks.next(), late])
-    expect(first).toEqual({ done: false, value: { type: "content-delta", delta: "now" } })
+    expect(first).toStrictEqual({ done: false, value: { type: "content-delta", delta: "now" } })
     await chunks.return?.()
   })
 
@@ -763,10 +794,11 @@ describe("openaiCompatible event stream", () => {
       { type: "content-done" },
       { type: "finish", finishReason: "stop", usage: zero },
     ]
-    for (let cut = 1; cut < bytes.length; cut++)
-      expect(await streamOf(() => chunked([bytes.slice(0, cut), bytes.slice(cut)]))).toEqual(expected)
+    for (let cut = 1; cut < bytes.length; cut++) {
+      await expect(streamOf(() => chunked([bytes.slice(0, cut), bytes.slice(cut)]))).resolves.toStrictEqual(expected)
+    }
     const single = Array.from(bytes, (byte) => Uint8Array.of(byte))
-    expect(await streamOf(() => chunked(single))).toEqual(expected)
+    await expect(streamOf(() => chunked(single))).resolves.toStrictEqual(expected)
   })
 })
 
@@ -778,7 +810,7 @@ describe("openaiCompatible HTTP failures", () => {
         (response): ProviderError => {
           throw new Error(`generate resolved with ${JSON.stringify(response)}`)
         },
-        (cause: ProviderError) => cause,
+        (error: ProviderError) => error,
       )
 
   // RFC 9110 section 10.2.3: Retry-After = HTTP-date / delay-seconds, and HTTP-date is normally the IMF-fixdate that
@@ -786,7 +818,7 @@ describe("openaiCompatible HTTP failures", () => {
   // The test reads the error and never sleeps. A date already past means no wait.
   it("turns a Retry-After that holds an HTTP date into the seconds until that date", async () => {
     const ahead = await failure(429, { "retry-after": new Date(Date.now() + 30_000).toUTCString() })
-    expect([ahead.code, ahead.statusCode]).toEqual(["rate_limit", 429])
+    expect([ahead.code, ahead.statusCode]).toStrictEqual(["rate_limit", 429])
     expect(ahead.retryAfter).toBeGreaterThanOrEqual(25)
     expect(ahead.retryAfter).toBeLessThanOrEqual(30)
     const past = await failure(503, { "retry-after": new Date(Date.now() - 60_000).toUTCString() })
@@ -798,7 +830,7 @@ describe("openaiCompatible HTTP failures", () => {
   it("ignores a Retry-After that holds neither a number nor a date", async () => {
     for (const value of ["soon", "", "later today", "-5"]) {
       const error = await failure(429, { "retry-after": value })
-      expect([value, error.code, error.retryAfter]).toEqual([value, "rate_limit", undefined])
+      expect([value, error.code, error.retryAfter]).toStrictEqual([value, "rate_limit", undefined])
     }
   })
 
@@ -810,15 +842,16 @@ describe("openaiCompatible HTTP failures", () => {
       ["0", 0],
       ["7", 7],
       ["1.5", 1.5],
-    ] as const)
-      expect([value, (await failure(429, { "retry-after": value })).retryAfter]).toEqual([value, seconds])
+    ] as const) {
+      expect([value, (await failure(429, { "retry-after": value })).retryAfter]).toStrictEqual([value, seconds])
+    }
   })
 
   // HTTP 408 Request Timeout (RFC 9110 section 15.5.9) says the server gave up waiting for the request, so a repeat
   // may succeed. Providers section 7.1 names the timeout code "Request timed out" and marks it retryable.
   it("treats status 408 as a retryable timeout", async () => {
     const error = await failure(408)
-    expect([error.code, error.statusCode, error.isRetryable, error.origin]).toEqual([
+    expect([error.code, error.statusCode, error.isRetryable, error.origin]).toStrictEqual([
       "timeout",
       408,
       true,
@@ -865,9 +898,9 @@ describe("openaiCompatible responses", () => {
         .generate(request)
         .then(
           (response) => `resolved with ${JSON.stringify(response)}`,
-          (cause: ProviderError) => [cause.constructor.name, cause.origin],
+          (error: ProviderError) => [error.constructor.name, error.origin],
         )
-      expect([JSON.stringify(body), outcome]).toEqual([
+      expect([JSON.stringify(body), outcome]).toStrictEqual([
         JSON.stringify(body),
         ["ProviderError", "provider:openai_compatible"],
       ])
@@ -882,7 +915,7 @@ describe("openaiCompatible responses", () => {
       apiKey: "",
       fetch: async () => Response.json({ choices: [{ message: { content: "Hi." } }] }),
     })
-    expect(await minimal.generate(request)).toMatchObject({ content: "Hi.", finishReason: "stop" })
+    await expect(minimal.generate(request)).resolves.toMatchObject({ content: "Hi.", finishReason: "stop" })
     const filtered = openaiCompatible({
       apiKey: "",
       fetch: async () =>
@@ -890,7 +923,7 @@ describe("openaiCompatible responses", () => {
           choices: [{ message: { role: "assistant", content: null }, finish_reason: "content_filter" }],
         }),
     })
-    expect(await filtered.generate(request)).toMatchObject({ content: null, finishReason: "content_filter" })
+    await expect(filtered.generate(request)).resolves.toMatchObject({ content: null, finishReason: "content_filter" })
   })
 })
 
@@ -919,7 +952,7 @@ describe("openaiCompatible extra_content", () => {
         : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
-    expect((await provider.generate(request)).toolCalls).toEqual([
+    expect((await provider.generate(request)).toolCalls).toStrictEqual([
       { id: "call_g", name: "noop", arguments: {}, extraContent: extra },
     ])
     // The package lets either tool-call-start or tool-call-done carry it, and callModel reads both.
@@ -948,7 +981,7 @@ describe("openaiCompatible extra_content", () => {
       },
       false,
     )
-    expect(body.messages).toEqual([
+    expect(body.messages).toStrictEqual([
       {
         role: "assistant",
         content: null,
@@ -972,9 +1005,12 @@ describe("openaiCompatible extra_content", () => {
         : Response.json({ choices: [{ message, finish_reason: "tool_calls" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
-    for (const call of (await provider.generate(request)).toolCalls ?? [])
+    for (const call of (await provider.generate(request)).toolCalls ?? []) {
       expect(call).not.toHaveProperty("extraContent")
-    for (const chunk of await collect(await provider.stream(request))) expect(chunk).not.toHaveProperty("extraContent")
+    }
+    for (const chunk of await collect(await provider.stream(request))) {
+      expect(chunk).not.toHaveProperty("extraContent")
+    }
   })
 
   // The whole trip through the runtime: the endpoint sends extra_content, the step loop stores the call, runs the
@@ -991,15 +1027,15 @@ describe("openaiCompatible extra_content", () => {
     const tools = { noop: defineTool({ description: "Does nothing", execute: async () => ok("noop") }) }
     const model = { provider: (config: { apiKey: string }) => openaiCompatible({ ...config, apiKey: "", fetch }) }
     await using(spindleDriver, { provider: new ScriptedProvider([]), model, tools }, async (session, thread) => {
-      expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
+      await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       const assistant = (await session.messages(thread)).find((message) => message.role === "assistant")
       expect(assistant?.metadata).toMatchObject({ tool_call_extra: { call_g: extra } })
     })
     expect(sent).toHaveLength(2)
-    const replayed = ((sent[1]?.body.messages ?? []) as Array<Record<string, unknown>>).find(
+    const replayed = ((sent[1]?.body.messages ?? []) as Record<string, unknown>[]).find(
       (message) => message.role === "assistant",
     )
-    expect(replayed?.tool_calls).toEqual([
+    expect(replayed?.tool_calls).toStrictEqual([
       { id: "call_g", type: "function", function: { name: "noop", arguments: "{}" }, extra_content: extra },
     ])
   })
@@ -1010,8 +1046,9 @@ describe("openaiCompatible request fields", () => {
   // should forward it". The spec text's ProviderRequest has no user, and DIVERGENCES.md records that the runtime sets
   // none yet. This tests the provider: a request that carries user sends it as the chat completions user field.
   it("forwards the request's user as the chat completions user field", () => {
-    for (const stream of [false, true])
+    for (const stream of [false, true]) {
       expect(requestBody({ ...request, user: "thread-1" }, stream)).toMatchObject({ user: "thread-1" })
+    }
   })
 
   // Tolerant neighbor. A request without user sends none, and a user that only providerOptions names still goes out
@@ -1031,7 +1068,7 @@ describe("openaiCompatible request fields", () => {
       { model: "m", messages: [], providerOptions: { stream_options: { include_obfuscation: false } } },
       true,
     )
-    expect(body.stream_options).toEqual({ include_obfuscation: false, include_usage: true })
+    expect(body.stream_options).toStrictEqual({ include_obfuscation: false, include_usage: true })
   })
 
   // Prompts section 6.1 lets a prompt set reasoning.maxTokens, and chat completions has no common field for a reasoning
@@ -1108,7 +1145,7 @@ describe("Images on the chat completions wire", () => {
         },
       },
       async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       },
       { instanceEnv: { PAYLOAD_FRAGMENT: secret } },
     )
@@ -1123,11 +1160,13 @@ describe("Images on the chat completions wire", () => {
       type: "image_url",
       image_url: {
         url: expect.stringMatching(
-          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`),
+          new RegExp(`^[dD][aA][tT][aA]:image/png;base64,${png.data.replaceAll("+", "\\+")}$`, "u"),
         ),
       },
     }
-    for (const body of bodies) expect.soft(body).toContainEqual(user([text("go"), intact, intact]))
+    for (const body of bodies) {
+      expect.soft(body).toContainEqual(user([text("go"), intact, intact]))
+    }
     expect(provider.requests[1]?.messages).toContainEqual(user([text("[Images from tool call A (draw)]"), image]))
     expect(bodies[1]).toContainEqual(user([text("[Images from tool call A (draw)]"), wireImage]))
   })
@@ -1171,7 +1210,7 @@ describe("Images on the chat completions wire", () => {
     const body = requestBody({ model: "vision", messages }, false)
     groupsAreContiguous(body.messages)
     expect(body.messages).toEqual(expected)
-    expect(await wire({ model: "vision", messages })).toEqual(expected)
+    await expect(wire({ model: "vision", messages })).resolves.toStrictEqual(expected)
   }
 
   it("rule 29: sibling results and an error precede one labelled image at the end of the wire history", async () => {
@@ -1211,7 +1250,7 @@ describe("Images on the chat completions wire", () => {
 
   it("rule 29: a direct provider caller's tool image becomes the wire placeholder", async () => {
     const input: ProviderMessage[] = [assistant(a), { ...resultA, content: [image] }]
-    expect(await wire({ model: "vision", messages: input })).toEqual([
+    await expect(wire({ model: "vision", messages: input })).resolves.toStrictEqual([
       wireCalls(a),
       wireResult(a.id, "[image content]"),
     ])
@@ -1236,7 +1275,7 @@ describe("Images on the chat completions wire", () => {
         tools: { noop: defineTool({ description: "Return text", execute: async () => ok("plain") }) },
       },
       async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       },
     )
     expect(provider.requests).toHaveLength(2)
@@ -1267,19 +1306,21 @@ describe("Images on the chat completions wire", () => {
         tools: { noop: defineTool({ description: "Return text", execute: async () => ok("plain") }) },
       },
       async (session, id) => {
-        expect(await session.send(id, "go")).toMatchObject({ status: "idle", steps: 2 })
+        await expect(session.send(id, "go")).resolves.toMatchObject({ status: "idle", steps: 2 })
       },
       { instanceEnv: { TWO_LINES: lines.join("\n") } },
     )
     expect(provider.requests).toHaveLength(2)
-    for (const [step, req] of provider.requests.entries()) {
-      const messages = await wire(req)
-      if (step === 1) {
-        expect.soft(messages).toContainEqual(wireResult("A", "[redacted]"))
-        for (const line of lines) expect.soft(JSON.stringify(messages)).not.toContain(line)
-        expect.soft(messages).toContainEqual(user([text("[Images from tool call A (noop)]"), wireImage]))
-      }
-      groupsAreContiguous(req.messages)
+    const [first, second] = provider.requests
+    expect.assert(first && second)
+    await wire(first)
+    groupsAreContiguous(first.messages)
+    const messages = await wire(second)
+    expect.soft(messages).toContainEqual(wireResult("A", "[redacted]"))
+    for (const line of lines) {
+      expect.soft(JSON.stringify(messages)).not.toContain(line)
     }
+    expect.soft(messages).toContainEqual(user([text("[Images from tool call A (noop)]"), wireImage]))
+    groupsAreContiguous(second.messages)
   })
 })

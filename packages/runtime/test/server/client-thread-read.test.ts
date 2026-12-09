@@ -47,7 +47,7 @@ describe("client thread read", () => {
             status,
           },
         ])
-        expect(r.headers.get("content-type")).toMatch(/^application\/json\b/)
+        expect(r.headers.get("content-type")).toMatch(/^application\/json\b/u)
       }).pipe(Effect.provide(appLayer())),
   )
 
@@ -213,7 +213,7 @@ describe("client thread read", () => {
         (sql) => sql`UPDATE messages SET attachments=${JSON.stringify(byPath)} WHERE id=${record.id}`,
       )
       yield* Effect.promise(() => state.setEnv("DIR_SECRET", dirSecret, { type: "secret" }))
-      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/))
+      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/u))
       const byId = [
         {
           type: "file",
@@ -226,7 +226,7 @@ describe("client thread read", () => {
       ]
       yield* SqlClient.use((sql) => sql`UPDATE messages SET attachments=${JSON.stringify(byId)} WHERE id=${record.id}`)
       yield* Effect.promise(() => state.setEnv("ID_SECRET", idSecret, { type: "secret" }))
-      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/))
+      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/u))
     }).pipe(Effect.provide(appLayer())),
   )
 })

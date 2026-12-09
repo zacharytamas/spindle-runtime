@@ -1,6 +1,8 @@
-import { type Cause, Effect, FileSystem, Path, Queue, Stream } from "effect"
+import { Effect, FileSystem, Path, Queue, Stream } from "effect"
+import type { Cause } from "effect"
 import { platformName } from "#platform"
-import { type Child, main, query, startCommand, until } from "#runtime/test/cli/processes.ts"
+import { main, query, startCommand, until } from "#runtime/test/cli/processes.ts"
+import type { Child } from "#runtime/test/cli/processes.ts"
 
 // The chat tests run the real command in a child process, type into its standard input, and read what it prints.
 // A test orders events with the gate files of the queue fixture and with the lines the command has printed so far.
@@ -23,7 +25,7 @@ export interface Session extends Pick<Child, "pid" | "exit" | "signal"> {
   readonly end: Effect.Effect<void>
 }
 
-const launch = (gate: string, words: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+const launch = (gate: string, words: readonly string[], env: Record<string, string> = {}) =>
   Effect.gen(function* () {
     const keys = yield* Queue.unbounded<Uint8Array, Cause.Done>()
     const output = { out: "", err: "" }
@@ -59,20 +61,24 @@ export interface ChatOptions {
   readonly view?: "streams" | "merged" | "terminal"
 }
 
-export const chat = (gate: string, args: ReadonlyArray<string>, options: ChatOptions = {}) => {
+export const chat = (gate: string, args: readonly string[], options: ChatOptions = {}) => {
   const words = [...command, "chat", ...args]
   const view = options.view ?? "streams"
-  if (view === "merged") return launch(gate, ["sh", "-c", 'exec "$@" 2>&1', "sh", ...words], options.env)
-  if (view === "terminal") return launch(gate, ["python3", terminal, ...words], options.env)
+  if (view === "merged") {
+    return launch(gate, ["sh", "-c", 'exec "$@" 2>&1', "sh", ...words], options.env)
+  }
+  if (view === "terminal") {
+    return launch(gate, ["python3", terminal, ...words], options.env)
+  }
   return launch(gate, words, options.env)
 }
 
 // Runs any other spindle command to its end, with the environment a chat gets.
-export const spindleWith = (gate: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+export const spindleWith = (gate: string, args: readonly string[], env: Record<string, string> = {}) =>
   launch(gate, [...command, ...args], env)
 
 // Runs a line of shell that names the command as "$@", for the cases a plain child process cannot make.
-export const shell = (gate: string, script: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+export const shell = (gate: string, script: string, args: readonly string[], env: Record<string, string> = {}) =>
   launch(gate, ["sh", "-c", script, "sh", ...command, ...args], env)
 
 const segments = (text: string) => text.split("\n")
@@ -88,7 +94,7 @@ export const prompt = (session: Session, n: number) =>
     Effect.sync(() => promptsIn(session.out()) === n && segments(session.out()).at(-1) === "> "),
   )
 
-const THREAD = /^spindle: thread ([0-9a-f-]{36})$/m
+const THREAD = /^spindle: thread (?<id>[0-9a-f-]{36})$/mu
 
 export const threadOf = (session: Session) =>
   Effect.gen(function* () {
@@ -106,13 +112,13 @@ export const screen = (text: string) =>
   text
     .replaceAll("\r", "")
     // oxlint-disable-next-line no-control-regex -- the escape sequences of a terminal start with this byte
-    .replaceAll(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
+    .replaceAll(/\u001B\[[0-9;?]*[A-Za-z]/gu, "")
     .replaceAll("^C", "")
     .replaceAll("^D", "")
     .replaceAll("\b", "")
 
 // A word of the resume line, quoted for the shell when it holds a character the shell reads.
-const word = (text: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`)
+const word = (text: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`)
 
 // The notes of the output contract, part 2 of the brief. Each is one line on standard error.
 export const note = {
@@ -178,5 +184,5 @@ export const requestOf = (gate: string, pid: number, n: number) =>
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const text = yield* fs.readFileString(path.join(gate, `request-${pid}-${n}.json`))
-    return JSON.parse(text) as { messages: Array<{ role: string; content: unknown }> }
+    return JSON.parse(text) as { messages: { role: string; content: unknown }[] }
   })

@@ -4,7 +4,8 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { entries, exists, lines, query, setup, until } from "#runtime/test/cli/processes.ts"
 import { seedEffect, seedSchema } from "#runtime/test/execution/scheduled-fixtures.ts"
-import { type Files, seed } from "#runtime/test/server/live.ts"
+import { seed } from "#runtime/test/server/live.ts"
+import type { Files } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 export const prepare = Effect.gen(function* () {
@@ -28,7 +29,9 @@ export const schedule = (
 export const lease = (f: Files, id: string) => query(f.db, "SELECT flow_id FROM effects WHERE id=?", [id])
 export const attempts = (f: Files) =>
   Effect.gen(function* () {
-    if (!(yield* exists(f.at("attempts")))) return []
+    if (!(yield* exists(f.at("attempts")))) {
+      return []
+    }
     return (yield* lines(f.at("attempts"))).map(
       (line) => JSON.parse(line) as { pid: number; flow: string; key: string },
     )

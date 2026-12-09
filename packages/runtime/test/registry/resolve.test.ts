@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
 
-const pkg = (packageId: string, entryAgents: ReadonlyArray<string>): Package => ({
+const pkg = (packageId: string, entryAgents: readonly string[]): Package => ({
   signature: { packageId, version: "1.0.0", source: "npm", packedAt: 0 },
   entryAgents,
   file: `node_modules/${packageId}/index.js`,
@@ -102,7 +102,9 @@ describe("resolve", () => {
     it("splits a scoped name at its second slash", () => {
       const resolution = resolve("agent", "@scope/pkg/agent", global)
       expect(resolution._tag).toBe("Found")
-      if (resolution._tag !== "Found") return
+      if (resolution._tag !== "Found") {
+        return
+      }
       expect(resolution.definition.package?.signature.packageId).toBe("@scope/pkg")
       expect(resolution.definition.name).toBe("agent")
     })

@@ -75,7 +75,7 @@ describe("client message delete", () => {
         ["a\\b", "a%5Cb"],
       ] as const) {
         yield* insert(id, stored)
-        const listed = (yield* json(yield* request("messages"))) as { messages: Array<{ id: string }> }
+        const listed = (yield* json(yield* request("messages"))) as { messages: { id: string }[] }
         expect(listed.messages.map((message) => message.id)).toContain(stored)
         const r = yield* request(`messages/${spelled}`, "DELETE")
         expect([r.status, yield* json(r)], stored).toEqual([200, { success: true }])

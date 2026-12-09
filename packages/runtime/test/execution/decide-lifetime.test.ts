@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, type ThreadState } from "@standardagents/spec"
-import { Duration, Effect } from "effect"
+import { defineHook } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
+import { Duration, Effect, Predicate } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { attempt, gate } from "#conformance/scenarios/harness.ts"
@@ -16,7 +17,9 @@ import { childHandle, treeSetup } from "#runtime/test/execution/tree-fixtures.ts
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
-function ignoringSignal() {
+const field = (value: unknown, key: string) => (Predicate.hasProperty(value, key) ? value[key] : undefined)
+
+const ignoringSignal = () => {
   const entered = gate()
   const finish = gate()
   const returned = gate()
@@ -39,7 +42,7 @@ function ignoringSignal() {
   return { begin, finish: finish.release, returned: returned.opened }
 }
 
-function callerAbort() {
+const callerAbort = () => {
   const caller = new AbortController()
   return Effect.gen(function* () {
     const state = yield* resting
@@ -70,7 +73,7 @@ const disclosed = (error: unknown) =>
     item instanceof Error ? { ...item, message: item.message, stack: item.stack, cause: item.cause } : item,
   )
 
-function abortText() {
+const abortText = () => {
   const before = new AbortController()
   before.abort(abortReason())
   const during = new AbortController()
@@ -97,12 +100,12 @@ function abortText() {
     const late = yield* Effect.promise(() => call)
     expect(
       [early, late].map((error) => ({
-        tag: Reflect.get(Object(error), "_tag"),
-        message: Reflect.get(Object(error), "message"),
-        cause: Reflect.get(Object(error), "cause"),
+        tag: field(error, "_tag"),
+        message: field(error, "message"),
+        cause: field(error, "cause"),
         discloses: disclosed(error).includes("fixture-abort"),
       })),
-    ).toEqual(
+    ).toStrictEqual(
       Array.from({ length: 2 }, () => ({
         tag: "DecisionAborted",
         message: "The caller's signal aborted this decision",
@@ -114,7 +117,7 @@ function abortText() {
 }
 
 // Fix round 1, F6: a caller abort while the provider is being entered reaches the provider and wins over its answer.
-function entryAbort() {
+const entryAbort = () => {
   const caller = new AbortController()
   const provider = new ScriptedDecisionProvider([
     () => {
@@ -127,7 +130,7 @@ function entryAbort() {
     const outcome = yield* Effect.promise(() =>
       attempt(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal })),
     )
-    expect({ outcome, providerAborted: provider.requests[0]?.request.signal?.aborted }).toEqual({
+    expect({ outcome, providerAborted: provider.requests[0]?.request.signal?.aborted }).toStrictEqual({
       outcome: "DecisionAborted",
       providerAborted: true,
     })
@@ -136,7 +139,7 @@ function entryAbort() {
 
 // Fix round 1, F6: a relayed handle has no flow of its own, so the abort of its source flow, which its chain carries,
 // signals the provider and discards its late success.
-function relayedSourceAbort() {
+const relayedSourceAbort = () => {
   const hold = heldFlow()
   const pending = ignoringSignal()
   return Effect.gen(function* () {
@@ -159,7 +162,7 @@ function relayedSourceAbort() {
   }).pipe(Effect.provide(treeSetup({}, { tools: { hold: hold.tool } }).layer))
 }
 
-function callbackReturn() {
+const callbackReturn = () => {
   const entered = gate()
   const leave = gate()
   const pending = ignoringSignal()
@@ -199,7 +202,7 @@ function callbackReturn() {
 
 // Fix round 2, F6: a caller abort that arrives while the receipt's rows are read, after the provider answered, ends the
 // call, which never returns the answer.
-function receiptAbort() {
+const receiptAbort = () => {
   const reading = gate()
   const resume = gate()
   const caller = new AbortController()
@@ -240,7 +243,7 @@ function receiptAbort() {
 
 // Fix round 3, F6: a caller abort that arrives during a relayed handle's final liveness read, after the provider answered
 // and the receipt was screened, ends the call at once instead of waiting for that read.
-function finalReadAbort() {
+const finalReadAbort = () => {
   const hold = heldFlow()
   const reading = gate()
   const resume = gate()
@@ -270,7 +273,9 @@ function finalReadAbort() {
       const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
       yield* Effect.promise(() => reached(reading, outcome, "final liveness read"))
       caller.abort()
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the read")
+      })
       expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
     } finally {
       resume.release()
@@ -283,7 +288,7 @@ function finalReadAbort() {
 
 // Final check, F6: a relayed call whose provider throws ends at the caller's abort while the relay screens that error,
 // and nothing of the diagnostic comes back.
-function errorScreenAbort() {
+const errorScreenAbort = () => {
   const hold = heldFlow()
   const screening = gate()
   const resume = gate()
@@ -315,9 +320,11 @@ function errorScreenAbort() {
         .catch((error: unknown) => error)
       yield* Effect.promise(() => reached(screening, outcome, "relay error screen"))
       caller.abort()
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the screen"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the screen")
+      })
       const settled = yield* Effect.promise(() => Promise.race([outcome, waiting]))
-      expect(Reflect.get(Object(settled), "_tag")).toBe("DecisionAborted")
+      expect(field(settled, "_tag")).toBe("DecisionAborted")
       expect(disclosed(settled)).not.toContain("public provider diagnostic")
     } finally {
       resume.release()
@@ -330,7 +337,7 @@ function errorScreenAbort() {
 
 // Final check, F6: a signal that aborted before the call fires no event again. A relayed call with one rejects at once,
 // dispatches nothing, and does not wait for the handle's liveness read.
-function spentSignal() {
+const spentSignal = () => {
   const hold = heldFlow()
   const resume = gate()
   const caller = new AbortController()
@@ -354,7 +361,9 @@ function spentSignal() {
       const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
       armed = true
       const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the read")
+      })
       expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
       expect(provider.requests).toHaveLength(0)
     } finally {
@@ -369,25 +378,32 @@ function spentSignal() {
 
 // Fix round 2, F6: a provider's signal belongs to its call. A caller that reuses one signal for 32 decisions and aborts
 // it after they all settled reaches none of the providers' abort callbacks.
-function reusedSignal() {
+const reusedSignal = () => {
   const caller = new AbortController()
-  let fired = 0
+  const fired = { count: 0 }
   return Effect.gen(function* () {
     const state = yield* resting
-    const signals: Array<AbortSignal> = []
+    const signals: AbortSignal[] = []
     for (let call = 0; call < 32; call++) {
       const provider = new ScriptedDecisionProvider([
         ({ request }) => {
-          request.signal?.addEventListener("abort", () => fired++, { once: true })
-          if (request.signal) signals.push(request.signal)
+          request.signal?.addEventListener("abort", () => fired.count++, { once: true })
+          if (request.signal) {
+            signals.push(request.signal)
+          }
           return answer()
         },
       ])
       yield* Effect.promise(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
     }
-    const before = fired
+    const before = fired.count
     caller.abort()
-    expect({ calls: signals.length, before, after: fired, aborted: signals.filter((s) => s.aborted).length }).toEqual({
+    expect({
+      calls: signals.length,
+      before,
+      after: fired.count,
+      aborted: signals.filter((s) => s.aborted).length,
+    }).toStrictEqual({
       calls: 32,
       before: 0,
       after: 0,
@@ -419,7 +435,7 @@ const releasedAfterRecovery = (resume: ReturnType<typeof gate>) => {
   return { success, failure, answering, throwing }
 }
 
-function recoveredSource() {
+const recoveredSource = () => {
   const hold = heldFlow()
   const resume = gate()
   const { setup } = treeSetup({}, { tools: { hold: hold.tool } })
@@ -434,8 +450,8 @@ function recoveredSource() {
         const failed = relay.decide(optionsFor(providers.throwing.factory)).then(
           () => "returned",
           (error: unknown) => ({
-            tag: Reflect.get(Object(error), "_tag"),
-            message: Reflect.get(Object(error), "message"),
+            tag: field(error, "_tag"),
+            message: field(error, "message"),
           }),
         )
         yield* Effect.promise(() => reached(providers.success, succeeded, "answering provider"))
@@ -506,18 +522,20 @@ describe("decision lifetime", () => {
           if (end === "tool deadline") {
             yield* TestClock.adjust("99 millis")
             expect(received.aborted).toBe(false)
-            yield* TestClock.adjust("1 millis")
           } else {
             yield* ThreadSupervisor.use((supervisor) => supervisor.abort(root.threadId))
-            yield* TestClock.adjust("1 millis")
           }
+          yield* TestClock.adjust("1 millis")
           expect(caller.signal.aborted).toBe(false)
           expect(received.aborted).toBe(true)
           pending.finish()
           yield* Effect.promise(() => pending.returned)
           const receipt = yield* Effect.promise(() => outcome)
-          if (end === "tool deadline") expect(receipt).toBe("HandleExpired")
-          else expect(receipt).not.toBe("done")
+          if (end === "tool deadline") {
+            expect(receipt).toBe("HandleExpired")
+          } else {
+            expect(receipt).not.toBe("done")
+          }
         } finally {
           pending.finish()
           flow.release()

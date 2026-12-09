@@ -1,6 +1,7 @@
 import type { ThreadStatus } from "@standardagents/spec"
 import { describe, expect, it } from "vitest"
-import { type RunEvent, transition } from "#runtime/execution/run-status.ts"
+import { transition } from "#runtime/execution/run-status.ts"
+import type { RunEvent } from "#runtime/execution/run-status.ts"
 
 const NOW = 1_764_000_000_000_000
 
@@ -19,19 +20,19 @@ const lose: RunEvent = { type: "lose" }
 describe("run status transitions", () => {
   describe("legal", () => {
     it("start from a thread that never ran sets running with reason null and a new since", () => {
-      expect(transition(at.neverRan, start, NOW)).toEqual({ state: "running", since: NOW, reason: null })
+      expect(transition(at.neverRan, start, NOW)).toStrictEqual({ state: "running", since: NOW, reason: null })
     })
 
     it("start from idle sets running with reason null and a new since", () => {
-      expect(transition(at.idle, start, NOW)).toEqual({ state: "running", since: NOW, reason: null })
+      expect(transition(at.idle, start, NOW)).toStrictEqual({ state: "running", since: NOW, reason: null })
     })
 
     it("start from failed sets running, which is how a recovery run begins", () => {
-      expect(transition(at.failed, start, NOW)).toEqual({ state: "running", since: NOW, reason: null })
+      expect(transition(at.failed, start, NOW)).toStrictEqual({ state: "running", since: NOW, reason: null })
     })
 
     it("settle idle from running records the stop reason and a new since", () => {
-      expect(transition(at.running, idle("awaiting_human"), NOW)).toEqual({
+      expect(transition(at.running, idle("awaiting_human"), NOW)).toStrictEqual({
         state: "idle",
         since: NOW,
         reason: "awaiting_human",
@@ -39,7 +40,7 @@ describe("run status transitions", () => {
     })
 
     it("settle failed from running records the failure reason and a new since", () => {
-      expect(transition(at.running, failed("fatal_error"), NOW)).toEqual({
+      expect(transition(at.running, failed("fatal_error"), NOW)).toStrictEqual({
         state: "failed",
         since: NOW,
         reason: "fatal_error",
@@ -47,7 +48,7 @@ describe("run status transitions", () => {
     })
 
     it("lose from running settles failed with execution_lost", () => {
-      expect(transition(at.running, lose, NOW)).toEqual({ state: "failed", since: NOW, reason: "execution_lost" })
+      expect(transition(at.running, lose, NOW)).toStrictEqual({ state: "failed", since: NOW, reason: "execution_lost" })
     })
 
     it("passes a reason code that the spec does not list through unchanged in either state", () => {

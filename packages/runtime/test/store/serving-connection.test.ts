@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, FileSystem, Layer } from "effect"
+import { Effect, Exit, Fiber, FileSystem, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
 import { openKeyedDatabase } from "#runtime/cli/shared.ts"
@@ -48,16 +48,11 @@ describe("the serving connection", () => {
           expect(bodyRan).toBe(true)
           const rolledBack = sql.withTransaction(Effect.andThen(mark("rolled back"), Effect.fail("refused")))
           expect(yield* Effect.exit(rolledBack)).toEqual(Exit.fail("refused"))
-          const inside = yield* Deferred.make<void>()
+          const inside = yield* Latch.make()
           const interrupted = yield* Effect.forkChild(
-            sql.withTransaction(
-              mark("interrupted").pipe(
-                Effect.andThen(Deferred.succeed(inside, undefined)),
-                Effect.andThen(Effect.never),
-              ),
-            ),
+            sql.withTransaction(mark("interrupted").pipe(Effect.andThen(inside.open), Effect.andThen(Effect.never))),
           )
-          yield* Deferred.await(inside)
+          yield* inside.await
           yield* Fiber.interrupt(interrupted)
 
           const last = yield* createThread

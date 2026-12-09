@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
@@ -61,19 +62,21 @@ for (const [stepCap, abort] of [
   [2, true],
   [1, false],
   [1, true],
-] as const)
+] as const) {
   it.live(
     `keeps the end of a cap of ${stepCap} and its queued work when the wait ends ${abort ? "by an abort" : "by itself"}`,
     () => {
       const { leave, provider, registry, start, supervisor: layer } = held({ stepCap })
       return Effect.gen(function* () {
         const { supervisor, id, sent } = yield* start
-        if (abort) yield* supervisor.abort(id)
+        if (abort) {
+          yield* supervisor.abort(id)
+        }
         leave.release()
         const { outcome } = yield* Fiber.join(sent)
         yield* supervisor.settled(id)
         const queued = yield* RunStore.use((store) => store.queueLength(id))
-        expect({ reason: outcome?.reason, queued, requests: provider.requests.length }).toEqual({
+        expect({ reason: outcome?.reason, queued, requests: provider.requests.length }).toStrictEqual({
           reason: "max_total_steps",
           queued: 1,
           requests: stepCap,
@@ -85,6 +88,7 @@ for (const [stepCap, abort] of [
       )
     },
   )
+}
 
 it.live("delivers no queued work and calls no model when the supervisor closes during the wait", () => {
   const { leave, provider, registry, start, supervisor: layer } = held()
@@ -101,6 +105,6 @@ it.live("delivers no queued work and calls no model when the supervisor closes d
     leave.release()
     yield* Fiber.join(closed)
     const queued = yield* RunStore.use((store) => store.queueLength(id)).pipe(Effect.provideContext(stores))
-    expect({ queued, requests: provider.requests.length }).toEqual({ queued: 1, requests: 2 })
+    expect({ queued, requests: provider.requests.length }).toStrictEqual({ queued: 1, requests: 2 })
   }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.scoped, Effect.timeout("5 seconds"))
 })

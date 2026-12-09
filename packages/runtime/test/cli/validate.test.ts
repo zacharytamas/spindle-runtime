@@ -7,12 +7,12 @@ import { spindle } from "#runtime/cli/main.ts"
 import { spindle as startSpindle } from "#runtime/test/cli/processes.ts"
 import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
 
-const run = (...args: ReadonlyArray<string>) =>
+const run = (...args: readonly string[]) =>
   Effect.gen(function* () {
     const path = yield* Path.Path
     const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
-    const lines: Array<string> = []
-    const capture = { ...globalThis.console, log: (...parts: ReadonlyArray<unknown>) => lines.push(parts.join(" ")) }
+    const lines: string[] = []
+    const capture = { ...globalThis.console, log: (...parts: readonly unknown[]) => lines.push(parts.join(" ")) }
     const argv = args.map((arg) => (arg.startsWith("@") ? path.join(fixtures, arg.slice(1)) : arg))
     const exit = yield* Command.runWith(spindle, { version: "test" })(["validate", ...argv]).pipe(
       Effect.provideService(Console.Console, capture),
@@ -74,7 +74,7 @@ describe("spindle validate", () => {
     Effect.gen(function* () {
       const { exit, lines } = yield* run("@agents-basic")
       expect(Exit.isSuccess(exit)).toBe(true)
-      expect(lines).toEqual([
+      expect(lines).toStrictEqual([
         "agents 3, prompts 3, tools 1, models 1, hooks 2, handlers 1, effects 1",
         "0 errors, 0 warnings",
       ])
@@ -116,8 +116,8 @@ describe("spindle validate", () => {
       )
       const child = yield* startSpindle(root, ["validate", "--json", root])
       expect(yield* child.exit).toBe(0)
-      expect(JSON.parse(child.out.join("\n"))).toEqual([])
-      expect(child.err).toEqual(["loading log", "loading info", "loading debug"])
+      expect(JSON.parse(child.out.join("\n"))).toStrictEqual([])
+      expect(child.err).toStrictEqual(["loading log", "loading info", "loading debug"])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -126,13 +126,14 @@ describe("spindle validate", () => {
       const { exit, lines } = yield* run("--json", "@invalid/three-errors")
       expect(Exit.isFailure(exit)).toBe(true)
       const issues: unknown = JSON.parse(lines.join("\n"))
-      expect(issues).toEqual([
+      expect(issues).toStrictEqual([
         expect.objectContaining({ code: "agent_both_sides_human", severity: "error", path: "sideB" }),
         expect.objectContaining({ code: "model_id_missing", severity: "error", path: "model" }),
         expect.objectContaining({ code: "prompt_tool_choice_invalid", severity: "error", path: "toolChoice" }),
       ])
-      for (const issue of issues as Array<Record<string, unknown>>)
-        expect(Object.keys(issue).sort()).toEqual(["code", "file", "message", "path", "severity"])
+      for (const issue of issues as Record<string, unknown>[]) {
+        expect(Object.keys(issue).toSorted()).toStrictEqual(["code", "file", "message", "path", "severity"])
+      }
     }),
   )
 
@@ -140,7 +141,7 @@ describe("spindle validate", () => {
     Effect.gen(function* () {
       const { exit, lines } = yield* run("--json", yield* brokenManifest)
       expect(Exit.isFailure(exit)).toBe(true)
-      expect(JSON.parse(lines.join("\n"))).toEqual([
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
         expect.objectContaining({ code: "agent_both_sides_human", file: "agents/agents/both_human.ts" }),
         expect.objectContaining({ code: "package_invalid", file: "agents/packed/sample/package.json" }),
       ])
@@ -160,7 +161,7 @@ describe("spindle validate", () => {
       )
       expect(physical.at(-1)).toBe("1 error, 0 warnings")
       const json = yield* run("--json", root)
-      expect(JSON.parse(json.lines.join("\n"))).toEqual([
+      expect(JSON.parse(json.lines.join("\n"))).toStrictEqual([
         expect.objectContaining({ code: "definition_load_failed", message }),
       ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -175,7 +176,7 @@ describe("spindle validate", () => {
       const output = yield* spawner.string(
         ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", root]),
       )
-      expect(JSON.parse(output)).toEqual(
+      expect(JSON.parse(output)).toStrictEqual(
         ["comment_only", "emptyfile", "unexported"].map((name) =>
           expect.objectContaining({ code: "definition_export_missing", file: `agents/tools/${name}.ts` }),
         ),
@@ -193,8 +194,8 @@ describe("spindle validate", () => {
         ChildProcess.make(platformName, ["--conditions=spindle-source", main, "validate", "--json", "--list", root]),
       )
       const { definitions, issues } = JSON.parse(output)
-      expect(issues).toEqual([])
-      expect(definitions.map((d: { qualifiedName: string }) => d.qualifiedName)).toEqual(packageEntryNames)
+      expect(issues).toStrictEqual([])
+      expect(definitions.map((d: { qualifiedName: string }) => d.qualifiedName)).toStrictEqual(packageEntryNames)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -202,7 +203,7 @@ describe("spindle validate", () => {
     Effect.gen(function* () {
       const { exit, lines } = yield* run("--list", "@namespace-isolation")
       expect(Exit.isSuccess(exit)).toBe(true)
-      expect(lines.slice(0, 9)).toEqual([
+      expect(lines.slice(0, 9)).toStrictEqual([
         "KIND    QUALIFIED NAME       PACKAGE   NAME        VISIBILITY",
         "agent   packed-a/researcher  packed-a  researcher  entry",
         "agent   packed-b/writer      packed-b  writer      entry",

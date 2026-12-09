@@ -1,11 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, type Layer } from "effect"
+import { Effect } from "effect"
+import type { Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
 import { name, parent, parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -65,7 +67,9 @@ describe("Thread file store", () => {
       yield* files.writeFile(id, parseFilePath("dir/file"), Uint8Array.of(1), mime, undefined, external)
       let descendant: Statement.Statement<unknown> | undefined
       const observe: Statement.Transformer = (statement) => {
-        if (/^\s*SELECT\s+max\(/i.test(statement.compile()[0])) descendant = statement
+        if (/^\s*SELECT\s+max\(/iu.test(statement.compile()[0])) {
+          descendant = statement
+        }
         return Effect.succeed(statement)
       }
       yield* files
@@ -74,8 +78,8 @@ describe("Thread file store", () => {
       expect.assert(descendant !== undefined, "move did not query descendant path lengths")
       const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${descendant}`
       const details = plan.map((row) => row.detail)
-      expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/i))
-      expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/i))
+      expect(details).toContainEqual(expect.stringMatching(/path>\? AND path<\?/iu))
+      expect(details).not.toContainEqual(expect.stringMatching(/SCAN files\b|\(thread_id=\?\)/iu))
     }),
   )
 
@@ -93,7 +97,7 @@ describe("Thread file store", () => {
         SELECT content_id, idx, length(data) AS size FROM file_chunks ORDER BY idx`
       const original = yield* chunks()
       const oldId = original[0]?.content_id
-      expect(oldId).toEqual(expect.any(String))
+      expect(oldId).toStrictEqual(expect.any(String))
       expect(original).toEqual([
         { content_id: oldId, idx: 0, size: MiB },
         { content_id: oldId, idx: 1, size: 2 },
@@ -103,7 +107,7 @@ describe("Thread file store", () => {
       expect(next).toMatchObject({ createdAt: first.createdAt, updatedAt: 3_000_000 })
       const current = yield* chunks()
       const newId = current[0]?.content_id
-      expect(newId).toEqual(expect.any(String))
+      expect(newId).toStrictEqual(expect.any(String))
       expect(newId).not.toBe(oldId)
       expect(current).toEqual(original.map((row) => ({ ...row, content_id: newId })))
       expect(yield* sql`SELECT content_id FROM files WHERE thread_id = ${id} AND path = ${path}`).toEqual([
@@ -135,7 +139,9 @@ describe("Thread file transactions", () => {
       let expired = false
       const origin: WriteOrigin = { kind: "handle", flowId: null, terminated: null, expired: () => expired }
       const expireOnChunk: Statement.Transformer = (statement) => {
-        if (/\binsert\b[\s\S]*?\bfile_chunks\b/i.test(statement.compile()[0])) expired = true
+        if (/\binsert\b[\s\S]*?\bfile_chunks\b/iu.test(statement.compile()[0])) {
+          expired = true
+        }
         return Effect.succeed(statement)
       }
       const write = files.writeFile(id, parseFilePath("new/leaf"), new Uint8Array(MiB + 1), mime, undefined, origin)
@@ -167,14 +173,15 @@ describe("Thread file transactions", () => {
             content_id: string
           }>`SELECT content_id FROM files WHERE thread_id = ${second.id} AND path = ${path}`
           const contentId = shared[0]?.content_id
-          expect(contentId).toEqual(expect.any(String))
+          expect(contentId).toStrictEqual(expect.any(String))
           const chunks = () => sql`SELECT idx, data FROM file_chunks WHERE content_id = ${contentId} ORDER BY idx`
-          if (drop === "replace") yield* files.writeFile(first.id, path, Uint8Array.of(99), mime, undefined, external)
-          else yield* files.unlinkFile(first.id, path, external)
+          yield* drop === "replace"
+            ? files.writeFile(first.id, path, Uint8Array.of(99), mime, undefined, external)
+            : files.unlinkFile(first.id, path, external)
           expect(yield* chunks()).toEqual([{ idx: 0, data: bytes }])
-          expect(yield* files.readFile(second.id, path, external)).toEqual(bytes.buffer)
+          expect(yield* files.readFile(second.id, path, external)).toStrictEqual(bytes.buffer)
           yield* files.unlinkFile(second.id, path, external)
-          expect(yield* chunks()).toEqual([])
+          expect(yield* chunks()).toStrictEqual([])
         }),
     )
   }
@@ -202,7 +209,7 @@ describe("Thread file lock boundaries", () => {
   it.effect("rule 7: reading committed bytes does not need a write lock", () =>
     withWriterLock(function* (id) {
       const files = yield* FileStore
-      expect(yield* files.readFile(id, path, external)).toEqual(Uint8Array.of(1, 2, 3).buffer)
+      expect(yield* files.readFile(id, path, external)).toStrictEqual(Uint8Array.of(1, 2, 3).buffer)
     }),
   )
 
@@ -212,7 +219,7 @@ describe("Thread file lock boundaries", () => {
       const sql = yield* SqlClient
       const tooLarge = new Uint8Array(256 * MiB + 1)
       const write = files.writeFile(id, parseFilePath("new/large"), tooLarge, mime, undefined, external)
-      expect(yield* Effect.flip(write)).toMatchObject({ message: expect.stringMatching(/256\s*MiB|268435456/i) })
+      expect(yield* Effect.flip(write)).toMatchObject({ message: expect.stringMatching(/256\s*MiB|268435456/iu) })
       expect(yield* counts(sql)).toEqual([{ entries: 1, chunks: 1 }])
     }),
   )

@@ -1,4 +1,5 @@
-import { type Cause, type Duration, Effect, Queue, Stream } from "effect"
+import { Effect, Queue, Stream } from "effect"
+import type { Cause, Duration } from "effect"
 import { ChildProcess } from "effect/process"
 import { platformName } from "#platform"
 
@@ -31,7 +32,7 @@ export interface Peer {
 export const connect = Effect.fn(function* (serverPort: number) {
   const commands = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const events = yield* Queue.unbounded<Event>()
-  const err: Array<string> = []
+  const err: string[] = []
   const handle = yield* ChildProcess.make(platformName, ["--conditions=spindle-source", script, String(serverPort)], {
     env: { NODE_NO_WARNINGS: "1" },
     extendEnv: true,
@@ -47,40 +48,41 @@ export const connect = Effect.fn(function* (serverPort: number) {
   )
   const command = (value: object) =>
     Effect.asVoid(Queue.offer(commands, new TextEncoder().encode(`${JSON.stringify(value)}\n`)))
-  const next = (limit: Duration.Input = "5 seconds") =>
+  const nextEvent = (limit: Duration.Input = "5 seconds") =>
     Queue.take(events).pipe(
       Effect.timeoutOrElse({
         duration: limit,
         orElse: () => Effect.die(new Error(`the WebSocket client printed nothing more. ${err.join("")}`)),
       }),
     )
-  const connected = yield* next()
-  if (connected.op !== "connected")
+  const connected = yield* nextEvent()
+  if (connected.op !== "connected") {
     return yield* Effect.die(new Error(`the client did not connect: ${JSON.stringify(connected)}`))
+  }
   return {
     port: connected.port,
     write: (bytes) => command({ op: "write", bytes: btoa(bytes) }),
     send: (data) => command({ op: "text", data }),
-    pause: Effect.andThen(command({ op: "pause" }), next()).pipe(
+    pause: Effect.andThen(command({ op: "pause" }), nextEvent()).pipe(
       Effect.flatMap((event) =>
         event.op === "paused" ? Effect.void : Effect.die(new Error(`not paused: ${JSON.stringify(event)}`)),
       ),
     ),
     resume: command({ op: "resume" }),
-    count: Effect.andThen(command({ op: "count" }), next()).pipe(
+    count: Effect.andThen(command({ op: "count" }), nextEvent()).pipe(
       Effect.flatMap((event) =>
         event.op === "count"
           ? Effect.succeed(event.bytes)
           : Effect.die(new Error(`no count: ${JSON.stringify(event)}`)),
       ),
     ),
-    next,
+    next: nextEvent,
   } satisfies Peer
 })
 
 // It offers permessage-deflate, as browsers do, which client API rule 29 has the server decline.
 export const handshake = (path: string) => {
-  const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+  const key = btoa(String.fromCodePoint(...crypto.getRandomValues(new Uint8Array(16))))
   return `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n`
 }
 
@@ -89,7 +91,8 @@ export const upgrade = Effect.fn(function* (serverPort: number, path = "/") {
   const peer = yield* connect(serverPort)
   yield* peer.write(handshake(path))
   const head = yield* peer.next()
-  if (head.op !== "head" || !head.head.startsWith("HTTP/1.1 101 "))
+  if (head.op !== "head" || !head.head.startsWith("HTTP/1.1 101 ")) {
     return yield* Effect.die(new Error(`the upgrade was refused: ${JSON.stringify(head)}`))
+  }
   return peer
 })

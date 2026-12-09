@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { type AttachmentRef, definePrompt } from "@standardagents/spec"
+import { definePrompt } from "@standardagents/spec"
+import type { AttachmentRef } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -70,7 +71,7 @@ it.effect("C36: queueTool refuses newly classified arguments and tool names befo
       await attempt(() => parent.queueTool("subagents_not_registered", {})),
     ])
     yield* settled(id)
-    expect([accepted, rejectedArgs, rejectedName, missingName]).toEqual([
+    expect([accepted, rejectedArgs, rejectedName, missingName]).toStrictEqual([
       "done",
       "SecretInArguments",
       "SecretInValue",
@@ -88,10 +89,10 @@ it.effect("C36: setValue refuses newly classified values and keys without changi
       await attempt(() => parent.setValue("answer", { note: secret })),
       await attempt(() => parent.setValue(`key-${secret}`, true)),
     ])
-    expect(results).toEqual(["done", "SecretInValue", "SecretInValue"])
+    expect(results).toStrictEqual(["done", "SecretInValue", "SecretInValue"])
     expect(
       yield* Effect.promise(async () => [await root.getValue("answer"), await root.getValue(`key-${secret}`)]),
-    ).toEqual([{ note: "plain" }, null])
+    ).toStrictEqual([{ note: "plain" }, null])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
@@ -111,7 +112,7 @@ it.effect("C36: queueMessage and setValue take mutable arguments before the gate
         return { queued, stored }
       }),
     )
-    expect(yield* Effect.promise(() => Promise.all([queued, stored]))).toEqual(["done", "done"])
+    expect(yield* Effect.promise(() => Promise.all([queued, stored]))).toStrictEqual(["done", "done"])
     expect({
       admitted: (yield* admissions(ref)).map((r) => JSON.parse(r.payload)),
       stored: yield* Effect.promise(() => own.getValue("copy")),
@@ -161,7 +162,7 @@ it.effect("C36: setValue includes late classifications on an intermediate link a
       await attempt(() => top.setValue("from-link", secret)),
       await attempt(() => top.setValue("from-target", "root-only-value")),
     ])
-    expect(outcomes).toEqual(["done", "SecretInValue", "SecretInValue"])
+    expect(outcomes).toStrictEqual(["done", "SecretInValue", "SecretInValue"])
     expect(yield* sql`SELECT key FROM kv WHERE thread_id=${id}`).toEqual([{ key: "safe" }])
   }).pipe(Effect.provide(makeLayer({ ...setup, prompts })))
 })
@@ -190,7 +191,7 @@ it.effect("C36: a name only the writer declares leaves the target's public text 
         await attempt(() => parent.setValue("title", "public-quarterly-plan")),
       ]
     })
-    expect(outcome).toEqual(["text", "done"])
+    expect(outcome).toStrictEqual(["text", "done"])
     expect(yield* Effect.promise(() => root.getValue("title"))).toBe("public-quarterly-plan")
   }).pipe(Effect.provide(askerDeclares("WORKSPACE_LABEL"))),
 )
@@ -208,7 +209,7 @@ it.effect("C36: a name only the target declares classifies its text row after a 
         await attempt(() => handle.setValue("copy", "public")),
       ]
     })
-    expect(outcome).toEqual(["secret", "SecretInValue", "done"])
+    expect(outcome).toStrictEqual(["secret", "SecretInValue", "done"])
     expect(yield* Effect.promise(() => own.getValue("copy"))).toBe("public")
   }).pipe(Effect.provide(askerDeclares("TARGET_LABEL"))),
 )
@@ -219,7 +220,7 @@ it.effect("C36: queueTool checks its tool name again in the admission's transact
   let afterCheck: Effect.Effect<unknown, SqlError> = Effect.void
   const late = Effect.updateService(RunStore, (store) => ({
     ...store,
-    refuseHeld: (origin: WriteOrigin, ...data: ReadonlyArray<unknown>) =>
+    refuseHeld: (origin: WriteOrigin, ...data: readonly unknown[]) =>
       Effect.tap(store.refuseHeld(origin, ...data), () => afterCheck),
   }))
   return Effect.gen(function* () {
@@ -234,7 +235,7 @@ it.effect("C36: queueTool checks its tool name again in the admission's transact
     afterCheck = sql`INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (${ref}, 'TOOL_NAME', ${sealed}, 'secret')`
     const refused = yield* Effect.promise(() => attempt(() => parent.queueTool("subagents", {})))
     yield* settled(id)
-    expect([accepted, refused]).toEqual(["done", "SecretInValue"])
+    expect([accepted, refused]).toStrictEqual(["done", "SecretInValue"])
     expect((yield* admissions(id)).filter((r) => r.kind === "tool")).toHaveLength(1)
   }).pipe(late, Effect.provide(treeSetup().layer))
 })
@@ -258,10 +259,10 @@ it.effect("C36: queueMessage refuses a classified attachment selector before it 
       attempt(() => live.queueMessage({ role: "user", content, attachments: [item as AttachmentRef] }))
     const byRef = { type: "file", id: "any", path: privatePath, name: "notes.txt", mimeType: "text/plain", size: 7 }
     const refused = yield* Effect.promise(async () => [await send("path", privatePath), await send("ref", byRef)])
-    expect(yield* files).toEqual(before)
+    expect(yield* files).toStrictEqual(before)
     const accepted = yield* Effect.promise(() => send("public", "/notes/public.txt"))
-    expect([...refused, accepted]).toEqual(["SecretInValue", "SecretInValue", "done"])
-    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toEqual(["public"])
+    expect([...refused, accepted]).toStrictEqual(["SecretInValue", "SecretInValue", "done"])
+    expect((yield* admissions(ref)).map((r) => JSON.parse(r.payload).content)).toStrictEqual(["public"])
     yield* settled(ref)
   }).pipe(Effect.provide(treeSetup().layer)),
 )

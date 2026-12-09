@@ -3,7 +3,7 @@ import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, sleep } from "#conformance/scenarios/harness.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -13,10 +13,10 @@ import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 for (const boundary of ["message hook", "argument schema"] as const) {
   it.effect(`C26: the relayed ${boundary} times out at the caller deadline`, () => {
-    const entered = gate(),
-      release = gate()
-    let receipt: Promise<string> | undefined,
-      executions = 0
+    const entered = gate()
+    const release = gate()
+    let executions = 0
+    let receipt: Promise<string> | undefined
     const hold = async () => {
       entered.release()
       await release.opened
@@ -50,7 +50,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
             : child.invokeTool("validate", { note: "late" })
         receipt = call.then(
           (v) => ("id" in v ? "inserted" : (v.error ?? v.status)),
-          (e) => String(e?.message ?? e),
+          (error) => String(error?.message ?? error),
         )
         return ok(await receipt)
       },
@@ -67,7 +67,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
         const state = () => Promise.race([pending, Promise.resolve("pending")])
         expect(yield* Effect.promise(state)).toBe("pending")
         yield* TestClock.adjust("2 millis")
-        expect(yield* Effect.promise(state)).toMatch(/timed out|deadline|expired/i)
+        expect(yield* Effect.promise(state)).toMatch(/timed out|deadline|expired/iu)
       } finally {
         release.release()
       }
@@ -75,7 +75,7 @@ for (const boundary of ["message hook", "argument schema"] as const) {
       expect(executions).toBe(0)
       expect((yield* Effect.promise(() => own.getMessages())).messages.map((m) => m.content)).not.toContain("late")
       const onTime = yield* Effect.promise(() => root.invokeTool("relay", {}))
-      expect(onTime).toEqual(ok(boundary === "message hook" ? "inserted" : "success"))
+      expect(onTime).toStrictEqual(ok(boundary === "message hook" ? "inserted" : "success"))
       expect(executions).toBe(boundary === "argument schema" ? 1 : 0)
     }).pipe(
       Effect.provide(
@@ -90,11 +90,11 @@ for (const boundary of ["message hook", "argument schema"] as const) {
 // Fix round 1, S8: from the end of initialization, the caller's absolute deadline covers the tool's preparation. A
 // required-variable read that is still suspended at the deadline ends the claim, which has no user callback yet.
 it.effect("C26: the required-variable read ends the claim at the caller deadline", () => {
-  const entered = gate(),
-    finish = gate()
-  let childId = "",
-    receipt: string | undefined,
-    executions = 0
+  const entered = gate()
+  const finish = gate()
+  let childId = ""
+  let executions = 0
+  let receipt: string | undefined
   const reader = defineTool({
     description: "Use a required setting",
     variables: [{ name: "REQUIRED_LABEL", type: "text", description: "fixture", required: true }],
@@ -144,14 +144,14 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
     const outer = root.invokeTool("relay", {})
     try {
       yield* Effect.promise(() => reached(entered, outer, "required variable"))
-      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
       yield* TestClock.adjust("99 millis")
       expect((yield* row(ref))?.run_state).toBe("running")
       yield* TestClock.adjust("2 millis")
       expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
       // The receipt settles on the caller's promise chain, which runs after the settlement commits.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
-      expect(receipt).toMatch(/timed out|deadline|expired/i)
+      yield* Effect.promise(() => sleep(0))
+      expect(receipt).toMatch(/timed out|deadline|expired/iu)
     } finally {
       finish.release()
     }
@@ -168,10 +168,10 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
 // target has already initialized, and its direct run's flow-scoped env read is suspended past the caller's deadline.
 // The claim is released then, so an independent caller runs the tool, and the first call never does.
 it.effect("C26: the direct run's setup releases the claim at the caller deadline", () => {
-  const entered = gate(),
-    finish = gate()
-  let target = "",
-    executions = 0
+  const entered = gate()
+  const finish = gate()
+  let executions = 0
+  let target = ""
   const work = defineTool({
     description: "Answer",
     execute: async () => {
@@ -204,8 +204,8 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
   ).pipe(Layer.provideMerge(inMemory))
   return Effect.gen(function* () {
     const { ref, root, own } = yield* family
-    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toEqual(ok("received"))
-    expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+    expect(yield* Effect.promise(() => own.invokeTool("work", {}))).toStrictEqual(ok("received"))
+    expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
     target = ref
     const pending = root.invokeTool("relay", {})
     try {
@@ -214,7 +214,7 @@ it.effect("C26: the direct run's setup releases the claim at the caller deadline
       const state = (yield* row(ref))?.run_state
       target = ""
       const retry = yield* Effect.promise(() => attempt(() => own.invokeTool("work", {})))
-      expect({ state, retry, executions }).toEqual({ state: "idle", retry: "done", executions: 2 })
+      expect({ state, retry, executions }).toStrictEqual({ state: "idle", retry: "done", executions: 2 })
     } finally {
       finish.release()
       yield* Effect.promise(() => pending)

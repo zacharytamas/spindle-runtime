@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -28,7 +30,7 @@ const pendingCount = (id: string) =>
   )
 
 // A model whose first call waits until the test releases it, and a tool whose output holds the given values.
-const heldOwner = (values: ReadonlyArray<string>) => {
+const heldOwner = (values: readonly string[]) => {
   const entered = gate()
   const leave = gate()
   const echo = defineTool({
@@ -63,7 +65,9 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
         (value) => Effect.forkChild(other.send(id, "from a peer", { secrets: new Set([value]) })),
         { concurrency: 1 },
       )
-      while ((yield* pendingCount(id)) < 2) yield* Effect.sleep("10 millis")
+      while ((yield* pendingCount(id)) < 2) {
+        yield* Effect.sleep("10 millis")
+      }
       owner.leave.release()
       const delivery = yield* Fiber.join(sending)
       yield* Fiber.joinAll(peers)
@@ -73,7 +77,7 @@ describe("M4-3b fix round 1, F1: a running owner merges each entry's classificat
         delivered: owner.provider.requests[1]?.messages.filter((m) => m.content === "from a peer").length,
         tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
         leaked: values.some((value) => JSON.stringify(stored).includes(value)),
-      }).toEqual({ calls: 3, delivered: 2, tool: ["echo [redacted] and [redacted]"], leaked: false })
+      }).toStrictEqual({ calls: 3, delivered: 2, tool: ["echo [redacted] and [redacted]"], leaked: false })
     }).pipe(Effect.scoped, Effect.provide(owner.layer))
   })
 })
@@ -92,15 +96,17 @@ const through = (id: string, value: string, admit: (state: ThreadState) => Promi
 const toolStored = (id: string) =>
   Effect.gen(function* () {
     const stored = () => Effect.map(storedMessages(id), (r) => r.messages.some((m) => m.role === "tool"))
-    while (!(yield* stored())) yield* Effect.sleep("10 millis")
+    while (!(yield* stored())) {
+      yield* Effect.sleep("10 millis")
+    }
     yield* settled(id)
   })
 
 const callEcho: ScriptStep = { toolCalls: [{ name: "echo", arguments: {} }] }
 
 describe("M4-3b fix round 1, F2: every admission seals the set its transaction used", () => {
-  let current = ""
-  const echo = defineTool({ description: "Report the value", execute: async () => ok(`echo ${current}`) })
+  const echoOf = (value: string) =>
+    defineTool({ description: "Report the value", execute: async () => ok(`echo ${value}`) })
   const local = (admit: (state: ThreadState) => Promise<unknown>) => (value: string) =>
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -125,8 +131,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
     ["runAgent", [callEcho, { text: "done" }], local((s) => s.runAgent("assistant"))],
   ] as const) {
     it.live(`${kind} seals its live set, and the run that takes the entry redacts with it`, () => {
-      current = `${kind}-value-${crypto.randomUUID()}`
-      const value = current
+      const value = `${kind}-value-${crypto.randomUUID()}`
       return Effect.gen(function* () {
         const id = yield* admit(value)
         yield* toolStored(id)
@@ -135,16 +140,19 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
           sealed: (yield* ThreadStore.use((store) => store.classified(id))).includes(value),
           tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
           leaked: JSON.stringify(stored).includes(value),
-        }).toEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
-      }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: script } } }, { tools: { echo } }).layer))
+        }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
+      }).pipe(
+        Effect.provide(
+          treeSetup({ byModel: { lead: { responses: script } } }, { tools: { echo: echoOf(value) } }).layer,
+        ),
+      )
     })
   }
 
   // A relayed handle's transaction reads the crossing's full set. A value the writer's tree classified after the
   // handle was taken is in that set and not in the handle's live set, and the child's run rebuilds neither.
   it.live("a relayed admission seals the full set its transaction read, and the child's run redacts with it", () => {
-    current = `relayed-value-${crypto.randomUUID()}`
-    const value = current
+    const value = `relayed-value-${crypto.randomUUID()}`
     const asker = { responses: [callEcho, { text: "done" }] }
     return Effect.gen(function* () {
       const { id, ref, live } = yield* family
@@ -157,8 +165,8 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
         sealed: (yield* ThreadStore.use((store) => store.classified(ref))).includes(value),
         tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
         leaked: JSON.stringify(stored).includes(value),
-      }).toEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
-    }).pipe(Effect.provide(treeSetup({ byModel: { asker } }, { tools: { echo } }).layer))
+      }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
+    }).pipe(Effect.provide(treeSetup({ byModel: { asker } }, { tools: { echo: echoOf(value) } }).layer))
   })
 })
 
@@ -171,7 +179,7 @@ describe("M4-3b fix round 1, F9: a failed classification read settles the claim 
   const echo = defineTool({ description: "Report", execute: async () => ok("echo") })
 
   type Claiming = (id: string) => Effect.Effect<unknown, unknown, Registry | Stores | ThreadSupervisor>
-  const claims: ReadonlyArray<readonly [string, Claiming]> = [
+  const claims: readonly (readonly [string, Claiming])[] = [
     ["a send's claim", (id) => ThreadSupervisor.use((s) => s.send(id, "go"))],
     [
       "a direct tool's claim",
@@ -184,7 +192,7 @@ describe("M4-3b fix round 1, F9: a failed classification read settles the claim 
         const { id } = yield* createThread("assistant")
         yield* unreadable(id)
         const exit = yield* Effect.exit(claim(id))
-        expect({ failed: exit._tag === "Failure", state: yield* runState(id) }).toEqual({
+        expect({ failed: exit._tag === "Failure", state: yield* runState(id) }).toStrictEqual({
           failed: true,
           state: "failed",
         })

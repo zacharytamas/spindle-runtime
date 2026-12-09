@@ -11,7 +11,9 @@ describe("client file read", () => {
       const secret = "classified-file-bytes"
       const boundary = 1024 * 1024
       const bytes = new Uint8Array(boundary + 53)
-      for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = i % 251
+      }
       bytes.set(new TextEncoder().encode(secret), boundary - 5)
       yield* writeFile(id, "/data.bin", bytes.buffer, "application/x-test-bytes")
       yield* classify(id, secret)
@@ -21,7 +23,7 @@ describe("client file read", () => {
       expect(r.headers.get("x-content-type-options")).toBe("nosniff")
       expect(r.headers.get("content-security-policy")).toBe("sandbox")
       const received = new Uint8Array(yield* Effect.promise(() => r.arrayBuffer()))
-      expect(received.length).toBe(bytes.length)
+      expect(received).toHaveLength(bytes.length)
       expect(
         received.findIndex((byte, i) => byte !== bytes[i]),
         "first differing byte",
@@ -36,8 +38,9 @@ describe("client file read", () => {
         const { id, request } = yield* client()
         yield* writeFile(id, "/a\\b", "backslash", "text/plain")
         yield* writeFile(id, "/literal%2F", "percent sign", "text/plain")
-        for (const path of ["fs/a%2Fb", "fs/bad%ZZ", "fs/bad%"])
+        for (const path of ["fs/a%2Fb", "fs/bad%ZZ", "fs/bad%"]) {
           expect.soft((yield* request(path)).status, path).toBe(400)
+        }
         for (const [path, contents] of [
           ["fs/a%5Cb", "backslash"],
           ["fs/literal%252F", "percent sign"],
@@ -56,8 +59,11 @@ describe("client file read", () => {
         const r = yield* request("fs/document")
         expect.soft(r.status, mime).toBe(200)
         const disposition = r.headers.get("content-disposition")?.split(";")[0]?.trim().toLowerCase()
-        if (mime === "text/plain") expect.soft(disposition, mime).not.toBe("attachment")
-        else expect.soft(disposition, mime).toBe("attachment")
+        if (mime === "text/plain") {
+          expect.soft(disposition, mime).not.toBe("attachment")
+        } else {
+          expect.soft(disposition, mime).toBe("attachment")
+        }
         yield* text(r)
       }
     }).pipe(Effect.provide(appLayer())),
@@ -67,7 +73,7 @@ describe("client file read", () => {
     Effect.gen(function* () {
       const { id, request } = yield* client()
       const marker = "private-subtype"
-      yield* writeFile(id, "/doc", "contents", "application/" + marker)
+      yield* writeFile(id, "/doc", "contents", `application/${marker}`)
       yield* classify(id, marker)
       const r = yield* request("fs/doc")
       expect([r.status, r.headers.get("content-type"), yield* text(r)]).toEqual([
@@ -83,7 +89,9 @@ describe("client file read", () => {
       const { id, request } = yield* client()
       yield* writeFile(id, "/notes/entry", "kept", "text/plain")
       yield* terminate(id)
-      for (const path of ["fs/notes", "fs/notes/missing"]) expect.soft((yield* request(path)).status, path).toBe(404)
+      for (const path of ["fs/notes", "fs/notes/missing"]) {
+        expect.soft((yield* request(path)).status, path).toBe(404)
+      }
       const r = yield* request("fs/notes/entry")
       expect([r.status, yield* text(r)]).toEqual([200, "kept"])
     }).pipe(Effect.provide(appLayer())),
@@ -117,16 +125,17 @@ describe("client file read", () => {
   it.effect("returns 404 file_not_found for the root directory at fs and fs/", () =>
     Effect.gen(function* () {
       const { request, raw } = yield* client()
-      for (const send of [request, raw])
+      for (const send of [request, raw]) {
         for (const path of ["fs", "fs/"]) {
           const r = yield* send(path)
           expect.soft([r.status, yield* json(r)], path).toEqual([404, body("file_not_found", "File not found.")])
         }
+      }
     }).pipe(Effect.provide(appLayer())),
   )
 
   it.live("ends a download incomplete when a chunk read settles after the request deadline", () => {
-    const logs: Array<string> = []
+    const logs: string[] = []
     return Effect.gen(function* () {
       const { id, request } = yield* client({ endpointTimeoutMs: 100 })
       yield* writeFile(id, "/slow", "slow bytes", "text/plain")

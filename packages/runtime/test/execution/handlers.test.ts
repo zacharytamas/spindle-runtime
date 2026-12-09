@@ -1,15 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, definePrompt, defineTool, type HandlerDefinition, type ThreadState } from "@standardagents/spec"
+import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { HandlerDefinition, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
-import {
-  type HandlerRunOutcome,
-  type HandlerSetup,
-  handlerOf,
-  handlerProject,
-} from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
+import type { HandlerRunOutcome, HandlerSetup } from "#conformance/scenarios/handlers/fixtures.ts"
+import { attempt, gate, ok, project, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -78,8 +75,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         )
         expect(called).toBe(false)
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error", steps: 0 })
-        expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/i)
-        expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/i)
+        expect(outcome?.error?.message).toMatch(/defineHandler|brand|handler/iu)
+        expect(outcome?.error?.message).not.toMatch(/does not yet execute handler/iu)
       }),
   )
 
@@ -132,7 +129,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
             ),
           )
           expect(restMessage).not.toBe("resolved")
-          expect(restMessage).not.toMatch(/not available in this version/i)
+          expect(restMessage).not.toMatch(/not available in this version/iu)
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -163,7 +160,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           const { id } = yield* createThread("assistant")
           const { outcome } = yield* sendMessage(id, "go")
           expect(outcome).toMatchObject({ status: "idle", reason: "state_stop_session", steps: 1 })
-          expect([nonObject, badResult, badNotify, badStatus]).toEqual([
+          expect([nonObject, badResult, badNotify, badStatus]).toStrictEqual([
             "InvalidArguments",
             "InvalidArguments",
             "InvalidArguments",
@@ -207,7 +204,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
               totalSql += 1
               return Effect.succeed(statement)
             }
-            const seen: Array<string | null> = []
+            const seen: (string | null)[] = []
             const fast_handler = handlerOf(async (_state, message) => {
               seen.push(message.content)
             })
@@ -235,7 +232,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
               ),
             )
             expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-            expect(seen).toEqual(["live"])
+            expect(seen).toStrictEqual(["live"])
             return { totalSql, historyReads: reads.count }
           })
 
@@ -243,12 +240,12 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         const long = yield* measure(5000)
         expect(short.totalSql).toBeGreaterThan(0)
         expect(long.totalSql).toBe(short.totalSql)
-        expect([short.historyReads, long.historyReads]).toEqual([0, 0])
+        expect([short.historyReads, long.historyReads]).toStrictEqual([0, 0])
       }),
   )
 
   it.effect("intra-execution updateMessage and deleteMessage keep buffered peer-handler deliveries in sync", () => {
-    const received: Array<{ id: string; content: string | null; metadata: unknown }> = []
+    const received: { id: string; content: string | null; metadata: unknown }[] = []
     let secondId = ""
     let deletedId = ""
     const writer = handlerOf(async (state) => {
@@ -277,7 +274,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       const { outcome } = yield* sendMessage(thread.id, "go")
       expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-      expect(received.map((m) => [m.content, m.metadata])).toEqual([
+      expect(received.map((m) => [m.content, m.metadata])).toStrictEqual([
         ["final-1", { revised: true }],
         ["final-2", { fromPeer: true }],
       ])
@@ -287,14 +284,17 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   it.effect(
     "after_create_message edits and deletes on a queued inbound message take effect before handler delivery",
     () => {
-      const received: Array<{ content: string | null; metadata: unknown }> = []
+      const received: { content: string | null; metadata: unknown }[] = []
       const revise = defineHook({
         hook: "after_create_message",
         id: "revise_inbound",
         execute: async (state, message) => {
-          if (message.content === "edit-me")
+          if (message.content === "edit-me") {
             await state.updateMessage(message.id, { content: "edited", metadata: { fromHook: true } })
-          if (message.content === "delete-me") await state.deleteMessage(message.id)
+          }
+          if (message.content === "delete-me") {
+            await state.deleteMessage(message.id)
+          }
         },
       })
       const receiver = handlerOf(async (_state, message) => {
@@ -319,7 +319,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           reason: "handler_idle",
           steps: 0,
         })
-        expect(received).toEqual([{ content: "edited", metadata: { fromHook: true } }])
+        expect(received).toStrictEqual([{ content: "edited", metadata: { fromHook: true } }])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     },
   )
@@ -333,12 +333,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     })
 
     it.effect("on a queued inbound message", () => {
-      const received: Array<string | null> = []
+      const received: (string | null)[] = []
       const swap = defineHook({
         hook: "after_create_message",
         id: "swap_inbound",
         execute: async (state, message) => {
-          if (message.content !== "swap-me") return
+          if (message.content !== "swap-me") {
+            return
+          }
           freed = message.id
           await state.deleteMessage(message.id)
           await state.injectMessage({ role: "assistant", content: "replacement" })
@@ -359,12 +361,12 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         yield* sendMessage(thread.id, "swap-me")
         const stored = yield* (yield* MessageStore).getMessage(thread.id, freed)
         expect(stored).toMatchObject({ role: "assistant", content: "replacement" })
-        expect(received).toEqual([])
+        expect(received).toStrictEqual([])
       }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
     })
 
     it.effect("on a buffered peer message", () => {
-      const received: Array<string | null> = []
+      const received: (string | null)[] = []
       const firstReady = gate()
       const firstDone = gate()
       let secondId = ""
@@ -400,7 +402,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
           role: "user",
           content: "replacement",
         })
-        expect(received).toEqual(["first"])
+        expect(received).toStrictEqual(["first"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => firstDone.release())),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
@@ -409,7 +411,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("external stateAtRest edits and deletes on buffered peer messages take effect before dispatch", () => {
-    const received: Array<{ content: string | null; metadata: unknown }> = []
+    const received: { content: string | null; metadata: unknown }[] = []
     let secondId = ""
     let thirdId = ""
     let onFirstReady: (() => void) | undefined
@@ -447,7 +449,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       releaseFirst?.()
       const { outcome } = yield* Fiber.join(running)
       expect(outcome).toMatchObject({ status: "idle", reason: "handler_idle", steps: 0 })
-      expect(received).toEqual([
+      expect(received).toStrictEqual([
         { content: "first", metadata: {} },
         { content: "refreshed", metadata: { ext: true } },
       ])
@@ -481,14 +483,14 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       const { messages } = yield* (yield* MessageStore).getMessages(thread.id)
-      expect(messages.map((m) => m.content)).toEqual(["out=[redacted]", "go"])
+      expect(messages.map((m) => m.content)).toStrictEqual(["out=[redacted]", "go"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect(
     "external stateAtRest edits and deletes while after_create_message pauses take effect before queued handler dispatch",
     () => {
-      const received: Array<{ content: string | null; metadata: unknown }> = []
+      const received: { content: string | null; metadata: unknown }[] = []
       let pausedId = ""
       let onHookPaused: (() => void) | undefined
       let releaseHook: (() => void) | undefined
@@ -535,7 +537,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         releaseHook?.()
         yield* Fiber.join(second)
 
-        expect(received).toEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
+        expect(received).toStrictEqual([{ content: "after-ext-edit", metadata: { ext: 1 } }])
       }).pipe(
         Effect.ensuring(Effect.sync(() => releaseHook?.())),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
@@ -577,11 +579,11 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("unawaited invokeTool inside a handler finishes before turn output is handed to the peer", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         await state.injectMessage({ role: "assistant", content: "from-unawaited-tool" })
         return ok("done")
       },
@@ -601,16 +603,16 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     return Effect.gen(function* () {
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
-      expect(received).toEqual(["from-unawaited-tool"])
+      expect(received).toStrictEqual(["from-unawaited-tool"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool finishes before handler deliveries publish", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         await state.injectMessage({ role: "assistant", content: "from-unawaited-prompt-tool" })
         return ok("done")
       },
@@ -649,11 +651,11 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
   })
 
   it.effect("unawaited invokeTool inside a turn-ending prompt tool can forceTurn before the boundary is chosen", () => {
-    const received: Array<string | null> = []
+    const received: (string | null)[] = []
     const delayed = defineTool({
       description: "Forces another prompt turn after a delay",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         state.execution?.forceTurn("a")
         return ok("forced")
       },
@@ -692,7 +694,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const thread = yield* createThread("relay")
       yield* sendMessage(thread.id, "go")
       expect(provider.requests).toHaveLength(2)
-      expect(received).toEqual([null, "second-prompt-turn"])
+      expect(received).toStrictEqual([null, "second-prompt-turn"])
     }).pipe(Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))))
   })
 
@@ -702,8 +704,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
       const entered = gate()
       const release = gate()
       const launcherDone = gate()
-      const deliveries: Array<{ content: string | null; childMessageVisible: boolean }> = []
-      const peerReceived: Array<string | null> = []
+      const deliveries: { content: string | null; childMessageVisible: boolean }[] = []
+      const peerReceived: (string | null)[] = []
       const delayed = defineTool({
         description: "Writes an own-role message once released",
         execute: async (state: ThreadState) => {
@@ -725,7 +727,9 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         id: "launcher_done",
         hook: "tool_call_done",
         execute: async (_state, call) => {
-          if (call.function.name === "queued_launcher") launcherDone.release()
+          if (call.function.name === "queued_launcher") {
+            launcherDone.release()
+          }
         },
       })
       const sideA = handlerOf(async (state, message) => {
@@ -756,8 +760,8 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
         yield* TestClock.adjust("1 millis")
         release.release()
         yield* supervisor.settled(thread.id)
-        expect(deliveries).toEqual([{ content: "follow-up", childMessageVisible: true }])
-        expect(peerReceived).toEqual([])
+        expect(deliveries).toStrictEqual([{ content: "follow-up", childMessageVisible: true }])
+        expect(peerReceived).toStrictEqual([])
       }).pipe(
         Effect.ensuring(Effect.sync(release.release)),
         Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),

@@ -1,7 +1,8 @@
 import { expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { z } from "zod"
-import { credential, json, type Options, open } from "#runtime/test/server/app.ts"
+import { credential, json, open } from "#runtime/test/server/app.ts"
+import type { Options } from "#runtime/test/server/app.ts"
 
 export const writeBody = (method: "POST" | "PATCH", body: unknown, headers: Record<string, string> = {}) => ({
   method,

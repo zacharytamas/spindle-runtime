@@ -1,16 +1,7 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
-import {
-  type AttachmentRef,
-  defineAgent,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type SubpromptConfig,
-  type ThreadState,
-  type ToolArgs,
-  type ToolResult,
-} from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, SubpromptConfig, ThreadState, ToolArgs, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
@@ -99,17 +90,17 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const analyzerParams = analyzerTool?.function.parameters as {
           type?: string
           $schema?: string
-          required?: ReadonlyArray<string>
+          required?: readonly string[]
           properties?: Record<string, { type?: string; description?: string }>
         }
         expect(analyzerParams.$schema).toBeUndefined()
         expect(analyzerParams.type).toBe("object")
-        expect(analyzerParams.required).toEqual(["topic"])
+        expect(analyzerParams.required).toStrictEqual(["topic"])
         expect(analyzerParams.properties?.topic).toMatchObject({ type: "string", description: "Subject to analyze" })
         expect(analyzerParams.properties?.limit).toMatchObject({ type: "integer", description: "Maximum findings" })
 
         const plainTool = offered.find((t) => t.function.name === "plain_sub")
-        expect(plainTool).toEqual({
+        expect(plainTool).toStrictEqual({
           type: "function",
           function: {
             name: "plain_sub",
@@ -149,7 +140,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
     "requiredSchema validates inputs across model calls, invokeTool, and queueTool drain without calling the inner provider",
     () => {
       const subProvider = new ScriptedProvider([])
-      const invokeResults: Array<ToolResult> = []
+      const invokeResults: ToolResult[] = []
       const outerProvider = new ScriptedProvider([
         {
           chunks: [
@@ -229,16 +220,16 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
   it.effect(
     "nested prompt ThreadState.arguments holds deep-frozen invocation arguments while { type: 'env' } interpolates validated output across includes, sanitizes BiDi/control chars, and refuses secret collisions or schemaless interpolation",
     () => {
-      const observedArgs: Array<{
+      const observedArgs: {
         readonly where: string
         readonly frozen: boolean
         readonly nestedFrozen: boolean
         readonly mutationThrew: boolean
         readonly value: Readonly<Record<string, unknown>>
-      }> = []
+      }[] = []
 
       const captureArgs = (where: string, args: Record<string, unknown>) => {
-        const nested = args.nested as { tags: Array<string> } | undefined
+        const nested = args.nested as { tags: string[] } | undefined
         let mutationThrew = false
         try {
           args.extra = "mutated"
@@ -265,7 +256,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
             {
               id: "c_good",
               name: "templated_sub",
-              arguments: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+              arguments: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
             },
             { id: "c_no_schema", name: "schemaless_env_sub", arguments: { query: "ignored" } },
             { id: "c_secret_key", name: "secret_arg_sub", arguments: { API_KEY: "visible-attempt" } },
@@ -289,7 +280,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           hook: "after_system_message",
           id: "capture_inner_hook_args",
           execute: async (state, system) => {
-            if (observedArgs.every((entry) => entry.where !== "inner_hook")) captureArgs("inner_hook", state.arguments)
+            if (observedArgs.every((entry) => entry.where !== "inner_hook")) {
+              captureArgs("inner_hook", state.arguments)
+            }
             return system
           },
         }),
@@ -373,25 +366,25 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
         expect(refusedProvider.requests).toHaveLength(0)
 
-        expect(subProvider.requests[0]?.messages[0]).toEqual({
+        expect(subProvider.requests[0]?.messages[0]).toStrictEqual({
           role: "system",
           content: "q=[hithere\nline2] count=3 opt= inc=[hithere\nline2]",
         })
 
-        expect(observedArgs).toEqual([
+        expect(observedArgs).toStrictEqual([
           {
             where: "inner_hook",
             frozen: true,
             nestedFrozen: true,
             mutationThrew: true,
-            value: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+            value: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
           },
           {
             where: "inner_tool",
             frozen: true,
             nestedFrozen: true,
             mutationThrew: true,
-            value: { query: "  hi\u202E\x07there\r\nline2  ", nested: { tags: ["a"] } },
+            value: { query: "  hi\u202E\u0007there\r\nline2  ", nested: { tags: ["a"] } },
           },
         ])
 
@@ -531,7 +524,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       expect(hiddenSubProvider.requests).toHaveLength(2)
       for (const request of hiddenSubProvider.requests) {
-        expect(request.messages.map(({ role, content }) => [role, content])).toEqual([
+        expect(request.messages.map(({ role, content }) => [role, content])).toStrictEqual([
           ["system", "Hidden sub prompt."],
           ["user", "go"],
           ["user", "injected before invocation"],
@@ -548,7 +541,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       expect(outerCaller).toBeDefined()
       const nested = stored.filter((m) => m.depth === 1)
       expect(nested.length).toBeGreaterThanOrEqual(2)
-      for (const row of nested) expect(row.parent_id).toBe(outerCaller?.id)
+      for (const row of nested) {
+        expect(row.parent_id).toBe(outerCaller?.id)
+      }
 
       const packThread = yield* createThread("pack_sub/entry")
       const packDelivery = yield* sendMessage(packThread.id, "run pack")
@@ -645,7 +640,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(restSyntheticCaller).toBeDefined()
         const restNested = storedAfterRest.filter((m) => m.depth === 1)
         expect(restNested.length).toBeGreaterThanOrEqual(2)
-        for (const row of restNested) expect(row.parent_id).toBe(restSyntheticCaller?.id)
+        for (const row of restNested) {
+          expect(row.parent_id).toBe(restSyntheticCaller?.id)
+        }
         const restToolResult = storedAfterRest.find(
           (m) => m.role === "tool" && m.tool_call_id?.startsWith("queued-") && m.depth === 0,
         )
@@ -675,10 +672,10 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
   it.effect(
     "durable parentage uses renamed final caller ID, tracks multi-level depth and promptPath, enforces maxDepth, blocks open-caller deletion, locks nested parent_id/depth against hook tampering, and preserves nested messages after post-completion caller deletion",
     () => {
-      const promptPaths: Array<readonly [string, ReadonlyArray<string>]> = []
-      const deleteWhileOpen: Array<string> = []
-      const tamperInjectOutcomes: Array<string> = []
-      const logs: Array<string> = []
+      const promptPaths: (readonly [string, readonly string[]])[] = []
+      const deleteWhileOpen: string[] = []
+      const tamperInjectOutcomes: string[] = []
+      const logs: string[] = []
 
       const levelOneProvider = new ScriptedProvider([
         {
@@ -787,7 +784,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         const delivery = yield* sendMessage(thread.id, "begin")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        expect(promptPaths).toEqual([
+        expect(promptPaths).toStrictEqual([
           ["OUTER_P0", ["assistant"]],
           ["LEVEL_P1", ["assistant", "level_one"]],
           ["tool_l1", ["assistant", "level_one"]],
@@ -798,8 +795,8 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           ["OUTER_P0", ["assistant"]],
         ])
 
-        expect(deleteWhileOpen).toEqual(["CallerHasOpenCalls"])
-        expect(tamperInjectOutcomes).toEqual(["HookFailed"])
+        expect(deleteWhileOpen).toStrictEqual(["CallerHasOpenCalls"])
+        expect(tamperInjectOutcomes).toStrictEqual(["HookFailed"])
 
         const all = (yield* storedMessages(thread.id)).messages
         const outerCaller = all.find((m) => m.id === "custom-outer-caller-id")
@@ -810,10 +807,14 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(depth1.length).toBeGreaterThanOrEqual(4)
         expect(depth2.length).toBeGreaterThanOrEqual(3)
 
-        for (const row of depth1) expect(row.parent_id).toBe("custom-outer-caller-id")
+        for (const row of depth1) {
+          expect(row.parent_id).toBe("custom-outer-caller-id")
+        }
         const l1Caller = depth1.find((m) => m.role === "assistant" && m.tool_calls !== null)
         expect(l1Caller).toBeDefined()
-        for (const row of depth2) expect(row.parent_id).toBe(l1Caller?.id)
+        for (const row of depth2) {
+          expect(row.parent_id).toBe(l1Caller?.id)
+        }
 
         expect(all.some((m) => m.content === "tamper-nested-inject")).toBe(false)
         expect(all.find((m) => m.content === "valid-nested-inject")).toMatchObject({
@@ -846,8 +847,8 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
   )
 
   it.effect("nested isolation, includeChat scoping, prompt-local hooks, and shared execution context", () => {
-    const hookTrace: Array<string> = []
-    const contextReads: Array<unknown> = []
+    const hookTrace: string[] = []
+    const contextReads: unknown[] = []
 
     const isolatedProvider = new ScriptedProvider([
       { toolCalls: [{ id: "iso_c1", name: "ctx_tool", arguments: {} }] },
@@ -871,7 +872,9 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         id: "outer_only_hook",
         execute: async (state, system) => {
           hookTrace.push(`outer:${system.slice(0, 5)}`)
-          if (state.context.outerSeen === undefined) state.context.outerSeen = "from-outer"
+          if (state.context.outerSeen === undefined) {
+            state.context.outerSeen = "from-outer"
+          }
           contextReads.push(["outer", state.context.innerWrote ?? null])
           return system
         },
@@ -962,8 +965,15 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       expect(JSON.stringify(chatHistory)).not.toContain("ctx-updated")
 
       const outerStep2History = history(outerProvider.requests[1])
-      expect(outerStep2History.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "tool", "tool"])
-      expect(outerStep2History.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
+      expect(outerStep2History.map((m) => m.role)).toStrictEqual([
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "tool",
+        "tool",
+      ])
+      expect(outerStep2History.filter((m) => m.role === "user").map((m) => m.content)).toStrictEqual([
         "turn-1-user",
         "turn-2-user",
       ])
@@ -977,7 +987,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
       expect(hookTrace.filter((entry) => entry.startsWith("outer:ISOLA"))).toHaveLength(0)
       expect(hookTrace.filter((entry) => entry.startsWith("inner:OUTER"))).toHaveLength(0)
       expect(hookTrace).toContain("inner:ISOLA")
-      expect(contextReads).toEqual([
+      expect(contextReads).toStrictEqual([
         ["outer", null],
         ["inner_hook", "from-outer"],
         ["inner_tool", "from-outer"],
@@ -987,7 +997,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
 
       const delivery3 = yield* sendMessage(thread.id, "turn-3-user")
       expect(delivery3.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
-      expect(contextReads.at(-1)).toEqual(["outer", null])
+      expect(contextReads.at(-1)).toStrictEqual(["outer", null])
     }).pipe(Effect.provide(live))
   })
 
@@ -1005,10 +1015,10 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           { text: "FINAL-SUB-TEXT" },
         ])
 
-      const configs: ReadonlyArray<{
+      const configs: readonly {
         readonly name: string
         readonly config: string | SubpromptConfig
-      }> = [
+      }[] = [
         { name: "sub_default", config: "sub_default" },
         { name: "sub_no_text", config: { name: "sub_no_text", includeTextResponse: false } },
         { name: "sub_no_tools", config: { name: "sub_no_tools", includeToolCalls: false } },
@@ -1209,7 +1219,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
         expect(earlier?.id).not.toBe(image.id)
         const caller = messages.find((m) => m.role === "assistant" && m.tool_calls !== null)
         const init = messages.filter((m) => m.depth === 1 && m.parent_id === caller?.id && m.role === "user")
-        expect(init.map((m) => [m.content, m.attachments])).toEqual([
+        expect(init.map((m) => [m.content, m.attachments])).toStrictEqual([
           ["Inspect photo", [image]],
           ["Inspect batch", [image, pdf, { ...txt, description: "sibling only" }]],
           ["Inspect note", [txt]],
@@ -1253,7 +1263,7 @@ describe("Prompt tools and requiredSchema (M2b-3)", () => {
           expect(row).toMatchObject({ tool_status: "error", content: expect.stringContaining(path) })
         }
         expect(inner.requests).toHaveLength(0)
-        expect(messages.filter((m) => m.depth === 1 && m.role === "user")).toEqual([])
+        expect(messages.filter((m) => m.depth === 1 && m.role === "user")).toStrictEqual([])
       }).pipe(
         Effect.provide(
           makeLayer({

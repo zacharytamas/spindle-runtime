@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineEffect, type ThreadState } from "@standardagents/spec"
+import { defineEffect } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
@@ -165,7 +166,7 @@ const heldDueEffect = () => {
       effects: yield* rowsOf(child.id),
     }).toMatchObject({
       completed: 0,
-      answer: expect.stringMatching(/nothing left to run/),
+      answer: expect.stringMatching(/nothing left to run/u),
       root: { work_held: 1, run_state: "idle" },
       effects: [{ name: "finish_later", flow_id: null }],
     })

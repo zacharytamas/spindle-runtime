@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
-import { type AgentDefinition, defineAgent, defineHook, definePrompt } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt } from "@standardagents/spec"
+import type { AgentDefinition } from "@standardagents/spec"
 import { Console, Effect, Fiber, Layer, Logger } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -22,7 +23,9 @@ const askerWith = (
   get: (asker: AgentDefinition) => unknown,
 ) =>
   (base.setup.agents ?? []).map((agent) => {
-    if (agent.name !== "asker") return agent
+    if (agent.name !== "asker") {
+      return agent
+    }
     const copy = defineAgent({ ...agent })
     Object.defineProperty(copy, field, { enumerable: true, get: () => get(agent) })
     return copy
@@ -48,7 +51,7 @@ it.effect("regression 2 rule C18 a relayed env read returns the public default t
       const handle = await childHandle(state, child.id)
       return [await own.env("RECHECK_CITY"), await handle.env("RECHECK_CITY")]
     })
-    expect(reads).toEqual(["Detroit", "Detroit"])
+    expect(reads).toStrictEqual(["Detroit", "Detroit"])
   }).pipe(Effect.provide(makeLayer({ ...base.setup, agents, prompts })))
 })
 
@@ -87,7 +90,7 @@ it.effect("regression 3 rule C1 a schema loaded through a handle keeps its descr
     const loaded = yield* Effect.promise(async () =>
       (await childHandle(state, child.id)).loadPrompt<{ requiredSchema: z.ZodType }>("researcher"),
     )
-    expect(z.toJSONSchema(loaded.requiredSchema)).toEqual(z.toJSONSchema(registered))
+    expect(z.toJSONSchema(loaded.requiredSchema)).toStrictEqual(z.toJSONSchema(registered))
     expect(z.toJSONSchema(loaded.requiredSchema)).toMatchObject({ description: "A research request" })
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
 })
@@ -122,7 +125,9 @@ it.effect(
       hook: "after_thread_created",
       execute: async (state) => {
         const parent = await state.getParentThread()
-        if (!parent) return
+        if (!parent) {
+          return
+        }
         prepared.release()
         await tryRead.opened
         const value = parent.getValue("language")
@@ -151,7 +156,7 @@ it.effect(
         initialized: child?.initialized_at !== null,
         failed: child?.start_failed_at,
         queued: yield* sql`SELECT seq FROM queue WHERE thread_id = ${ref}`,
-      }).toEqual({ initialized: true, failed: null, queued: [] })
+      }).toStrictEqual({ initialized: true, failed: null, queued: [] })
     }).pipe(Effect.provide(makeLayer({ ...base.setup, agents, hooks: [read] })))
   },
 )
@@ -167,9 +172,11 @@ it.effect(
       const { release } = yield* holdConnection
       // Each member called with no arguments, so each answers after its gate with its own refusal, or with a value.
       // children is left out: after its gate, its first read of the registry is itself synchronous, on every handle.
-      const outcomes: Array<Promise<[string, string]>> = []
+      const outcomes: Promise<[string, string]>[] = []
       for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(handle))) {
-        if (key === "children") continue
+        if (key === "children") {
+          continue
+        }
         const settle = (call: () => unknown) => {
           try {
             return Promise.resolve(call()).then(
@@ -180,14 +187,16 @@ it.effect(
             return Promise.resolve([key, (error as Error).message] as [string, string])
           }
         }
-        if (descriptor.get) outcomes.push(settle(() => Reflect.get(handle, key)))
-        else if (typeof descriptor.value === "function")
+        if (descriptor.get) {
+          outcomes.push(settle(() => Reflect.get(handle, key)))
+        } else if (typeof descriptor.value === "function") {
           outcomes.push(settle(() => Reflect.apply(descriptor.value, handle, [])))
+        }
       }
       yield* release
       const answers = yield* Effect.promise(() => Promise.all(outcomes))
       expect(answers.length).toBeGreaterThan(30)
-      expect(answers.filter(([, message]) => message === asyncRunSync)).toEqual([])
+      expect(answers.filter(([, message]) => message === asyncRunSync)).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer)),
 )
 
@@ -199,16 +208,20 @@ it.effect(
       id: "report_sample",
       hook: "after_create_message",
       execute: async (_state, message) => {
-        if (message.content === target) throw new Error("sample formatting issue")
+        if (message.content === target) {
+          throw new Error("sample formatting issue")
+        }
       },
     })
-    const warnings: Array<string> = []
+    const warnings: string[] = []
     // Effect's own console logger, which writes to the console of the fiber that logs.
     const routed = Logger.layer([Logger.withConsoleLog(Logger.formatSimple)])
     const consoleOf = (name: string): Console.Console =>
       Object.assign(Object.create(console), {
-        log: (...args: ReadonlyArray<unknown>) => {
-          if (args.some((arg) => String(arg).includes("Hook report_sample"))) warnings.push(name)
+        log: (...args: readonly unknown[]) => {
+          if (args.some((arg) => String(arg).includes("Hook report_sample"))) {
+            warnings.push(name)
+          }
         },
       })
     const as = (name: string) => Effect.provideService(Console.Console, consoleOf(name))
@@ -219,7 +232,7 @@ it.effect(
       yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
       yield* settled(id)
       // Server rule 23: the console stays the claiming process's. The retained handle's admission claims the run.
-      expect(warnings).toEqual(["older command"])
+      expect(warnings).toStrictEqual(["older command"])
     }).pipe(
       as("supervisor default"),
       Effect.provide(
@@ -245,7 +258,7 @@ it.effect(
       const child = yield* seedChild(root.id)
       const thread = yield* ThreadStore.use((store) => store.getThread(root.id))
       const control = (yield* ThreadSupervisor).control(root.id)
-      const state = (yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })).state
+      const { state } = yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })
       const handle = yield* Effect.promise(() => childHandle(state, child.id))
       const errors = yield* Effect.promise(() =>
         Promise.all(
@@ -257,8 +270,8 @@ it.effect(
           ),
         ),
       )
-      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson"])
-      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+      expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
       expect(reads).toBe(2)
     }).pipe(Effect.provide(treeSetup().layer))
   },
@@ -280,7 +293,7 @@ it.effect(
       const child = yield* seedChild(root.id)
       const thread = yield* ThreadStore.use((store) => store.getThread(root.id))
       const control = (yield* ThreadSupervisor).control(root.id)
-      const state = (yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })).state
+      const { state } = yield* atRest(thread, control, { learn: false, secrets: new Set([secret]) })
       const handle = yield* Effect.promise(() => childHandle(state, child.id))
       const errors = yield* Effect.promise(() =>
         Promise.all(
@@ -292,8 +305,8 @@ it.effect(
           ),
         ),
       )
-      expect(errors.map((error) => error._tag)).toEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
-      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toEqual([])
+      expect(errors.map((error) => error._tag)).toStrictEqual(["ValueNotJson", "ValueNotJson", "ValueNotJson"])
+      expect(errors.filter((error) => JSON.stringify([`${error}`, error]).includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
   },
 )
@@ -330,7 +343,7 @@ it.effect(
       const root = yield* createThread("assistant")
       const secrets = new Set<string>()
       const control = (yield* ThreadSupervisor).control(root.id)
-      const state = (yield* atRest(root, control, { learn: false, secrets })).state
+      const { state } = yield* atRest(root, control, { learn: false, secrets })
       const create = yield* Effect.forkChild(
         Effect.promise(() =>
           state.invokeTool("subagent_create", {
@@ -344,7 +357,7 @@ it.effect(
       const { release } = yield* holdConnection
       finishValidation.release()
       // The create runs up to the connection it waits for, and then the parent learns the value.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      yield* Effect.promise(() => sleep(50))
       secrets.add(secret)
       yield* release
       const result = yield* Fiber.join(create)
@@ -390,8 +403,8 @@ it.effect("rule C9 a queueTool that throws while another transaction holds the c
     const { release } = yield* holdConnection
     const thrown = thrownBy(() => state.queueTool("subagents", {}))
     yield* release
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    yield* Effect.promise(() => sleep(50))
     expect(thrown).toMatchObject({ message: asyncRunSync })
-    expect(yield* sql`SELECT seq FROM queued`).toEqual([])
+    expect(yield* sql`SELECT seq FROM queued`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
 )

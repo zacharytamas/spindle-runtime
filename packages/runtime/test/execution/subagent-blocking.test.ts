@@ -1,24 +1,21 @@
 import { expect, it } from "@effect/vitest"
-import {
-  defineHandler,
-  defineHook,
-  definePrompt,
-  type SubagentRelationship,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHandler, defineHook, definePrompt } from "@standardagents/spec"
+import type { SubagentRelationship, ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, FileSystem, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { PlatformLive, processId } from "#platform"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { type Claim, external, ValueNotJson } from "#runtime/store/model.ts"
+import { external, ValueNotJson } from "#runtime/store/model.ts"
+import type { Claim } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { fixture } from "#runtime/test/cli/chat-process.ts"
@@ -63,7 +60,7 @@ const manualStarts = Layer.effect(
 ).pipe(Layer.provideMerge(inMemory))
 
 const parentSteps = [{ toolCalls: [create()] }, { text: "parent settled" }]
-function setup(steps: ReadonlyArray<ScriptStep> = [], options: Parameters<typeof upwardSetup>[1] = {}, manual = false) {
+const setup = (steps: readonly ScriptStep[] = [], options: Parameters<typeof upwardSetup>[1] = {}, manual = false) => {
   const env = upwardSetup(steps, {
     ...options,
     setup: {
@@ -84,7 +81,9 @@ const start = Effect.gen(function* () {
 // Race a durable predicate with completion. An early refusal reaches the assertion immediately.
 const during = <A, E, R>(fiber: Fiber.Fiber<A, E>, predicate: Effect.Effect<boolean, unknown, R>) =>
   Effect.gen(function* () {
-    while (!(yield* predicate) && !fiber.pollUnsafe()) yield* Effect.yieldNow
+    while (!(yield* predicate) && !fiber.pollUnsafe()) {
+      yield* Effect.yieldNow
+    }
   })
 const pendingCount = <A, E>(run: Fiber.Fiber<A, E>, child: string, count: number) =>
   during(
@@ -156,7 +155,7 @@ for (const mode of ["implicit", "explicit"] as const) {
       expect(messages).toMatchObject(
         mode === "implicit" ? [{ content: resultText(child.id, "signed"), silent: true }] : [],
       )
-      expect(yield* waits(child.id)).toEqual([])
+      expect(yield* waits(child.id)).toStrictEqual([])
     }).pipe(
       Effect.provide(
         setup([calls("signal", { stop: { result: "signed" } })], {
@@ -184,8 +183,8 @@ it.effect("a stopped child with an open session and no live subtree ends with th
     const { id } = yield* createThread("assistant")
     yield* sendMessage(id, "go", { stepCap: 1 })
     const [answer] = yield* results(id)
-    expect(answer).toMatchObject({ tool_status: "error", content: expect.stringMatching(/subagent_message/) })
-    expect(answer?.content).toMatch(/idle|max_total_steps|stalled/i)
+    expect(answer).toMatchObject({ tool_status: "error", content: expect.stringMatching(/subagent_message/u) })
+    expect(answer?.content).toMatch(/idle|max_total_steps|stalled/iu)
     const [child] = yield* childRefs(id)
     expect.assert(child)
     expect(yield* row(child.id)).toMatchObject({ run_reason: "max_total_steps", session_id: expect.any(String) })
@@ -240,9 +239,9 @@ it.effect("a failed start answers all pending entries before a retry clears star
 it.effect("quarantine and discard before observation still end the exact wait as failed delivery", () =>
   Effect.gen(function* () {
     const { id, child, run } = yield* admitted
-    const c = yield* begin(child),
-      sql = yield* SqlClient,
-      runs = yield* RunStore
+    const c = yield* begin(child)
+    const sql = yield* SqlClient
+    const runs = yield* RunStore
     const [q] = yield* pending(child)
     expect.assert(q)
     yield* sql.withTransaction(
@@ -256,9 +255,9 @@ it.effect("quarantine and discard before observation still end the exact wait as
     yield* Fiber.join(run)
     const [answer] = yield* results(id)
     expect(answer).toMatchObject({ tool_status: "error" })
-    expect(answer?.content).toMatch(/failed.delivery|delivery.*failed|failed to deliver/i)
+    expect(answer?.content).toMatch(/failed.delivery|delivery.*failed|failed to deliver/iu)
     expect(answer?.content).toContain("subagent_message")
-    expect(yield* waits(child)).toEqual([])
+    expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(setup([], {}, true))),
 )
 
@@ -272,16 +271,18 @@ for (const end of [
   it.effect(`bound wait returns the durable outcome for ${end}`, () =>
     Effect.gen(function* () {
       const { id, child, run } = yield* admitted
-      const c = yield* begin(child),
-        runs = yield* RunStore,
-        sql = yield* SqlClient
+      const c = yield* begin(child)
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
       yield* take(child, c)
       const session = (yield* row(child))?.session_id
       expect(yield* waits(child)).toMatchObject([{ session_id: session, outcome: null }])
       if (end.includes("terminate")) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            if (end === "empty answer then terminate") yield* close(child, c, "")
+            if (end === "empty answer then terminate") {
+              yield* close(child, c, "")
+            }
             yield* runs.terminate(child, external)
           }),
         )
@@ -292,22 +293,26 @@ for (const end of [
         yield* sql`INSERT INTO holders(id,pid) VALUES('departed',-1)`
         yield* sql`UPDATE threads SET holder_id='departed' WHERE id=${child}`
         yield* runs.recoverLost()
-      } else yield* runs.recoverThread(child, true)
+      } else {
+        yield* runs.recoverThread(child, true)
+      }
       yield* advance
       yield* Fiber.join(run)
       const [answer] = yield* results(id)
-      if (end === "empty answer then terminate") expect(answer).toMatchObject({ tool_status: "success", content: "" })
-      else {
+      if (end === "empty answer then terminate") {
+        expect(answer).toMatchObject({ tool_status: "success", content: "" })
+      } else {
         expect(answer?.tool_status).toBe("error")
         if (end === "terminate without answer") {
-          expect(answer?.content).toMatch(/terminated/i)
+          expect(answer?.content).toMatch(/terminated/iu)
           expect(answer?.content).not.toContain("subagent_message")
-        } else
+        } else {
           expect(answer?.content).toContain(
             "Spindle lost the child's run before it settled, so it does not know the outcome.",
           )
+        }
       }
-      expect(yield* waits(child)).toEqual([])
+      expect(yield* waits(child)).toStrictEqual([])
     }).pipe(Effect.provide(setup([], {}, true))),
   )
 }
@@ -317,9 +322,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { id, child, run } = yield* admitted
-      const c = yield* begin(child),
-        runs = yield* RunStore,
-        supervisor = yield* ThreadSupervisor
+      const c = yield* begin(child)
+      const runs = yield* RunStore
+      const supervisor = yield* ThreadSupervisor
       yield* take(child, c)
       yield* park(child, c, "stop_on_response")
       const session = (yield* row(child))?.session_id
@@ -360,17 +365,18 @@ for (const source of ["running", "start obligation", "awaiting human"] as const)
   it.effect(`only a grandchild ${source} keeps the bound call pending until the subtree stalls`, () =>
     Effect.gen(function* () {
       const { id, child, run } = yield* admitted
-      const c = yield* begin(child),
-        runs = yield* RunStore,
-        sql = yield* SqlClient
+      const c = yield* begin(child)
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
       yield* take(child, c)
       const grand = (yield* seedChild(child)).id
       yield* sql`UPDATE threads SET initialized_at=1 WHERE id=${grand}`
       const gc = yield* claim("grandchild")
-      if (source === "running") yield* runs.claimDirect(grand, gc, external)
-      else if (source === "awaiting human")
+      if (source === "running") {
+        yield* runs.claimDirect(grand, gc, external)
+      } else if (source === "awaiting human") {
         yield* sql`UPDATE threads SET session_id='open-human',session_due='b',initialized_at=1 WHERE id=${grand}`
-      else
+      } else {
         yield* runs.admit(
           grand,
           { kind: "message", message: { role: "user", content: "work" } },
@@ -380,6 +386,7 @@ for (const source of ["running", "start obligation", "awaiting human"] as const)
           [],
           true,
         )
+      }
       yield* runs.settle(
         child,
         c,
@@ -442,22 +449,22 @@ const concurrentAdmissions = (id: string) =>
     expect.assert(child)
     const entries = yield* pending(child)
     const before = yield* waits(child)
-    expect(before.map((w) => w.entry_seq)).toEqual(entries.map((q) => q.seq))
+    expect(before.map((w) => w.entry_seq)).toStrictEqual(entries.map((q) => q.seq))
     expect(new Set(before.map((w) => w.wait_id)).size).toBe(2)
     expect(entries).toMatchObject(
       [0, 1].map(() => ({ wake: 1, payload: { role: "user", metadata: { forwarded_from: id } } })),
     )
     const topics = entries.map((q) => q.payload.content)
-    expect([...topics].sort()).toEqual(["first [redacted]", "second [redacted]"])
+    expect([...topics].toSorted()).toStrictEqual(["first [redacted]", "second [redacted]"])
     const initial = yield* row(child)
-    expect(JSON.parse(String(initial?.creation_arguments))).toEqual({ topic: topics[0] })
+    expect(JSON.parse(String(initial?.creation_arguments))).toStrictEqual({ topic: topics[0] })
     expect(initial?.arguments).toBe(initial?.creation_arguments)
     return { child, entries, topics }
   })
 
 it.effect("two concurrent handler invocations bind separate entries and receive the session that took each one", () => {
-  const created: string[] = [],
-    observed: unknown[] = []
+  const created: string[] = []
+  const observed: unknown[] = []
   let afterReturn: (child: string) => Promise<unknown> = async () => undefined
   const layer = concurrent(async (s) => {
     await s.setEnv("KEY", "fixture-private-token", { type: "secret" })
@@ -469,8 +476,8 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
     )
   }, created)
   return Effect.gen(function* () {
-    const sql = yield* SqlClient,
-      runs = yield* RunStore
+    const sql = yield* SqlClient
+    const runs = yield* RunStore
     const read = Effect.runPromiseWith(yield* Effect.context<never>())
     afterReturn = (child) => read(sql`SELECT result FROM subagent_waits WHERE child=${child} AND outcome IS NOT NULL`)
     const { id, run } = yield* start
@@ -502,15 +509,15 @@ it.effect("two concurrent handler invocations bind separate entries and receive 
     yield* close(child, second, topics[1])
     yield* advance
     yield* Fiber.join(run)
-    expect(created).toEqual([child])
-    expect(observed).toEqual(
+    expect(created).toStrictEqual([child])
+    expect(observed).toStrictEqual(
       topics.map((t) => ({
         topic: t.split(" ")[0],
         answer: expect.objectContaining({ status: "success", result: t }),
         waits: [],
       })),
     )
-    expect(yield* waits(child)).toEqual([])
+    expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -520,15 +527,16 @@ it.effect(
     const replies: unknown[] = []
     const created: string[] = []
     const layer = concurrent(async (s) => {
-      for (const topic of ["original", 17, "changed"])
+      for (const topic of ["original", 17, "changed"]) {
         replies.push(await s.invokeTool("subagent_create", { agent: "asker", name: "review", arguments: { topic } }))
+      }
     }, created)
     return Effect.gen(function* () {
       const { id, run } = yield* admitted
       const [ref] = yield* childRefs(id)
       expect.assert(ref)
-      const child = ref.id,
-        sql = yield* SqlClient
+      const child = ref.id
+      const sql = yield* SqlClient
       const original = yield* begin(child)
       yield* take(child, original)
       yield* sql`UPDATE threads SET arguments='{"topic":"edited"}' WHERE id=${child}`
@@ -554,7 +562,7 @@ it.effect(
         creation_arguments: '{"topic":"original"}',
         arguments: '{"topic":"edited"}',
       })
-      expect(created).toEqual([child])
+      expect(created).toStrictEqual([child])
     }).pipe(Effect.provide(layer))
   },
 )
@@ -600,9 +608,9 @@ it.effect("a failed start answers both pending handler waits and a later admissi
   return Effect.gen(function* () {
     const { id, child, run } = yield* admitted
     yield* pendingCount(run, child, 2)
-    const c = yield* begin(child),
-      runs = yield* RunStore,
-      sql = yield* SqlClient
+    const c = yield* begin(child)
+    const runs = yield* RunStore
+    const sql = yield* SqlClient
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* runs.settle(
@@ -635,8 +643,8 @@ it.effect("a failed start answers both pending handler waits and a later admissi
     expect(answers).toMatchObject(
       [1, 2].map(() => ({ status: "error", error: expect.stringContaining("start diagnostic") })),
     )
-    expect(yield* results(id)).toEqual([])
-    expect(yield* waits(child)).toEqual([])
+    expect(yield* results(id)).toStrictEqual([])
+    expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -645,9 +653,9 @@ for (const mode of ["implicit", "explicit"] as const) {
     const layer = setup([], { setup: { side: { subagents: [{ ...relationship, parentCommunication: mode }] } } }, true)
     return Effect.gen(function* () {
       const { child, run, id } = yield* admitted
-      const c = yield* begin(child),
-        runs = yield* RunStore,
-        sql = yield* SqlClient
+      const c = yield* begin(child)
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
       yield* take(child, c)
       const rest = yield* stateAtRest(child)
       yield* Effect.promise(() => rest.setEnv("PRIVATE", "private-at-close", { type: "secret" }))
@@ -682,15 +690,15 @@ for (const mode of ["implicit", "explicit"] as const) {
 
 it.effect("handler peer participation at the same numeric sequence does not bind before the actual dequeue", () =>
   Effect.gen(function* () {
-    const { id, child, run } = yield* admitted,
-      c = yield* begin(child),
-      sql = yield* SqlClient,
-      runs = yield* RunStore
+    const { id, child, run } = yield* admitted
+    const c = yield* begin(child)
+    const sql = yield* SqlClient
+    const runs = yield* RunStore
     const [entry] = yield* pending(child)
     expect.assert(entry)
     // Message and queue sequences come from independent counters. Seed a peer delivery with a colliding sequence.
     // Move the pending entry and its wait forward together if that sequence already belongs to a parent message.
-    const collision = 10000 + entry.seq
+    const collision = 10_000 + entry.seq
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`UPDATE queue SET seq=${collision} WHERE seq=${entry.seq}`
@@ -707,7 +715,7 @@ it.effect("handler peer participation at the same numeric sequence does not bind
       Effect.gen(function* () {
         yield* take(child, next)
         const session = (yield* row(child))?.session_id
-        expect(session).toEqual(expect.any(String))
+        expect(session).toStrictEqual(expect.any(String))
         expect(yield* waits(child)).toMatchObject([{ entry_seq: collision, session_id: session }])
       }),
     )
@@ -735,8 +743,8 @@ const pairedCommit = (child: string) =>
   })
 for (const dispatch of ["model", "queued"] as const) {
   it.effect(`a ${dispatch} caller commits the result and its wait acknowledgement together`, () => {
-    const park = gate(),
-      leave = gate()
+    const park = gate()
+    const leave = gate()
     const pause = defineHook({
       id: "pause_result",
       hook: "before_store_tool_result",
@@ -769,17 +777,17 @@ for (const dispatch of ["model", "queued"] as const) {
       const [child] = yield* childRefs(id)
       expect.assert(child, "Expected an answered child awaiting the caller's result insert")
       expect(yield* waits(child.id)).toMatchObject([{ outcome: "success", result: "committed" }])
-      expect(yield* results(id)).toEqual([])
+      expect(yield* results(id)).toStrictEqual([])
       yield* pairedCommit(child.id)
       leave.release()
       yield* Fiber.join(run)
-      const [answer] = yield* results(id),
-        sql = yield* SqlClient
+      const [answer] = yield* results(id)
+      const sql = yield* SqlClient
       expect(answer).toMatchObject({ tool_status: "success", content: "committed" })
       expect(
         yield* sql`SELECT p.tool_calls FROM messages m JOIN messages p ON m.caller_seq=p.seq WHERE m.thread_id=${id} AND m.role='tool'`,
       ).toMatchObject([{ tool_calls: expect.stringContaining(String(answer?.tool_call_id)) }])
-      expect(yield* waits(child.id)).toEqual([])
+      expect(yield* waits(child.id)).toStrictEqual([])
     }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(layer))
   })
 }
@@ -839,15 +847,15 @@ it.effect("a hook timeout removes only its transient invocation before the survi
     yield* advance
     yield* Fiber.join(run)
     expect(delivered).toBe(false)
-    expect(yield* waits(child)).toEqual([])
+    expect(yield* waits(child)).toStrictEqual([])
   }).pipe(Effect.provide(layer), Effect.provideService(HookTimeout, Duration.millis(100)))
 })
 
 it.effect(
   "a nested invokeTool inheriting a stored caller cannot give its enclosing tool the child's answer on recovery",
   () => {
-    const entered = gate(),
-      leave = gate()
+    const entered = gate()
+    const leave = gate()
     const nest = fnTool(async (s) => {
       await s.invokeTool("subagent_create", create().arguments)
       entered.release()
@@ -865,7 +873,7 @@ it.effect(
       )
       const [child] = yield* childRefs(id)
       expect.assert(child, "The nested tool returned without an answered child")
-      expect(yield* waits(child.id)).toEqual([])
+      expect(yield* waits(child.id)).toStrictEqual([])
       yield* RunStore.use((s) => s.recoverThread(id, true))
       expect(yield* results(id)).toMatchObject([{ name: "nest", tool_status: "error", content: CLOSING.lost }])
       leave.release()
@@ -878,12 +886,12 @@ it.effect(
   "a blocking continuation rolls back its admission when an outer crossing is displaced under the write lock",
   () =>
     Effect.gen(function* () {
-      const { id } = yield* createThread("assistant"),
-        child = (yield* seedChild(id)).id,
-        source = (yield* createThread("assistant")).id
-      const runs = yield* RunStore,
-        sql = yield* SqlClient,
-        supervisor = yield* ThreadSupervisor
+      const { id } = yield* createThread("assistant")
+      const child = (yield* seedChild(id)).id
+      const source = (yield* createThread("assistant")).id
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
+      const supervisor = yield* ThreadSupervisor
       yield* sql`UPDATE subagents SET blocking=1,parent_communication='explicit' WHERE reference=${child}`
       const live = yield* claim("outer-authority")
       yield* runs.claimDirect(source, live, external)
@@ -909,12 +917,12 @@ it.effect(
         call,
         Effect.map(pending(child), (entries) => entries.length > 0),
       )
-      expect(yield* pending(child)).toEqual([])
+      expect(yield* pending(child)).toStrictEqual([])
       const outcome = yield* Fiber.join(call)
       const diagnostic = outcome._tag === "Failure" ? outcome.failure.message : outcome.success.error
-      expect(diagnostic).toMatch(/execut|flow|superseded|expired|authority/i)
+      expect(diagnostic).toMatch(/execut|flow|superseded|expired|authority/iu)
       expect(yield* row(source)).toMatchObject({ flow_id: live.flowId })
-      expect(yield* waits(child)).toEqual([])
+      expect(yield* waits(child)).toStrictEqual([])
     }).pipe(Effect.provide(setup([], {}, true))),
 )
 
@@ -925,8 +933,9 @@ for (const backing of ["prompt", "handler"] as const) {
       const child = backing === "handler" ? { sideA: { handler: "approve" } } : {}
       const approve = defineHandler({
         execute: async (s, m) => {
-          if (m.metadata?.forwarded_from) await s.injectMessage({ role: "assistant", content: "Approve?" })
-          else await s.stopSession({ result: `accepted ${m.content}` })
+          await (m.metadata?.forwarded_from
+            ? s.injectMessage({ role: "assistant", content: "Approve?" })
+            : s.stopSession({ result: `accepted ${m.content}` }))
         },
       })
       return Effect.gen(function* () {
@@ -942,7 +951,7 @@ for (const backing of ["prompt", "handler"] as const) {
         expect.assert(ref)
         const session = (yield* row(ref))?.session_id
         expect(yield* waits(ref)).toMatchObject([{ session_id: session, outcome: null }])
-        expect(yield* results(id)).toEqual([])
+        expect(yield* results(id)).toStrictEqual([])
         yield* sendMessage(ref, "yes")
         // Local explicit-mode settlement must signal the observer without advancing TestClock to a poll.
         yield* Fiber.join(run)
@@ -963,8 +972,8 @@ it.effect(
   "a WAL answer committed by a separate process is visible on the next 250 ms supervisor tick",
   () =>
     Effect.gen(function* () {
-      const s = yield* setupWithPrefix("spindle-cross-wait-"),
-        fs = yield* FileSystem.FileSystem
+      const s = yield* setupWithPrefix("spindle-cross-wait-")
+      const fs = yield* FileSystem.FileSystem
       const layer = setup([{ text: "Approve?" }], {
         child: { name: "approver" },
         setup: {
@@ -974,8 +983,8 @@ it.effect(
         layer: { filename: s.db },
       })
       yield* Effect.gen(function* () {
-        const { id, run } = yield* start,
-          sql = yield* SqlClient
+        const { id, run } = yield* start
+        const sql = yield* SqlClient
         yield* during(
           run,
           Effect.map(sql`SELECT id FROM threads WHERE parent_id=${id} AND session_due='b'`, (r) => r.length === 1),
@@ -1006,12 +1015,12 @@ it.effect(
         expect(yield* results(id)).toMatchObject([{ tool_status: "success", content: "remote commit" }])
       }).pipe(Effect.provide(layer))
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-  40000,
+  40_000,
 )
 
 it.effect("the blocking relationship still bounds user argument validation before creating a wait", () => {
-  const entered = gate(),
-    leave = gate()
+  const entered = gate()
+  const leave = gate()
   const layer = setup([], {
     layer: { toolTimeout: (name) => (name === "subagent_create" ? Duration.millis(10) : undefined) },
     setup: {
@@ -1039,10 +1048,10 @@ it.effect("the blocking relationship still bounds user argument validation befor
     yield* Fiber.join(run)
     expect((yield* results(id))[0]).toMatchObject({
       tool_status: "error",
-      content: expect.stringMatching(/validating.*timed out/i),
+      content: expect.stringMatching(/validating.*timed out/iu),
     })
-    expect(yield* childRefs(id)).toEqual([])
-    expect(yield* SqlClient.use((sql) => sql`SELECT wait_id FROM subagent_waits`)).toEqual([])
+    expect(yield* childRefs(id)).toStrictEqual([])
+    expect(yield* SqlClient.use((sql) => sql`SELECT wait_id FROM subagent_waits`)).toStrictEqual([])
   }).pipe(Effect.ensuring(Effect.sync(leave.release)), Effect.provide(layer))
 })
 
@@ -1067,14 +1076,14 @@ it.effect("a create and a continuation commit their wake entry and matching wait
     expect.assert(child)
     const rows = yield* sql`SELECT n FROM admitted_wait ORDER BY n`
     expect(rows).toHaveLength(2)
-    expect(yield* sql`SELECT n FROM admitted_entry ORDER BY n`).toEqual(rows)
+    expect(yield* sql`SELECT n FROM admitted_entry ORDER BY n`).toStrictEqual(rows)
     const c = yield* begin(child.id)
     yield* take(child.id, c)
     yield* take(child.id, c)
     yield* close(child.id, c, "one session")
     yield* advance
     yield* Fiber.join(run)
-    expect(yield* waits(child.id)).toEqual([])
+    expect(yield* waits(child.id)).toStrictEqual([])
   }).pipe(
     Effect.provide(
       concurrent(async (s) => {
@@ -1085,13 +1094,13 @@ it.effect("a create and a continuation commit their wake entry and matching wait
 )
 
 it.effect("a runtime-authored retry retains the wait until the successful result insert", () => {
-  const attempts: unknown[] = [],
-    committed: unknown[] = []
+  const attempts: unknown[] = []
+  const committed: unknown[] = []
   const retry = Layer.effect(
     MessageStore,
     Effect.gen(function* () {
-      const store = yield* MessageStore,
-        sql = yield* SqlClient
+      const store = yield* MessageStore
+      const sql = yield* SqlClient
       return {
         ...store,
         insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
@@ -1101,17 +1110,19 @@ it.effect("a runtime-authored retry retains the wait until the successful result
               attempts.push(
                 yield* sql`SELECT w.result FROM subagent_waits w JOIN threads t ON t.id=w.child WHERE t.parent_id=${id}`,
               )
-              if (attempts.length === 1)
+              if (attempts.length === 1) {
                 return yield* new ValueNotJson({
                   field: "tool result",
                   path: "error_data",
                   found: "injected invalid data",
                 })
+              }
             }
             const inserted = yield* store.insertMessage(...args)
             // Read at the successful retry's commit, before the parent's settlement deletes its flow's waits.
-            if (attempts.length === 2 && m.role === "tool" && m.name === "subagent_create")
+            if (attempts.length === 2 && m.role === "tool" && m.name === "subagent_create") {
               committed.push(yield* sql`SELECT count(*) AS remaining FROM subagent_waits`)
+            }
             return inserted
           }),
       }
@@ -1125,7 +1136,7 @@ it.effect("a runtime-authored retry retains the wait until the successful result
     const [answer] = yield* results(id)
     expect(answer).toMatchObject({ tool_status: "error", content: expect.stringContaining("actual answer") })
     expect(answer?.content).toContain("injected invalid data")
-    expect(yield* SqlClient.use((sql) => sql`SELECT wait_id FROM subagent_waits`)).toEqual([])
+    expect(yield* SqlClient.use((sql) => sql`SELECT wait_id FROM subagent_waits`)).toStrictEqual([])
   }).pipe(Effect.provide(setup([calls("finish", { result: "actual answer" })], { layer: { stores: retry } })))
 })
 
@@ -1140,10 +1151,10 @@ it.effect(
       observed.push(...responses)
     })
     return Effect.gen(function* () {
-      const { id } = yield* createThread("assistant"),
-        { id: child } = yield* seedChild(id)
-      const sql = yield* SqlClient,
-        runs = yield* RunStore
+      const { id } = yield* createThread("assistant")
+      const { id: child } = yield* seedChild(id)
+      const sql = yield* SqlClient
+      const runs = yield* RunStore
       yield* sql`UPDATE subagents SET blocking=1,parent_communication='explicit' WHERE reference=${child}`
       yield* runs.admit(
         child,
@@ -1194,7 +1205,9 @@ it.effect("a hook observes its wait already acknowledged when invokeTool returns
       if (m.content === "ask from hook") {
         const result = await s.invokeTool("subagent_create", create().arguments)
         observed.push(result)
-        if (result.status === "success") observed.push(await read())
+        if (result.status === "success") {
+          observed.push(await read())
+        }
       }
       return m
     },
@@ -1204,13 +1217,13 @@ it.effect("a hook observes its wait already acknowledged when invokeTool returns
     setup: { agent: { hooks: ["ask"] }, provider: new ScriptedProvider([{ text: "root done" }]) },
   })
   return Effect.gen(function* () {
-    const sql = yield* SqlClient,
-      run = Effect.runPromiseWith(yield* Effect.context<never>())
+    const sql = yield* SqlClient
+    const run = Effect.runPromiseWith(yield* Effect.context<never>())
     read = () => run(sql`SELECT wait_id FROM subagent_waits`)
     const { id } = yield* createThread("assistant")
     yield* sendMessage(id, "ask from hook")
     expect(observed).toMatchObject([{ status: "success", result: "hook answer" }, []])
-    expect(yield* results(id)).toEqual([])
+    expect(yield* results(id)).toStrictEqual([])
   }).pipe(Effect.provide(layer))
 })
 
@@ -1248,8 +1261,8 @@ it.effect("a terminated child refuses new messages and starts no run", () =>
   Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const child = (yield* seedChild(id)).id
-    const runs = yield* RunStore,
-      supervisor = yield* ThreadSupervisor
+    const runs = yield* RunStore
+    const supervisor = yield* ThreadSupervisor
     // Recheck blocker 5: an ordinary entry admitted before termination is queued work that a claim would start.
     const ordinary = { kind: "message", message: { role: "user", content: "before" } } as const
     const before = yield* runs.admit(child, ordinary, undefined, external)
@@ -1262,15 +1275,15 @@ it.effect("a terminated child refuses new messages and starts no run", () =>
     const direct = yield* Effect.result(runs.claimDirect(child, yield* claim("after-termination"), external))
     expect(direct._tag === "Failure" && direct.failure._tag).toBe("ThreadTerminated")
     expect(yield* runs.claim(child, yield* claim("queued-after-termination"))).toBe(false)
-    expect((yield* pending(child)).map((entry) => entry.seq)).toEqual([before.queued.seq])
+    expect((yield* pending(child)).map((entry) => entry.seq)).toStrictEqual([before.queued.seq])
     expect(yield* row(child)).toMatchObject({ terminated_at: stamp, run_state: "idle" })
-    expect((yield* storedMessages(child)).messages).toEqual([])
+    expect((yield* storedMessages(child)).messages).toStrictEqual([])
   }).pipe(Effect.provide(setup())),
 )
 
 it.effect("a hook that expires during its wait's acknowledgement gets the expiry error and no answer", () => {
-  const acknowledging = gate(),
-    release = gate()
+  const acknowledging = gate()
+  const release = gate()
   const observed: unknown[] = []
   const hook = defineHook({
     id: "ask",
@@ -1313,7 +1326,7 @@ it.effect("a hook that expires during its wait's acknowledgement gets the expiry
     yield* TestClock.adjust("101 millis")
     release.release()
     yield* Fiber.join(run)
-    expect(observed).toEqual(["rejected"])
+    expect(observed).toStrictEqual(["rejected"])
   }).pipe(
     Effect.ensuring(Effect.sync(release.release)),
     Effect.provide(layer),
@@ -1336,8 +1349,8 @@ it.effect("limit settlement redacts the eligible last reply before storing the w
     )
     const state = yield* stateAtRest(child)
     yield* Effect.promise(() => state.setEnv("PRIVATE", "restricted-value", { type: "secret" }))
-    const sql = yield* SqlClient,
-      runs = yield* RunStore
+    const sql = yield* SqlClient
+    const runs = yield* RunStore
     const expected = limitText(child, "draft [redacted]")
     yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -1376,8 +1389,12 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
       yield* (yield* SqlClient).withTransaction(
         Effect.gen(function* () {
           yield* close(ref.id, c, `answer ${token}`)
-          if (cut === "recovered") yield* runs.recoverThread(id, true)
-          if (cut === "terminated") yield* runs.terminate(id, external)
+          if (cut === "recovered") {
+            yield* runs.recoverThread(id, true)
+          }
+          if (cut === "terminated") {
+            yield* runs.terminate(id, external)
+          }
         }),
       )
       yield* advance
@@ -1411,8 +1428,12 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
       yield* (yield* SqlClient).withTransaction(
         Effect.gen(function* () {
           yield* close(ref.id, c, `answer ${token}`)
-          if (cut === "recovered") yield* runs.recoverThread(id, true)
-          if (cut === "terminated") yield* runs.terminate(id, external)
+          if (cut === "recovered") {
+            yield* runs.recoverThread(id, true)
+          }
+          if (cut === "terminated") {
+            yield* runs.terminate(id, external)
+          }
         }),
       )
       yield* advance
@@ -1447,8 +1468,8 @@ it.effect("review R10 a send whose admission check fails is refused inside the a
     const supervisor = yield* ThreadSupervisor
     const refused = yield* Effect.result(supervisor.send(id, "stale answer", { admitIf: Effect.succeed(false) }))
     expect(refused._tag === "Failure" && refused.failure._tag).toBe("QueueRefused")
-    expect(yield* pending(id)).toEqual([])
-    expect((yield* storedMessages(id)).messages).toEqual([])
+    expect(yield* pending(id)).toStrictEqual([])
+    expect((yield* storedMessages(id)).messages).toStrictEqual([])
     yield* supervisor.send(id, "current answer", { admitIf: Effect.succeed(true) })
     expect((yield* storedMessages(id)).messages).toContainEqual(
       expect.objectContaining({ role: "user", content: "current answer" }),
@@ -1459,8 +1480,8 @@ it.effect("review R10 a send whose admission check fails is refused inside the a
 // Fix round 3, item 2: the first Ctrl-C still starts a child that an unanswered local wait depends on, read at the claim.
 // Once the wait holds its answer, a later entry for that child stays queued, though the waiting call has not returned.
 it.effect("after the first Ctrl-C an answered wait's child keeps a later entry queued and does not start", () => {
-  const entered = gate(),
-    proceed = gate()
+  const entered = gate()
+  const proceed = gate()
   const follow = defineHook({
     id: "follow",
     hook: "after_subagent_created",
@@ -1482,7 +1503,7 @@ it.effect("after the first Ctrl-C an answered wait's child keeps a later entry q
     proceed.release()
     yield* Fiber.join(run)
     expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "first done" })
-    expect((yield* pending(child)).map((entry) => entry.payload.content)).toEqual(["second assignment"])
+    expect((yield* pending(child)).map((entry) => entry.payload.content)).toStrictEqual(["second assignment"])
     expect(yield* row(child)).toMatchObject({ run_state: "idle", run_reason: "session_stop" })
     expect((yield* storedMessages(child)).messages.map((message) => message.content)).not.toContain("second assignment")
   }).pipe(Effect.provide(setup(steps, { hooks: [follow], setup: { agent: { hooks: ["follow"] } } })))

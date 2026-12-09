@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Latch } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -61,7 +61,9 @@ describe("client thread update", () => {
         const init = writeBody("PATCH", { tags: [scope] }, headers)
         const r = yield* Effect.promise((signal) => fetch(`${server.url}/service/threads/${id}`, { ...init, signal }))
         expect.soft(r.status, scope).toBe(scope === "admin" ? 200 : 403)
-        if (scope === "admin") expect.soft(yield* json(r)).toMatchObject({ id, user_id: null, tags: ["admin"] })
+        if (scope === "admin") {
+          expect.soft(yield* json(r)).toMatchObject({ id, user_id: null, tags: ["admin"] })
+        }
       }
     }),
   )
@@ -80,12 +82,12 @@ describe("client thread update", () => {
       const updated = yield* patch(id, { tags, ignored: true })
       expect([updated.status, yield* json(updated)]).toEqual([
         200,
-        { id, agent_id: "assistant", user_id: "key:operator", tags: projected, created_at: 1726123456 },
+        { id, agent_id: "assistant", user_id: "key:operator", tags: projected, created_at: 1_726_123_456 },
       ])
       expect((yield* (yield* ThreadStore).getThread(id)).tags).toEqual(tags)
       const read = yield* send(id, { headers })
       expect(read.status).toBe(200)
-      expect(yield* json(read)).toMatchObject({ thread: { tags: projected, terminated: 1726123456999999 } })
+      expect(yield* json(read)).toMatchObject({ thread: { tags: projected, terminated: 1_726_123_456_999_999 } })
       const cleared = yield* patch(id, { tags: [] })
       expect(cleared.status).toBe(200)
       expect(yield* json(cleared)).toMatchObject({ tags: [] })
@@ -97,13 +99,13 @@ describe("client thread update", () => {
     Effect.gen(function* () {
       const { id, handle, headers } = yield* updating
       const sql = yield* SqlClient
-      const pulled = Promise.withResolvers<void>()
-      const release = Promise.withResolvers<void>()
+      const pulled = yield* Latch.make()
+      const release = Promise.withResolvers<undefined>()
       const tags = new TextEncoder().encode(JSON.stringify({ tags: ["after"] }))
       const stream = new ReadableStream<Uint8Array>(
         {
           pull: async (controller) => {
-            pulled.resolve()
+            pulled.openUnsafe()
             await release.promise
             controller.enqueue(tags)
             controller.close()
@@ -113,9 +115,9 @@ describe("client thread update", () => {
       )
       const init = { method: "PATCH", headers, body: stream, duplex: "half" as const }
       const pending = handle(new Request(`http://test/service/v1/threads/${id}`, init))
-      yield* Effect.promise(() => pulled.promise)
+      yield* pulled.await
       yield* sql`UPDATE threads SET agent_id='handed_off' WHERE id=${id}`
-      release.resolve()
+      release.resolve(undefined)
       const r = yield* Effect.promise(() => pending)
       expect([r.status, yield* json(r)]).toEqual([
         200,
