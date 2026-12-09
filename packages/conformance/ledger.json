@@ -3822,28 +3822,41 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:4a694666": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-stop-races.test.ts > client stop races > returns 200 before settlement and aborts the blocked provider without adding a message or holding the tree",
+			"packages/runtime/test/server/client-stop-races.test.ts > client stop races > a committed stop beats normal completion with queued work in storage, the sender receipt, and the execution report",
+			"packages/runtime/test/server/client-stop-races.test.ts > client stop races > a stop committed for flow A cannot cancel flow B after B takes the same thread",
+			"packages/runtime/test/store/stop-recovery.test.ts > recoverLost honors a committed stop after the holder dies"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c147b37c": {
-		"status": "planned",
+		"status": "partial",
 		"milestone": "M5",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing",
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an already terminated thread write nothing"
+		],
+		"reason": "The thread stream (section 16) does not exist yet, so the clause that a stop with no run in flight sends no stream frame waits for it. The tests show that such a stop updates no thread row and stores no message."
 	},
 	"specification:threads/client-api:bef0bff6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing",
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an already terminated thread write nothing",
+			"packages/runtime/test/server/client-stop-races.test.ts > client stop races > returns 200 before settlement and aborts the blocked provider without adding a message or holding the tree",
+			"packages/runtime/test/server/client-stop-races.test.ts > client stop races > a stop committed for flow A cannot cancel flow B after B takes the same thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:9d152e8d": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A permission Spindle does not take. A stop records no message (Client API design note rule 25)."
 	},
 	"specification:threads/client-api:89edd5c2": {
 		"status": "planned",
@@ -4052,9 +4065,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:cc0a9b81": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing",
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an already terminated thread write nothing"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:593ff806": {
@@ -8555,6 +8571,15 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:3ebd106b": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > rejects a nonempty stop body with 400",
+			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing"
 		],
 		"reason": ""
 	}

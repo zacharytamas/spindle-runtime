@@ -2270,5 +2270,11 @@
     "section": "14. Reading a File",
     "level": "MUST",
     "text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "15. Stopping Execution",
+    "level": "MUST",
+    "text": "The request has no body."
   }
 ]

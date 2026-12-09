@@ -9691,5 +9691,15 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
+	},
+	{
+		"id": "specification:threads/client-api:3ebd106b",
+		"page": "specification:threads/client-api",
+		"line": 403,
+		"section": "15. Stopping Execution",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The request has no body."
 	}
 ]
