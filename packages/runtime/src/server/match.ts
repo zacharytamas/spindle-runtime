@@ -69,10 +69,14 @@ const decoded = (segment: string, separator = /[/\\]/u) => {
   return text === undefined || separator.test(text) ? undefined : text
 }
 
-// The undecoded segments of a raw request target, origin-form or absolute-form, after {prefix}/threads/{id}/, or
-// undefined when its path does not start with {prefix}/threads/.
+// The undecoded path of a raw request target, origin-form or absolute-form, without its query or fragment.
+export const rawPath = (target: string) =>
+  target.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/iu, "").split(/[?#]/u, 1)[0] ?? ""
+
+// The undecoded segments of a raw request target after {prefix}/threads/{id}/, or undefined when its path does not
+// start with {prefix}/threads/.
 const rawRest = (target: string, prefix: string) => {
-  const path = target.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/iu, "").split(/[?#]/u, 1)[0] ?? ""
+  const path = rawPath(target)
   const base = `${prefix}/threads/`
   return path.startsWith(base) ? path.slice(base.length).split("/").slice(1) : undefined
 }
