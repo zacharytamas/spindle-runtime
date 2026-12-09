@@ -8,6 +8,7 @@ import { TestClock } from "effect/testing"
 import { HttpServerLive, sha256Hex } from "#platform"
 import { makeStreams } from "#runtime/server/connections.ts"
 import { requestApp } from "#runtime/server/request.ts"
+import { installCapture } from "#runtime/store/capture.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { until } from "#runtime/test/cli/processes.ts"
 import { deadlineAfter, deletion, expectMembers } from "#runtime/test/execution/deletion-fixtures.ts"
@@ -17,6 +18,7 @@ import { connect } from "#runtime/test/server/socket.ts"
 import { closeCode, frame, head, openStream, path, prefix } from "#runtime/test/server/stream-fixtures.ts"
 
 const listen = Effect.fn(function* (transform?: Transformer) {
+  yield* SqlClient.use(installCapture)
   const streams = makeStreams()
   const listener = yield* Layer.build(
     HttpServerLive({ host: "127.0.0.1", port: 0, gracefulShutdownTimeout: "1 second" }),

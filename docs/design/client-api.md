@@ -177,12 +177,13 @@ Kept in memory, each bounded by what is live (server rule 24):
     - A test pins one malformed header for each check against the installed `ws`.
     - A slot (`--max-streams`, 1,024) is reserved synchronously, with its thread id, before any asynchronous check. Past the limit, the upgrade answers 503. A slot counts as open from that reservation until its socket closes, so a pending handshake counts too.
     - The handshake happens when the route acquires the socket's reader (`NodeHttpServer.makeUpgradeHandler` in `@effect/platform-node`), which comes last.
-30. **One registration boundary** (B6).
-    - After the handshake, the connection registers for live frames in an opening state, and buffers any that arrive.
-    - Then the hub fiber, between drains, runs one transaction on the serving connection. That transaction inserts the thread into `temp.watched`, drains `temp.frames` to the connections already open, and reads the thread's status and `deleting_at`.
-    - No other write can run inside that transaction, so it is the connection's boundary. A change committed before it is in the status read, or is history the stream does not carry (§16.2 item 9). Every change committed after it is captured for the connection.
-    - The connection then sends the status as its first frame (§16.2 item 1), then its buffered live frames, then every later drain.
-    - If `deleting_at` is set, the connection closes at once with 1000.
+30. **One registration boundary** (B6, settled in M5-9).
+    - Before the upgrade is accepted, the connection registers with the hub in an opening state, and its thread enters `temp.watched`. So every change committed after the 101 is captured for it. Watching is set under the hub's lock from the connections held then, so a close and an open of one thread cannot unwatch it. The last connection's close unwatches the thread and drops its uncollected frames.
+    - The same step reads the thread's secret set once, so a store that cannot project still answers 500 before the upgrade (rule 29).
+    - After the handshake, the hub runs one transaction on the serving connection, between drains. It drains `temp.frames` to every registered connection, the opening one included, and reads the thread's status and `deleting_at`. No other write can run inside it, so it is the connection's boundary.
+    - A status captured before the boundary is in the status read, so it leaves the opening connection's buffer. A message captured since registration stays, because the snapshot does not carry it. Every change committed after the boundary is captured for the connection.
+    - The connection then sends the status as its first frame (§16.2 item 1), then its buffer in order, then every later drain. A change older than registration is history the stream does not carry (§16.2 item 9).
+    - If `deleting_at` is set, or the thread is gone, the connection closes at once with 1000. A store failure at the boundary closes it with 1011.
 31. **Heartbeat, revocation, and close.**
     - The reader answers `stream_ping` with `stream_pong` on that connection and ignores every other client frame. It calls nothing that runs work (§16.3).
     - `maxPayload` is 4 KiB, and a larger frame closes the connection with 1009.
@@ -212,7 +213,7 @@ Kept in memory, each bounded by what is live (server rule 24):
 
     `thread_status` and `event` frames pass unfiltered (§16.2 item 8). Each frame is serialized once, as one JSON text frame.
 36. **Drafts** (B14). A draft is a `pending` record that Spindle sends before its message is stored. There are two kinds: a client send's, under its reserved id (rule 34), and a provider attempt's.
-    - **Who receives one.** A connection receives a draft only when the stored record cannot be hidden from it. That holds when the connection set `includeSilent`, or when no `before_create_message` hook applies where the message is stored, which is a definition fact. A create hook is the only writer that can make a stored record silent.
+    - **Who receives one** (settled in M5-9). A connection receives a draft only when the stored record cannot be hidden from it. That holds when the connection set `includeSilent`, or when the project defines no `before_create_message` hook, a definition fact read once at startup. A create hook is the only writer that can make a stored record silent. A handoff, or a queued agent entry, can give the thread any agent before the send drains, so the hooks of the thread's current agent do not decide it. Two-way door: undo cost low. Revisit if a handoff's reach becomes a definition fact.
     - **How each ends.** Every draft id a connection received ends on that connection. It ends with the stored record under that id, or with the draft sent again as `failed`. A draft ends `failed` on a failed delivery, a failed or retried attempt, an abort, or a create hook that stored the message under another id.
     - **Provider attempts.** `execution/live.ts`'s `LiveFrames` service does nothing by default, and `serve`'s layer writes to connections. Each provider attempt opens its own draft in `execution/call.ts`, under the attempt's provisional id. Its role comes from `responseMessage` (`execution/response.ts`), so side B's draft is `user`. Its depth and parent come from the write context that `commitMessage` merges (`execution/messages.ts`).
     - **Chunks.** Deltas go out as `message_chunk` or `reasoning_chunk` to every connection that the filters admit (§16.2 items 15 and 16). Storage flushes the redactor before the commit, so the stored record follows every chunk. Reasoning fragments are never stored (§16.2 item 12).
@@ -229,6 +230,8 @@ Kept in memory, each bounded by what is live (server rule 24):
     - The hub screens the event at delivery: with the thread's set for a plain handle (`specification:threads:b1cf2198`), or with its chain's full set for a relayed one (subagents.md rule C36). A chain that has ended by then drops the event.
 
     In `relayed-gate.ts`, `emit` gets a synchronous path, as `queueTool` has under rule C41. It checks the chain it knows, takes its arguments, and enqueues the chain. It is never routed through the asynchronous taking branch.
+
+    **Before M5-11** (B18, settled in M5-9), the hub's `pushEvent` delivers an `event` frame to every connection of its thread, and an opening connection buffers it behind its snapshot. A test injects one while a connection opens. M5-11 wires `state.emit` to it.
 
     `tool_call_started` with `{ id, name, progress }`, and `tool_call_done` with `{ id, name, status }`, are sent from the tool lifecycle whenever the thread is watched, whether or not a hook is installed (`tool-lifecycle.ts`, Hooks §5.1 and §5.5).
 39. **Order.** A message's frames are its draft, then its chunks in order, then its stored or failed record (§16.2 item 4). Durable frames follow commit order. Live frames are written synchronously before their message commits.

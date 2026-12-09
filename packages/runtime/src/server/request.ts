@@ -383,7 +383,7 @@ const stream = (
         if (caller !== null) {
           slot.hash = caller.hash
         }
-        return yield* prepareStream(request, thread)
+        return yield* prepareStream(request, found.url, found.threadId)
       }),
       deadline,
     )
@@ -396,7 +396,7 @@ const stream = (
     if (slot.fenced) {
       return yield* new Refused({ code: "thread_not_found" })
     }
-    return yield* runStream(request, slot, initial.value)
+    return yield* runStream(request, slot, initial.value, streams.hub)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
 }
 

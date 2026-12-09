@@ -19,8 +19,10 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { MAX_STREAMS, makeStreams } from "#runtime/server/connections.ts"
+import { projectCreateHooked } from "#runtime/server/hub.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/request.ts"
 import type { RequestOptions } from "#runtime/server/request.ts"
+import { installCapture } from "#runtime/store/capture.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
 import { leftBehind, Serving, unsettledRuns } from "#runtime/store/lease.ts"
 import type { Holder } from "#runtime/store/model.ts"
@@ -100,8 +102,11 @@ const serving = (
     yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
     const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
     // Client API design note rule 31: each control poll rechecks the keys that streams and tickets hold.
-    const streams = makeStreams(maxStreams)
+    const streams = makeStreams(maxStreams, yield* projectCreateHooked)
     yield* Effect.forkScoped(streams.poll)
+    // Rules 33 and 34: capture on the serving connection, and the hub fiber that delivers what it captures.
+    yield* installCapture(yield* SqlClient)
+    yield* Effect.forkScoped(streams.hub.run)
     // Rule 31: a client frame over 4 KiB closes its stream with 1009. Closing the server closes each stream with 1001.
     const websocket = { maxPayload: 4096 }
     const server = yield* Layer.build(HttpServerLive({ ...listen, gracefulShutdownTimeout: timeout, websocket }))
