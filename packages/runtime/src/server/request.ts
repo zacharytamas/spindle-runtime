@@ -8,6 +8,7 @@ import { agentList } from "#runtime/server/api/agents.ts"
 import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
+import { threadList } from "#runtime/server/api/threads.ts"
 import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
@@ -288,7 +289,7 @@ const runtime = (
   }
 }
 
-// Client API sections 5 and 6: a route outside any thread keeps rule 3's order without the thread's steps. The caller
+// Client API sections 5, 6, and 7: a route outside any thread keeps rule 3's order without the thread's steps. The caller
 // is checked before the body is read.
 const outside = Effect.fnUntraced(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -302,6 +303,7 @@ const outside = Effect.fnUntraced(function* (
   const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
   if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
   if (client === "agents") return yield* agentList(url.searchParams.get("primary") === "true")
+  if (client === "list") return yield* threadList(caller, url.searchParams)
   const created = yield* threadCreate(caller, bytes.value, deadline).pipe(
     Effect.catchTag("CreateLate", () => logged("POST threads", "endpoint_timeout")),
   )

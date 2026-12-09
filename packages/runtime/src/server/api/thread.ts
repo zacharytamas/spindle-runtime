@@ -37,7 +37,7 @@ const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector)
 })
 
 // Rule 13: a record whose stable identifiers hold a classified value is refused.
-const publishable = Effect.fnUntraced(function* (thread: Thread) {
+export const publishable = Effect.fnUntraced(function* (thread: Thread) {
   const project = yield* threadProjector(thread.id)
   const identifiers = [thread.id, thread.agentId, thread.parentId, thread.owner]
   if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) return yield* new Unpublishable()
