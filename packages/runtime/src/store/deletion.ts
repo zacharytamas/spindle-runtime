@@ -33,13 +33,14 @@ export const makeDeletionLocks = () => {
         }
         const entered = yield* Deferred.make<undefined>()
         const done = yield* Deferred.make<undefined>()
-        const holder = yield* Effect.forkChild(
-          lock.semaphore.withPermits(1)(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(done))),
+        const holder = yield* Effect.acquireRelease(
+          Effect.forkChild(
+            lock.semaphore.withPermits(1)(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(done))),
+          ),
+          (fiber) => Effect.andThen(Deferred.succeed(done, undefined), Fiber.interrupt(fiber)),
         )
         const got = yield* beforeDeadline(Deferred.await(entered), deadline.at)
         if (Option.isNone(got)) {
-          yield* Deferred.succeed(done, undefined)
-          yield* Fiber.interrupt(holder)
           return yield* Effect.fail(deadline.late())
         }
         return yield* Effect.ensuring(effect, Effect.andThen(Deferred.succeed(done, undefined), Fiber.await(holder)))
