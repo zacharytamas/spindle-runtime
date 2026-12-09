@@ -69,6 +69,11 @@ const validation = (state: ThreadState) => {
     [12, null],
     ["bigint", 1n],
     ["cycle", circle],
+    ["nan", { value: Number.NaN }],
+    ["infinite", [Number.POSITIVE_INFINITY]],
+    ["negative-infinite", Number.NEGATIVE_INFINITY],
+    ["function", { run: () => undefined }],
+    ["symbol", [Symbol("item")]],
   ].map((args) => {
     try {
       Reflect.apply(state.emit, state, args)
@@ -132,7 +137,7 @@ describe("live thread events", () => {
         expect(records(frames).map((f) => f.data)).toContainEqual(
           expect.objectContaining({ role: "tool", tool_status: "success", content: "sent" }),
         )
-        expect(outcomes).toEqual([{ returned: undefined, refused: [true, true, true, true] }])
+        expect(outcomes).toEqual([{ returned: undefined, refused: Array.from({ length: 9 }, () => true) }])
       }),
     )
 

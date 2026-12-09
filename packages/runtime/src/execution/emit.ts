@@ -20,11 +20,24 @@ export interface Emitter {
   readonly authority?: Authority | undefined
 }
 
-// Threads section 5.2: data that JSON cannot represent, a BigInt or a cycle, is refused at the call. Undefined is null.
+// JSON.stringify writes a non-finite number as null and drops a function or a symbol, so each is refused instead.
+const representable = (_key: string, value: unknown) => {
+  if (
+    (typeof value === "number" && !Number.isFinite(value)) ||
+    typeof value === "function" ||
+    typeof value === "symbol"
+  ) {
+    throw new TypeError("not JSON")
+  }
+  return value
+}
+
+// Threads section 5.2: data that JSON cannot represent, a BigInt, a cycle, a non-finite number, a function or a symbol
+// at any depth, is refused at the call. Undefined is null.
 const taken = (data: unknown): unknown => {
   let text: string | undefined
   try {
-    text = JSON.stringify(data === undefined ? null : data)
+    text = JSON.stringify(data === undefined ? null : data, representable)
   } catch {
     text = undefined
   }
