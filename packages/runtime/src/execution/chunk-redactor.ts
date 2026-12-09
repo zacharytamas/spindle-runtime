@@ -58,7 +58,7 @@ const matchAt = (patterns: readonly string[], text: string, at: number) =>
 
 // Releases the redacted text that no later delta can change. A tail that a pattern could still grow from is held back,
 // so a value split across deltas never leaves in parts. A final scan releases everything.
-const scan = (patterns: readonly string[], text: string, final: boolean) => {
+export const scan = (patterns: readonly string[], text: string, final: boolean) => {
   if (patterns.length === 0) {
     return { out: text, held: "" }
   }
@@ -96,7 +96,3 @@ export const onlineRedactor = (screen: Screen) => {
     flush: Effect.suspend(() => release(held, true)),
   }
 }
-
-// Owed B6: text an opening connection buffered is screened again under the classification current when it leaves.
-export const rescreen = (screen: Screen, text: string) =>
-  Effect.map(screen.patterns, (patterns) => scan(patterns, text, true).out)

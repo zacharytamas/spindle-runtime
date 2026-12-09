@@ -14,9 +14,11 @@ import {
   liveServer,
   pause,
   reasoning,
+  records,
   through,
   transcript,
 } from "#runtime/test/server/live-frame-fixtures.ts"
+import type { Wire } from "#runtime/test/server/live-frame-fixtures.ts"
 import { bearer, prefix, streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -240,6 +242,57 @@ describe("live frame redaction", () => {
       const frames = yield* transcript(buffered, sent)
       expect(chunks(frames, "message_chunk")).toBe("[redacted] done")
       expect(chunks(frames, "reasoning_chunk")).toBe("[redacted] end")
+    }),
+  )
+
+  streamTest(
+    "rescreens a buffered secret split across chunks and across the end of the buffer",
+    Effect.gen(function* () {
+      const opening = yield* heldOpening()
+      const hold = pause()
+      const [head, tail] = [marker.slice(0, 13), marker.slice(13)]
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([
+          {
+            chunks: [
+              content(head),
+              reasoning(head),
+              reasoning(tail),
+              hold.wait,
+              content(tail),
+              content(" done"),
+              // A tail that could begin the value is held until the message ends, then flushed.
+              reasoning(` end ${head}`),
+              finish,
+            ],
+          },
+        ]),
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          hold.release()
+          opening.release()
+        }),
+      )
+      const live = yield* s.subscribe("?reasoning=true")
+      opening.arm()
+      const buffered = yield* s.subscribe("?reasoning=true")
+      yield* opening.entered
+      const sent = yield* s.post()
+      yield* hold.entered
+      yield* through(
+        live,
+        "the value's second part before classification",
+        (f) => f.type === "reasoning_chunk" && f.chunk === tail,
+      )
+      yield* writeValue(s.db, marker, "secret")
+      opening.release()
+      hold.release()
+      const frames = yield* transcript(buffered, sent)
+      expect(chunks(frames, "message_chunk")).toBe("[redacted] done")
+      expect(chunks(frames, "reasoning_chunk")).toBe(`[redacted] end ${head}`)
+      const stored = records(frames).at(-1)
+      expect(frames.findLastIndex((f) => f.type === "reasoning_chunk")).toBeLessThan(frames.indexOf(stored as Wire))
     }),
   )
 })

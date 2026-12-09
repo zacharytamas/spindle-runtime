@@ -1,6 +1,6 @@
 import type { Message } from "@standardagents/spec"
 import { Context, Effect } from "effect"
-import { effectiveSet, onlineRedactor, rescreen, screenFor } from "#runtime/execution/chunk-redactor.ts"
+import { effectiveSet, onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
 import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 
@@ -17,8 +17,9 @@ export type LiveFrame =
       readonly message: Message
       readonly channel: Channel
       readonly chunk: string
-      // Owed B6: the chunk screened again when an opening connection's buffer releases it.
-      readonly rescreen: Effect.Effect<string>
+      // Owed B6: the patterns of the run's current classification, which screen the chunk again when an opening
+      // connection's buffer releases it.
+      readonly patterns: Effect.Effect<readonly string[]>
     }
 
 // Rule 38: an event, taken as inert JSON data. The hub screens it at delivery with the set screen reads then, and drops
@@ -83,7 +84,7 @@ export const openDraft = Effect.fnUntraced(function* (record: Message, live: Rea
   const send = (channel: Channel, chunk: string) =>
     chunk === ""
       ? Effect.void
-      : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, rescreen: rescreen(screen, chunk) })
+      : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, patterns: screen.patterns })
   const flush = Effect.forEach(
     channels,
     (channel) => Effect.flatMap(redactors[channel].flush, (out) => send(channel, out)),
