@@ -24,11 +24,11 @@ export const scoped: Policy = (caller, thread) => caller.scope === "admin" || th
 export const threadAccess = (policy: Policy, caller: KeyCaller | null, thread: Thread) =>
   caller !== null && policy(caller, thread)
 
-// Package code gets the ThreadUser alone. The scope is the runtime's policy input.
+// Package code gets the ThreadUser alone. The scope is the runtime's policy input, and the digest names the key.
 export const threadUser = (caller: KeyCaller | null): ThreadUser | null => {
   if (caller === null) {
     return null
   }
-  const { scope: _, ...user } = caller
+  const { scope: _, hash: __, ...user } = caller
   return user
 }

@@ -2270,5 +2270,17 @@
     "section": "14. Reading a File",
     "level": "MUST",
     "text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "4. Stream Tickets",
+    "level": "MUST",
+    "text": "A client presents the ticket as the query parameter `ticket` on the WebSocket upgrade request."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.1 Server frames",
+    "level": "MUST",
+    "text": "`thread_status` carries the thread's [run status](/0.2.0/specification/threads/execution-state#4-run-status)."
   }
 ]
