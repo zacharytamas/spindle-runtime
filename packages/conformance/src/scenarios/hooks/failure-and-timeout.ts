@@ -90,7 +90,9 @@ export const H15b: Scenario = {
           }
           blocked = true
           const until = Date.now() + 400
-          while (Date.now() < until) {}
+          while (Date.now() < until) {
+            // Busy-wait to block the event loop past the hook timeout.
+          }
           return "OVERTIME"
         },
       }),

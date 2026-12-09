@@ -285,7 +285,9 @@ const httpError = async (response: Response): Promise<ProviderError> => {
     if (Predicate.isObject(parsed) && Predicate.isObject(parsed.error) && typeof parsed.error.message === "string") {
       detail = parsed.error.message
     }
-  } catch {}
+  } catch {
+    // Non-JSON error bodies keep the raw text slice as detail.
+  }
   return new ProviderError(
     `The endpoint answered ${response.status}${detail === "" ? "" : `: ${detail}`}`,
     codeForStatus(response.status),

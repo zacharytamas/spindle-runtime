@@ -1955,7 +1955,9 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
                   done.push([call.id, result.status])
                   const until = Date.now() + 650
                   if (call.id === "first") {
-                    while (Date.now() < until) {}
+                    while (Date.now() < until) {
+                      // Busy-wait to block the event loop past the tool timeout.
+                    }
                   }
                 },
               }),

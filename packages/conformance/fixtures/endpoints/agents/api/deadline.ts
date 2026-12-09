@@ -21,7 +21,9 @@ export default defineThreadEndpoint(
               try {
                 controller.enqueue(encoder.encode("B"))
                 controller.close()
-              } catch {}
+              } catch {
+                // The stream may already be cancelled after the deadline.
+              }
             },
             () => {},
           )

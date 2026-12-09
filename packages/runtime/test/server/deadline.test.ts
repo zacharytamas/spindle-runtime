@@ -64,7 +64,9 @@ describe("the request deadline on an early platform clock", () => {
               try {
                 controller.enqueue(new Uint8Array([65]))
                 controller.close()
-              } catch {}
+              } catch {
+                // The upload stream was already cancelled when the request failed.
+              }
             }
           },
         })
