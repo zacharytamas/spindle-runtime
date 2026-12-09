@@ -44,9 +44,9 @@ const RELATIONSHIP_ONLY_KEYS = new Set([
   "receives_messages",
 ])
 
-const HUMAN_SIDE_KEYS = ["human", "label"]
+const HUMAN_SIDE_KEYS = new Set(["human", "label"])
 
-const REPORTED_BY_SPEC_PACKAGE = [
+const REPORTED_BY_SPEC_PACKAGE = new Set([
   "subagents",
   "stopOnResponse",
   "stopTool",
@@ -55,7 +55,7 @@ const REPORTED_BY_SPEC_PACKAGE = [
   "sessionStop",
   "sessionFail",
   "sessionStatus",
-]
+])
 
 const SNAKE_CASE = /^[a-z][a-z0-9_]*$/u
 
@@ -300,7 +300,7 @@ const checkAgent = (at: Site, agent: unknown) => {
     }
     if (backing === "human") {
       for (const key of Object.keys(side)) {
-        if (HUMAN_SIDE_KEYS.includes(key) || REPORTED_BY_SPEC_PACKAGE.includes(key)) {
+        if (HUMAN_SIDE_KEYS.has(key) || REPORTED_BY_SPEC_PACKAGE.has(key)) {
           continue
         }
         at.report(
