@@ -44,10 +44,10 @@ const walk = (source: string, from: number, between: string) => {
       continue
     }
     skipBlanks()
-    if (source.charAt(at) !== char) {
+    if (!source.startsWith(char, at)) {
       return from
     }
-    at++
+    at += char.length
   }
   skipBlanks()
   return at

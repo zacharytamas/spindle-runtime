@@ -89,19 +89,36 @@ describe("runCode Worker faults", () => {
           [
             "-e",
             `
+        import { Worker } from "node:worker_threads"
         import { lazyCodeWorker } from "#platform"
+        const refs = []
+        const ref = Worker.prototype.ref
+        Worker.prototype.ref = function (...args) {
+          refs.push(this.threadId)
+          return ref.apply(this, args)
+        }
         const pool = await lazyCodeWorker()
         const run = (source, next) =>
           pool.start({ source, language: "javascript", filename: "<runCode>", memoryLimitBytes: 8388608 }, (reply) => {
             console.log(JSON.stringify(reply))
             next()
           })
-        run("export default 6 * 7", () => run("export default 43", () => {}))`,
+        run("export default 6 * 7", () =>
+          queueMicrotask(() =>
+            run("export default 43", () =>
+              console.log(JSON.stringify({ refs: refs.length, reused: refs.length === 2 && refs[0] === refs[1] }))
+            )
+          )
+        )`,
           ],
           { cwd: new URL("../..", import.meta.url).pathname },
         )
         expect(yield* child.exit, child.err.join("\n")).toBe(0)
-        expect(child.out).toStrictEqual(['{"status":"success","result":42}', '{"status":"success","result":43}'])
+        expect(child.out).toStrictEqual([
+          '{"status":"success","result":42}',
+          '{"status":"success","result":43}',
+          '{"refs":2,"reused":true}',
+        ])
       }).pipe(Effect.timeout("8 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
     10_000,
   )

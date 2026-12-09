@@ -57,29 +57,29 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
       const run = running.get(worker)
       if (run) {
         clearTimeout(run.kill)
-        answer(run, reply)
         release(worker)
+        answer(run, reply)
       }
     })
     worker.on("error", () => {
       const run = running.get(worker)
+      void worker.terminate()
       if (run) {
         answer(run, LOST)
       }
-      void worker.terminate()
     })
     // A Worker's slot frees only when its thread has exited.
     worker.on("exit", () => {
       const run = running.get(worker)
-      if (run) {
-        clearTimeout(run.kill)
-        answer(run, LOST)
-      }
       running.delete(worker)
       workers.delete(worker)
       const at = idle.indexOf(worker)
       if (at !== -1) {
         idle.splice(at, 1)
+      }
+      if (run) {
+        clearTimeout(run.kill)
+        answer(run, LOST)
       }
     })
     return worker

@@ -48,6 +48,28 @@ describe("runCode limits", () => {
         const result = await state.runCode(`throw ${thrown}`, { language: "javascript" })
         expect(result, thrown).toMatchObject({ status: "error", error: { name, message: "out of memory" } })
       }
+      const captureProto = `
+        let proto;
+        try {
+          let text = "a";
+          for (let index = 0; index < 31; index++) { text += text; }
+        } catch (error) {
+          proto = Object.getPrototypeOf(error);
+        }`
+      await expect(
+        state.runCode(
+          `${captureProto}\nconst fake = Object.create(proto); fake.message = "out of memory"; throw fake`,
+          {
+            language: "javascript",
+          },
+        ),
+      ).resolves.toMatchObject({ status: "error", error: { name: "InternalError", message: "out of memory" } })
+      await expect(
+        state.runCode(
+          `${captureProto}\nconst fake = Object.create(proto);\nObject.defineProperty(fake, "message", { enumerable: true, get: () => "out of memory" });\nthrow fake`,
+          { language: "javascript" },
+        ),
+      ).resolves.toMatchObject({ status: "error", error: { name: "InternalError", message: "out of memory" } })
       await expect(state.runCode("export default typeof InternalError")).resolves.toMatchObject({
         status: "success",
         result: "undefined",

@@ -11,9 +11,11 @@ import { describeCause } from "#runtime/untrusted.ts"
 const INSPECTION_HEADROOM_BYTES = 1024 * 1024
 
 // Code execution design note rule 4: run before any user code, in the fresh context. The host capabilities QuickJS adds
-// go, every route to the Function constructor throws, and structuredClone is a plain-JavaScript copy. Its value is the
-// check for a heap exhaustion: InternalError leaves the global object, so code cannot make one before the engine throws
-// one for a failed allocation, and an Error that only says "out of memory" is not one.
+// go, every route to the Function constructor throws, and structuredClone is a plain-JavaScript copy.
+// InternalError is removed from globalThis so user code cannot construct one directly, and the check requires an Error
+// instance (Error.isError) with InternalError.prototype and an own "out of memory" data property. Because
+// quickjs-emscripten-core exposes no separate C OOM flag, a guest that catches another engine InternalError (such as
+// "string too long") and overwrites its own message property cannot be distinguished without a custom C allocator.
 const LOCKDOWN = String.raw`(() => {
   "use strict"
   const exhausted = InternalError.prototype
@@ -30,8 +32,9 @@ const LOCKDOWN = String.raw`(() => {
     Object.defineProperty(Object.getPrototypeOf(fn), "constructor", lock)
   }
   const refuse = (value) => { throw new TypeError("The value " + typeof value + " could not be cloned") }
+  const { isError } = Error
   const { isArray } = Array
-  const { create, defineProperty, getPrototypeOf, hasOwn, keys } = Object
+  const { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, keys } = Object
   const own = (out, key, value) =>
     defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true })
   const hidden = (out, key, value) =>
@@ -100,8 +103,8 @@ const LOCKDOWN = String.raw`(() => {
   })
   return (error) => {
     try {
-      return typeof error === "object" && error !== null && getPrototypeOf(error) === exhausted &&
-        error.message === "out of memory"
+      return isError(error) && getPrototypeOf(error) === exhausted &&
+        getOwnPropertyDescriptor(error, "message")?.value === "out of memory"
     } catch {
       return false
     }
@@ -126,12 +129,13 @@ interface Sandbox {
   exhausted?: QuickJSHandle
 }
 
-// Before any user code runs, only the engine can have thrown its out-of-memory InternalError.
+// Before any user code runs, the static lockdown script can fail only from termination or the heap limit.
+// When the heap already exceeds a tiny limit, QuickJS cannot allocate the InternalError object and throws null.
 const engineOutOfMemory = (dumped: unknown) =>
-  typeof dumped === "object" &&
-  dumped !== null &&
-  Reflect.get(dumped, "name") === "InternalError" &&
-  Reflect.get(dumped, "message") === "out of memory"
+  dumped === null ||
+  (typeof dumped === "object" &&
+    Reflect.get(dumped, "name") === "InternalError" &&
+    Reflect.get(dumped, "message") === "out of memory")
 
 const outOfMemory = (sandbox: Sandbox, handle: QuickJSHandle, dumped: unknown) => {
   const { ctx, exhausted } = sandbox
@@ -233,21 +237,22 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
   try {
     rt = engine.newRuntime()
     rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
-    rt.setMemoryLimit(request.memoryLimitBytes)
     rt.setMaxStackSize(STACK_LIMIT_BYTES)
     sandbox = { ctx: rt.newContext(), rt, limit: request.memoryLimitBytes }
+    rt.setMemoryLimit(request.memoryLimitBytes)
     reply =
       Atomics.load(ctrl, 0) === 0
         ? evaluate(sandbox, prepared.code, request.filename)
         : failed("Terminated before start")
   } catch (error) {
-    // QuickJS-NG does not check every allocation while it builds a context, so a limit too small for one traps the
-    // WebAssembly instance instead of throwing its out-of-memory error. Disposal then fails and replaces the engine.
+    // Tiny-limit exhaustion settles cleanly via LOCKDOWN without corrupting JS_FreeContext; keep WebAssembly
+    // recovery as a safety net in case an allocation failure traps the WASM instance anyway.
     reply =
       error instanceof WebAssembly.RuntimeError ? memoryLimit(request.memoryLimitBytes) : failed(describeCause(error))
   }
   disposed = true
   try {
+    rt?.setMemoryLimit(-1)
     sandbox?.exhausted?.dispose()
     sandbox?.ctx.dispose()
     rt?.dispose()

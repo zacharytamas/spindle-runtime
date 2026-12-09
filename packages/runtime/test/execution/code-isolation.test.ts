@@ -204,6 +204,13 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("maps UTF-16 syntax columns accurately past astral characters", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode('enum E { A }\nconst x = "🚀\\01";', { filename: "astral.ts" })
+      expect(result).toMatchObject({ status: "link_error", error: { filename: "astral.ts", line: 2, column: 14 } })
+    }),
+  )
+
   it.effect("counts synchronous admission in durationMs", () =>
     withCodeState(async (state) => {
       const options = {
