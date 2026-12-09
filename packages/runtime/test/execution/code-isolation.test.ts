@@ -177,6 +177,25 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("counts synchronous admission in durationMs", () =>
+    withCodeState(async (state) => {
+      const options = {
+        get modules() {
+          const end = performance.now() + 15
+          while (performance.now() < end) {
+            // Admission reads this getter synchronously, before the run starts.
+          }
+          return {}
+        },
+      }
+      // A warm pool, so loading the Worker does not stand in for admission.
+      await expect(state.runCode("export default 0")).resolves.toMatchObject({ status: "success", result: 0 })
+      const result = await state.runCode("export default 1", options)
+      expect(result).toMatchObject({ status: "success", result: 1 })
+      expect(result.durationMs).toBeGreaterThanOrEqual(14)
+    }),
+  )
+
   it.effect("reports the original syntax location for TypeScript passed as JavaScript", () =>
     withCodeState(async (state) => {
       const result = await state.runCode("// first line\nconst x: number = 7\nexport default x", {

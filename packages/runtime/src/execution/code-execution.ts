@@ -250,8 +250,12 @@ const linkOwner = (owner: CodeOwner, stop: (reason: string) => void) => {
 }
 
 // Rule 8: one settlement per run. A termination asked for before it wins over whatever the Worker replies.
-const startRun = (runs: CodeRuns, owner: CodeOwner, request: Omit<RunRequest, "ctrl">): CodeExecution => {
-  const started = performance.now()
+const startRun = (
+  runs: CodeRuns,
+  owner: CodeOwner,
+  request: Omit<RunRequest, "ctrl">,
+  started: number,
+): CodeExecution => {
   const settled = Promise.withResolvers<CodeExecutionResult>()
   let result: CodeExecutionResult | undefined
   let stopping: string | undefined
@@ -311,10 +315,12 @@ const startRun = (runs: CodeRuns, owner: CodeOwner, request: Omit<RunRequest, "c
   }
 }
 
-// Rule 6: the handle's lifetime is checked first, then the arguments, and only then is anything taken.
+// Rule 6: the handle's lifetime is checked first, then the arguments, and only then is anything taken. durationMs counts
+// from the call, so it includes admission.
 export const codeRunner =
   (runs: CodeRuns, check: () => void, owner: CodeOwner): ThreadState["runCode"] =>
   (source, options) => {
+    const started = performance.now()
     check()
-    return startRun(runs, owner, admitCode(source, options))
+    return startRun(runs, owner, admitCode(source, options), started)
   }
