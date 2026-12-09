@@ -10,7 +10,9 @@ describe("server keys", () => {
   it.effect("applies migration 0020_api_keys with unique names and digests", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=20`).toEqual([{ name: "api_keys" }])
+      expect(yield* sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=20`).toEqual([
+        { name: "api_keys" },
+      ])
       const indexes = yield* sql<{ name: string }>`SELECT name FROM pragma_index_list('api_keys') WHERE "unique"=1`
       const keys = []
       for (const { name } of indexes) {

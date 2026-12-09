@@ -26,6 +26,7 @@ import {
 import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { endSettled } from "#runtime/store/env-requests.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { leasedElsewhere, refuseLease, refuseServe, Serving, writeLease } from "#runtime/store/lease.ts"
 import {
   type Claim,
   external,
@@ -751,6 +752,8 @@ export const makeRunStore = (db: Database) => {
         if (!ids.size) return []
         return yield* sql.withTransaction(
           Effect.gen(function* () {
+            // Client API design note rule 2: no repair commits while another process holds a live lease.
+            if (yield* leasedElsewhere(sql, localHolders)) return []
             const recovered = []
             for (const row of yield* candidates) {
               if (!ids.has(row.flow_id) || !(yield* lost(row))) continue
@@ -797,22 +800,34 @@ export const makeRunStore = (db: Database) => {
       }
     }, unyielding),
 
+    // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
+    // process. Under serve, that transaction also finds no live holder of another process and takes the lease, which
+    // goes with the holder row (item 5 of the M5-2 brief).
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
       (holder: Holder) =>
-        Effect.acquireRelease(
-          Effect.gen(function* () {
-            yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
-            if (holder.pid === processId) localHolders.add(holder.id)
-          }),
-          () =>
+        Effect.flatMap(Serving, (serving) =>
+          Effect.acquireRelease(
             Effect.gen(function* () {
-              yield* Effect.ignore(
-                sql.withTransaction(
-                  Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
-                ),
+              yield* sql.withTransaction(
+                Effect.gen(function* () {
+                  yield* serving ? refuseServe(sql) : refuseLease(sql, localHolders)
+                  yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
+                  if (serving) yield* writeLease(sql, holder)
+                }),
               )
-              if (holder.pid === processId) localHolders.delete(holder.id)
+              if (holder.pid === processId) localHolders.add(holder.id)
             }),
+            () =>
+              Effect.gen(function* () {
+                // A deletion that fails leaves the row for observers to find dead. serve reports it (M5-2 fix round 1).
+                yield* Effect.ignore(
+                  sql.withTransaction(
+                    Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
+                  ),
+                )
+                if (holder.pid === processId) localHolders.delete(holder.id)
+              }),
+          ),
         ),
       unyielding,
     ),

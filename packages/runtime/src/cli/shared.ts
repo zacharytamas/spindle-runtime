@@ -198,7 +198,8 @@ export const openDatabase = (filename: string, settings?: Configuration["setting
     ),
   )
 
-// The server and spindle key read api_keys through the stores' keyed client, which other commands never hold.
+// The server and spindle key read api_keys through the stores' keyed client. recover reads the server lease through it
+// (client API design note rule 2). Other commands never hold it.
 export const openKeyedDatabase = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
   Layer.unwrap(
     Effect.map(databaseLayers(filename, settings, projectRoot), ({ sealed, sqlite, refused }) =>

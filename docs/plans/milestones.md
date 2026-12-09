@@ -159,6 +159,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 23. A refused bootstrap create's input, written and then removed in its own transaction, can stay in a free page of the database file until SQLite reuses the page or the file is vacuumed. The values are never in a live row (M4-6, fix round 2).
 24. A settlement with no run behind it, an orphan's or a forced recovery's, cannot read the names a definition declares secret, because the store has no registry. Its give-up warning is redacted with the thread's rows and the tree's classifications only. It needs a definition that names an effect after a secret (M4-4, fix round 2).
 25. The endpoint fixtures under `fixtures/endpoints/agents/api/` write their `aborted` marker with `void mark("aborted")`, so nothing awaits the write. When a test removes its temporary folder before the write renames its `.tmp` file into place, the rename fails with ENOENT. Bun reported this once as an unhandled rejection during `server/deadline.test.ts`, every test still passed, and three reruns were clean (M4 cleanup, build).
+26. A `serve` that refuses because a live command holds runs has already moved the migration record and applied migration 0024, because both happen when the database opens. The refusal writes no run, holder, or lease row (#105, audit).
 
 ## Rules for the next milestones
 
