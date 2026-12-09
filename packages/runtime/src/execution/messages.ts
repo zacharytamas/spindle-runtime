@@ -151,7 +151,7 @@ interface WritePolicy {
   // Client API design note rule 23: the id a client send reserved and returned, which no hook can change.
   readonly reservedId?: string
   // Rule 36: a provider attempt's draft, whose id the message starts with and whose end the insert decides.
-  readonly draft?: Pick<AttemptDraft, "id" | "storing"> | undefined
+  readonly draft?: Pick<AttemptDraft, "id" | "storing" | "stored"> | undefined
 }
 
 // Design note rule C38: what a relayed message write passes, so it learns that its own commit committed.
@@ -320,6 +320,15 @@ const committed = <A, E, R>(
   return Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
 }
 
+// Rule 36: the commit's note that it stored the message also ends the message's draft.
+const endingDraft = (draft: Pick<AttemptDraft, "stored"> | undefined, onStored: ((seq: number) => void) | undefined) =>
+  draft === undefined
+    ? onStored
+    : (seq: number) => {
+        draft.stored()
+        onStored?.(seq)
+      }
+
 export const commitMessage = Effect.fn("commitMessage")(function* (
   write: WriteContext,
   draft: NewMessage,
@@ -363,7 +372,8 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     }),
   )
   const seq = policy.dequeue
-  const onStored = seq === undefined ? policy.onStored : () => write.hooks.execution?.recordTaken(seq)
+  const onStored =
+    seq === undefined ? endingDraft(policy.draft, policy.onStored) : () => write.hooks.execution?.recordTaken(seq)
   const inserted = yield* onStored
     ? storeMessage.pipe(
         Effect.tap((row) => Effect.sync(() => onStored(row.seq))),

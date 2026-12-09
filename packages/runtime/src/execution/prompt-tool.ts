@@ -402,18 +402,12 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
   const work = Effect.gen(function* () {
     const { toolContext, turn, write } = side
     const { run, record, observe } = thread
-    const tracked = Boolean(thread.promptCallback) && calls.length > 0
-    const { draft } = response
-    // Client API design note rule 36: the commit that stores the response under its draft's id ends the draft.
     const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls), {
-      draft,
+      draft: response.draft,
       onStored:
-        tracked || draft
+        thread.promptCallback && calls.length
           ? (seq) => {
-              draft?.stored()
-              if (tracked) {
-                callerSeq = seq
-              }
+              callerSeq = seq
             }
           : undefined,
     })
