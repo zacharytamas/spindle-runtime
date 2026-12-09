@@ -1,11 +1,11 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
-import { mark, wait } from "../../../gate.ts"
+import { mark, markSync, wait } from "../../../gate.ts"
 export default defineThreadEndpoint(
   async (req, state, params) => {
     req.signal.addEventListener(
       "abort",
       () => {
-        void mark("aborted")
+        markSync("aborted")
       },
       { once: true },
     )
@@ -20,6 +20,7 @@ export default defineThreadEndpoint(
                 () => mark("settled-token", "committed"),
                 () => mark("settled-token", "refused"),
               )
+              .catch(() => {})
           },
           cancel() {
             return mark("cancelled")

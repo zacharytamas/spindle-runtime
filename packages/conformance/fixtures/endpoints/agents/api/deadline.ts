@@ -1,5 +1,5 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
-import { mark, wait } from "../../gate.ts"
+import { mark, markSync, wait } from "../../gate.ts"
 
 // M4-3b fix round 1, F7: a body whose first byte is sent at once and whose rest waits for the test's release.
 export default defineThreadEndpoint(
@@ -7,7 +7,7 @@ export default defineThreadEndpoint(
     req.signal.addEventListener(
       "abort",
       () => {
-        void mark("aborted")
+        markSync("aborted")
       },
       { once: true },
     )
