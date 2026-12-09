@@ -18,6 +18,8 @@ import type { Authority, CrossingSource } from "#runtime/execution/authority.ts"
 import { afterRead, classification, open, originOf, spanned, within } from "#runtime/execution/call-context.ts"
 import { linkRun } from "#runtime/execution/callback.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { codeRunner } from "#runtime/execution/code-execution.ts"
+import type { CodeRuns } from "#runtime/execution/code-execution.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
@@ -136,6 +138,8 @@ export interface ThreadControl {
   readonly of: (threadId: string) => ThreadControl
   // Ownership decision 6: claims this thread for a start obligation, unless the supervisor is stopping.
   readonly wake: Effect.Effect<void, never, Registry | Stores>
+  // Code execution design note rule 19: the supervisor's sandbox runs and Workers.
+  readonly code: CodeRuns
 }
 
 // Design note rules C7, C9, and C12: what a relayed handle admits or ends on its target. Every member writes with the
@@ -228,10 +232,6 @@ export interface StateContext {
   // A relayed handle's classification of its target and the scope its env reads resolve in, read when an env read needs
   // them (rule C18).
   readonly classification?: ReturnType<typeof classification>
-}
-
-const notYet = (member: string, arrival: string) => () => {
-  throw new Error(`ThreadState.${member} is not available in this version of Spindle. It arrives with ${arrival}.`)
 }
 
 const notYetAsync =
@@ -817,10 +817,6 @@ const toolMethods = (
 }
 
 const unavailableMethods = (check: () => void) => {
-  const unavailable = (member: string, arrival: string) => () => {
-    check()
-    return notYet(member, arrival)()
-  }
   const unavailableAsync = (member: string, arrival: string) => async () => {
     check()
     return notYetAsync(member, arrival)()
@@ -829,7 +825,6 @@ const unavailableMethods = (check: () => void) => {
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
-    runCode: unavailable("runCode", "M5"),
     skills: {
       list: unavailableAsync("skills.list", "M7"),
       get: unavailableAsync("skills.get", "M7"),
@@ -1120,6 +1115,10 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
+    runCode: codeRunner(state.control.code, check, {
+      callback: state.callback ?? state.call,
+      signal: state.execution?.run.signal,
+    }),
     ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),

@@ -9,6 +9,7 @@ import type { Authority } from "#runtime/execution/authority.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
+import { makeCodeRuns } from "#runtime/execution/code-execution.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { deleteTree } from "#runtime/execution/deletion.ts"
 import type { Deletion, DeletionError } from "#runtime/execution/deletion.ts"
@@ -488,6 +489,9 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
+      // Code execution design note rules 19 and 20: the supervisor's sandbox runs, which its closing ends.
+      const codeRuns = makeCodeRuns()
+      yield* Effect.addFinalizer(() => Effect.sync(codeRuns.dispose))
       const selection = claimSelection(defaults, holder.id, layerOptions.persistDefaultSettings)
       const tree = treeMethods({
         runStore,
@@ -686,6 +690,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         // A thread reached from an opened control is in an opened tree, so it adds no tree for the poll to scan.
         of: (id) => threadControl(id),
         wake: tree.wake(threadId),
+        code: codeRuns,
         // Fix round 1, S4: a direct call that carries a chain is pending on every flow of it from the call to its
         // settlement, a call a target hook starts on its own local state included.
         direct: (call, origin) =>
