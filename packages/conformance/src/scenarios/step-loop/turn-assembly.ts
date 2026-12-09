@@ -448,7 +448,7 @@ export const S05: Scenario = {
       } as Partial<PromptDefinition>
       await using(driver, { provider, tools, prompt }, async (session, thread) => {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
-        const request = provider.requests[0]
+        const [request] = provider.requests
         expect(request?.model).toBe("scripted-model-v1")
         expect(request?.tools?.map((tool) => tool.function.name)).toEqual(["lookup", "search"])
         expect(request?.tools?.[0]).toMatchObject({

@@ -60,7 +60,7 @@ export const S28: Scenario = {
         arguments: {},
         execution: "string",
       })
-      const firstMessage = (await session.messages(thread))[0]
+      const [firstMessage] = await session.messages(thread)
       expect(Number.isInteger(createdAt)).toBe(true)
       expect(createdAt as number).toBeLessThanOrEqual(firstMessage?.created_at ?? 0)
       expect(sentAt - (createdAt as number)).toBeLessThan(60_000_000)

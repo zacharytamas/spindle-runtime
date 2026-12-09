@@ -25,7 +25,7 @@ export const isMain = (meta: ImportMeta): boolean => {
   if (meta.main !== undefined) {
     return meta.main
   }
-  const entry = process.argv[1]
+  const [, entry] = process.argv
   if (entry === undefined || someIndex(process.execArgv, (arg) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/u.test(arg))) {
     return false
   }

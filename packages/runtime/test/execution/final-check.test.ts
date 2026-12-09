@@ -794,7 +794,7 @@ describe("Final assembly check and provider boundary (M2b-2)", () => {
             if (event.type !== "request") {
               return
             }
-            const first = event.request.messages[0]
+            const [first] = event.request.messages
             if (first) {
               first.content = "tampered"
             }

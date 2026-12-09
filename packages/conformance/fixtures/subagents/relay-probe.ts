@@ -5,7 +5,7 @@ import type { ThreadState } from "@standardagents/spec"
 const kept = new Map<string, ThreadState>()
 
 export const startProbe = async (parent: ThreadState) => {
-  const entry = parent.children[0]
+  const [entry] = parent.children
   const child = entry && (await parent.getChildThread(entry.reference))
   if (!child) {
     throw new Error("Create a child before probing its handle")

@@ -303,7 +303,7 @@ describe("spindle run", () => {
       ])
       expect([...out, ...err].join("\n")).not.toContain(token)
       const rows = yield* storedMessages(db, err)
-      const call = JSON.parse(rows[1]?.tool_calls ?? "[]")[0]
+      const [call] = JSON.parse(rows[1]?.tool_calls ?? "[]")
       expect(call.function.name).toBe(token)
       expect(rows[2]).toMatchObject({
         role: "tool",

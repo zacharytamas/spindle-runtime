@@ -324,7 +324,7 @@ describe("Images in requests", () => {
           expect.assert(Array.isArray(content), `expected image ${i}`)
           expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
           expect(content[0]).toStrictEqual(text(body))
-          const part = content[1]
+          const [, part] = content
           expect.assert(part?.type === "image")
           expect(part.data === Base64.encode(new Uint8Array(4 * MiB).fill(i)), `bytes for image ${i}`).toBe(true)
         }
@@ -355,7 +355,7 @@ describe("Images in requests", () => {
         expect.assert(Array.isArray(content), `expected image ${i}`)
         expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
         expect(content[0]).toStrictEqual(text(body))
-        const part = content[1]
+        const [, part] = content
         expect.assert(part?.type === "image")
         expect(part.data === expected, `bytes for image ${i}`).toBe(true)
       }
@@ -391,7 +391,7 @@ describe("Images in requests", () => {
           }
           expect.assert(Array.isArray(content), `expected image ${i}`)
           expect(content.map((part) => part.type)).toStrictEqual(["text", "image"])
-          const part = content[1]
+          const [, part] = content
           expect.assert(part?.type === "image")
           const bytes = i === 5 ? small : new Uint8Array(5 * MiB).fill(i)
           expect(part.data === Base64.encode(bytes), `bytes for image ${i}`).toBe(true)

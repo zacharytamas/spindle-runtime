@@ -502,7 +502,7 @@ it.effect(
           const sql = yield* SqlClient
           yield* sendMessage(child, "close")
           const entries = yield* pending(parent.id)
-          const entry = entries[0]
+          const [entry] = entries
           expect(entries).toMatchObject([delivery(child, resultText(child, "side B"), "assistant")])
           expect.assert(entry)
           if (rewrite === "remove") {

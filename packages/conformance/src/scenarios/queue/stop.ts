@@ -209,7 +209,7 @@ export const Q18: Scenario = {
           ;(await session.state(thread)).queueTool("worker", {})
           const outcome = await session.settled(thread)
           const stored = await session.messages(thread)
-          const call = callsOf(stored.find((message) => message.metadata?.queued === true))[0]
+          const [call] = callsOf(stored.find((message) => message.metadata?.queued === true))
           const results = toolResults(stored)
           seen[hook.id] = {
             entries,

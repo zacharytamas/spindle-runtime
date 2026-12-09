@@ -99,7 +99,7 @@ export const integrityScenarios: readonly Scenario[] = [
           ["tool", "c1"],
           ["assistant", "done"],
         ])
-        const result = stored[3]
+        const result = stored.at(3)
         expect(stored[2]?.id).toBe(reserved)
         expect(result?.id).not.toBe(reserved)
         const lines = session.logs().filter((line) => line.includes(reserved))

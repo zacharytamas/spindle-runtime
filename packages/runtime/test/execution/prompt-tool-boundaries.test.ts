@@ -1297,7 +1297,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
         expect(brokenSubProvider.requests).toHaveLength(0)
         expect(observedRequests.some((req) => req.model === "broken-sub-v1")).toBe(false)
 
-        const validReq = validSubProvider.requests[0]
+        const [validReq] = validSubProvider.requests
         const observedValid = observedRequests.find((req) => req.model === "valid-sub-v1")
         expect(validReq).toBeDefined()
         expect(observedValid).toBeDefined()

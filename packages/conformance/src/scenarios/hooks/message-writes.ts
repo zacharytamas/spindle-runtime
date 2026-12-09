@@ -80,7 +80,7 @@ export const H9: Scenario = {
             for (const role of ["user", "assistant", "system"] as const) {
               await state.injectMessage({ role, content: `${role} from a tool` })
             }
-            const quiet = (await state.getMessages({ includeSilent: true, order: "asc" })).messages[0]
+            const [quiet] = (await state.getMessages({ includeSilent: true, order: "asc" })).messages
             await state.updateMessage(quiet?.id ?? "", { content: "edited by a tool", metadata: { by: "tool" } })
             return ok("worked")
           },
@@ -108,7 +108,7 @@ export const H9: Scenario = {
           await session.seed(thread, [{ role: human, content: "old", silent: true, metadata: { orig: "x" } }])
           await session.send(thread, "go")
           const state = await session.state(thread)
-          const quiet = (await session.messages(thread))[0]
+          const [quiet] = await session.messages(thread)
           await state.updateMessage(quiet?.id ?? "", { content: "edited at rest", metadata: { by: "rest" } })
           const stored = await session.messages(thread)
           const created = stored.slice(1)

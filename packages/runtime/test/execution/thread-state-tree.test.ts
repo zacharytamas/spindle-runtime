@@ -46,7 +46,7 @@ it.effect(
       expect(observed).toMatchObject({ before: [], after: [], created: { status: "success" } })
       const { reference } = JSON.parse(observed.created.result)
       yield* settled(reference)
-      const child = (yield* stateAtRest(id)).children[0]
+      const [child] = (yield* stateAtRest(id)).children
       expect(child).toMatchObject({
         reference,
         relationship: "work_notes",

@@ -383,7 +383,7 @@ const holdAfterChunks = (after: number): Statement.Transformer => {
 const holdBeforeResultInsert = (): Statement.Transformer => {
   let chunks = 0
   return (statement) => {
-    const text = statement.compile()[0]
+    const [text] = statement.compile()
     if (/\binsert\b[\s\S]*?\bfile_chunks\b/iu.test(text)) {
       chunks++
     }
@@ -542,7 +542,7 @@ const holdCreate = (cut: string): Statement.Transformer => {
     return Effect.never
   }
   return (statement) => {
-    const text = statement.compile()[0]
+    const [text] = statement.compile()
     if (/^\s*insert\s+into\s+subagents\b/iu.test(text)) {
       created = true
       if (cut === "before-commit") {
@@ -875,7 +875,7 @@ const killMidCopy = async (db: string, round: number) => {
 const holdSpawn = (cut: string): Statement.Transformer => {
   let inserted = false
   return (statement) => {
-    const text = statement.compile()[0]
+    const [text] = statement.compile()
     if (inserted && (cut === "immediate" || /^\s*update\s+["`]?threads["`]?\s+set\s+["`]?run_state\b/iu.test(text))) {
       stayAlive()
       console.log(`held ${cut}`)

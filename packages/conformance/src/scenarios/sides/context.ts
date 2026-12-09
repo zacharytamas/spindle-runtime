@@ -127,7 +127,7 @@ export const T12: Scenario = {
       async (session, thread) => {
         expect(await session.send(thread, "run 1")).toMatchObject({ status: "idle", reason: "max_session_turns" })
         const run1Count = refs.length
-        const run1Ref = refs[0]
+        const [run1Ref] = refs
         expect(run1Count).toBeGreaterThanOrEqual(7)
         expect(refs.every((ref) => ref === run1Ref)).toBe(true)
         const rest = await session.state(thread)

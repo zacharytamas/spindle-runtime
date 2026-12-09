@@ -615,7 +615,7 @@ const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
       origin: ORIGIN,
     })
   }
-  const choice = body.choices[0]
+  const [choice] = body.choices
   const message = Predicate.isObject(choice.message) ? choice.message : {}
   const toolCalls: ProviderToolCallPart[] = []
   for (const part of Array.isArray(message.tool_calls) ? message.tool_calls : []) {

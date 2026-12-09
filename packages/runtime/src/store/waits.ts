@@ -205,7 +205,7 @@ const snapshot = (sql: SqlClient) => (waitId: string, child: string) =>
         FROM subagent_waits w JOIN threads t ON t.id = w.child WHERE w.wait_id = ${waitId}`,
     ),
     (rows): WaitSnapshot | undefined => {
-      const row = rows[0]
+      const [row] = rows
       if (row === undefined) {
         return undefined
       }

@@ -41,7 +41,7 @@ export const runStatusScenarios: readonly Scenario[] = [
         async (session, thread) => {
           expect(await statusOf(session, thread)).toEqual({ state: "idle", since: 0, reason: null })
           expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-          const running = inside[0]
+          const [running] = inside
           expect(running).toEqual({
             tool: { state: "running", since: expect.any(Number), reason: null },
             hook: running?.tool,

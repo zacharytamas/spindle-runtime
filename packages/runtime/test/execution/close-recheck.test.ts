@@ -121,7 +121,7 @@ for (const refuse of [true, false]) {
         yield* Effect.promise(() => entered.opened)
         yield* (yield* ThreadSupervisor).abort(child)
         yield* TestClock.adjust("1 millis")
-        const atAbort = (yield* sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id = ${child}`)[0]
+        const [atAbort] = yield* sql<{ run_state: string }>`SELECT run_state FROM threads WHERE id = ${child}`
         yield* Effect.forkScoped(sendMessage(child, "second command"))
         yield* TestClock.adjust("1 millis")
         const secondStored = (yield* storedMessages(child)).messages.some((m) => m.content === "a successor reply")

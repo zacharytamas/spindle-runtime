@@ -131,7 +131,7 @@ describe("bootstrap transfer", () => {
       const r = yield* post()
       const created = (yield* children(app.id)).filter((c) => c.id !== sibling.id)
       expect(created, "children added by this POST").toHaveLength(1)
-      const child = created[0]
+      const [child] = created
       expect.assert(child)
       expect(yield* reply(r)).toStrictEqual([201, { reference: child.id }])
       expect(yield* store.getThread(child.id)).toMatchObject({
@@ -167,7 +167,7 @@ describe("bootstrap atomicity", () => {
       ])
       const made = yield* children(app.id)
       expect(made).toHaveLength(1)
-      const child = made[0]
+      const [child] = made
       expect.assert(child)
       const results = yield* Effect.forEach(replies, reply, { concurrency: 1 })
       expect(results.toSorted((a, b) => Number(a[0]) - Number(b[0]))).toStrictEqual([

@@ -50,7 +50,7 @@ export const O01: Scenario = {
       description: "Wait, then write as the execution that lost the thread",
       execute: async (state: ThreadState) => {
         await state.setValue("early", "kept")
-        const first = (await state.getMessages({ order: "asc" })).messages[0]
+        const [first] = (await state.getMessages({ order: "asc" })).messages
         entered.release()
         await leave.opened
         outcomes = await everyWrite(state, first?.id ?? "", "stale")
@@ -107,7 +107,7 @@ export const O02: Scenario = {
       description: "Write as the execution that holds the thread",
       execute: async (state: ThreadState) => {
         await state.setValue("early", "kept")
-        const first = (await state.getMessages({ order: "asc" })).messages[0]
+        const [first] = (await state.getMessages({ order: "asc" })).messages
         fromTool = await everyWrite(state, first?.id ?? "", "owner", false)
         return ok("wrote")
       },
@@ -230,7 +230,7 @@ export const O04: Scenario = {
     const editor = defineTool({
       description: "Submit an update, wait, then write again",
       execute: async (state: ThreadState) => {
-        const first = (await state.getMessages({ order: "asc" })).messages[0]
+        const [first] = (await state.getMessages({ order: "asc" })).messages
         const id = first?.id ?? ""
         const submitted = attempt(() => state.updateMessage(id, { content: "stale edit" }))
         await inHook.opened
@@ -448,7 +448,7 @@ export const O11: Scenario = {
       hook: "filter_messages",
       id: "submit",
       execute: async (state, messages) => {
-        const first = messages[0]
+        const [first] = messages
         if (submitted === undefined && first !== undefined) {
           submitted = attempt(() => state.updateMessage(first.id, { content: "late edit" }))
           await inUpdate.opened

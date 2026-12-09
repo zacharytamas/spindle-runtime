@@ -79,7 +79,7 @@ const recovered = Effect.fn(function* (test: Prepared, committed: boolean) {
   expect(atDeath).toEqual([{ status: committed ? "consumed" : "pending", sealed_values: null }])
   if (committed) {
     expect(before).toHaveLength(1)
-    const child = before[0]
+    const [child] = before
     expect.assert(child && child.id === child.reference && child.start_failed_at === null)
     expect(child.wake === 1 || child.taken === 1).toBe(true)
   } else {

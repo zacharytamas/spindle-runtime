@@ -469,7 +469,7 @@ it.effect(
       expect(JSON.parse(stored?.arguments ?? "null")).toStrictEqual(expected)
       expect(JSON.parse(stored?.creation_arguments ?? "null")).toStrictEqual(expected)
       expect((yield* registry(id))[0]?.initialArguments).toStrictEqual(expected)
-      const request = base.providers.researcher.requests[0]
+      const [request] = base.providers.researcher.requests
       expect(JSON.stringify(request)).not.toContain(secret)
       expect(request?.messages.find((m) => m.role === "system")?.content).toContain("A=about [redacted]")
     }).pipe(Effect.provide(layer))

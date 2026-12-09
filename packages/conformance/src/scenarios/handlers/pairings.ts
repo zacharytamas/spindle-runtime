@@ -66,7 +66,7 @@ export const HD01: Scenario = {
           expect(await statusOf(session, thread)).toMatchObject({ state: "idle", reason: "handler_idle" })
           const afterFirst = await session.messages(thread)
           expect(afterFirst).toHaveLength(1)
-          const firstStored = afterFirst[0]
+          const [firstStored] = afterFirst
           expect(firstStored).toMatchObject({
             role: expectedInboundRole,
             content: "hello handler",
