@@ -226,16 +226,19 @@ export const makeCodeRuns = (): CodeRuns => {
   }
 }
 
-// What ends a run that its caller did not stop: the callback whose handle started it, and the execution it belongs to.
+// What ends a run that its caller did not stop: each callback whose lifetime bounds the handle that started it (a hook
+// call, the endpoint or tool callback around it, and a nested prompt's), and the execution it belongs to.
 interface CodeOwner {
-  readonly callback?: Callback | undefined
+  readonly callbacks: readonly (Callback | undefined)[]
   readonly signal?: AbortSignal | undefined
 }
 
 const linkOwner = (owner: CodeOwner, stop: (reason: string) => void) => {
   const unlinks: (() => void)[] = []
-  if (owner.callback) {
-    unlinks.push(owner.callback.onEnd(() => stop("The call that started this run ended")))
+  for (const callback of owner.callbacks) {
+    if (callback) {
+      unlinks.push(callback.onEnd(() => stop("The call that started this run ended")))
+    }
   }
   const { signal } = owner
   if (signal) {

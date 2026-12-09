@@ -302,7 +302,12 @@ const lifetimeOf = (state: StateContext) => {
     if (call?.pastDeadline === true) {
       return new HookExpired({ hook: call.hook, position: call.position })
     }
-    if (state.promptCallback?.pastDeadline || state.callback?.pastDeadline || (state.callback ?? call)?.finished) {
+    if (
+      state.promptCallback?.pastDeadline ||
+      state.callback?.pastDeadline ||
+      state.callback?.finished ||
+      call?.finished
+    ) {
       return new HandleExpired()
     }
     if (owner?.ended === true) {
@@ -1116,7 +1121,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
     runCode: codeRunner(state.control.code, check, {
-      callback: state.callback ?? state.call,
+      callbacks: [state.call, state.callback, state.promptCallback],
       signal: state.execution?.run.signal,
     }),
     ...effectMethods(state, bridge),
