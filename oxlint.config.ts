@@ -49,9 +49,10 @@ export default defineConfig({
     "promise/avoid-new": "off",
     // Off outside packages/runtime/src, which turns it back on: crypto and binary test fixtures use intentional bit ops.
     "no-bitwise": "off",
-    // Off: two-argument .then(onFulfilled, onRejected) handles only the original promise's rejection without catching
+    // Two-argument .then(onFulfilled, onRejected) handles only the original promise's rejection without catching
     // throws from onFulfilled, which is intentional in request settlement, listener cleanup and test outcome helpers.
     "promise/prefer-catch": "off",
+    "promise/catch-or-return": ["error", { allowThen: true }],
     // Off: its name-based heuristic flags any parameter named `error` or `callback`, false-positiving on Effect
     // catch/catchTag/tapError handlers, Promise .catch handlers, and the Callback class.
     "promise/prefer-await-to-callbacks": "off",
