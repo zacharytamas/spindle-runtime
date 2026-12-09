@@ -27,6 +27,35 @@ describe("client create guards", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.effect("refuses the list when a registry secret occurs in an agent's name or id", () => {
+    const answer = defineHandler({ description: "Answer", execute: async () => {} })
+    const guide = defineAgent({ name: "guide", sideA: { human: true }, sideB: { handler: "answer" } })
+    const layers = {
+      name: makeLayer({ provider: new ScriptedProvider([]), agent: { env: { NAME_TOKEN: "assistant" } } }),
+      id: makeLayer({
+        provider: new ScriptedProvider([]),
+        packages: [
+          {
+            packageId: "vault-package",
+            entryAgents: ["guide"],
+            agents: [{ ...guide, env: { PACKAGE_TOKEN: "vault-package" } }],
+            handlers: { answer },
+          },
+        ],
+      }),
+    }
+    return Effect.forEach(
+      Object.entries(layers),
+      ([which, layer]) =>
+        Effect.gen(function* () {
+          const { headers, request } = yield* creationClient
+          const r = yield* request("agents", { headers })
+          expect.soft([r.status, yield* json(r)], which).toEqual([500, internalError])
+        }).pipe(Effect.provide(layer)),
+      { concurrency: 1 },
+    )
+  })
+
   it.effect("answers 500 when the create's env classifies the new thread's agent_id", () =>
     Effect.gen(function* () {
       const { post } = yield* creationClient

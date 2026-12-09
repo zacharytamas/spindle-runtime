@@ -14,7 +14,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API design note rule 13: a stable identifier that holds a classified value refuses its record, so the read
 // answers 500 rather than send a changed id.
-class Unpublishable extends Data.TaggedError("Unpublishable") {}
+export class Unpublishable extends Data.TaggedError("Unpublishable") {}
 
 type Projector = Effect.Success<ReturnType<typeof threadProjector>>
 

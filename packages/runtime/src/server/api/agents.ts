@@ -5,10 +5,12 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { Unpublishable } from "#runtime/server/api/thread.ts"
 
 // Client API section 5 and design note rule 15: the creatable set, or its primary agents for primary=true. title falls
 // back to the name, and primary is false only when the definition sets primary: false. Rule 13: no thread reads the
-// list, so its labels are projected with the registry's declared secrets.
+// list, so its labels are projected with the registry's declared secrets, and a stable identifier that one would change
+// refuses the whole list.
 export const agentList = (primaryOnly: boolean) =>
   Effect.gen(function* () {
     const known = newSecrets()
@@ -18,6 +20,7 @@ export const agentList = (primaryOnly: boolean) =>
     for (const [id, agent] of (yield* Registry).facts.creatable) {
       const { name, title, description, icon, primary, sideA, sideB } = agent.value
       if (primaryOnly && primary === false) continue
+      if (text(id) !== id || text(name) !== name) return yield* new Unpublishable()
       agents.push({
         id,
         name,
