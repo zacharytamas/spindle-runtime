@@ -18,7 +18,7 @@ export class ServerLeased extends Data.TaggedError("ServerLeased")<{
   readonly startedAt: number
 }> {
   override get message() {
-    return `spindle serve in process ${this.pid}, started ${startedText(this.startedAt)}, holds this database. Use its HTTP routes, or stop that server first.`
+    return `the server in process ${this.pid}, started ${startedText(this.startedAt)}, holds this database. Use its HTTP routes, or stop that server first.`
   }
 }
 
