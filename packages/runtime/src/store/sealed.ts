@@ -108,14 +108,26 @@ const keyOf = (sql: SqlClient) => {
   return key
 }
 
+// Client API design note rule 37 (B2): a process epoch that rises before the SQL of every write that can change what a
+// thread's rows classify. Every environment and classification write seals first, and setAgent raises it itself.
+let epoch = 0
+export const classificationEpoch = () => epoch
+export const reclassifying = () => {
+  epoch += 1
+}
+
 // Rule 31: a fresh nonce for every seal, bound to the row's thread and name.
-export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: string) =>
-  seal(keyOf(sql), threadId, name, value)
+export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: string) => {
+  reclassifying()
+  return seal(keyOf(sql), threadId, name, value)
+}
 
 // Follow-up items 10 and 16: the classifications a tree's outstanding work needs, sealed on its root for their own
 // purpose (M4-3b fix round 1, F4), so neither this envelope nor a thread_env row's opens in the other's place.
-export const sealClassified = (sql: SqlClient, rootId: string, values: readonly string[]) =>
-  sealClassifications(keyOf(sql), rootId, JSON.stringify(values))
+export const sealClassified = (sql: SqlClient, rootId: string, values: readonly string[]) => {
+  reclassifying()
+  return sealClassifications(keyOf(sql), rootId, JSON.stringify(values))
+}
 
 // A root's classifications that do not open are a defect: the run that needs them must not start without them.
 export const openClassified = (sql: SqlClient, rootId: string, envelope: string): readonly string[] => {

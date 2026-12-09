@@ -16,7 +16,7 @@ import { HandleExpired, KeyNotWellFormed, loneSurrogate } from "#runtime/store/m
 import type { NewThread, Thread, ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { stored, text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
 import type { ThreadRow } from "#runtime/store/schema.ts"
-import { envRows, sealEnv } from "#runtime/store/sealed.ts"
+import { envRows, reclassifying, sealEnv } from "#runtime/store/sealed.ts"
 
 // A key-value write. A crossing's key and value are checked after the fence, with no yield before the commit, so the check
 // reads the full set as it is at that moment (design note rules C17 and C36, review finding 2).
@@ -225,6 +225,8 @@ export const makeThreadStore = (db: Database) => {
         }
         const encoded = yield* json("handoff arguments", args)
         const entry = handoffEntry && JSON.stringify(handoffEntry)
+        // Client API design note rule 37 (B2): a new identity reclassifies the thread's rows by declared name.
+        reclassifying()
         yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded}, handoff_entry = ${entry}
           WHERE id = ${threadId}`
         // Defect 19: a handoff ends the bootstrap requests the earlier agent left, even one back to the same agent.
