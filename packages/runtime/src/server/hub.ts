@@ -72,36 +72,49 @@ const admits = (filter: Filter, frame: Frame, createHooked: boolean) => {
   return filter.includeSilent || !(message.silent || (frame.kind === "draft" && createHooked))
 }
 
-// Client API section 16.1 item 2 and design note rule 13: a run status, projected with the thread's current secret set.
-export const statusFrame = Effect.fnUntraced(function* (threadId: string, { state, since, reason }: ThreadStatus) {
-  const project = yield* threadProjector(threadId)
+type Projector = Effect.Success<ReturnType<typeof threadProjector>>
+
+const statusText = (project: Projector, { state, since, reason }: ThreadStatus) => {
   const status = { state, since: microseconds(since), reason: typeof reason === "string" ? project.text(reason) : null }
   return JSON.stringify({ type: "thread_status", status })
-})
+}
+
+// Client API section 16.1 item 2 and design note rule 13: a run status, projected with the thread's current secret set.
+export const statusFrame = (threadId: string, status: ThreadStatus) =>
+  Effect.map(threadProjector(threadId), (project) => statusText(project, status))
 
 // Rule 34 and section 16.1 items 3, 4 and 8: a message record built as a read builds it at that change. A record whose
 // id holds a classified value is refused, as a read refuses its page, so no frame carries it.
-const messageFrame = (sql: SqlClient, row: FrameRow) =>
-  Effect.gen(function* () {
-    const [labeled] = yield* projected(sql)([toMessage(row)])
-    const project = yield* threadProjector(row.thread_id)
-    const data = labeled === undefined ? undefined : project.message(labeled)
+const messageFrame = (sql: SqlClient, row: FrameRow, project: Projector) =>
+  Effect.map(projected(sql)([toMessage(row)]), ([labeled]): Frame | undefined => {
+    const data = labeled && project.message(labeled)
     if (data === undefined) {
       return undefined
     }
     const frame = { type: "message_data", message_id: data.id, depth: data.depth, data }
-    return { kind: row.kind, message: data, text: JSON.stringify(frame) } satisfies Frame
-  }).pipe(
-    Effect.catchDefect(() => Effect.as(Effect.logWarning("a stream frame held a classified identifier"), undefined)),
-  )
+    return { kind: row.kind, message: data, text: JSON.stringify(frame) }
+  })
 
-const frameOf = (sql: SqlClient, row: FrameRow) =>
-  row.kind === "status"
-    ? Effect.map(statusFrame(row.thread_id, toStatus(row)), (serialized): Frame => ({
-        kind: "status",
-        text: serialized,
-      }))
-    : messageFrame(sql, row)
+// One drain projects each thread's frames with the secret set it read once. A frame that cannot be built is skipped and
+// the rest still go out (section 16.2 item 9).
+const framesOf = (sql: SqlClient) => {
+  const projectors = new Map<string, Projector>()
+  const projectorOf = (threadId: string) => {
+    const known = projectors.get(threadId)
+    return known
+      ? Effect.succeed(known)
+      : Effect.tap(threadProjector(threadId), (project) => Effect.sync(() => projectors.set(threadId, project)))
+  }
+  return (row: FrameRow) =>
+    Effect.flatMap(projectorOf(row.thread_id), (project) =>
+      row.kind === "status"
+        ? Effect.succeed<Frame | undefined>({ kind: "status", text: statusText(project, toStatus(row)) })
+        : messageFrame(sql, row, project),
+    ).pipe(
+      Effect.catch(() => Effect.as(Effect.logWarning("the stream hub could not build a frame"), undefined)),
+      Effect.catchDefect(() => Effect.as(Effect.logWarning("a stream frame held a classified identifier"), undefined)),
+    )
+}
 
 const readFrames = (sql: SqlClient) =>
   Effect.gen(function* () {
@@ -141,8 +154,9 @@ export const makeHub = (createHooked: boolean) => {
           concurrency: 1,
         }),
       )
+      const frameOf = framesOf(sql)
       for (const row of rows) {
-        const frame = yield* frameOf(sql, row)
+        const frame = yield* frameOf(row)
         if (frame !== undefined) {
           yield* deliver(row.thread_id, frame)
         }

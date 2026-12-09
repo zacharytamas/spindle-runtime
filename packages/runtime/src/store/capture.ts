@@ -69,8 +69,11 @@ const STATEMENTS = [
 export const installCapture = (sql: SqlClient) =>
   Effect.forEach(STATEMENTS, (statement) => sql.unsafe(statement), { concurrency: 1, discard: true })
 
-// Rule 30: a thread is watched while any connection holds it, from before its upgrade is accepted.
+// Rule 30: a thread is watched while any connection holds it, from before its upgrade is accepted. Unwatching drops the
+// frames no connection will take, so a later subscriber never receives them as history.
 export const setWatched = (sql: SqlClient, threadId: string, watching: boolean) =>
   watching
     ? sql`INSERT OR IGNORE INTO temp.watched (thread_id) VALUES (${threadId})`
-    : sql`DELETE FROM temp.watched WHERE thread_id = ${threadId}`
+    : sql`DELETE FROM temp.watched WHERE thread_id = ${threadId}`.pipe(
+        Effect.andThen(sql`DELETE FROM temp.frames WHERE thread_id = ${threadId}`),
+      )
