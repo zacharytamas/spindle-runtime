@@ -37,7 +37,7 @@ const directSetup = (
       return yield* new FlowEnded({
         threadId,
         flowId: run.flowId,
-        why: thread.terminated !== null ? "terminated" : "superseded",
+        why: thread.terminated === null ? "superseded" : "terminated",
       })
     }
     const agent = yield* loadAgent(thread.agentId, true)

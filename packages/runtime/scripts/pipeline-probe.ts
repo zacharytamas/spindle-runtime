@@ -152,14 +152,14 @@ const parse = (wire: Buffer) => {
     let body: { readonly size: number; readonly at: number; readonly whole: boolean }
     if (encoding !== undefined) {
       body = chunkedBody(wire, at)
-    } else if (length !== undefined) {
+    } else if (length === undefined) {
+      body = { size: wire.length - at, at: wire.length, whole: true }
+    } else {
       body = {
         size: Math.min(Number(length), wire.length - at),
         at: at + Number(length),
         whole: at + Number(length) <= wire.length,
       }
-    } else {
-      body = { size: wire.length - at, at: wire.length, whole: true }
     }
     at = body.at
     const framing = [length && `length ${length}`, encoding && `te ${encoding}`].filter(Boolean).join(" ")

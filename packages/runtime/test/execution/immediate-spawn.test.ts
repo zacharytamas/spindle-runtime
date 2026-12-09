@@ -829,14 +829,14 @@ for (const required of [false, true]) {
         const { id } = yield* createThread("assistant")
         const [child] = (yield* stateAtRest(id)).children
         const run = yield* sendMessage(String(child?.reference), "go")
-        if (!required) {
-          expect(JSON.stringify(provider.requests[0]?.messages[0])).toContain("Format=plain.")
-        } else {
+        if (required) {
           expect(provider.requests).toHaveLength(0)
           expect(run.outcome).toMatchObject({
             status: "failed",
             error: { message: expect.stringContaining("requiredSchema") },
           })
+        } else {
+          expect(JSON.stringify(provider.requests[0]?.messages[0])).toContain("Format=plain.")
         }
       }).pipe(Effect.provide(makeLayer(setup)))
     },
@@ -866,7 +866,7 @@ for (const source of ["same-name equality", "same-name substring", "manual run o
             { agent: "member", immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" } },
           ]),
           agent("member", "member_page"),
-          ...(!manual ? [{ ...agent("other", "member_page"), env: { LABEL: label, ABOUT: about } }] : []),
+          ...(manual ? [] : [{ ...agent("other", "member_page"), env: { LABEL: label, ABOUT: about } }]),
         ],
         prompts: [page("holder_page", { env: { LABEL: prefix + label, ABOUT: prefix + about } }), page("member_page")],
       }

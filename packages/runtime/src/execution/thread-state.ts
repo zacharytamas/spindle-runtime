@@ -287,7 +287,7 @@ const executionState = (record: ExecutionRecord, readHistory: () => Message[], c
   Object.defineProperty(state, "stoppedBy", {
     enumerable: true,
     get: () =>
-      record.run.stopAtBoundary() !== undefined ? (record.run.stoppedBy ?? otherSide(state.currentSide)) : undefined,
+      record.run.stopAtBoundary() === undefined ? undefined : (record.run.stoppedBy ?? otherSide(state.currentSide)),
   })
   return state
 }
