@@ -9691,5 +9691,25 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
+	},
+	{
+		"id": "specification:threads/client-api:17dfce39",
+		"page": "specification:threads/client-api",
+		"line": 96,
+		"section": "4. Stream Tickets",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "A client presents the ticket as the query parameter `ticket` on the WebSocket upgrade request."
+	},
+	{
+		"id": "specification:threads/client-api:d637ed61",
+		"page": "specification:threads/client-api",
+		"line": 437,
+		"section": "16.1 Server frames",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`thread_status` carries the thread's [run status](/0.2.0/specification/threads/execution-state#4-run-status)."
 	}
 ]

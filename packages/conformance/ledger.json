@@ -1203,9 +1203,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:6276e36c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > rejects a ticket as a bearer credential on HTTP routes",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > refuses another owner's thread and hides missing and tombstoned threads before upgrade"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:1018e374": {
@@ -1268,9 +1272,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:144d6193": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:3faec548": {
@@ -3153,9 +3159,11 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:83720726": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:8e022256": {
@@ -3201,9 +3209,14 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:653f5213": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses an anonymous upgrade with JSON",
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses plain HTTP with JSON",
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses h2c with a Spindle JSON error before upgrading",
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses a malformed key with a Spindle JSON error before upgrading"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1ea80aea": {
@@ -3252,51 +3265,75 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:cb8915ae": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > issues an authenticated no-store ticket for at most 60 seconds"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:76165de4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > rejects missing, non-normalized, out-of-prefix and non-stream pathnames with JSON"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:05456b1a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > refuses another owner's thread and hides missing and tombstoned threads before upgrade"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:addf6b15": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > burns the ticket on a raw trailing slash mismatch",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > burns the ticket on a raw encoded dot segment mismatch"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e9f2105f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > burns the ticket on a raw trailing slash mismatch"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:88e7aab4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > issues an authenticated no-store ticket for at most 60 seconds",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > expires by monotonic time across forward and backward wall-clock jumps"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:5a80f0da": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > evicts only the oldest of 33 unused tickets for one key",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > burns the ticket on a raw trailing slash mismatch",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > expires by monotonic time across forward and backward wall-clock jumps",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > checks the issuing key on consumption before the next poll"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c86417e2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > rejects a ticket as a bearer credential on HTTP routes"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:7039e594": {
@@ -3790,15 +3827,21 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:89edd5c2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses plain HTTP with JSON",
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses h2c with a Spindle JSON error before upgrading"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:2f26853f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > accepts concurrent bearer upgrades to one thread with versions 8 and 13",
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ec74a201": {
@@ -3826,9 +3869,11 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:4cb1d1f4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > projects the stored status into the first text frame of each connection"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:6fcdbb1d": {
@@ -3904,21 +3949,27 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:06170ebe": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c07bbddf": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:92083966": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > answers only the sender's exact text ping and leaves execution untouched"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b7a6d058": {
@@ -3934,15 +3985,23 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:a294b6e9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > rejects a ticket as a bearer credential on HTTP routes",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > refuses another owner's thread and hides missing and tombstoned threads before upgrade"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a3b04d2b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-handshake.test.ts > stream handshake > refuses an anonymous upgrade with JSON",
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > rejects missing, non-normalized, out-of-prefix and non-stream pathnames with JSON",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > maps a thread store failure to a fixed 500 envelope without exposing its text"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cd4fdfcf": {
@@ -8499,6 +8558,22 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > returns the exact entry, uses the run state alone and exposes the reason only for failure"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:17dfce39": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/stream-tickets.test.ts > stream tickets > authenticates a ticket with depth and reasoning as its owner exactly once"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:d637ed61": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > projects the stored status into the first text frame of each connection"
 		],
 		"reason": ""
 	}
