@@ -11,7 +11,7 @@ const rejected = [
   "const e = () => import(`./e.ts`)",
   "const f = () => import(`./f.ts`, {})",
   'const g = () => import(`../package.json`, { with: { type: "json" } })',
-  "const h = (x: string) =>\n  import(`./$" + "{\n    x\n  }.ts`)",
+  `const h = (x: string) =>\n  import(\`./\${\n    x\n  }.ts\`)`,
   "const i = () => import(`./i.ts` as string)",
   'const j = () => import("./" + "j.ts")',
   'const k = () => import(("./k.ts"))',
@@ -43,8 +43,8 @@ const Report = Schema.Struct({
   ),
 })
 
-// oxlint matches .oxlintrc.json overrides against paths under the config's root, so the scratch root mirrors the config.
-const lint = (sources: ReadonlyArray<string>, folder: string) =>
+// oxlint matches oxlint.config.ts overrides against paths under the config's root, so the scratch root mirrors the config.
+const lint = (sources: readonly string[], folder: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -53,7 +53,9 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
     const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
-    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(scratch, ".oxlintrc.json"))
+    yield* fs.copyFile(path.join(root, "oxlint.config.ts"), path.join(scratch, "oxlint.config.ts"))
+    // The config imports the Ultracite presets, which resolve from the repository's node_modules.
+    yield* fs.symlink(path.join(root, "node_modules"), path.join(scratch, "node_modules"))
     yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
       sources,
@@ -79,20 +81,20 @@ const lint = (sources: ReadonlyArray<string>, folder: string) =>
 describe("relative import ban", () => {
   it.effect("rejects every relative module path, however the import spells it", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/runtime/src/probe")).toEqual(rejected)
-      expect(yield* lint(rejected, "packages/conformance/src/probe")).toEqual(rejected)
+      expect(yield* lint(rejected, "packages/runtime/src/probe")).toStrictEqual(rejected)
+      expect(yield* lint(rejected, "packages/conformance/src/probe")).toStrictEqual(rejected)
     }),
   )
 
   it.effect("accepts package paths, bare packages, and a computed path held in a variable", () =>
     Effect.gen(function* () {
-      expect(yield* lint(allowed, "packages/runtime/src/probe")).toEqual([])
+      expect(yield* lint(allowed, "packages/runtime/src/probe")).toStrictEqual([])
     }),
   )
 
   it.effect("leaves the conformance fixtures alone, because Spindle loads them as user code", () =>
     Effect.gen(function* () {
-      expect(yield* lint(rejected, "packages/conformance/fixtures/probe")).toEqual([])
+      expect(yield* lint(rejected, "packages/conformance/fixtures/probe")).toStrictEqual([])
     }),
   )
 })

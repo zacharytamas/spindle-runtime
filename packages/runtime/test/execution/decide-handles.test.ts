@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { decide, defineTool, type ThreadState } from "@standardagents/spec"
+import { decide, defineTool } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expectTypeOf, vi } from "vitest"
@@ -47,10 +48,15 @@ const historyCheck = (state: ThreadState) =>
     ).map((method) => vi.spyOn(store, method))
     const result = yield* Effect.promise(() => attempt(() => state.decide(optionsFor(provider.factory))))
     const calls = reads.map((spy) => spy.mock.calls.length)
-    for (const spy of reads) spy.mockRestore()
-    expect(calls).toEqual(reads.map(() => 0))
-    expect(yield* snapshot(state.threadId)).toEqual(before)
-    expect({ result, requests: provider.requests.map(({ request: { signal: _, ...request } }) => request) }).toEqual({
+    for (const spy of reads) {
+      spy.mockRestore()
+    }
+    expect(calls).toStrictEqual(reads.map(() => 0))
+    expect(yield* snapshot(state.threadId)).toStrictEqual(before)
+    expect({
+      result,
+      requests: provider.requests.map(({ request: { signal: _, ...request } }) => request),
+    }).toStrictEqual({
       result: "done",
       requests: [requestFor()],
     })
@@ -65,7 +71,7 @@ describe("decision handles", () => {
         const { root, live } = yield* family
         const flow = yield* Effect.promise(() => hold.open(root))
         try {
-          expect([root.execution, live.execution]).toEqual([null, null])
+          expect([root.execution, live.execution]).toStrictEqual([null, null])
           for (const [kind, state] of [
             ["flow", flow.state],
             ["at rest", root],
@@ -107,7 +113,7 @@ describe("decision history", () => {
     it.effect(`leaves history, queued tools and run state alone ${kind}`, () => {
       const hold = heldFlow()
       const chat = new ScriptedProvider([])
-      const ran = vi.fn(async () => ok("ran"))
+      const ran = vi.fn<() => Promise<ToolResult>>(async () => ok("ran"))
       const sentinel = defineTool({ description: "Observe unintended tool execution", execute: ran })
       return Effect.gen(function* () {
         const root = yield* resting
@@ -124,10 +130,12 @@ describe("decision history", () => {
           )
           yield* historyCheck(flow?.state ?? root)
           expect(ran).not.toHaveBeenCalled()
-          expect(chat.requests).toEqual([])
+          expect(chat.requests).toStrictEqual([])
         } finally {
           flow?.release()
-          if (flow) yield* Effect.promise(() => flow.done)
+          if (flow) {
+            yield* Effect.promise(() => flow.done)
+          }
         }
       }).pipe(Effect.provide(makeLayer({ provider: chat, tools: { sentinel, hold: hold.tool } })))
     })

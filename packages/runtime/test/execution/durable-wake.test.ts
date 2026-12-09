@@ -53,7 +53,7 @@ const recoverOutsideAdmission = () =>
             BEGIN INSERT INTO successor_claims VALUES(NEW.flow_id); END`
       const before = yield* pending(id)
       const old = yield* row(id)
-      expect(old?.flow_id).toEqual(expect.any(String))
+      expect(old?.flow_id).toStrictEqual(expect.any(String))
       yield* polls
       expect((yield* row(id))?.flow_id).toBe(old?.flow_id)
       yield* holder.signal("SIGKILL")
@@ -115,15 +115,15 @@ describe("durable wake", () => {
   it.live(
     "a database poll delivers an at-rest admission behind a killed holder to exactly one successor",
     recoverOutsideAdmission,
-    45000,
+    45_000,
   )
 
   it.effect("a database poll starts outside work and leaves the capped flow's own queueMessage parked", parkAtCap)
 
   it.effect("a provider outage fails each woken admission once and no poll runs it again", () => {
     const down = { reject: new Error("provider unavailable") }
-    const entered = gate(),
-      release = gate()
+    const entered = gate()
+    const release = gate()
     const provider = new ScriptedProvider([
       down,
       async () => {
@@ -158,7 +158,7 @@ describe("durable wake", () => {
         { content: "first" },
         { content: "second" },
       ])
-      expect([first, second]).toEqual([1, 2].map((calls) => ({ calls, state: "failed" })))
+      expect([first, second]).toStrictEqual([1, 2].map((calls) => ({ calls, state: "failed" })))
     }).pipe(Effect.provide(server(":memory:", { provider }, { retries: 0 })))
   })
 })

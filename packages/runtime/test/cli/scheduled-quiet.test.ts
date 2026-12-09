@@ -11,7 +11,7 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import { listen, seed, shutdown } from "#runtime/test/server/live.ts"
 
 const commandQuiet = () =>
@@ -36,7 +36,7 @@ const commandQuiet = () =>
       "the alarm or the send's exit",
       Effect.map(acted(f, cmd.pid), (done) => done || exit.pollUnsafe() !== undefined),
     )
-    expect({ attempts: yield* attempts(f), exited: exit.pollUnsafe() !== undefined }).toEqual({
+    expect({ attempts: yield* attempts(f), exited: exit.pollUnsafe() !== undefined }).toStrictEqual({
       attempts: [{ pid: cmd.pid, key: f.key, flow: expect.any(String) }],
       exited: false,
     })
@@ -48,7 +48,7 @@ const commandQuiet = () =>
       ),
     ).toBe(true)
     expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
-    expect(yield* lease(f, first)).toEqual([])
+    expect(yield* lease(f, first)).toStrictEqual([])
     expect(yield* lease(f, future)).toEqual([{ flow_id: null }])
     expect(yield* lease(f, unopened)).toEqual([{ flow_id: null }])
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -78,9 +78,11 @@ const namedTimeout = () =>
     )
     expect(exit.pollUnsafe(), cmd.err.join("\n")).toBeDefined()
     expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
-    expect(yield* attempts(f)).toEqual([{ key: f.key, pid: cmd.pid, flow: expect.any(String) }])
-    expect(cmd.err.filter((line) => line.includes("Effect "))).toEqual(["spindle: Effect replies/alarm timed out."])
-    expect(yield* lease(f, id)).toEqual([])
+    expect(yield* attempts(f)).toStrictEqual([{ key: f.key, pid: cmd.pid, flow: expect.any(String) }])
+    expect(cmd.err.filter((line) => line.includes("Effect "))).toStrictEqual([
+      "spindle: Effect replies/alarm timed out.",
+    ])
+    expect(yield* lease(f, id)).toStrictEqual([])
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const cancel = (server: Effect.Success<ReturnType<typeof listen>>, thread: string, id: string, gated = false) =>
@@ -96,16 +98,16 @@ const cancelAtBoundary = () =>
     const scanner = yield* listen(f)
     const later = ((yield* Clock.currentTimeMillis) + 86_400_000) * 1000
     const cancelled = yield* schedule(f, { due: later })
-    expect(yield* cancel(scanner, f.thread, cancelled)).toEqual({ status: 200, body: true })
-    expect(yield* lease(f, cancelled)).toEqual([])
+    expect(yield* cancel(scanner, f.thread, cancelled)).toStrictEqual({ status: 200, body: true })
+    expect(yield* lease(f, cancelled)).toStrictEqual([])
     const claimed = yield* schedule(f, { hold: true })
     yield* observe("the claimed alarm", acted(f, scanner.cli.pid))
-    expect(yield* cancel(scanner, f.thread, claimed)).toEqual({ status: 200, body: false })
+    expect(yield* cancel(scanner, f.thread, claimed)).toStrictEqual({ status: 200, body: false })
     expect(yield* lease(f, claimed)).toEqual([{ flow_id: expect.any(String) }])
     yield* touch(f.at(`finish-${scanner.cli.pid}`))
     yield* waitForReceipt(f, claimed)
     yield* shutdown(scanner.cli, f.db)
-    expect((yield* attempts(f)).map((r) => r.key)).toEqual([f.key])
+    expect((yield* attempts(f)).map((r) => r.key)).toStrictEqual([f.key])
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 const raceRemoval = () =>
@@ -121,14 +123,15 @@ const raceRemoval = () =>
       Effect.gen(function* () {
         yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
         yield* touch(f.at("cancel-go"))
-        yield* Effect.sleep("300 millis") // Leave a control tick ready alongside the cancellation.
+        // Leave a control tick ready alongside the cancellation.
+        yield* Effect.sleep("300 millis")
       }),
     )
     const answer = yield* Fiber.join(request)
-    expect(answer).toEqual({ status: 200, body: expect.any(Boolean) })
+    expect(answer).toStrictEqual({ status: 200, body: expect.any(Boolean) })
     yield* waitForReceipt(f, id)
     yield* shutdown(scanner.cli, f.db)
-    expect((yield* attempts(f)).map((r) => r.key)).toEqual(answer.body ? [] : [f.key])
+    expect((yield* attempts(f)).map((r) => r.key)).toStrictEqual(answer.body ? [] : [f.key])
   }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 describe("scheduled effect commands", () => {

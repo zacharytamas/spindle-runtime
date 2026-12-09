@@ -1,9 +1,11 @@
 import { Effect } from "effect"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import { external, type NewMessage } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { NewMessage } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { credential, type Options, open } from "#runtime/test/server/app.ts"
+import { credential, open } from "#runtime/test/server/app.ts"
+import type { Options } from "#runtime/test/server/app.ts"
 
 export const client = Effect.fn(function* (options: Options = {}) {
   const app = yield* open({ prefix: "/api", ...options })

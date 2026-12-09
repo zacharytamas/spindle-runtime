@@ -12,7 +12,9 @@ const snapshot = (sql: SqlClient) =>
   Effect.gen(function* () {
     const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`
     const rows: Record<string, unknown> = {}
-    for (const { name } of tables) rows[name] = yield* sql`SELECT * FROM ${sql(name)}`
+    for (const { name } of tables) {
+      rows[name] = yield* sql`SELECT * FROM ${sql(name)}`
+    }
     return rows
   })
 const open = (db: string, key: string) => ThreadStore.pipe(Effect.provide(opened(db, key)))
@@ -27,20 +29,21 @@ describe("server lease format boundary", () => {
         const key = randomKey()
         yield* open(db, key)
         const before = yield* raw(db, snapshot)
-        for (const attempt of [1, 2])
+        for (const attempt of [1, 2]) {
           expect([attempt, yield* Effect.flip(preLease(db))]).toMatchObject([
             attempt,
             {
               _tag: "MigrationError",
               kind: "Failed",
               message: 'Migration "1_threads" failed',
-              cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/i) } } },
+              cause: { reason: { cause: { message: expect.stringMatching(/table threads already exists/iu) } } },
             },
           ])
+        }
         expect(yield* raw(db, snapshot)).toEqual({ ...before, spindle_migrations: [] })
         yield* open(db, key)
         expect(yield* raw(db, (sql) => sql`SELECT max(migration_id) AS latest FROM spindle_schema_migrations`)).toEqual(
-          [{ latest: 27 }],
+          [{ latest: 28 }],
         )
       }),
     ),
@@ -64,6 +67,7 @@ describe("server lease format boundary", () => {
           { migration_id: 25, name: "owners" },
           { migration_id: 26, name: "message_order" },
           { migration_id: 27, name: "listing" },
+          { migration_id: 28, name: "client_send" },
         ])
         expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name = 'spindle_migrations'`)).toEqual(
           [],

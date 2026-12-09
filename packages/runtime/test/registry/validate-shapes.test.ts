@@ -21,13 +21,13 @@ const validateFixture = (name: string) => fixture(name).pipe(Effect.flatMap(vali
 
 const location = (issue: Issue) => (issue.path === "" ? issue.file : `${issue.file}:${issue.path}`)
 
-const located = (issues: ReadonlyArray<Issue>) => issues.map((issue) => `${location(issue)} ${issue.severity}`).sort()
+const located = (issues: readonly Issue[]) => issues.map((issue) => `${location(issue)} ${issue.severity}`).toSorted()
 
 const error = (at: string) => `${at} error`
 
-type Case = readonly [title: string, fixture: string, expected: ReadonlyArray<string>]
+type Case = readonly [title: string, fixture: string, expected: readonly string[]]
 
-const shapes: ReadonlyArray<Case> = [
+const shapes: readonly Case[] = [
   [
     // prompts.md:26 types includeChat as boolean. Neighbors: includeChat true and false.
     "rejects an includeChat that is not a boolean and accepts true and false",
@@ -138,13 +138,14 @@ const shapes: ReadonlyArray<Case> = [
 ]
 
 describe("validate shapes", () => {
-  for (const [title, name, expected] of shapes)
+  for (const [title, name, expected] of shapes) {
     it.effect(title, () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture(`invalid/${name}`)
-        expect(located(issues)).toEqual([...expected].sort())
+        expect(located(issues)).toStrictEqual([...expected].toSorted())
       }).pipe(Effect.provide(PlatformLive)),
     )
+  }
 
   // packaging.md:168, 180, and 199-200 give package.json and __meta each a list of the callable entry agents. No
   // sentence makes a disagreement an error, so the test asks only that it be reported at the field and leaves the
@@ -152,7 +153,7 @@ describe("validate shapes", () => {
   it.effect("reports a package.json entryAgents list that disagrees with __meta.entryAgents", () =>
     Effect.gen(function* () {
       const { issues } = yield* validateFixture("invalid/entry-agents-disagree")
-      expect(issues.map(location)).toEqual([
+      expect(issues.map(location)).toStrictEqual([
         "agents/packed/standardagent-disagree/package.json:standardagent.entryAgents",
       ])
     }).pipe(Effect.provide(PlatformLive)),
@@ -166,13 +167,13 @@ describe("validate messages", () => {
   it.effect("reports an error message shaped like word: text as a message and not as a field path", () =>
     Effect.gen(function* () {
       const { issues } = yield* validateFixture("invalid/colon-message")
-      expect(located(issues)).toEqual(
+      expect(located(issues)).toStrictEqual(
         [
           error("agents/agents/gate.ts:maxSessionTurns"),
           error("agents/agents/gate.ts:sideB"),
           error("agents/packed/standardagent-colon/index.js:tools.lookup"),
           error("agents/tools/flaky.ts"),
-        ].sort(),
+        ].toSorted(),
       )
       const message = (file: string) => issues.find((issue) => location(issue) === file)?.message
       expect(message("agents/tools/flaky.ts")).toContain("timeout: the upstream did not answer")
@@ -199,7 +200,7 @@ describe("validate messages", () => {
       yield* fs.symlink("../shared/lookup.ts", path.join(root, "agents", "tools", "linked.ts"))
       yield* fs.symlink("./missing-target.ts", path.join(root, "agents", "tools", "dangling.ts"))
       const { issues } = yield* validateRoot(root)
-      expect(located(issues)).toEqual([error("agents/tools/dangling.ts")])
+      expect(located(issues)).toStrictEqual([error("agents/tools/dangling.ts")])
       const [broken] = issues
       expect(broken?.message).toContain("dangling.ts")
       expect(broken?.message).not.toContain(runtime)
@@ -222,7 +223,7 @@ describe("validate messages", () => {
         path.join(root, "node_modules", "@standardagents", "spec"),
       )
       const report = yield* validateRoot(root)
-      expect(located(report.issues)).toEqual([
+      expect(located(report.issues)).toStrictEqual([
         error("agents/tools/json_schema_args.ts:args"),
         error("agents/tools/string_args.ts:args"),
       ])

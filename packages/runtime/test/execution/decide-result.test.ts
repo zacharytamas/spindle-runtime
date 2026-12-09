@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { DecisionResult } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
 import { attempt } from "#conformance/scenarios/harness.ts"
-import { type DecisionStep, ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
+import type { DecisionStep } from "#conformance/ScriptedDecisionProvider.ts"
 import { PLAIN_DEPTH } from "#runtime/execution/decide-receipt.ts"
 import {
   adapter,
@@ -13,6 +14,8 @@ import {
   resting,
 } from "#runtime/test/execution/decide-fixtures.ts"
 
+const field = (value: unknown, key: string) => (Predicate.hasProperty(value, key) ? value[key] : undefined)
+
 const misanswered = ["DecisionFailed", "The decision provider returned a result that does not answer the request"]
 
 // Fix round 1, F8: a provider is in-process code, so it can return any shape. Each of these misanswers the request.
@@ -20,7 +23,7 @@ const raw =
   (value: unknown): DecisionStep =>
   () =>
     value as DecisionResult
-function malformedResults(): Record<string, DecisionStep> {
+const malformedResults = (): Record<string, DecisionStep> => {
   const result = answer()
   const { route, grade, ready } = result.answers
   const answers = (given: Record<string, unknown>) => raw({ ...result, answers: given })
@@ -42,7 +45,7 @@ function malformedResults(): Record<string, DecisionStep> {
 
 // Fix round 2, F8: the recheck's results that fulfilled the typed API with missing or non-numeric counts, or with maps
 // that describe no choice or level of the question, and a legend description that is not decision context.
-function offSchemaResults(): Record<string, DecisionStep> {
+const offSchemaResults = (): Record<string, DecisionStep> => {
   const result = answer()
   const { route, grade, ready } = result.answers
   const answers = (given: Record<string, unknown>) => raw({ ...result, answers: given })
@@ -82,14 +85,15 @@ describe("decision result", () => {
       const cases = malformedResults()
       const outcomes = yield* Effect.promise(async () => {
         const seen: Record<string, unknown> = {}
-        for (const [name, step] of Object.entries(cases))
+        for (const [name, step] of Object.entries(cases)) {
           seen[name] = await state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)).then(
             () => "done",
-            (error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")],
+            (error: unknown) => [field(error, "_tag"), field(error, "message")],
           )
+        }
         return seen
       })
-      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
+      expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, misanswered])))
     }).pipe(Effect.provide(decisionLayer)),
   )
 
@@ -112,7 +116,7 @@ describe("decision result", () => {
           } as never)
           .then(
             () => "done",
-            (error: unknown) => Reflect.get(Object(error), "_tag"),
+            (error: unknown) => field(error, "_tag"),
           )
       const outcomes = yield* Effect.promise(async () => ({
         emptyWithAnswers: await call({}, result.answers),
@@ -121,7 +125,7 @@ describe("decision result", () => {
         protoIncomplete: await call(asked, proto("")),
       }))
       expect(Object.hasOwn(asked, "__proto__")).toBe(true)
-      expect(outcomes).toEqual({
+      expect(outcomes).toStrictEqual({
         emptyWithAnswers: "DecisionFailed",
         emptyWithNone: "done",
         protoComplete: "done",
@@ -136,11 +140,12 @@ describe("decision result", () => {
       const cases = offSchemaResults()
       const outcomes = yield* Effect.promise(async () => {
         const seen: Record<string, unknown> = {}
-        for (const [name, step] of Object.entries(cases))
+        for (const [name, step] of Object.entries(cases)) {
           seen[name] = await attempt(() => state.decide(optionsFor(new ScriptedDecisionProvider([step]).factory)))
+        }
         return seen
       })
-      expect(outcomes).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
+      expect(outcomes).toStrictEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, "DecisionFailed"])))
     }).pipe(Effect.provide(decisionLayer)),
   )
 
@@ -159,7 +164,7 @@ describe("decision result", () => {
       const returned = yield* Effect.promise(() =>
         Promise.all(given.map((result) => state.decide(optionsFor(new ScriptedDecisionProvider([result]).factory)))),
       )
-      expect(returned).toEqual(given)
+      expect(returned).toStrictEqual(given)
     }).pipe(Effect.provide(decisionLayer)),
   )
 
@@ -175,14 +180,16 @@ describe("decision result", () => {
       })
       const consumed = adapter((request) => {
         const { grade } = request.questions
-        if (grade?.type === "score") grade.levels.splice(0)
+        if (grade?.type === "score") {
+          grade.levels.splice(0)
+        }
         return answer()
       })
       const outcomes = yield* Effect.promise(async () => ({
         added: await attempt(() => state.decide(optionsFor(added))),
         consumed: await state.decide(optionsFor(consumed)).catch((error: unknown) => error),
       }))
-      expect(outcomes).toEqual({ added: "DecisionFailed", consumed: answer() })
+      expect(outcomes).toStrictEqual({ added: "DecisionFailed", consumed: answer() })
     }).pipe(Effect.provide(decisionLayer)),
   )
 
@@ -194,7 +201,9 @@ describe("decision result", () => {
       const state = yield* resting
       const nested = (levels: number) => {
         let value: unknown = "public"
-        for (let level = 0; level < levels; level++) value = [value]
+        for (let level = 0; level < levels; level++) {
+          value = [value]
+        }
         return value
       }
       const result = answer()
@@ -209,13 +218,14 @@ describe("decision result", () => {
         answer(),
       ])
       const outcomes = yield* Effect.promise(async () => {
-        const seen: Array<unknown> = []
-        for (let call = 0; call < 4; call++)
+        const seen: unknown[] = []
+        for (let call = 0; call < 4; call++) {
           seen.push(
             await state
               .decide(optionsFor(provider.factory))
-              .catch((error: unknown) => [Reflect.get(Object(error), "_tag"), Reflect.get(Object(error), "message")]),
+              .catch((error: unknown) => [field(error, "_tag"), field(error, "message")]),
           )
+        }
         return seen
       })
       const notPlain = ["DecisionFailed", "The decision provider returned a value that is not plain JSON data"]

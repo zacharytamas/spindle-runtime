@@ -21,7 +21,7 @@ const slots = {
   baseUrl: { type: "url", defaultEnv: "FIXTURE_DECISION_URL", required: true, overridable: true },
 } satisfies ProviderConfigSlots
 
-function threadCredentials() {
+const threadCredentials = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer(), answer()])
   provider.factory.configSlots = slots
   return Effect.gen(function* () {
@@ -43,7 +43,7 @@ function threadCredentials() {
     expect({
       calls,
       routes: provider.requests.map(({ request, config }) => [request.context, config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["done", "done", "done"],
       routes: [
         ["first", endpoints[0], "fixture-first-credential"],
@@ -54,7 +54,7 @@ function threadCredentials() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
-function liveSlots() {
+const liveSlots = () => {
   const env = { FIXTURE_DECISION_KEY: "fixture-startup-value", FIXTURE_DECISION_URL: "https://instance.invalid" }
   const chat = new ScriptedProvider([])
   chat.factory.configSlots = slots
@@ -78,7 +78,7 @@ function liveSlots() {
     expect({
       calls,
       credentials: provider.requests.map(({ config, request }) => [config.apiKey, request.context]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["done", "done"],
       credentials: [
         ["fixture-live-one", "[redacted]"],
@@ -87,7 +87,7 @@ function liveSlots() {
     })
     for (const { config } of provider.requests) {
       expect(config.baseUrl).toBe(env.FIXTURE_DECISION_URL)
-      const fetch = config.fetch
+      const { fetch } = config
       expect.assert(fetch)
       expect(yield* Effect.promise(async () => (await fetch("data:,unmodified")).text())).toBe("fixture transport")
     }
@@ -97,7 +97,7 @@ function liveSlots() {
   )
 }
 
-function mixedScopes() {
+const mixedScopes = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer(), answer()])
   provider.factory.configSlots = {
     ...slots,
@@ -137,7 +137,7 @@ function mixedScopes() {
         config.apiKey,
         config.signingKey,
       ]),
-    }).toEqual({
+    }).toStrictEqual({
       calls: ["SetupError", "SetupError", "done", "SetupError"],
       configs: [
         ["https://thread.invalid", "https://thread-upload.invalid", "fixture-local-credential", "fixture-local-signer"],
@@ -148,7 +148,7 @@ function mixedScopes() {
 
 // Fix round 1, F2: the configuration provider the CLI installs reads the process at the call, so a decision slot gets a
 // value that changed after startup.
-function processRotation() {
+const processRotation = () => {
   const name = "SPINDLE_FIXTURE_DECISION_TIMEOUT"
   const provider = new ScriptedDecisionProvider([answer(), answer()])
   provider.factory.configSlots = { timeout: { type: "number", defaultEnv: name, required: true } }
@@ -159,7 +159,7 @@ function processRotation() {
       variable.set(value)
       yield* Effect.promise(() => state.decide(optionsFor(provider.factory)))
     }
-    expect(provider.requests.map(({ config }) => config.timeout)).toEqual([101, 202])
+    expect(provider.requests.map(({ config }) => config.timeout)).toStrictEqual([101, 202])
   }).pipe(
     Effect.ensuring(Effect.sync(variable.restore)),
     Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { configProvider: commandEnvironment })),
@@ -168,7 +168,7 @@ function processRotation() {
 
 // Fix round 1, F7: a caller that repoints a reused options object while a call waits leaves that call with the factory
 // it was given, configured by that factory's own slots.
-function reusedOptions() {
+const reusedOptions = () => {
   const first = new ScriptedDecisionProvider([answer()])
   first.factory.configSlots = { timeout: { type: "number", defaultEnv: "FIXTURE_DECISION_WAIT", default: 100 } }
   const second = new ScriptedDecisionProvider([answer()])
@@ -201,17 +201,19 @@ function reusedOptions() {
       resume.release()
       spy.mockRestore()
     }
-    expect({ first: first.requests.map(({ config }) => config.timeout), second: second.requests.length }).toEqual({
-      first: [100],
-      second: 0,
-    })
+    expect({ first: first.requests.map(({ config }) => config.timeout), second: second.requests.length }).toStrictEqual(
+      {
+        first: [100],
+        second: 0,
+      },
+    )
   }).pipe(Effect.provide(decisionLayer))
 }
 
 // Fix round 2, F7: every handle takes what a call needs from its options at the call. A relayed handle's call made
 // before its gate does not see the factory, the model or the questions its caller sets on the reused options next, and
 // neither does a local one see an edit inside the questions.
-function editedOptions() {
+const editedOptions = () => {
   const first = new ScriptedDecisionProvider([answer(), answer()])
   const second = new ScriptedDecisionProvider([answer(), answer()])
   return Effect.gen(function* () {
@@ -229,7 +231,7 @@ function editedOptions() {
       sent,
       requests: first.requests.map(({ request }) => [request.model, request.questions.route]),
       second: second.requests.length,
-    }).toEqual({
+    }).toStrictEqual({
       sent: ["done", "done"],
       requests: Array.from({ length: 2 }, () => ["fixture-model", requestFor().questions.route]),
       second: 0,
@@ -265,7 +267,7 @@ const propagatedCopies = (root: ThreadState, own: ThreadState, decide: (state: T
     return { allInherited, childDestination, reassigned, inheritedDestination: await decide(own) }
   })
 
-function ancestorCopies() {
+const ancestorCopies = () => {
   const { provider, decide } = ancestorProvider()
   return Effect.gen(function* () {
     const { root, own } = yield* family
@@ -281,7 +283,7 @@ function ancestorCopies() {
       propagated,
       transferred,
       routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       propagated: {
         allInherited: "done",
         childDestination: "SetupError",
@@ -331,7 +333,7 @@ const transferPairs = (decide: (state: ThreadState) => Promise<string>) =>
   })
 
 // A credential whose origin cannot be told, as a legacy row's or one an older process wrote, pairs with no destination.
-function unknownOrigin() {
+const unknownOrigin = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer()])
   provider.factory.configSlots = slots
   return Effect.gen(function* () {
@@ -342,7 +344,7 @@ function unknownOrigin() {
     const known = yield* Effect.promise(decide)
     const sql = yield* SqlClient
     yield* sql`UPDATE thread_env SET origin = NULL WHERE thread_id = ${state.threadId} AND name = ${KEY_NAME}`
-    expect({ known, unknown: yield* Effect.promise(decide), sent: provider.requests.length }).toEqual({
+    expect({ known, unknown: yield* Effect.promise(decide), sent: provider.requests.length }).toStrictEqual({
       known: "done",
       unknown: "SetupError",
       sent: 1,
@@ -350,7 +352,7 @@ function unknownOrigin() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
-function originPairs() {
+const originPairs = () => {
   const provider = new ScriptedDecisionProvider(Array.from({ length: 6 }, answer))
   provider.factory.configSlots = slots
   const decide = (state: ThreadState) => attempt(() => state.decide(optionsFor(provider.factory)))
@@ -362,7 +364,7 @@ function originPairs() {
       ancestors,
       transfers,
       routes: provider.requests.map(({ config }) => [config.baseUrl, config.apiKey]),
-    }).toEqual({
+    }).toStrictEqual({
       ancestors: {
         parentAtParent: "SetupError",
         parentAtChild: "SetupError",
@@ -428,7 +430,7 @@ describe("decision provider", () => {
           ),
         )
       }
-      expect({ calls, decision: decision.requests, chat: chat.requests }).toEqual({
+      expect({ calls, decision: decision.requests, chat: chat.requests }).toStrictEqual({
         calls: ["SetupError", "SetupError", "SetupError"],
         decision: [],
         chat: [],

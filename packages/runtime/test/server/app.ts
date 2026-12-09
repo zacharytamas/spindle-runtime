@@ -1,16 +1,21 @@
 import type { ThreadUser } from "@standardagents/spec"
-import { Effect, Layer, Logger, type Scope } from "effect"
-import { HttpEffect, type HttpServerRequest, type HttpServerResponse } from "effect/http"
+import { Effect, Layer, Logger } from "effect"
+import type { Scope } from "effect"
+import { HttpEffect } from "effect/http"
+import type { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
-import { layer, type ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { layer } from "#runtime/execution/ThreadSupervisor.ts"
+import type { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
-export const fixture = decodeURIComponent(new URL("../../../conformance/fixtures/endpoints", import.meta.url).pathname)
+export const endpointFixture = decodeURIComponent(
+  new URL("../../../conformance/fixtures/endpoints", import.meta.url).pathname,
+)
 type Services = Registry | ThreadSupervisor | Stores | SqlClient
 export interface Options {
   readonly prefix?: string
@@ -19,9 +24,9 @@ export interface Options {
   readonly policy?: (caller: ThreadUser, thread: Thread) => boolean
 }
 
-export const appLayer = (logs: string[] = [], root = fixture) =>
+export const appLayer = (logs: string[] = [], project: string | ReturnType<typeof Registry.layer> = endpointFixture) =>
   layer({}, { scanScope: "database" }).pipe(
-    Layer.provideMerge(Layer.merge(inMemory, Registry.layer(root))),
+    Layer.provideMerge(Layer.merge(inMemory, typeof project === "string" ? Registry.layer(project) : project)),
     Layer.provideMerge(PlatformLive),
     Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))])),
   )

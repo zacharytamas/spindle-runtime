@@ -5,11 +5,13 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
 
-const sqlitePackagesLoaded = vi.hoisted((): Array<string> => [])
+const sqlitePackagesLoaded = vi.hoisted((): string[] => [])
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- no-restricted-imports forbids importing platform SQLite packages outside platform/
 vi.mock("@effect/sql-sqlite-node", (importOriginal) => {
   sqlitePackagesLoaded.push("node")
   return importOriginal()
 })
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- no-restricted-imports forbids importing platform SQLite packages outside platform/
 vi.mock("@effect/sql-sqlite-bun", (importOriginal) => {
   sqlitePackagesLoaded.push("bun")
   return importOriginal()
@@ -23,9 +25,9 @@ describe("platform", () => {
 
   it.effect("loads the SQLite package only when SqliteLive builds", () =>
     Effect.gen(function* () {
-      expect(loadedAtImport).toEqual([])
+      expect(loadedAtImport).toStrictEqual([])
       yield* Layer.build(SqliteLive({ filename: ":memory:" }))
-      expect(sqlitePackagesLoaded).toEqual([platformName])
+      expect(sqlitePackagesLoaded).toStrictEqual([platformName])
     }),
   )
 

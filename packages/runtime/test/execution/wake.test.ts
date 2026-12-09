@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -30,10 +31,10 @@ import { sealedFor } from "#runtime/test/store/env-rows.ts"
 it.effect(
   "decision 6 the creating supervisor initializes its child under its own flow before taking the first entry",
   () => {
-    const entered = gate(),
-      release = gate()
-    const delivering = gate(),
-      commit = gate()
+    const entered = gate()
+    const release = gate()
+    const delivering = gate()
+    const commit = gate()
     let history: unknown
     let active = false
     const hook = defineHook({
@@ -57,7 +58,7 @@ it.effect(
         return m
       },
     })
-    const layer = treeSetup(
+    const { layer } = treeSetup(
       {},
       {
         agents: [
@@ -70,14 +71,14 @@ it.effect(
         ],
         hooks: [hook, delivery],
       },
-    ).layer
+    )
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const ref = yield* createChild(id, "asker")
       const supervisor = yield* ThreadSupervisor
       try {
         yield* Effect.promise(() => entered.opened)
-        expect(history).toEqual([])
+        expect(history).toStrictEqual([])
         expect(active).toBe(true)
         expect(yield* row(ref)).toMatchObject({
           holder_id: supervisor.holderId,
@@ -90,25 +91,26 @@ it.effect(
       try {
         yield* Effect.promise(() => delivering.opened)
         expect(yield* row(ref)).toMatchObject({ initialized_at: expect.any(Number) })
-        expect((yield* storedMessages(ref)).messages).toEqual([])
+        expect((yield* storedMessages(ref)).messages).toStrictEqual([])
       } finally {
         commit.release()
       }
       yield* settled(ref)
       const thread = yield* row(ref)
       const [first] = (yield* storedMessages(ref)).messages
-      expect(thread?.initialized_at).toEqual(expect.any(Number))
+      expect(thread?.initialized_at).toStrictEqual(expect.any(Number))
       expect(first?.created_at).toBeGreaterThanOrEqual(Number(thread?.initialized_at))
       expect(first).toMatchObject({ role: "user", metadata: { forwarded_from: id } })
     }).pipe(Effect.provide(layer))
   },
 )
+
 for (const wake of [true, false]) {
   it.effect(
     `decision 6 max_session_turns ${wake ? "reclaims a forwarded message" : "leaves an own-thread human message queued"}`,
     () => {
-      const entered = gate(),
-        release = gate()
+      const entered = gate()
+      const release = gate()
       const secondTurn = gate()
       const setup = treeSetup(
         {
@@ -145,11 +147,11 @@ for (const wake of [true, false]) {
         const sql = yield* SqlClient
         try {
           yield* Effect.promise(() => entered.opened)
-          if (wake)
+          if (wake) {
             expect(
               yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "again" }),
             ).toMatchObject({ status: "success" })
-          else {
+          } else {
             // Server rule 22: an admission from outside the thread's flow wakes it, even at a turn boundary. Only the
             // run's own flow leaves its message for the next trigger.
             const { flowId } = yield* RunStore.use((runs) => runs.senderState(ref, 0))
@@ -162,12 +164,16 @@ for (const wake of [true, false]) {
           release.release()
         }
         yield* settled(ref)
-        if (wake) yield* Effect.promise(() => secondTurn.opened)
+        if (wake) {
+          yield* Effect.promise(() => secondTurn.opened)
+        }
         yield* settled(ref)
         expect(yield* row(ref)).toMatchObject({ run_reason: "max_session_turns" })
         const messages = yield* sql`SELECT flow_id FROM messages WHERE thread_id=${ref} AND role='user' ORDER BY seq`
         expect(messages).toHaveLength(wake ? 2 : 1)
-        if (wake) expect(messages[1]?.flow_id).not.toBe(messages[0]?.flow_id)
+        if (wake) {
+          expect(messages[1]?.flow_id).not.toBe(messages[0]?.flow_id)
+        }
         expect(yield* sql`SELECT wake FROM queue WHERE thread_id=${ref}`).toEqual(wake ? [] : [{ wake: 0 }])
       }).pipe(Effect.provide(setup.layer))
     },
@@ -183,7 +189,9 @@ for (const failure of ["initialization", "setup"]) {
         hook: "after_thread_created",
         execute: async () => {
           attempts++
-          if (failure === "initialization" && attempts === 1) throw new Error("broken initialization")
+          if (failure === "initialization" && attempts === 1) {
+            throw new Error("broken initialization")
+          }
         },
       })
       const agent = defineAgent({
@@ -210,26 +218,30 @@ for (const failure of ["initialization", "setup"]) {
           run_state: "failed",
           run_reason: "fatal_error",
         })
-        expect((yield* storedMessages(ref)).messages).toEqual([])
+        expect((yield* storedMessages(ref)).messages).toStrictEqual([])
         expect(yield* sql`SELECT wake,disposition FROM queue WHERE thread_id=${ref}`).toEqual([
           { wake: 1, disposition: "pending" },
         ])
-        for (let n = 0; n < 10; n++) yield* TestClock.adjust("250 millis")
+        for (let n = 0; n < 10; n++) {
+          yield* TestClock.adjust("250 millis")
+        }
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(1)
-        if (failure === "setup") yield* sql`UPDATE threads SET agent_id='notes' WHERE id=${ref}`
+        if (failure === "setup") {
+          yield* sql`UPDATE threads SET agent_id='notes' WHERE id=${ref}`
+        }
         yield* settled(id)
         yield* invoke(id, "subagent_message", { agent: "asker", reference: ref, content: "retry" })
         yield* settled(ref)
         expect(yield* sql`SELECT thread_id FROM starts WHERE thread_id=${ref}`).toHaveLength(2)
         expect(yield* row(ref)).toMatchObject({ start_failed_at: null, run_state: "idle" })
-        expect((yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual([
-          '{"topic":"tides"}',
-          "retry",
-        ])
+        expect(
+          (yield* storedMessages(ref)).messages.filter((m) => m.role === "user").map((m) => m.content),
+        ).toStrictEqual(['{"topic":"tides"}', "retry"])
       }).pipe(Effect.provide(layer))
     },
   )
 }
+
 it.effect("decision 6 the first control poll claims obligations only in an opened tree", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadStore
@@ -250,12 +262,14 @@ it.effect("decision 6 the first control poll claims obligations only in an opene
     expect(yield* sql`SELECT thread_id FROM queue WHERE wake=1`).toEqual([{ thread_id: unrelated.id }])
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
 const pendingWake = (threadId: string) =>
   SqlClient.use(
     (sql) =>
       sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${threadId},'message','{"role":"user","content":"pending"}',0,1)`,
   )
 const contents = (threadId: string) => Effect.map(storedMessages(threadId), (r) => r.messages.map((m) => m.content))
+
 it.effect("decision 6 every control poll claims an opened tree's obligation once its remote holder is gone", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadStore
@@ -281,6 +295,7 @@ it.effect("decision 6 every control poll claims an opened tree's obligation once
     expect(yield* Fiber.join(waiting)).toBe(0)
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
 // Fix round 1: a stop holds only what it stopped, so the Ctrl-C here stops the root's running send.
 it.effect(
   "decision 6 a human send after a Ctrl-C lets the next control poll claim the opened tree's obligation",
@@ -315,9 +330,10 @@ it.effect(
     }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: [held, { text: "lead reply" }] } } }).layer))
   },
 )
+
 it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entry that no claim starts", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const relay = defineTool({
     description: "Queue to the child after the stop",
     execute: async (s: ThreadState) => {
@@ -349,7 +365,9 @@ it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entr
     }
     yield* Fiber.join(run)
     yield* settled(ref)
-    for (let n = 0; n < 4; n++) yield* TestClock.adjust("250 millis")
+    for (let n = 0; n < 4; n++) {
+      yield* TestClock.adjust("250 millis")
+    }
     expect(yield* contents(ref)).not.toContain("late")
     const sql = yield* SqlClient
     expect(yield* sql`SELECT wake,disposition FROM queue WHERE thread_id=${ref}`).toEqual([
@@ -358,9 +376,10 @@ it.effect("decision 5 after the first Ctrl-C a tool in flight admits a wake entr
     expect(yield* supervisor.awaitQuiet(id)).toBe(1)
   }).pipe(Effect.provide(layer))
 })
+
 it.effect("decision 5 after the first Ctrl-C a direct run's restart leaves an upward wake pending", () => {
-  const entered = gate(),
-    release = gate()
+  const entered = gate()
+  const release = gate()
   const hold = defineTool({
     description: "Hold a direct call until the wake commits",
     execute: async () => {
@@ -392,17 +411,20 @@ it.effect("decision 5 after the first Ctrl-C a direct run's restart leaves an up
     }
     yield* Fiber.join(direct)
     yield* settled(id)
-    for (let n = 0; n < 4; n++) yield* TestClock.adjust("250 millis")
+    for (let n = 0; n < 4; n++) {
+      yield* TestClock.adjust("250 millis")
+    }
     expect(yield* contents(id)).not.toContain("after stop")
     expect(yield* sql`SELECT disposition FROM queue WHERE thread_id=${id}`).toEqual([{ disposition: "pending" }])
     expect(yield* supervisor.awaitQuiet(id)).toBe(1)
   }).pipe(Effect.provide(layer))
 })
+
 it.effect(
   "decision 5 a start claim waiting for the connection when the first Ctrl-C arrives leaves its entry pending",
   () => {
-    const entered = gate(),
-      finish = gate()
+    const entered = gate()
+    const finish = gate()
     const { layer } = treeSetup({
       byModel: {
         lead: {
@@ -424,8 +446,8 @@ it.effect(
       yield* Effect.promise(() => entered.opened)
       const child = yield* seedChild(id)
       yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at,wake) VALUES (${child.id},'message','{"role":"user","content":"wake"}',0,1)`
-      const locked = gate(),
-        unlock = gate()
+      const locked = gate()
+      const unlock = gate()
       const lock = yield* Effect.forkChild(
         sql.withTransaction(
           Effect.promise(async () => {
@@ -461,6 +483,7 @@ it.effect(
     }).pipe(Effect.provide(layer))
   },
 )
+
 it.effect("decision 5 a terminated thread inside the subtree still connects its descendants to the quiet test", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadStore
@@ -472,13 +495,14 @@ it.effect("decision 5 a terminated thread inside the subtree still connects its 
     yield* sql`UPDATE threads SET terminated_at=1 WHERE id=${middle.id}`
     yield* pendingWake(leaf.id)
     const runs = yield* RunStore
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 0, waiting: 1, held: false })
-    expect(yield* runs.treeObligations(id)).toEqual([leaf.id])
+    expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 0, waiting: 1, held: false })
+    expect(yield* runs.treeObligations(id)).toStrictEqual([leaf.id])
     yield* sql`DELETE FROM queue`
     yield* sql`UPDATE threads SET run_state='running' WHERE id IN (${middle.id},${leaf.id})`
-    expect(yield* runs.subtreeBusy(id)).toEqual({ running: 1, waiting: 0, held: false })
+    expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 1, waiting: 0, held: false })
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
 it.effect(
   "decision 5 awaitQuiet holds across a pending wake and a remotely held run and releases after both clear",
   () =>
@@ -508,6 +532,7 @@ it.effect(
       yield* Fiber.join(waiting)
     }).pipe(Effect.provide(treeSetup().layer)),
 )
+
 it.live(
   "decision 6 a fresh process recovers after SIGKILL between the child claim and first take and takes the first entry exactly once",
   () =>
@@ -554,14 +579,15 @@ it.live(
           "SELECT admission_seq AS seq,content FROM messages WHERE thread_id=? AND role='user' AND admission_seq IS NOT NULL",
           [ref],
         ),
-      ).toEqual(pending)
-      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [ref])).toEqual([])
+      ).toStrictEqual(pending)
+      expect(yield* query(db, "SELECT seq FROM queue WHERE thread_id=?", [ref])).toStrictEqual([])
     }).pipe(Effect.timeout("30 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
-  35000,
+  35_000,
 )
+
 // Server rule 23: the settings are the root's stored ones, so each send names its own retries.
 it.effect("decision 6 a human send refreshes the settings a takeover in its opened tree starts runs with", () => {
-  const seen: Array<readonly [string, unknown]> = []
+  const seen: (readonly [string, unknown])[] = []
   const marker = rejecting("pending")
   return Effect.gen(function* () {
     const threads = yield* ThreadStore
@@ -577,7 +603,7 @@ it.effect("decision 6 a human send refreshes the settings a takeover in its open
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
     // Fix round 1, item 12: the takeover's run retried as the send's settings allow.
-    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })
@@ -615,7 +641,9 @@ it.effect(
       yield* settled(ref)
       expect(attempts).toBe(2)
       expect(yield* row(ref)).toMatchObject({ start_failed_at: expect.any(Number), run_state: "failed" })
-      for (let n = 0; n < 10; n++) yield* TestClock.adjust("250 millis")
+      for (let n = 0; n < 10; n++) {
+        yield* TestClock.adjust("250 millis")
+      }
       yield* settled(ref)
       expect(attempts).toBe(2)
     }).pipe(Effect.provide(layer))
@@ -632,7 +660,9 @@ it.effect(
       hook: "after_thread_created",
       execute: async (state) => {
         attempts++
-        if (attempts === 1) throw new Error("broken initialization")
+        if (attempts === 1) {
+          throw new Error("broken initialization")
+        }
         await state.injectMessage({ role: "user", content: `token ${await state.env("TOKEN")}` })
       },
     })
@@ -666,7 +696,7 @@ it.effect(
       expect(attempts).toBe(2)
       const contents = (yield* storedMessages(ref)).messages.map((message) => message.content)
       expect(contents).toContain("token [redacted]")
-      expect(contents.filter((content) => content?.includes(secret))).toEqual([])
+      expect(contents.filter((content) => content?.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(layer))
   },
 )

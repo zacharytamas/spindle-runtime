@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -17,7 +18,8 @@ import waitingSendersMigration from "#runtime/store/migrations/0006_waiting_send
 import sessionTurnsMigration from "#runtime/store/migrations/0007_session_turns.ts"
 import handlerDeliveryMigration from "#runtime/store/migrations/0008_handler_delivery.ts"
 import queueAgentMigration from "#runtime/store/migrations/0009_queue_agent.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
@@ -48,7 +50,7 @@ describe("thread_env store and migration 0010", () => {
         const row = yield* threads.setEnv(id, "TOKEN", "synthetic-store-token", "secret", external)
         yield* runs.claimDirect(id, claim)
         const rest = { kind: "handle", flowId: null, expired: () => false, terminated: null } as const
-        const refused: Array<[WriteOrigin, string]> = [
+        const refused: [WriteOrigin, string][] = [
           [{ ...rest, flowId: claim.flowId, expired: () => true }, "HandleExpired"],
           [{ kind: "flow", flowId: "previous-flow" }, "FlowEnded"],
         ]
@@ -57,8 +59,8 @@ describe("thread_env store and migration 0010", () => {
           expect((yield* Effect.flip(threads.listEnv(id, origin)))._tag).toBe(expected)
         }
         yield* runs.terminate(id, external)
-        expect(yield* threads.getEnv(id, "TOKEN", rest)).toEqual(row)
-        expect(yield* threads.listEnv(id, rest)).toEqual([row])
+        expect(yield* threads.getEnv(id, "TOKEN", rest)).toStrictEqual(row)
+        expect(yield* threads.listEnv(id, rest)).toStrictEqual([row])
       }).pipe(Effect.provide(inMemory)),
   )
 
@@ -68,8 +70,9 @@ describe("thread_env store and migration 0010", () => {
     Effect.gen(function* () {
       const threads = yield* ThreadStore
       const { id } = yield* threads.createThread({ agentId: "assistant" })
-      for (const name of ["B", "A\u0000Z", "AB", "A", "�", "\u{1F600}", "a"])
+      for (const name of ["B", "A\u0000Z", "AB", "A", "�", "\u{1F600}", "a"]) {
         yield* threads.setEnv(id, name, "value", "text", external)
+      }
       const names = (yield* threads.listEnv(id)).map((row) => row.name)
       expect(names).toEqual(["A", "A\u0000Z", "AB", "B", "a", "�", "\u{1F600}"])
     }).pipe(Effect.provide(inMemory)),
@@ -102,12 +105,12 @@ describe("thread_env store and migration 0010", () => {
             const [table] = yield* sql<{ sql: string }>`
               SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_env'`
             expect(table?.sql).toBeDefined()
-            expect(table?.sql).toMatch(/STRICT/i)
-            expect(table?.sql).toMatch(/WITHOUT ROWID/i)
+            expect(table?.sql).toMatch(/STRICT/iu)
+            expect(table?.sql).toMatch(/WITHOUT ROWID/iu)
 
             const columns = yield* sql<{ name: string; type: string; notnull: number; pk: number }>`
               PRAGMA table_info(thread_env)`
-            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
+            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toStrictEqual([
               ["thread_id", "TEXT", 1, 1],
               ["name", "TEXT", 1, 2],
               ["sealed", "TEXT", 1, 0],
@@ -204,7 +207,7 @@ describe("thread_env store and migration 0010", () => {
             yield* sendMessage(threadId, "check after restart")
           }).pipe(Effect.provide(runtimeFor(provider, { probe })))
 
-          expect(fromTool).toEqual({
+          expect(fromTool).toStrictEqual({
             sharedEnv: "from-thread-env",
             sharedEnvType: "text",
             sharedKv: "from-kv",

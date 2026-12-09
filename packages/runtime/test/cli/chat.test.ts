@@ -53,7 +53,7 @@ describe("spindle chat", () => {
       Effect.gen(function* () {
         const { gate, db } = yield* setup
         const boundary = "😀".repeat(200)
-        const content = `${boundary}\nextra\u202e`
+        const content = `${boundary}\nextra\u202E`
         for (const full of [false, true]) {
           const session = yield* chat(gate, [
             "assistant",
@@ -63,10 +63,12 @@ describe("spindle chat", () => {
             db,
             ...(full ? ["--full-results"] : []),
           ])
-          for (const text of ["", boundary, content]) yield* session.type(`${call("echo", { text })}\n`)
+          for (const text of ["", boundary, content]) {
+            yield* session.type(`${call("echo", { text })}\n`)
+          }
           yield* session.end
           expect(yield* session.exit).toBe(0)
-          expect(linesOf(session.out()).filter((line) => line.startsWith("[tool result]"))).toEqual([
+          expect(linesOf(session.out()).filter((line) => line.startsWith("[tool result]"))).toStrictEqual([
             "[tool result] echo ok",
             `[tool result] echo ok: ${boundary}`,
             `[tool result] echo ok: ${boundary}${full ? " extra\\u202e" : "..."}`,
@@ -76,7 +78,7 @@ describe("spindle chat", () => {
             "SELECT content FROM messages WHERE thread_id = ? AND role = 'tool' ORDER BY seq",
             [yield* threadOf(session)],
           )
-          expect(rows.map((row) => row.content)).toEqual(["", boundary, content])
+          expect(rows.map((row) => row.content)).toStrictEqual(["", boundary, content])
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
@@ -96,7 +98,7 @@ describe("spindle chat", () => {
         yield* session.type("second\n")
         yield* session.end
         expect(yield* session.exit).toBe(1)
-        expect(linesOf(session.err())).toEqual([note.thread(thread), `spindle: the database ${db} is gone`])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(thread), `spindle: the database ${db} is gone`])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -106,7 +108,7 @@ describe("spindle chat", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db } = yield* setup
-        const text = "left\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069right"
+        const text = "left\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069right"
         const session = yield* chat(gate, ["assistant", "--dir", queue, "--db", db])
         yield* session.type(`${text}\n${call("echo", { text })}\n`)
         yield* session.end
@@ -134,7 +136,7 @@ describe("spindle chat", () => {
         expect(yield* session.exit).toBe(0)
         const thread = String((yield* threadsIn(at("chat.db")))[0]?.id)
         const notes = linesOf(session.err())
-        expect(notes).toEqual([note.thread(thread), note.resume("shaded", thread, "chat.db", "project")])
+        expect(notes).toStrictEqual([note.thread(thread), note.resume("shaded", thread, "chat.db", "project")])
         const words = notes[1]?.slice("spindle: resume with spindle ".length).split(" ") ?? []
         const resumed = yield* run([...words, "--script", "project/scripts/text-reply.json"])
         yield* resumed.type("again\n")
@@ -143,12 +145,17 @@ describe("spindle chat", () => {
         expect(yield* messagesOf(at("chat.db"), thread)).toContainEqual(["user", "again"])
         for (const command of ["run", "send", "status", "recover"]) {
           const words = command === "run" ? ["run", "shaded"] : [command, thread]
-          if (command === "run" || command === "send")
+          if (command === "run" || command === "send") {
             words.push("-m", "next", "--dir", "project", "--script", "project/scripts/text-reply.json")
+          }
           const result = yield* run([...words, "--db", "chat.db"])
           expect(yield* result.exit).toBe(0)
-          if (command === "recover") expect(result.out()).toContain(thread)
-          if (command === "send") expect(linesOf(result.err())[0]).toBe(note.thread(thread))
+          if (command === "recover") {
+            expect(result.out()).toContain(thread)
+          }
+          if (command === "send") {
+            expect(linesOf(result.err())[0]).toBe(note.thread(thread))
+          }
           if (command === "run") {
             const created = (yield* threadsIn(at("chat.db"))).find((row) => row.id !== thread)
             expect(linesOf(result.err())[0]).toBe(note.thread(String(created?.id)))
@@ -168,7 +175,7 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
         const thread = yield* threadOf(session)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           note.thread(thread),
           "> one",
           "ack: one",
@@ -179,7 +186,7 @@ describe("spindle chat", () => {
           "> ",
           note.resume("assistant", thread, db, queue),
         ])
-        expect(yield* messagesOf(db, thread)).toEqual([
+        expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", "one"],
           ["assistant", "ack: one"],
           ["user", "two"],
@@ -187,7 +194,7 @@ describe("spindle chat", () => {
           ["user", "three"],
           ["assistant", "ack: three"],
         ])
-        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -202,7 +209,7 @@ describe("spindle chat", () => {
         yield* prompt(session, 1)
         const waited = (yield* Clock.currentTimeMillis) - started
         expect(session.out()).toBe("> ")
-        expect(linesOf(session.err())).toEqual([note.thread(yield* threadOf(session))])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(yield* threadOf(session))])
         expect(waited).toBeLessThan(5000)
         yield* session.end
         expect(yield* session.exit).toBe(0)
@@ -221,7 +228,7 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
         const thread = yield* threadOf(session)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           "> go",
           "[tool call] explode {}",
           '[tool call] write_note {"key":"after","value":"still ran"}',
@@ -230,7 +237,10 @@ describe("spindle chat", () => {
           "The first tool failed and the second one still ran.",
           "> ",
         ])
-        expect(linesOf(session.err())).toEqual([note.thread(thread), note.resume("assistant", thread, db, stepLoop)])
+        expect(linesOf(session.err())).toStrictEqual([
+          note.thread(thread),
+          note.resume("assistant", thread, db, stepLoop),
+        ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -248,7 +258,7 @@ describe("spindle chat", () => {
         yield* printed("of the call", session.out, callLine("hold", { name: "a" }))
         yield* touch(at("release-a"))
         yield* prompt(session, 2)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           `> ${line}`,
           callLine("hold", { name: "a" }),
           "[tool result] hold ok: released a, aborted false",
@@ -290,8 +300,8 @@ describe("spindle chat", () => {
       yield* session.end
       expect(yield* session.exit).toBe(0)
       const thread = yield* threadOf(session)
-      expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
-      expect(linesOf(session.err())).toEqual([note.thread(thread), note.resume("assistant", thread, db, dir)])
+      expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
+      expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.resume("assistant", thread, db, dir)])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -316,11 +326,15 @@ describe("spindle chat", () => {
         yield* second.type("second\n")
         yield* second.end
         expect(yield* second.exit).toBe(0)
-        expect(linesOf(second.err())).toEqual([note.thread(thread), note.status("idle", "stop_on_response"), resume])
-        const dumps = second.out().match(/^\{$[\s\S]*?^\}$/gm) ?? []
+        expect(linesOf(second.err())).toStrictEqual([
+          note.thread(thread),
+          note.status("idle", "stop_on_response"),
+          resume,
+        ])
+        const dumps = second.out().match(/^\{$[\s\S]*?^\}$/gmu) ?? []
         expect(dumps).toHaveLength(1)
-        const request = JSON.parse(dumps[0] ?? "{}") as { messages: Array<{ role: string; content: unknown }> }
-        expect(request.messages.map((message) => [message.role, message.content]).slice(1)).toEqual([
+        const request = JSON.parse(dumps[0] ?? "{}") as { messages: { role: string; content: unknown }[] }
+        expect(request.messages.map((message) => [message.role, message.content]).slice(1)).toStrictEqual([
           ["user", "first"],
           ["assistant", "ack: first"],
           ["user", "second"],
@@ -354,11 +368,15 @@ describe("spindle chat", () => {
         yield* second.end
         expect(yield* second.exit).toBe(0)
         const requests = [yield* requestOf(gate, first.pid, 1), yield* requestOf(gate, second.pid, 1)]
-        expect(requests.map((request) => request.messages[0])).toEqual([
+        expect(requests.map((request) => request.messages[0])).toStrictEqual([
           { role: "system", content: "You are a test assistant." },
           { role: "system", content: "You are an edited assistant." },
         ])
-        expect(requests[1]?.messages.slice(1).map((message) => message.content)).toEqual(["one", "ack: one", "two"])
+        expect(requests[1]?.messages.slice(1).map((message) => message.content)).toStrictEqual([
+          "one",
+          "ack: one",
+          "two",
+        ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -376,8 +394,8 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(1)
         expect(session.out()).toBe("")
-        expect(linesOf(session.err())).toEqual(linesOf(run.err()))
-        expect(yield* threadsIn(db)).toEqual([])
+        expect(linesOf(session.err())).toStrictEqual(linesOf(run.err()))
+        expect(yield* threadsIn(db)).toStrictEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -395,7 +413,7 @@ describe("spindle chat", () => {
       const session = yield* chat(gate, ["chat", "--dir", dir])
       yield* session.end
       expect(yield* session.exit).toBe(0)
-      expect(linesOf(session.err())).toEqual([note.thread(yield* threadOf(session)), note.memory])
+      expect(linesOf(session.err())).toStrictEqual([note.thread(yield* threadOf(session)), note.memory])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -408,8 +426,8 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(1)
         expect(session.out()).toBe("")
-        expect(linesOf(session.err())).toEqual(["spindle: No agent named nobody is defined"])
-        expect(yield* threadsIn(db)).toEqual([])
+        expect(linesOf(session.err())).toStrictEqual(["spindle: No agent named nobody is defined"])
+        expect(yield* threadsIn(db)).toStrictEqual([])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -501,20 +519,20 @@ describe("spindle chat", () => {
         const made = yield* spindleWith(gate, ["run", "assistant", "-m", "setup", "--dir", queue, "--db", db])
         expect(yield* made.exit).toBe(0)
         const thread = yield* threadOf(made)
-        const refused = (args: ReadonlyArray<string>) =>
+        const refused = (args: readonly string[]) =>
           Effect.gen(function* () {
             const session = yield* chat(gate, ["assistant", "--dir", queue, ...args])
             yield* session.end
             return [yield* session.exit, session.out(), linesOf(session.err())]
           })
-        expect(yield* refused(["--thread", "absent", "--db", db])).toEqual([1, "", [note.noThread("absent", db)]])
-        expect(yield* refused(["--thread", thread])).toEqual([1, "", [note.threadNeedsDb]])
+        expect(yield* refused(["--thread", "absent", "--db", db])).toStrictEqual([1, "", [note.noThread("absent", db)]])
+        expect(yield* refused(["--thread", thread])).toStrictEqual([1, "", [note.threadNeedsDb]])
         const terminate = yield* spawn(gate, probe, ["terminate", "--thread", thread, ...project, "--db", db])
         expect(yield* terminate.exit).toBe(0)
         const before = yield* stored(db, thread)
         expect(before.terminated).not.toBeNull()
-        expect(yield* refused(["--thread", thread, "--db", db])).toEqual([1, "", [note.terminated(thread)]])
-        expect(yield* stored(db, thread)).toEqual(before)
+        expect(yield* refused(["--thread", thread, "--db", db])).toStrictEqual([1, "", [note.terminated(thread)]])
+        expect(yield* stored(db, thread)).toStrictEqual(before)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -564,8 +582,8 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(1)
         expect(session.out()).toBe("")
-        expect(linesOf(session.err())).toEqual([note.otherAgent(thread, "quiet", "assistant")])
-        expect(yield* stored(db, thread)).toEqual(before)
+        expect(linesOf(session.err())).toStrictEqual([note.otherAgent(thread, "quiet", "assistant")])
+        expect(yield* stored(db, thread)).toStrictEqual(before)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -579,8 +597,8 @@ describe("spindle chat", () => {
         yield* session.type("one\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual(["> one", "ack: one", "> "])
-        expect(linesOf(session.err())).toEqual([note.thread(yield* threadOf(session)), note.memory])
+        expect(linesOf(session.out())).toStrictEqual(["> one", "ack: one", "> "])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(yield* threadOf(session)), note.memory])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -594,8 +612,8 @@ describe("spindle chat", () => {
         yield* session.type("\n   \none\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual(["> ", ">    ", "> one", "ack: one", "> "])
-        expect(yield* messagesOf(db, yield* threadOf(session))).toEqual([
+        expect(linesOf(session.out())).toStrictEqual(["> ", ">    ", "> one", "ack: one", "> "])
+        expect(yield* messagesOf(db, yield* threadOf(session))).toStrictEqual([
           ["user", "one"],
           ["assistant", "ack: one"],
         ])
@@ -612,7 +630,7 @@ describe("spindle chat", () => {
       yield* session.type(`${text}\n`)
       yield* session.end
       expect(yield* session.exit).toBe(0)
-      expect((yield* messagesOf(db, yield* threadOf(session)))[0]).toEqual(["user", text])
+      expect((yield* messagesOf(db, yield* threadOf(session)))[0]).toStrictEqual(["user", text])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -622,24 +640,28 @@ describe("spindle chat", () => {
       Effect.gen(function* () {
         const { gate, db } = yield* setup
         const long = "x".repeat(200_000)
-        const odd = "a\u001b[31mb\u0007c\td"
+        const odd = "a\u001B[31mb\u0007c\td"
         const session = yield* chat(gate, ["assistant", "--dir", queue, "--db", db])
         yield* session.type(`${long}\n${odd}\n`)
         yield* session.end
         expect(yield* session.exit).toBe(0)
         const thread = yield* threadOf(session)
         const rows = yield* query(db, "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY seq", [thread])
-        expect(rows.map((row) => [row.role, String(row.content).length])).toEqual([
+        expect(rows.map((row) => [row.role, String(row.content).length])).toStrictEqual([
           ["user", 200_000],
           ["assistant", 200_005],
           ["user", odd.length],
           ["assistant", odd.length + 5],
         ])
-        expect(rows[0]?.content === long).toBe(true)
-        expect([rows[2]?.content, rows[3]?.content]).toEqual([odd, `ack: ${odd}`])
+        expect(rows[0]?.content).toBe(long)
+        expect([rows[2]?.content, rows[3]?.content]).toStrictEqual([odd, `ack: ${odd}`])
         // oxlint-disable-next-line no-control-regex -- the test looks for the raw control bytes
-        expect(session.out()).not.toMatch(/[\u001b\u0007]/)
-        expect(linesOf(session.out()).slice(2)).toEqual(["> a\\x1b[31mb\\x07c\td", "ack: a\\x1b[31mb\\x07c\td", "> "])
+        expect(session.out()).not.toMatch(/[\u001B\u0007]/u)
+        expect(linesOf(session.out()).slice(2)).toStrictEqual([
+          "> a\\x1b[31mb\\x07c\td",
+          "ack: a\\x1b[31mb\\x07c\td",
+          "> ",
+        ])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -669,7 +691,7 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
         const thread = yield* threadOf(session)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           "> my token is [redacted]",
           "the token is [redacted]",
           '[tool call] reveal {"note":"[redacted]"}',
@@ -678,15 +700,18 @@ describe("spindle chat", () => {
           "> more",
           "> ",
         ])
-        expect(linesOf(session.err())).toEqual([
+        expect(linesOf(session.err())).toStrictEqual([
           note.thread(thread),
           note.providerError("bad [redacted]"),
           note.status("failed", "step_error"),
           note.resume("leaky", thread, db, stepLoop),
         ])
-        for (const text of [session.out(), session.err()])
-          for (const secret of [token, key]) expect(text).not.toContain(secret)
-        expect(yield* messagesOf(db, thread)).toEqual([
+        for (const text of [session.out(), session.err()]) {
+          for (const secret of [token, key]) {
+            expect(text).not.toContain(secret)
+          }
+        }
+        expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", `my token is ${token}`],
           ["assistant", `the token is ${token}`],
           ["tool", "success"],
@@ -714,14 +739,16 @@ describe("spindle chat", () => {
         yield* session.type("hi\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           "> hi",
           "[tool call] [redacted] {}",
           "[tool result] [redacted] error: The model called [redacted], which prompt leaky does not offer. It offers reveal.",
           "done",
           "> ",
         ])
-        for (const text of [session.out(), session.err()]) expect(text).not.toContain(token)
+        for (const text of [session.out(), session.err()]) {
+          expect(text).not.toContain(token)
+        }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -736,8 +763,13 @@ describe("spindle chat", () => {
         yield* session.type("hi\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual(["[elsewhere] visible note", "> hi", "Hello! How can I help?", "> "])
-        expect(yield* messagesOf(db, yield* threadOf(session))).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
+          "[elsewhere] visible note",
+          "> hi",
+          "Hello! How can I help?",
+          "> ",
+        ])
+        expect(yield* messagesOf(db, yield* threadOf(session))).toStrictEqual([
           ["user", "visible note"],
           ["user", "silent note"],
           ["user", "hi"],
@@ -757,8 +789,8 @@ describe("spindle chat", () => {
         yield* session.type("hi\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual(["> hi", "Hello! How can I help?", "> "])
-        expect(yield* messagesOf(db, yield* threadOf(session))).toEqual([
+        expect(linesOf(session.out())).toStrictEqual(["> hi", "Hello! How can I help?", "> "])
+        expect(yield* messagesOf(db, yield* threadOf(session))).toStrictEqual([
           ["assistant", "hi"],
           ["user", "Hello! How can I help?"],
         ])
@@ -786,19 +818,19 @@ describe("spindle chat", () => {
         yield* session.end
         expect(yield* session.exit).toBe(0)
         const thread = yield* threadOf(session)
-        expect(linesOf(session.out())).toEqual(["> one", "> two", "back", "> "])
-        expect(linesOf(session.err())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual(["> one", "> two", "back", "> "])
+        expect(linesOf(session.err())).toStrictEqual([
           note.thread(thread),
           note.providerError("The endpoint answered 401: bad key"),
           note.status("failed", "step_error"),
           note.resume("assistant", thread, db, stepLoop),
         ])
-        expect(yield* messagesOf(db, thread)).toEqual([
+        expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", "one"],
           ["user", "two"],
           ["assistant", "back"],
         ])
-        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -815,14 +847,14 @@ describe("spindle chat", () => {
         yield* down.end
         expect(yield* down.exit).toBe(0)
         const thread = yield* threadOf(down)
-        expect(linesOf(down.out())).toEqual(["> one", "> "])
-        expect(linesOf(down.err())).toEqual([
+        expect(linesOf(down.out())).toStrictEqual(["> one", "> "])
+        expect(linesOf(down.err())).toStrictEqual([
           note.thread(thread),
-          expect.stringMatching(/^spindle: provider error: ./),
+          expect.stringMatching(/^spindle: provider error: ./u),
           note.status("failed", "step_error"),
           note.resume("assistant", thread, db, stepLoop),
         ])
-        expect(yield* messagesOf(db, thread)).toEqual([["user", "one"]])
+        expect(yield* messagesOf(db, thread)).toStrictEqual([["user", "one"]])
         const script = `${stepLoop}/scripts/text-reply.json`
         const up = yield* chat(gate, [
           "assistant",
@@ -838,9 +870,9 @@ describe("spindle chat", () => {
         yield* up.type("two\n")
         yield* up.end
         expect(yield* up.exit).toBe(0)
-        expect(linesOf(up.err()).slice(0, 2)).toEqual([note.thread(thread), note.status("failed", "step_error")])
-        expect(linesOf(up.out())).toEqual(["> two", "Hello! How can I help?", "> "])
-        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(linesOf(up.err()).slice(0, 2)).toStrictEqual([note.thread(thread), note.status("failed", "step_error")])
+        expect(linesOf(up.out())).toStrictEqual(["> two", "Hello! How can I help?", "> "])
+        expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

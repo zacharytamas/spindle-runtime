@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem } from "effect"
+import { Clock, Duration, Effect, Exit, Fiber, FileSystem, Latch } from "effect"
 import { vi } from "vitest"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { HandleExpired } from "#runtime/store/model.ts"
@@ -12,13 +12,13 @@ import { appLayer, body, json, open, text } from "#runtime/test/server/app.ts"
 // set for less than 1 ms rings on time. Nothing advances the clock unless the test rings or sets it.
 const earlyClock = (real: Clock.Clock) => {
   let now = 0n
-  const alarms = new Set<{ readonly at: bigint; readonly ring: Deferred.Deferred<void> }>()
+  const alarms = new Set<{ readonly at: bigint; readonly ring: Latch.Latch }>()
   const sleep = (duration: Duration.Duration) =>
     Effect.suspend(() => {
-      const alarm = { at: now + Duration.toNanosUnsafe(duration), ring: Deferred.makeUnsafe<void>() }
+      const alarm = { at: now + Duration.toNanosUnsafe(duration), ring: Latch.makeUnsafe() }
       alarms.add(alarm)
       return Effect.ensuring(
-        Deferred.await(alarm.ring),
+        alarm.ring.await,
         Effect.sync(() => alarms.delete(alarm)),
       )
     })
@@ -36,8 +36,10 @@ const earlyClock = (real: Clock.Clock) => {
     ring: () => {
       for (const alarm of [...alarms]) {
         const early = alarm.at - now >= 1_000_000n ? 900_000n : 0n
-        if (alarm.at - early > now) now = alarm.at - early
-        Deferred.doneUnsafe(alarm.ring, Effect.void)
+        if (alarm.at - early > now) {
+          now = alarm.at - early
+        }
+        alarm.ring.openUnsafe()
       }
     },
   }
@@ -62,7 +64,9 @@ describe("the request deadline on an early platform clock", () => {
               try {
                 controller.enqueue(new Uint8Array([65]))
                 controller.close()
-              } catch {}
+              } catch {
+                // The upload stream was already cancelled when the request failed.
+              }
             }
           },
         })
@@ -84,7 +88,7 @@ describe("the request deadline on an early platform clock", () => {
         early.set(arrival)
         offer()
         const r = yield* Fiber.join(answer)
-        expect([r.status, yield* json(r)]).toEqual(
+        expect([r.status, yield* json(r)]).toStrictEqual(
           status === 200
             ? [200, { bytes: [65], header: null, method: "POST" }]
             : [408, body("body_timeout", "Request body timed out.")],
@@ -93,6 +97,7 @@ describe("the request deadline on an early platform clock", () => {
     )
 
     const handled = status === 200 ? 200 : 504
+
     it.live(`answers ${handled} to a handler that returns at ${arrival} ms of ${TIMEOUT_MS}`, () =>
       Effect.gen(function* () {
         const { gate, at } = yield* setup
@@ -114,7 +119,7 @@ describe("the request deadline on an early platform clock", () => {
         early.set(arrival)
         yield* touch(at("release"))
         const r = yield* Fiber.join(answer)
-        expect([r.status, handled === 200 ? yield* text(r) : yield* json(r)]).toEqual(
+        expect([r.status, handled === 200 ? yield* text(r) : yield* json(r)]).toStrictEqual(
           handled === 200 ? [200, marker] : [504, body("endpoint_timeout", "Endpoint timed out.")],
         )
       }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(appLayer())),
@@ -139,7 +144,7 @@ describe("the request deadline on an early platform clock", () => {
         write: yield* (yield* FileSystem.FileSystem).readFileString(at("write-finished")),
         stored: yield* ThreadStore.use((store) => store.getValue(app.id, "late")),
         answer: [r.status, yield* json(r)],
-      }).toEqual({
+      }).toStrictEqual({
         write: "refused",
         stored: null,
         answer: [504, body("endpoint_timeout", "Endpoint timed out.")],
@@ -153,7 +158,7 @@ describe("the request deadline on an early platform clock", () => {
 // ends incomplete instead of completing a 200, the request's signal aborts, and the log names the timeout.
 describe("the response body on an early platform clock", () => {
   it.live("ends a body whose last chunk and end arrive once the clock has passed the deadline", () => {
-    const logs: Array<string> = []
+    const logs: string[] = []
     return Effect.gen(function* () {
       const { gate, at } = yield* setup
       vi.stubEnv("SPINDLE_GATE_DIR", gate)
@@ -163,7 +168,7 @@ describe("the response body on an early platform clock", () => {
       const r = yield* app.call("deadline")
       const reader = r.body?.getReader()
       expect.assert(reader)
-      expect([r.status, yield* Effect.promise(() => reader.read())]).toEqual([
+      expect([r.status, yield* Effect.promise(() => reader.read())]).toStrictEqual([
         200,
         { value: new TextEncoder().encode("A"), done: false },
       ])
@@ -183,7 +188,7 @@ describe("the response body on an early platform clock", () => {
       expect({
         rest,
         logged: logs.some((line) => line.includes(`thread ${app.id} status 200 endpoint_timeout`)),
-      }).toEqual({
+      }).toStrictEqual({
         rest: "ended incomplete",
         logged: true,
       })
@@ -210,7 +215,7 @@ describe("the span deadline on an early platform clock", () => {
       )
       expect(span.pollUnsafe()).toBeUndefined()
       early.ring()
-      expect(yield* Fiber.join(span)).toEqual(Exit.fail(new HandleExpired()))
+      expect(yield* Fiber.join(span)).toStrictEqual(Exit.fail(new HandleExpired()))
     }),
   )
 })

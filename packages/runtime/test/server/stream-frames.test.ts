@@ -39,7 +39,7 @@ describe("stream frames", () => {
       yield* ThreadStore.use((store) => store.setEnv("mine", "FAILURE_DETAIL", marker, "secret", external)).pipe(
         Effect.provide(storeAt(s.db)),
       )
-      yield* failed(s.db, "reason: " + marker)
+      yield* failed(s.db, `reason: ${marker}`)
       const wire = yield* snapshot(yield* openStream(s.port, path(), s.key), {
         state: "failed",
         since: 765,
@@ -118,10 +118,10 @@ describe("stream frames", () => {
       const peer = yield* openStream(s.port, path(), s.key)
       const event = yield* peer.next()
       expect.assert(event.op === "frame" && event.opcode === 1 && typeof event.text === "string")
-      expect(event.text.length).toBe(5 * mib)
+      expect(event.text).toHaveLength(5 * mib)
       const value = JSON.parse(event.text)
       expect(value.type).toBe("thread_status")
-      expect(value.status.reason === reason).toBe(true)
+      expect(value.status.reason).toBe(reason)
     }),
   )
 
@@ -150,12 +150,14 @@ describe("stream frames", () => {
       // Pause before sending the request, so the first, oversized snapshot fills the real socket buffer.
       // Observe its actual gauge when the server tries the pong; then resume to read the queued snapshot and close.
       const observed = yield* Deferred.make<Parameters<typeof platform.outboundBytes>[0]>()
-      const overflow = yield* Deferred.make<void>()
+      const overflow = yield* Deferred.make<undefined>()
       const gauge = platform.outboundBytes
       const spy = vi.spyOn(platform, "outboundBytes").mockImplementation((request) => {
         Deferred.doneUnsafe(observed, Effect.succeed(request))
         const bytes = gauge(request)
-        if (bytes + "stream_pong".length > 4 * mib) Deferred.doneUnsafe(overflow, Effect.void)
+        if (bytes + "stream_pong".length > 4 * mib) {
+          Deferred.doneUnsafe(overflow, Effect.undefined)
+        }
         return bytes
       })
       yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
@@ -197,7 +199,9 @@ describe("stream frames", () => {
       yield* wall.setTime(wall.currentTimeMillisUnsafe() - 86_400_000)
       yield* query(s.db, "UPDATE api_keys SET revoked_at=?", [wall.currentTimeMillisUnsafe() * 1000])
       yield* timer.adjust(CONTROL_POLL)
-      for (const peer of [bearer, ticket]) yield* closeCode(peer, 1008)
+      for (const peer of [bearer, ticket]) {
+        yield* closeCode(peer, 1008)
+      }
       // Restore the digests only in this fixture. A lazy active-key check would now accept any ticket the poll left behind.
       yield* query(s.db, "UPDATE api_keys SET revoked_at=NULL")
       yield* snapshot(yield* openStream(s.port, path(), s.key), idle)
@@ -211,11 +215,13 @@ describe("stream frames", () => {
     Effect.gen(function* () {
       const s = yield* server()
       const peers = [yield* openStream(s.port, path(), s.key), yield* openStream(s.port, path(), s.key)]
-      for (const peer of peers) yield* snapshot(peer, idle)
+      for (const peer of peers) {
+        yield* snapshot(peer, idle)
+      }
       yield* s.stop
       for (const peer of peers) {
         yield* closeCode(peer, 1001)
-        yield* peer.write(frame(8, String.fromCharCode(3, 233)))
+        yield* peer.write(frame(8, String.fromCodePoint(3, 233)))
       }
       yield* s.exit.pipe(Effect.timeout("5 seconds"))
     }),

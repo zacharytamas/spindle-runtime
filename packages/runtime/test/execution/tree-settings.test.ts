@@ -19,7 +19,7 @@ const pendingWake = (threadId: string) =>
   )
 
 it.effect("rules C2 and C3 a send to one child sets the settings its sibling's takeover reports with", () => {
-  const seen: Array<readonly [string, unknown]> = []
+  const seen: (readonly [string, unknown])[] = []
   const marker = rejecting("pending")
   return Effect.gen(function* () {
     const threads = yield* ThreadStore
@@ -35,7 +35,7 @@ it.effect("rules C2 and C3 a send to one child sets the settings its sibling's t
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(second.id)
     // Fix round 1, item 12: the takeover's run retried as the sibling send's settings allow.
-    expect({ claims: claimsOf(seen, second.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, second.id), requests: marker.requests() }).toStrictEqual({
       claims: [[second.id, 3]],
       requests: 4,
     })
@@ -45,7 +45,7 @@ it.effect("rules C2 and C3 a send to one child sets the settings its sibling's t
 // Fix round 1: a stop holds only what it stopped, so this stop holds a running send's tree. The refused send changes
 // neither the root's hold nor its settings, and the next valid send clears the hold and replaces the settings.
 it.effect("rule C3 a send that admission refuses leaves the tree's settings and the stop", () => {
-  const seen: Array<readonly [string, unknown]> = []
+  const seen: (readonly [string, unknown])[] = []
   const marker = rejecting("pending")
   const entered = gate()
   const leave = gate()
@@ -70,7 +70,9 @@ it.effect("rule C3 a send that admission refuses leaves the tree's settings and 
     yield* pendingWake(child.id)
     const refused = yield* Effect.result(supervisor.send(id, "refused", { retries: -1 }))
     expect(refused).toMatchObject({ _tag: "Failure", failure: { _tag: "InvalidOption" } })
-    for (let n = 0; n < 2; n++) yield* TestClock.adjust("250 millis")
+    for (let n = 0; n < 2; n++) {
+      yield* TestClock.adjust("250 millis")
+    }
     const [root] = yield* sql<{ work_held: number; settings_json: string }>`SELECT * FROM threads WHERE id=${id}`
     expect({
       queue: yield* sql`SELECT disposition FROM queue WHERE thread_id=${child.id}`,
@@ -81,7 +83,7 @@ it.effect("rule C3 a send that admission refuses leaves the tree's settings and 
     yield* TestClock.adjust("250 millis")
     yield* supervisor.settled(child.id)
     // Fix round 1, item 12: the takeover's run retried as the valid send's settings allow.
-    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(seen, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })
@@ -89,7 +91,7 @@ it.effect("rule C3 a send that admission refuses leaves the tree's settings and 
 })
 
 it.effect("rule C3 a throwing onAdmitted is logged and the send's run still runs", () => {
-  const logs: Array<string> = []
+  const logs: string[] = []
   return Effect.gen(function* () {
     const threads = yield* ThreadStore
     const supervisor = yield* ThreadSupervisor

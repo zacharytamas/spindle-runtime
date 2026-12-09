@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, type Message } from "@standardagents/spec"
+import { defineHook } from "@standardagents/spec"
+import type { Message } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { project } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -14,7 +15,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 
-const feed = (key: string, deltas: ReadonlyArray<string>) => {
+const feed = (key: string, deltas: readonly string[]) => {
   const watch = argumentWatcher(key)
   return deltas.map((delta) => watch(delta))
 }
@@ -24,23 +25,23 @@ describe("argumentWatcher", () => {
     const text = '{"description": "say \\"hi\\" \\\\", "content": "x"}'
     const results = feed("description", [...text])
     const index = results.findIndex((result) => result !== undefined)
-    expect(results[index]).toEqual({ value: 'say "hi" \\' })
+    expect(results[index]).toStrictEqual({ value: 'say "hi" \\' })
     expect(text.slice(0, index + 1)).toBe('{"description": "say \\"hi\\" \\\\"')
   })
 
   it("skips a nested object that holds the same key and quotes and braces in strings", () => {
     const text = '{"meta": {"description": "inner", "s": "}{]["}, "list": ["a", {"b": 1}], "description": "outer"}'
-    expect(feed("description", [text])).toEqual([{ value: "outer" }])
+    expect(feed("description", [text])).toStrictEqual([{ value: "outer" }])
   })
 
   it("returns a number only when a delimiter ends it and an object when its brace closes", () => {
-    expect(feed("n", ['{"n": 12', "3", ', "m": 1}'])).toEqual([undefined, undefined, { value: 123 }])
-    expect(feed("n", ['{"n": 4}'])).toEqual([{ value: 4 }])
-    expect(feed("o", ['{"o": {"a": [1, "}"]', "}"])).toEqual([undefined, { value: { a: [1, "}"] } }])
+    expect(feed("n", ['{"n": 12', "3", ', "m": 1}'])).toStrictEqual([undefined, undefined, { value: 123 }])
+    expect(feed("n", ['{"n": 4}'])).toStrictEqual([{ value: 4 }])
+    expect(feed("o", ['{"o": {"a": [1, "}"]', "}"])).toStrictEqual([undefined, { value: { a: [1, "}"] } }])
   })
 
   it("returns nothing for a key that never appears", () => {
-    expect(feed("description", ['{"content": "a"', ', "path": "b"}'])).toEqual([undefined, undefined])
+    expect(feed("description", ['{"content": "a"', ', "path": "b"}'])).toStrictEqual([undefined, undefined])
   })
 })
 
@@ -90,19 +91,24 @@ describe("an interrupted hook", () => {
 
   it.effect("in before_create_message stores nothing of the message and leaves no transaction open", () =>
     Effect.gen(function* () {
-      expect(yield* run("before_create_message")).toEqual({ stored: ["go"], after: ["go", "later"] })
+      expect(yield* run("before_create_message")).toStrictEqual({ stored: ["go"], after: ["go", "later"] })
     }),
   )
 
   it.effect("in after_create_message keeps the whole stored message and leaves no transaction open", () =>
     Effect.gen(function* () {
-      expect(yield* run("after_create_message")).toEqual({ stored: ["go", "reply"], after: ["go", "reply", "later"] })
+      expect(yield* run("after_create_message")).toStrictEqual({
+        stored: ["go", "reply"],
+        after: ["go", "reply", "later"],
+      })
     }),
   )
 })
 
 describe("an attachment with a throwing size getter", () => {
-  class AttachmentError extends Error {}
+  class AttachmentError extends Error {
+    override readonly name = "AttachmentError"
+  }
   const failure = new AttachmentError("unavailable size")
   const file = {
     type: "file" as const,

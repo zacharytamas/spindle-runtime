@@ -19,7 +19,7 @@ describe("server lease admission", () => {
       const start = spindle(f.gate, serveArgs(f.db))
       const children = yield* Effect.all([start, start], { concurrency: 2 })
       const outcomes = yield* Effect.forEach(children, servingOrExited, { concurrency: 2 })
-      expect(outcomes.map((r) => r.kind).sort()).toEqual(["exited", "listening"])
+      expect(outcomes.map((r) => r.kind).toSorted()).toEqual(["exited", "listening"])
       const winner = outcomes.find((r) => r.kind === "listening")
       const loser = outcomes.find((r) => r.kind === "exited")
       expect.assert(winner && loser)
@@ -92,7 +92,7 @@ describe("server lease recovery", () => {
 
 describe("command recovery", () => {
   for (const option of ["", "--force", "--discard-failed"]) {
-    leaseTest(`recover${option && " " + option} refuses while the server holds the lease`, (f) =>
+    leaseTest(`recover${option && ` ${option}`} refuses while the server holds the lease`, (f) =>
       Effect.gen(function* () {
         const id = yield* seed(f)
         const server = yield* listen(f)
@@ -106,7 +106,12 @@ describe("command recovery", () => {
           [id],
         )
         expect.assert(failed)
-        const args = option === "--discard-failed" ? [option, String(failed.seq)] : option ? [option] : []
+        let args: string[] = []
+        if (option === "--discard-failed") {
+          args = [option, String(failed.seq)]
+        } else if (option) {
+          args = [option]
+        }
         const before = yield* stored(f.db, id)
         const recover = yield* spindle(f.gate, ["recover", id, "--db", f.db, ...args])
         const code = yield* recover.exit

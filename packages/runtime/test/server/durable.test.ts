@@ -5,8 +5,9 @@ import { PlatformLive } from "#platform"
 import { layer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { entries, exists, query, setup, spindle, threadIn, touch, until } from "#runtime/test/cli/processes.ts"
-import { fixture, json } from "#runtime/test/server/app.ts"
-import { type Files, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { endpointFixture as fixture, json } from "#runtime/test/server/app.ts"
+import { listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import type { Files } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const replies = (db: string, id: string) =>
@@ -68,11 +69,11 @@ const abandonedCliSend = Effect.fn(function* (files: Files, marker: string) {
   yield* owner.exit
   yield* fs.remove(files.at("hold-model"))
   expect(yield* admitted(files.db, id, content)).toHaveLength(1)
-  expect(yield* query(files.db, "SELECT name FROM thread_env WHERE thread_id=?", [id])).toEqual([])
+  expect(yield* query(files.db, "SELECT name FROM thread_env WHERE thread_id=?", [id])).toStrictEqual([])
   for (const suffix of ["", "-wal"]) {
     if (yield* exists(files.db + suffix)) {
       const data = yield* fs.readFile(files.db + suffix)
-      expect(new TextDecoder().decode(data).includes(marker)).toBe(false)
+      expect(new TextDecoder().decode(data)).not.toContain(marker)
     }
   }
   return id
@@ -99,7 +100,7 @@ describe("durable server work", () => {
           expect(rows).toContainEqual({ role: "tool", content: "report [redacted]" })
         }).pipe(Effect.provide(worker), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000,
   )
 
   it.live(
@@ -110,7 +111,9 @@ describe("durable server work", () => {
         const a = yield* seed(files)
         const b = yield* seed(files)
         const server = yield* listen(files)
-        for (const id of [a, b]) yield* owe(files.db, id, `for ${id}`)
+        for (const id of [a, b]) {
+          yield* owe(files.db, id, `for ${id}`)
+        }
         for (const id of [a, b]) {
           yield* until(
             `an unsolicited reply on ${id}`,
@@ -120,7 +123,7 @@ describe("durable server work", () => {
         }
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000,
   )
 })
 
@@ -163,7 +166,7 @@ describe("endpoint admissions", () => {
         expect(yield* settings()).toEqual([{ millis: 2000 }])
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    45000,
+    45_000,
   )
 })
 
@@ -190,6 +193,6 @@ describe("cross-process takeover", () => {
         yield* shutdown(server.cli, files.db)
         expect([...server.cli.out, ...server.cli.err].join("\n")).not.toContain(marker)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    60000,
+    60_000,
   )
 })

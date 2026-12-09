@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Duration, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
@@ -70,7 +71,7 @@ it.effect("B1 C43: a receipt memo miss keeps the first published result and call
     }
     const receipt = yield* Effect.promise(() => result)
     const messages = yield* Effect.promise(() => own.getMessages({ order: "asc" }))
-    expect({ receipt, calls, contents: messages.messages.map((m) => m.content) }).toEqual({
+    expect({ receipt, calls, contents: messages.messages.map((m) => m.content) }).toStrictEqual({
       receipt: ok("1"),
       calls: 1,
       contents: ["1"],
@@ -118,7 +119,7 @@ it.effect("B1 C38: a crossed message commit that misses the memo retries without
       resume.release()
     }
     const reply = yield* Effect.promise(() => write)
-    expect({ calls, content: reply.content }).toEqual({ calls: 1, content: "public message" })
+    expect({ calls, content: reply.content }).toStrictEqual({ calls: 1, content: "public message" })
   }).pipe(
     Effect.provideService(ConfigProvider.ConfigProvider, config),
     Effect.provide(makeLayer({ ...project, prompts })),
@@ -172,20 +173,24 @@ for (const kind of ["create", "handoff"] as const) {
     const release = gate()
     let armed = false
     const { setup } = treeSetup()
-    const agents = (setup.agents ?? []).map((a) =>
-      a.name === "asker"
-        ? defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
-        : a.name === "notes" && kind === "handoff"
-          ? defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
-          : a,
-    )
+    const agents = (setup.agents ?? []).map((a) => {
+      if (a.name === "asker") {
+        return defineAgent({ ...a, sideA: { prompt: "asker", subagents: [{ agent: "notes" }] } })
+      }
+      if (a.name === "notes" && kind === "handoff") {
+        return defineAgent({ ...a, name: "auditRecipient", exposeAsTool: true })
+      }
+      return a
+    })
     const prompts = (setup.prompts ?? []).map((p) =>
       p.name === "notes"
         ? definePrompt({
             ...p,
             requiredSchema: z.object({}).refine(async () => {
               // Startup checks {} with this schema once, before the test arms its gate (Client API design note rule 15).
-              if (!armed) return true
+              if (!armed) {
+                return true
+              }
               entered.release()
               await release.opened
               return true
@@ -322,18 +327,17 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
       const config = ConfigProvider.make((path) =>
         !armed || !path.includes("AUDIT_OPTION")
           ? Effect.undefined
-          : Effect.flatMap(inTransaction, (inside) =>
-              inside
-                ? Effect.promise(async () => {
-                    held = true
-                    entered.release()
-                    await release.opened
-                    return undefined
-                  })
-                : waits === "everywhere"
-                  ? Effect.promise(async () => undefined)
-                  : Effect.undefined,
-            ),
+          : Effect.flatMap(inTransaction, (inside) => {
+              if (inside) {
+                return Effect.promise(async () => {
+                  held = true
+                  entered.release()
+                  await release.opened
+                  return undefined
+                })
+              }
+              return waits === "everywhere" ? Effect.promise(async () => undefined) : Effect.undefined
+            }),
       )
       return Effect.gen(function* () {
         const { live, ref } = yield* family
@@ -352,7 +356,11 @@ for (const waits of ["in a transaction", "everywhere"] as const) {
           yield* TestClock.adjust("251 millis")
           yield* Effect.promise(() => pending)
         }
-        expect({ held, created, children: (yield* SubagentStore.use((store) => store.list(ref))).length }).toEqual({
+        expect({
+          held,
+          created,
+          children: (yield* SubagentStore.use((store) => store.list(ref))).length,
+        }).toStrictEqual({
           held: false,
           created: 1,
           children: 1,
@@ -416,7 +424,9 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
             claimDirect: (...args: Parameters<typeof runs.claimDirect>) =>
               Effect.tap(runs.claimDirect(...args), () =>
                 Effect.sync(() => {
-                  if (armed && args[0] === target) claimed = true
+                  if (armed && args[0] === target) {
+                    claimed = true
+                  }
                 }),
               ),
           }
@@ -454,8 +464,8 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
     return Effect.gen(function* () {
       const { root, own, ref } = yield* family
       target = ref
-      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toEqual(ok("done"))
-      expect((yield* row(ref))?.initialized_at).toEqual(expect.any(Number))
+      expect(yield* Effect.promise(() => own.invokeTool("worker", {}))).toStrictEqual(ok("done"))
+      expect((yield* row(ref))?.initialized_at).toStrictEqual(expect.any(Number))
       const parent = root.invokeTool("relay", {})
       let snapshot: unknown
       try {
@@ -468,7 +478,7 @@ for (const stage of ["call gate", "initialization decision", "lifecycle registry
         yield* Effect.promise(() => parent)
         yield* Effect.promise(() => Promise.resolve(receipt))
       }
-      expect(snapshot).toEqual({ caller: "HandleExpired", target: "idle" })
+      expect(snapshot).toStrictEqual({ caller: "HandleExpired", target: "idle" })
     }).pipe(
       Effect.provide(
         makeLayer(
@@ -556,7 +566,7 @@ for (const position of [
         rows: (yield* Effect.promise(() => own.getMessages())).messages.length,
         first: yield* Effect.promise(() => own.getValue("count")),
         second: yield* Effect.promise(() => own.getValue("finish")),
-      }).toEqual({ content: "one message", rows: 1, first: 1, second: 1 })
+      }).toStrictEqual({ content: "one message", rows: 1, first: 1, second: 1 })
     }).pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, config),
       Effect.provide(makeLayer({ ...project, prompts })),
@@ -595,7 +605,9 @@ for (const exit of ["success", "rejection", "publication"] as const) {
         const rotate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.gen(function* () {
             const name = identities[reads++]
-            if (name) yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
+            if (name) {
+              yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
+            }
             return yield* effect
           })
         return {
@@ -613,7 +625,9 @@ for (const exit of ["success", "rejection", "publication"] as const) {
       const { id, ref, live } = yield* family
       caller = id
       const input: Record<string, unknown> = {}
-      if (exit === "rejection") input.loop = input
+      if (exit === "rejection") {
+        input.loop = input
+      }
       const result = yield* Effect.promise(() => live.invokeTool("worker", input).catch((error: Error) => error.name))
       const target = yield* row(ref)
       expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
@@ -665,7 +679,9 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
         create: <E, R>(...args: Parameters<typeof subagents.create<E, R>>) =>
           Effect.gen(function* () {
             const next = identities[attempts++]
-            if (next) yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))
+            if (next) {
+              yield* Effect.orDie(threads.setAgent(child, next, {}, external, null))
+            }
             const result = yield* subagents.create(...args)
             admitted.release()
             return result
@@ -682,7 +698,7 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
     try {
       yield* Effect.promise(() => Promise.race([admitted.opened, outcome]))
       const messages = (yield* entries(child)).filter((r) => r.kind === "message")
-      expect({ attempts, admissions: messages.length }).toEqual({ attempts: 1, admissions: 1 })
+      expect({ attempts, admissions: messages.length }).toStrictEqual({ attempts: 1, admissions: 1 })
     } finally {
       yield* ThreadSupervisor.use((s) => s.abort(ref))
       yield* TestClock.adjust("251 millis")

@@ -105,12 +105,16 @@ describe("spindle chat beside other processes", () => {
           const thread = yield* threadOf(session)
           const terminator = yield* spawn(gate, probe, ["terminate", "--thread", thread, ...project, "--db", db])
           expect(yield* terminator.exit).toBe(0)
-          if (action === "interrupt") yield* session.signal("SIGINT")
-          else if (action === "eof") yield* session.end
-          else yield* session.type(action === "blank" ? "\n" : "hello\n")
+          if (action === "interrupt") {
+            yield* session.signal("SIGINT")
+          } else if (action === "eof") {
+            yield* session.end
+          } else {
+            yield* session.type(action === "blank" ? "\n" : "hello\n")
+          }
           expect(yield* session.exit).toBe(1)
-          expect(linesOf(session.err())).toEqual([note.thread(thread), note.terminated(thread)])
-          expect(yield* queuedIn(db, thread)).toEqual([])
+          expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.terminated(thread)])
+          expect(yield* queuedIn(db, thread)).toStrictEqual([])
         }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
@@ -131,10 +135,10 @@ describe("spindle chat beside other processes", () => {
           "termination or a new prompt",
           Effect.sync(() => session.err().includes(note.terminated(thread)) || session.out().endsWith("> ")),
         )
-        expect(session.out()).not.toMatch(/\n> $/)
+        expect(session.out()).not.toMatch(/\n> $/u)
         expect(yield* session.exit).toBe(1)
-        expect(linesOf(session.err())).toEqual([note.thread(thread), note.terminated(thread)])
-        expect(yield* toolRows(db, thread)).toEqual([["error", CLOSING.terminated]])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.terminated(thread)])
+        expect(yield* toolRows(db, thread)).toStrictEqual([["error", CLOSING.terminated]])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -154,9 +158,9 @@ describe("spindle chat beside other processes", () => {
         yield* touch(at("release-locked"))
         yield* prompt(session, 2)
         expect(yield* messagesOf(db, thread)).toContainEqual(["user", line])
-        expect(yield* toolRows(db, thread)).toEqual([])
+        expect(yield* toolRows(db, thread)).toStrictEqual([])
         yield* sql.unsafe("COMMIT")
-        expect(yield* lines(at("tool-log"))).toEqual(["locked"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["locked"])
         expect(session.err()).toContain("spindle: the line was sent, but the run could not finish: ")
         expect(session.err()).not.toContain(note.notSent)
         yield* session.end
@@ -180,19 +184,19 @@ describe("spindle chat beside other processes", () => {
           "the other process to queue its message",
           Effect.sync(() => other.err().includes("so the message waits in its queue")),
         )
-        expect(yield* requesters(gate)).toEqual([session.pid])
+        expect(yield* requesters(gate)).toStrictEqual([session.pid])
         yield* touch(at("release-a"))
         yield* prompt(session, 2)
         expect(yield* other.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           `> ${line}`,
           callLine("hold", { name: "a" }),
           "[tool result] hold ok: released a, aborted false",
           "[elsewhere] beta",
           "ack: beta",
         ])
-        expect(yield* requesters(gate)).toEqual([session.pid, session.pid])
-        expect(yield* messagesOf(db, thread)).toEqual([
+        expect(yield* requesters(gate)).toStrictEqual([session.pid, session.pid])
+        expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", line],
           ["assistant", null],
           ["tool", "success"],
@@ -217,13 +221,13 @@ describe("spindle chat beside other processes", () => {
         const atPrompt = session.out()
         const other = yield* spindleWith(gate, ["send", thread, "-m", "beta", ...dir, "--db", db])
         expect(yield* other.exit).toBe(0)
-        expect(linesOf(other.out())).toEqual(["ack: beta"])
+        expect(linesOf(other.out())).toStrictEqual(["ack: beta"])
         expect(session.out()).toBe(atPrompt)
         yield* session.type("gamma\n")
         yield* prompt(session, 3)
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual([
+        expect(linesOf(session.out())).toStrictEqual([
           "> one",
           "ack: one",
           "> gamma",
@@ -254,30 +258,30 @@ describe("spindle chat beside other processes", () => {
         yield* until("the tool to start", exists(at("tool-entered-a")))
         const session = yield* chat(gate, ["assistant", "--thread", thread, ...dir, "--db", db])
         yield* prompt(session, 1)
-        expect(linesOf(session.err())).toEqual([note.thread(thread), note.heldAtStart(holder.pid)])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.heldAtStart(holder.pid)])
         yield* session.type("beta\n")
         yield* printed("that says why the line waits", session.err, note.behindProcess(thread, holder.pid))
         expect(yield* queuedIn(db, thread)).toHaveLength(1)
-        expect(yield* requesters(gate)).toEqual([holder.pid])
+        expect(yield* requesters(gate)).toStrictEqual([holder.pid])
         yield* touch(at("release-a"))
         yield* prompt(session, 2)
         expect(yield* holder.exit).toBe(0)
         // The holder took the queued line into its own run, so the chat made no request of its own.
-        expect(yield* requesters(gate)).toEqual([holder.pid, holder.pid])
-        expect(linesOf(session.out())).toEqual([
+        expect(yield* requesters(gate)).toStrictEqual([holder.pid, holder.pid])
+        expect(linesOf(session.out())).toStrictEqual([
           "> beta",
           "[tool result] hold ok: released a, aborted false",
           "ack: beta",
         ])
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.err())).toEqual([
+        expect(linesOf(session.err())).toStrictEqual([
           note.thread(thread),
           note.heldAtStart(holder.pid),
           note.behindProcess(thread, holder.pid),
           note.resume("assistant", thread, db, queue),
         ])
-        expect(yield* lines(at("tool-log"))).toEqual(["a"])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["a"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -302,15 +306,15 @@ describe("spindle chat beside other processes", () => {
         yield* lost.exit
         const session = yield* chat(gate, ["assistant", "--thread", thread, ...dir, "--db", db])
         yield* prompt(session, 1)
-        expect(linesOf(session.err())).toEqual([note.thread(thread), note.status("failed", "execution_lost")])
+        expect(linesOf(session.err())).toStrictEqual([note.thread(thread), note.status("failed", "execution_lost")])
         yield* session.type("next\n")
         yield* session.end
         expect(yield* session.exit).toBe(0)
         // The result that the repair stored is history, so it does not print.
-        expect(linesOf(session.out())).toEqual(["> next", "ack: next", "> "])
-        expect(yield* toolRows(db, thread)).toEqual([["error", CLOSING.lost]])
-        expect(yield* lines(at("tool-log"))).toEqual(["a"])
-        expect(yield* runStatusIn(db, thread)).toEqual(["idle", "stop_on_response"])
+        expect(linesOf(session.out())).toStrictEqual(["> next", "ack: next", "> "])
+        expect(yield* toolRows(db, thread)).toStrictEqual([["error", CLOSING.lost]])
+        expect(yield* lines(at("tool-log"))).toStrictEqual(["a"])
+        expect(yield* runStatusIn(db, thread)).toStrictEqual(["idle", "stop_on_response"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )
@@ -328,16 +332,16 @@ describe("spindle chat beside other processes", () => {
         yield* sql.unsafe("BEGIN IMMEDIATE")
         yield* session.type("locked\n")
         // The driver waits 5 seconds for the lock before it gives up, so this line takes that long to show.
-        yield* printed("that refuses the line", session.err, /^spindle: the line was not sent: ./)
+        yield* printed("that refuses the line", session.err, /^spindle: the line was not sent: ./u)
         yield* sql.unsafe("COMMIT")
         yield* prompt(session, 3)
-        expect(yield* queuedIn(db, thread)).toEqual([])
+        expect(yield* queuedIn(db, thread)).toStrictEqual([])
         yield* session.type("after\n")
         yield* prompt(session, 4)
         yield* session.end
         expect(yield* session.exit).toBe(0)
-        expect(linesOf(session.out())).toEqual(["> one", "ack: one", "> locked", "> after", "ack: after", "> "])
-        expect(yield* messagesOf(db, thread)).toEqual([
+        expect(linesOf(session.out())).toStrictEqual(["> one", "ack: one", "> locked", "> after", "ack: after", "> "])
+        expect(yield* messagesOf(db, thread)).toStrictEqual([
           ["user", "one"],
           ["assistant", "ack: one"],
           ["user", "after"],
@@ -372,14 +376,14 @@ describe("spindle chat beside other processes", () => {
           "the exit code",
           Effect.map(lines(exitFile), (codes) => codes.length > 0),
         )
-        expect(yield* lines(exitFile)).toEqual(["1"])
+        expect(yield* lines(exitFile)).toStrictEqual(["1"])
         yield* session.end
         yield* session.exit
         const notes = linesOf(session.err())
-        expect(notes.slice(-2)).toEqual([note.outputClosed, note.resume("assistant", thread, db, queue)])
-        expect(notes.filter((line) => /^\s+at /.test(line))).toEqual([])
+        expect(notes.slice(-2)).toStrictEqual([note.outputClosed, note.resume("assistant", thread, db, queue)])
+        expect(notes.filter((line) => /^\s+at /u.test(line))).toStrictEqual([])
         expect((yield* runStatusIn(db, thread))[0]).toBe("idle")
-        expect(yield* toolRows(db, thread)).toEqual([["success", "released a, aborted false"]])
+        expect(yield* toolRows(db, thread)).toStrictEqual([["success", "released a, aborted false"]])
         expect(yield* exists(at("tool-aborted-a"))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,

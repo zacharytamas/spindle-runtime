@@ -76,7 +76,9 @@ describe("client thread listing", () => {
   it.effect("pages filtered matches with exact total and hasMore including empty and beyond-end pages", () =>
     Effect.gen(function* () {
       const { page } = yield* listing
-      for (const id of ["a", "c", "d"]) yield* thread(id)
+      for (const id of ["a", "c", "d"]) {
+        yield* thread(id)
+      }
       yield* thread("b", { agent: "other" })
       for (const [query, ids, total, hasMore] of [
         ["?limit=2&offset=1", ["c", "b"], 4, true],
@@ -134,7 +136,7 @@ describe("client thread listing", () => {
           for (const level of ["admin", "owner"] as const) {
             yield* scope(level)
             for (const filter of ["", "&agent_id=assistant", "&agent_id=other"]) {
-              const { total, threads, hasMore } = yield* page("?limit=0" + filter)
+              const { total, threads, hasMore } = yield* page(`?limit=0${filter}`)
               expect([threads, hasMore]).toEqual([[], total > 0])
               counts.push(total)
             }

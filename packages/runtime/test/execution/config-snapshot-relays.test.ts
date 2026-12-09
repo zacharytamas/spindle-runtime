@@ -1,18 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineHook,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { type Entry, entries, fromRegistry, startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
+import { entries, fromRegistry, startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
+import type { Entry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { row, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -21,20 +16,20 @@ import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 const publicWrites = async (handle: ThreadState, target: ThreadState) => {
   await handle.setValue("key", 42)
   await handle.setEnv("COLOR", "violet", { type: "text" })
-  expect(await target.getValue("key")).toBe(42)
-  expect(await target.env("COLOR")).toBe("violet")
+  await expect(target.getValue("key")).resolves.toBe(42)
+  await expect(target.env("COLOR")).resolves.toBe("violet")
   const message = await handle.injectMessage({ role: "assistant", content: "draft" })
   await handle.updateMessage(message.id, { content: "edited" })
   expect((await target.getMessage(message.id))?.content).toBe("edited")
-  expect(await handle.deleteMessage(message.id)).toBe(true)
+  await expect(handle.deleteMessage(message.id)).resolves.toBe(true)
   await handle.mkdirFile("/folder")
   await handle.writeFile("/folder/a", "hello", "text/plain")
   await handle.renameFile("/folder/a", "b")
   await handle.moveFile("/folder/b", "/saved")
-  expect(await target.statFile("/saved")).not.toBeNull()
+  await expect(target.statFile("/saved")).resolves.not.toBeNull()
   await handle.unlinkFile("/saved")
   await handle.rmdirFile("/folder")
-  expect(await target.statFile("/saved")).toBeNull()
+  await expect(target.statFile("/saved")).resolves.toBeNull()
   await handle.setStatus("available")
   await handle.notifyParent("progress")
 }
@@ -69,8 +64,8 @@ const relaySetup = (created: string[]) => {
         })
       : a,
   )
-  agents.push(defineAgent({ name: "responder", sideA: { handler: "answer" }, sideB: { human: true } }))
   agents.push(
+    defineAgent({ name: "responder", sideA: { handler: "answer" }, sideB: { human: true } }),
     defineAgent({
       name: "successor",
       toolDescription: "Take over",
@@ -103,7 +98,7 @@ const createChildren = (handle: ThreadState) =>
       yield* quiet(handle.threadId)
     }
     const rows = yield* SubagentStore.use((s) => s.list(handle.threadId))
-    expect(rows.map((r) => r.relationship).sort()).toEqual(["notes", "responder"])
+    expect(rows.map((r) => r.relationship).toSorted()).toStrictEqual(["notes", "responder"])
     return rows.map((r) => r.reference)
   })
 
@@ -115,7 +110,7 @@ const runRelays = (created: string[]) =>
     yield* quiet(id)
     const receipt = yield* Effect.promise(() => live.invokeTool("work", {}))
     const refs = yield* createChildren(live)
-    expect(created.toSorted()).toEqual(refs.toSorted())
+    expect(created.toSorted()).toStrictEqual(refs.toSorted())
     yield* Effect.promise(() => live.queueMessage({ role: "user", content: "queued" }))
     yield* settled(ref)
     yield* Effect.promise(() => live.runAgent("notes"))
@@ -124,21 +119,25 @@ const runRelays = (created: string[]) =>
     expect((yield* row(ref))?.agent_id).toBe("successor")
     live.queueTool("work", {})
     yield* settled(ref)
-    expect((yield* admissions(ref)).map((r) => r.kind)).toEqual(expect.arrayContaining(["message", "agent", "tool"]))
+    expect((yield* admissions(ref)).map((r) => r.kind)).toStrictEqual(
+      expect.arrayContaining(["message", "agent", "tool"]),
+    )
     yield* Effect.promise(() => live.terminate())
-    expect((yield* row(ref))?.terminated_at).toEqual(expect.any(Number))
-    expect(receipt).toEqual(ok("got [redacted]"))
+    expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
+    expect(receipt).toStrictEqual(ok("got [redacted]"))
   })
 
 const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message">>) => {
   const { setup } = treeSetup({}, { hooks: [pause] })
-  const agents = (setup.agents ?? []).map((a) =>
-    a.name === "asker"
-      ? defineAgent({ ...a, hooks: ["pause"] })
-      : a.name === "notes"
-        ? defineAgent({ ...a, name: "successor", exposeAsTool: true })
-        : a,
-  )
+  const agents = (setup.agents ?? []).map((a) => {
+    if (a.name === "asker") {
+      return defineAgent({ ...a, hooks: ["pause"] })
+    }
+    if (a.name === "notes") {
+      return defineAgent({ ...a, name: "successor", exposeAsTool: true })
+    }
+    return a
+  })
   const prompts = (setup.prompts ?? []).map((p) =>
     p.name === "notes"
       ? definePrompt({
@@ -166,8 +165,8 @@ const insertAttempts = (record: () => void) =>
   ).pipe(Layer.provideMerge(inMemory))
 
 const handoffBetweenGateAndCommit = (entry: Entry) => {
-  const entered = gate(),
-    resume = gate()
+  const entered = gate()
+  const resume = gate()
   const seen: unknown[] = []
   const pause = defineHook({
     id: "pause",
@@ -182,7 +181,9 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
   let afterHandoff = false
   const reads: string[] = []
   const config = ConfigProvider.make((path) => {
-    if (!afterHandoff) return Effect.undefined
+    if (!afterHandoff) {
+      return Effect.undefined
+    }
     reads.push(path.join("."))
     return Effect.promise(async () => undefined)
   })
@@ -206,37 +207,38 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
       }
       const saved = yield* Effect.promise(() => pending)
       expect(saved.content).toBe("[redacted]")
-      expect(seen).toEqual([value])
-      expect({ reads, attempts }).toEqual({ reads: [], attempts: 1 })
+      expect(seen).toStrictEqual([value])
+      expect({ reads, attempts }).toStrictEqual({ reads: [], attempts: 1 })
       const history = yield* Effect.promise(() => own.getMessages())
-      expect(history.messages.filter((m) => m.id === saved.id).map((m) => m.content)).toEqual(["[redacted]"])
+      expect(history.messages.filter((m) => m.id === saved.id).map((m) => m.content)).toStrictEqual(["[redacted]"])
     }),
     insertAttempts(() => {
-      if (afterHandoff) attempts++
+      if (afterHandoff) {
+        attempts++
+      }
     }),
   )
 }
 
-for (const entry of entries)
-  describe(entry, () => {
-    it.live("commits relayed writes, creates, handoff and synchronous admission with the provider offline", () => {
-      const settings = startupOnly({ STABLE: "startup value" })
-      const created: string[] = []
-      return fromRegistry(
-        entry,
-        relaySetup(created),
-        settings.config,
-        Effect.gen(function* () {
-          settings.close()
-          yield* runRelays(created)
-          expect(settings.startup.filter((name) => name === "STABLE")).toEqual(["STABLE"])
-          expect(settings.late).toEqual([])
-        }),
-      )
-    })
-
-    it.effect(
-      "a handoff between the gate and commit reclassifies the stored message without waiting or replaying its hook",
-      () => handoffBetweenGateAndCommit(entry),
+describe.each(entries)("%s", (entry) => {
+  it.live("commits relayed writes, creates, handoff and synchronous admission with the provider offline", () => {
+    const settings = startupOnly({ STABLE: "startup value" })
+    const created: string[] = []
+    return fromRegistry(
+      entry,
+      relaySetup(created),
+      settings.config,
+      Effect.gen(function* () {
+        settings.close()
+        yield* runRelays(created)
+        expect(settings.startup.filter((name) => name === "STABLE")).toStrictEqual(["STABLE"])
+        expect(settings.late).toStrictEqual([])
+      }),
     )
   })
+
+  it.effect(
+    "a handoff between the gate and commit reclassifies the stored message without waiting or replaying its hook",
+    () => handoffBetweenGateAndCommit(entry),
+  )
+})

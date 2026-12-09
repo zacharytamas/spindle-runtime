@@ -1,16 +1,18 @@
 import { expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
-import { attempt, callsOf, gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, callsOf, gate, ok, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { startRun } from "#runtime/scripts/store-fixtures.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
@@ -47,8 +49,9 @@ it.effect(
       execute: async (s: ThreadState) => {
         for (const entry of s.children) {
           const child = await childHandle(s, entry.reference)
-          for (const name of ["send", "subagents", "subagent_create"])
+          for (const name of ["send", "subagents", "subagent_create"]) {
             outcomes[`${entry.relationship}:${name}`] = await attempt(() => child.queueTool(name, {}))
+          }
         }
         return ok("queued")
       },
@@ -93,8 +96,8 @@ it.effect(
         "asker:subagents": "QueueRefused",
         "asker:subagent_create": "done",
       })
-      expect(yield* queuedTools(worker)).toEqual([])
-      expect(yield* queuedTools(asker)).toEqual(["send", "subagent_create"])
+      expect(yield* queuedTools(worker)).toStrictEqual([])
+      expect(yield* queuedTools(asker)).toStrictEqual(["send", "subagent_create"])
     }).pipe(Effect.provide(layer))
   },
 )
@@ -114,11 +117,11 @@ const children = (parentId: string) => SqlClient.use((sql) => sql`SELECT id FROM
 
 it.effect("finding 2 rule 13 a local create validates the redacted snapshot of the parent's arguments", () => {
   const secret = "parent-secret-7731"
-  const seen: Array<string> = []
+  const seen: string[] = []
   // Lowercase words only, so the raw value passes and its redaction does not.
   const topic = z.string().refine((value) => {
     seen.push(value)
-    return /^[a-z0-9 -]+$/.test(value)
+    return /^[a-z0-9 -]+$/u.test(value)
   })
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
@@ -127,10 +130,10 @@ it.effect("finding 2 rule 13 a local create validates the redacted snapshot of t
     const result = yield* Effect.promise(() =>
       root.invokeTool("subagent_create", { agent: "researcher", name: "r", arguments: { topic: `about ${secret}` } }),
     )
-    expect(seen.filter((value) => value.includes(secret))).toEqual([])
+    expect(seen.filter((value) => value.includes(secret))).toStrictEqual([])
     expect(result).toMatchObject({ status: "error", error_code: "subagent_arguments_required" })
-    expect(result.error_data).toEqual({ missing: [], invalid: ["topic"] })
-    expect(yield* children(id)).toEqual([])
+    expect(result.error_data).toStrictEqual({ missing: [], invalid: ["topic"] })
+    expect(yield* children(id)).toStrictEqual([])
   }).pipe(Effect.provide(researcherWith(topic)))
 })
 
@@ -160,7 +163,7 @@ it.effect("finding 2 rule 13 a create whose arguments gain a secret during valid
     const result = yield* Effect.promise(() => pending)
     expect(result.status).toBe("error")
     expect(JSON.stringify(result)).not.toContain(late)
-    expect(yield* children(id)).toEqual([])
+    expect(yield* children(id)).toStrictEqual([])
   }).pipe(Effect.provide(researcherWith(topic)))
 })
 
@@ -169,7 +172,7 @@ it.live(
   () => {
     const done = gate()
     const outcomes: Record<string, string> = {}
-    const logs: Array<string> = []
+    const logs: string[] = []
     const spawn = defineTool({
       description: "Create a child under the tool time limit",
       execute: async (s: ThreadState) => s.invokeTool("subagent_create", { agent: "asker", name: "a1", arguments: {} }),
@@ -179,7 +182,7 @@ it.live(
       hook: "after_subagent_created",
       execute: async (s, child) => {
         try {
-          await new Promise((resolve) => setTimeout(resolve, 300))
+          await sleep(300)
           outcomes.lookup = await attempt(async () => {
             const looked = await s.getChildThread(child.threadId)
             await looked?.setValue("via_lookup", true)
@@ -200,18 +203,18 @@ it.live(
       const result = yield* invoke(id, "spawn")
       expect(result.error).toContain("timed out")
       yield* Effect.promise(() => done.opened).pipe(Effect.timeout("5 seconds"))
-      const [child] = (yield* children(id)) as Array<{ id: string }>
+      const [child] = (yield* children(id)) as { id: string }[]
       expect.assert(child, "expected the create to commit before its hook")
       const state = yield* stateAtRest(child.id)
       const stored = yield* Effect.promise(async () => [
         await state.getValue("via_lookup"),
         await state.getValue("via_argument"),
       ])
-      expect({ outcomes, stored }).toEqual({
-        outcomes: { lookup: expect.not.stringMatching(/^done$/), argument: expect.not.stringMatching(/^done$/) },
+      expect({ outcomes, stored }).toStrictEqual({
+        outcomes: { lookup: expect.not.stringMatching(/^done$/u), argument: expect.not.stringMatching(/^done$/u) },
         stored: [null, null],
       })
-      expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/s)
+      expect(logs.join("\n")).toMatch(/observe_child \(after_subagent_created.*inherited deadline/su)
     }).pipe(Effect.provide(layer))
   },
 )
@@ -253,16 +256,16 @@ it.effect("finding 4 rule C18 a retained handle classifies env reads by its targ
     const root = yield* stateAtRest(id)
     const child = yield* Effect.promise(() => childHandle(root, ref))
     yield* Effect.promise(async () => {
-      expect(await child.env("X_VALUE")).toBe(value)
+      await expect(child.env("X_VALUE")).resolves.toBe(value)
       await root.queueMessage({ role: "user", content: `before ${value}` })
     })
     yield* ThreadStore.use((store) => store.setAgent(ref, "keeper", {}, external, null))
     yield* Effect.promise(async () => {
-      expect(await child.env("X_VALUE")).toBe(value)
+      await expect(child.env("X_VALUE")).resolves.toBe(value)
       await root.queueMessage({ role: "user", content: `after ${value}` })
     })
     const contents = yield* delivered(id)
-    expect(contents).toEqual(expect.arrayContaining([`before ${value}`, "after [redacted]"]))
+    expect(contents).toStrictEqual(expect.arrayContaining([`before ${value}`, "after [redacted]"]))
     expect(contents).not.toContain(`after ${value}`)
   }).pipe(Effect.provide(layer))
 })
@@ -287,8 +290,8 @@ it.effect("finding 5 rule C4 a child or parent lookup runs no authored schema co
     const before = conversions
     yield* Effect.promise(async () => {
       const child = await childHandle(root, ref)
-      expect(await child.getParentThread()).toMatchObject({ threadId: id })
-      expect(await own.getParentThread()).toMatchObject({ threadId: id })
+      await expect(child.getParentThread()).resolves.toMatchObject({ threadId: id })
+      await expect(own.getParentThread()).resolves.toMatchObject({ threadId: id })
     })
     expect(conversions - before).toBe(0)
   }).pipe(Effect.provide(treeSetup({}, { tools: { probe } }).layer))
@@ -318,7 +321,7 @@ it.effect("finding 5 rule C16 a child whose hook binding is missing can still be
           await child.terminate()
           return child.terminated
         })
-        expect(terminated).toEqual(expect.any(Number))
+        expect(terminated).toStrictEqual(expect.any(Number))
         expect(yield* row(ref)).toMatchObject({ terminated_at: terminated })
       }).pipe(Effect.provide(makeLayer(missing, { filename })))
     })
@@ -337,7 +340,9 @@ it.effect(
       id: "init_secret",
       hook: "after_thread_created",
       execute: async (state) => {
-        if (++attempts === 1) throw new Error("first start failed")
+        if (++attempts === 1) {
+          throw new Error("first start failed")
+        }
         await state.setEnv("INIT_TOKEN", initSecret, { type: "secret" })
         seen.init = printing.has(initSecret)
       },
@@ -373,7 +378,7 @@ it.effect(
         Effect.gen(function* () {
           const result = yield* Effect.promise(() => retained.invokeTool("learn", {}))
           expect(result, result.error).toMatchObject({ status: "success" })
-          expect(seen).toEqual({ init: true, tool: true })
+          expect(seen).toStrictEqual({ init: true, tool: true })
           yield* Effect.promise(() => retained.queueMessage({ role: "user", content: `${initSecret} ${toolSecret}` }))
           expect(yield* delivered(ref)).toContain("[redacted] [redacted]")
         }),
@@ -430,7 +435,7 @@ it.effect("finding 7 rule C14 a read through a handle checks every link's flow a
     }
     yield* Effect.promise(() => finished.opened)
     // Rule C14: a link that another flow took over is the handle's expiry.
-    expect(outcomes).toEqual({
+    expect(outcomes).toStrictEqual({
       getValue: "HandleExpired",
       children: "HandleExpired",
       terminated: "HandleExpired",
@@ -457,10 +462,9 @@ it.effect("finding 7 rules C16 and C17 a relayed terminate and setValue check ex
     const other = yield* threads.createThread({ agentId: "assistant" })
     const terminated = yield* Effect.result(runs.terminate(id, expiresAfterFirstCheck()))
     const written = yield* Effect.result(threads.setValue(other.id, "late", "value", expiresAfterFirstCheck()))
-    expect([terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done"))).toEqual([
-      "HandleExpired",
-      "HandleExpired",
-    ])
+    expect(
+      [terminated, written].map((result) => (Result.isFailure(result) ? result.failure._tag : "done")),
+    ).toStrictEqual(["HandleExpired", "HandleExpired"])
     expect(yield* row(id)).toMatchObject({ terminated_at: null })
     expect(yield* threads.getValue(other.id, "late")).toBeNull()
   }).pipe(Effect.provide(treeSetup().layer)),
@@ -501,7 +505,7 @@ it.effect(
       yield* Effect.promise(async () => (await childHandle(root, ref)).queueMessage({ role: "user", content: text }))
       yield* settled(ref)
       const contents = (yield* storedMessages(ref)).messages.map((m) => m.content)
-      expect(contents).toEqual(expect.arrayContaining([text, "same words [redacted]"]))
+      expect(contents).toStrictEqual(expect.arrayContaining([text, "same words [redacted]"]))
     }).pipe(Effect.provide(treeSetup().layer))
   },
 )
@@ -535,15 +539,15 @@ it.effect(
           await refusal(() => child.setValue("value", { deep: [`holds ${secret}`] })),
         ]
       })
-      expect(failures.map((failure) => failure.split(":")[0])).toEqual([
+      expect(failures.map((failure) => failure.split(":")[0])).toStrictEqual([
         "SecretInValue",
         "SecretInValue",
         "ValueNotJson",
         "SecretInValue",
       ])
-      expect(failures.filter((failure) => failure.includes(secret))).toEqual([])
+      expect(failures.filter((failure) => failure.includes(secret))).toStrictEqual([])
       const sql = yield* SqlClient
-      expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toEqual([])
+      expect(yield* sql`SELECT key FROM kv WHERE thread_id=${ref}`).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup().layer))
   },
 )
@@ -568,7 +572,7 @@ it.effect("finding 9 rule C4 a relayed control is bound to its authority's targe
     expect(unbound).toBeTypeOf("function")
     yield* relayed.queueMessage({ role: "user", content: `bound ${secret}` })
     expect(yield* delivered(first)).toContain("bound [redacted]")
-    expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toEqual([])
+    expect((yield* delivered(second)).filter((content) => content?.startsWith("bound"))).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 

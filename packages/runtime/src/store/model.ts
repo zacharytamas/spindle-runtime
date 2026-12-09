@@ -75,9 +75,14 @@ export type NewMessage = Pick<Message, "role"> &
 // A queued message, with the child reference that only the runtime sets on traffic a child sends up (rule 23).
 export type QueuedMessage = QueueMessageInput & { readonly subagent_id?: string }
 
+// Client API design note rule 23: a client send's message, which may hold any of the three roles. Its entry reserves the
+// id that the send returned, and only such an entry may hold a system message.
+export type ClientMessage = Omit<QueuedMessage, "role"> & { readonly role: "user" | "assistant" | "system" }
+
 export type QueueEntry =
   | { readonly kind: "agent"; readonly agentName: string }
-  | { readonly kind: "message"; readonly message: QueuedMessage }
+  | { readonly kind: "message"; readonly message: QueuedMessage; readonly messageId?: undefined }
+  | { readonly kind: "message"; readonly message: ClientMessage; readonly messageId: string }
   | {
       readonly kind: "tool"
       readonly side?: "a" | "b" | null
@@ -216,11 +221,14 @@ export interface Claim {
 }
 
 // Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records
-// the holder that installed it, the only one that may claim the tree.
-export interface HumanSend {
-  readonly settings: string
-  readonly scriptHolder: string | null
-}
+// the holder that installed it, the only one that may claim the tree. A client send carries no send options and only
+// clears the tree's hold, preserving any stored caps or local-provider pin.
+export type HumanSend =
+  | {
+      readonly settings: string
+      readonly scriptHolder: string | null
+    }
+  | "clearHold"
 
 export interface Holder {
   readonly id: string

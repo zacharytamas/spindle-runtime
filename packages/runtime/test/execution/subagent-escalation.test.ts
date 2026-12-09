@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Clock, Duration, Effect, Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
@@ -35,9 +36,9 @@ const returned = (fn: () => Promise<unknown>) =>
     () => null,
     (error: unknown) => error,
   )
-function heldTool(action: (state: ThreadState) => Promise<void>) {
-  const entered = gate(),
-    leave = gate()
+const heldTool = (action: (state: ThreadState) => Promise<void>) => {
+  const entered = gate()
+  const leave = gate()
   const tool = fnTool(async (state) => {
     try {
       await action(state)
@@ -50,8 +51,8 @@ function heldTool(action: (state: ThreadState) => Promise<void>) {
 }
 
 it.effect("rule 40 notifyParent commits and wakes before the notifying child settles", () => {
-  const ready = gate(),
-    proceed = gate()
+  const ready = gate()
+  const proceed = gate()
   const phase = heldTool(async (s) => {
     ready.release()
     await proceed.opened
@@ -59,13 +60,13 @@ it.effect("rule 40 notifyParent commits and wakes before the notifying child set
   })
   const env = upwardSetup([calls("notify"), { text: "parked" }], { tools: { notify: phase.tool } })
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
     const send = yield* Effect.forkScoped(sendMessage(child, "go"))
     yield* Effect.promise(() => ready.opened)
     try {
       const session = (yield* row(child))?.session_id
-      expect(session).toEqual(expect.any(String))
+      expect(session).toStrictEqual(expect.any(String))
       proceed.release()
       yield* Effect.promise(() => phase.entered.opened)
       yield* verifyDelivery(parent, [delivery(child, "halfway")])
@@ -77,13 +78,14 @@ it.effect("rule 40 notifyParent commits and wakes before the notifying child set
     yield* Fiber.join(send)
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect("rule 40 rejects invalid child notifications and accepts root strings without a write", () => {
   const env = upwardSetup([])
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id)
-    const local = yield* stateAtRest(child),
-      root = yield* stateAtRest(parent.id)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const local = yield* stateAtRest(child)
+    const root = yield* stateAtRest(parent.id)
     const observed = yield* Effect.promise(() =>
       Promise.all([
         returned(() => local.notifyParent("")),
@@ -101,11 +103,12 @@ it.effect("rule 40 rejects invalid child notifications and accepts root strings 
     yield* verifyDelivery(parent, [])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect("finding 10 a committed notification precedes a later step failure", () => {
   const env = upwardSetup([calls("signal", { notify: "before" }), { reject: new Error("after notification") }])
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
     const { outcome } = yield* sendMessage(child, "go")
     expect(outcome?.reason).toBe("step_error")
     expect.assert(outcome?.error)
@@ -116,6 +119,7 @@ it.effect("finding 10 a committed notification precedes a later step failure", (
     ])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect("finding 10 expired hooks, displaced flows and the last transaction fence refuse both child signals", () => {
   const retained: ThreadState[] = []
   const hook = defineHook({
@@ -128,8 +132,8 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
   const phase = heldTool(async (s) => {
     retained.push(s)
   })
-  let offset = 0n,
-    armed = false
+  let armed = false
+  let offset = 0n
   const observations: unknown[] = []
   const write = fnTool(async (s) => {
     armed = true
@@ -152,8 +156,8 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
     const adjust = () => clock.monotonicTimeNanosUnsafe() + offset
     const fenced: unknown[] = []
     yield* Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id, "explicit")
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id, "explicit")
       const run = yield* Effect.forkScoped(sendMessage(child, "go"))
       yield* Effect.promise(() => phase.entered.opened)
       try {
@@ -169,7 +173,9 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
         phase.leave.release()
       }
       yield* Fiber.await(run)
-      for (const name of ["write", "update"]) yield* invoke(child, name)
+      for (const name of ["write", "update"]) {
+        yield* invoke(child, name)
+      }
       expect(fenced).toMatchObject([
         { _tag: "HandleExpired" },
         { _tag: "HandleExpired" },
@@ -188,7 +194,7 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
       }),
       Effect.provideService(Statement.CurrentTransformer, (statement) =>
         Effect.sync(() => {
-          if (armed && /INSERT INTO queue|UPDATE subagents SET status_text/i.test(statement.compile()[0])) {
+          if (armed && /INSERT INTO queue|UPDATE subagents SET status_text/iu.test(statement.compile()[0])) {
             offset += 20_000_000n
             armed = false
           }
@@ -198,10 +204,11 @@ it.effect("finding 10 expired hooks, displaced flows and the last transaction fe
     )
   })
 })
+
 it.effect("row 19 a remotely terminated running tool gets FlowEnded and an at-rest child gets ThreadTerminated", () =>
   withDatabaseFile((file) => {
-    const entered = gate(),
-      proceed = gate()
+    const entered = gate()
+    const proceed = gate()
     const answers: unknown[] = []
     const hold = fnTool(async (s) => {
       entered.release()
@@ -210,9 +217,9 @@ it.effect("row 19 a remotely terminated running tool gets FlowEnded and an at-re
     })
     const env = upwardSetup([calls("hold")], { tools: { hold }, layer: { filename: file } })
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id),
-        rest = yield* stateAtRest(child)
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id)
+      const rest = yield* stateAtRest(child)
       const send = yield* Effect.forkScoped(sendMessage(child, "run"))
       yield* Effect.promise(() => entered.opened)
       // The local poll is on TestClock. Its displacement cannot run during the remote transaction or the writes.
@@ -244,16 +251,17 @@ it.effect("row 19 a remotely terminated running tool gets FlowEnded and an at-re
     }).pipe(Effect.provide(env.layer))
   }),
 )
+
 it.effect("rule 41 setStatus is visible through a fresh parent handle before the child returns", () => {
   const phase = heldTool(async (s) => {
     await s.setStatus("indexing")
   })
   const env = upwardSetup([calls("label"), { text: "done" }], { tools: { label: phase.tool } })
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id),
-      root = yield* stateAtRest(parent.id),
-      local = yield* stateAtRest(child)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const root = yield* stateAtRest(parent.id)
+    const local = yield* stateAtRest(child)
     const run = yield* Effect.forkScoped(sendMessage(child, "go"))
     yield* Effect.promise(() => phase.entered.opened)
     try {
@@ -261,7 +269,9 @@ it.effect("rule 41 setStatus is visible through a fresh parent handle before the
       expect(yield* Effect.promise(() => returned(() => local.setStatus("")))).toMatchObject({
         _tag: "InvalidArguments",
       })
-      for (const text of ["x", ""]) yield* Effect.promise(() => root.setStatus(text))
+      for (const text of ["x", ""]) {
+        yield* Effect.promise(() => root.setStatus(text))
+      }
     } finally {
       phase.leave.release()
     }
@@ -269,11 +279,12 @@ it.effect("rule 41 setStatus is visible through a fresh parent handle before the
     yield* verifyDelivery(parent, [])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect(
   "rule 41 sessionStatus is committed before the entered tool result, including self-stop but excluding a skipped call",
   () => {
-    const validating = gate(),
-      release = gate()
+    const validating = gate()
+    const release = gate()
     const update = defineTool({
       description: "Update",
       args: z.object({ status: z.string() }).refine(async (args) => {
@@ -284,7 +295,9 @@ it.effect(
         return true
       }),
       execute: async (s, { status }) => {
-        if (status === "self stop") s.execution?.stop()
+        if (status === "self stop") {
+          s.execution?.stop()
+        }
         return ok("ran")
       },
     })
@@ -296,8 +309,8 @@ it.effect(
       { tools: { update_status: update } },
     )
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        sql = yield* SqlClient
+      const parent = yield* env.park
+      const sql = yield* SqlClient
       yield* sql`CREATE TEMP TABLE captured(child TEXT,label TEXT)`
       yield* sql`CREATE TEMP TRIGGER capture_label AFTER INSERT ON messages WHEN NEW.role='tool' AND NEW.tool_call_id LIKE 'label-%' BEGIN INSERT INTO captured SELECT NEW.thread_id,status_text FROM subagents WHERE reference=NEW.thread_id; END`
       const captured = []
@@ -314,20 +327,23 @@ it.effect(
         }
         yield* Fiber.join(run)
         const m = (yield* storedMessages(child)).messages.find((m) => m.role === "tool")
-        if (status === "skipped") expect(m?.content).toContain(notRun.error)
+        if (status === "skipped") {
+          expect(m?.content).toContain(notRun.error)
+        }
         captured.push(yield* sql`SELECT label FROM captured WHERE child=${child}`)
       }
       expect(captured).toEqual([[{ label: "before result" }], [{ label: "self stop" }], [{ label: null }]])
     }).pipe(Effect.provide(env.layer))
   },
 )
+
 const options = { result: "r", notifyParent: "n", status: "waiting for clarification" }
 for (const mode of ["implicit", "explicit"] as const) {
   it.effect(`rule 42 ${mode} stopSession commits the label and ordered parent entries with the close`, () => {
     const env = upwardSetup([calls("signal", { stop: options })])
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id, mode)
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id, mode)
       yield* sendMessage(child, "finish")
       expect(yield* row(child)).toMatchObject({ session_id: null, run_reason: "state_stop_session" })
       expect(yield* label(parent.id, child)).toMatchObject({ status: options.status, statusText: options.status })
@@ -338,13 +354,14 @@ for (const mode of ["implicit", "explicit"] as const) {
     }).pipe(Effect.provide(env.layer))
   })
 }
+
 it.effect("rule 42 recorded options become visible only when their own close commits", () => {
   const phase = heldTool((s) => s.stopSession(options))
   const env = upwardSetup([calls("record"), calls("signal", { stop: options })], { tools: { record: phase.tool } })
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id),
-      run = yield* Effect.forkScoped(sendMessage(child, "close"))
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const run = yield* Effect.forkScoped(sendMessage(child, "close"))
     yield* Effect.promise(() => phase.entered.opened)
     try {
       yield* RunStore.use((s) => s.terminate(child, external))
@@ -353,31 +370,33 @@ it.effect("rule 42 recorded options become visible only when their own close com
     }
     yield* Fiber.await(run)
     expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
-    expect(yield* pending(parent.id)).toEqual([])
+    expect(yield* pending(parent.id)).toStrictEqual([])
     const survivor = yield* childOf(parent.id)
     yield* sendMessage(survivor, "close")
     expect(yield* label(parent.id, survivor)).toMatchObject({ statusText: options.status })
     yield* verifyDelivery(parent, [delivery(survivor, "n"), delivery(survivor, resultText(survivor, "r"))])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect(
   "rule 42 rejects empty child escalation options, accepts an empty result and accepts empty root notification",
   () => {
     const answers: string[] = []
     const bad = fnTool(async (s) => {
-      for (const field of ["notifyParent", "status"])
+      for (const field of ["notifyParent", "status"]) {
         answers.push(await attempt(() => s.stopSession({ result: "x", [field]: "" })))
+      }
     })
     const env = upwardSetup([calls("bad"), { text: "paused" }, calls("signal", { stop: { result: "" } })], {
       tools: { bad },
     })
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id)
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id)
       yield* sendMessage(child, "invalid")
-      expect(answers).toEqual(["InvalidArguments", "InvalidArguments"])
-      expect((yield* row(child))?.session_id).toEqual(expect.any(String))
-      expect(yield* pending(parent.id)).toEqual([])
+      expect(answers).toStrictEqual(["InvalidArguments", "InvalidArguments"])
+      expect((yield* row(child))?.session_id).toStrictEqual(expect.any(String))
+      expect(yield* pending(parent.id)).toStrictEqual([])
       yield* sendMessage(child, "empty result")
       yield* verifyDelivery(parent, [delivery(child, resultText(child))])
       expect((yield* invoke(parent.id, "signal", { stop: { notifyParent: "" } })).status).toBe("success")
@@ -385,6 +404,7 @@ it.effect(
     }).pipe(Effect.provide(env.layer))
   },
 )
+
 it.effect(
   "rule 42 throwing option getters and prototype traps reject safely and a getter crossing the deadline cannot close",
   () => {
@@ -417,14 +437,14 @@ it.effect(
       layer: { toolTimeout: (n) => (n === "hostile" ? Duration.millis(10) : undefined) },
     })
     return Effect.gen(function* () {
-      const clock = yield* Clock.Clock,
-        now = () => clock.monotonicTimeNanosUnsafe() + shift
+      const clock = yield* Clock.Clock
+      const now = () => clock.monotonicTimeNanosUnsafe() + shift
       yield* Effect.gen(function* () {
-        const parent = yield* env.park,
-          child = yield* childOf(parent.id)
+        const parent = yield* env.park
+        const child = yield* childOf(parent.id)
         yield* sendMessage(child, "go")
-        expect(answers).toEqual(["InvalidArguments", "InvalidArguments", "InvalidArguments", "HandleExpired"])
-        expect((yield* row(child))?.session_id).toEqual(expect.any(String))
+        expect(answers).toStrictEqual(["InvalidArguments", "InvalidArguments", "InvalidArguments", "HandleExpired"])
+        expect((yield* row(child))?.session_id).toStrictEqual(expect.any(String))
         yield* verifyDelivery(parent, [])
       }).pipe(
         Effect.provide(env.layer),
@@ -437,6 +457,7 @@ it.effect(
     })
   },
 )
+
 it.effect("section 1 a failure masks the label and the next session clears it", () => {
   const env = upwardSetup([
     calls("signal", { status: "half done" }),
@@ -444,8 +465,8 @@ it.effect("section 1 a failure masks the label and the next session clears it", 
     { text: "ready" },
   ])
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id, "explicit")
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id, "explicit")
     yield* sendMessage(child, "first")
     expect(yield* label(parent.id, child)).toMatchObject({ status: "failed", statusText: "half done" })
     yield* sendMessage(child, "restart")
@@ -453,12 +474,13 @@ it.effect("section 1 a failure masks the label and the next session clears it", 
     yield* verifyDelivery(parent, [])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect("rules 28 and C25 a relayed handle refuses stopSession and signals the parent as the child", () => {
   const env = upwardSetup([])
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id),
-      local = yield* stateAtRest(parent.id)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const local = yield* stateAtRest(parent.id)
     const handle = yield* Effect.promise(() => childHandle(local, child))
     const outcomes = yield* Effect.promise(() =>
       Promise.all([
@@ -476,10 +498,12 @@ it.effect("rules 28 and C25 a relayed handle refuses stopSession and signals the
     yield* verifyDelivery(parent, [delivery(child, "x")])
   }).pipe(Effect.provide(env.layer))
 })
+
 it.effect(
   "specification:threads/execution-state:d0569ee5 and threads:6a8e34ca child status remains its run state and closing leaves the thread alive",
   () => {
-    let before: unknown, after: unknown
+    let after: unknown
+    let before: unknown
     const probe = fnTool(async (s) => {
       before = await s.status()
       await s.setStatus("label")
@@ -488,11 +512,11 @@ it.effect(
     })
     const env = upwardSetup([calls("probe")], { tools: { probe } })
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id)
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id)
       yield* sendMessage(child, "go")
       expect(before).toMatchObject({ state: "running" })
-      expect(after).toEqual(before)
+      expect(after).toStrictEqual(before)
       expect(yield* row(child)).toMatchObject({
         run_reason: "state_stop_session",
         session_id: null,
@@ -501,6 +525,7 @@ it.effect(
     }).pipe(Effect.provide(env.layer))
   },
 )
+
 it.effect("rule 5 a bound call and its hooks retain the stored arguments after provider and schema mutation", () => {
   const args = { result: "original", files: ["/original"] }
   const stored = defineHook({
@@ -518,7 +543,9 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     id: "done",
     hook: "tool_call_done",
     execute: async (_s, call) => {
-      if (call.function.name === "finish") observed.push(call.function.arguments)
+      if (call.function.name === "finish") {
+        observed.push(call.function.arguments)
+      }
     },
   })
   const finish = {
@@ -539,10 +566,10 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     child: { hooks: ["mutate", "done"] },
   })
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id)
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
     yield* sendMessage(child, "go")
-    const messages = (yield* storedMessages(child)).messages
+    const { messages } = yield* storedMessages(child)
     expect(messages.find((m) => m.role === "tool" && m.tool_call_id === "call_1")).toMatchObject({
       content: "ran",
       tool_status: "success",
@@ -550,8 +577,8 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     const original = { result: "original", files: ["/original"] }
     const [storedCall] = callsOf(messages.find((m) => m.tool_calls?.includes('"finish"')))
     expect.assert(storedCall)
-    expect(JSON.parse(storedCall.function.arguments)).toEqual(original)
-    expect(observed.map((v) => JSON.parse(v))).toEqual([original])
+    expect(JSON.parse(storedCall.function.arguments)).toStrictEqual(original)
+    expect(observed.map((v) => JSON.parse(v))).toStrictEqual([original])
     yield* verifyDelivery(parent, [
       delivery(
         child,
@@ -560,65 +587,65 @@ it.effect("rule 5 a bound call and its hooks retain the stored arguments after p
     ])
   }).pipe(Effect.provide(env.layer))
 })
-it.effect(
-  "N3 abort settles before validation returns and only a later entered sessionStatus call writes a label",
-  () => {
-    return Effect.gen(function* () {
-      for (const name of ["noop", "update_status"]) {
-        const validating = gate(),
-          release = gate()
-        const tool = defineTool({
-          description: "Wait in validation",
-          args: z.object({ status: z.string() }).refine(async () => {
-            validating.release()
-            await release.opened
-            return true
-          }),
-          execute: async () => ok("unexpected"),
+
+it.effect("N3 abort settles before validation returns and only a later entered sessionStatus call writes a label", () =>
+  Effect.gen(function* () {
+    for (const name of ["noop", "update_status"]) {
+      const validating = gate()
+      const release = gate()
+      const tool = defineTool({
+        description: "Wait in validation",
+        args: z.object({ status: z.string() }).refine(async () => {
+          validating.release()
+          await release.opened
+          return true
+        }),
+        execute: async () => ok("unexpected"),
+      })
+      const env = upwardSetup(
+        [calls(name, { status: "value" }), calls(name, { status: "entered" }), { text: "done" }],
+        { tools: { [name]: tool } },
+      )
+      yield* Effect.gen(function* () {
+        const parent = yield* env.park
+        const child = yield* childOf(parent.id)
+        const run = yield* Effect.forkScoped(sendMessage(child, "go"))
+        yield* Effect.promise(() => validating.opened)
+        try {
+          yield* ThreadSupervisor.use((s) => s.abort(child))
+          yield* TestClock.adjust("1 millis")
+          expect((yield* row(child))?.run_reason).toBe("aborted_by_user")
+        } finally {
+          release.release()
+        }
+        yield* Fiber.await(run)
+        expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
+        yield* sendMessage(child, "valid")
+        expect(yield* label(parent.id, child)).toMatchObject({
+          statusText: name === "update_status" ? "entered" : null,
         })
-        const env = upwardSetup(
-          [calls(name, { status: "value" }), calls(name, { status: "entered" }), { text: "done" }],
-          { tools: { [name]: tool } },
-        )
-        yield* Effect.gen(function* () {
-          const parent = yield* env.park,
-            child = yield* childOf(parent.id)
-          const run = yield* Effect.forkScoped(sendMessage(child, "go"))
-          yield* Effect.promise(() => validating.opened)
-          try {
-            yield* ThreadSupervisor.use((s) => s.abort(child))
-            yield* TestClock.adjust("1 millis")
-            expect((yield* row(child))?.run_reason).toBe("aborted_by_user")
-          } finally {
-            release.release()
-          }
-          yield* Fiber.await(run)
-          expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
-          yield* sendMessage(child, "valid")
-          expect(yield* label(parent.id, child)).toMatchObject({
-            statusText: name === "update_status" ? "entered" : null,
-          })
-        }).pipe(Effect.provide(env.layer))
-      }
-    })
-  },
+      }).pipe(Effect.provide(env.layer))
+    }
+  }),
 )
+
 it.effect(
   "specification:subagents:ce7cb361 an explicit child's standalone notifyParent still reaches the parent",
   () => {
     const env = upwardSetup([calls("signal", { notify: "escalated" }), { text: "paused" }])
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id, "explicit")
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id, "explicit")
       yield* sendMessage(child, "go")
       expect(yield* row(child)).toMatchObject({ run_reason: "stop_on_response", session_id: expect.any(String) })
       yield* verifyDelivery(parent, [delivery(child, "escalated")])
     }).pipe(Effect.provide(env.layer))
   },
 )
+
 it.effect("review finding 4 an entered sessionStatus tool keeps its label when an abort ends the run", () => {
-  const entered = gate(),
-    leave = gate()
+  const entered = gate()
+  const leave = gate()
   const update = defineTool({
     description: "Record update",
     args: z.object({ status: z.string() }),
@@ -630,9 +657,9 @@ it.effect("review finding 4 an entered sessionStatus tool keeps its label when a
   })
   const env = upwardSetup([calls("update_status", { status: "in progress" })], { tools: { update_status: update } })
   return Effect.gen(function* () {
-    const parent = yield* env.park,
-      child = yield* childOf(parent.id),
-      sql = yield* SqlClient
+    const parent = yield* env.park
+    const child = yield* childOf(parent.id)
+    const sql = yield* SqlClient
     yield* sql`CREATE TEMP TABLE captured(label TEXT)`
     yield* sql`CREATE TEMP TRIGGER capture_label AFTER INSERT ON messages WHEN NEW.role='tool' BEGIN INSERT INTO captured SELECT status_text FROM subagents WHERE reference=NEW.thread_id; END`
     const run = yield* Effect.forkScoped(sendMessage(child, "go"))
@@ -649,10 +676,11 @@ it.effect("review finding 4 an entered sessionStatus tool keeps its label when a
     expect(yield* sql`SELECT label FROM captured`).toEqual([{ label: "in progress" }])
   }).pipe(Effect.provide(env.layer))
 })
+
 for (const ending of ["abort with a failing label write", "terminate"] as const) {
   it.effect(`fix round 2 item 3 an entered sessionStatus call's ${ending} reports what happened to its label`, () => {
-    const entered = gate(),
-      leave = gate()
+    const entered = gate()
+    const leave = gate()
     const update = defineTool({
       description: "Record update",
       args: z.object({ status: z.string() }),
@@ -666,9 +694,9 @@ for (const ending of ["abort with a failing label write", "terminate"] as const)
       tools: { update_status: update },
     })
     return Effect.gen(function* () {
-      const parent = yield* env.park,
-        child = yield* childOf(parent.id),
-        sql = yield* SqlClient
+      const parent = yield* env.park
+      const child = yield* childOf(parent.id)
+      const sql = yield* SqlClient
       yield* sql`CREATE TEMP TRIGGER failed_label BEFORE UPDATE OF status_text ON subagents
         WHEN NEW.status_text='in progress' BEGIN SELECT RAISE(FAIL,'simulated status write failure'); END`
       const run = yield* Effect.forkScoped(sendMessage(child, "go"))
@@ -677,7 +705,9 @@ for (const ending of ["abort with a failing label write", "terminate"] as const)
         if (ending === "terminate") {
           yield* sql`DROP TRIGGER failed_label`
           yield* ThreadSupervisor.use((s) => s.control(child).terminate(external))
-        } else yield* ThreadSupervisor.use((s) => s.abort(child))
+        } else {
+          yield* ThreadSupervisor.use((s) => s.abort(child))
+        }
         yield* Effect.yieldNow
       } finally {
         leave.release()
@@ -685,8 +715,11 @@ for (const ending of ["abort with a failing label write", "terminate"] as const)
       const { outcome } = yield* Fiber.join(run)
       expect(yield* label(parent.id, child)).toMatchObject({ statusText: null })
       // A storage failure fails the run. A refusal because the flow ended is the termination's own outcome.
-      if (ending === "terminate") expect(outcome).toMatchObject({ status: "idle", reason: "aborted" })
-      else expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+      if (ending === "terminate") {
+        expect(outcome).toMatchObject({ status: "idle", reason: "aborted" })
+      } else {
+        expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
+      }
     }).pipe(Effect.provide(env.layer))
   })
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineProvider, defineTool, type PromptDefinition, providerEnv, type ThreadState } from "@standardagents/spec"
+import { defineProvider, defineTool, providerEnv } from "@standardagents/spec"
+import type { PromptDefinition, ThreadState } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
@@ -29,7 +30,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
   it.effect(
     "rules 1, 2, 3, 4: setEnv persists across executions, defaults new keys to secret, preserves existing type on overwrite, and honors explicit type flips",
     () => {
-      const seen: Array<unknown> = []
+      const seen: unknown[] = []
       const tools = {
         writer: defineTool({
           description: "Writes typed and untyped env entries",
@@ -64,8 +65,9 @@ describe("Typed thread values, setEnv, and secret classification", () => {
               "EMPTY_VAL",
               "FLIP_TO_SECRET",
               "FLIP_TO_TEXT",
-            ])
+            ]) {
               seen.push([name, await state.env(name), await state.envType(name)])
+            }
             return ok("read")
           },
         }),
@@ -83,7 +85,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const run2 = yield* sendMessage(thread.id, "read")
         expect(run2.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        expect(seen).toEqual([
+        expect(seen).toStrictEqual([
           ["NEW_NO_OPTS", "secret-val-1111-v2", "secret"],
           ["NEW_EMPTY_OPTS", "secret-val-2222", "secret"],
           ["NEW_UNDEF_TYPE", "secret-val-3333", "secret"],
@@ -93,7 +95,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           ["FLIP_TO_TEXT", "now-plain-text", "text"],
         ])
 
-        expect(yield* rawEnvRows(thread.id)).toEqual([
+        expect(yield* rawEnvRows(thread.id)).toStrictEqual([
           { name: "EMPTY_VAL", value: "", type: "text" },
           { name: "FLIP_TO_SECRET", value: "now-secret-9999", type: "secret" },
           { name: "FLIP_TO_TEXT", value: "now-plain-text", type: "text" },
@@ -123,14 +125,16 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           await state.setEnv("\uFFFD", "replacement-char", { type: "text" })
           await state.setEnv("EMOJI_\uD83D\uDE00", "valid-pair", { type: "text" })
 
-          const rejectTag = async (args: ReadonlyArray<unknown>) => {
+          const rejectTag = async (args: readonly unknown[]) => {
             let returned: unknown
             try {
               returned = Reflect.apply(state.setEnv, state, args)
-            } catch (cause) {
-              return `sync-throw:${String(cause)}`
+            } catch (error) {
+              return `sync-throw:${String(error)}`
             }
-            if (!(returned instanceof Promise)) return "not-a-promise"
+            if (!(returned instanceof Promise)) {
+              return "not-a-promise"
+            }
             try {
               await returned
               return "resolved"
@@ -142,7 +146,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           }
 
           // Rule 5: InvalidArguments for non-empty string propertyName, string value, and valid options.type.
-          const invalidCases: ReadonlyArray<ReadonlyArray<unknown>> = [
+          const invalidCases: readonly (readonly unknown[])[] = [
             ["", "value"],
             [42, "value"],
             [null, "value"],
@@ -164,15 +168,18 @@ describe("Typed thread values, setEnv, and secret classification", () => {
             ["KEPT", "value", { type: 123 }],
             ["KEPT", "value", { type: null }],
           ]
-          for (const args of invalidCases) expect(await rejectTag(args), JSON.stringify(args)).toBe("InvalidArguments")
+          for (const args of invalidCases) {
+            await expect(rejectTag(args), JSON.stringify(args)).resolves.toBe("InvalidArguments")
+          }
 
           // Rule 6: KeyNotWellFormed for lone UTF-16 surrogates in propertyName.
-          for (const badKey of ["\uD800", "\uDC00", "PRE_\uD801_POST", "PRE_\uDFFF"])
-            expect(await rejectTag([badKey, "value"]), JSON.stringify(badKey)).toBe("KeyNotWellFormed")
+          for (const badKey of ["\uD800", "\uDC00", "PRE_\uD801_POST", "PRE_\uDFFF"]) {
+            await expect(rejectTag([badKey, "value"]), JSON.stringify(badKey)).resolves.toBe("KeyNotWellFormed")
+          }
         })
 
         // Nothing in thread_env was added or changed.
-        expect(yield* rawEnvRows(thread.id)).toEqual([
+        expect(yield* rawEnvRows(thread.id)).toStrictEqual([
           { name: "EMOJI_\uD83D\uDE00", value: "valid-pair", type: "text" },
           { name: "KEPT", value: "original", type: "text" },
           { name: "\uFFFD", value: "replacement-char", type: "text" },
@@ -193,11 +200,11 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       const state = await session.state(thread)
       await state.setEnv("BEFORE", "kept", { type: "text" })
       await state.terminate()
-      expect(await attempt(() => state.setEnv("AFTER_TERM", "blocked"))).toBe("ThreadTerminated")
+      await expect(attempt(() => state.setEnv("AFTER_TERM", "blocked"))).resolves.toBe("ThreadTerminated")
       const fresh = await session.state(thread)
-      expect(await attempt(() => fresh.setEnv("AFTER_TERM_2", "blocked"))).toBe("ThreadTerminated")
+      await expect(attempt(() => fresh.setEnv("AFTER_TERM_2", "blocked"))).resolves.toBe("ThreadTerminated")
       await expect(fresh.env("AFTER_TERM")).rejects.toThrow("has no value")
-      expect(await fresh.env("BEFORE")).toBe("kept")
+      await expect(fresh.env("BEFORE")).resolves.toBe("kept")
     })
 
     // 2. HandleExpired on a tool's ThreadState retained after the tool finished.
@@ -217,7 +224,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       },
       async (session, thread) => {
         await session.send(thread, "go")
-        expect(await attempt(() => retained?.setEnv("LATE", "blocked"))).toBe("HandleExpired")
+        await expect(attempt(() => retained?.setEnv("LATE", "blocked"))).resolves.toBe("HandleExpired")
         await expect((await session.state(thread)).env("LATE")).rejects.toThrow("has no value")
       },
     )
@@ -289,7 +296,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
     await using(spindleDriver, { provider, tools }, async (session, thread) => {
       await session.send(thread, "one")
       await session.send(thread, "two")
-      expect(readBack).toEqual({
+      expect(readBack).toStrictEqual({
         nul,
         surr: "x\uFFFDy\uFFFDz",
         pair,
@@ -386,14 +393,14 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await rest.setEnv("NON_INSTANCE", "ni-thread", { type: "text" })
 
         // Verify at-rest precedence and instanceEnv/envType rules too.
-        expect(await rest.env("K1")).toBe("k1-thread")
-        expect(await rest.env("K2")).toBe("k2-agent")
-        expect(await rest.env("K5")).toBe("k5-instance")
-        expect(await rest.instanceEnv?.("K1")).toBe("k1-instance")
-        expect(await rest.instanceEnv?.("NON_INSTANCE")).toBeUndefined()
-        expect(await rest.envType("K1")).toBe("text")
-        expect(await rest.envType("K2")).toBe("secret")
-        expect(await rest.envType("K5")).toBe("secret")
+        await expect(rest.env("K1")).resolves.toBe("k1-thread")
+        await expect(rest.env("K2")).resolves.toBe("k2-agent")
+        await expect(rest.env("K5")).resolves.toBe("k5-instance")
+        await expect(rest.instanceEnv?.("K1")).resolves.toBe("k1-instance")
+        await expect(rest.instanceEnv?.("NON_INSTANCE")).resolves.toBeUndefined()
+        await expect(rest.envType("K1")).resolves.toBe("text")
+        await expect(rest.envType("K2")).resolves.toBe("secret")
+        await expect(rest.envType("K5")).resolves.toBe("secret")
 
         await session.send(thread, "go")
       },
@@ -407,7 +414,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         },
       },
     )
-    expect(toolAReport).toEqual({
+    expect(toolAReport).toStrictEqual({
       env: {
         k1: "k1-thread",
         k2: "k2-agent",
@@ -435,7 +442,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       k2AfterSetEnv: "k2-from-thread-dynamic",
       k2InstanceAfterSetEnv: "k2-instance",
     })
-    expect(toolBReport).toEqual({
+    expect(toolBReport).toStrictEqual({
       k2: "k2-from-thread-dynamic",
       k3: "k3-prompt",
     })
@@ -473,10 +480,18 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         }),
         caller: defineTool({
           description: "Checks envType and invokes nested_secret_tool",
-          uses: ["nested_secret_tool"] as Array<string>,
+          uses: ["nested_secret_tool"] as string[],
           execute: async (state: ThreadState) => {
-            for (const name of ["PROMPT_SEC", "EXPOSED_SEC", "NESTED_SEC", "PROVIDER_SEC", "PLAIN_TEXT", "STORED_SEC"])
+            for (const name of [
+              "PROMPT_SEC",
+              "EXPOSED_SEC",
+              "NESTED_SEC",
+              "PROVIDER_SEC",
+              "PLAIN_TEXT",
+              "STORED_SEC",
+            ]) {
               typesBeforeNested[name] = await state.envType(name)
+            }
             const nestedResult = await state.invokeTool("nested_secret_tool", {})
             typesInsideNested.nestedAfter = await state.envType("NESTED_SEC")
             return ok(
@@ -526,7 +541,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const delivery = yield* sendMessage(thread.id, "go")
         expect(delivery.outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
 
-        expect(typesBeforeNested).toEqual({
+        expect(typesBeforeNested).toStrictEqual({
           PROMPT_SEC: "secret",
           EXPOSED_SEC: "secret",
           NESTED_SEC: "text",
@@ -534,7 +549,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
           PLAIN_TEXT: "text",
           STORED_SEC: "secret",
         })
-        expect(typesInsideNested).toEqual({
+        expect(typesInsideNested).toStrictEqual({
           nestedSec: "secret",
           nestedAfter: "secret",
         })
@@ -580,7 +595,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         },
       },
       async (session, thread) => {
-        expect(await session.send(thread, "go")).toMatchObject({ status: "idle" })
+        await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle" })
         expect(firstToolResult(await session.messages(thread))?.content).toBe(
           "[redacted] [redacted] [redacted] visible-default",
         )
@@ -631,9 +646,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       async (session, thread, peer) => {
         // Write rows on session 1.
         const writer = await session.state(thread)
-        await writer.setEnv("UNDECLARED_SEC", undeclaredSec) // defaults to 'secret'
-        await writer.setEnv("UPGRADED_SEC", upgradedSec, { type: "text" }) // upgraded by prompt variable
-        await writer.setEnv("PUBLIC_TEXT", publicText, { type: "text" }) // remains 'text'
+        // defaults to 'secret'
+        await writer.setEnv("UNDECLARED_SEC", undeclaredSec)
+        // upgraded by prompt variable
+        await writer.setEnv("UPGRADED_SEC", upgradedSec, { type: "text" })
+        // remains 'text'
+        await writer.setEnv("PUBLIC_TEXT", publicText, { type: "text" })
 
         // Fresh at-rest handle on peer (separate DB connection) learns thread_env secrets before any env() call.
         const peerRest = await peer.state(thread)
@@ -644,7 +662,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(injected.content).toBe(`at-rest u=[redacted] g=[redacted] p=${publicText}`)
 
         // Fresh execution on peer learns thread_env secrets before step 1 without calling env().
-        expect(await peer.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
+        await expect(peer.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
         const result = firstToolResult(await peer.messages(thread))
         expect(result?.content).toBe(`u=[redacted] g=[redacted] p=${publicText}`)
       },
@@ -656,7 +674,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
     const rotatedSecret = "new-rotated-secret-2222"
     const downgradedText = "plain-after-downgrade-3333"
     const upgradedSecret = "newly-secret-value-4444"
-    const queueErrors: Array<string> = []
+    const queueErrors: string[] = []
 
     const tools = {
       noop: stubTool("No-op", "ok"),
@@ -696,17 +714,17 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       await rest.setEnv("ROTATED_KEY", initialSecret, { type: "secret" })
       await rest.setEnv("UPGRADED_KEY", "initial-plain-val", { type: "text" })
 
-      expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-      expect(queueErrors).toEqual(["SecretInArguments", "SecretInArguments"])
+      await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
+      expect(queueErrors).toStrictEqual(["SecretInArguments", "SecretInArguments"])
 
       const stored = await session.messages(thread)
       expect(stored.find((m) => m.content?.startsWith("both "))?.content).toBe("both old=[redacted] new=[redacted]")
       expect(firstToolResult(stored)?.content).toBe(
         `ret old=[redacted] new=[redacted] down=${downgradedText} up=[redacted]`,
       )
-      expect(holding([stored, provider.requests], initialSecret)).toEqual([])
-      expect(holding([stored, provider.requests], rotatedSecret)).toEqual([])
-      expect(holding([stored, provider.requests], upgradedSecret)).toEqual([])
+      expect(holding([stored, provider.requests], initialSecret)).toStrictEqual([])
+      expect(holding([stored, provider.requests], rotatedSecret)).toStrictEqual([])
+      expect(holding([stored, provider.requests], upgradedSecret)).toStrictEqual([])
     })
   })
 
@@ -738,7 +756,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       }),
       caller: defineTool({
         description: "Invokes nested_only via invokeTool",
-        uses: ["nested_only"] as Array<string>,
+        uses: ["nested_only"] as string[],
         execute: async (state: ThreadState) => {
           const res = await state.invokeTool("nested_only", {})
           return ok(res.status === "success" ? (res.result ?? "") : (res.error ?? ""))
@@ -764,16 +782,16 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         const rest = await session.state(thread)
         await rest.setEnv("NESTED_THREAD_SEC", threadNestedSec, { type: "text" })
 
-        expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        expect(nestedEnvTypes).toEqual({ agentSec: "secret", threadSec: "secret" })
+        await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
+        expect(nestedEnvTypes).toStrictEqual({ agentSec: "secret", threadSec: "secret" })
 
         const stored = await session.messages(thread)
         expect(stored.find((m) => m.content?.startsWith("nested-inject "))?.content).toBe(
           "nested-inject a=[redacted] t=[redacted]",
         )
         expect(firstToolResult(stored)?.content).toBe("nested-return a=[redacted] t=[redacted] p=[redacted]")
-        expect(holding([stored, provider.requests], agentNestedSec)).toEqual([])
-        expect(holding([stored, provider.requests], threadNestedSec)).toEqual([])
+        expect(holding([stored, provider.requests], agentNestedSec)).toStrictEqual([])
+        expect(holding([stored, provider.requests], threadNestedSec)).toStrictEqual([])
       },
     )
 
@@ -869,8 +887,8 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         await rest.setEnv("TYPED_URL", "https://thread.example.test", { type: "text" })
         await rest.setEnv("SLOT_TEXT_VAR", slotTextVal, { type: "text" })
 
-        expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-        expect(types).toEqual({
+        await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle", reason: "stop_on_response" })
+        expect(types).toStrictEqual({
           topUntyped: "secret",
           nestedUntyped: "secret",
           defaultUntyped: "secret",
@@ -924,18 +942,18 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       const state = await session.state(thread)
       await state.setValue("KEY", { from: "kv" })
       await state.setEnv("KEY", "from-env", { type: "text" })
-      expect(await state.getValue("KEY")).toEqual({ from: "kv" })
-      expect(await state.env("KEY")).toBe("from-env")
+      await expect(state.getValue("KEY")).resolves.toStrictEqual({ from: "kv" })
+      await expect(state.env("KEY")).resolves.toBe("from-env")
 
       // Deleting from kv does not touch thread_env.
       await state.setValue("KEY", null)
-      expect(await state.getValue("KEY")).toBeNull()
-      expect(await state.env("KEY")).toBe("from-env")
-      expect(await state.envType("KEY")).toBe("text")
+      await expect(state.getValue("KEY")).resolves.toBeNull()
+      await expect(state.env("KEY")).resolves.toBe("from-env")
+      await expect(state.envType("KEY")).resolves.toBe("text")
 
       // Writing thread_env does not populate kv.
       await state.setEnv("ENV_ONLY", "secret-val-1234")
-      expect(await state.getValue("ENV_ONLY")).toBeNull()
+      await expect(state.getValue("ENV_ONLY")).resolves.toBeNull()
       await state.setValue("KV_ONLY", "kv-val")
       await expect(state.env("KV_ONLY")).rejects.toThrow("has no value")
     })
@@ -958,7 +976,8 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       },
       async (session, thread) => {
         const rest = await session.state(thread)
-        await rest.setEnv("GATE", "open") // default type: 'secret', 4 chars
+        // default type: 'secret', 4 chars
+        await rest.setEnv("GATE", "open")
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("GATE")
@@ -1043,7 +1062,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       },
     )
-    expect(allowedProvider.requests[0]?.messages[0]).toEqual({ role: "system", content: "Gate: open" })
+    expect(allowedProvider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "Gate: open" })
 
     // 5. Undeclared variable stored in thread_env with { type: 'text' } is still refused by renderSystemPrompt.
     const undeclaredProvider = new ScriptedProvider([{ text: "never" }])
@@ -1071,7 +1090,7 @@ describe("Typed thread values, setEnv, and secret classification", () => {
 
   it("holdsSecret and queueTool honor the 8-code-point non-whitespace floor and sanitized spellings", async () => {
     const bidiSecret = "pass\u202Eword123"
-    const errors: Array<string> = []
+    const errors: string[] = []
     const tools = {
       noop: defineTool({
         description: "No-op tool",
@@ -1104,15 +1123,18 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       },
       async (session, thread) => {
         const rest = await session.state(thread)
-        await rest.setEnv("GATE", "open") // default 'secret', < 8 code points
-        await rest.setEnv("PAD", "        ") // default 'secret', whitespace-only
-        await rest.setEnv("BIDI", bidiSecret) // default 'secret', >= 8 code points
+        // default 'secret', < 8 code points
+        await rest.setEnv("GATE", "open")
+        // default 'secret', whitespace-only
+        await rest.setEnv("PAD", "        ")
+        // default 'secret', >= 8 code points
+        await rest.setEnv("BIDI", bidiSecret)
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       },
     )
-    expect(errors).toEqual(["SecretInArguments"])
-    expect(provider.requests[0]?.messages[0]).toEqual({
+    expect(errors).toStrictEqual(["SecretInArguments"])
+    expect(provider.requests[0]?.messages[0]).toStrictEqual({
       role: "system",
       content: "The gate is open and indented        here.",
     })

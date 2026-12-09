@@ -1,12 +1,7 @@
+/* oxlint-disable vitest/max-expects -- Each test here asserts several facets of one run that a spec rule groups together. */
 import { describe, expect, it } from "@effect/vitest"
-import {
-  defineAgent,
-  defineHandler,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineHandler, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { z } from "zod"
 import { holding, ok, stubTool } from "#conformance/scenarios/harness.ts"
@@ -21,7 +16,9 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 // Observable lifecycle surface of a RunOutcome, excluding raw provider model/handler telemetry.
 const outcomeSurface = (outcome: RunOutcome | undefined) => {
-  if (!outcome) return {}
+  if (!outcome) {
+    return {}
+  }
   const { modelCalls: _mc, handlerCalls: _hc, ...rest } = outcome
   return rest
 }
@@ -181,7 +178,7 @@ describe("Session tools (M2b-4)", () => {
       const secretStop = "STOP_SECRET_ALPHA_11"
       const secretFail = "FAIL_SECRET_BETA_22"
       const secretStatus = "STATUS_SECRET_GAMMA_33"
-      const logs: Array<string> = []
+      const logs: string[] = []
 
       const localStopProvider = new ScriptedProvider([
         {
@@ -400,9 +397,9 @@ describe("Session tools (M2b-4)", () => {
         expect(stopRes.outcome).toMatchObject({ status: "idle", reason: "session_stop", steps: 1 })
         const stopSurface = outcomeSurface(stopRes.outcome)
         expect(holding(stopSurface, "approved-summary [redacted]").length).toBeGreaterThan(0)
-        expect(holding(stopSurface, "unrelated-stop-extra")).toEqual([])
-        expect(holding(stopRes.outcome, secretStop)).toEqual([])
-        expect(holding(logs, secretStop)).toEqual([])
+        expect(holding(stopSurface, "unrelated-stop-extra")).toStrictEqual([])
+        expect(holding(stopRes.outcome, secretStop)).toStrictEqual([])
+        expect(holding(logs, secretStop)).toStrictEqual([])
 
         // 2. Local sessionFail with secret redaction
         const failThread = yield* createThread("local_fail")
@@ -412,17 +409,20 @@ describe("Session tools (M2b-4)", () => {
         expect(failRes.outcome).toMatchObject({ status: "failed", reason: "session_fail", steps: 1 })
         const failSurface = outcomeSurface(failRes.outcome)
         expect(holding(failSurface, "failure-reason [redacted]").length).toBeGreaterThan(0)
-        expect(holding(failSurface, "unrelated-fail-extra")).toEqual([])
-        expect(holding(failRes.outcome, secretFail)).toEqual([])
-        expect(holding(logs, secretFail)).toEqual([])
+        expect(holding(failSurface, "unrelated-fail-extra")).toStrictEqual([])
+        expect(holding(failRes.outcome, secretFail)).toStrictEqual([])
+        expect(holding(logs, secretFail)).toStrictEqual([])
 
         // 3. Local sessionStatus updates without ending turn/session, redacting secrets
         const statusThread = yield* createThread("local_status")
         const statusRest = yield* stateAtRest(statusThread.id)
         yield* Effect.promise(() => statusRest.setEnv("S_STATUS", secretStatus))
-        const observed: Array<ExecutionEvent> = []
+        const observed: ExecutionEvent[] = []
         const statusRes = yield* sendMessage(statusThread.id, "report progress", {
-          observe: (event) => Effect.sync(() => void observed.push(event)),
+          observe: (event) =>
+            Effect.sync(() => {
+              observed.push(event)
+            }),
         })
         expect(statusRes.outcome).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
         expect(localStatusProvider.requests).toHaveLength(2)
@@ -435,13 +435,18 @@ describe("Session tools (M2b-4)", () => {
           nonCallMessages,
         }
         expect(holding(statusSurface, "phase-sync [redacted]").length).toBeGreaterThan(0)
-        expect(holding(statusSurface, "unrelated-status-extra")).toEqual([])
-        expect(holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus)).toEqual([])
+        expect(holding(statusSurface, "unrelated-status-extra")).toStrictEqual([])
+        expect(
+          holding({ statusSurface, observed, requests: localStatusProvider.requests }, secretStatus),
+        ).toStrictEqual([])
         const replay = localStatusProvider.requests[1]?.messages.flatMap((message) =>
           "toolCalls" in message ? (message.toolCalls ?? []) : [],
         )
-        expect(replay?.[0]?.arguments).toEqual({ status: "phase-sync [redacted]", extra: "unrelated-status-extra" })
-        expect(holding(logs, secretStatus)).toEqual([])
+        expect(replay?.[0]?.arguments).toStrictEqual({
+          status: "phase-sync [redacted]",
+          extra: "unrelated-status-extra",
+        })
+        expect(holding(logs, secretStatus)).toStrictEqual([])
 
         // 4. Qualified packed tool names match offered short names for sessionStatus, sessionStop, and sessionFail
         const pStopThread = yield* createThread("standardagent-session/packed_stop")
@@ -451,8 +456,8 @@ describe("Session tools (M2b-4)", () => {
         const pStopRes = yield* sendMessage(pStopThread.id, "run packed stop")
         expect(pStopRes.outcome).toMatchObject({ status: "idle", reason: "session_stop", steps: 2 })
         expect(holding(outcomeSurface(pStopRes.outcome), "packed-stop [redacted]").length).toBeGreaterThan(0)
-        expect(holding(pStopRes.outcome, secretStop)).toEqual([])
-        expect(holding(pStopRes.outcome, secretStatus)).toEqual([])
+        expect(holding(pStopRes.outcome, secretStop)).toStrictEqual([])
+        expect(holding(pStopRes.outcome, secretStatus)).toStrictEqual([])
 
         const pFailThread = yield* createThread("standardagent-session/packed_fail")
         const pFailRest = yield* stateAtRest(pFailThread.id)
@@ -460,7 +465,7 @@ describe("Session tools (M2b-4)", () => {
         const pFailRes = yield* sendMessage(pFailThread.id, "run packed fail")
         expect(pFailRes.outcome).toMatchObject({ status: "failed", reason: "session_fail", steps: 1 })
         expect(holding(outcomeSurface(pFailRes.outcome), "packed-fail [redacted]").length).toBeGreaterThan(0)
-        expect(holding(pFailRes.outcome, secretFail)).toEqual([])
+        expect(holding(pFailRes.outcome, secretFail)).toStrictEqual([])
       }).pipe(Effect.provide(live))
     },
   )

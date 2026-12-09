@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, definePrompt, defineTool } from "@standardagents/spec"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { attempt, ok, project, type Setup } from "#conformance/scenarios/harness.ts"
+import { attempt, ok, project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { SqliteLive } from "#platform"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
@@ -63,7 +64,7 @@ describe("specification:threads:274ed7a7", () => {
           return id
         }).pipe(Effect.provide(runtime(db, key, setup)))
         const rows = yield* ThreadStore.use((s) => s.listEnv(id)).pipe(Effect.provide(opened(db, key)))
-        expect(rows).toEqual([
+        expect(rows).toStrictEqual([
           { name: "LABEL", type: "text", value, transfer: false, origin: id },
           { name: "TOKEN", type: "secret", value, transfer: false, origin: id },
         ])
@@ -97,7 +98,7 @@ describe("specification:tools:462ec47b", () => {
         const state = yield* stateAtRest(id)
         yield* Effect.promise(() => state.setEnv("TOKEN", fixture, { type: "secret" }))
         yield* sendMessage(id, "use probe")
-        expect(seen).toEqual([fixture, "secret"])
+        expect(seen).toStrictEqual([fixture, "secret"])
         expect(yield* readRaw(db, key)).toMatchObject([{ id, name: "TOKEN", value: fixture, type: "secret" }])
       }).pipe(Effect.provide(runtime(db, key, { provider, tools: { probe: tool } })))
     }),
@@ -191,7 +192,9 @@ describe("row-specific sealing", () => {
         for (const name of ["TOKEN", "ALIAS", "TOKEN"]) {
           yield* store.setEnv(id, name, fixture, "text", external, { declarers: [], problem: () => undefined })
           const written = (yield* raw(db, rawRows)).filter((r) => r.name === name)
-          expect(written.map((r) => r.thread_id).sort()).toEqual([id, child.reference, grandchild.id].sort())
+          expect(written.map((r) => r.thread_id).toSorted()).toStrictEqual(
+            [id, child.reference, grandchild.id].toSorted(),
+          )
           snapshots.push(...written)
         }
         const decoded = yield* decodeRows(snapshots, key)
@@ -210,8 +213,8 @@ describe("relayed secret checks", () => {
         const { id } = yield* createThread("assistant")
         const ref = yield* createChild(id)
         yield* settled(ref)
-        const root = yield* stateAtRest(id),
-          own = yield* stateAtRest(ref)
+        const root = yield* stateAtRest(id)
+        const own = yield* stateAtRest(ref)
         const live = yield* Effect.promise(() => childHandle(root, ref))
         const store = yield* ThreadStore
         yield* store.setEnv(id, "TOKEN", "placeholder", "secret", external)
@@ -258,8 +261,10 @@ describe("transferred names", () => {
       return Effect.gen(function* () {
         const created = yield* Effect.exit(createThread("assistant"))
         expect(Exit.isFailure(created), "thread creation with an unstorable transfer name").toBe(true)
-        if (Exit.isFailure(created)) expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
-        expect(yield* tables(db)).toEqual([[], [], []])
+        if (Exit.isFailure(created)) {
+          expect(Cause.squash(created.cause)).toMatchObject({ _tag: "KeyNotWellFormed" })
+        }
+        expect(yield* tables(db)).toStrictEqual([[], [], []])
       }).pipe(Effect.provide(runtime(db, key, setup({ immediate: { scopedEnv: [lone] } }))))
     }),
   )
@@ -270,9 +275,9 @@ describe("transferred names", () => {
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
         const result = yield* invoke(id, "subagent_create", { agent: "worker", name: "w1" })
-        expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/) })
+        expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/lone surrogate/u) })
         expect(yield* tables(db)).toEqual([[{ id }], [], []])
-        expect(yield* ThreadStore.use((s) => s.listEnv(id))).toEqual([])
+        expect(yield* ThreadStore.use((s) => s.listEnv(id))).toStrictEqual([])
       }).pipe(Effect.provide(runtime(db, key, setup({ scopedEnv: [lone] }))))
     }),
   )

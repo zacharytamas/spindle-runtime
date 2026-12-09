@@ -28,19 +28,21 @@ const family = Effect.gen(function* () {
 // Delay only the return of the first committed admission. A second SQLite connection below
 // verifies the first queue row is already visible while the older sender is suspended.
 const pauseAfterCommit = (db: string) => {
-  const committed = barrier(),
-    resume = barrier()
+  const committed = barrier()
+  const resume = barrier()
   let first = true
   const paused = Layer.effect(
     RunStore,
     RunStore.use((store) =>
       Effect.succeed({
         ...store,
-        admit: <E = never>(...args: Parameters<typeof store.admit<E>>) =>
+        admit: <E = never, L = never>(...args: Parameters<typeof store.admit<E, L>>) =>
           store.admit(...args).pipe(
             Effect.tap(() =>
               Effect.suspend(() => {
-                if (!first) return Effect.void
+                if (!first) {
+                  return Effect.void
+                }
                 first = false
                 committed.release()
                 return Effect.promise(() => resume.opened)
@@ -95,14 +97,16 @@ const claimSiblings = () =>
       yield* settled(first)
       const pid = yield* fromPeer(gate, db, second)
       expect(yield* exists(at(`request-${pid}-1.json`))).toBe(true)
-      expect({ local: yield* resultOf(first), remote: yield* resultOf(second) }).toEqual({
+      expect({ local: yield* resultOf(first), remote: yield* resultOf(second) }).toStrictEqual({
         local: capped,
         remote: capped,
       })
       const settings = (yield* row(root))?.settings_json
-      expect(typeof settings).toBe("string")
+      expect(settings).toBeTypeOf("string")
       expect(JSON.parse(String(settings))).toMatchObject({ stepCap: 1, turnCap: 7, retries: 2 })
-      for (const id of [first, second]) expect((yield* row(id))?.settings_json).toBeNull()
+      for (const id of [first, second]) {
+        expect((yield* row(id))?.settings_json).toBeNull()
+      }
     }).pipe(Effect.provide(settingsRuntime(db)), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
@@ -110,7 +114,7 @@ describe("durable tree settings", () => {
   it.live(
     "two processes with different defaults claim siblings with the step cap stored by the root send",
     claimSiblings,
-    30000,
+    30_000,
   )
 
   it.live(
@@ -133,7 +137,7 @@ describe("durable tree settings", () => {
               "SELECT q.seq,t.* FROM queue q JOIN threads t ON t.id=q.thread_id WHERE t.id=?",
               [root],
             )
-            expect(old?.seq).toEqual(expect.any(Number))
+            expect(old?.seq).toStrictEqual(expect.any(Number))
             visible = old
             yield* supervisor.send(first, "replace the cap", {
               stepCap: 1,
@@ -149,13 +153,13 @@ describe("durable tree settings", () => {
           yield* Fiber.join(older)
           const pid = yield* fromPeer(gate, db, second)
           expect(yield* exists(at(`request-${pid}-1.json`))).toBe(true)
-          expect({ claim: yield* resultOf(second), seq: (yield* row(root))?.settings_seq }).toEqual({
+          expect({ claim: yield* resultOf(second), seq: (yield* row(root))?.settings_seq }).toStrictEqual({
             claim: capped,
             seq: newerSeq,
           })
           expect(visible?.settings_seq).toBe(visible?.seq)
         }).pipe(Effect.provide(settingsRuntime(db, paused)), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30000,
+    30_000,
   )
 })

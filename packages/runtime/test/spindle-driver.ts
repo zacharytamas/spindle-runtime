@@ -8,7 +8,8 @@ import type {
   RuntimeSession,
   StoredThread,
 } from "#conformance/RuntimeDriver.ts"
-import { project, type Setup } from "#conformance/scenarios/harness.ts"
+import { project } from "#conformance/scenarios/harness.ts"
+import type { Setup } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, SqliteLive } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
@@ -36,7 +37,7 @@ const definition = (kind: Kind, name: string, value: unknown, pkg?: Package): De
 
 export interface PackedInput {
   readonly packageId: string
-  readonly entryAgents?: ReadonlyArray<string>
+  readonly entryAgents?: readonly string[]
   readonly agents?: Project["agents"]
   readonly prompts?: Project["prompts"]
   readonly models?: Project["models"]
@@ -49,7 +50,7 @@ export interface PackedInput {
 const collectDefinitions = (
   input: Pick<PackedInput, "agents" | "prompts" | "models" | "tools" | "hooks" | "handlers" | "effects">,
   pkg?: Package,
-): Array<Definition> => [
+): Definition[] => [
   ...(input.agents ?? []).map((agent) => definition("agent", agent.name, agent, pkg)),
   ...(input.prompts ?? []).map((prompt) => definition("prompt", prompt.name, prompt, pkg)),
   ...(input.models ?? []).map((model) => definition("model", model.name, model, pkg)),
@@ -64,9 +65,9 @@ export const registryOf = (project: Project) => {
   const extended = project as Project & {
     readonly effects?: Readonly<Record<string, unknown>>
     readonly handlers?: Readonly<Record<string, unknown>>
-    readonly packages?: ReadonlyArray<PackedInput>
+    readonly packages?: readonly PackedInput[]
   }
-  const packages: Array<Package> = []
+  const packages: Package[] = []
   const definitions = collectDefinitions(extended)
   for (const pack of extended.packages ?? []) {
     const pkg: Package = {
@@ -84,11 +85,7 @@ export const registryOf = (project: Project) => {
 }
 
 // Design note rules 27 and 28: an in-memory registry reads its configuration and facts as Registry.layer does.
-export const registryLayer = (
-  definitions: ReadonlyArray<Definition>,
-  packages: ReadonlyArray<Package> = [],
-  root = "memory",
-) =>
+export const registryLayer = (definitions: readonly Definition[], packages: readonly Package[] = [], root = "memory") =>
   Layer.effect(
     Registry,
     configured({
@@ -104,7 +101,7 @@ export const registryLayer = (
 export type ExtendedSetup = Setup & {
   readonly effects?: Readonly<Record<string, unknown>>
   readonly handlers?: Readonly<Record<string, unknown>>
-  readonly packages?: ReadonlyArray<PackedInput>
+  readonly packages?: readonly PackedInput[]
 }
 
 const buildProject = (setup: ExtendedSetup): Project => {
@@ -123,7 +120,7 @@ export const makeLayer = (
   options: {
     readonly instanceEnv?: Readonly<Record<string, string>>
     readonly configProvider?: ConfigProvider.ConfigProvider
-    readonly logs?: Array<string>
+    readonly logs?: string[]
     readonly stores?: typeof inMemory
     readonly filename?: string
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
@@ -167,7 +164,9 @@ const inspectThread = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient
     const [thread] = yield* sql.unsafe<Row>("SELECT * FROM threads WHERE id = ?", [threadId])
-    if (thread === undefined) return yield* Effect.die(new Error(`no thread ${threadId}`))
+    if (thread === undefined) {
+      return yield* Effect.die(new Error(`no thread ${threadId}`))
+    }
     const holders = yield* sql.unsafe<Row>("SELECT * FROM holders WHERE id = ?", [thread.holder_id ?? ""])
     const messages = yield* sql.unsafe<Row>("SELECT * FROM messages WHERE thread_id = ? ORDER BY seq", [threadId])
     const queue = yield* sql.unsafe<Row>("SELECT * FROM queue WHERE thread_id = ? ORDER BY seq", [threadId])
@@ -209,7 +208,7 @@ const openSession = (
   options: LoadOptions,
   cleanup: () => Promise<void>,
 ): RuntimeSession => {
-  const logs: Array<string> = []
+  const logs: string[] = []
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       registry,
@@ -257,7 +256,7 @@ const openSession = (
           return yield* supervisor.settled(threadId)
         }),
       ),
-    peer: async () => openSession(registry, filename, options, async () => {}),
+    peer: async () => openSession(registry, filename, options, () => Promise.resolve()),
     messages: (threadId) =>
       reader
         .runPromise(MessageStore.use((s) => s.getMessages(threadId, { order: "asc", includeSilent: true })))
@@ -283,7 +282,7 @@ const openSession = (
       ).then(() => undefined),
     // A trigger cannot take a bound value, and a thread id is a UUID that the runtime made.
     breakSettlement: (threadId) =>
-      /^[0-9a-f-]{36}$/.test(threadId)
+      /^[0-9a-f-]{36}$/u.test(threadId)
         ? withSql((sql) =>
             sql.unsafe(
               `CREATE TRIGGER driver_break_settlement BEFORE UPDATE ON threads
@@ -307,8 +306,9 @@ export const spindleDriver: RuntimeDriver = {
     const registry = registryOf(project)
     const { issues } = await Effect.runPromise(validate.pipe(Effect.provide(registry)))
     const errors = issues.filter((issue) => issue.severity === "error")
-    if (errors.length > 0)
+    if (errors.length > 0) {
       throw new Error(errors.map((issue) => `${issue.code} ${issue.file}:${issue.path} ${issue.message}`).join("\n"))
+    }
     const { dir, filename } = await Effect.runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem

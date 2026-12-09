@@ -5,7 +5,7 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { main } from "#runtime/test/cli/processes.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { opened, randomKey, raw, referenceSeal, seed } from "#runtime/test/store/sealed-fixtures.ts"
+import { opened, randomKey, raw, referenceSeal, seedSealed as seed } from "#runtime/test/store/sealed-fixtures.ts"
 import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"
 
 const secret = "synthetic-recovery-canary"
@@ -41,7 +41,9 @@ const snapshot = (db: string) =>
       const schema = yield* sql<{ name: string; sql: string }>`SELECT name,sql FROM sqlite_schema ORDER BY name`
       const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name`
       const contents = []
-      for (const { name } of tables) contents.push([name, yield* sql`SELECT * FROM ${sql(name)}`])
+      for (const { name } of tables) {
+        contents.push([name, yield* sql`SELECT * FROM ${sql(name)}`])
+      }
       return { schema, contents }
     }),
   )
@@ -50,8 +52,8 @@ describe("key checks before migration and recovery", () => {
   it.effect("a mismatched key refuses before a pending migration or any run repair", () =>
     withDatabaseFile((db) =>
       Effect.gen(function* () {
-        const key = randomKey(),
-          wrong = randomKey()
+        const key = randomKey()
+        const wrong = randomKey()
         const id = yield* pendingRepair(db, key)
         // Force an observable migration if an opener checks the key too late. The real 0017 cannot run twice.
         const removed = yield* raw(
@@ -63,7 +65,7 @@ describe("key checks before migration and recovery", () => {
         const result = yield* Effect.result(
           RunStore.use((s) => s.recoverThread(id, true)).pipe(Effect.provide(opened(db, wrong))),
         )
-        expect(yield* snapshot(db)).toEqual(before)
+        expect(yield* snapshot(db)).toStrictEqual(before)
         expect(result._tag, "opening a bound database with another key").toBe("Failure")
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("EncryptionKeyMismatch")
@@ -99,12 +101,14 @@ describe("CLI recovery", () => {
               supplied === "with a wrong key" ? wrong : undefined,
             )
             expect.soft(result.code, "CLI accepted a file without the matching key").not.toBe(0)
-            expect.soft(result.err).toMatch(/encryption.key/i)
-            for (const hidden of [key, wrong, secret]) expect(result.err + result.out).not.toContain(hidden)
-            expect(yield* snapshot(db)).toEqual(before)
+            expect.soft(result.err).toMatch(/encryption.key/iu)
+            for (const hidden of [key, wrong, secret]) {
+              expect(result.err + result.out).not.toContain(hidden)
+            }
+            expect(yield* snapshot(db)).toStrictEqual(before)
           }),
         ),
-      10000,
+      10_000,
     )
   }
 
@@ -125,6 +129,6 @@ describe("CLI recovery", () => {
           ).toEqual([{ tool_status: "success", content: "answer [redacted]" }])
         }),
       ),
-    10000,
+    10_000,
   )
 })

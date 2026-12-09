@@ -7,7 +7,8 @@ import { cross } from "#runtime/execution/authority.ts"
 import { originOf, synchronously } from "#runtime/execution/call-context.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
-import { external, type Thread } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { entries, fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
@@ -66,7 +67,9 @@ const persisted = Effect.gen(function* () {
     ["recipient", "other"],
   ] as const) {
     const thread = yield* store.createThread({ agentId })
-    if (prompt) yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })
+    if (prompt) {
+      yield* store.setAgent(thread.id, agentId, {}, external, { prompt, tool: "recipient" })
+    }
     yield* store.setEnv(thread.id, "TARGET_POLICY", `row-${agentId}-${prompt ?? "alone"}`, "text", external)
     threads.push(thread)
   }
@@ -94,7 +97,7 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
     const store = yield* ThreadStore
     const origin = originOf(authority)
     expect.assert(origin.kind === "handle" && origin.fullSet)
-    const fullSet = origin.fullSet
+    const { fullSet } = origin
     let classified: string[] = []
     const resolve = vi.spyOn(yield* Registry, "resolve")
     try {
@@ -105,17 +108,17 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
           fullSet: (sql) =>
             Effect.tap(fullSet(sql), (values) =>
               Effect.sync(() => {
-                classified = [...values].sort()
+                classified = [...values].toSorted()
               }),
             ),
         }),
       )
-      expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toEqual([])
+      expect(resolve.mock.calls.filter(([kind]) => kind === "prompt" || kind === "model")).toStrictEqual([])
     } finally {
       resolve.mockRestore()
     }
     expect(yield* store.getValue(removed.id, "committed")).toBe(true)
-    expect(classified).toEqual(
+    expect(classified).toStrictEqual(
       [
         "first-agent",
         "other-agent",
@@ -125,32 +128,31 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         "row-recipient-alone",
         "row-recipient-assistant",
         "row-recipient-other",
-      ].sort(),
+      ].toSorted(),
     )
   })
 
-for (const entry of entries)
-  describe(entry, () => {
-    it.effect("the first write classifies every plain and handoff identity in one commit", () =>
-      Effect.gen(function* () {
-        const database = yield* Layer.build(inMemory)
-        const prior = yield* Effect.provide(persisted, database)
-        const births: string[] = []
-        const config = ConfigProvider.make((path) =>
-          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
-        )
-        yield* fromRegistry(
-          entry,
-          coldSetup(births),
-          config,
-          Effect.gen(function* () {
-            yield* firstWrite(prior)
-            expect(births).toEqual([])
-            const root = yield* createThread("assistant")
-            expect(births).toEqual([root.id])
-          }),
-          Layer.succeedContext(database),
-        )
-      }),
-    )
-  })
+describe.each(entries)("%s", (entry) => {
+  it.effect("the first write classifies every plain and handoff identity in one commit", () =>
+    Effect.gen(function* () {
+      const database = yield* Layer.build(inMemory)
+      const prior = yield* Effect.provide(persisted, database)
+      const births: string[] = []
+      const config = ConfigProvider.make((path) =>
+        path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
+      )
+      yield* fromRegistry(
+        entry,
+        coldSetup(births),
+        config,
+        Effect.gen(function* () {
+          yield* firstWrite(prior)
+          expect(births).toStrictEqual([])
+          const root = yield* createThread("assistant")
+          expect(births).toStrictEqual([root.id])
+        }),
+        Layer.succeedContext(database),
+      )
+    }),
+  )
+})

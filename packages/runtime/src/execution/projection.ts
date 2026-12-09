@@ -99,10 +99,16 @@ const PREVIEW_LENGTH = 200
 // Rule 19: the content is screened, its whitespace collapsed, and screened again, so a secret that collapsing joins is
 // caught. A cut that would split a [redacted] marker falls before it. Empty content previews as null.
 const previewOf = (content: string | null, redact: (text: string) => string) => {
-  if (content === null) return null
-  const points = Array.from(redact(redact(content).replace(/\s+/g, " ").trim()))
-  if (points.length === 0) return null
-  if (points.length <= PREVIEW_LENGTH) return points.join("")
+  if (content === null) {
+    return null
+  }
+  const points = [...redact(redact(content).replaceAll(/\s+/gu, " ").trim())]
+  if (points.length === 0) {
+    return null
+  }
+  if (points.length <= PREVIEW_LENGTH) {
+    return points.join("")
+  }
   // A marker that starts within its own length of the cut would cross it.
   const first = PREVIEW_LENGTH - REDACTED.length + 1
   const crossing = points

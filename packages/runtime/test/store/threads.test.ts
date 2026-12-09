@@ -31,9 +31,7 @@ describe("ThreadStore", () => {
         expect(
           (yield* Effect.flip(store.setAgent(id, "expired", {}, { ...owner, expired: () => true }, null)))._tag,
         ).toBe("HandleExpired")
-        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: BigInt(0) }, owner, null)))._tag).toBe(
-          "ValueNotJson",
-        )
+        expect((yield* Effect.flip(store.setAgent(id, "bad", { ticket: 0n }, owner, null)))._tag).toBe("ValueNotJson")
         expect(yield* store.getThread(id)).toMatchObject({
           agentId: "target",
           arguments: { ticket: 42 },
@@ -41,6 +39,7 @@ describe("ThreadStore", () => {
         })
       }).pipe(Effect.provide(inMemory)),
     )
+
     it.effect("createThread stores the agent, the parent, and the arguments, and starts idle with since 0", () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore
@@ -50,7 +49,7 @@ describe("ThreadStore", () => {
           parentId: parent.id,
           arguments: { shirt_size: "L" },
         })
-        expect(yield* store.getThread(child.id)).toEqual({
+        expect(yield* store.getThread(child.id)).toStrictEqual({
           id: child.id,
           agentId: "billing",
           parentId: parent.id,
@@ -125,8 +124,12 @@ describe("ThreadStore", () => {
           boolean: false,
           empty: "",
         }
-        for (const [key, value] of Object.entries(values)) yield* store.setValue(thread.id, key, value, external)
-        for (const [key, value] of Object.entries(values)) expect(yield* store.getValue(thread.id, key)).toEqual(value)
+        for (const [key, value] of Object.entries(values)) {
+          yield* store.setValue(thread.id, key, value, external)
+        }
+        for (const [key, value] of Object.entries(values)) {
+          expect(yield* store.getValue(thread.id, key)).toStrictEqual(value)
+        }
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -162,8 +165,9 @@ describe("ThreadStore", () => {
         const child = yield* store.createThread({ agentId: "billing", parentId: parent.id })
         const sibling = yield* store.createThread({ agentId: "support", parentId: parent.id })
         const lonely = yield* store.createThread({ agentId: "support", parentId: parent.id })
-        for (const thread of [parent, child, sibling])
+        for (const thread of [parent, child, sibling]) {
           yield* store.setValue(thread.id, "owner", thread.agentId, external)
+        }
         expect(yield* store.getValue(parent.id, "owner")).toBe("triage")
         expect(yield* store.getValue(child.id, "owner")).toBe("billing")
         expect(yield* store.getValue(sibling.id, "owner")).toBe("support")
@@ -211,7 +215,7 @@ describe("ThreadStore", () => {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* store.setValue(thread.id, "tagged", { a: 1, [Symbol.toStringTag]: "Sample" }, external)
-        expect(yield* store.getValue(thread.id, "tagged")).toEqual({ a: 1 })
+        expect(yield* store.getValue(thread.id, "tagged")).toStrictEqual({ a: 1 })
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -246,7 +250,7 @@ describe("ThreadStore", () => {
           const error = yield* Effect.flip(store.setValue(thread.id, "odd", value, external))
           expect(error._tag).toBe("ValueNotJson")
         }
-        expect(yield* store.getValue(thread.id, "odd")).toBe(null)
+        expect(yield* store.getValue(thread.id, "odd")).toBeNull()
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -259,8 +263,8 @@ describe("ThreadStore", () => {
         const bare = Object.assign(Object.create(null), { x: 2 })
         yield* store.setValue(thread.id, "foreign", foreign, external)
         yield* store.setValue(thread.id, "bare", bare, external)
-        expect(yield* store.getValue(thread.id, "foreign")).toEqual({ x: 1, nested: [{ y: "z" }] })
-        expect(yield* store.getValue(thread.id, "bare")).toEqual({ x: 2 })
+        expect(yield* store.getValue(thread.id, "foreign")).toStrictEqual({ x: 1, nested: [{ y: "z" }] })
+        expect(yield* store.getValue(thread.id, "bare")).toStrictEqual({ x: 2 })
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -284,7 +288,9 @@ describe("ThreadStore", () => {
           const thread = yield* store.createThread({ agentId: "assistant" })
           const nest = (levels: number) => {
             let value: unknown = "leaf"
-            for (let n = 0; n < levels; n++) value = { a: value }
+            for (let n = 0; n < levels; n++) {
+              value = { a: value }
+            }
             return value
           }
           const throwing = {
@@ -328,8 +334,8 @@ describe("ThreadStore", () => {
             const store = yield* ThreadStore
             return yield* store.getValue(written.thread, written.key)
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(value).toEqual({ theme: "dark", locale: "en-US" })
-          expect(value).toEqual(written.value)
+          expect(value).toStrictEqual({ theme: "dark", locale: "en-US" })
+          expect(value).toStrictEqual(written.value)
         }),
       ),
     )
@@ -357,9 +363,9 @@ describe("ThreadStore", () => {
       Effect.gen(function* () {
         const store = yield* ThreadStore
         const thread = yield* store.createThread({ agentId: "assistant" })
-        yield* store.setValue(thread.id, "\ufffd", "replacement character", external)
-        yield* store.setValue(thread.id, "\ud83d\ude00", "emoji", external)
-        for (const key of ["\ud800", "\udc00", "a\ud801b"]) {
+        yield* store.setValue(thread.id, "\uFFFD", "replacement character", external)
+        yield* store.setValue(thread.id, "\uD83D\uDE00", "emoji", external)
+        for (const key of ["\uD800", "\uDC00", "a\uD801b"]) {
           for (const call of [
             store.setValue(thread.id, key, 1, external),
             store.setValue(thread.id, key, null, external),
@@ -370,8 +376,8 @@ describe("ThreadStore", () => {
             expect(error.message).toContain("lone surrogate")
           }
         }
-        expect(yield* store.getValue(thread.id, "\ufffd")).toBe("replacement character")
-        expect(yield* store.getValue(thread.id, "\ud83d\ude00")).toBe("emoji")
+        expect(yield* store.getValue(thread.id, "\uFFFD")).toBe("replacement character")
+        expect(yield* store.getValue(thread.id, "\uD83D\uDE00")).toBe("emoji")
       }).pipe(Effect.provide(inMemory)),
     )
 

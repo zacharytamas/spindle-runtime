@@ -18,25 +18,31 @@ const dataOf = (data: string) => {
 }
 
 describe("Projection of a data URL for the final check (rule 31)", () => {
-  for (const [label, project] of [
-    ["an image_url", urlOf],
-    ["an image's data", dataOf],
-  ] as const) {
-    it(`rule 31: ${label} keeps its payload and has a secret in its fragment redacted`, () => {
-      const url = project(`data:image/png;base64,${payload}#${secret}`)
-      expect(url).not.toContain(secret)
-      expect(url).toContain(`,${payload}`)
-    })
+  const projections = [
+    { label: "an image_url", project: urlOf },
+    { label: "an image's data", project: dataOf },
+  ] as const
 
-    it(`rule 31: ${label} whose fragment holds the comma has the whole fragment redacted`, () => {
+  it.each(projections)("rule 31: $label keeps its payload and has a secret in its fragment redacted", ({ project }) => {
+    const url = project(`data:image/png;base64,${payload}#${secret}`)
+    expect(url).not.toContain(secret)
+    expect(url).toContain(`,${payload}`)
+  })
+
+  it.each(projections)(
+    "rule 31: $label whose fragment holds the comma has the whole fragment redacted",
+    ({ project }) => {
       expect(project(`data:image/png;base64#${secret},${payload}`)).not.toContain(secret)
-    })
+    },
+  )
 
-    it(`rule 31: ${label} with spaces around it or a tab or newline in its scheme keeps its payload`, () => {
+  it.each(projections)(
+    "rule 31: $label with spaces around it or a tab or newline in its scheme keeps its payload",
+    ({ project }) => {
       for (const url of [` data:image/png;base64,${payload} `, `da\tta:image/png;base\n64,${payload}`]) {
         expect(project(url)).toContain(payload)
         expect(project(url)).not.toContain("[redacted]")
       }
-    })
-  }
+    },
+  )
 })

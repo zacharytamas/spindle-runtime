@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { definePrompt, defineTool, type ThreadState } from "@standardagents/spec"
+import { definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -34,19 +35,19 @@ describe("ThreadStore", () => {
         const thread = yield* store.createThread({ agentId: "assistant" })
         yield* TestClock.adjust("1 second")
         const running = yield* startRun(thread.id, claim)
-        expect(running).toEqual({ state: "running", since: 1_000_000, reason: null })
+        expect(running).toStrictEqual({ state: "running", since: 1_000_000, reason: null })
         yield* TestClock.adjust("1 second")
-        expect(yield* startRun(thread.id, claim)).toEqual(running)
+        expect(yield* startRun(thread.id, claim)).toStrictEqual(running)
         yield* TestClock.adjust("1 second")
         const idle = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })
-        expect(idle).toEqual({ state: "idle", since: 3_000_000, reason: "stop_on_response" })
+        expect(idle).toStrictEqual({ state: "idle", since: 3_000_000, reason: "stop_on_response" })
         yield* TestClock.adjust("1 second")
-        expect(yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })).toEqual(idle)
+        expect(yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_on_response" })).toStrictEqual(idle)
         yield* TestClock.adjust("1 second")
         yield* startRun(thread.id, claim)
         const stopTool = yield* settleRun(thread.id, claim, { state: "idle", reason: "stop_tool" })
-        expect(stopTool).toEqual({ state: "idle", since: 5_000_000, reason: "stop_tool" })
-        expect((yield* store.getThread(thread.id)).status).toEqual(stopTool)
+        expect(stopTool).toStrictEqual({ state: "idle", since: 5_000_000, reason: "stop_tool" })
+        expect((yield* store.getThread(thread.id)).status).toStrictEqual(stopTool)
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -62,13 +63,13 @@ describe("ThreadStore", () => {
             const status = yield* settleRun(thread.id, claim, { state: "failed", reason: "execution_lost" })
             return { threadId: thread.id, status }
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(written.status).toEqual({ state: "failed", since: 2_000_000, reason: "execution_lost" })
+          expect(written.status).toStrictEqual({ state: "failed", since: 2_000_000, reason: "execution_lost" })
           yield* TestClock.adjust("1 second")
           const status = yield* Effect.gen(function* () {
             const store = yield* ThreadStore
             return (yield* store.getThread(written.threadId)).status
           }).pipe(Effect.provide(storeAt(filename)))
-          expect(status).toEqual(written.status)
+          expect(status).toStrictEqual(written.status)
         }),
       ),
     )
@@ -92,13 +93,13 @@ describe("ThreadStore", () => {
           claim,
         )
         const taken = yield* drainEntries(thread.id, claim.flowId)
-        expect(taken.map(({ seq: _, queuedAt: __, ...entry }) => entry)).toEqual([
+        expect(taken.map(({ seq: _, queuedAt: __, ...entry }) => entry)).toStrictEqual([
           { kind: "message", message: { role: "user", content: "first" } },
           { kind: "tool", toolName: "lookup", args: { q: "x" } },
           { kind: "message", message: { role: "assistant", content: "third", silent: true } },
         ])
-        expect(yield* drainEntries(thread.id, claim.flowId)).toEqual([])
-        expect((yield* drainEntries(other.id, claim.flowId)).length).toBe(1)
+        expect(yield* drainEntries(thread.id, claim.flowId)).toStrictEqual([])
+        expect(yield* drainEntries(other.id, claim.flowId)).toHaveLength(1)
       }).pipe(Effect.provide(inMemory)),
     )
 
@@ -110,7 +111,7 @@ describe("ThreadStore", () => {
         yield* Effect.flip(
           store.transaction(Effect.andThen(drainEntries(thread.id, claim.flowId), Effect.fail("crash"))),
         )
-        expect((yield* drainEntries(thread.id, claim.flowId)).length).toBe(1)
+        expect(yield* drainEntries(thread.id, claim.flowId)).toHaveLength(1)
       }).pipe(Effect.provide(inMemory)),
     )
   })
@@ -139,7 +140,7 @@ describe("ThreadStore", () => {
           const threads = yield* ThreadStore
           const runs = yield* RunStore
           const sql = yield* SqlClient
-          const resetReasons: ReadonlyArray<readonly ["idle" | "failed", string]> = [
+          const resetReasons: readonly (readonly ["idle" | "failed", string])[] = [
             ["idle", "max_session_turns"],
             ["idle", "state_stop_session"],
             ["idle", "session_stop"],
@@ -148,7 +149,7 @@ describe("ThreadStore", () => {
             ["failed", "fatal_error"],
             ["failed", "execution_lost"],
           ]
-          const preserveReasons: ReadonlyArray<readonly ["idle" | "failed", string]> = [
+          const preserveReasons: readonly (readonly ["idle" | "failed", string])[] = [
             ["idle", "stop_on_response"],
             ["idle", "stop_tool"],
             ["idle", "max_side_steps"],
@@ -165,7 +166,9 @@ describe("ThreadStore", () => {
             for (const tookPart of [true, false]) {
               const thread = yield* threads.createThread({ agentId: "assistant" })
               yield* startRun(thread.id, claim)
-              if (tookPart) expect(yield* drainEntries(thread.id, claim.flowId)).toHaveLength(1)
+              if (tookPart) {
+                expect(yield* drainEntries(thread.id, claim.flowId)).toHaveLength(1)
+              }
               yield* sql`UPDATE threads SET session_turns = 3 WHERE id = ${thread.id}`
               yield* settleRun(thread.id, claim, { state, reason })
               const terminal = ["max_session_turns", "state_stop_session", "session_stop", "session_fail"].includes(
@@ -188,10 +191,11 @@ describe("ThreadStore", () => {
               const thread = yield* threads.createThread({ agentId: "assistant" })
               const lost = { holder: "dead-holder", flowId: `flow-${mode}` }
               yield* startRun(thread.id, lost)
-              if (tookPart) expect(yield* drainEntries(thread.id, lost.flowId)).toHaveLength(1)
+              if (tookPart) {
+                expect(yield* drainEntries(thread.id, lost.flowId)).toHaveLength(1)
+              }
               yield* sql`UPDATE threads SET session_turns = 4 WHERE id = ${thread.id}`
-              if (mode === "recoverLost") yield* runs.recoverLost(thread.id)
-              else yield* runs.recoverThread(thread.id, true)
+              yield* mode === "recoverLost" ? runs.recoverLost(thread.id) : runs.recoverThread(thread.id, true)
               expect(yield* readSessionTurns(thread.id), `${mode}, tookPart=${tookPart}`).toBe(tookPart ? 0 : 4)
             }
           }
@@ -356,11 +360,11 @@ describe("ThreadStore", () => {
       () =>
         withDatabaseFile((filename) =>
           Effect.gen(function* () {
-            const observedInHandler: Array<{
+            const observedInHandler: {
               readonly msgSeq: number | undefined
               readonly cursorA: number | undefined
               readonly queueLeft: number
-            }> = []
+            }[] = []
             let readInside: (messageId: string) => Promise<{
               readonly msgSeq: number | undefined
               readonly cursorA: number | undefined
@@ -369,7 +373,9 @@ describe("ThreadStore", () => {
 
             const cursor_handler = handlerOf(async (_state, message) => {
               observedInHandler.push(await readInside(message.id))
-              if (message.content === "throws") throw new Error("handler boom")
+              if (message.content === "throws") {
+                throw new Error("handler boom")
+              }
             })
             let threadId = ""
             const setup = handlerProject({
@@ -421,7 +427,7 @@ describe("ThreadStore", () => {
                   session_turns: 1,
                 })
                 // Cursor was already advanced and queue row removed BEFORE handler.execute ran!
-                expect(observedInHandler[0]).toEqual({
+                expect(observedInHandler[0]).toStrictEqual({
                   msgSeq: expect.any(Number),
                   cursorA: observedInHandler[0]?.msgSeq,
                   queueLeft: 0,
@@ -445,7 +451,7 @@ describe("ThreadStore", () => {
                   )
                 const second = yield* sendMessage(threadId, "throws")
                 expect(second.outcome).toMatchObject({ status: "failed", reason: "handler_error" })
-                expect(observedInHandler[1]).toEqual({
+                expect(observedInHandler[1]).toStrictEqual({
                   msgSeq: expect.any(Number),
                   cursorA: observedInHandler[1]?.msgSeq,
                   queueLeft: 0,
@@ -465,11 +471,11 @@ describe("ThreadStore", () => {
       withDatabaseFile((filename) =>
         Effect.gen(function* () {
           let threadId = ""
-          const observed: Array<{
+          const observed: {
             readonly content: string | null
             readonly msgSeq: number | undefined
             readonly cursorB: number | undefined
-          }> = []
+          }[] = []
           let readSnapshot: (
             content: string | null,
             messageId: string,
@@ -521,7 +527,7 @@ describe("ThreadStore", () => {
             expect(observed[0]?.cursorB).toBe(observed[0]?.msgSeq)
             expect(observed[1]?.content).toBe("M2")
             expect(observed[1]?.cursorB).toBe(observed[1]?.msgSeq)
-            expect((observed[1]?.msgSeq ?? 0) > (observed[0]?.msgSeq ?? 0)).toBe(true)
+            expect(observed[1]?.msgSeq ?? 0).toBeGreaterThan(observed[0]?.msgSeq ?? 0)
           }).pipe(
             Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), storeAt(filename)))),
           )
@@ -546,8 +552,8 @@ describe("ThreadStore", () => {
           // Observe queue payloads while a handler holds the thread so entries stay in queue until inspected.
           const enteredA = gate()
           const releaseA = gate()
-          let capturedSideA: ReadonlyArray<Record<string, unknown>> = []
-          let capturedSideB: ReadonlyArray<Record<string, unknown>> = []
+          let capturedSideA: readonly Record<string, unknown>[] = []
+          let capturedSideB: readonly Record<string, unknown>[] = []
           const handler_a = handlerOf(async (state, message) => {
             if (message.content === "from-a") {
               state.queueTool("noop", { who: "a" })
@@ -602,16 +608,21 @@ describe("ThreadStore", () => {
             ),
             Effect.provide(Layer.merge(registryOf(setup), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
-          expect(capturedSideA).toEqual([
+          expect(capturedSideA).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "a" }, side: "a" },
             { toolName: "noop", toolKind: "tool", args: { who: "rest" }, side: null },
           ])
-          expect(capturedSideB.at(-1)).toEqual({ toolName: "noop", toolKind: "tool", args: { who: "b" }, side: "b" })
+          expect(capturedSideB.at(-1)).toStrictEqual({
+            toolName: "noop",
+            toolKind: "tool",
+            args: { who: "b" },
+            side: "b",
+          })
 
           // Verify prompt side B also records side: "b" in queue payload.
           const enteredPromptB = gate()
           const releasePromptB = gate()
-          let promptBPayloads: ReadonlyArray<Record<string, unknown>> = []
+          let promptBPayloads: readonly Record<string, unknown>[] = []
           const q_from_b = defineTool({
             description: "Queue tool from prompt side B",
             execute: async (state: ThreadState) => {
@@ -643,7 +654,7 @@ describe("ThreadStore", () => {
             Effect.ensuring(Effect.sync(releasePromptB.release)),
             Effect.provide(Layer.merge(registryOf(dual), Layer.provideMerge(supervisorLayer(), inMemory))),
           )
-          expect(promptBPayloads).toEqual([
+          expect(promptBPayloads).toStrictEqual([
             { toolName: "noop", toolKind: "tool", args: { who: "prompt-b" }, side: "b" },
           ])
         }),

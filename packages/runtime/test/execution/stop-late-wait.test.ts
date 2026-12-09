@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { definePrompt } from "@standardagents/spec"
-import { Effect, type Fiber, Layer } from "effect"
+import { Effect, Layer } from "effect"
+import type { Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -22,7 +23,7 @@ const polls = TestClock.adjust("1 second")
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 100 && !done(); tries++) {
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+      yield* Effect.promise(() => sleep(5))
       yield* TestClock.adjust("250 millis")
     }
   })
@@ -70,7 +71,9 @@ const afterStop = (root: string, sender: Fiber.Fiber<unknown, unknown>, childCal
       waits: yield* sql`SELECT outcome FROM subagent_waits`,
       childCalls: childCalls(),
     }
-    if (!after.done) yield* (yield* ThreadSupervisor).abortAll(true)
+    if (!after.done) {
+      yield* (yield* ThreadSupervisor).abortAll(true)
+    }
     return after
   })
 
@@ -109,8 +112,8 @@ const pausedSecondSend = (committed: ReturnType<typeof gate>, resume: ReturnType
       let sends = 0
       return Effect.succeed({
         ...store,
-        admit: <E = never>(...args: Parameters<typeof store.admit<E>>) =>
-          Effect.tap(store.admit<E>(...args), () =>
+        admit: <E = never, L = never>(...args: Parameters<typeof store.admit<E, L>>) =>
+          Effect.tap(store.admit<E, L>(...args), () =>
             args[7] !== undefined && ++sends === 2
               ? Effect.andThen(
                   Effect.sync(committed.release),

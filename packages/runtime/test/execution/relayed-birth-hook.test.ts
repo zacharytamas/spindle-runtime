@@ -7,10 +7,11 @@ import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 
 it.effect("C33: after_subagent_created tracks the child and initializes state its next turn reads", () => {
-  const first = gate(),
-    release = gate(),
-    written = gate()
-  let write: string | undefined, seen: unknown
+  const first = gate()
+  const release = gate()
+  const written = gate()
+  let seen: unknown
+  let write: string | undefined
   const hold = defineTool({
     description: "Hold the first turn",
     execute: async () => {

@@ -30,10 +30,12 @@ describe("query count parser", () => {
         ["42", 42],
         ["007", 7],
         ["9007199254740991", Number.MAX_SAFE_INTEGER],
-      ] as const)
+      ] as const) {
         expect(yield* queryCount(text)).toBe(count)
-      for (const text of ["", "-1", "+1", "1.5", "1e3", "0x10", " 1", "1 ", "9007199254740992", "Infinity"])
+      }
+      for (const text of ["", "-1", "+1", "1.5", "1e3", "0x10", " 1", "1 ", "9007199254740992", "Infinity"]) {
         expect((yield* Effect.flip(queryCount(text)))._tag, text).toBe("InvalidBody")
+      }
     }),
   )
 })

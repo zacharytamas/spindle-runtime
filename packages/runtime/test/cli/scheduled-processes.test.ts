@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { chat, prompt, type Session } from "#runtime/test/cli/chat-process.ts"
+import type { Session } from "#runtime/test/cli/chat-process.ts"
+import { chat, prompt } from "#runtime/test/cli/chat-process.ts"
 import { exists, query, spindle, touch, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   acted,
@@ -16,7 +17,7 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import { refusedBy, serveArgs, servingOrExited } from "#runtime/test/server/lease-fixtures.ts"
 import { listen, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
@@ -49,7 +50,7 @@ const competingWorkers = () =>
     const id = yield* schedule(f, { hold: true })
     yield* heldAction(f)
     const before = yield* attempts(f)
-    expect(before).toEqual([{ key: f.key, pid: expect.any(Number), flow: expect.any(String) }])
+    expect(before).toStrictEqual([{ key: f.key, pid: expect.any(Number), flow: expect.any(String) }])
     const winner = before[0]?.pid === a.pid ? a : b
     expect(before[0]?.pid).toBe(winner.pid)
     const peer = winner === a ? b : a
@@ -64,14 +65,17 @@ const competingWorkers = () =>
         const childAlarm = yield* schedule(f, { key: childKey, thread: other })
         yield* waitForReceipt(f, childAlarm)
         expect(yield* claims(f, id)).toEqual([{ flow_id: before[0]?.flow, attempts: 1 }])
-        expect(yield* attempts(f)).toEqual([...before, { key: childKey, pid: peer.pid, flow: expect.any(String) }])
+        expect(yield* attempts(f)).toStrictEqual([
+          ...before,
+          { key: childKey, pid: peer.pid, flow: expect.any(String) },
+        ])
       }),
     )
     yield* touch(f.at(`finish-${winner.pid}`))
     yield* waitForReceipt(f, id)
     yield* closeChat(a)
     yield* closeChat(b)
-    expect((yield* attempts(f)).filter((r) => r.key === f.key)).toEqual(before)
+    expect((yield* attempts(f)).filter((r) => r.key === f.key)).toStrictEqual(before)
   }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 const forcedRecovery = () =>
@@ -86,7 +90,7 @@ const forcedRecovery = () =>
         expect(yield* query(f.db, "SELECT run_state,run_reason FROM threads WHERE id=?", [f.thread])).toEqual([
           { run_state: "failed", run_reason: "execution_lost" },
         ])
-        expect(yield* attempts(f)).toEqual([])
+        expect(yield* attempts(f)).toStrictEqual([])
         expect(yield* claims(f, claim.id)).toEqual([{ flow_id: null, attempts: 1 }])
         return claim
       }),
@@ -94,7 +98,7 @@ const forcedRecovery = () =>
     yield* waitForReceipt(f, old.id)
     yield* closeChat(owner)
     const records = yield* attempts(f)
-    expect(records).toEqual([{ key: f.key, flow: expect.any(String), pid: owner.pid }])
+    expect(records).toStrictEqual([{ key: f.key, flow: expect.any(String), pid: owner.pid }])
     expect(records[0]?.flow).not.toBe(old.flow)
   }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
@@ -128,7 +132,7 @@ const staleSettlement = () =>
     yield* touch(f.at(`finish-${next.session.pid}`))
     yield* waitForReceipt(f, id)
     yield* closeChat(next.session)
-    expect((yield* attempts(f)).map((r) => r.flow)).toEqual([oldClaim[0]?.flow_id, next.replacement[0]?.flow_id])
+    expect((yield* attempts(f)).map((r) => r.flow)).toStrictEqual([oldClaim[0]?.flow_id, next.replacement[0]?.flow_id])
   }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 const refusedServer = () =>
@@ -145,13 +149,13 @@ const refusedServer = () =>
         expect.assert(contender.kind === "exited")
         yield* refusedBy(contender.cli, contender.code, server.cli.pid, f.db)
         expect(yield* query(f.db, "SELECT * FROM effects WHERE id=?", [id])).toEqual(before)
-        expect(yield* attempts(f)).toEqual([])
+        expect(yield* attempts(f)).toStrictEqual([])
         return id
       }),
     )
     yield* waitForReceipt(f, id)
     yield* shutdown(server.cli, f.db)
-    expect(yield* attempts(f)).toEqual([{ key: f.key, pid: server.cli.pid, flow: expect.any(String) }])
+    expect(yield* attempts(f)).toStrictEqual([{ key: f.key, pid: server.cli.pid, flow: expect.any(String) }])
   }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 // Rule 38 and defect 14: a listening worker makes the first claim, so the replay counts the attempt it spent.
@@ -162,7 +166,9 @@ const lostReceipt = () =>
     const id = yield* schedule(f, { hold: true })
     yield* observe("the external action before its receipt", acted(f, owner.cli.pid))
     const first = yield* attempts(f)
-    expect(first, owner.cli.err.join("\n")).toEqual([{ key: f.key, pid: owner.cli.pid, flow: expect.any(String) }])
+    expect(first, owner.cli.err.join("\n")).toStrictEqual([
+      { key: f.key, pid: owner.cli.pid, flow: expect.any(String) },
+    ])
     expect(yield* content(f, f.key)).toBe(first[0]?.flow)
     expect(yield* claims(f, id)).toEqual([{ flow_id: first[0]?.flow, attempts: 1 }])
     yield* owner.cli.signal("SIGKILL")
@@ -170,13 +176,13 @@ const lostReceipt = () =>
     const next = yield* listen(f)
     yield* observe("the replayed action", acted(f, next.cli.pid))
     const replay = yield* attempts(f)
-    expect(replay).toEqual([first[0], { key: f.key, pid: next.cli.pid, flow: expect.any(String) }])
+    expect(replay).toStrictEqual([first[0], { key: f.key, pid: next.cli.pid, flow: expect.any(String) }])
     expect(replay[1]?.flow).not.toBe(first[0]?.flow)
     expect(yield* claims(f, id)).toEqual([{ flow_id: replay[1]?.flow, attempts: 2 }])
     yield* touch(f.at(`finish-${next.cli.pid}`))
     yield* waitForReceipt(f, id)
     yield* shutdown(next.cli, f.db)
-    expect(yield* attempts(f)).toEqual(replay)
+    expect(yield* attempts(f)).toStrictEqual(replay)
     expect(yield* content(f, f.key)).toBe(first[0]?.flow)
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 

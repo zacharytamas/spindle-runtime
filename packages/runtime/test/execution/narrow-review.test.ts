@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
+import { Array as Arr, Effect, Fiber, Layer, Logger, Result, Scheduler } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { z } from "zod"
@@ -10,7 +10,8 @@ import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
-import { external, type WriteOrigin } from "#runtime/store/model.ts"
+import { external } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
@@ -48,7 +49,9 @@ const outcome = (write: () => Promise<unknown>) =>
 const learnAtRecovery = (secrets: Set<string>, value: string) =>
   Effect.provideService(Statement.CurrentTransformer, (statement: Statement.Statement<unknown>) =>
     Effect.sync(() => {
-      if (statement.compile()[0].includes("LEFT JOIN holders h")) secrets.add(value)
+      if (statement.compile()[0].includes("LEFT JOIN holders h")) {
+        secrets.add(value)
+      }
       return statement
     }),
   )
@@ -75,7 +78,7 @@ it.effect("finding 1 rule C9 a relayed admission applies the source's live set a
     expect(Result.isFailure(refused) && refused.failure._tag).toBe("SecretInArguments")
     const sql = yield* SqlClient
     const payloads = yield* sql<{ payload: string }>`SELECT payload FROM queue WHERE thread_id = ${child.id}`
-    expect(payloads.map((row) => JSON.parse(row.payload).content)).toEqual(["holds [redacted]"])
+    expect(payloads.map((row) => JSON.parse(row.payload).content)).toStrictEqual(["holds [redacted]"])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -91,7 +94,9 @@ it.effect("finding 1 rule C17 a relayed setValue checks the live set as it is at
     // handle runs with the services it was made with, so the transformer is provided where the state is made.
     const learnInWrite = (statement: Statement.Statement<unknown>) =>
       Effect.sync(() => {
-        if (encoded && statement.compile()[0].includes("SELECT run_state")) secrets.add(secret)
+        if (encoded && statement.compile()[0].includes("SELECT run_state")) {
+          secrets.add(secret)
+        }
         return statement
       })
     const root = yield* stateWith(id, secrets).pipe(Effect.provideService(Statement.CurrentTransformer, learnInWrite))
@@ -107,7 +112,7 @@ it.effect("finding 1 rule C17 a relayed setValue checks the live set as it is at
     })
     expect(written.split(":")[0]).toBe("SecretInValue")
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -134,10 +139,10 @@ it.effect("finding 2 rule C17 a relayed setValue checks its key after encoding r
         await outcome(() => child.setValue(unencodable, learning(unencodable, 1n))),
       ]
     })
-    expect(outcomes.map((text) => text.split(":")[0])).toEqual(["SecretInValue", "SecretInValue"])
-    expect(outcomes.filter((text) => text.includes(stored) || text.includes(unencodable))).toEqual([])
+    expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(["SecretInValue", "SecretInValue"])
+    expect(outcomes.filter((text) => text.includes(stored) || text.includes(unencodable))).toStrictEqual([])
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toEqual([])
+    expect(yield* sql`SELECT key FROM kv WHERE thread_id = ${ref}`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer))
 })
 
@@ -160,8 +165,8 @@ it.effect(
         await outcome(async () => state.queueTool("send", { [secret]: 1n })),
         await outcome(async () => state.queueTool("send", { nested: throwing })),
       ])
-      expect(outcomes.map((text) => text.split(":")[0])).toEqual(Array(4).fill("ValueNotJson"))
-      expect(outcomes.filter((text) => text.includes(secret))).toEqual([])
+      expect(outcomes.map((text) => text.split(":")[0])).toStrictEqual(Arr.replicate("ValueNotJson", 4))
+      expect(outcomes.filter((text) => text.includes(secret))).toStrictEqual([])
     }).pipe(Effect.provide(treeSetup({}, { tools: { send } }).layer))
   },
 )
@@ -175,15 +180,20 @@ const pausing = (pauseWhen: () => boolean) => {
   const scheduler: Scheduler.Scheduler = {
     executionMode: "async",
     shouldYield: () => {
-      if (paused || !pauseWhen()) return false
+      if (paused || !pauseWhen()) {
+        return false
+      }
       paused = true
       cut.release()
       return true
     },
     makeDispatcher: () => ({
       scheduleTask: (task) => {
-        if (paused) void release.opened.then(task)
-        else queueMicrotask(task)
+        if (paused) {
+          void release.opened.then(task)
+        } else {
+          queueMicrotask(task)
+        }
       },
       flush: () => {},
     }),
@@ -191,17 +201,19 @@ const pausing = (pauseWhen: () => boolean) => {
   return { scheduler, cut, release: release.release }
 }
 
-const observing = (seen: Array<string>, name: string, content: string) => ({
+const observing = (seen: string[], name: string, content: string) => ({
   observe: (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type === "message" && event.message.content?.endsWith(content)) seen.push(name)
+      if (event.type === "message" && event.message.content?.endsWith(content)) {
+        seen.push(name)
+      }
     }),
 })
 
 // Server rule 23: a tree's settings are its root's stored ones. Each send here names its own retries, and a claim's
 // record of what it selected names the send whose settings it reports with.
 it.effect("finding 7 rule C3 sibling sends install their tree's settings in commit order", () => {
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   const marker = rejecting("final marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
@@ -222,7 +234,7 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
     yield* Effect.promise(() => address.queueMessage({ role: "user", content: "final marker" }))
     yield* settled(root.id)
     // Fix round 1, item 12: the claim's run retried as the newer send's settings allow.
-    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toEqual({
+    expect({ claim: claimsOf(picked, root.id).at(-1), requests: marker.requests() }).toStrictEqual({
       claim: [root.id, 3],
       requests: 4,
     })
@@ -230,7 +242,7 @@ it.effect("finding 7 rule C3 sibling sends install their tree's settings in comm
 })
 
 it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are at its claim", () => {
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   const marker = rejecting("wake marker")
   return Effect.gen(function* () {
     const sql = yield* SqlClient
@@ -246,7 +258,9 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     const pause = pausing(() => labelled)
     const noticeLabel = (statement: Statement.Statement<unknown>) =>
       Effect.sync(() => {
-        if (statement.compile()[0].includes("FROM subagents s JOIN threads t")) labelled = true
+        if (statement.compile()[0].includes("FROM subagents s JOIN threads t")) {
+          labelled = true
+        }
         return statement
       })
     const wake = yield* Effect.forkChild(
@@ -263,7 +277,7 @@ it.effect("finding 7 rule C2 a wake reports with the tree's settings as they are
     yield* Fiber.join(wake)
     yield* settled(child.id)
     // Fix round 1, item 12: the woken run retried as the newer send's settings allow.
-    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toEqual({
+    expect({ claims: claimsOf(picked, child.id), requests: marker.requests() }).toStrictEqual({
       claims: [[child.id, 3]],
       requests: 4,
     })
@@ -274,13 +288,15 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
   const firstReached = gate()
   const waiting = gate()
   const resume = gate()
-  const picked: Array<readonly [string, unknown]> = []
+  const picked: (readonly [string, unknown])[] = []
   // The first message's run stops at its boundary once the test lets it, so the second send waits and then reclaims.
   const pause = defineHook({
     id: "pause",
     hook: "after_create_message",
     execute: async (state, message) => {
-      if (message.content !== "first message") return
+      if (message.content !== "first message") {
+        return
+      }
       firstReached.release()
       await resume.opened
       state.execution?.stop()
@@ -302,12 +318,15 @@ it.effect("finding 8 rule C2 a waiting sender reclaims with its tree's current s
     yield* Fiber.join(first)
     yield* Fiber.join(second)
     // Fix round 1, item 12: the reclaim's run retried as the newest send's settings allow.
-    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toEqual({ claim: [id, 3], requests: 4 })
+    expect({ claim: claimsOf(picked, id).at(-1), requests: marker.requests() }).toStrictEqual({
+      claim: [id, 3],
+      requests: 4,
+    })
   }).pipe(Effect.ensuring(Effect.sync(resume.release)), Effect.provide(selecting(base.setup, picked)))
 })
 
 // A logger layer that records each formatted line under the name of the command it stands for.
-const recording = (lines: Array<[string, string]>, name: string) =>
+const recording = (lines: [string, string][], name: string) =>
   Logger.layer([Logger.make((entry) => lines.push([name, Logger.formatSimple.log(entry)]))])
 
 // Server rule 23: loggers stay the claiming process's. The retained handle's admission claims the run, so its warnings
@@ -318,11 +337,13 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     id: "report_sample",
     hook: "after_create_message",
     execute: async (_state, message) => {
-      if (message.content === target) throw new Error("sample formatting issue")
+      if (message.content === target) {
+        throw new Error("sample formatting issue")
+      }
     },
   })
-  const lines: Array<[string, string]> = []
-  const seen: Array<string> = []
+  const lines: [string, string][] = []
+  const seen: string[] = []
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     const retained = yield* stateAtRest(id).pipe(Effect.provide(recording(lines, "older command")))
@@ -332,7 +353,7 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
     yield* Effect.promise(() => retained.queueMessage({ role: "user", content: target }))
     yield* settled(id)
     const warnings = lines.filter(([, line]) => line.includes("Hook report_sample")).map(([name]) => name)
-    expect({ warnings, seen }).toEqual({ warnings: ["older command"], seen: [] })
+    expect({ warnings, seen }).toStrictEqual({ warnings: ["older command"], seen: [] })
   }).pipe(
     Effect.provide(
       Layer.merge(
@@ -345,7 +366,7 @@ it.effect("finding 9 rule C2 a run's warnings go to the logger of the settings i
 
 it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of the send's printing set", () => {
   const secret = "admitted-secret-9902"
-  const lines: Array<[string, string]> = []
+  const lines: [string, string][] = []
   return Effect.gen(function* () {
     const { id } = yield* createThread("assistant")
     yield* ThreadSupervisor.use((supervisor) =>
@@ -358,7 +379,7 @@ it.effect("finding 9 rule C3 a throwing onAdmitted is logged with no value of th
     )
     const logged = lines.filter(([, line]) => line.includes("onAdmitted"))
     expect(logged).toHaveLength(1)
-    expect(logged.filter(([, line]) => line.includes(secret))).toEqual([])
+    expect(logged.filter(([, line]) => line.includes(secret))).toStrictEqual([])
   }).pipe(Effect.provide(Layer.merge(treeSetup().layer, recording(lines, "command"))))
 })
 
@@ -415,7 +436,7 @@ it.effect(
         gatedAfterTaking = gates > before
       })
       yield* settled(ref)
-      expect({ lists, atRead, gatedAfterTaking }).toEqual({
+      expect({ lists, atRead, gatedAfterTaking }).toStrictEqual({
         lists: { getAgentNames: true, getModelNames: true, getPromptNames: true, emit: true },
         // Rule C36: queueMessage takes its arguments after the chain check this process knows and before the gate.
         atRead: { getMessages: true, queueMessage: false },
@@ -467,11 +488,11 @@ it.effect("finding 13 rule C14 a retained relayed handle reads its target's curr
     const other = yield* Effect.promise(() => childHandle(root, ref))
     expect(other.agentId).toBe("notes")
     yield* Effect.promise(() => other.terminate())
-    expect({ agentId: retained.agentId, terminated: retained.terminated }).toEqual({
+    expect({ agentId: retained.agentId, terminated: retained.terminated }).toStrictEqual({
       agentId: "notes",
       terminated: other.terminated,
     })
-    expect(other.terminated).toEqual(expect.any(Number))
+    expect(other.terminated).toStrictEqual(expect.any(Number))
   }).pipe(Effect.provide(treeSetup().layer)),
 )
 
@@ -517,7 +538,10 @@ it.effect(
           expect(result, result.error).toMatchObject({ status: "success" })
         }),
       )
-      expect({ printing: printing.has("earlier caller value"), caller: caller.has("earlier printing value") }).toEqual({
+      expect({
+        printing: printing.has("earlier caller value"),
+        caller: caller.has("earlier printing value"),
+      }).toStrictEqual({
         printing: true,
         caller: true,
       })
@@ -560,7 +584,7 @@ it.effect("finding 12 rule 13 a create persists its child's validated arguments 
     const child = yield* createChild(id, "researcher", "case", { topic: "  tides  " })
     yield* settled(child)
     const state = yield* stateAtRest(child)
-    expect(state.arguments).toEqual({ topic: "tides", category: "research" })
+    expect(state.arguments).toStrictEqual({ topic: "tides", category: "research" })
     const first = (yield* storedMessages(child)).messages.find((message) => message.role === "user")
     expect(first?.content).toBe("tides")
   }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
@@ -582,9 +606,9 @@ it.effect(
       const { id } = yield* createThread("assistant")
       const child = yield* createChild(id, "researcher", "case", { topic: "tides", count: "3" })
       yield* settled(child)
-      expect((yield* stateAtRest(child)).arguments).toEqual({ topic: "tides", count: 3 })
+      expect((yield* stateAtRest(child)).arguments).toStrictEqual({ topic: "tides", count: 3 })
       const replies = (yield* storedMessages(child)).messages.filter((message) => message.role === "assistant")
-      expect(replies.map((message) => message.content)).toEqual(["researcher reply"])
+      expect(replies.map((message) => message.content)).toStrictEqual(["researcher reply"])
     }).pipe(Effect.provide(makeLayer({ ...base.setup, prompts })))
   },
 )

@@ -32,14 +32,18 @@ export const callPeer = (args: readonly string[], key?: string, runtime: string 
 
 // Bun's test runner can prepend a "node" shim to PATH. Verify the binary before asking it to open the file.
 export const otherRuntime = Effect.gen(function* () {
-  if (platformName === "node") return "bun"
+  if (platformName === "node") {
+    return "bun"
+  }
   const spawner = yield* ChildProcessSpawner
   const paths = yield* spawner.string(ChildProcess.make("which", ["-a", "node"]))
-  for (const executable of paths.trim().split(/\r?\n/)) {
+  for (const executable of paths.trim().split(/\r?\n/u)) {
     const identity = yield* spawner.string(
       ChildProcess.make(executable, ["-p", "process.versions.bun ? 'bun' : 'node'"]),
     )
-    if (identity.trim() === "node") return executable
+    if (identity.trim() === "node") {
+      return executable
+    }
   }
   return yield* Effect.die(new Error("Cross-platform encryption tests require a Node executable on PATH"))
 })

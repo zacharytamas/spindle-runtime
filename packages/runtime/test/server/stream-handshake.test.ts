@@ -2,7 +2,7 @@ import { describe, expect } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
 import { sha256Hex } from "#platform"
 import { setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
-import { fixture, json } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture, json } from "#runtime/test/server/app.ts"
 import { connect } from "#runtime/test/server/socket.ts"
 import {
   accepted,
@@ -43,7 +43,7 @@ describe("stream handshake", () => {
     ["h2c", (h: string) => h.replace("Upgrade: websocket", "Upgrade: h2c")],
     [
       "a malformed key",
-      (h: string) => h.replace(/Sec-WebSocket-Key: [^\r]+/, "Sec-WebSocket-Key: !AAAAAAAAAAAAAAAAAAAAA=="),
+      (h: string) => h.replace(/Sec-WebSocket-Key: [^\r]+/u, "Sec-WebSocket-Key: !AAAAAAAAAAAAAAAAAAAAA=="),
     ],
     [
       "an invalid subprotocol token",
@@ -54,7 +54,7 @@ describe("stream handshake", () => {
       "a duplicate subprotocol",
       (h: string) => h.replace("\r\nHost:", "\r\nSec-WebSocket-Protocol: chat, chat\r\nHost:"),
     ],
-    ["a non-GET method", (h: string) => h.replace(/^GET /, "POST ")],
+    ["a non-GET method", (h: string) => h.replace(/^GET /u, "POST ")],
     ["a missing upgrade connection token", (h: string) => h.replace("Connection: Upgrade", "Connection: close")],
   ] as const) {
     streamTest(
@@ -76,10 +76,7 @@ describe("stream handshake", () => {
           Effect.gen(function* () {
             const peer = yield* connect(s.port)
             yield* peer.write(
-              head(path(), s.key).replace(
-                "Version: 13",
-                "Version: " + version + "\r\nSec-WebSocket-Protocol: chat, v2",
-              ),
+              head(path(), s.key).replace("Version: 13", `Version: ${version}\r\nSec-WebSocket-Protocol: chat, v2`),
             )
             yield* accepted(peer)
             yield* snapshot(peer, idle)
@@ -92,13 +89,15 @@ describe("stream handshake", () => {
   streamTest(
     "counts a handshake blocked on authentication and releases a closed slot",
     Effect.gen(function* () {
-      const reading = yield* Deferred.make<void>()
-      const resume = yield* Deferred.make<void>()
+      const reading = yield* Deferred.make<undefined>()
+      const resume = yield* Deferred.make<undefined>()
       let holdHash: string | undefined
       const s = yield* server({
         flags: ["--max-streams", "2"],
         transform: (statement) => {
-          if (holdHash === undefined || !statement.compile()[1].includes(holdHash)) return Effect.succeed(statement)
+          if (holdHash === undefined || !statement.compile()[1].includes(holdHash)) {
+            return Effect.succeed(statement)
+          }
           holdHash = undefined
           return Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)), Effect.as(statement))
         },
@@ -116,7 +115,7 @@ describe("stream handshake", () => {
       yield* accepted(pending)
       yield* snapshot(pending, { ...idle, since: 456 })
       yield* refused(s.port, head(path(), s.key), 503)
-      yield* active.write(frame(8, String.fromCharCode(3, 232)))
+      yield* active.write(frame(8, String.fromCodePoint(3, 232)))
       yield* closeCode(active, 1000)
       expect(yield* active.next()).toMatchObject({ op: "closed" })
       yield* snapshot(yield* openStream(s.port, path(), s.key), idle)
@@ -132,7 +131,7 @@ describe("stream handshake", () => {
         expect(yield* cli.exit.pipe(Effect.timeout("5 seconds"))).toBe(1)
         const diagnostic = cli.err.join("\n")
         expect(diagnostic).toContain("--max-streams")
-        expect(diagnostic).not.toMatch(/unrecognized|unknown flag/i)
+        expect(diagnostic).not.toMatch(/unrecognized|unknown flag/iu)
         expect(diagnostic).not.toContain("spindle: listening")
       }),
     )

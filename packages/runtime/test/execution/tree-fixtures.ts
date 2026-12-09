@@ -1,23 +1,19 @@
-import {
-  defineAgent,
-  defineModel,
-  definePrompt,
-  ProviderError,
-  type SubagentRelationship,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, ProviderError } from "@standardagents/spec"
+import type { SubagentRelationship, ThreadState } from "@standardagents/spec"
 import { Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expect } from "vitest"
 import { z } from "zod"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { type RecordedRequest, ScriptedProvider, type ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { RecordedRequest, ScriptStep } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
 import type { Claim } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { type ExtendedSetup, makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 export const relationships: SubagentRelationship[] = [
@@ -28,11 +24,13 @@ export const relationships: SubagentRelationship[] = [
   { agent: "watcher", hidden: true },
   { agent: "helper", optional: "HELPER_ON" },
 ]
-type ModelScript = { responses: ReadonlyArray<ScriptStep> }
-export function treeSetup(
+interface ModelScript {
+  responses: readonly ScriptStep[]
+}
+export const treeSetup = (
   script: { byModel?: Readonly<Record<string, ModelScript>> } = {},
   options: Partial<ExtendedSetup> = {},
-) {
+) => {
   const provider = (name: string) =>
     new ScriptedProvider(script.byModel?.[name]?.responses ?? [{ text: `${name} reply` }])
   const providers = {
@@ -81,7 +79,7 @@ export function treeSetup(
 // Server rule 23: a test's tree whose RunStore records, for each claim, the retries its tree's root stored when the claim
 // committed. Each send of a test sets its own retries, so the record names the send whose settings the claim reports
 // with.
-export const selecting = (setup: ExtendedSetup, seen: Array<readonly [string, unknown]>) => {
+export const selecting = (setup: ExtendedSetup, seen: (readonly [string, unknown])[]) => {
   const spy = (thread: string, claim: Claim): Claim => ({
     ...claim,
     selected: (root) => {
@@ -97,32 +95,27 @@ export const selecting = (setup: ExtendedSetup, seen: Array<readonly [string, un
         claimStart: (thread: string, claim: Claim) => store.claimStart(thread, spy(thread, claim)),
         claim: (thread: string, claim: Claim, after?: Parameters<typeof store.claim>[2]) =>
           store.claim(thread, spy(thread, claim), after),
-        admit: <E = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E>>) =>
-          store.admit<E>(thread, admission, claim && spy(thread, claim), ...rest),
+        admit: <E = never, L = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E, L>>) =>
+          store.admit<E, L>(thread, admission, claim && spy(thread, claim), ...rest),
       }),
     ),
   ).pipe(Layer.provideMerge(inMemory))
   return makeLayer(setup, { stores })
 }
 
-export const claimsOf = (seen: ReadonlyArray<readonly [string, unknown]>, thread: string) =>
+export const claimsOf = (seen: readonly (readonly [string, unknown])[], thread: string) =>
   seen.filter(([claimed]) => claimed === thread)
 
 export const toolCall = (name: string, args: Record<string, unknown> = {}) => ({ name, arguments: args })
-export const createCall = (agent = "researcher", name = "r1", args: Record<string, unknown> = { topic: "tides" }) =>
-  toolCall("subagent_create", { agent, name, arguments: args })
+export const createCall = (agent = "researcher", name = "r1", args?: Record<string, unknown>) =>
+  toolCall("subagent_create", { agent, name, arguments: args ?? { topic: "tides" } })
 export const results = (id: string) =>
   Effect.map(storedMessages(id), (r) => r.messages.filter((m) => m.role === "tool"))
 export const invoke = (id: string, tool: string, args: Record<string, unknown> = {}) =>
   Effect.flatMap(stateAtRest(id), (state) => Effect.promise(() => state.invokeTool(tool, args)))
-export const createChild = (
-  id: string,
-  agent = "researcher",
-  name = "r1",
-  args: Record<string, unknown> = { topic: "tides" },
-) =>
+export const createChild = (id: string, agent = "researcher", name = "r1", args?: Record<string, unknown>) =>
   Effect.gen(function* () {
-    const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args })
+    const result = yield* invoke(id, "subagent_create", { agent, name, arguments: args ?? { topic: "tides" } })
     expect(result, result.error).toMatchObject({ status: "success" })
     const value = JSON.parse(result.result ?? "null")
     expect(value).toEqual({ reference: expect.any(String), relationship: agent, status: "running" })
@@ -136,7 +129,9 @@ export const registry = (id: string) =>
   })
 export const childHandle = async (state: ThreadState, id: string) => {
   const handle = await state.getChildThread(id)
-  if (!handle) throw new Error(`No handle for child ${id}`)
+  if (!handle) {
+    throw new Error(`No handle for child ${id}`)
+  }
   return handle
 }
 export const settled = (id: string) => ThreadSupervisor.use((s) => s.settled(id))
@@ -191,7 +186,9 @@ export const heldSend = () => {
 export const rejecting = (marker: string) => {
   let count = 0
   const step = (request: RecordedRequest): ScriptStep => {
-    if (request.messages.at(-1)?.content !== marker) return { text: "plain reply" }
+    if (request.messages.at(-1)?.content !== marker) {
+      return { text: "plain reply" }
+    }
     count++
     return { reject: new ProviderError("busy", "rate_limit", 429, 0) }
   }

@@ -1,6 +1,6 @@
 import type { AttachmentRef, FileRecord, Message, ThreadStatus } from "@standardagents/spec"
 import { Option, Predicate, Schema } from "effect"
-import type { NewMessage, Queued, QueuedMessage, QueueEntry, Thread } from "#runtime/store/model.ts"
+import type { ClientMessage, NewMessage, Queued, QueuedMessage, QueueEntry, Thread } from "#runtime/store/model.ts"
 
 export type Text = string | Uint8Array
 
@@ -262,6 +262,8 @@ export interface QueueRow {
   readonly kind: QueueEntry["kind"]
   readonly payload: string
   readonly queued_at: number
+  // Rule 23: the id a client send reserved, or null for every other entry.
+  readonly message_id: string | null
 }
 
 export const queuePayload = (entry: QueueEntry) => {
@@ -302,17 +304,20 @@ export const isAttachmentRef = (value: unknown): value is AttachmentRef =>
   optionalString(value.description)
 
 const record = Schema.Record(Schema.String, Schema.Unknown)
-const matchesMessage = Schema.is(
+const queuedMessage = <R extends readonly ("user" | "assistant" | "system")[]>(roles: R) =>
   Schema.Struct({
-    role: Schema.Literals(["user", "assistant"]),
+    role: Schema.Literals(roles),
     content: Schema.String,
     silent: Schema.optional(Schema.Boolean),
     metadata: Schema.optional(record),
     attachments: Schema.optional(Schema.mutable(Schema.Array(attachment))),
     subagent_id: Schema.optional(Schema.String),
-  }),
-)
+  })
+const matchesMessage = Schema.is(queuedMessage(["user", "assistant"]))
 const isQueueMessage = (value: unknown): value is QueuedMessage => matchesMessage(value)
+// Rule 23: the decoder accepts system only on an entry that reserved its id.
+const matchesClient = Schema.is(queuedMessage(["user", "assistant", "system"]))
+const isClientMessage = (value: unknown): value is ClientMessage => matchesClient(value)
 const isQueueTool = Schema.is(
   Schema.Struct({
     toolName: Schema.String,
@@ -333,6 +338,9 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
     payload.agentName.length > 0
   ) {
     return { ...position, kind: "agent", agentName: payload.agentName }
+  }
+  if (row.kind === "message" && row.message_id !== null && isClientMessage(payload)) {
+    return { ...position, kind: "message", message: payload, messageId: row.message_id }
   }
   if (row.kind === "message" && isQueueMessage(payload)) {
     return { ...position, kind: "message", message: payload }

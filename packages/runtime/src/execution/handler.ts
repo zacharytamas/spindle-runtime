@@ -1,7 +1,7 @@
 import type { Message } from "@standardagents/spec"
 import { Effect, Result } from "effect"
 import { Callback } from "#runtime/execution/callback.ts"
-import { deliverQueued, queueRecipient, runQueuedTool } from "#runtime/execution/drain.ts"
+import { deliverQueued, perspectiveOf, queueRecipient, runQueuedTool } from "#runtime/execution/drain.ts"
 import type { End } from "#runtime/execution/Execution.ts"
 import { copyMessage } from "#runtime/execution/history.ts"
 import { nextDelivery } from "#runtime/execution/next-delivery.ts"
@@ -101,7 +101,7 @@ const receive = Effect.fnUntraced(function* (scope: ToolScope<HandlerSideValue>,
     if (!entry || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== turn.side) {
       return
     }
-    if (entry.kind === "message" && entry.message.role !== turn.role) {
+    if (entry.kind === "message" && perspectiveOf(entry.message.role) !== turn.role) {
       const delivered = yield* deliverQueued(thread, entry, turn.side)
       if (delivered) {
         return delivered

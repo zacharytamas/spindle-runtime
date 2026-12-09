@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineTool, type ThreadState } from "@standardagents/spec"
+import { defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
@@ -15,9 +16,11 @@ import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 // keeps the map only in the test, and checks what the map itself still references after settlement.
 const observeMaps = (wanted: (value: unknown) => boolean) => {
   const found = new Set<Map<unknown, unknown>>()
-  const set = Map.prototype.set
-  const spy = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key, value) {
-    if (wanted(key) || wanted(value)) found.add(this)
+  const { set } = Map.prototype
+  const spy = vi.spyOn(Map.prototype, "set").mockImplementation(function spy(this: Map<unknown, unknown>, key, value) {
+    if (wanted(key) || wanted(value)) {
+      found.add(this)
+    }
     return set.call(this, key, value)
   })
   return {
@@ -57,7 +60,7 @@ describe("server supervisor", () => {
       const [row] = yield* SqlClient.use(
         (sql) => sql<{ settings_json: string }>`SELECT settings_json FROM threads WHERE id=${id}`,
       )
-      expect(JSON.parse(row?.settings_json ?? "null")).toEqual({ retries: 1 })
+      expect(JSON.parse(row?.settings_json ?? "null")).toStrictEqual({ retries: 1 })
     }).pipe(Effect.provide(treeSetup().layer)),
   )
 

@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest"
-import { DateTime, Effect, type Layer, type Scope } from "effect"
+import { DateTime, Effect } from "effect"
+import type { Layer, Scope } from "effect"
 import { PlatformLive } from "#platform"
-import { type Child, exists, query, setupWithPrefix, spindle, touch, until } from "#runtime/test/cli/processes.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { exists, query, setupWithPrefix, spindle, touch, until } from "#runtime/test/cli/processes.ts"
+import type { Child } from "#runtime/test/cli/processes.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import type { Files } from "#runtime/test/server/live.ts"
 
 type Services = Layer.Success<typeof PlatformLive> | Scope.Scope
@@ -66,7 +68,7 @@ export const servingOrExited = Effect.fn(function* (cli: Child) {
 export const refusedBy = Effect.fn(function* (cli: Child, code: number, pid: number, db: string) {
   const refusal = cli.err.join("\n")
   expect(code, refusal).toBeGreaterThan(0)
-  expect(refusal).toMatch(new RegExp(`\\b${pid}\\b`))
+  expect(refusal).toMatch(new RegExp(`\\b${pid}\\b`, "u"))
   const [lease] = yield* query(db, "SELECT pid, started_at FROM server_lease")
   expect(lease?.pid).toBe(pid)
   expect(refusal).toContain(DateTime.formatIso(DateTime.makeUnsafe(Math.floor(Number(lease?.started_at) / 1000))))

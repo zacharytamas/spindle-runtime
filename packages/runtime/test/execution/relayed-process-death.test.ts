@@ -12,17 +12,19 @@ it.live(
   "C31: process death loses the direct run and recovery preserves its parked session",
   () =>
     Effect.gen(function* () {
-      const env = yield* setupWithPrefix("spindle-relayed-crash-"),
-        fs = yield* FileSystem.FileSystem
+      const env = yield* setupWithPrefix("spindle-relayed-crash-")
+      const fs = yield* FileSystem.FileSystem
       const dir = env.at("project")
       yield* fs.symlink(conformanceModules, env.at("node_modules"))
-      for (const section of ["agents", "handlers", "tools"])
+      for (const section of ["agents", "handlers", "tools"]) {
         yield* fs.makeDirectory(`${dir}/agents/${section}`, { recursive: true })
-      for (const name of ["assistant", "asker"])
+      }
+      for (const name of ["assistant", "asker"]) {
         yield* fs.writeFileString(
           `${dir}/agents/agents/${name}.ts`,
           `export default {name:"${name}",sideA:{handler:"delegate"},sideB:{human:true}}`,
         )
+      }
       yield* fs.writeFileString(
         `${dir}/agents/handlers/delegate.ts`,
         `import {defineHandler} from "@standardagents/spec"
@@ -45,7 +47,7 @@ it.live(
         yield* sendMessage(ref, "park")
         return { id, ref, session: (yield* row(ref))?.session_id }
       }).pipe(Effect.provide(makeLayer(treeSetup().setup, { filename: env.db })))
-      expect(session).toEqual(expect.any(String))
+      expect(session).toStrictEqual(expect.any(String))
       const owner = yield* spindle(env.gate, ["send", id, "-m", "close", "--dir", dir, "--db", env.db])
       const exit = yield* Effect.forkScoped(owner.exit)
       const marks = () => query(env.db, "SELECT key,value FROM kv WHERE key IN ('accepted','refusal')")
@@ -68,5 +70,5 @@ it.live(
       ).toEqual([{ flow_id: null, run_state: "failed", run_reason: "execution_lost", session_id: session }])
       expect(yield* marks()).toEqual([{ key: "accepted", value: "1" }])
     }).pipe(Effect.provide(PlatformLive)),
-  20000,
+  20_000,
 )

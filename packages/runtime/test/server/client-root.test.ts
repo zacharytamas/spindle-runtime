@@ -46,7 +46,7 @@ describe("root creation", () => {
         { id: root, agent_id: "hub", parent_id: null, owner: null, starts: JSON.stringify([root]) },
       ])
       const children = rows.filter((r) => r.parent_id === root)
-      expect(children.map((r) => r.agent_id).sort()).toEqual(["hub_branch", "hub_leaf"])
+      expect(children.map((r) => r.agent_id).toSorted()).toEqual(["hub_branch", "hub_leaf"])
       for (const child of children) {
         expect(child.owner).toBeNull()
         expect(child.starts).toBe(JSON.stringify([child.id]))

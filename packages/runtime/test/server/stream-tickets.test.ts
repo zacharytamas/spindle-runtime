@@ -26,12 +26,12 @@ describe("stream tickets", () => {
       const s = yield* server()
       const res = yield* s.post({ pathname: path() })
       expect(res.status).toBe(200)
-      expect(res.headers.get("cache-control")).toMatch(/\bno-store\b/i)
+      expect(res.headers.get("cache-control")).toMatch(/\bno-store\b/iu)
       z.strictObject({
-        ticket: z.string().regex(/^(?:[A-Fa-f0-9]{64}|[A-Za-z0-9_-]{43}=?)$/),
+        ticket: z.string().regex(/^(?:[A-Fa-f0-9]{64}|[A-Za-z0-9_-]{43}=?)$/u),
         expires_in: z.number().positive().max(60),
       }).parse(yield* json(res))
-      const anonymous = yield* s.request(prefix + "/auth/websocket-ticket", {
+      const anonymous = yield* s.request(`${prefix}/auth/websocket-ticket`, {
         method: "POST",
         body: JSON.stringify({ pathname: path() }),
         headers: { "content-type": "application/json" },
@@ -52,13 +52,13 @@ describe("stream tickets", () => {
         path().replace("/mine", "/./mine"),
         path().replace("/mine", "/extra/../mine"),
         path().replace("/mine", "//mine"),
-        path() + "/",
-        path() + "?depth=1",
-        path() + "#stream",
-        ...["%2e", "%2E", "%2f", "%2F", "%5c", "%5C"].map((escape) => path("mi" + escape + "ne")),
+        `${path()}/`,
+        `${path()}?depth=1`,
+        `${path()}#stream`,
+        ...["%2e", "%2E", "%2f", "%2F", "%5c", "%5C"].map((escape) => path(`mi${escape}ne`)),
         "/threads/mine/stream",
-        prefix + "x/threads/mine/stream",
-        prefix + "/threads/mine/messages",
+        `${prefix}x/threads/mine/stream`,
+        `${prefix}/threads/mine/messages`,
       ]) {
         const res = yield* s.post({ pathname })
         expect.soft([res.status, yield* json(res)], pathname ?? "absent").toEqual([400, errorBody])
@@ -88,9 +88,11 @@ describe("stream tickets", () => {
     Effect.gen(function* () {
       const s = yield* server()
       const ticket = yield* s.issue()
-      const read = yield* s.request(prefix + "/threads/mine", { headers: bearer(ticket) })
+      const read = yield* s.request(`${prefix}/threads/mine`, { headers: bearer(ticket) })
       const issue = yield* s.post({ pathname: path() }, ticket)
-      for (const res of [read, issue]) expect([res.status, yield* json(res)]).toEqual([401, errorBody])
+      for (const res of [read, issue]) {
+        expect([res.status, yield* json(res)]).toEqual([401, errorBody])
+      }
     }),
   )
 
@@ -98,14 +100,14 @@ describe("stream tickets", () => {
     "authenticates a ticket with depth and reasoning as its owner exactly once",
     Effect.gen(function* () {
       const s = yield* server()
-      const target = withTicket(yield* s.issue()) + "&depth=1&reasoning=1"
+      const target = `${withTicket(yield* s.issue())}&depth=1&reasoning=1`
       yield* snapshot(yield* openStream(s.port, target), idle)
       yield* refused(s.port, head(target), 401)
     }),
   )
 
   for (const [label, target] of [
-    ["trailing slash", path() + "/"],
+    ["trailing slash", `${path()}/`],
     ["encoded dot segment", path().replace("/stream", "/%2e/stream")],
   ] as const) {
     streamTest(
