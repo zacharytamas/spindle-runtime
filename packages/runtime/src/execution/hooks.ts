@@ -422,6 +422,8 @@ interface HookOptions<V> {
   copyInitial?: (value: V) => V
   depth?: number
   check?: (next: V, current: V, hook: string) => Effect.Effect<string | undefined>
+  // Normalizes each accepted value before check sees it and the next hook receives it.
+  settle?: (next: V, hook: string) => V
   // Lets timeout cleanup resume a pipeline after the hooks it already invoked, and assembly read what it selected.
   progress?: Progress
   // Passes the arguments as they are, for a ThreadState that a structured clone cannot copy.
@@ -513,7 +515,8 @@ const pipeline = <V, E = never>(
       let problem = returned.problem
       if (problem === undefined) {
         if (!transform) continue
-        const next = accept(transform, returned.value, current)
+        const accepted = accept(transform, returned.value, current)
+        const next = accepted === INVALID || !options.settle ? accepted : options.settle(accepted, hook.id)
         if (call.pastDeadline) problem = timeoutProblem(call, scope, timeout)
         else if (next === INVALID) problem = `returned a value that is not ${transform.expects}`
         else {

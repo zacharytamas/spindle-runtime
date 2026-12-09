@@ -162,18 +162,6 @@ const subagentProblem = (threadId: string, next: Message, current: Message) =>
         Effect.orElseSucceed(() => "returned a subagent_id that Spindle could not check"),
       )
 
-// Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message is stored under
-// the id its 202 returned. A hook's other changes apply, and its new id is ignored with a warning.
-const keepReserved = (returned: Message, reservedId: string | undefined) =>
-  reservedId === undefined || returned.id === reservedId
-    ? Effect.succeed(returned)
-    : Effect.as(
-        Effect.logWarning(
-          `A before_create_message hook changed the id of a client send's message ${reservedId}. Spindle kept the id the send returned and applied the hook's other changes.`,
-        ),
-        { ...returned, id: reservedId },
-      )
-
 const prepareWrite = Effect.fnUntraced(function* <E>(
   write: WriteContext,
   draft: NewMessage,
@@ -193,22 +181,31 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     yield* nowMicros,
   )
   let owner: string | undefined
+  // Client API section 12 item 8 against Hooks section 4.1 (design note rule 23): a client send's message keeps the id
+  // its 202 returned. Each hook's new id is undone before the next hook runs, and its other changes apply.
+  const renamers: Array<string> = []
+  const settle = (next: Message, hook: string) => {
+    if (reservedId === undefined || next.id === reservedId) return next
+    renamers.push(hook)
+    return { ...next, id: reservedId }
+  }
   const registry = yield* SubagentStore
   const check = Effect.fnUntraced(function* (next: Message, current: Message, hook: string) {
     const problem = yield* subagentProblem(write.threadId, next, current).pipe(
       Effect.provideService(SubagentStore, registry),
     )
     if (problem !== undefined) return problem
-    // Rule 23: a reserved id is restored after the hooks, so a hook's new id is not checked or owned.
-    if (next.id === current.id || reservedId !== undefined) return
+    if (next.id === current.id) return
     if (redact(next.id) !== next.id) return secretId
     if (taken && (yield* taken(next.id))) return "returned the id of a message that already exists"
     owner = hook
   })
-  const returned = yield* keepReserved(
-    yield* before(write.hooks, "before_create_message", [], original, { depth, check }),
-    reservedId,
-  )
+  const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check, settle })
+  // Fix round 1, finding 3: the warning names the hooks and never the id, which a later classification could hold.
+  if (renamers.length > 0)
+    yield* Effect.logWarning(
+      `Hooks ${renamers.join(", ")} (before_create_message) changed the id of a client send's message. Spindle kept the id the send returned and applied the hooks' other changes.`,
+    )
   // Recheck 1 F1: a hook can rotate a transferred value, so the live set that redact reads learns the rows again.
   yield* loadThreadSecrets(write.threadId, write.secrets)
   // Rule 20: a reference whose canonical path names a pending file takes that path, the one the store holds, so a

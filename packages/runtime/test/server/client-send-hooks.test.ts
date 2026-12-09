@@ -18,6 +18,14 @@ const rename = defineHook({
       : draft,
 })
 
+// Fix round 1, finding 6: a hook after the one that renamed the draft sees the reserved id.
+const witness = defineHook({
+  id: "witness",
+  hook: "before_create_message",
+  execute: async (_state, draft) =>
+    draft.content === "revised" ? { ...draft, metadata: { ...draft.metadata, laterSaw: draft.id } } : draft,
+})
+
 describe("client and tool message ids", () => {
   it.live("keeps the promised client id, applies the hook's other edits and logs a warning", () => {
     const logs: string[] = []
@@ -35,6 +43,29 @@ describe("client and tool message ids", () => {
             provider: new ScriptedProvider([{ text: "done" }]),
             agent: { hooks: ["rename"] },
             hooks: [rename],
+          },
+          logs,
+        ),
+      ),
+    )
+  })
+
+  it.live("shows a later hook the reserved id and keeps the id out of the rename warning", () => {
+    const logs: string[] = []
+    return Effect.gen(function* () {
+      const app = yield* sendClient
+      const id = yield* receipt(yield* app.post({ role: "user", content: "rename me" }))
+      expect(yield* delivered(app.id, id)).toMatchObject({ id, metadata: { sawId: id, laterSaw: id } })
+      const warnings = logs.filter((line) => line.includes("level=WARN"))
+      expect(warnings.join("\n")).toMatch(/rename.*changed the id/)
+      expect(warnings.join("\n")).not.toContain(id)
+    }).pipe(
+      Effect.provide(
+        sendLayer(
+          {
+            provider: new ScriptedProvider([{ text: "done" }]),
+            agent: { hooks: ["rename", "witness"] },
+            hooks: [rename, witness],
           },
           logs,
         ),
