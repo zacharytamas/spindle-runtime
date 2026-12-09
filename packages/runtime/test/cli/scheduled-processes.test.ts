@@ -17,7 +17,7 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
-import { fixture } from "#runtime/test/server/app.ts"
+import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
 import { refusedBy, serveArgs, servingOrExited } from "#runtime/test/server/lease-fixtures.ts"
 import { listen, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"

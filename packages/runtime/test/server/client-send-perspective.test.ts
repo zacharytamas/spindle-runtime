@@ -82,7 +82,9 @@ describe("client system messages take the user perspective", () => {
       description: "Answer",
       execute: async (_state, message) => {
         const role = message.content?.split(" ")[1]
-        if (role !== undefined) seen[role] = (seen[role] ?? 0) + 1
+        if (role !== undefined) {
+          seen[role] = (seen[role] ?? 0) + 1
+        }
       },
     })
     return Effect.gen(function* () {

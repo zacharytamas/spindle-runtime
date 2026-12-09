@@ -36,11 +36,11 @@ export const listing = Effect.gen(function* () {
   // The shared HTTP harness creates a thread for single-thread routes. Each listing fixture supplies its own population.
   yield* sql`DELETE FROM threads WHERE id=${id}`
   const { key, headers } = yield* credential
-  const get = (query = "", init: RequestInit = { headers }) =>
-    Effect.promise(() => handle(new Request("http://test/svc/threads" + query, init)))
+  const get = (query = "", init?: RequestInit) =>
+    Effect.promise(() => handle(new Request(`http://test/svc/threads${query}`, init ?? { headers })))
   const page = Effect.fn(function* (query = "") {
     const response = yield* get(query)
-    expect(response.status, "GET /svc/threads" + query).toBe(200)
+    expect(response.status, `GET /svc/threads${query}`).toBe(200)
     return list.parse(yield* json(response))
   })
   const scope = (value: "owner" | "admin") => sql`UPDATE api_keys SET scope=${value} WHERE name='operator'`

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
+import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -63,8 +64,9 @@ describe("POST thread messages", () => {
         { role: "user" },
         { role: "user", content: "" },
         { role: "assistant", content: "   \n\t ", attachments: [] },
-      ])
+      ]) {
         expect.soft((yield* post(fields)).status, JSON.stringify(fields)).toBe(400)
+      }
       yield* clean(id)
     }).pipe(Effect.provide(appLayer())),
   )
@@ -78,13 +80,14 @@ describe("POST thread messages", () => {
         [{ name: note.name, data: note.data }],
         [note, { ...png, data: "!@#$" }],
         [note, { ...png, thumbnail: "!@#$" }],
-      ])
+      ]) {
         expect
           .soft(
             (yield* post({ role: "user", content: "still invalid", attachments })).status,
             JSON.stringify(attachments),
           )
           .toBe(400)
+      }
       yield* clean(id)
     }).pipe(Effect.provide(appLayer())),
   )
@@ -106,15 +109,17 @@ describe("POST thread messages", () => {
         const input = [note, { ...png, thumbnail: png.data }]
         const id = yield* receipt(yield* app.post({ role: "user", content, attachments: input, ignored: 42 }))
         const message = yield* delivered(app.id, id)
-        if (content !== undefined) expect(message.content).toBe(content)
+        if (content !== undefined) {
+          expect(message.content).toBe(content)
+        }
         expect(message.attachments).toHaveLength(2)
         for (const item of input) {
           const ref = message.attachments?.find((r) => r.name === item.name)
           expect.assert(ref)
-          const bytes = Uint8Array.from(atob(item.data), (c) => c.charCodeAt(0))
+          const bytes = Result.getOrThrow(Base64.decode(item.data))
           expect(ref).toMatchObject({
             type: "file",
-            id: expect.stringMatching(/.+/),
+            id: expect.stringMatching(/.+/u),
             name: item.name,
             mimeType: item.mimeType,
             size: bytes.length,
@@ -167,11 +172,12 @@ describe("POST thread messages", () => {
       const { id, post } = yield* sendClient
       yield* classify(id, "deadbeef")
       const random = crypto.randomUUID.bind(crypto)
-      const ids = vi
-        .spyOn(crypto, "randomUUID")
-        .mockImplementation(() =>
-          new Error().stack?.includes("newFile") ? `deadbeef-1234-4567-89ab-${random().slice(-12)}` : random(),
-        )
+      const ids = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+        if (new Error("stack").stack?.includes("newFile")) {
+          return `deadbeef-1234-4567-89ab-${random().slice(-12)}`
+        }
+        return random()
+      })
       try {
         const r = yield* post({ role: "user", content: "keep both files", attachments: [note, png] })
         expect(ids.mock.results.some((result) => String(result.value).startsWith("deadbeef"))).toBe(true)
@@ -189,9 +195,10 @@ describe("POST thread messages", () => {
       const marker = "deadbeef"
       yield* classify(id, marker)
       const random = crypto.randomUUID.bind(crypto)
-      const ids = vi
-        .spyOn(crypto, "randomUUID")
-        .mockImplementation(() => `deadbeef-1234-4567-89ab-${random().slice(-12)}`)
+      const ids = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+        const suffix = random().slice(-12)
+        return `deadbeef-1234-4567-89ab-${suffix}`
+      })
       try {
         const r = yield* post({ role: "user", content: "cannot publish the receipt" })
         yield* clean(id)

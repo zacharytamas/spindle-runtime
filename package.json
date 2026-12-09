@@ -16,7 +16,8 @@
     "requirements": "node scripts/spec-requirements.mjs --check",
     "ledger": "node packages/conformance/src/ledger.ts node_modules/.cache/spindle/vitest.json",
     "ignored": "! git ls-files -ci --exclude-standard | grep .",
-    "check": "pnpm ignored && pnpm lint && pnpm typecheck && pnpm test && pnpm requirements && pnpm ledger"
+    "check": "pnpm ignored && pnpm lint && pnpm typecheck && pnpm test && pnpm requirements && pnpm ledger",
+    "fix": "ultracite fix"
   },
   "devDependencies": {
     "@effect/tsgo": "0.73.7",
@@ -29,6 +30,7 @@
     "oxlint": "1.97.0",
     "spindle-conformance": "workspace:*",
     "typescript": "7.0.2",
+    "ultracite": "8.3.2",
     "vite": "8.3.8",
     "vitest": "5.1.2"
   }

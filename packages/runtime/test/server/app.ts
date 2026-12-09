@@ -13,7 +13,9 @@ import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
-export const fixture = decodeURIComponent(new URL("../../../conformance/fixtures/endpoints", import.meta.url).pathname)
+export const endpointFixture = decodeURIComponent(
+  new URL("../../../conformance/fixtures/endpoints", import.meta.url).pathname,
+)
 type Services = Registry | ThreadSupervisor | Stores | SqlClient
 export interface Options {
   readonly prefix?: string
@@ -22,7 +24,7 @@ export interface Options {
   readonly policy?: (caller: ThreadUser, thread: Thread) => boolean
 }
 
-export const appLayer = (logs: string[] = [], project: string | ReturnType<typeof Registry.layer> = fixture) =>
+export const appLayer = (logs: string[] = [], project: string | ReturnType<typeof Registry.layer> = endpointFixture) =>
   layer({}, { scanScope: "database" }).pipe(
     Layer.provideMerge(Layer.merge(inMemory, typeof project === "string" ? Registry.layer(project) : project)),
     Layer.provideMerge(PlatformLive),

@@ -71,7 +71,9 @@ const bounding = (sql: SqlClient) => {
             Effect.acquireUseRelease(
               Effect.gen(function* () {
                 const left = Number((deadline.at - (yield* Clock.monotonicTimeNanos) + 999_999n) / 1_000_000n)
-                if (left <= 0) return yield* Effect.fail(deadline.late())
+                if (left <= 0) {
+                  return yield* Effect.fail(deadline.late())
+                }
                 const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
                 yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.min(timeout, left)}`)
                 return timeout

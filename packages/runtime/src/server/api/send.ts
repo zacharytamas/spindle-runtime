@@ -5,7 +5,8 @@ import { threadProjector } from "#runtime/execution/projection.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { jsonBody } from "#runtime/server/body.ts"
-import { newFile, type PendingFile } from "#runtime/store/FileStore.ts"
+import { newFile } from "#runtime/store/FileStore.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -42,7 +43,7 @@ const sendBody = jsonBody(
 )
 
 // The schema checked every field newFile reads, so a refusal here is one the schema missed and still answers 400.
-const filesOf = (attachments: ReadonlyArray<unknown>) =>
+const filesOf = (attachments: readonly unknown[]) =>
   Effect.forEach(
     attachments,
     (attachment) => {
@@ -64,13 +65,19 @@ const refuse = () => Effect.succeed(false)
 // Either refusal admits nothing and answers 500.
 export const sendMessage = Effect.fnUntraced(function* (thread: Thread, bytes: Uint8Array, deadline: bigint) {
   const { role, content = "", attachments = [] } = yield* sendBody(bytes)
-  if (content.trim() === "" && attachments.length === 0) return yield* new SendRefused({ code: "invalid_body" })
+  if (content.trim() === "" && attachments.length === 0) {
+    return yield* new SendRefused({ code: "invalid_body" })
+  }
   const files = yield* filesOf(attachments)
-  if (thread.terminated !== null) return yield* new SendRefused({ code: "thread_terminated" })
+  if (thread.terminated !== null) {
+    return yield* new SendRefused({ code: "thread_terminated" })
+  }
   const messageId = crypto.randomUUID()
   const services = yield* Effect.context<Registry | Stores>()
   const admitIf = Effect.gen(function* () {
-    if ((yield* threadProjector(thread.id)).classifies(messageId)) return false
+    if ((yield* threadProjector(thread.id)).classifies(messageId)) {
+      return false
+    }
     return !(yield* MessageStore.use((store) => store.messageIdTaken(messageId)))
   }).pipe(
     // A thread whose secrets cannot be read cannot be shown the id is publishable.

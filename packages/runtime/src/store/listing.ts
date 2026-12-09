@@ -1,7 +1,8 @@
 import { Effect } from "effect"
 import { BeginTransaction, SqlClient } from "effect/sql/SqlClient"
 import { unyielding } from "#runtime/store/database.ts"
-import { type Text, text, textColumn, threadColumns, type ThreadRow, toThread } from "#runtime/store/schema.ts"
+import { text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
+import type { Text, ThreadRow } from "#runtime/store/schema.ts"
 
 export interface ListingQuery {
   readonly limit: number

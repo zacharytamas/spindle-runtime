@@ -608,7 +608,8 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
           const waits = send !== undefined && !detached
           const sent = waits ? selection.send(send) : undefined
-          const human = sent ? sent.human : detached ? ("clearHold" as const) : undefined
+          const fallbackHuman = detached ? ("clearHold" as const) : undefined
+          const human = sent?.human ?? fallbackHuman
           let seq = 0
           let release = Function.constVoid
           // Rule 22: an admission from outside the target's flows is a start obligation, so its claim is a start claim.

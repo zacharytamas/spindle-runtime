@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { exists, queueFixtureArgs as project, setup, spindle } from "#runtime/test/cli/processes.ts"
-import { fixture as endpoints } from "#runtime/test/server/app.ts"
+import { endpointFixture as endpoints } from "#runtime/test/server/app.ts"
 import { listen, shutdown } from "#runtime/test/server/live.ts"
 
 // M4-3b fix round 3: 0.0004 seconds rounds to 0 ms, so a hook, a definition load or a request would end before its code
