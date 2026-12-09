@@ -3,7 +3,8 @@ import { Effect, FileSystem, Path, Result } from "effect"
 import { type Issue, issue, type Package } from "#runtime/registry/definition.ts"
 import { EXTENSIONS } from "#runtime/registry/load-directory.ts"
 import { type ImportFile, LoadError } from "#runtime/registry/load-error.ts"
-import { RESERVED, type Route, routeOf } from "#runtime/server/match.ts"
+import { type Route, routeOf } from "#runtime/server/match.ts"
+import { reserved } from "#runtime/server/routes.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // Server design note rule 17: an endpoint is a file below agents/api/ or an entry of a package's threadEndpoints. A
@@ -76,13 +77,14 @@ const loaded = (endpoint: DiscoveredEndpoint) =>
     Effect.result,
   )
 
-// Rule 4: a route key belongs to one endpoint, local or packed, and a runtime route's key to the runtime.
+// Rule 4: a route key belongs to one endpoint, local or packed. Client API design note rule 5: a reserved path belongs
+// to the runtime.
 export const endpointTable = Effect.fn("endpointTable")(function* (
   discovered: ReadonlyArray<DiscoveredEndpoint>,
   issues: Array<Issue>,
 ) {
   const results = yield* Effect.forEach(discovered, loaded, { concurrency: 16 })
-  const owners = new Map<string, string | undefined>(RESERVED.map((route) => [route.key, undefined]))
+  const owners = new Map<string, string>()
   const endpoints: Array<Endpoint> = []
   for (const [index, result] of results.entries()) {
     const source = discovered[index] as DiscoveredEndpoint
@@ -101,8 +103,8 @@ export const endpointTable = Effect.fn("endpointTable")(function* (
       report("endpoint_invalid", "The endpoint must export a thread endpoint or a controller function.")
       continue
     }
-    if (owners.has(route.key)) {
-      const owner = owners.get(route.key)
+    const owner = owners.get(route.key)
+    if (owner !== undefined || reserved(route.method, route.pattern)) {
       report(
         "endpoint_route_conflict",
         owner === undefined

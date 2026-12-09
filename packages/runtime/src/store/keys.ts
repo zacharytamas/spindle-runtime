@@ -12,12 +12,19 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16)
 // M4-3b fix round 3, F7: synchronous, so a request's caller resolves within the turn of the event loop it arrived in.
 const digest = (credential: string) => Effect.sync(() => sha256Hex(credential))
 
+// Client API design note rule 7 and decision 2: an owner key reaches the threads it owns, and an admin key every thread.
+export type KeyScope = "owner" | "admin"
+
+// The caller a live key names, with the scope that the thread policy reads. Package code gets the ThreadUser alone.
+export type KeyCaller = ThreadUser & { readonly scope: KeyScope }
+
 // Stores a fresh key's digest under name and returns the credential, or undefined when the name is taken.
-export const addKey = (sql: SqlClient, name: string) =>
+export const addKey = (sql: SqlClient, name: string, scope: KeyScope = "owner") =>
   Effect.gen(function* () {
     const credential = hex(crypto.getRandomValues(new Uint8Array(32)))
     const hash = yield* digest(credential)
-    const rows = yield* sql`INSERT INTO api_keys (name, hash, created_at) VALUES (${name}, ${hash}, ${yield* nowMicros})
+    const rows = yield* sql`INSERT INTO api_keys (name, hash, created_at, scope)
+      VALUES (${name}, ${hash}, ${yield* nowMicros}, ${scope})
       ON CONFLICT (name) DO NOTHING RETURNING name`
     return rows.length === 1 ? credential : undefined
   })
@@ -35,6 +42,8 @@ export const revokeKey = (sql: SqlClient, name: string) =>
 export const keyCaller = (sql: SqlClient, credential: string) =>
   Effect.gen(function* () {
     const hash = yield* digest(credential)
-    const [row] = yield* sql<{ name: string }>`SELECT name FROM api_keys WHERE hash = ${hash} AND revoked_at IS NULL`
-    return row === undefined ? null : ({ id: `key:${row.name}`, username: row.name, role: "api" } satisfies ThreadUser)
+    const [row] = yield* sql<{ name: string; scope: KeyScope }>`SELECT name, scope FROM api_keys
+      WHERE hash = ${hash} AND revoked_at IS NULL`
+    if (row === undefined) return null
+    return { id: `key:${row.name}`, username: row.name, role: "api", scope: row.scope } satisfies KeyCaller
   })

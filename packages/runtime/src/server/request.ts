@@ -4,11 +4,13 @@ import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { callerOf, everyThread, type Policy, threadAccess } from "#runtime/server/auth.ts"
+import { threadRead } from "#runtime/server/api/thread.ts"
+import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
-import { bestRoute, RESERVED, type Route, threadPath } from "#runtime/server/match.ts"
+import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
+import { dispatch, type RuntimeRoute } from "#runtime/server/routes.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export interface RequestOptions {
@@ -52,10 +54,6 @@ const refusal = (code: Code, missing?: ReadonlyArray<string>) => {
   return HttpServerResponse.jsonUnsafe({ error: { code, message, ...(missing && { missing }) } }, { status })
 }
 
-// Section 2, rule 2: the runtime's exact routes, the bootstrap's GET and POST (server/bootstrap.ts).
-type Runtime = Route & { readonly access: "authenticated"; readonly runtime: true }
-const RUNTIME: ReadonlyArray<Runtime> = RESERVED.map((route) => ({ ...route, access: "authenticated", runtime: true }))
-
 // Rule 4: the WHATWG parse of the request target resolves dot segments and reads \ as /.
 const urlOf = (request: HttpServerRequest.HttpServerRequest) => {
   try {
@@ -73,28 +71,25 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
     const path = threadPath(url.pathname, prefix)
     if (path.kind === "outside") return yield* new Refused({ code: "route_not_found" })
     if (path.kind === "invalid") return yield* new Refused({ code: "invalid_path" })
-    if (path.segments === undefined) return yield* new Refused({ code: "route_not_found" })
-    // Rule 2 and M4-3b fix round 1, F5: a runtime route that matches is the route, before any package specificity, so a
-    // package route that overlaps one, a static leaf included, keeps only its other paths.
-    const found =
-      bestRoute<Endpoint | Runtime>(RUNTIME, request.method, path.segments) ??
-      bestRoute<Endpoint | Runtime>((yield* Registry).endpoints, request.method, path.segments)
+    // Rule 2 and Client API design note rule 5: a reserved path takes a runtime route or none, before any package route.
+    const found = dispatch(request.method, path.segments, (yield* Registry).endpoints)
     if (found === undefined) return yield* new Refused({ code: "route_not_found" })
     return { url, threadId: path.threadId, ...found }
   })
 
 // Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
-// about thread ids. Rule 9: the policy decides thread access for a caller.
-const admit = (route: Endpoint | Runtime, threadId: string, authorization: string | undefined, policy: Policy) =>
+// about thread ids. Client API design note rules 6 and 7: a tombstone is missing, and the scoped policy decides access.
+const admit = (route: Endpoint | RuntimeRoute, threadId: string, authorization: string | undefined, policy: Policy) =>
   Effect.gen(function* () {
     const caller = yield* callerOf(authorization)
     if (route.access === "authenticated" && caller === null) return yield* new Refused({ code: "unauthenticated" })
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId)).pipe(
       Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
     )
+    if (thread.purgedAt !== null) return yield* new Refused({ code: "thread_not_found" })
     const access = threadAccess(policy, caller, thread)
     if (route.access === "authenticated" && !access) return yield* new Refused({ code: "forbidden" })
-    return { thread, auth: { caller, threadAccess: access } }
+    return { thread, auth: { caller: threadUser(caller), threadAccess: access } }
   })
 
 // Rule 5: the whole body is read and counted against the cap before any package code runs. A declared length over the
@@ -260,7 +255,7 @@ export const requestApp = (options: RequestOptions = {}) => {
   const maxBody = options.maxBody ?? MAX_BODY
   // M4-3b fix round 2: Duration rounds a fractional number of milliseconds to whole nanoseconds before any bigint holds it.
   const timeout = Duration.toNanosUnsafe(Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS))
-  const policy = options.policy ?? everyThread
+  const policy = options.policy ?? scoped
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
@@ -271,7 +266,10 @@ export const requestApp = (options: RequestOptions = {}) => {
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
     if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-    if ("runtime" in found.route) return yield* variables(request.method, thread.id, found.params.id ?? "", bytes.value)
+    if ("runtime" in found.route)
+      return yield* found.route.runtime === "thread"
+        ? threadRead(thread)
+        : variables(request.method, thread.id, found.params.id ?? "", bytes.value)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }

@@ -46,7 +46,10 @@ export const credential = Effect.gen(function* () {
   const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")
   const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))
   const hash = [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("")
-  yield* SqlClient.use((sql) => sql`INSERT INTO api_keys(name, hash, created_at) VALUES ('operator', ${hash}, 1)`)
+  // An admin key, since these threads have no owner (Client API decision 2). The scope tests set their own.
+  yield* SqlClient.use(
+    (sql) => sql`INSERT INTO api_keys(name, hash, created_at, scope) VALUES ('operator', ${hash}, 1, 'admin')`,
+  )
   return { key, headers: { authorization: `Bearer ${key}` } }
 })
 
