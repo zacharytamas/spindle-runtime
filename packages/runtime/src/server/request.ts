@@ -107,7 +107,8 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
       return yield* new Refused({ code: "invalid_path" })
     }
     // Rule 2 and Client API design note rule 5: a reserved path takes a runtime route or none, before any package route.
-    const found = dispatch(request.method, path.segments, (yield* Registry).endpoints)
+    const upgrade = request.headers.upgrade !== undefined
+    const found = dispatch(request.method, path.segments, (yield* Registry).endpoints, upgrade)
     if (found === undefined) {
       return yield* new Refused({ code: "route_not_found" })
     }

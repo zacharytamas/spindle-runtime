@@ -55,8 +55,9 @@ const THREAD: RuntimeRoute = { method: "GET", pattern: [], key: "GET", access: "
 // Client API section 9: PATCH {prefix}/threads/{threadId}.
 const UPDATE: RuntimeRoute = { method: "PATCH", pattern: [], key: "PATCH", access: "authenticated", runtime: "update" }
 
-// Client API section 16: the stream. It takes every method, so a request that is not a WebSocket upgrade, whatever its
-// method, answers 400 after rule 6's steps (design note rule 29).
+// Client API section 16: the stream. A GET, or a request of any method that asks for an upgrade, takes it, so a
+// malformed upgrade answers 400 after rule 6's steps and never ws's own 405 (design note rule 29). Another method
+// without an upgrade has no route, as on every reserved path.
 const STREAM: StreamRoute = {
   method: "GET",
   pattern: [{ kind: "static", text: "stream" }],
@@ -101,12 +102,17 @@ export const reserved = (method: string, pattern: readonly Segment[]) => {
 // Rules 5 and 6, server rule 3 (b): the route for a method and an endpoint path, or undefined for no route. A path with
 // no endpoint path is the thread's own. A runtime route that matches wins before any package specificity, and any other
 // reserved path matches no package route, so a package catch-all keeps only the paths outside the reservation.
-export const dispatch = (method: string, segments: readonly string[] | undefined, endpoints: readonly Endpoint[]) => {
+export const dispatch = (
+  method: string,
+  segments: readonly string[] | undefined,
+  endpoints: readonly Endpoint[],
+  upgrade = false,
+) => {
   if (segments === undefined) {
     const route = [THREAD, UPDATE].find((candidate) => candidate.method === method)
     return route && { route, params: {} }
   }
-  if (segments.length === 1 && segments[0] === "stream") {
+  if (segments.length === 1 && segments[0] === "stream" && (method === "GET" || upgrade)) {
     return { route: STREAM, params: {} }
   }
   const runtime = bestRoute<Endpoint | RuntimeRoute>([...VARIABLES, ...THREAD_CLIENT], method, segments)
