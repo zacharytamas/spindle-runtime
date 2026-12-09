@@ -1,28 +1,27 @@
 import type { Message, QueueMessageInput, SubagentRegistryEntry } from "@standardagents/spec"
 import { Context, Data, Effect } from "effect"
-import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
+import { BeginTransaction } from "effect/sql/SqlClient"
+import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import type { SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
-import { type Database, fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
+import { fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { makeRequestStore } from "#runtime/store/env-requests.ts"
-import {
-  KeyNotWellFormed,
-  loneSurrogate,
-  type ThreadEnv,
-  type ValueNotJson,
-  type WriteOrigin,
-} from "#runtime/store/model.ts"
-import { stored, type ThreadRow, text, textColumn } from "#runtime/store/schema.ts"
+import { KeyNotWellFormed, loneSurrogate } from "#runtime/store/model.ts"
+import type { ThreadEnv, ValueNotJson, WriteOrigin } from "#runtime/store/model.ts"
+import { stored, text, textColumn } from "#runtime/store/schema.ts"
+import type { ThreadRow } from "#runtime/store/schema.ts"
 import { envRows, sealEnv } from "#runtime/store/sealed.ts"
-import { type WaitOrigin, waits } from "#runtime/store/waits.ts"
+import { waits } from "#runtime/store/waits.ts"
+import type { WaitOrigin } from "#runtime/store/waits.ts"
 
 export class SubagentMaxInstances extends Data.TaggedError("SubagentMaxInstances")<{
   readonly relationship: string
   readonly maxInstances: number
-  readonly references: ReadonlyArray<string>
+  readonly references: readonly string[]
 }> {}
 
 // Design note rule C34: a blocking wait that could never be answered, because its child's flow waits on the call.
@@ -44,7 +43,7 @@ export interface ChildRows {
   readonly threadName: string
   readonly parentCommunication: "implicit" | "explicit"
   readonly creationArguments: Readonly<Record<string, unknown>>
-  readonly transfers?: ReadonlyArray<Omit<ThreadEnv, "transfer">> | undefined
+  readonly transfers?: readonly Omit<ThreadEnv, "transfer">[] | undefined
   readonly spawnGroupId?: string | undefined
 }
 
@@ -59,7 +58,7 @@ export interface NewChild extends ChildRows {
   // Rule 61 and R2: spawns the new child's immediate tree in the create's transaction, before its last fence, and
   // returns every new descendant. A continuation spawns nothing.
   readonly immediate?:
-    | ((sql: SqlClient, reference: string) => Effect.Effect<ReadonlyArray<string>, ImmediateRefused>)
+    | ((sql: SqlClient, reference: string) => Effect.Effect<readonly string[], ImmediateRefused>)
     | undefined
   // Server rule 44: records the bootstrap request of a create whose graph misses names, in the create's transaction,
   // once every row of the child is rolled back, and returns the refusal that names it. Without it nothing is recorded.
@@ -109,16 +108,18 @@ type Lifecycle = "terminated" | "awaiting_human" | "failed" | "running" | "idle"
 type LifecycleFacts = Pick<SubagentRow, "terminated_at" | "session_id" | "session_due" | "run_state">
 
 // Design note section 1. session_due holds only a human-backed side (brief answer 2), so a set value is one.
-export const lifecycleOf = (row: LifecycleFacts): Lifecycle =>
-  row.terminated_at !== null
-    ? "terminated"
-    : row.session_id !== null && row.session_due !== null && row.run_state !== "running"
-      ? "awaiting_human"
-      : row.run_state === "failed"
-        ? "failed"
-        : row.run_state === "running"
-          ? "running"
-          : "idle"
+export const lifecycleOf = (row: LifecycleFacts): Lifecycle => {
+  if (row.terminated_at !== null) {
+    return "terminated"
+  }
+  if (row.session_id !== null && row.session_due !== null && row.run_state !== "running") {
+    return "awaiting_human"
+  }
+  if (row.run_state === "failed") {
+    return "failed"
+  }
+  return row.run_state === "running" ? "running" : "idle"
+}
 
 // A label shows over idle and running, never over a state that needs attention.
 export const statusOf = (row: LifecycleFacts & Pick<SubagentRow, "status_text">): string => {
@@ -183,14 +184,18 @@ const registryRows = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
 // Design note rule 24: a message stores only subagent_id, and every read fills the other eight fields from the
 // registry, so a hook's values for them never reach a reader.
 export const projected = (sql: SqlClient) =>
-  Effect.fnUntraced(function* <M extends Message>(messages: ReadonlyArray<M>) {
+  Effect.fnUntraced(function* <M extends Message>(messages: readonly M[]) {
     const ids = [...new Set(messages.flatMap((message) => (message.subagent_id ? [message.subagent_id] : [])))]
-    if (ids.length === 0) return messages
+    if (ids.length === 0) {
+      return messages
+    }
     const rows = yield* registryRows(sql, sql.and([sql.in("s.reference", ids)]))
     const byReference = new Map(rows.map((row) => [row.reference, row]))
     return messages.map((message) => {
       const row = message.subagent_id ? byReference.get(message.subagent_id) : undefined
-      if (!row) return message
+      if (!row) {
+        return message
+      }
       return {
         ...message,
         subagent_relationship: row.relationship,
@@ -216,8 +221,11 @@ export const insertChild = <E = never>(
 ) =>
   Effect.gen(function* () {
     // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
-    for (const { name } of child.transfers ?? [])
-      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+    for (const { name } of child.transfers ?? []) {
+      if (loneSurrogate.test(name)) {
+        return yield* new KeyNotWellFormed({ key: name })
+      }
+    }
     const reference = crypto.randomUUID()
     const args = yield* json("the subagent arguments", child.creationArguments)
     yield* sql`INSERT INTO threads ${sql.insert({
@@ -241,7 +249,7 @@ export const insertChild = <E = never>(
       parent_communication: child.parentCommunication,
     })}`
     // M4-5 fix round 2, F1: a transferred row keeps the origin of the value the parent resolved.
-    for (const { name, value, type, origin } of child.transfers ?? [])
+    for (const { name, value, type, origin } of child.transfers ?? []) {
       yield* sql`INSERT INTO thread_env ${sql.insert({
         thread_id: reference,
         name,
@@ -250,7 +258,10 @@ export const insertChild = <E = never>(
         transfer: 1,
         origin,
       })}`
-    if (first === undefined) return { reference, seq: 0 }
+    }
+    if (first === undefined) {
+      return { reference, seq: 0 }
+    }
     const payload = yield* json("the queue entry", yield* first(reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
@@ -282,7 +293,9 @@ const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: numb
     return { reference, seq, spawned: child.immediate ? yield* child.immediate(sql, reference) : [] }
   })
   const { request } = child
-  if (request === undefined) return rows
+  if (request === undefined) {
+    return rows
+  }
   return sql
     .withTransaction(rows)
     .pipe(
@@ -310,7 +323,9 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
       continues?: string,
     ) {
       const refusal = yield* fence(parentId, yield* selectRun(parentId), origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       const liveOf = (relationship: string) => sql<{ reference: string }>`SELECT t.id AS reference FROM threads t
           JOIN subagents s ON s.reference = t.id
           WHERE t.parent_id = ${parentId} AND s.relationship = ${relationship} AND t.terminated_at IS NULL
@@ -321,16 +336,18 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
         wait?.origin.waiters &&
         singleton !== undefined &&
         (yield* waits(sql).waitsOn(singleton, wait.origin.waiters))
-      )
+      ) {
         return yield* new SubagentWaitCycle({ reference: singleton })
+      }
       const child = typeof given === "function" ? yield* given(singleton, sql) : given
       const live = singleton === undefined ? yield* liveOf(child.relationship) : []
-      if (singleton === undefined && live.length >= child.maxInstances)
+      if (singleton === undefined && live.length >= child.maxInstances) {
         return yield* new SubagentMaxInstances({
           relationship: child.relationship,
           maxInstances: child.maxInstances,
           references: live.map((row) => row.reference),
         })
+      }
       const now = yield* nowMicros
       const born =
         singleton === undefined
@@ -345,10 +362,16 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
         return late ? yield* late : born
       }
       const { reference, seq, spawned } = born
-      if (wait) yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
+      if (wait) {
+        yield* waits(sql).insert(wait.waitId, reference, wait.origin, seq, wait.secretNames)
+      }
       const late = yield* fence(parentId, yield* selectRun(parentId), origin)
-      if (late) return yield* late
-      if (singleton !== undefined) return { reference, continued: true as const }
+      if (late) {
+        return yield* late
+      }
+      if (singleton !== undefined) {
+        return { reference, continued: true as const }
+      }
       return spawned.length > 0 ? { reference, spawned } : { reference }
     },
     sql.withTransaction,
@@ -367,7 +390,9 @@ const createChild = (db: Database) => {
   ) =>
     Effect.gen(function* () {
       const placed = yield* place(parentId, given, origin, wait, continues)
-      if ("requested" in placed) return yield* placed.requested
+      if ("requested" in placed) {
+        return yield* placed.requested
+      }
       return placed
     })
 }
@@ -395,22 +420,27 @@ export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.
-export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
-  sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(text))} WHERE reference = ${reference}`
+export const writeStatusText =
+  (sql: SqlClient) => (reference: string, statusText: string, secrets: ReadonlySet<string>) =>
+    sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(statusText))} WHERE reference = ${reference}`
 
 // Finding 10: a standalone setStatus commits when it is called, fenced on the caller's own origin first and again last,
 // so a handle that expires while the transaction waits writes nothing.
 const setStatusText = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("SubagentStore.setStatusText")(
-    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
+    function* (threadId: string, statusText: string, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
       const known = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, threadId, secrets))
-      yield* writeStatusText(sql)(threadId, text, known)
+      yield* writeStatusText(sql)(threadId, statusText, known)
       const late = yield* fence(threadId, row, origin)
-      if (late) return yield* late
+      if (late) {
+        return yield* late
+      }
     },
     sql.withTransaction,
     unyielding,
@@ -440,7 +470,7 @@ const acknowledgeWait = ({ sql }: Database) =>
 // whose subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
 const parkedHumans = ({ sql }: Database) =>
   Effect.fn("SubagentStore.parkedHumans")(
-    (roots: ReadonlyArray<string>, held: boolean) =>
+    (roots: readonly string[], held: boolean) =>
       Effect.map(
         sql<{ id: string; relationship: Text | null; due: "a" | "b"; session: string; position: number }>`
           WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}

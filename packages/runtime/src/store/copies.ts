@@ -2,7 +2,8 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { FilePath } from "#runtime/store/file-path.ts"
 import { FileRefused } from "#runtime/store/model.ts"
-import { type FileRow, fileColumns } from "#runtime/store/schema.ts"
+import { fileColumns } from "#runtime/store/schema.ts"
+import type { FileRow } from "#runtime/store/schema.ts"
 
 // Design note section 11: the SQL of a file that crosses to another thread. Each statement runs in its caller's
 // transaction, which holds the crossing's fences.
@@ -36,8 +37,12 @@ export const attachmentsOccupied = (sql: SqlClient, threadId: string) =>
 export const ensureAttachmentsDir = (sql: SqlClient, threadId: string, now: number) =>
   Effect.gen(function* () {
     const occupied = yield* attachmentsOccupied(sql, threadId)
-    if (occupied) return yield* occupied
-    if ((yield* attachmentsRow(sql, threadId)) !== undefined) return
+    if (occupied) {
+      return yield* occupied
+    }
+    if ((yield* attachmentsRow(sql, threadId)) !== undefined) {
+      return
+    }
     yield* sql`INSERT INTO files ${sql.insert({
       thread_id: threadId,
       path: ATTACHMENTS,

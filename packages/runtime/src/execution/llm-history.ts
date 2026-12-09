@@ -9,17 +9,17 @@ import type {
   ProviderToolResultContent,
   TextPart,
 } from "@standardagents/spec"
-import { Predicate, Schema } from "effect"
+import { Function, Predicate, Schema } from "effect"
 import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
 const optionalString = Schema.optional(string)
-const detail = Schema.optional(Schema.Literals(["auto", "low", "high"]))
+const detailSchema = Schema.optional(Schema.Literals(["auto", "low", "high"]))
 const parts = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), text: string }),
-  Schema.Struct({ type: Schema.Literal("image"), data: string, mediaType: string, detail }),
-  Schema.Struct({ type: Schema.Literal("image_url"), image_url: Schema.Struct({ url: string, detail }) }),
+  Schema.Struct({ type: Schema.Literal("image"), data: string, mediaType: string, detail: detailSchema }),
+  Schema.Struct({ type: Schema.Literal("image_url"), image_url: Schema.Struct({ url: string, detail: detailSchema }) }),
   Schema.Struct({ type: Schema.Literal("file"), data: string, mediaType: string, filename: optionalString }),
 ])
 const isPart = Schema.is(parts)
@@ -38,17 +38,22 @@ const unchanged = (text: string) => text
 // The URL is read as a URL parser reads it, and is sent in that form.
 const redactDataUrl = (text: string, redact: (text: string) => string) => {
   const url = parsedDataUrl(text)
-  if (url === undefined) return undefined
-  if (url.payload === undefined)
+  if (url === undefined) {
+    return undefined
+  }
+  if (url.payload === undefined) {
     return redact(url.fragment === undefined ? url.header : `${url.header}#${url.fragment}`)
+  }
   const fragment = url.fragment === undefined ? "" : `#${redact(url.fragment)}`
   return `${redact(url.header)},${url.payload}${fragment}`
 }
 
 export function projectPart<P extends ContentPart>(part: P, redact?: (text: string) => string): P
 export function projectPart(part: ContentPart, redact = unchanged): ContentPart {
-  const type = part.type
-  if (type === "text") return { type, text: redact(part.text) }
+  const { type } = part
+  if (type === "text") {
+    return { type, text: redact(part.text) }
+  }
   if (type === "image_url") {
     const { url, detail } = part.image_url
     return {
@@ -58,22 +63,22 @@ export function projectPart(part: ContentPart, redact = unchanged): ContentPart 
   }
   const mediaType = redact(part.mediaType)
   const data = redactDataUrl(part.data, redact) ?? part.data
-  if (type === "image") return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+  if (type === "image") {
+    return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+  }
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }
 
-export function projectDetail(
+export const projectDetail = (
   { type, text, data, id, format }: ProviderReasoningDetail,
   redact = unchanged,
-): ProviderReasoningDetail {
-  return {
-    type,
-    ...(text !== undefined && { text: redact(text) }),
-    ...(data !== undefined && { data }),
-    ...(id !== undefined && { id }),
-    ...(format !== undefined && { format }),
-  }
-}
+): ProviderReasoningDetail => ({
+  type,
+  ...(text !== undefined && { text: redact(text) }),
+  ...(data !== undefined && { data }),
+  ...(id !== undefined && { id }),
+  ...(format !== undefined && { format }),
+})
 
 const projectContent = <P extends ContentPart>(content: string | P[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))
@@ -85,55 +90,60 @@ type ErrorPart = TextPart | ImagePart | ImageUrlPart
 // the images out, so no hook and no provider sees a field outside the package's types.
 export interface ErrorParts {
   readonly type: "error"
-  readonly parts: ReadonlyArray<ErrorPart>
+  readonly parts: readonly ErrorPart[]
 }
 export type AssembledMessage =
   | Exclude<ProviderMessage, ProviderToolMessage>
   | (Omit<ProviderToolMessage, "content"> & { readonly content: ProviderToolResultContent | ErrorParts })
 
-export const errorContent = (content: string | ReadonlyArray<ErrorPart>) =>
+export const errorContent = (content: string | readonly ErrorPart[]) =>
   typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
 
-const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
+const contentSchema = Schema.Union([
+  string,
+  Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u)))),
+])
 const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
 )
 const objectText = Schema.declare((u): u is string => typeof u === "string" && Predicate.isObject(parseJson(u)))
-const call = Schema.Struct({
+const callSchema = Schema.Struct({
   id: string,
   function: Schema.Struct({ name: string, arguments: Schema.Union([objectText, jsonRecord]) }),
   extra_content: Schema.optional(jsonRecord),
 })
 const tool = { role: Schema.Literal("tool"), tool_call_id: string, name: optionalString }
-const message = Schema.Union([
+const messageSchema = Schema.Union([
   Schema.Struct({ role: Schema.Literal("system"), content: string }),
-  Schema.Struct({ role: Schema.Literal("user"), content }),
+  Schema.Struct({ role: Schema.Literal("user"), content: contentSchema }),
   Schema.Struct({
     role: Schema.Literal("assistant"),
     content: Schema.optional(Schema.NullOr(string)),
-    tool_calls: Schema.optional(Schema.Array(call)),
+    tool_calls: Schema.optional(Schema.Array(callSchema)),
     reasoning_content: optionalString,
     reasoning_details: Schema.optional(
       Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
   Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),
-  Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content }),
+  Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content: contentSchema }),
 ])
-export type RequestMessage = typeof message.Type
-export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(message)))
+export type RequestMessage = typeof messageSchema.Type
+export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(messageSchema)))
 
 // Hooks section 3.3 hands prefilter_llm_history the history in chat completion format, the shape of LLMMessage.
 // A tool error keeps its kind in tool_status, the field a stored tool message uses for it, and an error with images
 // gives its error as the first text part.
 export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
   switch (message.role) {
-    case "system":
+    case "system": {
       return { role: "system", content: message.content }
-    case "user":
+    }
+    case "user": {
       return { role: message.role, content: message.content }
-    case "assistant":
+    }
+    case "assistant": {
       return {
         role: "assistant",
         content: message.content ?? null,
@@ -147,14 +157,19 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
                 ...(call.extraContent === undefined ? {} : { extra_content: call.extraContent }),
               })),
             }),
-        ...(message.reasoning == null ? {} : { reasoning_content: message.reasoning }),
+        ...(Predicate.isNullish(message.reasoning) ? {} : { reasoning_content: message.reasoning }),
         ...(message.reasoningDetails === undefined ? {} : { reasoning_details: message.reasoningDetails }),
       }
+    }
     case "tool": {
-      const content = message.content
+      const { content } = message
       const link = { tool_call_id: message.toolCallId, name: message.toolName }
-      if (typeof content === "string" || Array.isArray(content)) return { role: "tool", ...link, content }
-      if (content.type === "text") return { role: "tool", ...link, content: content.text }
+      if (typeof content === "string" || Array.isArray(content)) {
+        return { role: "tool", ...link, content }
+      }
+      if (content.type === "text") {
+        return { role: "tool", ...link, content: content.text }
+      }
       return {
         role: "tool",
         ...link,
@@ -162,10 +177,13 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
         tool_status: "error",
       }
     }
+    default: {
+      return Function.absurd(message)
+    }
   }
 }
 
-const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
+const callFrom = (entry: typeof callSchema.Type): ProviderToolCallPart => ({
   id: entry.id,
   name: entry.function.name,
   arguments:
@@ -175,11 +193,13 @@ const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
 
 export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
   switch (message.role) {
-    case "system":
+    case "system": {
       return { role: "system", content: message.content }
-    case "user":
+    }
+    case "user": {
       return { role: "user", content: projectContent(message.content) }
-    case "assistant":
+    }
+    case "assistant": {
       return {
         role: "assistant",
         content: message.content ?? null,
@@ -189,7 +209,8 @@ export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
           ? { reasoningDetails: message.reasoning_details.map((d) => projectDetail(d)) }
           : {}),
       }
-    default:
+    }
+    default: {
       return {
         role: "tool",
         toolCallId: message.tool_call_id,
@@ -199,5 +220,6 @@ export const fromLLMMessage = (message: RequestMessage): AssembledMessage => {
             ? errorContent(projectContent(message.content))
             : projectContent(message.content),
       }
+    }
   }
 }

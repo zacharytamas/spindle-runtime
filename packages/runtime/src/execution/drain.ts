@@ -6,10 +6,9 @@ import { nextDelivery } from "#runtime/execution/next-delivery.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import type { SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import { callStarted, completeCall, hookCall } from "#runtime/execution/tool-lifecycle.ts"
-import { executeTool, learnToolVariables, scopeFor, type ToolCall, toolFailure } from "#runtime/execution/tools.ts"
+import { executeTool, learnToolVariables, scopeFor, toolFailure } from "#runtime/execution/tools.ts"
+import type { ToolCall } from "#runtime/execution/tools.ts"
 import {
-  type AgentSides,
-  type Callable,
   isAgentTool,
   isFunctionTool,
   isLifecycleName,
@@ -17,6 +16,7 @@ import {
   otherSide,
   roleOf,
 } from "#runtime/execution/turn.ts"
+import type { AgentSides, Callable } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { ClientMessage, NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
@@ -29,45 +29,55 @@ const draftOf = (input: QueuedMessage | ClientMessage): NewMessage => ({
   status: "completed",
   ...(input.silent === undefined ? {} : { silent: input.silent }),
   ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-  ...((input.attachments ?? []).length === 0 ? {} : { attachments: input.attachments as Array<AttachmentRef> }),
+  ...((input.attachments ?? []).length === 0 ? {} : { attachments: input.attachments as AttachmentRef[] }),
   ...(input.subagent_id === undefined ? {} : { subagent_id: input.subagent_id }),
+})
+
+const resolveQueuedTool = Effect.fnUntraced(function* (
+  side: ToolScope,
+  thread: ThreadScope,
+  entry: Queued & { readonly kind: "tool" },
+) {
+  const registry = yield* Registry
+  const { turn } = side
+  const candidates = registry.definitions.filter(
+    (candidate) =>
+      candidate.qualifiedName === entry.toolName && (entry.toolKind === undefined || entry.toolKind === candidate.kind),
+  )
+  const definition =
+    candidates.find(isFunctionTool) ??
+    candidates.find(isPromptTool) ??
+    (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
+  const lifecycle =
+    entry.toolKind === "lifecycle" && isLifecycleName(entry.toolName)
+      ? ({ kind: "lifecycle", name: entry.toolName, caller: "code" } as const)
+      : undefined
+  const tool: Callable | undefined = lifecycle ?? definition
+  const exposed =
+    turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
+  const name = exposed?.name ?? definition?.name ?? entry.toolName
+  if (tool && tool.kind !== "lifecycle" && !isAgentTool(tool)) {
+    const scope = scopeFor(turn, exposed?.entry)
+    if (isFunctionTool(tool)) {
+      yield* learnToolVariables(scope, tool, thread.secrets)
+    } else {
+      const promptScope = { ...scope, prompt: tool.value.env }
+      const local = yield* learnToolVariables(promptScope, tool, {
+        ...thread.secrets,
+        declaredText: new Set(),
+      })
+      learnDefaults(local, promptScope)
+    }
+  }
+  return { tool, exposed, name }
 })
 
 // Synthetic calls use the owning side’s role and hooks. A handler has no result prompt.
 export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queued & { readonly kind: "tool" }) =>
   Effect.gen(function* () {
-    const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
-    const candidates = registry.definitions.filter(
-      (candidate) =>
-        candidate.qualifiedName === entry.toolName &&
-        (entry.toolKind === undefined || entry.toolKind === candidate.kind),
-    )
-    const definition =
-      candidates.find(isFunctionTool) ??
-      candidates.find(isPromptTool) ??
-      (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
-    const lifecycle =
-      entry.toolKind === "lifecycle" && isLifecycleName(entry.toolName)
-        ? ({ kind: "lifecycle", name: entry.toolName, caller: "code" } as const)
-        : undefined
-    const tool: Callable | undefined = lifecycle ?? definition
-    const exposed =
-      turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
-    const name = exposed?.name ?? definition?.name ?? entry.toolName
-    if (tool && tool.kind !== "lifecycle" && !isAgentTool(tool)) {
-      const scope = scopeFor(turn, exposed?.entry)
-      if (isFunctionTool(tool)) yield* learnToolVariables(scope, tool, thread.secrets)
-      else {
-        const promptScope = { ...scope, prompt: tool.value.env }
-        const local = yield* learnToolVariables(promptScope, tool, {
-          ...thread.secrets,
-          declaredText: new Set(),
-        })
-        learnDefaults(local, promptScope)
-      }
-    }
+    const { tool, exposed, name } = yield* resolveQueuedTool(side, thread, entry)
     const argumentsText = JSON.stringify(mapStrings(entry.args, redact, redact))
     const call: ToolCall = {
       id: `queued-${crypto.randomUUID()}`,
@@ -115,10 +125,14 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
 export const perspectiveOf = (role: Message["role"]) => (role === "assistant" ? "assistant" : "user")
 
 // A tool queued at rest belongs to the first prompt side, or the first handler if there is no prompt.
-export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
-  if (entry?.kind === "tool" && entry.side && sides[entry.side].kind !== "human") return sides[entry.side]
+export const queueRecipient = (sides: AgentSides, entry: Queued | undefined) => {
+  if (entry?.kind === "tool" && entry.side && sides[entry.side].kind !== "human") {
+    return sides[entry.side]
+  }
   if (entry?.kind !== "message") {
-    if (sides.a.kind === "prompt") return sides.a
+    if (sides.a.kind === "prompt") {
+      return sides.a
+    }
     return sides.b.kind === "prompt" || sides.a.kind === "human" ? sides.b : sides.a
   }
   const target = perspectiveOf(entry.message.role) === "assistant" ? sides.b : sides.a
@@ -139,7 +153,9 @@ export const deliverQueued = Effect.fnUntraced(function* (
   })
   yield* thread.record("drain", `message ${message.id}`)
   const current = deliveredTo ? yield* (yield* MessageStore).messageAt(thread.thread.id, seq) : message
-  if (!current) return undefined
+  if (!current) {
+    return undefined
+  }
   yield* thread.observe({ type: "message", message: current })
   return current
 })
@@ -153,8 +169,9 @@ export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: 
   let prompted = false
   while (!run.stopAtBoundary() && !run.turns.handoff) {
     const entry = yield* nextDelivery(delivery.threadId, run)
-    if (entry === undefined || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== side.turn.side)
+    if (entry === undefined || entry.kind === "agent" || queueRecipient(thread.sides, entry).side !== side.turn.side) {
       break
+    }
     drained = true
     if (entry.kind === "tool") {
       yield* runQueuedTool(side, thread, entry)
@@ -162,8 +179,12 @@ export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: 
       continue
     }
     const message = yield* deliverQueued(thread, entry)
-    if (message && perspectiveOf(message.role) !== roleOf(side.turn.side)) prompted = true
+    if (message && perspectiveOf(message.role) !== roleOf(side.turn.side)) {
+      prompted = true
+    }
   }
-  if (!drained) yield* record("drain", "none")
+  if (!drained) {
+    yield* record("drain", "none")
+  }
   return prompted
 })

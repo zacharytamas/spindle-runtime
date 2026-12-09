@@ -8,12 +8,15 @@ import { noSubagent } from "#runtime/store/schema.ts"
 // A stored message's metadata and attachments come from JSON.parse, so they hold only plain objects, arrays, and
 // primitives. On Bun, structuredClone of a history took longer than reading it from the store, and this copy takes
 // a tenth of that time. Object.fromEntries keeps a "__proto__" key that JSON.parse made as an own key.
-const copyJson = <A>(value: A): A =>
-  typeof value !== "object" || value === null
-    ? value
-    : Array.isArray(value)
-      ? (value.map((member) => copyJson(member)) as A)
-      : (Object.fromEntries(Object.entries(value).map(([key, member]) => [key, copyJson(member)])) as A)
+const copyJson = <A>(value: A): A => {
+  if (typeof value !== "object" || value === null) {
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((member) => copyJson(member)) as A
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, copyJson(member)])) as A
+}
 
 export const copyMessage = (message: Message): Message => ({
   ...message,
@@ -30,7 +33,7 @@ export interface History {
   readonly read: Effect.Effect<ThreadHistory, ThreadNotFound | SqlError, MessageStore>
   readonly since: (
     seq: number,
-  ) => Effect.Effect<{ rows: ReadonlyArray<HistoryRow>; total: number }, ThreadNotFound | SqlError, MessageStore>
+  ) => Effect.Effect<{ rows: readonly HistoryRow[]; total: number }, ThreadNotFound | SqlError, MessageStore>
   readonly inserted: (inserted: HistoryRow & { readonly revision: number | null }) => void
   readonly updated: (message: Message) => void
   readonly deleted: (messageId: string) => void
@@ -44,7 +47,7 @@ export interface HistoryListeners {
 
 // Design note rule 24: the copy holds messages as stored, and every read fills the projected fields from the registry as
 // of that read, so a child's later status is never served from the copy.
-const projectRows = (rows: ReadonlyArray<HistoryRow>) =>
+const projectRows = (rows: readonly HistoryRow[]) =>
   Effect.gen(function* () {
     const messages = yield* (yield* MessageStore).project(rows.map((row) => row.message))
     return rows.map((row, index) => {
@@ -57,11 +60,15 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
   let copy: { rows: Chunk.Chunk<HistoryRow>; revision: number } | undefined
   const snapshot = Effect.gen(function* () {
     const store = yield* MessageStore
-    if (copy !== undefined && copy.revision === (yield* store.revision(threadId))) return copy
+    if (copy !== undefined && copy.revision === (yield* store.revision(threadId))) {
+      return copy
+    }
     // Never cache a read inside a transaction that may roll back.
     const read = yield* store.history(threadId)
     const rows = Chunk.fromIterable(read.rows)
-    if (read.revision !== null) copy = { rows, revision: read.revision }
+    if (read.revision !== null) {
+      copy = { rows, revision: read.revision }
+    }
     return { rows, revision: read.revision }
   })
   return {
@@ -71,7 +78,9 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
     since: (seq) =>
       Effect.flatMap(snapshot, ({ rows }) => {
         let start = rows.length
-        while (start > 0 && Chunk.getUnsafe(rows, start - 1).seq >= seq) start--
+        while (start > 0 && Chunk.getUnsafe(rows, start - 1).seq >= seq) {
+          start--
+        }
         const total = rows.length
         return Effect.map(projectRows(Chunk.toReadonlyArray(Chunk.drop(rows, start))), (slice) => ({
           rows: slice,
@@ -84,7 +93,9 @@ export const makeHistory = (threadId: string, listeners?: HistoryListeners): His
     inserted: (row) => {
       listeners?.onInsert?.(row)
       const { message, revision, seq, callerSeq } = row
-      if (copy === undefined || revision === null || revision > copy.revision + 1) copy = undefined
+      if (copy === undefined || revision === null || revision > copy.revision + 1) {
+        copy = undefined
+      }
       // The writer gets the same message object back, and injectMessage hands it to the tool or hook that wrote it.
       else if (revision === copy.revision + 1) {
         copy = {

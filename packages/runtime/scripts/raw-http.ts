@@ -7,7 +7,7 @@ import process from "node:process"
 // connection at once, so the server reads them as pipelined requests, and prints every byte the server sent, base64
 // encoded, once the server closes the connection.
 const [port = "", wire = ""] = process.argv.slice(2)
-const chunks: Array<Buffer> = []
+const chunks: Buffer[] = []
 const socket = connect(Number(port), "127.0.0.1", () => socket.write(Buffer.from(wire, "base64")))
 socket.on("data", (chunk) => chunks.push(chunk))
 socket.on("close", () => process.stdout.write(`${Buffer.concat(chunks).toString("base64")}\n`))

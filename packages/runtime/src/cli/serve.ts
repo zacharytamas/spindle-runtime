@@ -18,7 +18,8 @@ import {
 import { newSecrets } from "#runtime/execution/env.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
+import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/request.ts"
+import type { RequestOptions } from "#runtime/server/request.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
 import { leftBehind, Serving, unsettledRuns } from "#runtime/store/lease.ts"
 import type { Holder } from "#runtime/store/model.ts"
@@ -33,7 +34,7 @@ const serveFlags = {
   ),
   port: Flag.Int("port").pipe(
     Flag.filter(
-      (port) => port >= 0 && port <= 65535,
+      (port) => port >= 0 && port <= 65_535,
       () => "--port takes a port number from 0 to 65535",
     ),
     Flag.withDescription("The port to listen on. 0 picks a free one. The default is 3000."),
@@ -72,8 +73,8 @@ const serveFlags = {
 
 // Server design note rule 2: the prefix is empty or a path, and thread routes mount below it.
 const prefixOf = (prefix: string) => {
-  const trimmed = prefix.replace(/\/+$/, "")
-  return trimmed === "" || /^\/[^?#]*$/.test(trimmed) ? Effect.succeed(trimmed) : fail("--prefix must start with /")
+  const trimmed = prefix.replace(/\/+$/u, "")
+  return trimmed === "" || /^\/[^?#]*$/u.test(trimmed) ? Effect.succeed(trimmed) : fail("--prefix must start with /")
 }
 
 // Rules 1, 22 and 25: one process, one database, one supervisor that scans the whole file, and one listener. SIGTERM
@@ -92,13 +93,14 @@ const serving = (options: RequestOptions, listen: { readonly port: number; reado
 // M5-2 fix round 2: the supervisor acquires its holder first, so a finalizer added right after that acquire runs after all
 // of the supervisor's other finalizers and just before the holder's release. The live lease still keeps every other
 // process out then, so a run found there is one this server did not settle, whoever settles it after the release.
-const checkingRelease = <R>(stores: Context.Context<R | RunStore | SqlClient>, unsettled: Array<string>) => {
+const checkingRelease = <R>(stores: Context.Context<R | RunStore | SqlClient>, unsettled: string[]) => {
   const store = Context.get(stores, RunStore)
   const check = (holderId: string) =>
     unsettledRuns(Context.get(stores, SqlClient), holderId).pipe(
       Effect.orElseSucceed(() => ["its runs could not be read"]),
-      Effect.map((found) => {
+      Effect.flatMap((found) => {
         unsettled.push(...found)
+        return Effect.void
       }),
     )
   return Context.add(stores, RunStore, {
@@ -124,7 +126,7 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(stores))
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
-        const unsettled: Array<string> = []
+        const unsettled: string[] = []
         const holderId = yield* Effect.scoped(
           Effect.gen(function* () {
             // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders
@@ -145,10 +147,11 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         // M5-2 fix round 1, finding 2: the supervisor has closed, so a clean exit needs its writes on disk.
         const rows = yield* SqlClient.use((sql) => leftBehind(sql, holderId)).pipe(Effect.provideContext(stores))
         const left = [...unsettled, ...rows]
-        if (left.length > 0)
+        if (left.length > 0) {
           return yield* fail(
             `the server stopped, but its last writes did not commit: ${left.join(", ")}. Once this process has exited, the next serve, status, or recover treats them as a crashed server's.`,
           )
+        }
       }).pipe(
         Effect.provide(commandRegistry(root, args.loadTimeout)),
         Effect.scoped,

@@ -11,7 +11,7 @@ type BootstrapCode = "route_not_found" | "invalid_variables" | "env_request_conf
 class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{
   readonly code: BootstrapCode
   // Fix round 2, F1: the names the answer leaves missing, which only the graph names and the caller never sent.
-  readonly missing?: ReadonlyArray<string>
+  readonly missing?: readonly string[]
 }> {}
 
 const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code }))
@@ -21,18 +21,20 @@ const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code 
 const valuesOf = jsonBody(Schema.Struct({ values: Schema.Record(Schema.String, Schema.String) }))
 
 // An unknown, consumed or expired request is no resource to GET. POST tells a replay or an owner change from a deadline.
-const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): BootstrapCode =>
-  ended === "unknown" || method === "GET"
-    ? "route_not_found"
-    : ended === "expired"
-      ? "env_request_expired"
-      : "env_request_conflict"
+const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): BootstrapCode => {
+  if (ended === "unknown" || method === "GET") {
+    return "route_not_found"
+  }
+  return ended === "expired" ? "env_request_expired" : "env_request_conflict"
+}
 
 export const variables = (method: string, parentId: string, requestId: string, bytes: Uint8Array) =>
   Effect.gen(function* () {
     if (method === "GET") {
       const described = yield* describeRequest(parentId, requestId)
-      if (typeof described === "string") return yield* refuse(endedCode(described, method))
+      if (typeof described === "string") {
+        return yield* refuse(endedCode(described, method))
+      }
       return HttpServerResponse.jsonUnsafe(described, { status: 200 })
     }
     const values = Option.getOrUndefined(yield* Effect.option(valuesOf(bytes)))?.values
@@ -46,6 +48,8 @@ export const variables = (method: string, parentId: string, requestId: string, b
         SubagentMaxInstances: () => refuse("env_request_conflict"),
       }),
     )
-    if (typeof booted === "string") return yield* refuse(endedCode(booted, method))
+    if (typeof booted === "string") {
+      return yield* refuse(endedCode(booted, method))
+    }
     return HttpServerResponse.jsonUnsafe({ reference: booted.reference }, { status: 201 })
   })

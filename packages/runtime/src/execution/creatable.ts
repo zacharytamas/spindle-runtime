@@ -1,34 +1,35 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
 import { Effect, Exit } from "effect"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
-import { flagEnabled, lookupEnv, newSecrets, type Secrets } from "#runtime/execution/env.ts"
-import {
-  isDeclaredAgent,
-  isLoaded,
-  type Loaded,
-  lookup,
-  relationshipsOf,
-  transferredNames,
-} from "#runtime/execution/turn.ts"
+import { flagEnabled, lookupEnv, newSecrets } from "#runtime/execution/env.ts"
+import type { Secrets } from "#runtime/execution/env.ts"
+import { isDeclaredAgent, isLoaded, lookup, relationshipsOf, transferredNames } from "#runtime/execution/turn.ts"
+import type { Loaded } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 
 type Agent = Loaded<AgentDefinition, "agent">
 
 // Agents section 1: a side's backing, or undefined for a side that names none, which validation reports.
-export const backingOf = (side: AgentDefinition["sideA"]) =>
-  side.human === true
-    ? "human"
-    : typeof side.prompt === "string"
-      ? "prompt"
-      : typeof side.handler === "string"
-        ? "handler"
-        : undefined
+export const backingOf = (side: AgentDefinition["sideA"]) => {
+  if (side.human === true) {
+    return "human"
+  }
+  if (typeof side.prompt === "string") {
+    return "prompt"
+  }
+  if (typeof side.handler === "string") {
+    return "handler"
+  }
+  return undefined
+}
 
 // An immediate child and the root alike are created with {} as their arguments. Memoized per startup walk so each
 // agent's sideA schema runs at most once.
 const acceptsEmpty = Effect.fnUntraced(function* (agent: Agent, cache: Map<string, boolean>) {
   const cached = cache.get(agent.qualifiedName)
-  if (cached !== undefined) return cached
+  if (cached !== undefined) {
+    return cached
+  }
   const name = agent.value.sideA.prompt
   const prompt = typeof name === "string" ? yield* lookup("prompt", name, agent) : undefined
   const ok = prompt === undefined || Exit.isSuccess(yield* Effect.exit(validatedArguments(prompt, {})))
@@ -59,15 +60,18 @@ const knownRows = (rows: Rows): Secrets => ({
 const immediateCreatable = (
   agent: Agent,
   rows: Rows,
-  ancestors: ReadonlyArray<string>,
+  ancestors: readonly string[],
   cache: Map<string, boolean>,
 ): Effect.Effect<boolean, never, Registry> =>
   Effect.gen(function* () {
     for (const config of [agent.value.sideA, agent.value.sideB]) {
       const prompt = typeof config.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
       const scope = { agent: agent.value.env, toolEntry: undefined, prompt: prompt?.value.env }
-      for (const { declared } of relationshipsOf(config))
-        if (!(yield* childCreatable(agent, declared, { scope, rows, ancestors, cache }))) return false
+      for (const { declared } of relationshipsOf(config)) {
+        if (!(yield* childCreatable(agent, declared, { scope, rows, ancestors, cache }))) {
+          return false
+        }
+      }
     }
     return true
   })
@@ -80,17 +84,22 @@ const childCreatable = Effect.fnUntraced(function* (
   at: {
     readonly scope: Scope
     readonly rows: Rows
-    readonly ancestors: ReadonlyArray<string>
+    readonly ancestors: readonly string[]
     readonly cache: Map<string, boolean>
   },
 ) {
-  if (!relationship.immediate) return true
+  if (!relationship.immediate) {
+    return true
+  }
   const env = knownRows(at.rows)
   const flag = relationship.optional
-  if (typeof flag === "string" && (chosen(at.rows, flag) || !(yield* flagEnabled(at.scope, flag, env)))) return true
+  if (typeof flag === "string" && (chosen(at.rows, flag) || !(yield* flagEnabled(at.scope, flag, env)))) {
+    return true
+  }
   const child = yield* lookup("agent", relationship.agent, parent)
-  if (child === undefined || at.ancestors.includes(child.qualifiedName) || !(yield* acceptsEmpty(child, at.cache)))
+  if (child === undefined || at.ancestors.includes(child.qualifiedName) || !(yield* acceptsEmpty(child, at.cache))) {
     return false
+  }
   const rows = new Map<string, string | null>()
   for (const name of transferredNames(relationship)) {
     if (chosen(at.rows, name)) {
@@ -98,7 +107,9 @@ const childCreatable = Effect.fnUntraced(function* (
       continue
     }
     const found = yield* Effect.orElseSucceed(lookupEnv(at.scope, name, env), () => undefined)
-    if (found === undefined) return false
+    if (found === undefined) {
+      return false
+    }
     rows.set(name, found.value)
   }
   return yield* immediateCreatable(child, rows, [...at.ancestors, child.qualifiedName], at.cache)
@@ -107,8 +118,12 @@ const childCreatable = Effect.fnUntraced(function* (
 // Rule 15 (Client API section 5 item 6): a local agent or a packed package's entry agent, with both sides backed, whose
 // side A accepts {} and whose immediate tree some create can spawn.
 const creatableRoot = Effect.fnUntraced(function* (agent: Agent, cache: Map<string, boolean>) {
-  if (backingOf(agent.value.sideA) === undefined || backingOf(agent.value.sideB) === undefined) return false
-  if (agent.package !== undefined && !agent.package.entryAgents.includes(agent.name)) return false
+  if (backingOf(agent.value.sideA) === undefined || backingOf(agent.value.sideB) === undefined) {
+    return false
+  }
+  if (agent.package !== undefined && !agent.package.entryAgents.includes(agent.name)) {
+    return false
+  }
   return (
     (yield* acceptsEmpty(agent, cache)) && (yield* immediateCreatable(agent, undefined, [agent.qualifiedName], cache))
   )
@@ -121,10 +136,13 @@ export const creatableFacts = Effect.fnUntraced(function* () {
   const cache = new Map<string, boolean>()
   for (const agent of (yield* Registry).definitions) {
     // A definition that failed to load still claims its name, so a later duplicate stays hidden.
-    if (agent.kind !== "agent" || seen.has(agent.qualifiedName)) continue
+    if (agent.kind !== "agent" || seen.has(agent.qualifiedName)) {
+      continue
+    }
     seen.add(agent.qualifiedName)
-    if (isDeclaredAgent(agent) && isLoaded(agent, "agent") && (yield* creatableRoot(agent, cache)))
+    if (isDeclaredAgent(agent) && isLoaded(agent, "agent") && (yield* creatableRoot(agent, cache))) {
       creatable.set(agent.qualifiedName, agent)
+    }
   }
   return creatable
 })

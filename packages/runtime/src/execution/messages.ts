@@ -1,11 +1,10 @@
 import type { AttachmentRef, Message, MessageUpdates } from "@standardagents/spec"
 import { Effect, Predicate, Result } from "effect"
-import { loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { loadThreadSecrets } from "#runtime/execution/env.ts"
+import type { Secrets } from "#runtime/execution/env.ts"
 import type { History } from "#runtime/execution/history.ts"
 import {
-  type HookCall,
   HookFailed,
-  type HookScope,
   NestedWriteLimit,
   NestedWriteTooDeep,
   observeHooks,
@@ -13,11 +12,13 @@ import {
   transformHooks,
   vetoHooks,
 } from "#runtime/execution/hooks.ts"
+import type { HookCall, HookScope } from "#runtime/execution/hooks.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
-import { type PendingFile, safeMimeType } from "#runtime/store/FileStore.ts"
+import { safeMimeType } from "#runtime/store/FileStore.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { IdentifiedMessage, NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -38,7 +39,9 @@ export interface WriteContext {
 // A write from a hook is one level deeper than the write or the step that called the hook.
 const depthOf = Effect.fnUntraced(function* (write: WriteContext) {
   const { call } = write
-  if (call === undefined) return 0
+  if (call === undefined) {
+    return 0
+  }
   const limit = yield* NestedWriteLimit
   if (call.depth > limit) {
     const error = new NestedWriteTooDeep({ hook: call.hook, position: call.position, depth: call.depth, limit })
@@ -107,9 +110,12 @@ const redactField = (
   redact: (text: string) => string,
   result: boolean,
 ) => {
-  if (field === "metadata") return Predicate.isObject(value) ? redactMetadata(value, redact, result) : value
-  if (field === "attachments")
+  if (field === "metadata") {
+    return Predicate.isObject(value) ? redactMetadata(value, redact, result) : value
+  }
+  if (field === "attachments") {
     return Array.isArray(value) ? value.flatMap((item) => projectAttachment(item, redact) ?? []) : value
+  }
   return typeof value === "string" ? redact(value) : value
 }
 
@@ -121,7 +127,7 @@ export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], u
 ): M => ({
   ...message,
   ...Object.fromEntries(
-    FIELDS.filter((field) => message[field] != null).map((field) => [
+    FIELDS.filter((field) => Predicate.isNotNullish(message[field])).map((field) => [
       field,
       redactField(field, message[field], redact, false),
     ]),
@@ -130,15 +136,15 @@ export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], u
 
 interface WritePolicy {
   readonly onStored?: ((seq: number) => void) | undefined
-  readonly fields?: ReadonlyArray<(typeof FIELDS)[number]>
+  readonly fields?: readonly (typeof FIELDS)[number][]
   readonly keepErrorCode?: boolean
   readonly finish?: (message: Message) => Message
   readonly deliveredTo?: "a" | "b"
   readonly resultPrompt?: string
   readonly dequeue?: number
-  readonly files?: ReadonlyArray<PendingFile>
+  readonly files?: readonly PendingFile[]
   // Rule 25: references a queue row already stored, which a delivery carries without a second check.
-  readonly stored?: ReadonlyArray<AttachmentRef>
+  readonly stored?: readonly AttachmentRef[]
   // Design note rule C36: a crossing's message, redacted again with the full set that the insert's transaction reads.
   readonly atCommit?: ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage) | undefined
   // Client API design note rule 23: the id a client send reserved and returned, which no hook can change.
@@ -155,7 +161,7 @@ const secretId = "returned an id that holds a secret value"
 
 // Design note rule 24: a hook may name no subagent, or a child of the thread it writes to.
 const subagentProblem = (threadId: string, next: Message, current: Message) =>
-  next.subagent_id === current.subagent_id || next.subagent_id == null
+  next.subagent_id === current.subagent_id || Predicate.isNullish(next.subagent_id)
     ? Effect.undefined
     : SubagentStore.use((store) => store.isChild(threadId, next.subagent_id ?? "")).pipe(
         Effect.map((child) => (child ? undefined : "returned a subagent_id that names no child of this thread")),
@@ -194,10 +200,18 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     const problem = yield* subagentProblem(write.threadId, next, current).pipe(
       Effect.provideService(SubagentStore, registry),
     )
-    if (problem !== undefined) return problem
-    if (next.id === current.id) return
-    if (redact(next.id) !== next.id) return secretId
-    if (taken && (yield* taken(next.id))) return "returned the id of a message that already exists"
+    if (problem !== undefined) {
+      return problem
+    }
+    if (next.id === current.id) {
+      return
+    }
+    if (redact(next.id) !== next.id) {
+      return secretId
+    }
+    if (taken && (yield* taken(next.id))) {
+      return "returned the id of a message that already exists"
+    }
     owner = hook
   })
   const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check, settle })
@@ -221,15 +235,17 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
       }
     : returned
   const replacements: Record<string, unknown> = {}
-  for (const field of FIELDS)
-    if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field]))
+  for (const field of FIELDS) {
+    if (field === "attachments" || policy.fields?.includes(field) || !sameJson(original[field], hooked[field])) {
       replacements[field] = redactField(field, hooked[field], redact, policy.keepErrorCode === true)
+    }
+  }
   const redacted = { ...hooked, ...replacements }
   const message = policy.finish ? policy.finish(redacted) : redacted
-  const chooser = hooked.id !== original.id ? owner : undefined
+  const chooser = hooked.id === original.id ? undefined : owner
   const unsafeId = chooser !== undefined && redact(hooked.id) !== hooked.id ? chooser : undefined
   const typed = (policy.files ?? []).map((file) => ({ ...file, mimeType: safeMimeType(file.mimeType, redact) }))
-  const insert = (id: string, stored: Message = message, files: ReadonlyArray<PendingFile> = typed) =>
+  const insert = (id: string, stored: Message = message, files: readonly PendingFile[] = typed) =>
     store.insertMessage(write.threadId, { ...stored, id }, write.origin, {
       callerSeq: write.callerSeq,
       dequeue: policy.dequeue,
@@ -262,8 +278,9 @@ export const injectMessage = Effect.fn("injectMessage")(function* (
     { fields: ["content", "metadata"], atCommit: crossed.atCommit },
     vetoHooks<"before_create_message">,
   )
-  if (unsafeId !== undefined)
+  if (unsafeId !== undefined) {
     return yield* new HookFailed({ hook: unsafeId, position: "before_create_message", problem: secretId })
+  }
   // Fix round 2, T4: the full set the commit reads refuses the hook's id with the same error.
   const insertion = insert(message.id).pipe(
     Effect.catchTag("SecretInValue", (error) =>
@@ -283,7 +300,9 @@ const committed = <A, E, R>(
   { onCommitted }: Pick<CrossedWrite<unknown>, "onCommitted">,
   message: (row: A) => Message,
 ) => {
-  if (onCommitted === undefined) return write
+  if (onCommitted === undefined) {
+    return write
+  }
   return Effect.uninterruptible(Effect.tap(write, (row) => Effect.sync(() => onCommitted(message(row)))))
 }
 
@@ -300,21 +319,21 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
     transformHooks<"before_create_message">,
     (id) => store.messageIdTaken(id).pipe(Effect.orDie),
   )
-  let id = message.id
+  let { id } = message
   if (unsafeId !== undefined) {
     yield* Effect.logWarning(`Hook ${unsafeId} (before_create_message) ${secretId}. Spindle kept the generated id.`)
     id = original.id
   }
   // Rules 20 and 21: a refusal rolls the insert back. A tool result is stored again by refusedResult's rule until the
   // store takes it. Each round drops a reference, and no hook runs again. Any other message fails with the refusal.
-  const attempt = (id: string, stored: Message, pending: ReadonlyArray<PendingFile>): ReturnType<typeof insert> =>
-    insert(id, stored, pending).pipe(
+  const attempt = (messageId: string, stored: Message, pending: readonly PendingFile[]): ReturnType<typeof insert> =>
+    insert(messageId, stored, pending).pipe(
       Effect.catchTag("FileRefused", (error) => {
         const retry = refusedResult(stored, pending, error, redact)
-        return retry === undefined ? Effect.fail(error) : attempt(id, retry, [])
+        return retry === undefined ? Effect.fail(error) : attempt(messageId, retry, [])
       }),
     )
-  const insertOnce = (id: string) => attempt(id, message, files)
+  const insertOnce = (messageId: string) => attempt(messageId, message, files)
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects. Fix round 1,
   // finding 5 (requirement 2eb0a98d): a client send's 202 promised its id, so its message is never stored under another.
   const storeMessage = insertOnce(id).pipe(

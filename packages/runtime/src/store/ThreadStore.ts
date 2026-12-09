@@ -1,8 +1,7 @@
-import { Context, Data, Effect } from "effect"
+import { Context, Data, Effect, Predicate } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import {
-  type Database,
   fullSetOf,
   json,
   nowMicros,
@@ -11,17 +10,12 @@ import {
   requireThread,
   unyielding,
 } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { endRequests } from "#runtime/store/env-requests.ts"
-import {
-  HandleExpired,
-  KeyNotWellFormed,
-  loneSurrogate,
-  type NewThread,
-  type Thread,
-  type ThreadEnv,
-  type WriteOrigin,
-} from "#runtime/store/model.ts"
-import { stored, type ThreadRow, text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
+import { HandleExpired, KeyNotWellFormed, loneSurrogate } from "#runtime/store/model.ts"
+import type { NewThread, Thread, ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
+import { stored, text, textColumn, threadColumns, toThread } from "#runtime/store/schema.ts"
+import type { ThreadRow } from "#runtime/store/schema.ts"
 import { envRows, sealEnv } from "#runtime/store/sealed.ts"
 
 // A key-value write. A crossing's key and value are checked after the fence, with no yield before the commit, so the check
@@ -30,20 +24,30 @@ const valueWrite =
   ({ sql, selectRun, fence }: Database) =>
   (threadId: string, key: string, value: unknown, origin: WriteOrigin) =>
     Effect.gen(function* () {
-      if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })
+      if (loneSurrogate.test(key)) {
+        return yield* new KeyNotWellFormed({ key })
+      }
       return yield* sql.withTransaction(
         Effect.gen(function* () {
-          const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
+          const serialized = Predicate.isNullish(value)
+            ? null
+            : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-          if (refusal) return yield* refusal
+          if (refusal) {
+            return yield* refusal
+          }
           yield* refuseHeld(sql, origin, Effect.succeed([key, value]))
-          if (text === null) yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
-          else
+          if (serialized === null) {
+            yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
+          } else {
             yield* sql`
-              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: text })}
+              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: serialized })}
               ON CONFLICT (thread_id, key) DO UPDATE SET value = excluded.value`
+          }
           // Review finding 7: a deadline can elapse during the write, so expiry is checked last, before the commit.
-          if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
+          if (origin.kind === "handle" && origin.expired()) {
+            return yield* new HandleExpired()
+          }
         }),
       )
     }).pipe(unyielding, Effect.withSpan("ThreadStore.setValue"))
@@ -51,7 +55,7 @@ const valueWrite =
 // Design note rule 48 and decision D7: what the setEnv walk needs from the definitions, read outside the write lock. The
 // walk stops at a declarer and below it, and refuses the whole write at a reached agent whose graph does not resolve.
 export interface Inheritance {
-  readonly declarers: ReadonlyArray<string>
+  readonly declarers: readonly string[]
   readonly problem: (agentId: string) => string | undefined
 }
 
@@ -71,13 +75,16 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
       WHERE t.id <> ${threadId}`
     for (const { agent_id } of reached) {
       const problem = walk.problem(text(agent_id))
-      if (problem !== undefined) return yield* new EnvNotInherited({ message: problem })
+      if (problem !== undefined) {
+        return yield* new EnvNotInherited({ message: problem })
+      }
     }
-    for (const { id } of reached)
+    for (const { id } of reached) {
       yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer, origin)
         VALUES (${id}, ${row.name}, ${sealEnv(sql, id, row.name, row.value)}, ${row.type}, ${row.transfer}, ${threadId})
         ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = excluded.type,
           transfer = max(thread_env.transfer, excluded.transfer), origin = excluded.origin`
+    }
   })
 
 // Server rule 20: a create that reaches its request's deadline commits nothing.
@@ -93,7 +100,9 @@ const threadInsert = ({ sql, selectRun, threadRows, bounded }: Database) => {
     thread: NewThread,
     within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
   ) {
-    if (thread.parentId != null) yield* selectRun(thread.parentId)
+    if (Predicate.isNotNullish(thread.parentId)) {
+      yield* selectRun(thread.parentId)
+    }
     const row = {
       id: crypto.randomUUID(),
       agent_id: stored(thread.agentId),
@@ -107,12 +116,17 @@ const threadInsert = ({ sql, selectRun, threadRows, bounded }: Database) => {
     // M5-3's carried note: RETURNING runs before the threads_owner trigger, so the row is read after it.
     const created = toThread(yield* requireThread(row.id, yield* threadRows<ThreadRow>(row.id, threadColumns)))
     // Client API design note rule 14: the request's env is sealed and typed secret, before any immediate child.
-    for (const [name, value] of Object.entries(thread.env ?? {}))
+    for (const [name, value] of Object.entries(thread.env ?? {})) {
       yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, origin)
           VALUES (${row.id}, ${name}, ${sealEnv(sql, row.id, name, stored(value))}, 'secret', ${row.id})`
-    if (within) yield* within(sql, created.id)
+    }
+    if (within) {
+      yield* within(sql, created.id)
+    }
     // Rule 20: the deadline can pass while the tree is written, so it is checked last, before the commit.
-    if (yield* pastDeadline(deadlineOf(thread))) return yield* new CreateLate()
+    if (yield* pastDeadline(deadlineOf(thread))) {
+      return yield* new CreateLate()
+    }
     return created
   }, sql.withTransaction)
   return <E = never, R = never>(
@@ -132,9 +146,13 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
       origin: WriteOrigin,
       walk?: Inheritance,
     ) {
-      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+      if (loneSurrogate.test(name)) {
+        return yield* new KeyNotWellFormed({ key: name })
+      }
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       // Rule C22: a crossing's name is an identifier, and its value is data only when the row is stored as text. R2: the
       // full set is checked before any row changes, because this write may replace the row that classifies the value. R3:
       // the value is checked as the store keeps it.
@@ -155,13 +173,17 @@ const envWrite = ({ sql, selectRun, fence }: Database) =>
           origin = excluded.origin
         RETURNING type, transfer`
       const row = { name, value, ...(yield* requireThread(threadId, rows)) }
-      if (walk) yield* inherit(sql, threadId, row, walk)
+      if (walk) {
+        yield* inherit(sql, threadId, row, walk)
+      }
       // Fix round 2, R6: marks a value that a crossing's full set classifies once the rows are written. Only an env row
       // classifies, so this is the one relayed write whose stored value can join the full set.
       const classified = (yield* fullSetOf(sql, origin))?.has(value) === true
       // Decision D7: an origin that ended while the tree was written commits nothing.
       const late = yield* fence(threadId, yield* selectRun(threadId), origin)
-      if (late) return yield* late
+      if (late) {
+        return yield* late
+      }
       return { ...row, transfer: row.transfer === 1, origin: threadId, ...(classified && { classified }) }
     },
     sql.withTransaction,
@@ -177,7 +199,9 @@ export const makeThreadStore = (db: Database) => {
           Effect.gen(function* () {
             const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
             // A terminated thread remains readable at rest. Expired handles and displaced flows cannot read through it.
-            if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+            if (refusal && refusal._tag !== "ThreadTerminated") {
+              return yield* refusal
+            }
             return yield* read
           }),
         )
@@ -196,7 +220,9 @@ export const makeThreadStore = (db: Database) => {
         handoffEntry: Thread["handoffEntry"],
       ) {
         const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-        if (refusal) return yield* refusal
+        if (refusal) {
+          return yield* refusal
+        }
         const encoded = yield* json("handoff arguments", args)
         const entry = handoffEntry && JSON.stringify(handoffEntry)
         yield* sql`UPDATE threads SET agent_id = ${stored(agentId)}, arguments = ${encoded}, handoff_entry = ${entry}
@@ -205,7 +231,9 @@ export const makeThreadStore = (db: Database) => {
         yield* endRequests(sql, threadId)
         // K2 and R4: the origin is checked again last, before the commit.
         const late = yield* fence(threadId, yield* selectRun(threadId), origin)
-        if (late) return yield* late
+        if (late) {
+          return yield* late
+        }
       },
       sql.withTransaction,
       unyielding,
@@ -217,13 +245,15 @@ export const makeThreadStore = (db: Database) => {
     setTags: Effect.fn("ThreadStore.setTags")(
       function* <E = never, R = never>(
         threadId: string,
-        tags: ReadonlyArray<string>,
+        tags: readonly string[],
         within?: (thread: Thread) => Effect.Effect<void, E, R>,
       ) {
         const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
           WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
         const thread = toThread(yield* requireThread(threadId, rows))
-        if (within) yield* within(thread)
+        if (within) {
+          yield* within(thread)
+        }
         return thread
       },
       sql.withTransaction,
@@ -235,7 +265,9 @@ export const makeThreadStore = (db: Database) => {
     }, unyielding),
 
     getEnv: Effect.fn("ThreadStore.getEnv")(function* (threadId: string, name: string, origin?: WriteOrigin) {
-      if (loneSurrogate.test(name)) return yield* new KeyNotWellFormed({ key: name })
+      if (loneSurrogate.test(name)) {
+        return yield* new KeyNotWellFormed({ key: name })
+      }
       const [row] = yield* readEnv(threadId, origin, envRows(sql, threadId, name))
       return row
     }, unyielding),
@@ -247,7 +279,9 @@ export const makeThreadStore = (db: Database) => {
     setEnv: envWrite(db),
 
     getValue: Effect.fn("ThreadStore.getValue")(function* (threadId: string, key: string) {
-      if (loneSurrogate.test(key)) return yield* new KeyNotWellFormed({ key })
+      if (loneSurrogate.test(key)) {
+        return yield* new KeyNotWellFormed({ key })
+      }
       const [row] = yield* sql<{ value: string }>`SELECT value FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
       return row === undefined ? null : (JSON.parse(row.value) as unknown)
     }, unyielding),

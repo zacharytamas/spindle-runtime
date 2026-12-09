@@ -69,8 +69,8 @@ const parentHooks = Number(option("--parent-hooks", "0"))
 const project = path.join(import.meta.dirname, "../../conformance/fixtures", fixture)
 const parentSeed = args.includes("--parent-seed") ? Number(option("--parent-seed", "0")) : undefined
 
-const median = (values: ReadonlyArray<number>) => {
-  const sorted = [...values].sort((a, b) => a - b)
+const median = (values: readonly number[]) => {
+  const sorted = [...values].toSorted((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }
@@ -83,7 +83,9 @@ const png = {
 
 const probeImage = (threadId: string) =>
   Effect.gen(function* () {
-    if (!image) return undefined
+    if (!image) {
+      return undefined
+    }
     const files = yield* FileStore
     const path = parseFilePath("/probe/image.png")
     yield* files.writeFile(threadId, path, Buffer.from(png.data, "base64"), png.mimeType, undefined, external)
@@ -96,7 +98,7 @@ const seedChildren = (parentId: string, count: number, agentId: string) =>
   SqlClient.use((sql) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const ids: Array<string> = []
+        const ids: string[] = []
         for (let index = 0; index < count; index++) {
           const id = crypto.randomUUID()
           yield* sql`INSERT INTO threads ${sql.insert({ id, agent_id: agentId, parent_id: parentId, arguments: "{}", creation_arguments: "{}", created_at: index, initialized_at: index })}`
@@ -142,12 +144,14 @@ const parentHookRegistry = (count: number) =>
     Registry,
     Effect.gen(function* () {
       const base = yield* Registry
-      if (count === 0) return base
+      if (count === 0) {
+        return base
+      }
       const hooks = THREAD_HOOKS.map((hook) =>
         defined("hook", `probe_${hook}`, {
           id: `probe_${hook}`,
           hook,
-          execute: (_state: unknown, ...args: ReadonlyArray<unknown>) => args.at(-2),
+          execute: (_state: unknown, ...args: readonly unknown[]) => args.at(-2),
         }),
       )
       const child = defined("agent", "probe_child", {
@@ -180,7 +184,9 @@ const firstRequest = () => {
   let first: ProviderRequest | undefined
   const observe = (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type === "request" && first === undefined) first = event.request
+      if (event.type === "request" && first === undefined) {
+        first = event.request
+      }
     })
   const carriesImage = () =>
     first?.messages.length === seed + 2 &&
@@ -213,7 +219,9 @@ const run = async () => {
         const options = { provider, stepCap: cap, observe: request.observe, ...(attachments && { attachments }) }
         const started = performance.now()
         const { outcome } = yield* (yield* ThreadSupervisor).send(thread.id, "go", options)
-        if (outcome === undefined) return yield* Effect.die("the run had no outcome")
+        if (outcome === undefined) {
+          return yield* Effect.die("the run had no outcome")
+        }
         const elapsed = performance.now() - started
         const { total } = yield* store.getMessages(thread.id, { includeSilent: true, limit: 0 })
         return { outcome, elapsed, rows: total }
@@ -251,7 +259,9 @@ const run = async () => {
         perStepMs: Number((result.elapsed / result.outcome.steps).toFixed(4)),
       }),
     )
-    if (!ok) process.exitCode = 1
+    if (!ok) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -282,7 +292,9 @@ const closingRun = async (parentMessages: number) => {
         const lead = yield* createThread("lead")
         yield* appendMessages(lead.id, earlierMessages(parentMessages))
         const [child] = yield* seedChildren(lead.id, 1, "finisher")
-        if (child === undefined) return yield* Effect.die("no child was seeded")
+        if (child === undefined) {
+          return yield* Effect.die("no child was seeded")
+        }
         yield* appendMessages(child, earlierMessages(seed))
         const started = performance.now()
         const { outcome } = yield* supervisor.send(child, "go", { provider, stepCap: cap })
@@ -312,7 +324,9 @@ const closingRun = async (parentMessages: number) => {
     const reason = outcome?.reason
     const totalMs = Number(elapsed.toFixed(2))
     console.log(JSON.stringify({ runtime: platformName, parentSeed: parentMessages, seed, ok, reason, totalMs }))
-    if (!ok) process.exitCode = 1
+    if (!ok) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -321,21 +335,27 @@ const closingRun = async (parentMessages: number) => {
 const interleaved = () => {
   const index = args.indexOf("--rounds")
   const rounds = Number(index === -1 ? 10 : args[index + 1])
-  const results: Record<"node" | "bun", Array<number>> = { node: [], bun: [] }
+  const results: Record<"node" | "bun", number[]> = { node: [], bun: [] }
   let failures = 0
-  for (let round = 1; round <= rounds; round++)
+  for (let round = 1; round <= rounds; round++) {
     for (const runtime of round % 2 === 1 ? (["node", "bun"] as const) : (["bun", "node"] as const)) {
       const probe = ["run", "--fixture", fixture, "--agent", agent, "--seed", String(seed), "--steps", String(cap)]
-      if (image) probe.push("--image")
+      if (image) {
+        probe.push("--image")
+      }
       const child = spawnSync(runtime, ["--conditions=spindle-source", import.meta.filename, ...probe], {
         encoding: "utf8",
       })
       const line = child.stdout.trim().split("\n").at(-1) ?? ""
       console.log(`round ${round} ${runtime} ${line}`)
       const parsed = line.startsWith("{") ? JSON.parse(line) : undefined
-      if (child.status !== 0 || parsed?.ok !== true) failures += 1
-      else results[runtime].push(parsed.perStepMs)
+      if (child.status !== 0 || parsed?.ok !== true) {
+        failures += 1
+      } else {
+        results[runtime].push(parsed.perStepMs)
+      }
     }
+  }
   for (const runtime of ["node", "bun"] as const) {
     const values = results[runtime]
     console.log(
@@ -343,7 +363,9 @@ const interleaved = () => {
     )
   }
   console.log(`failed rounds: ${failures}`)
-  if (failures > 0) process.exitCode = 1
+  if (failures > 0) {
+    process.exitCode = 1
+  }
 }
 
 const roundMs = (ms: number) => Number(ms.toFixed(4))
@@ -358,7 +380,9 @@ const quietRound = Effect.gen(function* () {
   // Created through the store, so this process has not opened the tree and no control poll claims the entry first.
   const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
   const [child] = yield* seedChildren(lead.id, 1, "assistant")
-  if (child === undefined) return yield* Effect.die("no child was seeded")
+  if (child === undefined) {
+    return yield* Effect.die("no child was seeded")
+  }
   const entry = { kind: "message" as const, message: { role: "user" as const, content: "wake" } }
   const { queued } = yield* runs.admit(child, entry, undefined, external, false, [], true)
   const waiter = yield* Effect.forkChild(supervisor.awaitQuiet(lead.id))
@@ -373,11 +397,15 @@ const quietRounds = (rounds: number) =>
   Effect.gen(function* () {
     const runs = yield* RunStore
     let early = 0
-    for (let round = 0; round < rounds; round++) if (yield* quietRound) early += 1
+    for (let round = 0; round < rounds; round++) {
+      if (yield* quietRound) {
+        early += 1
+      }
+    }
     const lead = yield* (yield* ThreadStore).createThread({ agentId: "assistant" })
     const tree = (yield* seedChildren(lead.id, 10, "assistant")).map((id) => seedChildren(id, 9, "assistant"))
     yield* Effect.all(tree, { concurrency: 1, discard: true })
-    const reads: Array<number> = []
+    const reads: number[] = []
     for (let index = 0; index < 50; index++) {
       const started = performance.now()
       yield* runs.subtreeBusy(lead.id)
@@ -407,7 +435,9 @@ const quietRace = async () => {
       ),
     )
     console.log(JSON.stringify({ runtime: platformName, rounds, ...result, ok: result.early === 0 }))
-    if (result.early !== 0) process.exitCode = 1
+    if (result.early !== 0) {
+      process.exitCode = 1
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -464,7 +494,9 @@ const blockingChild = async () => {
     Effect.gen(function* () {
       ;(yield* ThreadSupervisor).control(lead)
       console.log("ready")
-      while ((yield* closed).length === 0) yield* Effect.sleep("10 millis")
+      while ((yield* closed).length === 0) {
+        yield* Effect.sleep("10 millis")
+      }
     }).pipe(Effect.timeout("30 seconds"), Effect.provide(fileLayer(option("--db", ""), false))),
   )
 }
@@ -473,12 +505,16 @@ const blockingChild = async () => {
 const startBlockingChild = (db: string, lead: string) => {
   const flags = ["--conditions=spindle-source", import.meta.filename, "blocking-child", "--db", db, "--thread", lead]
   const child = spawn(process.execPath, flags, { stdio: ["ignore", "pipe", "inherit"] })
-  const exited = new Promise<void>((done) => child.on("exit", () => done()))
-  const ready = new Promise<void>((done, failed) => {
+  const exited = new Promise<void>((resolve) => {
+    child.on("exit", () => resolve())
+  })
+  const ready = new Promise<void>((resolve, reject) => {
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (chunk.includes("ready")) done()
+      if (chunk.includes("ready")) {
+        resolve()
+      }
     })
-    child.on("exit", () => failed(new Error("blocking-child exited before it opened the tree")))
+    child.on("exit", () => reject(new Error("blocking-child exited before it opened the tree")))
   })
   return { ready, exited }
 }
@@ -489,9 +525,14 @@ const blockingRound = async (remote: boolean) => {
   const marks: { call?: number; result?: number } = {}
   const observe = (event: ExecutionEvent) =>
     Effect.sync(() => {
-      if (event.type !== "message") return
-      if (event.message.role === "tool" && event.message.name === "subagent_create") marks.result = performance.now()
-      else if (event.message.tool_calls?.includes("subagent_create")) marks.call = performance.now()
+      if (event.type !== "message") {
+        return
+      }
+      if (event.message.role === "tool" && event.message.name === "subagent_create") {
+        marks.result = performance.now()
+      } else if (event.message.tool_calls?.includes("subagent_create")) {
+        marks.call = performance.now()
+      }
     })
   try {
     return await Effect.runPromise(
@@ -499,9 +540,13 @@ const blockingRound = async (remote: boolean) => {
         const lead = yield* createThread("lead")
         yield* seedChildren(lead.id, children, "reviewer")
         const helper = remote ? startBlockingChild(filename, lead.id) : undefined
-        if (helper) yield* Effect.promise(() => helper.ready)
+        if (helper) {
+          yield* Effect.promise(() => helper.ready)
+        }
         yield* (yield* ThreadSupervisor).send(lead.id, "go", { observe })
-        if (helper) yield* Effect.promise(() => helper.exited)
+        if (helper) {
+          yield* Effect.promise(() => helper.exited)
+        }
         const [answer] = yield* SqlClient.use(
           (sql) =>
             sql<{ content: string }>`SELECT content FROM messages WHERE thread_id = ${lead.id} AND role = 'tool'`,
@@ -518,13 +563,16 @@ const blockingRound = async (remote: boolean) => {
 const blocking = async () => {
   const remote = args.includes("--remote")
   const rounds = Number(option("--rounds", "5"))
-  const times: Array<number> = []
+  const times: number[] = []
   let failures = 0
   for (let round = 1; round <= rounds; round++) {
     const result = await blockingRound(remote)
     console.log(JSON.stringify({ runtime: platformName, round, remote, children, ...result }))
-    if (result.ok) times.push(result.roundTripMs)
-    else failures += 1
+    if (result.ok) {
+      times.push(result.roundTripMs)
+    } else {
+      failures += 1
+    }
   }
   console.log(
     JSON.stringify({
@@ -536,12 +584,21 @@ const blocking = async () => {
       medianRoundTripMs: roundMs(median(times)),
     }),
   )
-  if (failures > 0) process.exitCode = 1
+  if (failures > 0) {
+    process.exitCode = 1
+  }
 }
 
-if (command === "run") await (parentSeed === undefined ? run() : closingRun(parentSeed))
-else if (command === "blocking") await blocking()
-else if (command === "blocking-child") await blockingChild()
-else if (command === "interleaved") interleaved()
-else if (command === "quiet-race") await quietRace()
-else console.log(USAGE)
+if (command === "run") {
+  await (parentSeed === undefined ? run() : closingRun(parentSeed))
+} else if (command === "blocking") {
+  await blocking()
+} else if (command === "blocking-child") {
+  await blockingChild()
+} else if (command === "interleaved") {
+  interleaved()
+} else if (command === "quiet-race") {
+  await quietRace()
+} else {
+  console.log(USAGE)
+}

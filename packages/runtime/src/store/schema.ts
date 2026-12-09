@@ -20,7 +20,7 @@ const loneSurrogates = /[\uD800-\uDFFF]/gu
 export function stored(value: string): string
 export function stored(value: string | null): string | null
 export function stored(value: string | null) {
-  return value === null ? null : value.replace(loneSurrogates, "\ufffd")
+  return value === null ? null : value.replaceAll(loneSurrogates, "\uFFFD")
 }
 
 // node:sqlite cuts a TEXT value at its first NUL when it reads it, so such a value is read as its bytes.
@@ -132,7 +132,7 @@ export const toFileRecord = (row: FileRow): FileRecord => ({
   updatedAt: row.updated_at,
 })
 
-export type MessageRow = {
+export interface MessageRow {
   readonly id: string
   readonly role: Message["role"]
   readonly content: Text | null
@@ -239,9 +239,11 @@ export const messageRow = (
   subagent_id: message.subagent_id ?? null,
 })
 
-export const callsIn = (toolCalls: Text): Array<{ readonly id: string; readonly name: string }> => {
+export const callsIn = (toolCalls: Text): { readonly id: string; readonly name: string }[] => {
   const parsed = Option.getOrUndefined(parsePayload(text(toolCalls)))
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(parsed)) {
+    return []
+  }
   return parsed.flatMap((entry: unknown) =>
     Predicate.isObject(entry) && typeof entry.id === "string"
       ? [
@@ -264,12 +266,15 @@ export interface QueueRow {
   readonly message_id: string | null
 }
 
-export const queuePayload = (entry: QueueEntry) =>
-  entry.kind === "message"
-    ? entry.message
-    : entry.kind === "agent"
-      ? { agentName: entry.agentName }
-      : { toolName: entry.toolName, toolKind: entry.toolKind, args: entry.args, side: entry.side }
+export const queuePayload = (entry: QueueEntry) => {
+  if (entry.kind === "message") {
+    return entry.message
+  }
+  if (entry.kind === "agent") {
+    return { agentName: entry.agentName }
+  }
+  return { toolName: entry.toolName, toolKind: entry.toolKind, args: entry.args, side: entry.side }
+}
 
 const attachment = Schema.Struct({
   type: Schema.Literal("file"),
@@ -331,12 +336,16 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
     Predicate.isObject(payload) &&
     typeof payload.agentName === "string" &&
     payload.agentName.length > 0
-  )
+  ) {
     return { ...position, kind: "agent", agentName: payload.agentName }
-  if (row.kind === "message" && row.message_id !== null && isClientMessage(payload))
+  }
+  if (row.kind === "message" && row.message_id !== null && isClientMessage(payload)) {
     return { ...position, kind: "message", message: payload, messageId: row.message_id }
-  if (row.kind === "message" && isQueueMessage(payload)) return { ...position, kind: "message", message: payload }
-  if (row.kind === "tool" && isQueueTool(payload))
+  }
+  if (row.kind === "message" && isQueueMessage(payload)) {
+    return { ...position, kind: "message", message: payload }
+  }
+  if (row.kind === "tool" && isQueueTool(payload)) {
     return {
       ...position,
       kind: "tool",
@@ -345,4 +354,5 @@ export const decodeQueued = (row: QueueRow): Queued | undefined => {
       args: payload.args,
       ...(payload.side !== undefined && { side: payload.side }),
     }
+  }
 }

@@ -1,4 +1,4 @@
-import { Clock, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Scope, Stream } from "effect"
+import { Clock, Data, Duration, Effect, Exit, Fiber, Function, Latch, Option, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
@@ -9,12 +9,14 @@ import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { sendMessage } from "#runtime/server/api/send.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
-import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
+import type { Policy } from "#runtime/server/auth.ts"
+import { callerOf, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
-import { type ClientRoute, clientRoute, dispatch, type RuntimeRoute } from "#runtime/server/routes.ts"
+import type { ClientRoute, RuntimeRoute } from "#runtime/server/routes.ts"
+import { clientRoute, dispatch } from "#runtime/server/routes.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -64,7 +66,7 @@ class Refused extends Data.TaggedError("Refused")<{ readonly code: Code }> {}
 class Rejected extends Data.TaggedError("Rejected") {}
 
 // Bootstrap fix round 2, F1: a POST that leaves names missing lists them, as GET would.
-const refusal = (code: Code, missing?: ReadonlyArray<string>) => {
+const refusal = (code: Code, missing?: readonly string[]) => {
   const [status, message] = REFUSALS[code]
   return HttpServerResponse.jsonUnsafe({ error: { code, message, ...(missing && { missing }) } }, { status })
 }
@@ -82,17 +84,25 @@ const urlOf = (request: HttpServerRequest.HttpServerRequest) => {
 const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
   Effect.gen(function* () {
     const url = urlOf(request)
-    if (url === undefined) return yield* new Refused({ code: "invalid_path" })
+    if (url === undefined) {
+      return yield* new Refused({ code: "invalid_path" })
+    }
     const path = threadPath(url.pathname, prefix, request.originalUrl, request.method)
     if (path.kind === "outside") {
       const client = clientRoute(request.method, url.pathname, prefix)
-      if (client === undefined) return yield* new Refused({ code: "route_not_found" })
+      if (client === undefined) {
+        return yield* new Refused({ code: "route_not_found" })
+      }
       return { url, client }
     }
-    if (path.kind === "invalid") return yield* new Refused({ code: "invalid_path" })
+    if (path.kind === "invalid") {
+      return yield* new Refused({ code: "invalid_path" })
+    }
     // Rule 2 and Client API design note rule 5: a reserved path takes a runtime route or none, before any package route.
     const found = dispatch(request.method, path.segments, (yield* Registry).endpoints)
-    if (found === undefined) return yield* new Refused({ code: "route_not_found" })
+    if (found === undefined) {
+      return yield* new Refused({ code: "route_not_found" })
+    }
     return { url, threadId: path.threadId, ...found }
   })
 
@@ -101,13 +111,19 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
 const admit = (route: Endpoint | RuntimeRoute, threadId: string, authorization: string | undefined, policy: Policy) =>
   Effect.gen(function* () {
     const caller = yield* callerOf(authorization)
-    if (route.access === "authenticated" && caller === null) return yield* new Refused({ code: "unauthenticated" })
+    if (route.access === "authenticated" && caller === null) {
+      return yield* new Refused({ code: "unauthenticated" })
+    }
     const thread = yield* ThreadStore.use((store) => store.getThread(threadId)).pipe(
       Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
     )
-    if (thread.purgedAt !== null) return yield* new Refused({ code: "thread_not_found" })
+    if (thread.purgedAt !== null) {
+      return yield* new Refused({ code: "thread_not_found" })
+    }
     const access = threadAccess(policy, caller, thread)
-    if (route.access === "authenticated" && !access) return yield* new Refused({ code: "forbidden" })
+    if (route.access === "authenticated" && !access) {
+      return yield* new Refused({ code: "forbidden" })
+    }
     return { thread, auth: { caller: threadUser(caller), threadAccess: access } }
   })
 
@@ -116,12 +132,16 @@ const admit = (route: Endpoint | RuntimeRoute, threadId: string, authorization: 
 const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
   Effect.gen(function* () {
     const declared = request.headers["content-length"]
-    if (declared !== undefined && Number(declared) > max) return yield* new Refused({ code: "body_too_large" })
-    const chunks: Array<Uint8Array> = []
+    if (declared !== undefined && Number(declared) > max) {
+      return yield* new Refused({ code: "body_too_large" })
+    }
+    const chunks: Uint8Array[] = []
     let size = 0
     yield* Stream.runForEach(request.stream, (chunk) => {
       size += chunk.byteLength
-      if (size > max) return Effect.fail(new Refused({ code: "body_too_large" }))
+      if (size > max) {
+        return Effect.fail(new Refused({ code: "body_too_large" }))
+      }
       chunks.push(chunk)
       return Effect.void
     }).pipe(Effect.catchTag("HttpServerError", Effect.die))
@@ -160,17 +180,19 @@ class BodyTimedOut extends Data.TaggedError("BodyTimedOut") {}
 // end crosses the deadline ends incomplete even when no timer has fired yet. It calls overdue instead.
 const deadlined = (body: ReadableStream<Uint8Array>, past: () => boolean, overdue: () => void) => {
   const reader = body.getReader()
-  let expire = () => {}
+  let expire = Function.constVoid
   const stream = new ReadableStream<Uint8Array>({
     start: (controller) => {
       expire = () => {
         controller.error(new BodyTimedOut())
-        reader.cancel().catch(() => {})
+        reader.cancel().catch(Function.constVoid)
       }
     },
     pull: (controller) =>
       reader.read().then((next) => {
-        if (past()) return overdue()
+        if (past()) {
+          return overdue()
+        }
         return next.done ? controller.close() : controller.enqueue(next.value)
       }),
     cancel: (reason) => reader.cancel(reason),
@@ -189,7 +211,7 @@ const accepted = (request: HttpServerRequest.HttpServerRequest, url: URL, bytes:
 
 // A Response the runtime will not send: its body is cancelled, so a package stream's cancel runs, and never read.
 const cancelBody = (response: Response) => {
-  response.body?.cancel().catch(() => {})
+  response.body?.cancel().catch(Function.constVoid)
 }
 const discard = (response: Response) => Effect.sync(() => cancelBody(response))
 
@@ -241,21 +263,25 @@ const respond = Effect.fnUntraced(function* (
     yield* own.close
     return yield* logged(label, "endpoint_timeout")
   }
-  if (Exit.isFailure(outcome.value)) return yield* logged(label, "endpoint_failed")
+  if (Exit.isFailure(outcome.value)) {
+    return yield* logged(label, "endpoint_failed")
+  }
   const response = outcome.value.value
-  if (response.body === null) return passThrough(response, undefined)
+  if (response.body === null) {
+    return passThrough(response, undefined)
+  }
   // One wait for the whole body, which the body's end stops, and the request's scope too if the body is never sent. The
   // deadline's timer or a read that settles past it ends the wait.
   const clock = yield* Clock.Clock
-  const overdue = Deferred.makeUnsafe<void>()
+  const overdue = Latch.makeUnsafe()
   const body = deadlined(
     response.body,
     () => clock.monotonicTimeNanosUnsafe() >= deadline,
-    () => Deferred.doneUnsafe(overdue, Exit.void),
+    () => overdue.openUnsafe(),
   )
   const expiry = yield* Effect.forkScoped(
     Effect.gen(function* () {
-      yield* Effect.raceFirst(sleepUntil(deadline), Deferred.await(overdue))
+      yield* Effect.raceFirst(sleepUntil(deadline), overdue.await)
       yield* own.close
       yield* Effect.logWarning(`${label} status ${response.status} endpoint_timeout`)
       body.expire()
@@ -274,24 +300,34 @@ const runtime = (
   deadline: bigint,
 ) => {
   switch (route.runtime) {
-    case "thread":
+    case "thread": {
       return threadRead(thread)
-    case "update":
+    }
+    case "update": {
       return threadUpdate(thread.id, bytes).pipe(
         Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
       )
-    case "variables":
+    }
+    case "variables": {
       return variables(method, thread.id, params.id ?? "", bytes)
-    case "messages":
+    }
+    case "messages": {
       return messagesRead(thread.id, url.searchParams)
-    case "send":
+    }
+    case "send": {
       return sendMessage(thread, bytes, deadline).pipe(
         Effect.catchTag("SendLate", () => logged(`POST messages thread ${thread.id}`, "endpoint_timeout")),
       )
-    case "message":
+    }
+    case "message": {
       return messageDelete(thread.id, params.messageId ?? "")
-    case "file":
+    }
+    case "file": {
       return fileRead(thread.id, params["*"] ?? "", deadline)
+    }
+    default: {
+      return route.runtime satisfies never
+    }
   }
 }
 
@@ -305,19 +341,27 @@ const outside = Effect.fnUntraced(function* (
   deadline: bigint,
 ) {
   const caller = yield* callerOf(request.headers.authorization)
-  if (caller === null) return yield* new Refused({ code: "unauthenticated" })
+  if (caller === null) {
+    return yield* new Refused({ code: "unauthenticated" })
+  }
   const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
-  if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-  if (client === "agents") return yield* agentList(url.searchParams.get("primary") === "true")
+  if (Option.isNone(bytes)) {
+    return yield* new Refused({ code: "body_timeout" })
+  }
+  if (client === "agents") {
+    return yield* agentList(url.searchParams.get("primary") === "true")
+  }
   const created = yield* threadCreate(caller, bytes.value, deadline).pipe(
     Effect.catchTag("CreateLate", () => logged("POST threads", "endpoint_timeout")),
   )
   // Rule 20: the root's hooks end at the deadline and its children keep their start, so a late root answers 504.
-  if ((yield* Clock.monotonicTimeNanos) >= deadline) return yield* logged("POST threads", "endpoint_timeout")
+  if ((yield* Clock.monotonicTimeNanos) >= deadline) {
+    return yield* logged("POST threads", "endpoint_timeout")
+  }
   return created
 })
 
-const answered = (code: Code, missing?: ReadonlyArray<string>) => Effect.succeed(refusal(code, missing))
+const answered = (code: Code, missing?: readonly string[]) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
 const internal = Effect.andThen(Effect.logError("request status 500 internal_error"), answered("internal_error"))
@@ -333,14 +377,19 @@ export const requestApp = (options: RequestOptions = {}) => {
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
-    if (found.client !== undefined) return yield* outside(request, found.url, found.client, maxBody, deadline)
+    if (found.client !== undefined) {
+      return yield* outside(request, found.url, found.client, maxBody, deadline)
+    }
     const { thread, auth } = yield* admit(found.route, found.threadId, request.headers.authorization, policy)
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
-    if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-    if ("runtime" in found.route)
+    if (Option.isNone(bytes)) {
+      return yield* new Refused({ code: "body_timeout" })
+    }
+    if ("runtime" in found.route) {
       return yield* runtime(found.route, found, request.method, thread, bytes.value, deadline)
+    }
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }

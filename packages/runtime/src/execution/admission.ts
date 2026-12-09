@@ -4,15 +4,12 @@ import { redactMetadata } from "#runtime/execution/messages.ts"
 import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, QueueRefused, REF_FIELDS } from "#runtime/execution/tools.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
-import { newFile, type PendingFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
-import { type NotJson, toPlainObject } from "#runtime/store/json.ts"
-import {
-  type ClientMessage,
-  type QueuedMessage,
-  type QueueEntry,
-  SecretInValue,
-  ValueNotJson,
-} from "#runtime/store/model.ts"
+import { newFile, pendingRef, safeMimeType } from "#runtime/store/FileStore.ts"
+import type { PendingFile } from "#runtime/store/FileStore.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
+import type { NotJson } from "#runtime/store/json.ts"
+import { SecretInValue, ValueNotJson } from "#runtime/store/model.ts"
+import type { ClientMessage, QueuedMessage, QueueEntry } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -23,7 +20,10 @@ export class SecretInArguments extends Data.TaggedError("SecretInArguments") {
 }
 
 // Rules 23 and 44: the runtime's own account of where a message from code came from. It never comes from input.
-export type Provenance = { readonly subagent_id?: string; readonly forwarded_from?: string }
+export interface Provenance {
+  readonly subagent_id?: string
+  readonly forwarded_from?: string
+}
 
 // Rule 50 and decision D2: the writer of a message that crosses to another thread. Its tree supplies the attachments,
 // and its live set with the rows it classifies at commit, by type or by these declared names, redacts the message.
@@ -82,13 +82,13 @@ export const plainMetadata = (metadata: object, secrets: ReadonlySet<string>) =>
   Result.mapError(toPlainObject(metadata), (found) => notJson("queued metadata", found, secrets))
 
 // Narrow recheck finding 2: a relayed message's own fields are read once, and a getter's error leaves redacted.
-export const plainFields = (input: object, keys: ReadonlyArray<string>, secrets: ReadonlySet<string>) => {
+export const plainFields = (input: object, keys: readonly string[], secrets: ReadonlySet<string>) => {
   const fields: Record<string, unknown> = {}
   for (const key of keys) {
     try {
       fields[key] = Reflect.get(input, key)
-    } catch (cause) {
-      const found = `a property that threw ${describeCause(cause, "a value that has no string form")}`
+    } catch (error) {
+      const found = `a property that threw ${describeCause(error, "a value that has no string form")}`
       return Result.fail(notJson("queued message", { path: `$.${key}`, found }, secrets))
     }
   }
@@ -100,16 +100,19 @@ export const attachmentFields = (item: unknown) =>
   Predicate.isObject(item) ? Object.fromEntries([...REF_FIELDS, "data"].map((key) => [key, item[key]])) : item
 
 // Only the snapshot decides between a reference and a new file.
-const attachmentsOf = (attachments: ReadonlyArray<unknown>, redact: (text: string) => string) => {
+const attachmentsOf = (attachments: readonly unknown[], redact: (text: string) => string) => {
   const refs: AttachmentRef[] = []
   const pending: PendingFile[] = []
   for (const snapshot of attachments) {
     const ref = projectAttachment(snapshot, redact)
     const file = ref ? undefined : newFile(snapshot)
-    if (ref) refs.push(ref)
-    else if (file === undefined) return "takes attachments that are file references or new files"
-    else if (Result.isFailure(file)) return redact(`cannot store ${file.failure.problem}`)
-    else {
+    if (ref) {
+      refs.push(ref)
+    } else if (file === undefined) {
+      return "takes attachments that are file references or new files"
+    } else if (Result.isFailure(file)) {
+      return redact(`cannot store ${file.failure.problem}`)
+    } else {
       const typed = { ...file.success, mimeType: safeMimeType(file.success.mimeType, redact) }
       pending.push(typed)
       refs.push({ ...pendingRef(typed), name: redact(typed.name) })
@@ -126,15 +129,29 @@ const queueRefused = (problem: string) => new QueueRefused({ message: `queueMess
 // A create's first entry, which commits in the create's own transaction, applies it too (rule 17).
 const codeSnapshot = (input: unknown, secrets: ReadonlySet<string>) =>
   Effect.gen(function* () {
-    if (!Predicate.isObject(input)) return yield* queueRefused("takes an object with a role and content")
+    if (!Predicate.isObject(input)) {
+      return yield* queueRefused("takes an object with a role and content")
+    }
     const { role, content, silent, metadata, attachments = [] } = input as Record<string, unknown>
-    if (role !== "user" && role !== "assistant") return yield* queueRefused("takes the role user or assistant")
-    if (typeof content !== "string") return yield* queueRefused("takes content that is a string")
-    if (silent !== undefined && typeof silent !== "boolean") return yield* queueRefused("takes silent as a boolean")
-    if (metadata !== undefined && !isRecord(metadata)) return yield* queueRefused("takes metadata as an object")
-    if (!Array.isArray(attachments)) return yield* queueRefused("takes attachments as an array")
+    if (role !== "user" && role !== "assistant") {
+      return yield* queueRefused("takes the role user or assistant")
+    }
+    if (typeof content !== "string") {
+      return yield* queueRefused("takes content that is a string")
+    }
+    if (silent !== undefined && typeof silent !== "boolean") {
+      return yield* queueRefused("takes silent as a boolean")
+    }
+    if (metadata !== undefined && !isRecord(metadata)) {
+      return yield* queueRefused("takes metadata as an object")
+    }
+    if (!Array.isArray(attachments)) {
+      return yield* queueRefused("takes attachments as an array")
+    }
     const plain = metadata === undefined ? Result.succeed(undefined) : toPlainObject(metadata)
-    if (Result.isFailure(plain)) return yield* notJson("queued metadata", plain.failure, secrets)
+    if (Result.isFailure(plain)) {
+      return yield* notJson("queued metadata", plain.failure, secrets)
+    }
     const items = Array.from({ length: attachments.length }, (_, index) => attachmentFields(attachments[index]))
     const snapshot: CodeSnapshot = { role, content, silent, metadata: plain.success }
     return { snapshot, items }
@@ -167,11 +184,17 @@ const crossingMessage = (
 
 // The selectors of a relayed message's attachments in the writer's tree, each path as given and in its canonical form.
 // An item that carries data selects nothing, and the crossing refuses it as inline (decision D1).
-const selectors = (items: ReadonlyArray<unknown>) =>
+const selectors = (items: readonly unknown[]) =>
   items.flatMap((item) => {
-    const given =
-      typeof item === "string" ? item : Predicate.isObject(item) && item.data === undefined ? item.path : undefined
-    if (typeof given !== "string") return []
+    let given: unknown
+    if (typeof item === "string") {
+      given = item
+    } else if (Predicate.isObject(item) && item.data === undefined) {
+      given = item.path
+    }
+    if (typeof given !== "string") {
+      return []
+    }
     const canonical = toFilePath(given)
     return Result.isSuccess(canonical) ? [given, canonical.success] : [given]
   })
@@ -187,7 +210,7 @@ interface CodeSnapshot {
 // after, so a live set that holds a key or the reference cannot redact it.
 const messageOf =
   ({ role, content, silent, metadata }: CodeSnapshot, provenance: Provenance) =>
-  (redact: (text: string) => string, refs: ReadonlyArray<AttachmentRef> = []): QueuedMessage => {
+  (redact: (text: string) => string, refs: readonly AttachmentRef[] = []): QueuedMessage => {
     const trusted = Object.entries(provenance).filter(
       (field): field is [string, string] => typeof field[1] === "string",
     )
@@ -210,7 +233,7 @@ const messageOf =
 // (fix round 1, blocker 1), so the entry here only holds the live set's version.
 const codePolicy = (
   snapshot: CodeSnapshot,
-  attachments: ReadonlyArray<unknown>,
+  attachments: readonly unknown[],
   secrets: ReadonlySet<string>,
   provenance: Provenance,
   writer: Writer | undefined,
@@ -223,7 +246,9 @@ const codePolicy = (
     return Effect.succeed({ entry: { kind: "message", message: message(redact) }, files: [], crossing, redact })
   }
   const files = attachmentsOf(attachments, redact)
-  if (typeof files === "string") return Effect.fail(queueRefused(files))
+  if (typeof files === "string") {
+    return Effect.fail(queueRefused(files))
+  }
   return Effect.succeed({
     entry: { kind: "message", message: message(redact, files.refs) },
     files: files.pending,
@@ -236,14 +261,17 @@ const codePolicy = (
 const toolEntry = (admission: Extract<Admission, { kind: "tool" }>, secrets: ReadonlySet<string>) =>
   Effect.gen(function* () {
     const plain = toPlainObject(admission.args === undefined ? {} : admission.args)
-    if (Result.isFailure(plain)) return yield* notJson("queued arguments", plain.failure, secrets)
+    if (Result.isFailure(plain)) {
+      return yield* notJson("queued arguments", plain.failure, secrets)
+    }
     const args = plain.success
     const { target, side, toolName = target.qualifiedName } = admission
     const entry = { kind: "tool", toolName: target.qualifiedName, toolKind: target.kind, args, side } as const
     // Rule C36 and R2: only a crossing's transaction reads a full set. It checks the name as given and as resolved first.
     return (full?: ReadonlySet<string>): Effect.Effect<Admitted, SecretInArguments | SecretInValue> => {
-      if (full !== undefined && holdsSecret(full, undefined, toolName, target.qualifiedName))
+      if (full !== undefined && holdsSecret(full, undefined, toolName, target.qualifiedName)) {
         return Effect.fail(new SecretInValue())
+      }
       const set = full ?? secrets
       return holdsSecret(set, args)
         ? Effect.fail(new SecretInArguments())
@@ -272,11 +300,15 @@ export const admissionPolicy = (
   admission: Admission,
   secrets: ReadonlySet<string>,
 ): Effect.Effect<Policy, QueueRefused | ValueNotJson> => {
-  if (admission.kind === "tool") return toolEntry(admission, secrets)
-  if (admission.kind === "message" && admission.author === "code")
+  if (admission.kind === "tool") {
+    return toolEntry(admission, secrets)
+  }
+  if (admission.kind === "message" && admission.author === "code") {
     return crossingMessage(admission.input, secrets, admission.provenance, admission.crossing)
-  if (admission.kind === "message" && admission.author === "client")
+  }
+  if (admission.kind === "message" && admission.author === "client") {
     return Effect.succeed(clientPolicy(admission, secrets))
+  }
   const entry: QueueEntry =
     admission.kind === "agent"
       ? { kind: "agent", agentName: admission.agentName }

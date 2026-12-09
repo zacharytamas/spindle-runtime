@@ -1,8 +1,10 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { type Database, json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import { json, nowMicros, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { external } from "#runtime/store/model.ts"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import {
   openRequestFiles,
   openRequestScope,
@@ -22,10 +24,10 @@ export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", 
 // One edge of a create's graph: its relationship names from the creating parent, the side that declares the last one,
 // the qualified agent it creates, and the names it transfers.
 export interface RequestEdge {
-  readonly path: ReadonlyArray<string>
+  readonly path: readonly string[]
   readonly side: "a" | "b"
   readonly target: string
-  readonly names: ReadonlyArray<string>
+  readonly names: readonly string[]
 }
 
 type Record_ = Readonly<Record<string, string>> | undefined
@@ -34,7 +36,7 @@ type Part = (typeof PARTS)[number]
 
 // The refused call's scope: the handoff entry, prompt and tool entry records it read, and its graph.
 export interface RequestScope extends Readonly<Record<Part, Record_>> {
-  readonly edges: ReadonlyArray<RequestEdge>
+  readonly edges: readonly RequestEdge[]
 }
 
 export interface NewRequest {
@@ -47,7 +49,7 @@ export interface NewRequest {
   readonly input: Readonly<Record<string, unknown>>
   readonly validated: Readonly<Record<string, unknown>>
   // Fix round 1, F8: the attachment selector as the caller named it, which the row keeps sealed.
-  readonly files: ReadonlyArray<unknown>
+  readonly files: readonly unknown[]
 }
 
 export interface EnvRequest extends Omit<NewRequest, "input"> {
@@ -115,7 +117,7 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
   })
 
 // The brief's one-edge seed names no target, and the row's target is the direct edge's.
-const edgesOf = (row: RequestRow, edges: ReadonlyArray<Omit<RequestEdge, "target"> & { target?: string }>) =>
+const edgesOf = (row: RequestRow, edges: readonly (Omit<RequestEdge, "target"> & { target?: string })[]) =>
   edges.map((edge) => ({ ...edge, target: edge.target ?? (edge.path.length === 1 ? row.target : "") }))
 
 const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
@@ -160,7 +162,9 @@ export const endRequests = (sql: SqlClient, threadId: string, flowId?: string) =
 // Fix round 1, F2: a loss ends the lost flow's requests even when it closes the session, and leaves those of another flow
 // or of the parent at rest. Any other closing settlement ends them all.
 export const endSettled = (sql: SqlClient, threadId: string, flowId: string | null, closed: boolean, lost: boolean) => {
-  if (lost) return flowId === null ? Effect.void : endRequests(sql, threadId, flowId)
+  if (lost) {
+    return flowId === null ? Effect.void : endRequests(sql, threadId, flowId)
+  }
   return closed ? endRequests(sql, threadId) : Effect.void
 }
 
@@ -172,13 +176,19 @@ const standing = (sql: SqlClient, parentId: string, id: string) =>
   Effect.gen(function* () {
     const now = yield* nowMicros
     const row = yield* rowOf(sql, parentId, id)
-    if (row === undefined) return "unknown" as Ended
+    if (row === undefined) {
+      return "unknown" as Ended
+    }
     const late = now >= row.expires_at
-    if (row.status !== "pending") return (row.status === "expired" && late ? "expired" : "conflict") as Ended
+    if (row.status !== "pending") {
+      return (row.status === "expired" && late ? "expired" : "conflict") as Ended
+    }
     const [parent] = yield* sql<{ agent_id: Text; terminated_at: number | null }>`
       SELECT ${sql.literal(textColumn("agent_id"))}, terminated_at FROM threads WHERE id = ${parentId}`
     const changed = parent === undefined || parent.terminated_at !== null || text(parent.agent_id) !== row.owner_agent
-    if (!late && !changed) return decode(sql, row)
+    if (!late && !changed) {
+      return decode(sql, row)
+    }
     yield* end(sql, sql.and([sql`id = ${id}`]))
     return (late ? "expired" : "conflict") as Ended
   })
@@ -226,7 +236,9 @@ const describeRequest = ({ sql }: Database) =>
       dry: ((request: EnvRequest, sql: SqlClient) => Effect.Effect<A | undefined, E, R>) | undefined,
     ) {
       const found = yield* standing(sql, parentId, id)
-      if (typeof found === "string") return found
+      if (typeof found === "string") {
+        return found
+      }
       const names = dry && (yield* rolledBack(sql, dry(found, sql)))
       return names ?? (yield* ended(sql, id))
     },
@@ -249,9 +261,15 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
         | undefined,
     ) {
       const found = yield* standing(sql, parentId, id)
-      if (typeof found === "string") return found
-      if (values === undefined) return yield* new InvalidValues()
-      if (plan === undefined) return yield* ended(sql, id)
+      if (typeof found === "string") {
+        return found
+      }
+      if (values === undefined) {
+        return yield* new InvalidValues()
+      }
+      if (plan === undefined) {
+        return yield* ended(sql, id)
+      }
       // Fix round 1, F5: a value already staged counts as given, as GET counts it, so the answer is the merged map.
       const answer = { ...Object.fromEntries(found.staged ?? []), ...values }
       yield* sql`UPDATE env_requests SET sealed_values = ${sealRequestValues(sql, id, answer)} WHERE id = ${id}`
@@ -259,9 +277,13 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
       const { policy, wait, accepts, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
-      if (!(yield* rolledBack(sql, bound(sql)))) return yield* ended(sql, id)
+      if (!(yield* rolledBack(sql, bound(sql)))) {
+        return yield* ended(sql, id)
+      }
       const created = yield* create(parentId, policy, external, wait)
-      if (!accepts()) return yield* new InvalidValues()
+      if (!accepts()) {
+        return yield* new InvalidValues()
+      }
       yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`
       return created
     },

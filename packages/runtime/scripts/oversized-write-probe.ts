@@ -18,9 +18,12 @@ import { layer } from "#runtime/store/sqlite.ts"
 // Run it in a fresh process for each input, so that the peak RSS the tool measures belongs to its one write.
 const { values } = parseArgs({ options: { input: { type: "string" }, context: { type: "string" } } })
 const { input, context } = values
-if (input !== "buffer" && input !== "uint8" && input !== "dataview")
+if (input !== "buffer" && input !== "uint8" && input !== "dataview") {
   throw new Error("--input takes buffer|uint8|dataview")
-if (context !== "rest" && context !== "tool") throw new Error("--context takes rest|tool")
+}
+if (context !== "rest" && context !== "tool") {
+  throw new Error("--context takes rest|tool")
+}
 process.env.SPINDLE_OVERSIZED_INPUT = input
 const project = path.join(import.meta.dirname, "../../conformance/fixtures/files")
 
@@ -29,7 +32,9 @@ const result = await Effect.runPromise(
     const thread = yield* createThread("assistant")
     if (context === "rest") {
       const tool = yield* lookup("tool", "oversized_write", undefined)
-      if (!isFunctionTool(tool)) return yield* Effect.die("the files fixture has no oversized_write tool")
+      if (!isFunctionTool(tool)) {
+        return yield* Effect.die("the files fixture has no oversized_write tool")
+      }
       const state = yield* stateAtRest(thread.id)
       return readResult(yield* Effect.promise(() => tool.value.execute(state)))?.result
     }
@@ -46,5 +51,7 @@ const result = await Effect.runPromise(
     ),
   ),
 )
-if (typeof result !== "string") throw new Error("oversized_write returned no result")
+if (typeof result !== "string") {
+  throw new TypeError("oversized_write returned no result")
+}
 console.log(result)

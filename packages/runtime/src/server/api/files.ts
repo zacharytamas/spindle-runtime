@@ -11,7 +11,7 @@ class FileReadRefused extends Data.TaggedError("FileReadRefused")<{
 }> {}
 
 // Client API design note rule 20: a browser that opened one of these types inline would run it, so it is downloaded.
-const ACTIVE = ["text/html", "image/svg+xml", "application/xhtml+xml"]
+const ACTIVE = new Set(["text/html", "image/svg+xml", "application/xhtml+xml"])
 const essence = (type: string) => (type.split(";")[0] ?? "").trim().toLowerCase()
 
 class FileTimedOut extends Data.TaggedError("FileTimedOut") {}
@@ -46,19 +46,23 @@ const deadlined = <E, R>(
 // the root's included, answer 404.
 export const fileRead = Effect.fnUntraced(function* (threadId: string, tail: string, deadline: bigint) {
   const path = Result.getOrUndefined(toFilePath(`/${tail}`))
-  if (path === undefined) return yield* new FileReadRefused({ code: "invalid_path" })
+  if (path === undefined) {
+    return yield* new FileReadRefused({ code: "invalid_path" })
+  }
   const files = yield* FileStore
   const opened = yield* files
     .openStream(threadId, path, external)
     .pipe(Effect.catchTag("FileRefused", () => Effect.succeed(null)))
-  if (opened === null) return yield* new FileReadRefused({ code: "file_not_found" })
+  if (opened === null) {
+    return yield* new FileReadRefused({ code: "file_not_found" })
+  }
   const project = yield* threadProjector(threadId)
   const read = (index: number) => files.readChunk(threadId, path, opened.contentId, index, external)
   const body = deadlined(opened.totalChunks, read, threadId, deadline)
   const headers = {
     "x-content-type-options": "nosniff",
     "content-security-policy": "sandbox",
-    ...(ACTIVE.includes(essence(opened.mimeType)) && { "content-disposition": "attachment" }),
+    ...(ACTIVE.has(essence(opened.mimeType)) && { "content-disposition": "attachment" }),
   }
   return HttpServerResponse.stream(body, { status: 200, contentType: project.mimeType(opened.mimeType), headers })
 })

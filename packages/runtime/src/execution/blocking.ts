@@ -2,9 +2,12 @@ import { Clock, Effect } from "effect"
 import { chainExpired } from "#runtime/execution/abort-link.ts"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
-import { type Chain, FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
-import { type NewWait, SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { type Answer, terminatedText, type WaitSnapshot } from "#runtime/store/waits.ts"
+import { FlowEnded, HandleExpired, originFlow } from "#runtime/store/model.ts"
+import type { Chain } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { NewWait } from "#runtime/store/SubagentStore.ts"
+import { terminatedText } from "#runtime/store/waits.ts"
+import type { Answer, WaitSnapshot } from "#runtime/store/waits.ts"
 
 // Design note section 7: the waiting invocation of a blocking subagent_create. The wait row is admitted with the
 // child's entry by the store, and answered by the child's settlement. This module observes it.
@@ -12,9 +15,11 @@ import { type Answer, terminatedText, type WaitSnapshot } from "#runtime/store/w
 // Rule 34: an observer sleeps until the supervisor's tick or a local settlement's commit wakes every observer.
 const sleepers = new Set<() => void>()
 export const wakeWaits = () => {
-  for (const wake of [...sleepers]) wake()
+  for (const wake of [...sleepers]) {
+    wake()
+  }
 }
-const nextWake = Effect.callback<void>((resume) => {
+const nextWake: Effect.Effect<void> = Effect.callback((resume) => {
   const wake = () => {
     sleepers.delete(wake)
     resume(Effect.void)
@@ -27,7 +32,7 @@ const nextWake = Effect.callback<void>((resume) => {
 
 // Ownership decision 5 and review R1: the child of each wait observed in this process, which a command's human ask reads.
 // Quality review, finding 6: and the permits that stops gave the wait to start its child, which end with the wait.
-const observed = new Map<string, { readonly child: string; readonly permits: Array<() => void> }>()
+const observed = new Map<string, { readonly child: string; readonly permits: (() => void)[] }>()
 export const localWaits = (): ReadonlySet<string> => new Set(Array.from(observed.values(), (wait) => wait.child))
 
 // Recheck blocker 2: a wait is local from its commit, before its child is woken, so a stop that arrived while the call
@@ -38,7 +43,9 @@ export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.E
     () => effect,
     () =>
       Effect.sync(() => {
-        for (const release of observed.get(wait.waitId)?.permits ?? []) release()
+        for (const release of observed.get(wait.waitId)?.permits ?? []) {
+          release()
+        }
         observed.delete(wait.waitId)
       }),
   )
@@ -47,7 +54,9 @@ export const watching = <A, E, R>(wait: NewWait, child: string, effect: Effect.E
 export const permitWaits = (permit: (child: string) => (() => void) | undefined) => {
   for (const wait of observed.values()) {
     const release = permit(wait.child)
-    if (release) wait.permits.push(release)
+    if (release) {
+      wait.permits.push(release)
+    }
   }
 }
 
@@ -57,9 +66,13 @@ export const awaitedStart = (child: string) =>
   Effect.gen(function* () {
     const store = yield* SubagentStore
     for (const [waitId, { child: observedChild }] of [...observed]) {
-      if (observedChild !== child) continue
+      if (observedChild !== child) {
+        continue
+      }
       const seen = yield* store.waitSnapshot(waitId, child)
-      if (seen !== undefined && seen.answer === undefined) return true
+      if (seen !== undefined && seen.answer === undefined) {
+        return true
+      }
     }
     return false
   })
@@ -92,9 +105,15 @@ const stalledText = (child: string, seen: WaitSnapshot) =>
 // Rule 36: an answer wins. An unanswered wait holds until its entry is taken, then while the session its entry joined is
 // open and the child's subtree is live. A failed delivery is an answer its quarantine wrote (review R6).
 const endOf = (child: string, seen: WaitSnapshot): Answer | undefined => {
-  if (seen.answer) return seen.answer
-  if (seen.terminated) return { outcome: "failure", result: terminatedText(child) }
-  if (seen.bound === null || (seen.session === seen.bound && seen.live)) return undefined
+  if (seen.answer) {
+    return seen.answer
+  }
+  if (seen.terminated) {
+    return { outcome: "failure", result: terminatedText(child) }
+  }
+  if (seen.bound === null || (seen.session === seen.bound && seen.live)) {
+    return undefined
+  }
   return { outcome: "failure", result: stalledText(child, seen) }
 }
 
@@ -123,9 +142,13 @@ const observe = (context: ToolContext, wait: NewWait, child: string) =>
       }
       const seen = yield* store.waitSnapshot(wait.waitId, child)
       // Only the flow's settlement or recovery deletes the row of a call that is still waiting.
-      if (seen === undefined) return yield* new FlowEnded({ threadId: context.thread.id, flowId, why: "superseded" })
+      if (seen === undefined) {
+        return yield* new FlowEnded({ threadId: context.thread.id, flowId, why: "superseded" })
+      }
       const answer = endOf(child, seen)
-      if (answer) return answer
+      if (answer) {
+        return answer
+      }
       yield* pause(context.deadlineNanos)
     }
   })
@@ -149,10 +172,15 @@ export const awaitAnswer = (context: ToolContext, wait: NewWait, child: string) 
       (release) => Effect.sync(release),
     )
     const { flowId, call } = wait.origin
-    if (call !== undefined) return resultOf(answer)
-    if (!(yield* (yield* SubagentStore).acknowledgeWait(wait.waitId, context.thread.id, flowId)))
+    if (call !== undefined) {
+      return resultOf(answer)
+    }
+    if (!(yield* (yield* SubagentStore).acknowledgeWait(wait.waitId, context.thread.id, flowId))) {
       return yield* new FlowEnded({ threadId: context.thread.id, flowId, why: "superseded" })
+    }
     // Review R3: a deadline can pass while the acknowledgement waits for the write lock, and expired code gets nothing.
-    if (expired(context)) return yield* new HandleExpired()
+    if (expired(context)) {
+      return yield* new HandleExpired()
+    }
     return resultOf(answer)
   })

@@ -1,9 +1,10 @@
 import type { ThreadEndpointAuth } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { type Kind, namespaceOf } from "#runtime/registry/definition.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Kind } from "#runtime/registry/definition.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { controllerContext, converted } from "#runtime/server/controller.ts"
@@ -20,16 +21,17 @@ export interface Invocation {
   readonly token: Callback
 }
 
-class NotResponse extends Error {}
+class NotResponse extends Data.TaggedError("NotResponse") {}
 
 const asResponse = (value: unknown) => {
-  if (value instanceof Response) return value
+  if (value instanceof Response) {
+    return value
+  }
   throw new NotResponse()
 }
 
 // Starts the package code when the caller waits for it. A synchronous throw rejects like an asynchronous one.
-const settle = (call: () => unknown, convert: (value: unknown) => Response) => () =>
-  new Promise<unknown>((resolve) => resolve(call())).then(convert)
+const settle = (call: () => unknown, convert: (value: unknown) => Response) => async () => convert(await call())
 
 const namesOf = ({ definitions }: Registry["Service"], kind: Kind) => [
   ...new Set(definitions.filter((d) => d.kind === kind && Object.hasOwn(d, "value")).map((d) => d.qualifiedName)),
@@ -44,7 +46,9 @@ export const invoke = Effect.fnUntraced(function* ({ endpoint, request, thread, 
   const secrets = new Set(classified)
   const options = { learn: true, callback: token, secrets, namespace: namespaceOf(endpoint) }
   const { state } = yield* atRest(thread, control, options)
-  if (!endpoint.controller) return settle(() => endpoint.value(request, state, params, auth), asResponse)
+  if (!endpoint.controller) {
+    return settle(() => endpoint.value(request, state, params, auth), asResponse)
+  }
   const registry = yield* Registry
   const names = {
     agentNames: namesOf(registry, "agent"),

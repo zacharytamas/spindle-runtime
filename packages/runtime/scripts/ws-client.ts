@@ -30,17 +30,27 @@ let head: string | undefined
 // Reads every whole frame in received. A server frame is never masked.
 const readFrames = () => {
   for (;;) {
-    if (received.length < 2) return
+    if (received.length < 2) {
+      return
+    }
     const opcode = (received[0] ?? 0) & 0x0f
     let size = (received[1] ?? 0) & 0x7f
     let start = 2
-    if (size === 126) [size, start] = [received.length < 4 ? Infinity : received.readUInt16BE(2), 4]
-    else if (size === 127) [size, start] = [received.length < 10 ? Infinity : Number(received.readBigUInt64BE(2)), 10]
-    if (received.length < start + size) return
+    if (size === 126) {
+      ;[size, start] = [received.length < 4 ? Infinity : received.readUInt16BE(2), 4]
+    } else if (size === 127) {
+      ;[size, start] = [received.length < 10 ? Infinity : Number(received.readBigUInt64BE(2)), 10]
+    }
+    if (received.length < start + size) {
+      return
+    }
     const payload = received.subarray(start, start + size)
     received = received.subarray(start + size)
-    if (opcode === 8) print({ op: "frame", opcode, code: payload.length >= 2 ? payload.readUInt16BE(0) : null })
-    else print({ op: "frame", opcode, text: payload.toString("utf8") })
+    if (opcode === 8) {
+      print({ op: "frame", opcode, code: payload.length >= 2 ? payload.readUInt16BE(0) : null })
+    } else {
+      print({ op: "frame", opcode, text: payload.toString("utf8") })
+    }
   }
 }
 
@@ -49,14 +59,20 @@ socket.on("data", (chunk) => {
   received = Buffer.concat([received, chunk])
   if (head === undefined) {
     const end = received.indexOf("\r\n\r\n")
-    if (end < 0) return
+    if (end === -1) {
+      return
+    }
     head = received.subarray(0, end).toString("latin1")
     received = received.subarray(end + 4)
     print({ op: "head", head })
   }
-  if (head.startsWith("HTTP/1.1 101 ")) readFrames()
+  if (head.startsWith("HTTP/1.1 101 ")) {
+    readFrames()
+  }
 })
-socket.on("error", () => {})
+socket.on("error", () => {
+  // The close event that follows reports the disconnect.
+})
 socket.on("close", () => {
   print({ op: "closed", rest: head?.startsWith("HTTP/1.1 101 ") ? "" : received.toString("latin1") })
   // Exiting would drop output that a pipe has not taken yet, so the process ends once nothing holds it.
@@ -67,13 +83,18 @@ socket.on("close", () => {
 const commands = createInterface({ input: process.stdin })
 commands.on("line", (line) => {
   const command = JSON.parse(line)
-  if (command.op === "write") socket.write(Buffer.from(command.bytes, "base64"))
-  else if (command.op === "text") socket.write(frame(Buffer.from(command.data, "utf8")))
-  else if (command.op === "pause") {
+  if (command.op === "write") {
+    socket.write(Buffer.from(command.bytes, "base64"))
+  } else if (command.op === "text") {
+    socket.write(frame(Buffer.from(command.data, "utf8")))
+  } else if (command.op === "pause") {
     socket.pause()
     print({ op: "paused" })
-  } else if (command.op === "resume") socket.resume()
-  else if (command.op === "count") print({ op: "count", bytes: socket.bytesRead })
+  } else if (command.op === "resume") {
+    socket.resume()
+  } else if (command.op === "count") {
+    print({ op: "count", bytes: socket.bytesRead })
+  }
 })
 process.stdin.on("end", () => socket.destroy())
 setTimeout(() => socket.destroy(), Number(limitMs)).unref()

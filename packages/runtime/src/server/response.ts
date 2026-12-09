@@ -9,9 +9,11 @@ import { Headers, HttpServerResponse } from "effect/http"
 // combined value that the package's Headers holds.
 const fieldsOf = (headers: globalThis.Headers): Headers.Headers => {
   const pairs = [...headers]
-  const record: Record<string, string | ReadonlyArray<string>> = Object.fromEntries(pairs)
+  const record: Record<string, string | readonly string[]> = Object.fromEntries(pairs)
   const cookies = headers.getSetCookie()
-  if (cookies.length > 0) record["set-cookie"] = cookies
+  if (cookies.length > 0) {
+    record["set-cookie"] = cookies
+  }
   Object.defineProperty(record, Symbol.iterator, { value: () => pairs[Symbol.iterator]() })
   // shortcut: an array value is outside Effect's Headers type, upgrade when Effect's Headers holds repeated fields.
   return Headers.fromRecordUnsafe(record as Record<string, string>)

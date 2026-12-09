@@ -1,7 +1,8 @@
 import { Clock, Context, Data, Effect, Layer, Schedule } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { type Database, database, marked } from "#runtime/store/database.ts"
+import { database, marked } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
@@ -92,8 +93,9 @@ const moveRecord = (sql: SqlClient) =>
         AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
       const names = new Set(tables.map((table) => table.name))
       const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
-      if (older && !names.has("spindle_schema_migrations"))
+      if (older && !names.has("spindle_schema_migrations")) {
         yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
+      }
     }),
   )
 
@@ -113,10 +115,14 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
 const scrub = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`
-    if (binding?.scrubbed !== 0) return
+    if (binding?.scrubbed !== 0) {
+      return
+    }
     yield* sql`VACUUM`
     const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
-    if (checkpoint?.busy !== 0) return yield* new ScrubUnfinished()
+    if (checkpoint?.busy !== 0) {
+      return yield* new ScrubUnfinished()
+    }
     yield* sql`UPDATE binding SET scrubbed = 1`
   })
 

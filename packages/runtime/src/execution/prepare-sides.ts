@@ -2,30 +2,33 @@ import { Effect, Predicate, Result } from "effect"
 import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { promptScope } from "#runtime/execution/assemble.ts"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import { learnDefaults, learnVariable, registerVariables, type Secrets, variablesOf } from "#runtime/execution/env.ts"
+import { learnDefaults, learnVariable, registerVariables, variablesOf } from "#runtime/execution/env.ts"
+import type { Secrets } from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import {
-  type AgentSides,
-  type AutomatedSide,
-  type DeclaredAgent,
-  type DeclaredPrompt,
-  type DeclaredTool,
-  type DeclaredTurn,
   isDeclaredAgent,
   isDeclaredModel,
   isDeclaredPrompt,
   isFunctionTool,
-  type Loaded,
   lookup,
   lookupAssignedRaw,
   lookupCallable,
   lookupRaw,
-  type PromptSideValue,
   preparePrompt,
   prepareSideValue,
   requiredToolsProblem,
   SetupError,
-  type ToolEntry,
+} from "#runtime/execution/turn.ts"
+import type {
+  AgentSides,
+  AutomatedSide,
+  DeclaredAgent,
+  DeclaredPrompt,
+  DeclaredTool,
+  DeclaredTurn,
+  Loaded,
+  PromptSideValue,
+  ToolEntry,
 } from "#runtime/execution/turn.ts"
 import { resolveConfig } from "#runtime/providers/config.ts"
 import type { Thread } from "#runtime/store/model.ts"
@@ -37,7 +40,9 @@ export const promptSecrets = (turn: DeclaredTurn, shared: Secrets): Secrets => {
   const local = { ...shared, declaredText: new Set<string>() }
   registerVariables(local, variablesOf(turn.prompt.value.variables))
   for (const { tool } of turn.tools.values()) {
-    if (isFunctionTool(tool)) registerVariables(local, variablesOf(tool.value.variables))
+    if (isFunctionTool(tool)) {
+      registerVariables(local, variablesOf(tool.value.variables))
+    }
   }
   return local
 }
@@ -47,9 +52,13 @@ const secretScopes = (turn: DeclaredTurn, shared: Secrets) => {
   return [
     { secrets: local, scope: promptScope(turn), variables: variablesOf(turn.prompt.value.variables) },
     ...[...turn.tools.values()].flatMap(({ tool, entry }) => {
-      if (tool.kind === "agent") return []
+      if (tool.kind === "agent") {
+        return []
+      }
       const variables = variablesOf(tool.value.variables)
-      if (isFunctionTool(tool)) return [{ secrets: local, scope: scopeFor(turn, entry), variables }]
+      if (isFunctionTool(tool)) {
+        return [{ secrets: local, scope: scopeFor(turn, entry), variables }]
+      }
       const child = { ...shared, declaredText: new Set<string>() }
       registerVariables(child, variables)
       return [
@@ -72,13 +81,20 @@ const learnPromptSecrets = Effect.fnUntraced(function* (
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
-  for (const { model } of prompts)
-    if (model) yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
-  if (!prompts.length) learnDefaults(secrets, { agent: agent.value.env, toolEntry: entryEnv, prompt: undefined })
+  for (const { model } of prompts) {
+    if (model) {
+      yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
+    }
+  }
+  if (!prompts.length) {
+    learnDefaults(secrets, { agent: agent.value.env, toolEntry: entryEnv, prompt: undefined })
+  }
   for (const { secrets: local, variables, scope } of scopes) {
     learnDefaults(local, scope)
     const names = new Set([...secrets.names, ...variables.map((variable) => variable.name)])
-    for (const name of names) yield* learnVariable(scope, name, local)
+    for (const name of names) {
+      yield* learnVariable(scope, name, local)
+    }
   }
 })
 
@@ -96,7 +112,9 @@ export const preparePromptTool = Effect.fnUntraced(function* (
   const secrets = promptSecrets(turn, shared)
   yield* learnPromptSecrets([turn], secrets, owner.agent)
   const problem = requiredToolsProblem(turn)
-  if (problem) return yield* problem
+  if (problem) {
+    return yield* problem
+  }
   return { turn, secrets }
 })
 
@@ -108,16 +126,22 @@ export const learnSideSecrets = Effect.fnUntraced(function* (
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   for (const turn of prompts) {
-    for (const name of promptSecrets(turn, secrets).declaredText) secrets.agentText.add(name)
+    for (const name of promptSecrets(turn, secrets).declaredText) {
+      secrets.agentText.add(name)
+    }
   }
   yield* learnPromptSecrets(prompts, secrets, agent, entryEnv)
 })
 
 const lookupDeclaredCallable = Effect.fnUntraced(function* (name: string, from: Loaded<DeclaredPrompt>) {
   const tool = yield* lookup("tool", name, from)
-  if (isFunctionTool(tool)) return tool
+  if (isFunctionTool(tool)) {
+    return tool
+  }
   const prompt = yield* lookupRaw("prompt", name, from)
-  if (prompt !== undefined && isDeclaredPrompt(prompt)) return prompt
+  if (prompt !== undefined && isDeclaredPrompt(prompt)) {
+    return prompt
+  }
   const agent = yield* lookupRaw("agent", name, from)
   return agent !== undefined && isDeclaredAgent(agent) ? agent : undefined
 })
@@ -132,10 +156,16 @@ export const declaredPromptTurn = Effect.fnUntraced(function* (
   const model = rawModel !== undefined && isDeclaredModel(rawModel) ? rawModel : undefined
   const tools = new Map<string, { readonly tool: DeclaredTool; readonly entry: ToolEntry | undefined }>()
   for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-    const name: unknown = typeof entry === "string" ? entry : Predicate.isObject(entry) ? entry.name : undefined
+    let name: unknown
+    if (typeof entry === "string") {
+      name = entry
+    } else if (Predicate.isObject(entry)) {
+      ;({ name } = entry)
+    }
     const tool = typeof name === "string" ? yield* lookupDeclaredCallable(name, prompt) : undefined
-    if (tool && !tools.has(tool.name))
+    if (tool && !tools.has(tool.name)) {
       tools.set(tool.name, { tool, entry: typeof entry === "string" ? undefined : (entry as ToolEntry) })
+    }
   }
   return { kind: "prompt", agent, ...(entryEnv && { entryEnv }), prompt, model, tools } satisfies DeclaredTurn
 })
@@ -147,11 +177,15 @@ export const declaredSides = Effect.fnUntraced(function* (
   agent: Loaded<DeclaredAgent, "agent">,
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
-  const turns: Array<DeclaredTurn> = []
+  const turns: DeclaredTurn[] = []
   for (const config of [agent.value.sideA, agent.value.sideB]) {
-    if (!Predicate.isObject(config) || typeof config.prompt !== "string") continue
+    if (!Predicate.isObject(config) || typeof config.prompt !== "string") {
+      continue
+    }
     const prompt = yield* lookupRaw("prompt", config.prompt, agent)
-    if (prompt === undefined || !isDeclaredPrompt(prompt)) continue
+    if (prompt === undefined || !isDeclaredPrompt(prompt)) {
+      continue
+    }
     turns.push(yield* declaredPromptTurn(agent, prompt, entryEnv))
   }
   return turns
@@ -170,7 +204,9 @@ export const prepareSides = Effect.fn("prepareSides")(function* (
   yield* learnSideSecrets(prompts, secrets, agent, entryEnv)
   for (const turn of prompts) {
     const problem = requiredToolsProblem(turn)
-    if (problem) return yield* problem
+    if (problem) {
+      return yield* problem
+    }
   }
   return { agent, a: yield* Effect.fromResult(a), b: yield* Effect.fromResult(b) } satisfies AgentSides
 })
@@ -181,7 +217,9 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
   name: string,
 ) {
   const reference = thread.handoffEntry
-  if (reference === null || name !== thread.agentId) return undefined
+  if (reference === null || name !== thread.agentId) {
+    return undefined
+  }
   const rawPrompt = yield* lookupAssignedRaw("prompt", reference.prompt)
   const prompt = rawPrompt !== undefined && isDeclaredPrompt(rawPrompt) ? rawPrompt : undefined
   const tools = Array.isArray(prompt?.value.tools) ? prompt.value.tools : []
@@ -190,9 +228,10 @@ export const handoffEntryEnv = Effect.fnUntraced(function* (
       candidate === reference.tool || (Predicate.isObject(candidate) && candidate.name === reference.tool),
   )
   const target = prompt !== undefined && entry !== undefined ? yield* lookupCallable(reference.tool, prompt) : undefined
-  if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId)
+  if (target?.kind !== "agent" || target.qualifiedName !== thread.agentId) {
     return yield* new SetupError({
       message: `Thread ${thread.id} was handed off by ${reference.prompt}'s entry for ${reference.tool}, which no longer exists`,
     })
+  }
   return Predicate.isString(entry) ? undefined : entry?.env
 })
