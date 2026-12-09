@@ -115,7 +115,10 @@ export const openDraft = Effect.fnUntraced(function* (record: Message, live: Rea
       return Effect.void
     }
     ended = true
-    return Effect.andThen(flush, frames.publish(threadId, { kind: "draft", message: { ...record, status: "failed" } }))
+    return Effect.andThen(
+      Effect.ignore(flush),
+      frames.publish(threadId, { kind: "draft", message: { ...record, status: "failed" } }),
+    )
   })
   yield* frames.publish(threadId, { kind: "draft", message: record })
   return {

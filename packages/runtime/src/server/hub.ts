@@ -235,12 +235,13 @@ export const makeHub = (createHooked: boolean) => {
     )
   }
   // An opening connection buffers every frame, so a message's end reaches it even when its filter withholds the record.
+  // One connection's send failure never aborts delivery to other connections or drops subsequent drained rows.
   const deliver = (threadId: string, frame: Frame) =>
     Effect.forEach(
       [...(threads.get(threadId) ?? [])],
       (connection) =>
         connection.send
-          ? write(connection, connection.send, frame, false)
+          ? Effect.ignore(write(connection, connection.send, frame, false))
           : Effect.sync(() => connection.buffer.push(frame)),
       { concurrency: 1, discard: true },
     )
