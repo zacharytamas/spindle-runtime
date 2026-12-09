@@ -27,14 +27,14 @@ const Response = Schema.Struct({
 // A script lists the model's responses in order. With repeat, the last response answers every later request. A byModel
 // list answers the requests whose model it names, so a parent and its children each keep their own order.
 const Responses = { responses: Schema.Array(Response), repeat: Schema.optionalKey(Schema.Boolean) }
-const Script = Schema.Struct({
+const ScriptSchema = Schema.Struct({
   ...Responses,
   byModel: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct(Responses))),
 })
-type Script = typeof Script.Type
+type Script = typeof ScriptSchema.Type
 type List = Pick<Script, "responses" | "repeat">
 
-export const decodeScript = Schema.decodeUnknownEffect(Schema.fromJsonString(Script))
+export const decodeScript = Schema.decodeUnknownEffect(Schema.fromJsonString(ScriptSchema))
 
 const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
 

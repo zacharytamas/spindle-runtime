@@ -13,8 +13,8 @@ const LedgerEntry = Schema.Struct({
   reason: Schema.String,
 })
 
-const Ledger = Schema.Record(Schema.String, LedgerEntry)
-export type Ledger = typeof Ledger.Type
+const LedgerSchema = Schema.Record(Schema.String, LedgerEntry)
+export type Ledger = typeof LedgerSchema.Type
 
 const Requirements = Schema.Array(Schema.Struct({ id: Schema.String }))
 
@@ -38,7 +38,7 @@ const decode =
       (error) => `${file}: ${error.message.replaceAll(/\s*\n\s*/gu, " ")}`,
     )
 
-export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "error" })
+export const decodeLedger = decode(LedgerSchema, "ledger.json", { onExcessProperty: "error" })
 
 export const duplicateKeys = (json: string): string[] => {
   const duplicates: string[] = []
