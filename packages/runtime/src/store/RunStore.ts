@@ -525,7 +525,9 @@ export const makeRunStore = (db: Database) => {
         : proposedFacts
       const now = yield* nowMicros
       if (!direct) {
-        yield* closeCalls(threadId, row.flow_id, closing, now)
+        // A stopped run's open calls were aborted, not failed. Lost and terminated texts still say what happened.
+        const repair = stopped && closing === CLOSING.failed ? CLOSING.aborted : closing
+        yield* closeCalls(threadId, row.flow_id, repair, now)
       }
       const next = transition(toStatus(row), event, now)
       if (next === undefined) {
