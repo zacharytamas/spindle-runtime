@@ -18,6 +18,7 @@ import {
 import { newSecrets } from "#runtime/execution/env.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { MAX_STREAMS, makeStreams } from "#runtime/server/connections.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/request.ts"
 import type { RequestOptions } from "#runtime/server/request.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
@@ -52,6 +53,15 @@ const serveFlags = {
     Flag.withDescription("The largest request body in bytes. The default is 16 MiB."),
     Flag.withDefault(MAX_BODY),
   ),
+  // Client API design note rule 29: open and pending streams, a positive whole number.
+  maxStreams: Flag.Int("max-streams").pipe(
+    Flag.filter(
+      (count) => count > 0,
+      () => "--max-streams takes a whole number of streams of 1 or more",
+    ),
+    Flag.withDescription("The most WebSocket streams open at once, pending handshakes included. The default is 1024."),
+    Flag.withDefault(MAX_STREAMS),
+  ),
   // M4-3b fix rounds 2 and 3: the deadline is whole milliseconds, at least one and few enough to count exactly, as every
   // duration flag is.
   endpointTimeout: secondsFlag("endpoint-timeout").pipe(
@@ -80,13 +90,22 @@ const prefixOf = (prefix: string) => {
 // Rules 1, 22 and 25: one process, one database, one supervisor that scans the whole file, and one listener. SIGTERM
 // stops accepting connections and lets in-flight requests finish within the request deadline, then applies the
 // orderly exit to every live run and drops the holder row, as the scope closes in reverse.
-const serving = (options: RequestOptions, listen: { readonly port: number; readonly host: string }) =>
+const serving = (
+  options: RequestOptions,
+  listen: { readonly port: number; readonly host: string },
+  maxStreams: number,
+) =>
   Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
     const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
-    const server = yield* Layer.build(HttpServerLive({ ...listen, gracefulShutdownTimeout: timeout }))
-    yield* HttpServer.serveEffect(requestApp(options)).pipe(Effect.provideContext(server))
+    // Client API design note rule 31: each control poll rechecks the keys that streams and tickets hold.
+    const streams = makeStreams(maxStreams)
+    yield* Effect.forkScoped(streams.poll)
+    // Rule 31: a client frame over 4 KiB closes its stream with 1009. Closing the server closes each stream with 1001.
+    const websocket = { maxPayload: 4096 }
+    const server = yield* Layer.build(HttpServerLive({ ...listen, gracefulShutdownTimeout: timeout, websocket }))
+    yield* HttpServer.serveEffect(requestApp({ ...options, streams })).pipe(Effect.provideContext(server))
     return HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address)
   })
 
@@ -136,9 +155,8 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
               Effect.provideService(Serving, true),
             )
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
-            const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
-              Effect.provideContext(services),
-            )
+            const listen = { port: args.port, host: args.host }
+            const address = yield* serving(options, listen, args.maxStreams).pipe(Effect.provideContext(services))
             yield* identify(`listening ${address}`)
             yield* Queue.take(yield* (yield* Terminations).listen)
             return Context.get(services, ThreadSupervisor).holderId

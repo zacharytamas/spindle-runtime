@@ -9,6 +9,7 @@ export type RuntimeRoute = Route & {
   readonly access: "authenticated"
   readonly runtime: "variables" | "thread" | "update" | "messages" | "message" | "file"
 }
+export type StreamRoute = Route & { readonly access: "authenticated"; readonly runtime: "stream" }
 
 const access = "authenticated"
 
@@ -54,8 +55,23 @@ const THREAD: RuntimeRoute = { method: "GET", pattern: [], key: "GET", access: "
 // Client API section 9: PATCH {prefix}/threads/{threadId}.
 const UPDATE: RuntimeRoute = { method: "PATCH", pattern: [], key: "PATCH", access: "authenticated", runtime: "update" }
 
-// Client API sections 5, 6, and 7: the routes directly below {prefix}, outside any thread. Each is authenticated.
-const CLIENT = { "GET agents": "agents", "POST threads": "create", "GET threads": "list" } as const
+// Client API section 16: the stream. It takes every method, so a request that is not a WebSocket upgrade, whatever its
+// method, answers 400 after rule 6's steps (design note rule 29).
+const STREAM: StreamRoute = {
+  method: "GET",
+  pattern: [{ kind: "static", text: "stream" }],
+  key: "GET /stream",
+  access,
+  runtime: "stream",
+}
+
+// Client API sections 4, 5, 6, and 7: the routes directly below {prefix}, outside any thread. Each is authenticated.
+const CLIENT = {
+  "POST auth/websocket-ticket": "ticket",
+  "GET agents": "agents",
+  "POST threads": "create",
+  "GET threads": "list",
+} as const
 export type ClientRoute = (typeof CLIENT)[keyof typeof CLIENT]
 export const clientRoute = (method: string, pathname: string, prefix: string): ClientRoute | undefined => {
   if (!pathname.startsWith(`${prefix}/`)) {
@@ -89,6 +105,9 @@ export const dispatch = (method: string, segments: readonly string[] | undefined
   if (segments === undefined) {
     const route = [THREAD, UPDATE].find((candidate) => candidate.method === method)
     return route && { route, params: {} }
+  }
+  if (segments.length === 1 && segments[0] === "stream") {
+    return { route: STREAM, params: {} }
   }
   const runtime = bestRoute<Endpoint | RuntimeRoute>([...VARIABLES, ...THREAD_CLIENT], method, segments)
   if (runtime !== undefined) {

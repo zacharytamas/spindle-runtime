@@ -12,11 +12,16 @@ import { threadList } from "#runtime/server/api/threads.ts"
 import type { Policy } from "#runtime/server/auth.ts"
 import { callerOf, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
+import type { Streams } from "#runtime/server/connections.ts"
+import { makeStreams } from "#runtime/server/connections.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
-import type { ClientRoute, RuntimeRoute } from "#runtime/server/routes.ts"
+import type { ClientRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
 import { clientRoute, dispatch } from "#runtime/server/routes.ts"
+import { openStream, streamCaller } from "#runtime/server/stream.ts"
+import { issueTicket } from "#runtime/server/tickets.ts"
+import type { KeyCaller } from "#runtime/store/keys.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -25,6 +30,8 @@ export interface RequestOptions {
   readonly maxBody?: number
   readonly endpointTimeoutMs?: number
   readonly policy?: Policy
+  // Client API design note rules 28 to 31: the server's stream slots and tickets.
+  readonly streams?: Streams
 }
 
 // Server design note rules 5 and 20: the defaults that --max-body and --endpoint-timeout replace.
@@ -43,6 +50,9 @@ const REFUSALS = {
   endpoint_failed: [500, "Endpoint failed."],
   endpoint_timeout: [504, "Endpoint timed out."],
   internal_error: [500, "Internal server error."],
+  // Client API design note rule 29: a stream request that is not a valid WebSocket upgrade, and one past --max-streams.
+  invalid_upgrade: [400, "WebSocket upgrade required."],
+  too_many_streams: [503, "Too many open streams."],
   // Client API sections 11, 13, and 14 and design note rule 22: the message and file routes' own refusals.
   invalid_query: [400, "Invalid query."],
   message_not_found: [404, "Message not found."],
@@ -106,9 +116,13 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
 
 // Rule 3 (c) to (e): an authenticated route answers 401 before the thread lookup, so an anonymous caller learns nothing
 // about thread ids. Client API design note rules 6 and 7: a tombstone is missing, and the scoped policy decides access.
-const admit = (route: Endpoint | RuntimeRoute, threadId: string, authorization: string | undefined, policy: Policy) =>
+const admit = (
+  route: Endpoint | RuntimeRoute | StreamRoute,
+  threadId: string,
+  caller: KeyCaller | null,
+  policy: Policy,
+) =>
   Effect.gen(function* () {
-    const caller = yield* callerOf(authorization)
     if (route.access === "authenticated" && caller === null) {
       return yield* new Refused({ code: "unauthenticated" })
     }
@@ -324,7 +338,29 @@ const runtime = (
   }
 }
 
-// Client API sections 5, 6, and 7: a route outside any thread keeps rule 3's order without the thread's steps. The caller
+// Client API design note rule 29: the stream reserves its slot before any asynchronous check, then keeps rule 6's order
+// with the caller a ticket or the header names. The slot counts until the socket closes.
+const stream = (
+  request: HttpServerRequest.HttpServerRequest,
+  found: { readonly url: URL; readonly threadId: string; readonly route: StreamRoute },
+  streams: Streams,
+  policy: Policy,
+) => {
+  const slot = streams.reserve(found.threadId)
+  if (slot === undefined) {
+    return Effect.fail(new Refused({ code: "too_many_streams" }))
+  }
+  return Effect.gen(function* () {
+    const caller = yield* streamCaller(request, found.url, streams)
+    const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+    if (caller !== null) {
+      slot.hash = caller.hash
+    }
+    return yield* openStream(request, slot, thread)
+  }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
+}
+
+// Client API sections 4, 5, 6, and 7: a route outside any thread keeps rule 3's order without the thread's steps. The caller
 // is checked before the body is read.
 const outside = Effect.fnUntraced(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -332,6 +368,8 @@ const outside = Effect.fnUntraced(function* (
   client: ClientRoute,
   maxBody: number,
   deadline: bigint,
+  streams: Streams,
+  prefix: string,
 ) {
   const caller = yield* callerOf(request.headers.authorization)
   if (caller === null) {
@@ -346,6 +384,9 @@ const outside = Effect.fnUntraced(function* (
   }
   if (client === "list") {
     return yield* threadList(caller, url.searchParams)
+  }
+  if (client === "ticket") {
+    return yield* issueTicket(streams.tickets, caller, bytes.value, prefix)
   }
   const created = yield* threadCreate(caller, bytes.value, deadline).pipe(
     Effect.catchTag("CreateLate", () => logged("POST threads", "endpoint_timeout")),
@@ -368,15 +409,20 @@ export const requestApp = (options: RequestOptions = {}) => {
   // M4-3b fix round 2: Duration rounds a fractional number of milliseconds to whole nanoseconds before any bigint holds it.
   const timeout = Duration.toNanosUnsafe(Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS))
   const policy = options.policy ?? scoped
+  const streams = options.streams ?? makeStreams()
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
     if (found.client !== undefined) {
-      return yield* outside(request, found.url, found.client, maxBody, deadline)
+      return yield* outside(request, found.url, found.client, maxBody, deadline, streams, prefix)
     }
-    const { thread, auth } = yield* admit(found.route, found.threadId, request.headers.authorization, policy)
+    if ("runtime" in found.route && found.route.runtime === "stream") {
+      return yield* stream(request, { ...found, route: found.route }, streams, policy)
+    }
+    const caller = yield* callerOf(request.headers.authorization)
+    const { thread, auth } = yield* admit(found.route, found.threadId, caller, policy)
     // M4-3b fix rounds 2 and 3, F8: a body that finished at or after the deadline is late too, so no handler starts
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
@@ -397,6 +443,8 @@ export const requestApp = (options: RequestOptions = {}) => {
       MessageRefused: ({ code }) => answered(code),
       FileReadRefused: ({ code }) => answered(code),
       InvalidBody: () => answered("invalid_body"),
+      InvalidPathname: () => answered("invalid_body"),
+      StreamRefused: ({ code }) => answered(code),
       AgentNotFound: () => answered("agent_not_found"),
     }),
     Effect.catch(() => internal),
