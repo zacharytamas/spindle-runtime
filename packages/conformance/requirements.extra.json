@@ -2291,6 +2291,12 @@
   },
   {
     "page": "specification:threads/client-api",
+    "section": "15. Stopping Execution",
+    "level": "MUST",
+    "text": "The request has no body."
+  },
+  {
+    "page": "specification:threads/client-api",
     "section": "16.2 Delivery",
     "level": "MUST",
     "text": "Delivery is at-most-once. The stream carries no history and no acknowledgements."
