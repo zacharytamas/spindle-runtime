@@ -646,9 +646,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       async (session, thread, peer) => {
         // Write rows on session 1.
         const writer = await session.state(thread)
-        await writer.setEnv("UNDECLARED_SEC", undeclaredSec) // defaults to 'secret'
-        await writer.setEnv("UPGRADED_SEC", upgradedSec, { type: "text" }) // upgraded by prompt variable
-        await writer.setEnv("PUBLIC_TEXT", publicText, { type: "text" }) // remains 'text'
+        // defaults to 'secret'
+        await writer.setEnv("UNDECLARED_SEC", undeclaredSec)
+        // upgraded by prompt variable
+        await writer.setEnv("UPGRADED_SEC", upgradedSec, { type: "text" })
+        // remains 'text'
+        await writer.setEnv("PUBLIC_TEXT", publicText, { type: "text" })
 
         // Fresh at-rest handle on peer (separate DB connection) learns thread_env secrets before any env() call.
         const peerRest = await peer.state(thread)
@@ -973,7 +976,8 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       },
       async (session, thread) => {
         const rest = await session.state(thread)
-        await rest.setEnv("GATE", "open") // default type: 'secret', 4 chars
+        // default type: 'secret', 4 chars
+        await rest.setEnv("GATE", "open")
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
         expect(outcome.error?.message).toContain("GATE")
@@ -1119,9 +1123,12 @@ describe("Typed thread values, setEnv, and secret classification", () => {
       },
       async (session, thread) => {
         const rest = await session.state(thread)
-        await rest.setEnv("GATE", "open") // default 'secret', < 8 code points
-        await rest.setEnv("PAD", "        ") // default 'secret', whitespace-only
-        await rest.setEnv("BIDI", bidiSecret) // default 'secret', >= 8 code points
+        // default 'secret', < 8 code points
+        await rest.setEnv("GATE", "open")
+        // default 'secret', whitespace-only
+        await rest.setEnv("PAD", "        ")
+        // default 'secret', >= 8 code points
+        await rest.setEnv("BIDI", bidiSecret)
         const outcome = await session.send(thread, "go")
         expect(outcome).toMatchObject({ status: "idle", reason: "stop_on_response" })
       },

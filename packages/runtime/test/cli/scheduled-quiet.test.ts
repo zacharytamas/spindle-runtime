@@ -126,7 +126,8 @@ const raceRemoval = () =>
         Effect.gen(function* () {
           yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
           yield* touch(f.at("cancel-go"))
-          yield* Effect.sleep("300 millis") // Leave a control tick ready in both processes.
+          // Leave a control tick ready in both processes.
+          yield* Effect.sleep("300 millis")
         }),
       ),
     )

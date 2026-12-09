@@ -21,7 +21,8 @@ import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 import { plainSelect, plainSelectAt, sealedFor } from "#runtime/test/store/env-rows.ts"
 
-const token = "vault031" // Eight code points, exactly at the substring redaction floor.
+// Eight code points, exactly at the substring redaction floor.
+const token = "vault031"
 const textVariable = (name: string, scoped = false) => ({
   name,
   type: "text" as const,

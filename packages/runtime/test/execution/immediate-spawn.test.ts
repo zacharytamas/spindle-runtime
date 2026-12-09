@@ -27,7 +27,8 @@ const worker = (name: string, subagents: SubagentRelationship[] = []) =>
     sideB: { human: true },
     hooks: ["start", "child", "check_scope"],
   })
-const leaf = worker("leaf", [{ agent: "hub" }]) // manual back-edge in the diamond
+// manual back-edge in the diamond
+const leaf = worker("leaf", [{ agent: "hub" }])
 const branch = worker("branch", [
   { agent: "leaf", optional: "ENABLED", immediate: { nameEnv: "LABEL", scopedEnv: ["WORK_ID"] } },
 ])

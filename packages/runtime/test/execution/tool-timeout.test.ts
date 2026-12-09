@@ -493,8 +493,9 @@ const nestedFixture = (options: { awaitInner?: boolean; fail?: boolean } = {}) =
       if (options.awaitInner) {
         await pending
       } else {
+        // Aborting the flow interrupts invokeTool.
         void pending.catch(() => {})
-      } // Aborting the flow interrupts invokeTool.
+      }
       return ok("outer returned")
     },
   })
