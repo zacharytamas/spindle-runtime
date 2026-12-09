@@ -1,4 +1,4 @@
-import { Clock, Context, Data, Effect } from "effect"
+import { Clock, Context, Data, Effect, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { isSqlError } from "effect/sql/SqlError"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
@@ -87,28 +87,37 @@ const past = (deadline: bigint | undefined) =>
   Effect.map(Clock.monotonicTimeNanos, (now) => deadline !== undefined && now >= deadline)
 
 // Rule 20: BEGIN IMMEDIATE waits for the write lock no longer than the deadline. The busy wait is synchronous, so no
-// timer could end it sooner.
+// timer could end it sooner. A per-connection semaphore serializes deadlined inserts and acquireUseRelease restores
+// PRAGMA busy_timeout uninterruptibly, so overlapping creates can never read or leave a shortened timeout.
 const lockedBefore =
-  (sql: SqlClient, deadline: bigint | undefined) =>
+  (sql: SqlClient, busyLock: Semaphore.Semaphore, deadline: bigint | undefined) =>
   <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
     deadline === undefined
       ? transaction
-      : Effect.gen(function* () {
-          const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
-          const left = Number((deadline - (yield* Clock.monotonicTimeNanos)) / 1_000_000n)
-          yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.max(0, Math.min(timeout, left))}`)
-          return yield* transaction.pipe(
-            Effect.catchIf(
-              (error) => isSqlError(error) && error.reason._tag === "LockTimeoutError",
-              (error) => Effect.flatMap(past(deadline), (late) => Effect.fail(late ? new CreateLate() : error)),
-            ),
-            Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`))),
-          )
-        })
+      : busyLock.withPermits(1)(
+          Effect.acquireUseRelease(
+            Effect.gen(function* () {
+              const left = Number((deadline - (yield* Clock.monotonicTimeNanos)) / 1_000_000n)
+              if (left <= 0) return yield* new CreateLate()
+              const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+              yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.max(0, Math.min(timeout, left))}`)
+              return timeout
+            }),
+            () =>
+              transaction.pipe(
+                Effect.catchIf(
+                  (error) => isSqlError(error) && error.reason._tag === "LockTimeoutError",
+                  (error) => Effect.flatMap(past(deadline), (late) => Effect.fail(late ? new CreateLate() : error)),
+                ),
+              ),
+            (timeout) => Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)),
+          ),
+        )
 
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
 // all.
 const threadInsert = ({ sql, selectRun, threadRows }: Database) => {
+  const busyLock = Semaphore.makeUnsafe(1)
   const insert = Effect.fn("ThreadStore.createThread")(function* <E = never, R = never>(
     thread: NewThread,
     within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
@@ -138,7 +147,7 @@ const threadInsert = ({ sql, selectRun, threadRows }: Database) => {
   return <E = never, R = never>(
     thread: NewThread,
     within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
-  ) => unyielding(lockedBefore(sql, thread.deadline)(insert(thread, within)))
+  ) => unyielding(lockedBefore(sql, busyLock, thread.deadline)(insert(thread, within)))
 }
 
 // Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.

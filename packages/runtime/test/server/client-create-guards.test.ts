@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook, definePrompt } from "@standardagents/spec"
-import { Context, Effect, Layer } from "effect"
+import { Clock, Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -220,6 +220,24 @@ describe("client create guards", () => {
       const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
       expect(agents.map((agent) => agent.id)).toEqual(["assistant"])
       expect((yield* post({ agent_id: "twin" })).status).toBe(404)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live("serializes overlapping deadlined creates so PRAGMA busy_timeout is restored", () => {
+    const layer = makeLayer({ provider: new ScriptedProvider([]) })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const store = yield* ThreadStore
+      yield* sql.unsafe("PRAGMA busy_timeout = 743")
+      const now = yield* Clock.monotonicTimeNanos
+      const first = store.createThread({ agentId: "assistant", deadline: now + 200_000_000n }, () =>
+        Effect.sleep("40 millis"),
+      )
+      const second = store.createThread({ agentId: "assistant", deadline: now + 600_000_000n })
+      const [a, b] = yield* Effect.all([first, second], { concurrency: "unbounded" })
+      expect([a.agentId, b.agentId]).toEqual(["assistant", "assistant"])
+      const [{ timeout } = { timeout: -1 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+      expect(timeout).toBe(743)
     }).pipe(Effect.provide(layer))
   })
 })
