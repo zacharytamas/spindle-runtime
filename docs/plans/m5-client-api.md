@@ -18,7 +18,7 @@ M5 splits into thirteen pull requests. Each has one structural change. They merg
 | M5-10 | Stop | `0029_stop` | 5 |
 | M5-11 | Live frames: provider drafts, chunks, the redactor, events | | 18 |
 | M5-12 | Deletion I: mark and quiesce | `0030_deletion` | 4 |
-| M5-13 | Deletion II: purge, retry, the terminated sweep, the live lane | | 19 |
+| M5-13 | Deletion II: purge, retry, the terminated sweep, the live lane | `0031_deletion_roots` | 19 |
 
 The ledger tags 155 entries M5. 154 of them are assigned above, each to exactly one pull request. The 155th, `specification:providers:da82bb5b`, moves to M7 by operator decision 5, and M5-3 makes that ledger edit. An entry that sums up several routes or kinds of frame is assigned to the pull request that brings its last witness. M5-1 and M5-2 may be open together.
 
@@ -136,7 +136,7 @@ Astra's final recheck of `d11af4e2` left five defects open after two revision ro
 
 - **Scope.** Rule 27. Content batches, then one final transaction that deletes the rows, or tombstones an addressed child. Waits that an outside parent owns are kept. `DELETE threads/{id}`. A test that runs every route on a terminated thread.
 - **Ledger.** `specification:threads/client-api:` `3aea4143`, `abe0349f`, `8e35c14c`, `b88f2dde`, `fb290bf7`, `c2f310b3`, `0d171793`, `a6f77933`, `b1e4959b`, `ed42eb87`, `d2541211`, `2a2f9fd1`, `94aefc38`, `b7a6d058`, `f0bf1cf3`. `infrastructure:runtime:` `2e5c4cd4`, `6ec74e8f`, `e797a756`, `af9b4b76`.
-- **Modules.** `server/api/delete.ts` (new), `server/routes.ts`, `store/deletion.ts`, `store/FileStore.ts`, and `store/ThreadStore.ts` (tombstone reads).
+- **Modules.** `server/api/delete.ts` (new), `server/routes.ts`, `server/request.ts`, `server/auth.ts`, `store/deletion.ts`, `execution/deletion.ts`, `execution/ThreadSupervisor.ts`, `store/migrations/0031_deletion_roots.ts` (B10), and `store/sqlite.ts`.
 - **Witnesses.** A failure injected after each batch answers 500, and a retry returns the full original set. Astra's probe, inverted: an ancestor marks P, C, and G and fails, a delete of C then removes G, and the ancestor's retry still reports P, C, and G. An outside parent's blocking call keeps the answer its deleted child committed. A tombstoned child answers 404 on every route, and stays in its parent's `children`. A file shared by copy with a thread outside the set survives.
 - **Owed (B10).** An unfinished deletion's root stays addressable until its retry completes. That holds even when an ancestor's deletion removes it. In Astra's reverse-order probe, child C marks C and G and fails, parent P then completes, and C's retry got 404 before it could read its recorded members.
 - **Owed (Bugbot, #103).** Rule 27 names the tables it purges, and the list misses some. `env_requests.parent_id` and `subagent_waits.child` reference `threads` without a cascade, and foreign keys are on. So deleting a thread that has an env request, or a wait on a non-addressed child, fails on the final delete. The purge takes every row that references a thread of the set, found from the schema's foreign keys. A test reads `pragma foreign_key_list` for every table and fails on any table that references `threads` and that the purge does not cover. A wait's origin is decided when the mark is taken, while flows are still current. A wait is kept only when its `origin_flow` is the current flow of a thread outside the set. Such a wait can only name the addressed thread, which is tombstoned rather than deleted. The purge deletes waits through the `(child, entry_seq)` index.

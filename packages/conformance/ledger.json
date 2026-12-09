@@ -1191,15 +1191,19 @@
 		"reason": "A permission. Spindle sets no cap on key length, value size, or key count, so no cap error exists to test."
 	},
 	"infrastructure:runtime:2e5c4cd4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:6ec74e8f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:6276e36c": {
@@ -1271,9 +1275,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:e797a756": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > clears queued work and scheduled effects throughout the subtree and aborts every live tool",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the admin delete a tree, closes its streams and returns 404 on every member route"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:51d9e7cd": {
@@ -1369,9 +1377,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:af9b4b76": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"specification:agents:7f7ad6d6": {
@@ -3118,15 +3128,20 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:0d171793": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a6f77933": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete",
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:14da923f": {
@@ -3253,33 +3268,47 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:b1e4959b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-terminated.test.ts > terminated thread refusals > refuses a malformed, anonymous, foreign, or missing request on a terminated thread as on an open one",
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ed42eb87": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-terminated.test.ts > terminated thread refusals > refuses a malformed, anonymous, foreign, or missing request on a terminated thread as on an open one",
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d2541211": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-terminated.test.ts > terminated thread refusals > refuses a malformed, anonymous, foreign, or missing request on a terminated thread as on an open one",
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:2a2f9fd1": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-terminated.test.ts > terminated thread refusals > refuses a malformed, anonymous, foreign, or missing request on a terminated thread as on an open one",
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:94aefc38": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > serves every Client API thread route on a terminated thread and refuses only send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cb8915ae": {
@@ -3619,33 +3648,56 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:3aea4143": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > keeps the outside thread's file copy readable with its original chunks",
+			"packages/runtime/test/server/deletion-storage.test.ts > thread purge storage > purges populated references from every SQLite foreign key to threads with enforcement enabled"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:abe0349f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > reports all original ancestor members after a child deletion finishes first",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > checks credentials, existence and owner access in order"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:8e35c14c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the admin delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-storage.test.ts > thread purge storage > tombstones the addressed child and preserves its outside parent's registry entry and blocking answer"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b88f2dde": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 1 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 2 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 3 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > addresses a child's unfinished deletion after its ancestor removed the child's row"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:fb290bf7": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 1 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 2 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > keeps the marks after purge batch 3 commits and retries the whole set",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > reports all original ancestor members after a child deletion finishes first",
+			"packages/runtime/test/server/deletion-retry.test.ts > thread deletion retry > addresses a child's unfinished deletion after its ancestor removed the child's row"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:6ee6fb3c": {
@@ -4088,15 +4140,19 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:b7a6d058": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:f0bf1cf3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a294b6e9": {
@@ -4139,9 +4195,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:c2f310b3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-lifecycle.test.ts > Client API deletion lifecycle > runs the owner and admin lifecycle through spindle serve and closes the ticketed stream on delete",
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:edede3a6": {
@@ -4185,6 +4244,15 @@
 		"status": "planned",
 		"milestone": "M5",
 		"tests": [],
+		"reason": ""
+	},
+	"specification:threads/client-api:53df2faf": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
+			"packages/runtime/test/server/deletion-storage.test.ts > thread purge storage > tombstones the addressed child and preserves its outside parent's registry entry and blocking answer"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:fdff72ac": {

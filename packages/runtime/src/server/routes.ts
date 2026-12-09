@@ -10,6 +10,7 @@ export type RuntimeRoute = Route & {
   readonly runtime: "variables" | "thread" | "update" | "messages" | "send" | "message" | "file" | "stop"
 }
 export type StreamRoute = Route & { readonly access: "authenticated"; readonly runtime: "stream" }
+export type DeleteRoute = Route & { readonly access: "authenticated"; readonly runtime: "delete" }
 
 const access = "authenticated"
 
@@ -56,6 +57,8 @@ const THREAD_CLIENT: readonly RuntimeRoute[] = [
 const THREAD: RuntimeRoute = { method: "GET", pattern: [], key: "GET", access: "authenticated", runtime: "thread" }
 // Client API section 9: PATCH {prefix}/threads/{threadId}.
 const UPDATE: RuntimeRoute = { method: "PATCH", pattern: [], key: "PATCH", access: "authenticated", runtime: "update" }
+// Client API section 10: DELETE {prefix}/threads/{threadId}.
+const DELETE: DeleteRoute = { method: "DELETE", pattern: [], key: "DELETE", access, runtime: "delete" }
 
 // Client API section 16: the stream. A GET, or a request of any method that asks for an upgrade, takes it, so a
 // malformed upgrade answers 400 after rule 6's steps and never ws's own 405 (design note rule 29). Another method
@@ -111,7 +114,7 @@ export const dispatch = (
   upgrade = false,
 ) => {
   if (segments === undefined) {
-    const route = [THREAD, UPDATE].find((candidate) => candidate.method === method)
+    const route = [THREAD, UPDATE, DELETE].find((candidate) => candidate.method === method)
     return route && { route, params: {} }
   }
   if (segments.length === 1 && segments[0] === "stream" && (method === "GET" || upgrade)) {

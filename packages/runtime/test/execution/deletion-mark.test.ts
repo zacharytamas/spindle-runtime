@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
 import { Clock, Effect, Fiber, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { CurrentTransformer } from "effect/sql/Statement"
+import type { Transformer } from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -247,6 +249,59 @@ describe("deletion mark", () => {
         .pipe(Effect.provideService(Clock.Clock, clock), Effect.result)
       expect(result).toMatchObject({ _tag: "Failure", failure: "deletion deadline" })
       yield* expectMembers(id, [id])
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  it.effect("rolls back when the deadline passes during final delete and keeps a committed purge result", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const sql = yield* SqlClient
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      let now = 1_700_000_000_000_000_000n
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => Number(now / 1_000_000n),
+        currentTimeMillis: Effect.sync(() => Number(now / 1_000_000n)),
+        currentTimeNanosUnsafe: () => now,
+        currentTimeNanos: Effect.sync(() => now),
+        monotonicTimeNanosUnsafe: () => now,
+        monotonicTimeNanos: Effect.sync(() => now),
+        sleep: () => Effect.never,
+      }
+      const streams = { quiesce: () => Effect.void }
+      const deadline = { at: now + 1_000_000_000n, late: () => "deletion deadline" as const }
+      const expireOnDeletions: Transformer = (statement) => {
+        const [query] = statement.compile()
+        if (query.startsWith("DELETE FROM deletions")) {
+          now += 2_000_000_000n
+        }
+        return Effect.succeed(statement)
+      }
+      const late = yield* (yield* ThreadSupervisor)
+        .deleteThread(id, { streams, deadline })
+        .pipe(
+          Effect.provideService(Clock.Clock, clock),
+          Effect.provideService(CurrentTransformer, expireOnDeletions),
+          Effect.result,
+        )
+      expect(late).toMatchObject({ _tag: "Failure", failure: "deletion deadline" })
+      yield* expectMembers(id, [id])
+      expect(yield* sql`SELECT deletion FROM deletions WHERE deletion=${id}`).toEqual([{ deletion: id }])
+
+      // Once the final transaction passes its check and commits, a clock crossing on COMMIT still returns the members.
+      const nextDeadline = { at: now + 1_000_000_000n, late: () => "deletion deadline" as const }
+      const expireOnCommit: Transformer = (statement) => {
+        const [query] = statement.compile()
+        if (query === "COMMIT") {
+          now += 2_000_000_000n
+        }
+        return Effect.succeed(statement)
+      }
+      const committed = yield* (yield* ThreadSupervisor)
+        .deleteThread(id, { streams, deadline: nextDeadline })
+        .pipe(Effect.provideService(Clock.Clock, clock), Effect.provideService(CurrentTransformer, expireOnCommit))
+      expect(committed).toEqual([id])
+      expect(yield* sql`SELECT id FROM threads WHERE id=${id}`).toEqual([])
+      expect(yield* sql`SELECT deletion FROM deletions WHERE deletion=${id}`).toEqual([])
     }).pipe(Effect.provide(appLayer())),
   )
 })
