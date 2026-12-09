@@ -58,7 +58,7 @@ This section checks the work against the list the operator accepted on 2026-11-2
 ### M6, code execution
 
 - **Scope.** The Code Execution page and Runtime section 14. 52 statements are planned.
-- **First step.** The engine comparison prototype reported across Node 22.22.3, Node 24.10.0, and Bun 1.4.5, and the operator approved QuickJS-NG WASM on 2026-12-09. `docs/design/code-execution.md` holds the design note and `docs/plans/m6-code-execution.md` holds the four-PR build plan; ready for the pre-code design review pass before M6-1 tests.
+- **First step.** The engine comparison prototype reported across Node 22.22.3, Node 24.10.0, and Bun 1.4.5, and the operator approved QuickJS-NG WASM on 2026-12-09. GPT-6.2 Astra's single pre-code adversarial review of `115dded7` found seven blocking issues (`B1`–`B7`) and four notes (`N1`–`N4`), all settled in `docs/design/code-execution.md` and `docs/plans/m6-code-execution.md`; ready for M6-1 tests once the docs PR lands.
 
 ### M7, models and the rest
 
