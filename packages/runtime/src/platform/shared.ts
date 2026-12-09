@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { toIncomingMessage } from "@effect/platform-node/NodeHttpServerRequest"
+import type { WebSocket as Served } from "@effect/platform-node/NodeWS"
 import { lazyHttpServer } from "#runtime/platform/Platform.ts"
 import type { Platform } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -58,6 +59,7 @@ export const HttpServerLive = lazyHttpServer(async () => {
   class Counted extends WebSocket {
     setSocket(socket: object, ...rest: unknown[]): unknown {
       webSockets.set(socket, this)
+      this.on("pong", () => unanswered.delete(this))
       return setSocket.call(this, socket, ...rest)
     }
   }
@@ -75,7 +77,23 @@ export const HttpServerLive = lazyHttpServer(async () => {
 
 // Each upgraded socket's WebSocket. Bun's WebSocket writes beneath the socket, whose writableLength stays 0, while
 // bufferedAmount counts its pending bytes on both runtimes, and on Node includes the socket's writableLength.
-const webSockets = new WeakMap<object, { readonly bufferedAmount: number }>()
+const webSockets = new WeakMap<object, Served>()
+// The WebSockets whose last ping has had no pong.
+const unanswered = new WeakSet<Served>()
 
 export const outboundBytes: Platform["outboundBytes"] = (request) =>
   webSockets.get(toIncomingMessage(request).socket)?.bufferedAmount ?? 0
+
+export const heartbeat: Platform["heartbeat"] = (request) => {
+  const ws = webSockets.get(toIncomingMessage(request).socket)
+  if (ws === undefined) {
+    return true
+  }
+  if (unanswered.has(ws)) {
+    ws.terminate()
+    return false
+  }
+  unanswered.add(ws)
+  ws.ping()
+  return true
+}

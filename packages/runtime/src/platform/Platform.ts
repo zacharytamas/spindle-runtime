@@ -60,6 +60,9 @@ export interface Platform {
   // Client API rule 32: the bytes a request's WebSocket has written that the kernel has not taken yet, or 0 before its
   // handshake.
   readonly outboundBytes: (request: HttpServerRequest) => number
+  // Client API rule 31: pings the request's WebSocket, or cuts it off when the last ping got no pong, and says whether it
+  // is still taken for alive. Bun sets no TCP keepalive, so this finds a vanished peer on both runtimes.
+  readonly heartbeat: (request: HttpServerRequest) => boolean
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.
