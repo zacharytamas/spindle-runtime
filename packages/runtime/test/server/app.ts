@@ -19,9 +19,9 @@ export interface Options {
   readonly policy?: (caller: ThreadUser, thread: Thread) => boolean
 }
 
-export const appLayer = (logs: string[] = []) =>
+export const appLayer = (logs: string[] = [], root = fixture) =>
   layer({}, { scanScope: "database" }).pipe(
-    Layer.provideMerge(Layer.merge(inMemory, Registry.layer(fixture))),
+    Layer.provideMerge(Layer.merge(inMemory, Registry.layer(root))),
     Layer.provideMerge(PlatformLive),
     Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))])),
   )
