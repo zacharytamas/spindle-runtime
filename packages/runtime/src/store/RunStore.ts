@@ -819,6 +819,7 @@ export const makeRunStore = (db: Database) => {
             }),
             () =>
               Effect.gen(function* () {
+                // A deletion that fails leaves the row for observers to find dead. serve reports it (M5-2 fix round 1).
                 yield* Effect.ignore(
                   sql.withTransaction(
                     Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),

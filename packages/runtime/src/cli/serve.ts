@@ -1,6 +1,7 @@
 import { Context, Duration, Effect, Layer, Path, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { HttpServer } from "effect/http"
+import { SqlClient } from "effect/sql/SqlClient"
 import { HttpServerLive, Terminations } from "#platform"
 import {
   commandRegistry,
@@ -19,7 +20,7 @@ import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, type RequestOptions, requestApp } from "#runtime/server/request.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
-import { Serving } from "#runtime/store/lease.ts"
+import { leftBehind, Serving } from "#runtime/store/lease.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ProjectBinding } from "#runtime/store/sqlite.ts"
 
@@ -103,17 +104,28 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(stores))
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
-        // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders left
-        // are settled next, before the listener answers.
-        const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores))).pipe(
-          Effect.provideService(Serving, true),
+        const holderId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders
+            // left are settled next, before the listener answers.
+            const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores))).pipe(
+              Effect.provideService(Serving, true),
+            )
+            yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
+            const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
+              Effect.provideContext(services),
+            )
+            yield* identify(`listening ${address}`)
+            yield* Queue.take(yield* (yield* Terminations).listen)
+            return Context.get(services, ThreadSupervisor).holderId
+          }),
         )
-        yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
-        const address = yield* serving(options, { port: args.port, host: args.host }).pipe(
-          Effect.provideContext(services),
-        )
-        yield* identify(`listening ${address}`)
-        yield* Queue.take(yield* (yield* Terminations).listen)
+        // M5-2 fix round 1, finding 2: the supervisor has closed, so a clean exit needs its writes on disk.
+        const left = yield* SqlClient.use((sql) => leftBehind(sql, holderId)).pipe(Effect.provideContext(stores))
+        if (left.length > 0)
+          return yield* fail(
+            `the server stopped, but its last writes did not commit: ${left.join(", ")}. Once this process has exited, the next serve, status, or recover treats them as a crashed server's.`,
+          )
       }).pipe(
         Effect.provide(commandRegistry(root, args.loadTimeout)),
         Effect.scoped,
