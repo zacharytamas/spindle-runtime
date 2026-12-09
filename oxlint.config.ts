@@ -57,6 +57,9 @@ export default defineConfig({
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
     "no-plusplus": "off",
+    // Off: Effect v4 defines Data.TaggedError and Context.Service types as classes, which belong together in their
+    // owning modules rather than one file per error.
+    "max-classes-per-file": "off",
     // Enforce destructuring on declarations; destructuring reassignments without semicolons require leading `;({ x } = y)`.
     "prefer-destructuring": [
       "error",
