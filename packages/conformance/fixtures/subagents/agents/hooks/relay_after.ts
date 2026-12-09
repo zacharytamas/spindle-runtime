@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { join } from "node:path"
+import path from "node:path"
 import { defineHook } from "@standardagents/spec"
 import { releaseProbe } from "../../relay-probe.ts"
 
@@ -11,7 +11,7 @@ export default defineHook({
       message.role === "assistant" &&
       message.content === "Lead settled." &&
       process.env.SPINDLE_GATE_DIR &&
-      existsSync(join(process.env.SPINDLE_GATE_DIR, "hold-final-response"))
+      existsSync(path.join(process.env.SPINDLE_GATE_DIR, "hold-final-response"))
     ) {
       await parent.invokeTool("hold", { name: "final-response", watch: true })
     }

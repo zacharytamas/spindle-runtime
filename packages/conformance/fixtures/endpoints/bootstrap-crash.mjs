@@ -1,7 +1,7 @@
 // Loaded only by the disposable serve process. Observe SQLite's native COMMIT on its own connection so a second
 // connection, the supervisor and hook callbacks cannot race the kill. Bun caches its prepared COMMIT statement.
 import { writeFileSync } from "node:fs"
-import { join } from "node:path"
+import path from "node:path"
 
 const boundary = process.env.SPINDLE_TEST_BOOTSTRAP_BOUNDARY
 const parent = process.env.SPINDLE_TEST_BOOTSTRAP_PARENT
@@ -17,7 +17,7 @@ const changed = `SELECT EXISTS(SELECT 1 FROM threads WHERE parent_id = ?)
                       OR EXISTS(SELECT 1 FROM env_requests WHERE id = ? AND status = 'consumed') AS touched`
 
 const die = () => {
-  writeFileSync(join(process.env.SPINDLE_GATE_DIR, boundary), String(process.pid))
+  writeFileSync(path.join(process.env.SPINDLE_GATE_DIR, boundary), String(process.pid))
   process.kill(process.pid, "SIGKILL")
 }
 

@@ -1,7 +1,7 @@
 import { access, readFile, rename, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import path from "node:path"
 
-const file = (name: string) => join(process.env.SPINDLE_GATE_DIR ?? ".", name)
+const file = (name: string) => path.join(process.env.SPINDLE_GATE_DIR ?? ".", name)
 export const mark = async (name: string, text = "") => {
   const target = file(name)
   const temporary = `${target}.tmp-${crypto.randomUUID()}`

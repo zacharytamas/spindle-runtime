@@ -1,5 +1,5 @@
 import { appendFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import path from "node:path"
 import { defineEffect } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { z } from "zod"
@@ -14,10 +14,10 @@ export default defineEffect(
       throw new Error("Missing execution on alarm")
     }
     const dir = process.env.SPINDLE_GATE_DIR ?? "."
-    await appendFile(join(dir, "attempts"), `${JSON.stringify({ key, flow, pid: process.pid })}\n`)
+    await appendFile(path.join(dir, "attempts"), `${JSON.stringify({ key, flow, pid: process.pid })}\n`)
     // The application supplies the idempotency key. A replay enters the callback again.
     try {
-      await writeFile(join(dir, key), flow, { flag: "wx" })
+      await writeFile(path.join(dir, key), flow, { flag: "wx" })
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
         throw error
