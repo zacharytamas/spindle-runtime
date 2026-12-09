@@ -7,7 +7,7 @@ import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import { fullSetOf, nowMicros, pendingIn, resting, unyielding } from "#runtime/store/database.ts"
-import type { Database, RunRow } from "#runtime/store/database.ts"
+import type { Database, RunRow, ThreadDeleting } from "#runtime/store/database.ts"
 import { InvalidArguments } from "#runtime/store/model.ts"
 import type { Claim, Claimed, WriteOrigin } from "#runtime/store/model.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
@@ -43,7 +43,7 @@ type ClaimRun = (
   claim: Claim,
   now: number,
   start: "effect",
-) => Effect.Effect<Claimed, SqlError>
+) => Effect.Effect<Claimed, SqlError | ThreadDeleting>
 
 // M4-4 fix round 1, F9: the claims a row may have before a run gives it a receipt. Each claim counts, whatever ended its
 // run first, so an initializer that always fails, or a handler that always kills its process, stops replaying.

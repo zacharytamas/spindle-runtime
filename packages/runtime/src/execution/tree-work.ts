@@ -1,5 +1,5 @@
 import { Data, Effect, Option, Schedule } from "effect"
-import type { Context, Semaphore } from "effect"
+import type { Context, Latch, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { awaitedStart, localWaits, permitWaits } from "#runtime/execution/blocking.ts"
@@ -26,6 +26,9 @@ export interface Flow {
   lease?: (() => void) | undefined
   // Client API design note rule 25: a stop that named this flow after its claim committed and before its run published.
   stopped?: boolean
+  // Client API design note rule 26: set by a deletion whose set holds the thread, and opened when the flow drops, which
+  // is after its run settled. The control poll leaves such a flow's run to that wait.
+  deletion?: Latch.Latch
 }
 
 // Ends a flow's reservation, and what the flow holds.
@@ -34,6 +37,7 @@ export const dropFlow = (flows: Map<string, Flow>, flowId: string) => {
   flows.delete(flowId)
   flow?.permit?.()
   flow?.lease?.()
+  flow?.deletion?.openUnsafe()
 }
 
 // Review R11: a claim of this holder with no execution behind it settles as lost.

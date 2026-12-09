@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Scheduler, Semaphore } from "effect"
+import { Clock, Context, Data, Effect, Scheduler, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { isSqlError } from "effect/sql/SqlError"
 import { holdsSecret } from "#runtime/execution/redact.ts"
@@ -23,9 +23,20 @@ export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
   readonly session_flow: string | null
   readonly session_id: string | null
   readonly start_failed_at: number | null
+  readonly deleting_at: number | null
 }
 
-export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id, start_failed_at`
+export const runColumns = `run_state, run_since, ${runReasonColumn}, flow_id, terminated_at, revision, session_flow, session_id, start_failed_at, deleting_at`
+
+// Client API design note rule 26: a thread a deletion has marked takes no write, no run, and no child.
+export class ThreadDeleting extends Data.TaggedError("ThreadDeleting")<{
+  readonly threadId: string
+  readonly deletingAt: number
+}> {
+  override get message() {
+    return `thread ${this.threadId} is being deleted, so it takes no new message, queued work, execution, or child`
+  }
+}
 
 // Ownership decision 6: a thread must be started while it holds a pending wake entry, or while it is a child whose
 // after_thread_created has not run. A start failure suspends both until the next admission.
@@ -150,7 +161,7 @@ export type Operation = "insert" | "delete"
 
 export const authorize = (
   threadId: string,
-  row: { flow_id: string | null; terminated_at: number | null },
+  row: { flow_id: string | null; terminated_at: number | null; deleting_at?: number | null },
   origin: WriteOrigin,
   operation?: Operation,
 ) => {
@@ -165,12 +176,21 @@ export const authorize = (
   if (origin.kind === "handle" && origin.expired()) {
     return new HandleExpired()
   }
+  // Client API design note rule 26: a mark terminates its set in the same transaction, so a marked thread answers as a
+  // terminated one, except that it takes none of the writes a terminated thread still takes.
+  const deleting = row.deleting_at ?? null
   if (
     row.terminated_at !== null &&
-    !(operation === "insert" && origin.kind === "handle" && origin.terminated === row.terminated_at) &&
-    !(operation === "delete" && origin.kind === "external")
+    (deleting !== null ||
+      !(
+        (operation === "insert" && origin.kind === "handle" && origin.terminated === row.terminated_at) ||
+        (operation === "delete" && origin.kind === "external")
+      ))
   ) {
     return new ThreadTerminated({ threadId, terminated: row.terminated_at })
+  }
+  if (deleting !== null) {
+    return new ThreadDeleting({ threadId, deletingAt: deleting })
   }
 }
 // Design note rule C41: a thread's identity, its agent and the handoff entry that scoped what its agent declares.
@@ -267,7 +287,7 @@ export const database = (sql: SqlClient) => {
   // whose flow no longer holds its thread is the caller's expiry, never the target's loss.
   const fence = (
     threadId: string,
-    row: { flow_id: string | null; terminated_at: number | null },
+    row: { flow_id: string | null; terminated_at: number | null; deleting_at?: number | null },
     origin: WriteOrigin,
     operation?: Operation,
   ) =>

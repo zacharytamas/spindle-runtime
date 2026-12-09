@@ -1,4 +1,4 @@
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Latch } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { makeHub } from "#runtime/server/hub.ts"
@@ -10,12 +10,16 @@ import { liveHashes } from "#runtime/store/keys.ts"
 export const MAX_STREAMS = 1024
 
 // Rule 29: a stream slot, reserved with its thread id before any asynchronous check. It counts until its socket closes.
-// Once the handshake has authenticated, it holds the key's digest, and once upgraded, the way to close it.
+// Once the handshake has authenticated, it holds the key's digest, and once upgraded, the way to close it. Rule 26: a
+// deletion fences it, and released opens once the slot no longer counts. close with linger keeps the session until the
+// socket's close event.
 export interface Slot {
   readonly threadId: string
+  readonly released: Latch.Latch
   hash?: string
   revoked?: boolean
-  close?: (code: number) => Effect.Effect<void>
+  fenced?: boolean
+  close?: (code: number, linger?: boolean) => Effect.Effect<void>
 }
 
 // One server's stream slots, tickets, and hub. Rule 36 (B14): createHooked says whether a before_create_message hook
@@ -29,13 +33,29 @@ export const makeStreams = (maxStreams = MAX_STREAMS, createHooked = true) => {
     if (open.size >= maxStreams) {
       return undefined
     }
-    const slot: Slot = { threadId }
+    const slot: Slot = { threadId, released: Latch.makeUnsafe() }
     open.add(slot)
     return slot
   }
   const release = (slot: Slot) => {
     open.delete(slot)
+    slot.released.openUnsafe()
   }
+  // Rule 26 (B1): every slot of the set is fenced, then an open socket closes with 1000 and a pending handshake refuses
+  // or closes once upgraded. Each wait ends at the slot's release, after its socket's close event. A slot reserved later
+  // reads the committed mark in its handshake and refuses.
+  const quiesce = (threadIds: ReadonlySet<string>) =>
+    Effect.suspend(() => {
+      const closing = [...open].filter((slot) => threadIds.has(slot.threadId))
+      for (const slot of closing) {
+        slot.fenced = true
+      }
+      return Effect.forEach(
+        closing,
+        (slot) => Effect.andThen(slot.close?.(1000, true) ?? Effect.void, slot.released.await),
+        { concurrency: "unbounded", discard: true },
+      )
+    })
   // Rule 31: one control poll rechecks every digest an open stream or a live ticket holds against api_keys, closes the
   // revoked keys' streams with 1008, and drops their tickets. The set is bounded, and only the monotonic clock is read.
   const recheck = Effect.gen(function* () {
@@ -68,6 +88,6 @@ export const makeStreams = (maxStreams = MAX_STREAMS, createHooked = true) => {
       Effect.catch(() => Effect.logWarning("stream key recheck failed")),
     ),
   )
-  return { tickets, hub, reserve, release, poll }
+  return { tickets, hub, reserve, release, poll, quiesce }
 }
 export type Streams = ReturnType<typeof makeStreams>

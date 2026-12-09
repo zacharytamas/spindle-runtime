@@ -97,17 +97,20 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
     const writer = yield* socket.writer
     const reader = yield* socket.reader
     const done = yield* Deferred.make<undefined>()
+    const finish = Effect.asVoid(Deferred.succeed(done, undefined))
     let closed = false
-    const close = (code: number) =>
+    // Rule 26: Effect's close writer returns once it calls ws.close(). A lingering close leaves the reader to end the
+    // session at the socket's close event.
+    const close = (code: number, linger = false) =>
       Effect.suspend(() => {
         if (closed) {
           return Effect.void
         }
         closed = true
-        return Effect.ignore(writer.write(new CloseEvent(code))).pipe(
-          Effect.andThen(Deferred.succeed(done, undefined)),
-          Effect.asVoid,
-        )
+        if (linger) {
+          return writer.write(new CloseEvent(code)).pipe(Effect.catch(() => finish))
+        }
+        return Effect.andThen(Effect.ignore(writer.write(new CloseEvent(code))), finish)
       })
     const send = (text: string) =>
       Effect.suspend(() => {
@@ -123,12 +126,21 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
     if (slot.revoked) {
       return yield* close(1008)
     }
-    const first = yield* opening(hub, connection, slot.threadId)
-    if (typeof first === "number") {
-      return yield* close(first)
+    if (slot.fenced) {
+      yield* close(1000, true)
+    } else {
+      const first = yield* opening(hub, connection, slot.threadId)
+      if (typeof first === "number") {
+        if (first === 1000) {
+          yield* close(1000, true)
+        } else if (!closed) {
+          return yield* close(first)
+        }
+      } else {
+        yield* send(first)
+        yield* hub.open(connection, send)
+      }
     }
-    yield* send(first)
-    yield* hub.open(connection, send)
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.andThen(

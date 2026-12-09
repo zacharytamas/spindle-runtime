@@ -3597,27 +3597,45 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:cbc7f792": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses child creation on a marked thread with ThreadDeleting",
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses external message insert on a marked thread with ThreadDeleting",
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses queue admission on a marked thread with ThreadDeleting",
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses direct claim on a marked thread with ThreadDeleting",
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses queued claim on a marked thread with ThreadDeleting",
+			"packages/runtime/test/store/deletion-fence.test.ts > deletion fence > refuses wake claim on a marked thread with ThreadDeleting",
+			"packages/runtime/test/server/deletion-streams.test.ts > deletion clients > refuses a client send after the durable mark without admitting its message",
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > includes the racing child that holds the write lock and refuses the next child"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1add4340": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > includes the racing child that holds the write lock and refuses the next child"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:125360de": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > clears queued work and scheduled effects throughout the subtree and aborts every live tool",
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > times out with the entire set marked while an aborted tool remains unsettled"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:c4bb5bc7": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/deletion-streams.test.ts > deletion clients > closes parent and child streams with 1000 and waits for the last peer before returning",
+			"packages/runtime/test/server/deletion-streams.test.ts > deletion clients > fences a reserved handshake suspended in authentication across the mark",
+			"packages/runtime/test/server/deletion-streams.test.ts > deletion clients > refuses a fresh WebSocket handshake on a durably marked thread before upgrade"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:3aea4143": {

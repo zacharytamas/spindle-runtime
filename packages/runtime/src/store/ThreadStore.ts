@@ -8,9 +8,11 @@ import {
   pastDeadline,
   refuseHeld,
   requireThread,
+  ThreadDeleting,
   unyielding,
 } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
+import { deletionMarks } from "#runtime/store/deletion.ts"
 import { endRequests } from "#runtime/store/env-requests.ts"
 import { HandleExpired, KeyNotWellFormed, loneSurrogate } from "#runtime/store/model.ts"
 import type { NewThread, Thread, ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
@@ -100,8 +102,13 @@ const threadInsert = ({ sql, selectRun, threadRows, bounded }: Database) => {
     thread: NewThread,
     within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
   ) {
+    // Client API design note rule 26: a marked parent takes no child. A create that committed first joined the mark's
+    // set, as writers serialize.
     if (Predicate.isNotNullish(thread.parentId)) {
-      yield* selectRun(thread.parentId)
+      const parent = yield* selectRun(thread.parentId)
+      if (parent.deleting_at !== null) {
+        return yield* new ThreadDeleting({ threadId: thread.parentId, deletingAt: parent.deleting_at })
+      }
     }
     const row = {
       id: crypto.randomUUID(),
@@ -210,6 +217,7 @@ export const makeThreadStore = (db: Database) => {
     transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => unyielding(sql.withTransaction(effect)),
 
     createThread: threadInsert(db),
+    ...deletionMarks(db),
 
     setAgent: Effect.fn("ThreadStore.setAgent")(
       function* (
@@ -241,9 +249,10 @@ export const makeThreadStore = (db: Database) => {
       unyielding,
     ),
 
-    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one. The answer is
-    // the row as written, so a handoff that changed it since it was read shows. A failure of within, which reads that
-    // row in the transaction, rolls the tags back (rule 13).
+    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one, but never on a
+    // thread a deletion marked (rule 26), which rolls the update back. The answer is the row as written, so a handoff
+    // that changed it since it was read shows. A failure of within, which reads that row in the transaction, rolls the
+    // tags back (rule 13).
     setTags: Effect.fn("ThreadStore.setTags")(
       function* <E = never, R = never>(
         threadId: string,
@@ -253,6 +262,9 @@ export const makeThreadStore = (db: Database) => {
         const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
           WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
         const thread = toThread(yield* requireThread(threadId, rows))
+        if (thread.deletingAt !== null) {
+          return yield* new ThreadDeleting({ threadId, deletingAt: thread.deletingAt })
+        }
         if (within) {
           yield* within(thread)
         }
