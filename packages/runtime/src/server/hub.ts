@@ -239,9 +239,10 @@ export const makeHub = (createHooked: boolean) => {
       }
       const redact = redactor(set)
       const data = mapStrings(event.data, redact, redact)
+      // Rule 13: an event's name is text it carries, as its data's keys are.
       return JSON.stringify({
         type: "event",
-        eventType: event.eventType,
+        eventType: redact(event.eventType),
         data,
         timestamp: milliseconds(event.timestamp),
       })

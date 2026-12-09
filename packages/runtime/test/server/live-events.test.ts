@@ -177,6 +177,23 @@ describe("live thread events", () => {
   }
 
   streamTest(
+    "redacts a secret held in an event name",
+    Effect.gen(function* () {
+      const s = yield* emitter("plain", async (target) => {
+        target.emit(`progress-${marker}`, { step: 1 })
+      })
+      yield* ThreadStore.use((store) => store.setEnv("mine", "EVENT_MARKER", marker, "secret", external)).pipe(
+        Effect.provide(storeAt(s.db)),
+      )
+      const peer = yield* s.subscribe()
+      const frames = yield* transcript(peer, yield* s.post())
+      expect(frames.filter((f) => f.type === "event" && f.eventType.startsWith("progress-"))).toEqual([
+        { type: "event", eventType: "progress-[redacted]", timestamp: expect.any(Number), data: { step: 1 } },
+      ])
+    }),
+  )
+
+  streamTest(
     "drops a buffered relayed event when its originating execution ends before delivery",
     Effect.gen(function* () {
       const opening = yield* heldOpening()
