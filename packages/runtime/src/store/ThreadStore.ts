@@ -1,5 +1,6 @@
-import { Context, Data, Effect } from "effect"
+import { Clock, Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { isSqlError } from "effect/sql/SqlError"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import {
   type Database,
@@ -79,37 +80,66 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
           transfer = max(thread_env.transfer, excluded.transfer), origin = excluded.origin`
   })
 
+// Server rule 20: a create that reaches its request's deadline commits nothing.
+class CreateLate extends Data.TaggedError("CreateLate") {}
+
+const past = (deadline: bigint | undefined) =>
+  Effect.map(Clock.monotonicTimeNanos, (now) => deadline !== undefined && now >= deadline)
+
+// Rule 20: BEGIN IMMEDIATE waits for the write lock no longer than the deadline. The busy wait is synchronous, so no
+// timer could end it sooner.
+const lockedBefore =
+  (sql: SqlClient, deadline: bigint | undefined) =>
+  <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+    deadline === undefined
+      ? transaction
+      : Effect.gen(function* () {
+          const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+          const left = Number((deadline - (yield* Clock.monotonicTimeNanos)) / 1_000_000n)
+          yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.max(0, Math.min(timeout, left))}`)
+          return yield* transaction.pipe(
+            Effect.catchIf(
+              (error) => isSqlError(error) && error.reason._tag === "LockTimeoutError",
+              (error) => Effect.flatMap(past(deadline), (late) => Effect.fail(late ? new CreateLate() : error)),
+            ),
+            Effect.ensuring(Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`))),
+          )
+        })
+
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
 // all.
-const threadInsert = ({ sql, selectRun, threadRows }: Database) =>
-  Effect.fn("ThreadStore.createThread")(
-    function* <E = never, R = never>(
-      thread: NewThread,
-      within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
-    ) {
-      if (thread.parentId != null) yield* selectRun(thread.parentId)
-      const row = {
-        id: crypto.randomUUID(),
-        agent_id: stored(thread.agentId),
-        parent_id: thread.parentId ?? null,
-        arguments: yield* json("the thread arguments", thread.arguments ?? {}),
-        created_at: yield* nowMicros,
-        owner: thread.owner ?? null,
-        tags: JSON.stringify(thread.tags ?? []),
-      }
-      yield* sql`INSERT INTO threads ${sql.insert(row)}`
-      // M5-3's carried note: RETURNING runs before the threads_owner trigger, so the row is read after it.
-      const created = toThread(yield* requireThread(row.id, yield* threadRows<ThreadRow>(row.id, threadColumns)))
-      // Client API design note rule 14: the request's env is sealed and typed secret, before any immediate child.
-      for (const [name, value] of Object.entries(thread.env ?? {}))
-        yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, origin)
+const threadInsert = ({ sql, selectRun, threadRows }: Database) => {
+  const insert = Effect.fn("ThreadStore.createThread")(function* <E = never, R = never>(
+    thread: NewThread,
+    within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
+  ) {
+    if (thread.parentId != null) yield* selectRun(thread.parentId)
+    const row = {
+      id: crypto.randomUUID(),
+      agent_id: stored(thread.agentId),
+      parent_id: thread.parentId ?? null,
+      arguments: yield* json("the thread arguments", thread.arguments ?? {}),
+      created_at: yield* nowMicros,
+      owner: thread.owner ?? null,
+      tags: JSON.stringify(thread.tags ?? []),
+    }
+    yield* sql`INSERT INTO threads ${sql.insert(row)}`
+    // M5-3's carried note: RETURNING runs before the threads_owner trigger, so the row is read after it.
+    const created = toThread(yield* requireThread(row.id, yield* threadRows<ThreadRow>(row.id, threadColumns)))
+    // Client API design note rule 14: the request's env is sealed and typed secret, before any immediate child.
+    for (const [name, value] of Object.entries(thread.env ?? {}))
+      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, origin)
           VALUES (${row.id}, ${name}, ${sealEnv(sql, row.id, name, stored(value))}, 'secret', ${row.id})`
-      if (within) yield* within(sql, created.id)
-      return created
-    },
-    sql.withTransaction,
-    unyielding,
-  )
+    if (within) yield* within(sql, created.id)
+    // Rule 20: the deadline can pass while the tree is written, so it is checked last, before the commit.
+    if (yield* past(thread.deadline)) return yield* new CreateLate()
+    return created
+  }, sql.withTransaction)
+  return <E = never, R = never>(
+    thread: NewThread,
+    within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
+  ) => unyielding(lockedBefore(sql, thread.deadline)(insert(thread, within)))
+}
 
 // Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.
 const envWrite = ({ sql, selectRun, fence }: Database) =>

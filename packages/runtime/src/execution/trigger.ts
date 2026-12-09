@@ -92,7 +92,7 @@ export const createThread = (
           )
     const { owner, tags } = root
     return yield* Effect.acquireUseRelease(
-      store.createThread({ agentId, arguments: args, owner, tags, env: root.env }, spawn),
+      store.createThread({ agentId, arguments: args, owner, tags, env: root.env, deadline: root.deadline }, spawn),
       (thread) =>
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)

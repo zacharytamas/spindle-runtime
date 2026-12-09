@@ -45,6 +45,8 @@ export interface NewThread {
   readonly owner?: string | null | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly env?: Readonly<Record<string, string>> | undefined
+  // Server rule 20: a request's monotonic deadline, which a create that reaches it commits nothing past.
+  readonly deadline?: bigint | undefined
 }
 
 export type NewMessage = Pick<Message, "role"> &

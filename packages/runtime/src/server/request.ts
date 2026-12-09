@@ -267,7 +267,9 @@ const outside = Effect.fnUntraced(function* (
   const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
   if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
   if (client === "agents") return yield* agentList(url.searchParams.get("primary") === "true")
-  const created = yield* threadCreate(caller, bytes.value, deadline)
+  const created = yield* threadCreate(caller, bytes.value, deadline).pipe(
+    Effect.catchTag("CreateLate", () => logged("POST threads", "endpoint_timeout")),
+  )
   // Rule 20: the root's hooks end at the deadline and its children keep their start, so a late root answers 504.
   if ((yield* Clock.monotonicTimeNanos) >= deadline) return yield* logged("POST threads", "endpoint_timeout")
   return created

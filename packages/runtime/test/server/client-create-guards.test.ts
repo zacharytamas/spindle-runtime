@@ -1,12 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook, definePrompt } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { SqliteLive } from "#platform"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { body, json } from "#runtime/test/server/app.ts"
 import { creatingWith, creationClient } from "#runtime/test/server/client-write-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const internalError = body("internal_error", "Internal server error.")
 
@@ -130,6 +133,36 @@ describe("client create guards", () => {
       expect(yield* Effect.promise(() => late.promise)).toBe("refused")
     }).pipe(Effect.provide(layer))
   })
+
+  it.live("answers 504 at the deadline while another connection holds the write lock, and commits no root", () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const { post } = yield* creatingWith({ endpointTimeoutMs: 150 })
+        const sql = yield* SqlClient
+        const before = yield* sql`SELECT id FROM threads`
+        const lock = Context.get(yield* Layer.build(Layer.fresh(SqliteLive({ filename }))), SqlClient)
+        yield* lock.unsafe("BEGIN IMMEDIATE")
+        const started = performance.now()
+        const r = yield* post({ agent_id: "assistant" }).pipe(Effect.ensuring(Effect.ignore(lock.unsafe("ROLLBACK"))))
+        const elapsed = performance.now() - started
+        expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+        expect(elapsed).toBeLessThan(450)
+        expect(yield* sql`SELECT id FROM threads`).toEqual(before)
+      }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }, { filename }))),
+    ),
+  )
+
+  it.effect("rolls back a create whose deadline passed before it could commit", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const before = yield* sql`SELECT id FROM threads`
+      const late = yield* Effect.flip(
+        ThreadStore.use((store) => store.createThread({ agentId: "assistant", deadline: 0n })),
+      )
+      expect(late._tag).toBe("CreateLate")
+      expect(yield* sql`SELECT id FROM threads`).toEqual(before)
+    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+  )
 
   it.effect("leaves out a root whose grandchild needs a variable its child never transfers", () => {
     const human = { human: true } as const
