@@ -5,9 +5,8 @@ import { vi } from "vitest"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { appLayer, body, json, unauthorized } from "#runtime/test/server/app.ts"
-import { delivered, receipt, sendClient } from "#runtime/test/server/client-send-fixtures.ts"
+import { delivered, receipt, sendClient, sendLayer } from "#runtime/test/server/client-send-fixtures.ts"
 import { classify, terminate } from "#runtime/test/server/message-file-fixtures.ts"
-import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const note = { name: "note.bin", mimeType: "application/octet-stream", data: "AP8K" }
 const png = {
@@ -52,7 +51,7 @@ describe("POST thread messages", () => {
       yield* sql`UPDATE threads SET owner='key:other' WHERE id=${app.id}`
       yield* sql`UPDATE api_keys SET scope='admin' WHERE name='operator'`
       expect((yield* app.post({ role: "user", content: "from admin" })).status).toBe(202)
-    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([{ text: "ok" }, { text: "ok" }]) }))),
+    }).pipe(Effect.provide(sendLayer({ provider: new ScriptedProvider([{ text: "ok" }, { text: "ok" }]) }))),
   )
 
   it.effect("refuses a missing or invalid role and blank content without attachments", () =>
@@ -126,7 +125,7 @@ describe("POST thread messages", () => {
           expect([r.status, r.headers.get("content-type")]).toEqual([200, item.mimeType])
           expect(new Uint8Array(yield* Effect.promise(() => r.arrayBuffer()))).toEqual(bytes)
         }
-      }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([{ text: "done" }]) }))),
+      }).pipe(Effect.provide(sendLayer({ provider: new ScriptedProvider([{ text: "done" }]) }))),
     )
   }
 
@@ -157,7 +156,7 @@ describe("POST thread messages", () => {
         expect(yield* sql`SELECT idx FROM file_chunks`).toEqual([])
         expect(yield* sql`SELECT work_held FROM threads WHERE id=${id}`).toEqual([{ work_held: 1 }])
         expect(provider.requests).toHaveLength(0)
-      }).pipe(Effect.provide(makeLayer({ provider })))
+      }).pipe(Effect.provide(sendLayer({ provider })))
     })
   }
 

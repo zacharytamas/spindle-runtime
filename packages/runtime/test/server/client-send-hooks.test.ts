@@ -5,7 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
-import { delivered, receipt, sendClient } from "#runtime/test/server/client-send-fixtures.ts"
+import { delivered, receipt, sendClient, sendLayer } from "#runtime/test/server/client-send-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -30,13 +30,13 @@ describe("client and tool message ids", () => {
       expect(logs.filter((line) => line.includes("level=WARN")).join("\n")).toMatch(/\bid\b|messageId/i)
     }).pipe(
       Effect.provide(
-        makeLayer(
+        sendLayer(
           {
             provider: new ScriptedProvider([{ text: "done" }]),
             agent: { hooks: ["rename"] },
             hooks: [rename],
           },
-          { logs },
+          logs,
         ),
       ),
     )
@@ -74,7 +74,7 @@ describe("client and tool message ids", () => {
       expect(yield* delivered(app.id, target)).toMatchObject({ content: "reserved" })
     }).pipe(
       Effect.provide(
-        makeLayer({
+        sendLayer({
           provider: new ScriptedProvider([{ text: "done" }]),
           hooks: [hold],
           agent: { hooks: ["hold"] },

@@ -1,10 +1,14 @@
 import { expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { z } from "zod"
+import { project, type Setup } from "#conformance/scenarios/harness.ts"
 import { until } from "#runtime/test/cli/processes.ts"
-import { credential, json, open } from "#runtime/test/server/app.ts"
+import { appLayer, credential, json, open } from "#runtime/test/server/app.ts"
 import { writeBody } from "#runtime/test/server/client-write-fixtures.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
+
+export const sendLayer = (setup: Setup, logs: string[] = []) => appLayer(logs, registryOf(project(setup)))
 
 export const sendClient = Effect.gen(function* () {
   const app = yield* open({ prefix: "/api" })

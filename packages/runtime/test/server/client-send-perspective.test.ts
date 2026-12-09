@@ -4,8 +4,7 @@ import { Effect } from "effect"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { until } from "#runtime/test/cli/processes.ts"
-import { delivered, receipt, sendClient } from "#runtime/test/server/client-send-fixtures.ts"
-import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { delivered, receipt, sendClient, sendLayer } from "#runtime/test/server/client-send-fixtures.ts"
 
 describe("client message perspective", () => {
   for (const [role, side] of [
@@ -42,7 +41,7 @@ describe("client message perspective", () => {
         }
       }).pipe(
         Effect.provide(
-          makeLayer({
+          sendLayer({
             provider: a,
             models: [defineModel({ name: "peer", model: "peer", provider: b.factory })],
             prompts: [definePrompt({ name: "peer", prompt: "Reply", model: "peer", toolDescription: "Peer" })],
