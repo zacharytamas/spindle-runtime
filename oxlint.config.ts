@@ -47,6 +47,9 @@ export default defineConfig({
     // Off outside packages/runtime/src, which turns it back on: tests, scenarios, fixtures and probes use new Promise
     // for timer sleeps, test gates, listener bridges and never-settling fixtures.
     "promise/avoid-new": "off",
+    // Off: two-argument .then(onFulfilled, onRejected) handles only the original promise's rejection without catching
+    // throws from onFulfilled, which is intentional in request settlement, listener cleanup and test outcome helpers.
+    "promise/prefer-catch": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
