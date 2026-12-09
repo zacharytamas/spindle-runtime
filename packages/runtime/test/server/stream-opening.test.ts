@@ -3,6 +3,8 @@ import { Deferred, Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
 import type { Socket } from "effect/socket/Socket"
 import { vi } from "vitest"
+import * as connections from "#runtime/server/connections.ts"
+import type { Hub } from "#runtime/server/hub.ts"
 import * as requestModule from "#runtime/server/request.ts"
 import { frameServer, insertMessage, messageFrame, nextFrame } from "#runtime/test/server/durable-frame-fixtures.ts"
 import { closeCode, idle, openStream, path, snapshot, streamTest } from "#runtime/test/server/stream-fixtures.ts"
@@ -77,6 +79,32 @@ describe("stream opening boundary", () => {
       for (const id of ["opening-one", "opening-two", "already-open"]) {
         yield* messageFrame(peer, id)
       }
+    }),
+  )
+
+  streamTest(
+    "delivers a live event pushed while the connection opens after the initial snapshot",
+    Effect.gen(function* () {
+      const hubs: Hub[] = []
+      const make = connections.makeStreams
+      const spy = vi.spyOn(connections, "makeStreams").mockImplementationOnce((...args) => {
+        const streams = make(...args)
+        hubs.push(streams.hub)
+        return streams
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+      const { peer, release } = yield* opening()
+      const [hub] = hubs
+      expect.assert(hub !== undefined, "serve made its streams")
+      yield* hub.pushEvent("mine", "progress", { step: 1 }, 5_000_000)
+      yield* release
+      yield* snapshot(peer, idle)
+      expect(yield* nextFrame(peer, "event")).toEqual({
+        type: "event",
+        eventType: "progress",
+        data: { step: 1 },
+        timestamp: 5000,
+      })
     }),
   )
 
