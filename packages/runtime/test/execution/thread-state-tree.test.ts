@@ -129,7 +129,7 @@ it.effect(
             content: "attachment",
             attachments: [{ name: "inline.txt", mimeType: "text/plain", data: "YQ==" }],
           }),
-        ).rejects.toThrow()
+        ).rejects.toMatchObject({ _tag: "AttachmentRefused" })
       })
       yield* settled(ref)
       yield* settled(id)

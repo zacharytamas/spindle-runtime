@@ -240,7 +240,7 @@ describe("bootstrap confidentiality", () => {
       const cipher = yield* Effect.promise(() => requestCipher(row.id, processKey))
       expect(yield* Effect.promise(() => cipher.open(saved.sealed))).toStrictEqual({ BOOT_VALUE: value })
       const other = yield* Effect.promise(() => requestCipher(crypto.randomUUID(), processKey))
-      yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow())
+      yield* Effect.promise(() => expect(other.open(saved.sealed)).rejects.toThrow(Error))
       expect(yield* requestStatus(row.id)).toEqual([{ status: "consumed", sealed_values: null }])
       const outputs = yield* Effect.forEach([before, rejected, failed, accepted, replay, after], reply, {
         concurrency: 1,

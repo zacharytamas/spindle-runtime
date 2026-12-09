@@ -34,10 +34,10 @@ describe("platform AES-256-GCM", () => {
     await expect(referenceOpenClassified(key, root, classified)).resolves.toBe(plaintext)
     expect(platform.openClassifications(bytesOf(key), root, classified)).toBe(plaintext)
     for (const name of ["\u0000classified", "classified", "spindle/classified/v1", ""]) {
-      expect(() => platform.open(bytesOf(key), root, name, classified), name).toThrow()
+      expect(() => platform.open(bytesOf(key), root, name, classified), name).toThrow(Error)
       const row = platform.seal(bytesOf(key), root, name, plaintext)
-      expect(() => platform.openClassifications(bytesOf(key), root, row), name).toThrow()
+      expect(() => platform.openClassifications(bytesOf(key), root, row), name).toThrow(Error)
     }
-    expect(() => platform.openClassifications(bytesOf(key), "another root", classified)).toThrow()
+    expect(() => platform.openClassifications(bytesOf(key), "another root", classified)).toThrow(Error)
   })
 })

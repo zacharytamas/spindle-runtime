@@ -614,10 +614,12 @@ describe("New file attachments", () => {
           yield* Effect.promise(() => entered.opened)
           const queue = (content: string, ...attachments: ToolAttachment[]) =>
             state.queueMessage({ role: "user", content, attachments })
-          yield* Effect.promise(() => expect(queue("bad", sample, { ...sample, data: "!!!!" })).rejects.toThrow())
+          yield* Effect.promise(() =>
+            expect(queue("bad", sample, { ...sample, data: "!!!!" })).rejects.toThrow(/base64/iu),
+          )
           yield* sql`CREATE TRIGGER refuse_queue BEFORE INSERT ON queue WHEN json_extract(NEW.payload, '$.content') = 'refused'
           BEGIN SELECT RAISE(ABORT, 'queue refused'); END`
-          yield* Effect.promise(() => expect(queue("refused", sample)).rejects.toThrow())
+          yield* Effect.promise(() => expect(queue("refused", sample)).rejects.toMatchObject({ _tag: "SqlError" }))
           expect(yield* sql`SELECT payload FROM queue WHERE thread_id = ${id}`).toStrictEqual([])
           expect(yield* counts(sql)).toEqual([{ entries: 0, chunks: 0 }])
           yield* Effect.promise(() => queue("enclosed", sample))
