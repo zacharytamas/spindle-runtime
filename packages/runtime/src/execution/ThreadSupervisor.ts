@@ -672,7 +672,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           ),
         runAgent: (agentName, origin, secrets) =>
           Effect.asVoid(admit(threadId, { kind: "agent", agentName }, secrets, origin)),
-        queueMessage: (input, secrets, origin, wake = false, provenance) =>
+        queueMessage: (input, secrets, origin, wake, provenance) =>
           Effect.asVoid(
             admit(
               threadId,
@@ -680,7 +680,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               secrets.values,
               origin,
               undefined,
-              wake,
+              wake ?? false,
             ),
           ),
         queueTool: (target, args, origin, side = null, wake = false, secrets = new Set()) =>
