@@ -3,12 +3,16 @@ import { stateAtRest } from "#runtime/execution/trigger.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, type NewMessage } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { credential, open } from "#runtime/test/server/app.ts"
+import { credential, type Options, open } from "#runtime/test/server/app.ts"
 
-export const client = Effect.fn(function* () {
-  const app = yield* open({ prefix: "/api" })
+export const client = Effect.fn(function* (options: Options = {}) {
+  const app = yield* open({ prefix: "/api", ...options })
   const { headers } = yield* credential
-  return { id: app.id, request: (path: string, method = "GET") => app.call(path, { headers, method }) }
+  return {
+    id: app.id,
+    request: (path: string, method = "GET") => app.call(path, { headers, method }),
+    raw: (path: string, method = "GET") => app.raw(path, { headers, method }),
+  }
 })
 
 export const insert = (threadId: string, id: string, created_at = 1, draft: Partial<NewMessage> = {}) =>
