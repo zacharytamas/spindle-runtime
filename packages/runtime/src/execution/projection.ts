@@ -1,7 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
+import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
-import { currentSecrets } from "#runtime/execution/registry-secrets.ts"
 import { servicesOf } from "#runtime/execution/thread-state.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 

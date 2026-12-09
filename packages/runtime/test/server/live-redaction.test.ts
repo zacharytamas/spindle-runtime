@@ -17,7 +17,7 @@ import {
   through,
   transcript,
 } from "#runtime/test/server/live-frame-fixtures.ts"
-import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
+import { bearer, prefix, streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const marker = "example-only-marker"
@@ -156,6 +156,11 @@ describe("live frame redaction", () => {
       expect(yield* s.sql`SELECT agent_id FROM threads WHERE id='mine'`).toEqual([{ agent_id: "vault" }])
       expect(chunks(frames, "message_chunk")).toBe(`out:${marker}in:[redacted]`)
       expect(chunks(frames, "reasoning_chunk")).toBe("thought:[redacted]")
+      // A read projects with the same classification, so the row the new agent declares secret is redacted there too.
+      const page = yield* s.request(`${prefix}/threads/mine/messages`, { headers: bearer(s.key) })
+      const { messages } = (yield* Effect.promise(() => page.json())) as { messages: { content: string | null }[] }
+      expect(messages.map((m) => m.content)).toContain("out:[redacted]")
+      expect(JSON.stringify(messages)).not.toContain(marker)
     }),
   )
 

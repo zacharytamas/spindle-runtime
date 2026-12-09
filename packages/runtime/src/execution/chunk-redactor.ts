@@ -1,10 +1,8 @@
 import { Effect } from "effect"
 import type { Context } from "effect"
-import { classify } from "#runtime/execution/call-context.ts"
+import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import { REDACTED, secretPatterns } from "#runtime/execution/redact.ts"
-import { currentSecrets } from "#runtime/execution/registry-secrets.ts"
 import { classificationEpoch } from "#runtime/store/sealed.ts"
-import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API design note rule 37 (B2): the effective classification of a run's live text has a version, the process
@@ -12,14 +10,10 @@ import { someIndex } from "#runtime/untrusted.ts"
 // counter kept beside it.
 const versionOf = (live: ReadonlySet<string>) => `${classificationEpoch()}:${live.size}`
 
-// The thread's current set joined with every value the run learned. Its current identity's declarations classify its
-// rows by name, so a handoff to an agent that declares a row's name secret reclassifies that row (rule 37).
+// The thread's current set, which its current identity's declarations classify by name, joined with every value the
+// run learned (rule 37).
 export const effectiveSet = (threadId: string, live: ReadonlySet<string>) =>
-  Effect.gen(function* () {
-    const values = new Set([...(yield* currentSecrets(threadId)), ...live])
-    yield* classify(yield* ThreadStore.use((store) => store.getThread(threadId)), values)
-    return values
-  })
+  Effect.map(currentSecrets(threadId), (values) => new Set([...values, ...live]))
 
 export interface Screen {
   // The patterns of the current classification. When the version moved since the last screen, the set is read again,
