@@ -9039,7 +9039,7 @@
 		"status": "covered",
 		"milestone": "M6",
 		"tests": [
-			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities"
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reads an advancing clock and varying random numbers"
 		],
 		"reason": ""
 	}

@@ -67,6 +67,21 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("reads an advancing clock and varying random numbers", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(`
+        const before = Date.now()
+        for (let spin = 0; spin < 1e7 && Date.now() === before; spin++) {}
+        const draws = Array.from({ length: 16 }, () => Math.random())
+        export default {
+          advanced: Date.now() > before,
+          inRange: draws.every((draw) => draw >= 0 && draw < 1),
+          varied: new Set(draws).size > 1,
+        }`)
+      expect(result).toMatchObject({ status: "success", result: { advanced: true, inRange: true, varied: true } })
+    }),
+  )
+
   it.effect("clones errors, boxed primitives, null-prototype objects, and own __proto__ keys", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(`
