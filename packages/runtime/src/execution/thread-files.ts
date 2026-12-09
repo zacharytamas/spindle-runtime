@@ -231,6 +231,7 @@ function fileReads(
       if (signal?.aborted) {
         return
       }
+      // oxlint-disable-next-line no-await-in-loop -- Each chunk is read lazily on demand so abort or expiration stops the stream before the next chunk.
       const data = await run(files.readChunk(threadId, path, contentId, index, origin))
       // Spec section 9.4 item 6: an abort during the read stops the stream before it yields that chunk.
       if (signal?.aborted) {

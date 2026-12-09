@@ -40,6 +40,8 @@ export default defineConfig({
     "spindle/consistent-type-definitions": "error",
     // Off outside packages/runtime/src, which turns it back on: in tests and scenarios it is style only.
     "unicorn/no-await-expression-member": "off",
+    // Off outside packages/runtime/src, which turns it back on: tests, scenarios, fixtures and probes await sequentially by design.
+    "no-await-in-loop": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
@@ -145,6 +147,8 @@ export default defineConfig({
         "spindle/no-unsafe-cast": "error",
         // A bare await marks where other work can interleave, and one bound read gives one snapshot of state.
         "unicorn/no-await-expression-member": "error",
+        // Most runtime code uses Effect rather than await; an async loop at the Promise edge should justify being sequential.
+        "no-await-in-loop": "error",
       },
     },
     {
