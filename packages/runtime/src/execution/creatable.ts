@@ -24,11 +24,16 @@ export const backingOf = (side: AgentDefinition["sideA"]) =>
         ? "handler"
         : undefined
 
-// An immediate child and the root alike are created with {} as their arguments.
-const acceptsEmpty = Effect.fnUntraced(function* (agent: Agent) {
+// An immediate child and the root alike are created with {} as their arguments. Memoized per startup walk so each
+// agent's sideA schema runs at most once.
+const acceptsEmpty = Effect.fnUntraced(function* (agent: Agent, cache: Map<string, boolean>) {
+  const cached = cache.get(agent.qualifiedName)
+  if (cached !== undefined) return cached
   const name = agent.value.sideA.prompt
   const prompt = typeof name === "string" ? yield* lookup("prompt", name, agent) : undefined
-  return prompt === undefined || Exit.isSuccess(yield* Effect.exit(validatedArguments(prompt, {})))
+  const ok = prompt === undefined || Exit.isSuccess(yield* Effect.exit(validatedArguments(prompt, {})))
+  cache.set(agent.qualifiedName, ok)
+  return ok
 })
 
 type Scope = Parameters<typeof lookupEnv>[0]
@@ -55,13 +60,14 @@ const immediateCreatable = (
   agent: Agent,
   rows: Rows,
   ancestors: ReadonlyArray<string>,
+  cache: Map<string, boolean>,
 ): Effect.Effect<boolean, never, Registry> =>
   Effect.gen(function* () {
     for (const config of [agent.value.sideA, agent.value.sideB]) {
       const prompt = typeof config.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
       const scope = { agent: agent.value.env, toolEntry: undefined, prompt: prompt?.value.env }
       for (const { declared } of relationshipsOf(config))
-        if (!(yield* childCreatable(agent, declared, { scope, rows, ancestors }))) return false
+        if (!(yield* childCreatable(agent, declared, { scope, rows, ancestors, cache }))) return false
     }
     return true
   })
@@ -71,14 +77,20 @@ const immediateCreatable = (
 const childCreatable = Effect.fnUntraced(function* (
   parent: Agent,
   relationship: SubagentRelationship,
-  at: { readonly scope: Scope; readonly rows: Rows; readonly ancestors: ReadonlyArray<string> },
+  at: {
+    readonly scope: Scope
+    readonly rows: Rows
+    readonly ancestors: ReadonlyArray<string>
+    readonly cache: Map<string, boolean>
+  },
 ) {
   if (!relationship.immediate) return true
   const env = knownRows(at.rows)
   const flag = relationship.optional
   if (typeof flag === "string" && (chosen(at.rows, flag) || !(yield* flagEnabled(at.scope, flag, env)))) return true
   const child = yield* lookup("agent", relationship.agent, parent)
-  if (child === undefined || at.ancestors.includes(child.qualifiedName) || !(yield* acceptsEmpty(child))) return false
+  if (child === undefined || at.ancestors.includes(child.qualifiedName) || !(yield* acceptsEmpty(child, at.cache)))
+    return false
   const rows = new Map<string, string | null>()
   for (const name of transferredNames(relationship)) {
     if (chosen(at.rows, name)) {
@@ -89,26 +101,29 @@ const childCreatable = Effect.fnUntraced(function* (
     if (found === undefined) return false
     rows.set(name, found.value)
   }
-  return yield* immediateCreatable(child, rows, [...at.ancestors, child.qualifiedName])
+  return yield* immediateCreatable(child, rows, [...at.ancestors, child.qualifiedName], at.cache)
 })
 
 // Rule 15 (Client API section 5 item 6): a local agent or a packed package's entry agent, with both sides backed, whose
 // side A accepts {} and whose immediate tree some create can spawn.
-const creatableRoot = Effect.fnUntraced(function* (agent: Agent) {
+const creatableRoot = Effect.fnUntraced(function* (agent: Agent, cache: Map<string, boolean>) {
   if (backingOf(agent.value.sideA) === undefined || backingOf(agent.value.sideB) === undefined) return false
   if (agent.package !== undefined && !agent.package.entryAgents.includes(agent.name)) return false
-  return (yield* acceptsEmpty(agent)) && (yield* immediateCreatable(agent, undefined, [agent.qualifiedName]))
+  return (
+    (yield* acceptsEmpty(agent, cache)) && (yield* immediateCreatable(agent, undefined, [agent.qualifiedName], cache))
+  )
 })
 
 // Rule 15: the creatable set. The first definition of a name decides it, even a refused one.
 export const creatableFacts = Effect.fnUntraced(function* () {
   const creatable = new Map<string, Agent>()
   const seen = new Set<string>()
+  const cache = new Map<string, boolean>()
   for (const agent of (yield* Registry).definitions) {
     // A definition that failed to load still claims its name, so a later duplicate stays hidden.
     if (agent.kind !== "agent" || seen.has(agent.qualifiedName)) continue
     seen.add(agent.qualifiedName)
-    if (isDeclaredAgent(agent) && isLoaded(agent, "agent") && (yield* creatableRoot(agent)))
+    if (isDeclaredAgent(agent) && isLoaded(agent, "agent") && (yield* creatableRoot(agent, cache)))
       creatable.set(agent.qualifiedName, agent)
   }
   return creatable
