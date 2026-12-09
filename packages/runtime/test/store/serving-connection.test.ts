@@ -11,7 +11,7 @@ import { randomKey, settings } from "#runtime/test/store/sealed-fixtures.ts"
 // connection is ever reopened. Each way a transaction can end must leave the connection that serve opened in place.
 describe("the serving connection", () => {
   it.live(
-    "keeps the TEMP table made at startup through committed, failed, rolled-back, and interrupted transactions",
+    "keeps the TEMP objects made at startup, whose trigger sees the stores' writes, through every way a transaction ends",
     () =>
       Effect.gen(function* () {
         const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
@@ -24,9 +24,14 @@ describe("the serving connection", () => {
           yield* sql`CREATE TEMP TABLE parents (id INTEGER PRIMARY KEY)`
           yield* sql`CREATE TEMP TABLE children (parent INTEGER REFERENCES parents (id) DEFERRABLE INITIALLY DEFERRED)`
           const mark = (label: string) => sql`INSERT INTO marks (label) VALUES (${label})`
+          // Rule 33's capture: a TEMP trigger sees a store's write only if the store writes on this connection.
+          yield* sql`CREATE TEMP TRIGGER created AFTER INSERT ON main.threads BEGIN
+            INSERT INTO marks (label) VALUES ('thread ' || NEW.id);
+          END`
+          const createThread = ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
 
           yield* sql.withTransaction(mark("committed"))
-          const { id } = yield* ThreadStore.use((store) => store.createThread({ agentId: "assistant" }))
+          const { id } = yield* createThread
           const failedStatement = sql.withTransaction(
             Effect.andThen(mark("failed statement"), sql`SELECT * FROM absent`),
           )
@@ -55,7 +60,12 @@ describe("the serving connection", () => {
           yield* Deferred.await(inside)
           yield* Fiber.interrupt(interrupted)
 
-          expect(yield* sql`SELECT label FROM marks ORDER BY id`).toEqual([{ label: "committed" }])
+          const last = yield* createThread
+          expect(yield* sql`SELECT label FROM marks ORDER BY id`).toEqual([
+            { label: "committed" },
+            { label: `thread ${id}` },
+            { label: `thread ${last.id}` },
+          ])
           expect(yield* sql`SELECT name FROM sqlite_temp_schema WHERE type = 'table' ORDER BY name`).toEqual([
             { name: "children" },
             { name: "marks" },
