@@ -1218,9 +1218,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:ef2bea18": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:1ead943d": {
@@ -1380,7 +1382,7 @@
 			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
 			"packages/runtime/test/execution/parent-hooks.test.ts > drops the source composition before the handoff target's initialization write"
 		],
-		"reason": "Declaring a relationship or offering a handoff activates every parentHooks requirement, and an installed package that nothing composes stays inert. Spindle has no composition UI to disclose the hook ID, reason and stage before a relationship is added, so that clause waits for the client API in M5. DIVERGENCES.md records the scope under Parent hooks have no composition UI."
+		"reason": "Composing an agent activates its parentHooks requirements with no second accept-list, which the three tests witness: an enabled relationship, an enabled handoff, and a dropped composition. The disclosure clause binds a composition UI, and Spindle ships none, so no part of Spindle discloses or can be tested to disclose the hook id, reason, and stage. See DIVERGENCES.md, \"Parent hooks have no composition UI\"."
 	},
 	"specification:agents:fd653f22": {
 		"status": "covered",
@@ -3298,75 +3300,111 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:7039e594": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:6cd3f1b4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > uses startup acceptance and stores and shows raw arguments before rendering a strict transform on send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d1689dce": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1f9ebd0b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d20086c5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:af32a454": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b64f2c5d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:bca9d410": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > refuses unknown, packed non-entry, and argument-requiring agents on the working create route"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:64e9475a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ab532b8e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e5f1d82b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > seals the request env and transfers it to the immediate child before its creation hook"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:11431545": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > rejects invalid agent_id, tags, and env without inserting a root"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ca9671fc": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > refuses unknown, packed non-entry, and argument-requiring agents on the working create route"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:03bfe8e9": {
@@ -3439,21 +3477,27 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:28e98c0a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > replaces tags, projects current secrets, and floors created_at on a terminated thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d2c66a1f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > replaces tags, projects current secrets, and floors created_at on a terminated thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d7aab1fa": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > rejects empty, unknown-only, and invalid tag updates and preserves existing tags"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cbc7f792": {
@@ -3881,9 +3925,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:cd4fdfcf": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:555fec05": {
@@ -6019,9 +6066,12 @@
 		"reason": ""
 	},
 	"specification:agents:afee8031": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:agents:6e269b7f": {

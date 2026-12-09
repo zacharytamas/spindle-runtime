@@ -2201,6 +2201,12 @@
   },
   {
     "page": "specification:threads/client-api",
+    "section": "5. Listing Agents",
+    "level": "MUST",
+    "text": "The caller's **creatable set** is every agent for which the caller may create a thread (§6). Of a [packed](/0.2.0/distribution/packaging) package's agents, only its entry agents are in it. A non-primary agent is in it."
+  },
+  {
+    "page": "specification:threads/client-api",
     "section": "11. Reading Messages",
     "level": "MUST",
     "text": "| `limit` | `100` | Maximum number of messages returned |"
