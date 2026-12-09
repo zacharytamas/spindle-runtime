@@ -9005,7 +9005,7 @@
 		"reason": ""
 	},
 	"specification:threads/code-execution:09d75b38": {
-		"status": "covered",
+		"status": "partial",
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
@@ -9013,7 +9013,7 @@
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports a syntax error at its original TypeScript line and column",
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports the original syntax location for TypeScript passed as JavaScript"
 		],
-		"reason": ""
+		"reason": "M6-1 evaluates the default export and omits result on non-success outcomes. Selecting an export with options.execute, calling it with args, and resolving a returned thenable arrive in M6-2."
 	},
 	"specification:threads/code-execution:b7e38be4": {
 		"status": "covered",
