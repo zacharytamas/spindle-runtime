@@ -13,6 +13,7 @@ export const MAX_STREAMS = 1024
 export interface Slot {
   readonly threadId: string
   hash?: string
+  revoked?: boolean
   close?: (code: number) => Effect.Effect<void>
 }
 
@@ -50,6 +51,9 @@ export const makeStreams = (maxStreams = MAX_STREAMS) => {
       tickets.revoke(hash)
     }
     const closing = [...open].filter((slot) => slot.hash !== undefined && revoked.has(slot.hash))
+    for (const slot of closing) {
+      slot.revoked = true
+    }
     yield* Effect.forEach(closing, (slot) => slot.close?.(1008) ?? Effect.void, {
       concurrency: 1,
       discard: true,

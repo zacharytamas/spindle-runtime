@@ -1,4 +1,4 @@
-import { Data, Duration, Effect } from "effect"
+import { Data, Deferred, Duration, Effect } from "effect"
 import { HttpServerResponse } from "effect/http"
 import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import { CloseEvent } from "effect/socket/Socket"
@@ -79,6 +79,7 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
     const socket = yield* request.upgrade
     const writer = yield* socket.writer
     const reader = yield* socket.reader
+    const done = yield* Deferred.make<undefined>()
     let closed = false
     const close = (code: number) =>
       Effect.suspend(() => {
@@ -86,7 +87,10 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
           return Effect.void
         }
         closed = true
-        return Effect.ignore(writer.write(new CloseEvent(code)))
+        return Effect.ignore(writer.write(new CloseEvent(code))).pipe(
+          Effect.andThen(Deferred.succeed(done, undefined)),
+          Effect.asVoid,
+        )
       })
     const send = (text: string) =>
       Effect.suspend(() => {
@@ -99,6 +103,9 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
           : close(1013)
       })
     slot.close = close
+    if (slot.revoked) {
+      return yield* close(1008)
+    }
     yield* send(initial)
     yield* Effect.forkScoped(
       Effect.forever(
@@ -108,12 +115,15 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
         ),
       ),
     )
-    return yield* Effect.forever(
-      Effect.flatMap(reader.pull, (frames) =>
-        Effect.forEach(frames, (frame) => (frame === PING ? send(PONG) : Effect.void), {
-          concurrency: 1,
-          discard: true,
-        }),
+    return yield* Effect.raceFirst(
+      Deferred.await(done),
+      Effect.forever(
+        Effect.flatMap(reader.pull, (frames) =>
+          Effect.forEach(frames, (frame) => (frame === PING ? send(PONG) : Effect.void), {
+            concurrency: 1,
+            discard: true,
+          }),
+        ),
       ),
     )
   }).pipe(

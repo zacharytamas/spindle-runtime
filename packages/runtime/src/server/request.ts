@@ -376,6 +376,9 @@ const stream = (
     if (Option.isNone(initial)) {
       return yield* logged(`GET stream thread ${found.threadId}`, "endpoint_timeout")
     }
+    if (slot.revoked) {
+      return yield* new Refused({ code: "unauthenticated" })
+    }
     return yield* runStream(request, slot, initial.value)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
 }
