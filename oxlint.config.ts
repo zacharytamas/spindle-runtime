@@ -68,10 +68,11 @@ export default defineConfig({
       files: vitest.overrides?.[0]?.files ?? [],
       plugins: ["vitest"],
       rules: {
-        // @effect/vitest runs a test body through it.effect and it.live.
+        // @effect/vitest runs a test body through it.effect and it.live, and Effect.fn / Effect.gen define lazy test
+        // helpers that only run when yielded inside a test.
         "vitest/no-standalone-expect": [
           "error",
-          { additionalTestBlockFunctions: ["it.effect", "it.live", "it.effect.each"] },
+          { additionalTestBlockFunctions: ["it.effect", "it.live", "it.effect.each", "Effect.fn", "Effect.gen"] },
         ],
         // A scenario test checks several facets of one run. Past 10, split the test or exempt its file with a reason.
         "vitest/max-expects": ["error", { max: 10 }],
