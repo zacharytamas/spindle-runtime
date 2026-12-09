@@ -132,8 +132,9 @@ const snapshotAndLiveReads = () => {
 const discoveredSlot = () => {
   class Slot {
     readonly type = "text"
+    readonly #parts = ["DISCOVERED", "SLOT"]
     get defaultEnv() {
-      return ["DISCOVERED", "SLOT"].join("_")
+      return this.#parts.join("_")
     }
   }
   const input = setup()

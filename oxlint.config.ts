@@ -62,6 +62,8 @@ export default defineConfig({
     // Off: Effect v4 defines Data.TaggedError and Context.Service types as classes, which belong together in their
     // owning modules rather than one file per error.
     "max-classes-per-file": "off",
+    // Allow `override get message()` on Data.TaggedError subclasses and `toJSON()` protocol methods.
+    "class-methods-use-this": ["error", { ignoreOverrideMethods: true, exceptMethods: ["toJSON"] }],
     // Enforce destructuring on declarations; destructuring reassignments without semicolons require leading `;({ x } = y)`.
     "prefer-destructuring": [
       "error",
