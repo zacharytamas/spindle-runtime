@@ -108,7 +108,8 @@ describe("runCode lifecycle", () => {
         const runtime = ManagedRuntime.make(makeLayer({ provider: new ScriptedProvider([]) }))
         const state = await runtime.runPromise(freshState)
         const outcome = await state.runCode("export default 6 * 7")
-        console.log(JSON.stringify([outcome.status, outcome.result]))`,
+        console.log(JSON.stringify([outcome.status, outcome.result]))
+        await runtime.dispose()`,
           ],
           { cwd },
         )
