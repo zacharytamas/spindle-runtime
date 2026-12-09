@@ -1,4 +1,4 @@
-import type { AttachmentRef } from "@standardagents/spec"
+import type { AttachmentRef, Message } from "@standardagents/spec"
 import { Effect } from "effect"
 import { learnDefaults } from "#runtime/execution/env.ts"
 import { commitMessage } from "#runtime/execution/messages.ts"
@@ -19,11 +19,11 @@ import {
 import type { AgentSides, Callable } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import type { NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
+import type { ClientMessage, NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through, and only the runtime sets subagent_id.
-const draftOf = (input: QueuedMessage): NewMessage => ({
+const draftOf = (input: QueuedMessage | ClientMessage): NewMessage => ({
   role: input.role,
   content: input.content,
   status: "completed",
@@ -121,6 +121,9 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
     )
   })
 
+// Client API design note rule 23: a system message is routed and prompts as a user message would. History keeps its role.
+export const perspectiveOf = (role: Message["role"]) => (role === "assistant" ? "assistant" : "user")
+
 // A tool queued at rest belongs to the first prompt side, or the first handler if there is no prompt.
 export const queueRecipient = (sides: AgentSides, entry: Queued | undefined) => {
   if (entry?.kind === "tool" && entry.side && sides[entry.side].kind !== "human") {
@@ -132,7 +135,7 @@ export const queueRecipient = (sides: AgentSides, entry: Queued | undefined) => 
     }
     return sides.b.kind === "prompt" || sides.a.kind === "human" ? sides.b : sides.a
   }
-  const target = entry.message.role === "user" ? sides.a : sides.b
+  const target = perspectiveOf(entry.message.role) === "assistant" ? sides.b : sides.a
   return target.kind === "human" ? sides[otherSide(target.side)] : target
 }
 
@@ -146,6 +149,7 @@ export const deliverQueued = Effect.fnUntraced(function* (
     dequeue: entry.seq,
     stored: draft.attachments ?? [],
     ...(deliveredTo && { deliveredTo }),
+    ...(entry.messageId !== undefined && { reservedId: entry.messageId }),
   })
   yield* thread.record("drain", `message ${message.id}`)
   const current = deliveredTo ? yield* (yield* MessageStore).messageAt(thread.thread.id, seq) : message
@@ -175,7 +179,7 @@ export const drainQueue = Effect.fnUntraced(function* (side: SideScope, thread: 
       continue
     }
     const message = yield* deliverQueued(thread, entry)
-    if (message && message.role !== roleOf(side.turn.side)) {
+    if (message && perspectiveOf(message.role) !== roleOf(side.turn.side)) {
       prompted = true
     }
   }

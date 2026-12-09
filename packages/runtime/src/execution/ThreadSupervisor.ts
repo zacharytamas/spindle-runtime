@@ -4,7 +4,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
 import { admissionPolicy } from "#runtime/execution/admission.ts"
-import type { Admission } from "#runtime/execution/admission.ts"
+import type { Admission, ClientAdmission } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.ts"
@@ -38,6 +38,7 @@ import type { Flow, HoldFailed, ScanScope } from "#runtime/execution/tree-work.t
 import { loadAgent, roleOf, senderSide } from "#runtime/execution/turn.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import type { Deadline } from "#runtime/store/database.ts"
 import { external, originFlow, ThreadTerminated, tookThread } from "#runtime/store/model.ts"
 import type { Claim, Claimed, Refusal, RootFacts, ThreadNotFound, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -80,6 +81,15 @@ export class ThreadSupervisor extends Context.Service<
       content: string,
       options?: SendOptions,
     ) => Effect.Effect<Delivery, AdmissionError | InvalidOption | SetupError, Registry | Stores>
+    // Client API section 12 and design note rule 23: one transaction stores a client send's files, writes its woken
+    // entry with its reserved id, and clears its tree's hold. It returns once that commits, and never waits for a run.
+    // Fix round 1, findings 2, 3 and 5: the request's deadline bounds recovery and the write lock, and admitIf is read
+    // under that lock.
+    readonly sendClient: <L>(
+      threadId: string,
+      admission: ClientAdmission,
+      options: { readonly deadline: Deadline<L>; readonly admitIf: Effect.Effect<boolean, SqlError> },
+    ) => Effect.Effect<void, AdmissionError | InvalidOption | L, Registry | Stores>
     // Opens the thread's tree for this process. A run it starts reports with its tree's settings (design note rule C2).
     readonly control: (threadId: string) => ThreadControl
     // Asks the execution that this process runs for the thread to stop at its next boundary, for the human side.
@@ -221,11 +231,11 @@ const reserving =
 // Fix round 2: it returns those wakes, so a send runs them after its admission, which may clear an earlier stop.
 const recoverWaking =
   (runStore: RunStore["Service"], wake: (threadId: string) => Effect.Effect<void, never, Registry | Stores>) =>
-  (threadId: string) =>
+  <L = never>(threadId: string, deadline?: Deadline<L>) =>
     Effect.suspend(() => {
       const parents: string[] = []
       return runStore
-        .recoverLost(threadId, (parentId) => parents.push(parentId))
+        .recoverLost(threadId, (parentId) => parents.push(parentId), deadline)
         .pipe(Effect.as(Effect.suspend(() => Effect.forEach(parents, wake, { concurrency: 1, discard: true }))))
     })
 
@@ -577,13 +587,16 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the
       // payload is read once here, and its policy runs in the queue's transaction. Server rule 23: a send stores its
       // settings on its tree's root in that transaction, and a local provider binds the tree to this holder.
-      const admit = (
+      const admit = <L = never>(
         threadId: string,
         admission: Admission,
         secrets: ReadonlySet<string>,
         origin: WriteOrigin,
         send?: SendOptions,
         wake = false,
+        // Rule 23: a client send clears the tree's hold without overwriting stored settings, and nobody waits for delivery.
+        detached = false,
+        deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
@@ -592,8 +605,11 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           if (invalid) {
             return yield* invalid
           }
-          const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
-          const sent = send && selection.send(send)
+          const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
+          const waits = send !== undefined && !detached
+          const sent = waits ? selection.send(send) : undefined
+          const fallbackHuman = detached ? ("clearHold" as const) : undefined
+          const human = sent?.human ?? fallbackHuman
           let seq = 0
           let release = Function.constVoid
           // Rule 22: an admission from outside the target's flows is a start obligation, so its claim is a start claim.
@@ -603,17 +619,18 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               runStore.admit(
                 threadId,
                 policy,
-                send ? claim : startClaim(claim),
+                waits ? claim : startClaim(claim),
                 origin,
-                send !== undefined,
+                waits,
                 [],
                 wake || directOwn(live.get(threadId), origin),
-                sent?.human,
+                human,
+                deadline,
               ),
               (admitted) => {
                 seq = admitted.queued.seq
                 sent?.admitted()
-                if (send && admitted.root !== undefined) {
+                if (waits && admitted.root !== undefined) {
                   release = selection.install(admitted.root, seq, send.secrets)
                   senders.set(seq, undefined)
                 }
@@ -814,6 +831,12 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 return Effect.asVoid(runStore.releaseSender(admitted.seq, holder.id))
               },
             )
+          }),
+        sendClient: (threadId, admission, { deadline, admitIf }) =>
+          Effect.suspend(() => {
+            tree.open(threadId)
+            const secrets = defaults.secrets ?? new Set<string>()
+            return Effect.asVoid(admit(threadId, admission, secrets, external, { admitIf }, false, true, deadline))
           }),
         control,
         stop: (threadId) => Effect.sync(() => live.get(threadId)?.requestStop() ?? false),

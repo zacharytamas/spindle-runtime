@@ -1,5 +1,6 @@
-import { Clock, Context, Effect, Scheduler } from "effect"
+import { Clock, Context, Effect, Scheduler, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { isSqlError } from "effect/sql/SqlError"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
@@ -46,6 +47,49 @@ export const pendingEffect = (sql: SqlClient, now: number, alias = "t") =>
 export const resting = (sql: SqlClient, holder: string | undefined) => sql`t.run_state <> 'running'
   AND NOT EXISTS (SELECT 1 FROM threads r WHERE r.id = t.root_id
     AND (r.work_held = 1 OR (r.script_holder IS NOT NULL AND r.script_holder IS NOT ${holder ?? null})))`
+
+// Server rule 20: a request's monotonic deadline, and the error a write bounded by it fails with once it passes.
+export interface Deadline<L> {
+  readonly at: bigint
+  readonly late: () => L
+}
+
+export const pastDeadline = (deadline: Deadline<unknown> | undefined) =>
+  Effect.map(Clock.monotonicTimeNanos, (now) => deadline !== undefined && now >= deadline.at)
+
+// Rule 20: BEGIN IMMEDIATE waits for the write lock no longer than the deadline. The busy wait is synchronous, so no
+// timer could end it sooner. A per-connection semaphore serializes deadlined writes and acquireUseRelease restores
+// PRAGMA busy_timeout uninterruptibly, so overlapping writes can never read or leave a shortened timeout. The wait is
+// rounded up to whole milliseconds, so a busy wait that times out has reached the deadline.
+const bounding = (sql: SqlClient) => {
+  const busyLock = Semaphore.makeUnsafe(1)
+  return <L>(deadline: Deadline<L> | undefined) =>
+    <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+      deadline === undefined
+        ? transaction
+        : busyLock.withPermits(1)(
+            Effect.acquireUseRelease(
+              Effect.gen(function* () {
+                const left = Number((deadline.at - (yield* Clock.monotonicTimeNanos) + 999_999n) / 1_000_000n)
+                if (left <= 0) {
+                  return yield* Effect.fail(deadline.late())
+                }
+                const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+                yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.min(timeout, left)}`)
+                return timeout
+              }),
+              () =>
+                transaction.pipe(
+                  Effect.catchIf(
+                    (error) => isSqlError(error) && error.reason._tag === "LockTimeoutError",
+                    (error) =>
+                      Effect.flatMap(pastDeadline(deadline), (late) => Effect.fail(late ? deadline.late() : error)),
+                  ),
+                ),
+              (timeout) => Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)),
+            ),
+          )
+}
 
 // A synchronous queueTool call must find the shared connection free between fiber turns.
 export const unyielding = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -170,7 +214,8 @@ export const requireThread = <A>(threadId: string, rows: readonly A[]) =>
 
 export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
 export const queueHead = (sql: SqlClient, threadId: string) =>
-  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pendingIn(sql, threadId)} ORDER BY seq LIMIT 1`
+  sql<QueueRow>`SELECT seq, kind, payload, queued_at, message_id FROM queue WHERE ${pendingIn(sql, threadId)}
+    ORDER BY seq LIMIT 1`
 export const hasPending = (sql: SqlClient, threadId: string, watermark = 0) =>
   Effect.map(
     sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
@@ -183,9 +228,11 @@ const enqueue = (sql: SqlClient) => (threadId: string, entry: QueueEntry, wake: 
   Effect.gen(function* () {
     yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
     const payload = yield* json("the queue entry", queuePayload(entry))
-    const rows = yield* sql<QueueRow>`
-      INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
-      RETURNING seq, kind, payload, queued_at`
+    // Rule 23: a client send's entry reserves its message id, which the unique index keeps from every other entry.
+    const message_id = entry.kind === "message" ? (entry.messageId ?? null) : null
+    const row = { thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake), message_id }
+    const rows =
+      yield* sql<QueueRow>`INSERT INTO queue ${sql.insert(row)} RETURNING seq, kind, payload, queued_at, message_id`
     const queued = decodeQueued(yield* requireThread(threadId, rows))
     if (!queued) {
       return yield* Effect.die(new Error("Invalid queued payload"))
@@ -260,6 +307,18 @@ export const database = (sql: SqlClient) => {
         session_flow = ${flowId}, session_due = NULL
         WHERE id = ${threadId}`
     })
-  return { deliveryCursor, sql, threadRows, runRows, selectRun, openCalls, fence, takePart, enqueue: enqueue(sql) }
+  const bounded = bounding(sql)
+  return {
+    deliveryCursor,
+    sql,
+    threadRows,
+    runRows,
+    selectRun,
+    openCalls,
+    fence,
+    takePart,
+    enqueue: enqueue(sql),
+    bounded,
+  }
 }
 export type Database = ReturnType<typeof database>
