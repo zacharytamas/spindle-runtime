@@ -1,4 +1,5 @@
 import { definePrompt } from "@standardagents/spec"
+
 export default definePrompt({
   name: "keeper",
   model: "keeper",

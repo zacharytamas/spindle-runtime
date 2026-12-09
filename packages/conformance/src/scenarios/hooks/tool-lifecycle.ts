@@ -1,15 +1,9 @@
-import {
-  type AttachmentRef,
-  defineHook,
-  defineTool,
-  type HookToolResult,
-  type Message,
-  type ProviderStreamChunk,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { AttachmentRef, HookToolResult, Message, ProviderStreamChunk, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { history, ok, runTurn, type Scenario, toolResults, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, runTurn, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds, noop, toolRows } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -28,8 +22,8 @@ export const H12: Scenario = {
   requirements: ["7bef4e87", "295f041d", "6d96f2a3", "baf0fc02", "a91f50b9", "20b781d9", "565d6e35", "ca83d472"],
   run: async (driver) => {
     const run = async (replace: boolean) => {
-      const events: Array<unknown> = []
-      const received: Array<unknown> = []
+      const events: unknown[] = []
+      const received: unknown[] = []
       const hooks = [
         defineHook({
           hook: "tool_call_started",
@@ -107,7 +101,7 @@ export const H12: Scenario = {
         },
         { text: "done" },
       ])
-      let stored: ReadonlyArray<Message> = []
+      let stored: readonly Message[] = []
       await using(driver, { provider, tools, hooks, prompt: { hooks: hookIds(hooks) } }, async (session, thread) => {
         await session.send(thread, "go")
         stored = await session.messages(thread)
@@ -204,13 +198,13 @@ export const H12b: Scenario = {
   name: "H12b calls the success hook only after a tool succeeds and the failure hook only after one fails",
   requirements: ["a91f50b9", "0fc819f0", "ca83d472", "5fc8a060"],
   run: async (driver) => {
-    const events: Array<unknown> = []
+    const events: unknown[] = []
     const hooks = [
       defineHook({
         hook: "after_tool_call_success",
         id: "on_success",
         execute: async (_state, toolCall) => {
-          events.push(["success", toolCall.id, ran.slice()])
+          events.push(["success", toolCall.id, [...ran]])
           return null
         },
       }),
@@ -218,7 +212,7 @@ export const H12b: Scenario = {
         hook: "after_tool_call_failure",
         id: "on_failure",
         execute: async (_state, toolCall) => {
-          events.push(["failure", toolCall.id, ran.slice()])
+          events.push(["failure", toolCall.id, [...ran]])
           return null
         },
       }),
@@ -232,7 +226,7 @@ export const H12b: Scenario = {
         },
       }),
     ]
-    const ran: Array<string> = []
+    const ran: string[] = []
     const tools = {
       fine: defineTool({
         description: "Fine",
@@ -275,7 +269,7 @@ export const H12c: Scenario = {
   name: "H12c hands tool_call_done the result as it is stored, after the result hooks, the create hooks, and redaction",
   requirements: ["6d96f2a3", "baf0fc02"],
   run: async (driver) => {
-    const done: Array<unknown> = []
+    const done: unknown[] = []
     const variables = [{ name: "MARK", type: "secret" as const, required: true, description: "A secret" }]
     const hooks = [
       defineHook({
@@ -340,7 +334,7 @@ export const H12d: Scenario = {
   name: "H12d closes a call that started in a response that then failed with one tool_call_done and runs nothing else for it",
   requirements: ["6d96f2a3"],
   run: async (driver) => {
-    const events: Array<unknown> = []
+    const events: unknown[] = []
     const hooks = [
       defineHook({
         hook: "tool_call_started",
@@ -393,8 +387,8 @@ export const H13: Scenario = {
   name: "H13 starts a call when it appears, or when its progress argument is complete, or when it finishes without it",
   requirements: ["bdfd2d2d", "7bef4e87", "31e58fe6", "3fb4e4f0", "106ba9d7", "b02bac78", "f31fd3d3", "8f7b59dd"],
   run: async (driver) => {
-    const started: Array<[string, string, string, string | undefined]> = []
-    const checks: Array<string> = []
+    const started: [string, string, string, string | undefined][] = []
+    const checks: string[] = []
     const hooks = [
       defineHook({
         hook: "tool_call_started",
@@ -421,7 +415,7 @@ export const H13: Scenario = {
       checks.push(`${label}: ${holds()}`)
     }
     const has = (id: string) => () => started.some((entry) => entry[0] === id)
-    const chunks: Array<ProviderStreamChunk | (() => Promise<void>)> = [
+    const chunks: (ProviderStreamChunk | (() => Promise<void>))[] = [
       { type: "tool-call-start", id: "p1", name: "plain" },
       check("p1 started before its arguments", has("p1")),
       { type: "tool-call-delta", id: "p1", argumentsDelta: '{"q":' },
@@ -464,7 +458,7 @@ export const H14: Scenario = {
   name: "H14 lets the result hooks keep, replace, or add attachment references and stores the references they return",
   requirements: ["8e371f2b", "5fc8a060"],
   run: async (driver) => {
-    const seen: Array<unknown> = []
+    const seen: unknown[] = []
     const hooks = [
       defineHook({
         hook: "after_tool_call_success",
@@ -515,11 +509,12 @@ export const H14: Scenario = {
       },
       { text: "done" },
     ])
-    let stored: ReadonlyArray<Message> = []
+    let stored: readonly Message[] = []
     await using(driver, { provider, tools, hooks, prompt: { hooks: hookIds(hooks) } }, async (session, thread) => {
       const state = await session.state(thread)
-      for (const id of ["original", "replacement", "from_failure"])
+      for (const id of ["original", "replacement", "from_failure"]) {
         await state.writeFile(ref(id).path, "four", "text/plain")
+      }
       await session.send(thread, "go")
       stored = await session.messages(thread)
     })
@@ -541,7 +536,7 @@ export const H14: Scenario = {
           {
             type: "file",
             id: expect.any(String),
-            path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+            path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
             name: fresh.name,
             mimeType: fresh.mimeType,
             size: 8,

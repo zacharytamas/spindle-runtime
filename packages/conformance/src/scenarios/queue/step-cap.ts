@@ -1,7 +1,8 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import { gate, ok, quiet, type Scenario, shape, using } from "#conformance/scenarios/harness.ts"
+import { gate, ok, quiet, shape, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { acknowledge, noop } from "#conformance/scenarios/queue/fixtures.ts"
@@ -15,7 +16,9 @@ export const Q23: Scenario = {
       hook: "after_create_message",
       id: "again",
       execute: async (state, message) => {
-        if (message.role !== "assistant") return
+        if (message.role !== "assistant") {
+          return
+        }
         queued += 1
         await state.queueMessage({ role: "user", content: `again ${queued}` })
       },
@@ -71,7 +74,9 @@ export const Q24: Scenario = {
       hook: "after_create_message",
       id: "once",
       execute: async (state, message) => {
-        if (message.role !== "assistant" || queued) return
+        if (message.role !== "assistant" || queued) {
+          return
+        }
         queued = true
         await state.queueMessage({ role: "user", content: "queued by the hook" })
       },
@@ -98,7 +103,7 @@ export const Q25: Scenario = {
   name: "Q25 leaves work queued when the step cap ends an execution, and the next send delivers it once and in order",
   requirements: ["3b19a524"],
   run: async (driver) => {
-    const ran: Array<string> = []
+    const ran: string[] = []
     const tracked = defineTool({
       description: "Record each run",
       args: z.object({ text: z.string() }),

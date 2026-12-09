@@ -1,7 +1,9 @@
-import { definePrompt, defineTool, type HandlerDefinition, type Message, type ThreadState } from "@standardagents/spec"
+import { definePrompt, defineTool } from "@standardagents/spec"
+import type { HandlerDefinition, Message, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { handlerOf, sendWith, usingHandler, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, gate, holding, ok, quiet, type Scenario, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, holding, ok, quiet, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const HD08: Scenario = {
@@ -12,7 +14,7 @@ export const HD08: Scenario = {
     const modes = ["sync-throw", "async-reject", "throwing-thenable"] as const
     for (const mode of modes) {
       let retained: ThreadState | undefined
-      const seen: Array<string | null> = []
+      const seen: (string | null)[] = []
       const failing: HandlerDefinition = {
         [Symbol.for("standardagents.handler")]: true,
         description: `Fails via ${mode}`,
@@ -120,7 +122,7 @@ export const HD09: Scenario = {
     // Part 1: Prompt persists M1 (with tool_calls) and M2; tool also queues "queued-for-B".
     // Handler B throws on M1, succeeds on M2, succeeds on "queued-for-B" -> receives all 3 in order
     // (peer's remaining message M2 BEFORE queued entry!), settles idle (handler_idle) because last succeeded.
-    const seen1: Array<string | null> = []
+    const seen1: (string | null)[] = []
     const queue_for_b = defineTool({
       description: "Queue message for side B",
       execute: async (state: ThreadState) => {
@@ -130,7 +132,9 @@ export const HD09: Scenario = {
     })
     const throw_first_b = handlerOf(async (_state, message) => {
       seen1.push(message.content)
-      if (message.content === "M1") throw new Error("M1 failed")
+      if (message.content === "M1") {
+        throw new Error("M1 failed")
+      }
     })
     const provider1 = new ScriptedProvider([
       { text: "M1", toolCalls: [{ id: "q1", name: "queue_for_b", arguments: {} }] },
@@ -176,10 +180,12 @@ export const HD09: Scenario = {
 
     // Part 2: Prompt persists M1 and M2; handler B throws on BOTH M1 and M2 -> still receives M2,
     // settles failed (handler_error) with session_turns preserved (decision 5).
-    const seen2: Array<string | null> = []
+    const seen2: (string | null)[] = []
     const throw_both_b = handlerOf(async (_state, message) => {
       seen2.push(message.content)
-      if (message.content === "M1" || message.content === "M2") throw new Error(`failed:${message.content}`)
+      if (message.content === "M1" || message.content === "M2") {
+        throw new Error(`failed:${message.content}`)
+      }
     })
     const provider2 = new ScriptedProvider([
       { text: "M1", toolCalls: [{ id: "t1", name: "noop", arguments: {} }] },
@@ -225,7 +231,7 @@ export const HD09: Scenario = {
     // Part 3: Throwing on queued message 1 while queued message 2 is pending delivers message 2 next.
     const enteredQ1 = gate()
     const releaseQ1 = gate()
-    const seenQ: Array<string | null> = []
+    const seenQ: (string | null)[] = []
     const throw_q1 = handlerOf(async (_state, message) => {
       seenQ.push(message.content)
       if (message.content === "q1") {

@@ -1,25 +1,19 @@
-import {
-  defineAgent,
-  defineHook,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ThreadState,
-  type ToolResult,
-} from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
 import { STORAGE_HOOK_IDS, storageHooks, usingDirect } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { executionSnapshot, handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, ok, type Scenario, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import { attempt, ok, sleep, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const runPromptAndDeliveryHookInvoke = async (driver: RuntimeDriver) => {
-  const firedStorage: Array<string> = []
-  const seen: Array<Record<string, unknown>> = []
-  const contextRefs: Array<Record<string, unknown>> = []
-  const signals: Array<AbortSignal | undefined> = []
+  const firedStorage: string[] = []
+  const seen: Record<string, unknown>[] = []
+  const contextRefs: Record<string, unknown>[] = []
+  const signals: (AbortSignal | undefined)[] = []
   let savedToolState: ThreadState | undefined
   let nestedUsesResults: { allowed: ToolResult; blocked: ToolResult } | undefined
 
@@ -53,7 +47,7 @@ const runPromptAndDeliveryHookInvoke = async (driver: RuntimeDriver) => {
     forbidden_sub: stubTool("Forbidden nested sub-tool", "sub-forbidden"),
     gatekeeper: defineTool({
       description: "Enforces its own uses list for nested invokeTool",
-      uses: ["allowed_sub"] as Array<string>,
+      uses: ["allowed_sub"] as string[],
       execute: async (state: ThreadState) => {
         const allowed = await state.invokeTool("allowed_sub", {})
         const blocked = await state.invokeTool("forbidden_sub", {})
@@ -190,7 +184,7 @@ const runPromptAndDeliveryHookInvoke = async (driver: RuntimeDriver) => {
 }
 
 const runHandlerAgentHookInvoke = async (driver: RuntimeDriver) => {
-  const firedStorage: Array<string> = []
+  const firedStorage: string[] = []
   let hookFlowId: string | undefined
   let toolSnap: ReturnType<typeof executionSnapshot> = null
   let toolEnv = ""
@@ -455,7 +449,7 @@ const runHookValidationAndErrors = async (driver: RuntimeDriver) => {
     hook: "filter_messages",
     id: "slow_invoke",
     execute: async (state, messages) => {
-      await new Promise((resolve) => setTimeout(resolve, 180))
+      await sleep(180)
       expiredResult = await attempt(() => state.invokeTool("expired_target", {}))
       lateDone?.()
       return messages
@@ -480,7 +474,7 @@ const runHookValidationAndErrors = async (driver: RuntimeDriver) => {
 }
 
 const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
-  const refusedTags: Array<string> = []
+  const refusedTags: string[] = []
   const tools = {
     bouncer: defineTool({
       description: "Bounce back into injectMessage from a hook",
@@ -506,10 +500,12 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
     hook: "before_create_message",
     id: "bounce_hook",
     execute: async (state, message) => {
-      const match = message.content?.match(/^bounce (\d+)$/)
+      const match = message.content?.match(/^bounce (?<depth>\d+)$/u)
       if (match) {
         const depth = Number(match[1])
-        if (depth < 12) await state.invokeTool("bouncer", { next: depth + 1 })
+        if (depth < 12) {
+          await state.invokeTool("bouncer", { next: depth + 1 })
+        }
       }
       return message
     },
@@ -525,8 +521,8 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
       expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response", steps: 2 })
       const bounced = (await session.messages(thread))
         .map((m) => m.content)
-        .filter((c): c is string => typeof c === "string" && /^bounce [1-9]\d*$/.test(c))
-      expect(bounced.sort()).toEqual([
+        .filter((c): c is string => typeof c === "string" && /^bounce [1-9]\d*$/u.test(c))
+      expect(bounced.toSorted()).toEqual([
         "bounce 1",
         "bounce 2",
         "bounce 3",

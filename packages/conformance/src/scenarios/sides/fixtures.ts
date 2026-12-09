@@ -1,13 +1,5 @@
-import {
-  type AgentDefinition,
-  defineAgent,
-  defineModel,
-  definePrompt,
-  defineTool,
-  type PromptDefinition,
-  type PromptSide,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { AgentDefinition, PromptDefinition, PromptSide, ThreadState } from "@standardagents/spec"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession } from "#conformance/RuntimeDriver.ts"
 import { ok } from "#conformance/scenarios/harness.ts"
 import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -89,7 +81,7 @@ export const usingDualPeer = async (
   }
 }
 
-export const probeTool = (probes: Array<unknown>, result: () => string) =>
+export const probeTool = (probes: unknown[], result: () => string) =>
   defineTool({
     description: "Record execution state counters",
     execute: async (state: ThreadState) => {

@@ -1,14 +1,16 @@
-import { defineHook, defineTool, ProviderError, type ThreadState, type ThreadStatus } from "@standardagents/spec"
+import { defineHook, defineTool, ProviderError } from "@standardagents/spec"
+import type { ThreadState, ThreadStatus } from "@standardagents/spec"
 import { expect } from "vitest"
-import { ok, type Scenario, statusOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { ok, statusOf, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
-export const runStatusScenarios: ReadonlyArray<Scenario> = [
+export const runStatusScenarios: readonly Scenario[] = [
   {
     name: "R15 reads the run status at rest, inside a run, after success and failure, and from another session",
     requirements: ["ff3ed10f", "37e4432c", "ce0b6d35", "a46f561c", "7c06a271", "d0569ee5"],
     run: async (driver) => {
-      const inside: Array<{ tool: ThreadStatus; hook: ThreadStatus }> = []
+      const inside: { tool: ThreadStatus; hook: ThreadStatus }[] = []
       let hookStatus: ThreadStatus | undefined
       const look = defineHook({
         hook: "filter_messages",
@@ -39,7 +41,7 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
         async (session, thread) => {
           expect(await statusOf(session, thread)).toEqual({ state: "idle", since: 0, reason: null })
           expect(await session.send(thread, "go")).toMatchObject({ status: "idle", reason: "stop_on_response" })
-          const running = inside[0]
+          const [running] = inside
           expect(running).toEqual({
             tool: { state: "running", since: expect.any(Number), reason: null },
             hook: running?.tool,
@@ -84,7 +86,7 @@ export const runStatusScenarios: ReadonlyArray<Scenario> = [
         driver,
         { provider, tools: { finish, loop }, side: { stopTool: "finish", maxSteps: 2 } },
         async (session, thread) => {
-          const reasons: Array<unknown> = []
+          const reasons: unknown[] = []
           for (const text of ["reply", "finish", "loop"]) {
             const outcome = await session.send(thread, text)
             reasons.push([outcome.status, outcome.reason, await statusOf(session, thread)])

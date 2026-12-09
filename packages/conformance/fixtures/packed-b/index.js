@@ -44,5 +44,5 @@ export const __meta = {
   packageId: "packed-b",
   version: "1.0.0",
   entryAgents: ["writer"],
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
 }

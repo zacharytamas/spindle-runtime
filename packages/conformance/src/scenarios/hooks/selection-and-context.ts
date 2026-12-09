@@ -1,15 +1,8 @@
-import { defineHook, defineTool, type HookExecutionContext, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { HookExecutionContext, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import {
-  history,
-  ok,
-  runTurn,
-  type Scenario,
-  type Setup,
-  SIDES,
-  sideOf,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { history, ok, runTurn, SIDES, sideOf, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -18,7 +11,7 @@ export const H8: Scenario = {
   name: "H8 runs the prompt's hook list as the whole set, the agent's list when the prompt lists none, and nothing else",
   requirements: ["216a047a", "41bdae5c", "6fc64bc7", "dce1c8bc", "17286533", "f66e7c81", "f7da5f56", "3b4fc9bc"],
   run: async (driver) => {
-    const events: Array<unknown> = []
+    const events: unknown[] = []
     const hooks = [
       defineHook({
         hook: "filter_messages",
@@ -75,7 +68,7 @@ export const H8: Scenario = {
     const run = async (humanOn: "a" | "b", lists: Pick<Setup, "agent" | "prompt">) => {
       events.length = 0
       const provider = new ScriptedProvider([{ text: "answer" }])
-      const created: Array<unknown> = []
+      const created: unknown[] = []
       const named = { ...lists, side: { prompt: "helper" }, prompt: { name: "helper", ...lists.prompt } }
       await using(driver, { provider, hooks, humanOn, ...named }, async (session, thread) => {
         created.push(...events)
@@ -117,27 +110,31 @@ export const H21: Scenario = {
   name: "H21 calls each of the thirteen hook types with ThreadState first, its own arguments, and the context last",
   requirements: ["986689ca", "4b6bc420", "41bdae5c", "bf795e82", "04d1538b", "048a4525"],
   run: async (driver) => {
-    const calls: Array<unknown> = []
-    const facts: Array<unknown> = []
-    const shape = (value: unknown): unknown =>
-      Array.isArray(value)
-        ? "array"
-        : typeof value === "object" && value !== null
-          ? Object.keys(value).filter((key) => ["id", "role", "status", "function", "content"].includes(key))
-          : typeof value
+    const calls: unknown[] = []
+    const facts: unknown[] = []
+    const shape = (value: unknown): unknown => {
+      if (Array.isArray(value)) {
+        return "array"
+      }
+      if (typeof value === "object" && value !== null) {
+        return Object.keys(value).filter((key) => ["id", "role", "status", "function", "content"].includes(key))
+      }
+      return typeof value
+    }
     const record =
-      (name: string, give?: (args: Array<unknown>) => unknown) =>
-      async (...args: Array<unknown>) => {
+      (name: string, give?: (args: unknown[]) => unknown) =>
+      async (...args: unknown[]) => {
         const state = args[0] as ThreadState
         const context = args.at(-1) as HookExecutionContext
-        const execution = state.execution
-        if (name === "filter_messages" && execution !== null)
+        const { execution } = state
+        if (name === "filter_messages" && execution !== null) {
           facts.push([
             execution.stepCount,
             execution.currentSide,
             execution.abortSignal instanceof AbortSignal,
             execution.messageHistory.length,
           ])
+        }
         calls.push([
           name,
           typeof state.threadId,
@@ -147,7 +144,7 @@ export const H21: Scenario = {
         ])
         return give?.(args.slice(1, -1))
       }
-    const positions: Array<[string, ((args: Array<unknown>) => unknown) | undefined]> = [
+    const positions: [string, ((args: unknown[]) => unknown) | undefined][] = [
       ["after_thread_created", undefined],
       ["after_system_message", () => null],
       ["filter_messages", (args) => args[0]],
@@ -189,13 +186,13 @@ export const H21: Scenario = {
       { text: "done" },
     ])
     await runTurn(driver, { provider, tools, hooks, agent: { hooks: hookIds(hooks) } }, "go")
-    const names = new Set(calls.map((call) => (call as Array<unknown>)[0]))
+    const names = new Set(calls.map((call) => (call as unknown[])[0]))
     expect(names.size).toBe(13)
     expect(facts).toEqual([
       [0, "a", true, 1],
       [1, "a", true, 4],
     ])
-    const first = (name: string) => calls.find((call) => (call as Array<unknown>)[0] === name) as Array<unknown>
+    const first = (name: string) => calls.find((call) => (call as unknown[])[0] === name) as unknown[]
     expect(first("after_thread_created")).toEqual(["after_thread_created", "string", "at rest", [], "agent"])
     expect(first("before_create_message")).toEqual([
       "before_create_message",
@@ -230,9 +227,9 @@ export const H21: Scenario = {
     ])
     // The create hooks of the human's message run inside the execution that delivers it, so only the creation of the
     // thread runs at rest (Execution State section 1, specification/threads/execution-state.md:3,8-12). M9 proves it.
-    expect(
-      calls.filter((call) => (call as Array<unknown>)[2] === "at rest").map((call) => (call as Array<unknown>)[0]),
-    ).toEqual(["after_thread_created"])
+    expect(calls.filter((call) => (call as unknown[])[2] === "at rest").map((call) => (call as unknown[])[0])).toEqual([
+      "after_thread_created",
+    ])
     expect(first("tool_call_started")).toEqual([
       "tool_call_started",
       "string",
@@ -245,7 +242,8 @@ export const H21: Scenario = {
       "after_tool_call_failure",
       "before_store_tool_result",
       "tool_call_done",
-    ])
+    ]) {
       expect(first(name)).toEqual([name, "string", "running", [["id", "function"], ["status"]], "agent"])
+    }
   },
 }

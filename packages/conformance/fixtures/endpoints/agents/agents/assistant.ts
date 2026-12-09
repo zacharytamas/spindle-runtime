@@ -1,4 +1,5 @@
 import { defineAgent } from "@standardagents/spec"
+
 export default defineAgent({
   name: "assistant",
   hooks: ["gate_message"],

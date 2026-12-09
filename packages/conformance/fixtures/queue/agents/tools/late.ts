@@ -14,8 +14,12 @@ export default defineTool({
     const first = (await state.getMessages({ order: "asc", limit: 1 })).messages[0]?.id ?? ""
     fs.appendFileSync(path.join(dir, "tool-log"), `${name}\n`)
     fs.writeFileSync(path.join(dir, `tool-entered-${name}`), "")
-    while (!fs.existsSync(path.join(dir, `release-${name}`))) await new Promise((resolve) => setTimeout(resolve, 10))
-    const writes: Array<[string, () => Promise<unknown>]> = [
+    while (!fs.existsSync(path.join(dir, `release-${name}`))) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 10)
+      })
+    }
+    const writes: [string, () => Promise<unknown>][] = [
       ["setValue", () => state.setValue("late", "1")],
       ["queueMessage", () => state.queueMessage({ role: "user", content: "late-queue" })],
       ["injectMessage", () => state.injectMessage({ role: "user", content: "late-inject" })],

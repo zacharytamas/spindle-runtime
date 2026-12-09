@@ -1,11 +1,5 @@
-import {
-  defineModel,
-  definePrompt,
-  defineTool,
-  type ModelDefinition,
-  type PromptDefinition,
-  type ThreadState,
-} from "@standardagents/spec"
+import { defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import type { ModelDefinition, PromptDefinition, ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
@@ -17,14 +11,14 @@ import {
   project,
   rolesFor,
   runTurn,
-  type Scenario,
-  type Setup,
   shape,
   sideOf,
+  sleep,
   stubTool,
   toolResults,
   using,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 const orientation = async (driver: RuntimeDriver, humanOn: "a" | "b") => {
@@ -105,7 +99,7 @@ export const S01: Scenario = {
     const firstRelease = gate()
     const secondStarted = gate()
     const secondRelease = gate()
-    const order: Array<string> = []
+    const order: string[] = []
     const provider = new ScriptedProvider([
       {
         text: "Saving it.",
@@ -301,7 +295,7 @@ export const S03: Scenario = {
       (await render(undefined, { tone: "prompt-tone" }, { tone: "instance-tone" })).request?.messages[0]?.content,
     ).toContain("tone=prompt-tone")
     const instanceOnly = await render(undefined, undefined, { tone: "instance-tone" })
-    expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/)
+    expect(instanceOnly.outcome.error?.message).toMatch(/^Prompt assistant interpolates variable tone, whose value/u)
     expect(instanceOnly.request).toBeUndefined()
     const missing = await render(undefined, undefined, {})
     expect(missing.outcome).toMatchObject({ status: "failed", reason: "fatal_error" })
@@ -325,7 +319,7 @@ export const S03: Scenario = {
         }),
       ],
     })
-    await expect(driver.load(cyclic)).rejects.toThrow(/include/)
+    await expect(driver.load(cyclic)).rejects.toThrow(/include/u)
     expect(provider.requests).toHaveLength(0)
   },
 }
@@ -342,7 +336,7 @@ export const S04: Scenario = {
       [true, true],
       [undefined, undefined],
     ] as const) {
-      const live: Array<unknown> = []
+      const live: unknown[] = []
       let calls = 0
       const provider = new ScriptedProvider([
         { toolCalls: [{ id: "call_past", name: "note", arguments: {} }] },
@@ -422,14 +416,14 @@ export const S05: Scenario = {
   name: "S05 sends the native model id and the offered function tools, and runs two returned calls in order",
   requirements: ["db1fad8a", "f3a1cf30", "3faec548", "987763cb", "59cc8ad5", "072413a0", "ec3b4b7f", "f46d5136"],
   run: async (driver) => {
-    const events: Array<string> = []
+    const events: string[] = []
     const tools = {
       lookup: defineTool({
         description: "Look up a word in the glossary",
         args: z.object({ q: z.string().describe("The word to look up"), limit: z.number().int().optional() }),
         execute: async (_state, { q }) => {
           events.push(`${q}:start`)
-          await new Promise((resolve) => setTimeout(resolve, 20))
+          await sleep(20)
           events.push(`${q}:end`)
           return ok(q)
         },
@@ -454,7 +448,7 @@ export const S05: Scenario = {
       } as Partial<PromptDefinition>
       await using(driver, { provider, tools, prompt }, async (session, thread) => {
         expect(await session.send(thread, "go")).toMatchObject({ status: "idle", steps: 2 })
-        const request = provider.requests[0]
+        const [request] = provider.requests
         expect(request?.model).toBe("scripted-model-v1")
         expect(request?.tools?.map((tool) => tool.function.name)).toEqual(["lookup", "search"])
         expect(request?.tools?.[0]).toMatchObject({
@@ -470,8 +464,11 @@ export const S05: Scenario = {
           },
         })
         expect(request?.tools?.[1]?.function).toMatchObject({ name: "search", description: "Search the docs" })
-        if (parallelToolCalls === undefined) expect(request).not.toHaveProperty("parallelToolCalls")
-        else expect(request?.parallelToolCalls).toBe(parallelToolCalls)
+        if (parallelToolCalls === undefined) {
+          expect(request).not.toHaveProperty("parallelToolCalls")
+        } else {
+          expect(request?.parallelToolCalls).toBe(parallelToolCalls)
+        }
         expect(events).toEqual(["first:start", "first:end", "second:start", "second:end"])
         expect(toolResults(await session.messages(thread)).map((m) => m.tool_call_id)).toEqual(["c1", "c2"])
       })

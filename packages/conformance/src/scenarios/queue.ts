@@ -6,7 +6,7 @@ import { Q23, Q24, Q25, Q43 } from "#conformance/scenarios/queue/step-cap.ts"
 import { Q11, Q12, Q18, Q19, Q20, Q21, Q22 } from "#conformance/scenarios/queue/stop.ts"
 import { Q13, Q14, Q16, Q34, Q35, Q36, Q39 } from "#conformance/scenarios/queue/termination.ts"
 
-export const queueScenarios: ReadonlyArray<Scenario> = [
+export const queueScenarios: readonly Scenario[] = [
   Q03,
   Q04,
   Q05,

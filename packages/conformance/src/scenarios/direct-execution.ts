@@ -3,7 +3,7 @@ import { DE01, DE02, DE03 } from "#conformance/scenarios/direct-execution/hook-i
 import { DE08, DE09, DE10 } from "#conformance/scenarios/direct-execution/run-agent.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 
-export const directExecutionScenarios: ReadonlyArray<Scenario> = [
+export const directExecutionScenarios: readonly Scenario[] = [
   DE01,
   DE02,
   DE03,

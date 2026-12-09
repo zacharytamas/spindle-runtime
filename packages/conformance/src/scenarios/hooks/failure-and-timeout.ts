@@ -1,6 +1,9 @@
-import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
+import { Function } from "effect"
 import { expect } from "vitest"
-import { history, ok, type Scenario, type Setup, sideOf, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, sideOf, sleep, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds, noop, toolRows } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -9,14 +12,14 @@ export const H15: Scenario = {
   name: "H15 goes on without a hook that does not settle in time and logs only its id, never its error text",
   requirements: ["cb48415f", "3d8dede1"],
   run: async (driver) => {
-    const later: Array<string> = []
+    const later: string[] = []
     const hooks = [
       defineHook({
         hook: "filter_messages",
         id: "stuck_filter",
-        execute: () => new Promise<Array<Message>>(() => {}),
+        execute: () => new Promise<Message[]>(Function.constVoid),
       }),
-      defineHook({ hook: "tool_call_done", id: "stuck_done", execute: () => new Promise<void>(() => {}) }),
+      defineHook({ hook: "tool_call_done", id: "stuck_done", execute: () => new Promise<void>(Function.constVoid) }),
       defineHook({
         hook: "after_tool_call_success",
         id: "leaky",
@@ -71,7 +74,7 @@ export const H15b: Scenario = {
   name: "H15b discards a return that comes after the time limit and refuses later calls from that hook's state",
   requirements: ["cb48415f", "3d8dede1"],
   run: async (driver) => {
-    let late: (outcome: string) => void = () => {}
+    let late: (outcome: string) => void = Function.constVoid
     const lateCall = new Promise<string>((resolve) => {
       late = resolve
     })
@@ -82,10 +85,14 @@ export const H15b: Scenario = {
         hook: "after_system_message",
         id: "busy",
         execute: () => {
-          if (blocked) return null
+          if (blocked) {
+            return null
+          }
           blocked = true
           const until = Date.now() + 400
-          while (Date.now() < until) {}
+          while (Date.now() < until) {
+            // Busy-wait to block the event loop past the hook timeout.
+          }
           return "OVERTIME"
         },
       }),
@@ -93,9 +100,11 @@ export const H15b: Scenario = {
         hook: "filter_messages",
         id: "slow_writer",
         execute: async (state, messages) => {
-          if (waited) return messages
+          if (waited) {
+            return messages
+          }
           waited = true
-          await new Promise((resolve) => setTimeout(resolve, 400))
+          await sleep(400)
           late(
             await state.injectMessage({ role: "user", content: "too late" }).then(
               () => "stored",
@@ -113,7 +122,7 @@ export const H15b: Scenario = {
       { provider, hooks, prompt: { hooks: hookIds(hooks), includeChat: true } },
       async (loaded, thread) => {
         expect(await loaded.send(thread, "go")).toMatchObject({ status: "idle", steps: 1 })
-        expect(await lateCall).toMatch(/^HookExpired: Hook slow_writer \(filter_messages\) ran past its time limit/)
+        expect(await lateCall).toMatch(/^HookExpired: Hook slow_writer \(filter_messages\) ran past its time limit/u)
         await loaded.send(thread, "next")
         expect(provider.requests.map((request) => request.messages[0]?.content)).toEqual([
           "You are a test assistant.",
@@ -143,17 +152,21 @@ export const H15c: Scenario = {
   name: "H15c refuses a write nested deeper than the limit and names the hook that made it",
   requirements: ["3d8dede1"],
   run: async (driver) => {
-    const refused: Array<string> = []
+    const refused: string[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
         id: "recurse",
         execute: async (state, message) => {
-          const depth = message.content === "start" ? 0 : Number(message.content?.match(/^nested (\d+)$/)?.[1] ?? 12)
-          if (depth < 12)
+          const depth =
+            message.content === "start"
+              ? 0
+              : Number(message.content?.match(/^nested (?<depth>\d+)$/u)?.groups?.depth ?? 12)
+          if (depth < 12) {
             await state.injectMessage({ role: "user", content: `nested ${depth + 1}` }).catch((error: Error) => {
               refused.push(`${error.name}: ${error.message}`)
             })
+          }
           return message
         },
       }),
@@ -176,7 +189,7 @@ export const H15c: Scenario = {
       const nested = (await session.messages(thread)).flatMap((m) =>
         m.content?.startsWith("nested") ? [m.content] : [],
       )
-      expect(nested.sort()).toEqual([
+      expect(nested.toSorted()).toEqual([
         "nested 1",
         "nested 2",
         "nested 3",
@@ -197,7 +210,7 @@ export const H16: Scenario = {
   name: "H16 finishes a turn whose observing hooks and result transformer throw and stores the original result",
   requirements: ["732b2d4b", "3d8dede1", "41bdae5c", "4029d475"],
   run: async (driver) => {
-    const ran: Array<string> = []
+    const ran: string[] = []
     const boom = (id: string) => async () => {
       throw new Error(`${id} broke`)
     }
@@ -232,7 +245,9 @@ export const H16: Scenario = {
       ])
       expect(toolRows(stored)).toEqual([["c1", "success", "counted"]])
       const logs = session.logs().join("\n")
-      for (const id of ["boom_created", "boom_started", "boom_done", "boom_store"]) expect(logs).toContain(`Hook ${id}`)
+      for (const id of ["boom_created", "boom_started", "boom_done", "boom_store"]) {
+        expect(logs).toContain(`Hook ${id}`)
+      }
     })
   },
 }
@@ -247,7 +262,7 @@ export const H23: Scenario = {
         { text: "done" },
       ])
       let outcome: unknown
-      let stored: ReadonlyArray<Message> = []
+      let stored: readonly Message[] = []
       let logs = ""
       await using(
         driver,
@@ -335,15 +350,21 @@ export const H23b: Scenario = {
   name: "H23b fails a before_create_message hook that changes a message's role or a tool result's call id",
   requirements: ["3d8dede1"],
   run: async (driver) => {
-    const outcomes: Array<unknown> = []
+    const outcomes: unknown[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
         id: "reidentify",
         execute: async (_state, message) => {
-          if (message.content === "to system") return { ...message, role: "system" }
-          if (message.tool_call_id === "c1") return { ...message, tool_call_id: "orphan", content: "moved" }
-          if (message.tool_call_id === "c2") return { ...message, role: "assistant", content: "recast" }
+          if (message.content === "to system") {
+            return { ...message, role: "system" }
+          }
+          if (message.tool_call_id === "c1") {
+            return { ...message, tool_call_id: "orphan", content: "moved" }
+          }
+          if (message.tool_call_id === "c2") {
+            return { ...message, role: "assistant", content: "recast" }
+          }
           return message
         },
       }),

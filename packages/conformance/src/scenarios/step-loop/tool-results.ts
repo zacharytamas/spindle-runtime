@@ -1,24 +1,16 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
 import { z } from "zod"
-import {
-  callsOf,
-  counter,
-  history,
-  ok,
-  type Scenario,
-  sideOf,
-  stubTool,
-  toolResults,
-  using,
-} from "#conformance/scenarios/harness.ts"
+import { callsOf, counter, history, ok, sideOf, stubTool, toolResults, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const S12: Scenario = {
   name: "S12 validates arguments against the tool schema and runs execute only with the parsed values",
   requirements: ["f3a1cf30", "e2a1037e", "5522b4f9", "2cf0753e"],
   run: async (driver) => {
-    const received: Array<unknown> = []
+    const received: unknown[] = []
     const tools = {
       book: defineTool({
         description: "Book a room",
@@ -84,7 +76,7 @@ export const S13: Scenario = {
   name: "S13 never runs a call whose streamed arguments are not a JSON object and still runs its sibling",
   requirements: ["732b2d4b", "6a7975b1"],
   run: async (driver) => {
-    const seen: Array<string> = []
+    const seen: string[] = []
     const tools = {
       lookup: defineTool({
         description: "Look up",
@@ -151,6 +143,7 @@ export const S14: Scenario = {
       weird: defineTool({
         description: "Throws a value",
         execute: async () => {
+          // oxlint-disable-next-line no-throw-literal -- conformance test verifies formatting of a non-Error throw
           throw { reason: 42 }
         },
       }),
@@ -263,6 +256,7 @@ export const S14b: Scenario = {
       thrower: defineTool({
         description: "Throws a plain object",
         execute: async () => {
+          // oxlint-disable-next-line no-throw-literal -- conformance test verifies formatting of a non-Error throw
           throw { reason: "quota", retry: false }
         },
       }),
@@ -336,10 +330,10 @@ export const S14c: Scenario = {
         return { summary: "public detail" }
       }
     }
-    let reads = 0
+    const reads = { count: 0 }
     const shared = {
       get code() {
-        return ++reads
+        return ++reads.count
       },
     }
     Object.setPrototypeOf(shared, null)
@@ -370,7 +364,7 @@ export const S14c: Scenario = {
       execute: async (_state, _call, result) => result,
     })
     // Hooks sections 5.3 and 5.4: the tool's own status picks the branch, whatever becomes of its data.
-    const branches: Array<unknown> = []
+    const branches: unknown[] = []
     const branch = (hook: "after_tool_call_success" | "after_tool_call_failure") =>
       defineHook({
         hook,
@@ -381,7 +375,7 @@ export const S14c: Scenario = {
         },
       })
     for (const hooks of [[], [passThrough, branch("after_tool_call_success"), branch("after_tool_call_failure")]]) {
-      reads = 0
+      reads.count = 0
       const provider = new ScriptedProvider([
         {
           toolCalls: Object.keys(data).map((variant) => ({ id: variant, name: "diagnostic", arguments: { variant } })),
@@ -394,7 +388,7 @@ export const S14c: Scenario = {
         async (session, thread) => {
           await session.send(thread, "go")
           const results = toolResults(await session.messages(thread))
-          expect(reads).toBe(1)
+          expect(reads.count).toBe(1)
           expect(results[2]?.metadata).toEqual({
             error_code: "quota",
             error_data: { list: [{ code: 1 }, { code: 1 }, null, false, 0, ""], ["__proto__"]: "ordinary key" },
@@ -472,7 +466,7 @@ export const S15: Scenario = {
       }),
       inspect: defineTool({
         description: "Invokes shape directly",
-        uses: ["shape"] as Array<string>,
+        uses: ["shape"] as string[],
         execute: async (state: ThreadState) =>
           ok(
             JSON.stringify(
@@ -514,7 +508,7 @@ export const S15: Scenario = {
       const stored = {
         type: "file",
         id: expect.any(String),
-        path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+        path: expect.stringMatching(/^\/attachments\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
         name: fresh.name,
         mimeType: fresh.mimeType,
         size: 8,
@@ -549,12 +543,12 @@ export const S16: Scenario = {
       hidden: defineTool({ description: "Not offered", execute: async () => hidden.tick(ok("hidden ran")) }),
       limited: defineTool({
         description: "Uses only visible",
-        uses: ["visible"] as Array<string>,
+        uses: ["visible"] as string[],
         execute: async (state) => ok(JSON.stringify(await asState(state).invokeTool("hidden", {}))),
       }),
       closed: defineTool({
         description: "Uses nothing",
-        uses: [] as Array<string>,
+        uses: [] as string[],
         execute: async (state) => ok(JSON.stringify(await asState(state).invokeTool("visible", {}))),
       }),
       open: defineTool({
@@ -625,7 +619,7 @@ export const S23: Scenario = {
           execute: async (_state, { text }) => ok(text),
         }),
       }
-      let stored: Array<unknown> = []
+      let stored: unknown[] = []
       await using(driver, { provider, tools }, async (session, thread) => {
         await session.send(thread, "go")
         stored = (await session.messages(thread)).map((m) => [m.role, m.content, m.tool_status, m.tool_calls])
