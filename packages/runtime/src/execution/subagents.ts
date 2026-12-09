@@ -4,12 +4,14 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { z } from "zod"
 import { codeMessage } from "#runtime/execution/admission.ts"
-import { type CrossingSource, cross } from "#runtime/execution/authority.ts"
+import { cross } from "#runtime/execution/authority.ts"
+import type { CrossingSource } from "#runtime/execution/authority.ts"
 import { awaitAnswer, newWait, watching } from "#runtime/execution/blocking.ts"
 import { classify, fullSetAt, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { createSelector, crossedMessage } from "#runtime/execution/crossing-files.ts"
-import { type EnvScope, loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
+import { loadThreadSecrets } from "#runtime/execution/env.ts"
+import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -20,33 +22,17 @@ import {
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import {
-  type Gaps,
-  newGaps,
-  presentTransfers,
-  resolveTransfers,
-  SubagentEnvRequired,
-  type Transfer,
-} from "#runtime/execution/scoped-env.ts"
-import { describe, scopeFor, type ToolContext, type ToolOutcome, toolFailure } from "#runtime/execution/tools.ts"
-import {
-  type LifecycleTool,
-  type Loaded,
-  lookup,
-  type Relationship,
-  type Side,
-  type ToolEntry,
-} from "#runtime/execution/turn.ts"
+import { newGaps, presentTransfers, resolveTransfers, SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
+import type { Gaps, Transfer } from "#runtime/execution/scoped-env.ts"
+import { describe, scopeFor, toolFailure } from "#runtime/execution/tools.ts"
+import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
+import { lookup } from "#runtime/execution/turn.ts"
+import type { LifecycleTool, Loaded, Relationship, Side, ToolEntry } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { insertRequest } from "#runtime/store/env-requests.ts"
 import { toJson, toPlainObject } from "#runtime/store/json.ts"
-import {
-  type FlowEnded,
-  originFlow,
-  type ThreadNotFound,
-  type ThreadTerminated,
-  type WriteOrigin,
-} from "#runtime/store/model.ts"
+import { originFlow } from "#runtime/store/model.ts"
+import type { FlowEnded, ThreadNotFound, ThreadTerminated, WriteOrigin } from "#runtime/store/model.ts"
 import {
   classifiedAt,
   envRowsAt,
@@ -61,7 +47,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 interface LifecycleCall {
   readonly context: ToolContext
   readonly side: Side
-  readonly view: ReadonlyArray<{ readonly name: string; readonly declared: SubagentRelationship }>
+  readonly view: readonly { readonly name: string; readonly declared: SubagentRelationship }[]
   readonly origin: WriteOrigin
   // Rule 46: the env the calling code reads, where a create resolves the values it transfers.
   readonly scope: EnvScope
@@ -104,9 +90,13 @@ const errorResult = (error: string, code: string, data: Record<string, unknown>)
 // The input is user data. One JSON copy reads every field once, and only the copy is checked.
 const inputOf = <A>(schema: z.ZodType<A>, tool: string, input: unknown): Result.Result<A, ToolOutcome> => {
   const plain = toJson(input === undefined ? {} : input)
-  if (typeof plain !== "string") return Result.fail(toolFailure(`The arguments for ${tool} must be plain JSON data`))
+  if (typeof plain !== "string") {
+    return Result.fail(toolFailure(`The arguments for ${tool} must be plain JSON data`))
+  }
   const parsed = schema.safeParse(JSON.parse(plain))
-  if (parsed.success) return Result.succeed(parsed.data)
+  if (parsed.success) {
+    return Result.succeed(parsed.data)
+  }
   const issues = parsed.error.issues
     .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.map(String).join(".")}: ${issue.message}`)
     .join("; ")
@@ -128,15 +118,18 @@ const messageInput = z.object({
 // Rule 10: a name outside the caller's view creates and reaches nothing.
 const inView = (call: LifecycleCall, name: string) => {
   const found = call.view.find((relationship) => relationship.name === name)
-  if (found) return Result.succeed(found)
+  if (found) {
+    return Result.succeed(found)
+  }
   const names = call.view.map((relationship) => relationship.name).join(", ") || "none"
   return Result.fail(toolFailure(`${name} is not a relationship this side can use. It can use ${names}.`))
 }
 
-const valueAt = (value: unknown, path: ReadonlyArray<PropertyKey>) => {
+const valueAt = (value: unknown, path: readonly PropertyKey[]) => {
   let current = value
-  for (const key of path)
+  for (const key of path) {
     current = Predicate.isObject(current) ? (current as Record<PropertyKey, unknown>)[key] : undefined
+  }
   return current
 }
 
@@ -156,7 +149,9 @@ const checkArguments = Effect.fnUntraced(function* (
   args: Record<string, unknown>,
 ) {
   const schema = yield* sideASchema(child)
-  if (schema === undefined) return Result.succeed(args)
+  if (schema === undefined) {
+    return Result.succeed(args)
+  }
   const timeout = context.toolTimeout?.("subagent_create")
   const validator = new Callback(context.deadlineNanos)
   // Rule C42 and fix round 1, B10: the schema is a callback, so an abort keeps the claim until it settles.
@@ -175,12 +170,17 @@ const checkArguments = Effect.fnUntraced(function* (
           context.scope,
         ),
   )
-  if (Result.isFailure(parsed)) return Result.fail(toolFailure(parsed.failure))
-  if (parsed.success.success) return validatedOf(parsed.success.data, name)
-  const missing: Array<string> = []
-  const invalid: Array<string> = []
-  for (const issue of parsed.success.error.issues)
-    (valueAt(args, issue.path) === undefined ? missing : invalid).push(issue.path.map(String).join("."))
+  if (Result.isFailure(parsed)) {
+    return Result.fail(toolFailure(parsed.failure))
+  }
+  if (parsed.success.success) {
+    return validatedOf(parsed.success.data, name)
+  }
+  const missing: string[] = []
+  const invalid: string[] = []
+  for (const issue of parsed.success.error.issues) {
+    ;(valueAt(args, issue.path) === undefined ? missing : invalid).push(issue.path.map(String).join("."))
+  }
   return Result.fail(
     errorResult(
       `The arguments for relationship ${name} do not match the requiredSchema of its side A prompt.`,
@@ -233,19 +233,27 @@ const refused = (
   context: ToolContext,
   error: { readonly _tag: string; readonly message: string },
 ): Effect.Effect<ToolOutcome | undefined, Lost> => {
-  if (error instanceof SubagentMaxInstances) return Effect.succeed(maxInstancesResult(error))
-  if (error instanceof SubagentWaitCycle)
+  if (error instanceof SubagentMaxInstances) {
+    return Effect.succeed(maxInstancesResult(error))
+  }
+  if (error instanceof SubagentWaitCycle) {
     return Effect.succeed(errorResult(error.message, "subagent_wait_cycle", { reference: error.reference }))
+  }
   // Server rule 44: exactly the missing names and the id of the request the create recorded.
-  if (error instanceof SubagentEnvRequired)
+  if (error instanceof SubagentEnvRequired) {
     return Effect.succeed(
       errorResult(error.message, "subagent_env_required", {
         missing: [...error.missing],
         ...(error.requestId !== undefined && { requestId: error.requestId }),
       }),
     )
-  if (error._tag === "HandleExpired") return Effect.undefined
-  if (!isLost(error)) return Effect.succeed(toolFailure(error.message))
+  }
+  if (error._tag === "HandleExpired") {
+    return Effect.undefined
+  }
+  if (!isLost(error)) {
+    return Effect.succeed(toolFailure(error.message))
+  }
   context.execution.failPrompt(error)
   return Effect.fail(error)
 }
@@ -276,7 +284,7 @@ const immediateTree = (
     readonly id: string
     readonly child: Loaded<AgentDefinition, "agent">
     readonly secrets: ReadonlySet<string>
-    readonly transfers: ReadonlyArray<Transfer>
+    readonly transfers: readonly Transfer[]
   },
 ) =>
   Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
@@ -312,9 +320,9 @@ export const childRow = Effect.fnUntraced(function* (
   child: Loaded<AgentDefinition, "agent">,
   name: string,
   given: Record<string, unknown>,
-  files: ReadonlyArray<unknown>,
+  files: readonly unknown[],
   secrets: ReadonlySet<string>,
-  transfers: ReadonlyArray<Transfer>,
+  transfers: readonly Transfer[],
 ) {
   const { parentId } = frame
   const services = yield* Effect.context<Registry>()
@@ -381,7 +389,7 @@ interface Made {
   readonly name: string
   readonly input: Record<string, unknown>
   readonly validated: Record<string, unknown>
-  readonly files: ReadonlyArray<unknown>
+  readonly files: readonly unknown[]
   readonly hidden: boolean
 }
 
@@ -435,7 +443,9 @@ const rowPolicy = (
       const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
       const changed = JSON.stringify(mapStrings(made.validated, redact, redact)) !== JSON.stringify(made.validated)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
-      if ((changed && !crossed) || (singleton !== undefined && made.hidden)) return yield* new ArgumentsClassified()
+      if ((changed && !crossed) || (singleton !== undefined && made.hidden)) {
+        return yield* new ArgumentsClassified()
+      }
       if (singleton !== undefined) {
         const target = yield* Effect.orDie(ThreadStore.use((store) => store.getThread(singleton)))
         yield* Effect.orDie(classify(target, context.secrets.values))
@@ -472,7 +482,9 @@ const commitChild = Effect.fnUntraced(function* (
     continues,
   )
   const created = yield* Effect.result(crossed ? within(crossed, create) : create)
-  if (Result.isFailure(created)) return yield* refused(context, created.failure)
+  if (Result.isFailure(created)) {
+    return yield* refused(context, created.failure)
+  }
   const { reference } = created.success
   const spawned = "spawned" in created.success ? created.success.spawned : []
   const wakes = Effect.forEach([reference, ...spawned], (id) => context.control.of(id).wake, {
@@ -493,12 +505,18 @@ const commitChild = Effect.fnUntraced(function* (
 
 const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
   const parsed = inputOf(createInput, "subagent_create", input)
-  if (Result.isFailure(parsed)) return parsed.failure
+  if (Result.isFailure(parsed)) {
+    return parsed.failure
+  }
   const relationship = inView(call, parsed.success.agent)
-  if (Result.isFailure(relationship)) return relationship.failure
+  if (Result.isFailure(relationship)) {
+    return relationship.failure
+  }
   const { name, declared } = relationship.success
   const child = yield* lookup("agent", declared.agent, call.context.turn.agent)
-  if (child === undefined) return toolFailure(`No agent named ${declared.agent} is defined`)
+  if (child === undefined) {
+    return toolFailure(`No agent named ${declared.agent} is defined`)
+  }
   // Review finding 2: the child's validator sees only the snapshot the create stores, redacted with the live set. Fix
   // round 2: the live set first learns every row of the caller classified now, by type or by a declared name, which
   // another handle may have written after the set was made.
@@ -510,7 +528,9 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   const looked = fresh
     ? yield* Effect.result(presentTransfers(declared, call.scope, call.context.secrets, call.context.thread.id))
     : Result.succeed([])
-  if (Result.isFailure(looked)) return yield* refused(call.context, looked.failure)
+  if (Result.isFailure(looked)) {
+    return yield* refused(call.context, looked.failure)
+  }
   const before = new Set(call.context.secrets.values)
   const seen = redactor(new Set([...before, ...looked.success.map((row) => row.value)]))
   const raw = parsed.success.arguments ?? {}
@@ -525,11 +545,14 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
   // A value the caller learned as secret while the child's code ran would reach a local child unvalidated or in plain
   // text. Rule C40 and fix round 1, B12: a crossed create projects the schema's output at commit instead.
   const redact = redactor(call.context.secrets.values)
-  if (!call.context.crossing && JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args))
+  if (!call.context.crossing && JSON.stringify(mapStrings(args, redact, redact)) !== JSON.stringify(args)) {
     return toolFailure(argumentsClassified)
+  }
   // R2: the files come from the caller's own arguments, never from a redacted spelling.
   const files = createSelector(declared.initAttachmentsProperty, raw, args, validated.success)
-  if (Result.isFailure(files)) return toolFailure(files.failure)
+  if (Result.isFailure(files)) {
+    return toolFailure(files.failure)
+  }
   // Recheck 1 R1: what the fresh child's transfers hid, against the set the arguments were redacted with.
   const unhidden = redactor(before)
   const hidden = JSON.stringify(args) !== JSON.stringify(mapStrings(raw, unhidden, unhidden))
@@ -546,16 +569,21 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
 const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unknown) {
   const { context } = call
   const parsed = inputOf(messageInput, "subagent_message", input)
-  if (Result.isFailure(parsed)) return parsed.failure
+  if (Result.isFailure(parsed)) {
+    return parsed.failure
+  }
   const relationship = inView(call, parsed.success.agent)
-  if (Result.isFailure(relationship)) return relationship.failure
+  if (Result.isFailure(relationship)) {
+    return relationship.failure
+  }
   const { reference, content, attachments } = parsed.success
   const registry = yield* SubagentStore
   const row = yield* registry.get(context.thread.id, reference)
-  if (row?.relationship !== relationship.success.name)
+  if (row?.relationship !== relationship.success.name) {
     return toolFailure(
       `No child of this thread with reference ${reference} was created under relationship ${relationship.success.name}.`,
     )
+  }
   // Rule C5: the message crosses from the lifecycle call, and the admission consumes the authority (rule C12). Rule 50:
   // the admission copies its paths from the caller's tree (decision D5).
   const authority = yield* cross(lifecycleSource(call), yield* (yield* ThreadStore).getThread(reference))
@@ -568,10 +596,11 @@ const messageChild = Effect.fnUntraced(function* (call: LifecycleCall, input: un
     context.control.relayed(authority).queueMessage(message, { forwarded_from: context.thread.id }),
   )
   // A terminated child refuses the entry, which is this call's error and not the parent's.
-  if (Result.isFailure(admitted))
+  if (Result.isFailure(admitted)) {
     return admitted.failure._tag === "ThreadTerminated"
       ? toolFailure(admitted.failure.message)
       : yield* refused(context, admitted.failure)
+  }
   const after = yield* registry.get(context.thread.id, reference)
   return success({ reference, relationship: relationship.success.name, status: after ? statusOf(after) : "running" })
 })
@@ -605,8 +634,12 @@ const runLifecycle = Effect.fnUntraced(function* (
 ) {
   const { side, view } = yield* callerView(context.turn, context.execution, context.secrets, tool.caller === "model")
   const call = { context, side, view, origin, scope: scopeFor(context.turn, entry), entry }
-  if (tool.name === "subagents") return yield* listChildren(call)
-  if (tool.name === "subagent_create") return yield* createChild(call, input)
+  if (tool.name === "subagents") {
+    return yield* listChildren(call)
+  }
+  if (tool.name === "subagent_create") {
+    return yield* createChild(call, input)
+  }
   return yield* messageChild(call, input)
 })
 

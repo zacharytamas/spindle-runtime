@@ -1,5 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
-import { lazySqlite, type Platform } from "#runtime/platform/Platform.ts"
+import { lazySqlite } from "#runtime/platform/Platform.ts"
+import type { Platform } from "#runtime/platform/Platform.ts"
 
 export * from "#runtime/platform/shared.ts"
 

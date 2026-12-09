@@ -28,7 +28,9 @@ const countOf = (query: URLSearchParams, name: string, fallback: number) => {
 const pageQuery = (query: URLSearchParams) =>
   Effect.gen(function* () {
     const order = query.get("order") ?? "desc"
-    if (order !== "asc" && order !== "desc") return yield* new MessageRefused({ code: "invalid_query" })
+    if (order !== "asc" && order !== "desc") {
+      return yield* new MessageRefused({ code: "invalid_query" })
+    }
     return {
       limit: Math.min(yield* countOf(query, "limit", 100), MAX_PAGE),
       offset: yield* countOf(query, "offset", 0),
@@ -57,6 +59,8 @@ export const messageDelete = Effect.fnUntraced(function* (threadId: string, mess
   const deleted = yield* (yield* MessageStore)
     .deleteMessage(threadId, messageId, external)
     .pipe(Effect.catchTag("CallerHasOpenCalls", () => Effect.fail(new MessageRefused({ code: "message_busy" }))))
-  if (!deleted) return yield* new MessageRefused({ code: "message_not_found" })
+  if (!deleted) {
+    return yield* new MessageRefused({ code: "message_not_found" })
+  }
   return HttpServerResponse.jsonUnsafe({ success: true }, { status: 200 })
 })

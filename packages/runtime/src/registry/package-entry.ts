@@ -13,25 +13,35 @@ const invalid = (problem: string): Entry => ({ _tag: "Invalid", problem })
 
 // A matched condition whose value is null disables the entry, as it does for Node and Bun, so the search stops there.
 const exportTarget = (value: unknown): Entry | undefined => {
-  if (value === null) return invalid("disables its root export with null")
+  if (value === null) {
+    return invalid("disables its root export with null")
+  }
   // An array lists fallbacks, and Node and Bun both take the first target they can use.
   if (Array.isArray(value)) {
     for (const item of value) {
       const found = exportTarget(item)
-      if (found !== undefined && found._tag !== "Invalid") return found
+      if (found !== undefined && found._tag !== "Invalid") {
+        return found
+      }
     }
     return invalid("has an exports array with no usable target")
   }
-  if (typeof value === "string")
+  if (typeof value === "string") {
     return value.startsWith("./")
       ? { _tag: "Export", target: value }
       : invalid(`exports the root target ${value}, which does not start with ./`)
-  if (!Predicate.isObject(value) || someIndex(Object.keys(value), (key) => key.startsWith(".")))
+  }
+  if (!Predicate.isObject(value) || someIndex(Object.keys(value), (key) => key.startsWith("."))) {
     return invalid("has a root export that is not a path, null, or an object of conditions")
+  }
   for (const [condition, target] of Object.entries(value)) {
-    if (!CONDITIONS.includes(condition)) continue
+    if (!CONDITIONS.includes(condition)) {
+      continue
+    }
     const found = exportTarget(target)
-    if (found !== undefined) return found
+    if (found !== undefined) {
+      return found
+    }
   }
   return undefined
 }
@@ -39,16 +49,21 @@ const exportTarget = (value: unknown): Entry | undefined => {
 const entryOf = (manifest: Record<string, unknown>): Entry => {
   const { exports, main } = manifest
   if (exports === undefined) {
-    if (main === undefined) return { _tag: "Main", target: "index.js" }
+    if (main === undefined) {
+      return { _tag: "Main", target: "index.js" }
+    }
     return typeof main === "string" && main !== ""
       ? { _tag: "Main", target: main }
       : invalid("has a main that is not a path")
   }
   const keys = Predicate.isObject(exports) ? Object.keys(exports) : []
   const subpaths = keys.filter((key) => key.startsWith("."))
-  if (subpaths.length > 0 && subpaths.length < keys.length)
+  if (subpaths.length > 0 && subpaths.length < keys.length) {
     return invalid("mixes subpath keys and condition keys in exports")
-  if (subpaths.length > 0 && !subpaths.includes(".")) return invalid("has exports with no root entry")
+  }
+  if (subpaths.length > 0 && !subpaths.includes(".")) {
+    return invalid("has exports with no root entry")
+  }
   return (
     exportTarget(subpaths.length > 0 ? Reflect.get(exports as object, ".") : exports) ??
     invalid(`exports no root entry under the conditions ${CONDITIONS.join(", ")}`)
@@ -76,11 +91,14 @@ export const packageEntry = Effect.fn(function* (dir: string, manifest: Record<s
   }
   // Node does not import a directory and Bun does, so Spindle picks the index.js of a main directory itself.
   const entry = kind === "Directory" && target._tag === "Main" ? path.join(named, "index.js") : named
-  if (kind === "Missing") return yield* Effect.fail(`names the entry ${target.target}, which does not exist`)
-  if (kind === "Directory" && target._tag === "Export")
+  if (kind === "Missing") {
+    return yield* Effect.fail(`names the entry ${target.target}, which does not exist`)
+  }
+  if (kind === "Directory" && target._tag === "Export") {
     return yield* Effect.fail(
       `names the entry ${target.target}, which is a directory. An export target must name a file.`,
     )
+  }
   const located = yield* Effect.all([fs.realPath(dir), fs.realPath(entry), fs.stat(entry)], { concurrency: 3 }).pipe(
     Effect.result,
   )

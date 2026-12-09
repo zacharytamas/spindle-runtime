@@ -21,7 +21,8 @@ import { toolCallsOf } from "#runtime/execution/assemble.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
-import { type Delivery, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import type { Delivery } from "#runtime/execution/ThreadSupervisor.ts"
 import { formatTraceEntry } from "#runtime/execution/trace.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 
@@ -36,46 +37,67 @@ const printer =
   ) =>
   (event: ExecutionEvent): Effect.Effect<void> => {
     const print = (line: string) => Console.log(line)
-    if (event.type === "trace") return options.trace ? print(formatTraceEntry(event.entry)) : Effect.void
+    if (event.type === "trace") {
+      return options.trace ? print(formatTraceEntry(event.entry)) : Effect.void
+    }
     if (event.type === "request") {
-      if (!options.dumpRequests) return Effect.void
+      if (!options.dumpRequests) {
+        return Effect.void
+      }
       return print(requestText(event.request))
     }
-    const message = event.message
-    if (!printsEvent(event, modelRole)) return Effect.void
-    if (message.role === "tool")
+    const { message } = event
+    if (!printsEvent(event, modelRole)) {
+      return Effect.void
+    }
+    if (message.role === "tool") {
       return printMessage(
         `[tool result] ${clean(String(message.name))} ${message.tool_status}: ${message.content ?? ""}`,
       )
+    }
     return Effect.gen(function* () {
-      if (message.content !== null && message.content !== "") yield* printMessage(message.content)
-      for (const call of toolCallsOf(message)) yield* printMessage(toolCallLine(call, clean))
+      if (message.content !== null && message.content !== "") {
+        yield* printMessage(message.content)
+      }
+      for (const call of toolCallsOf(message)) {
+        yield* printMessage(toolCallLine(call, clean))
+      }
     })
   }
 
 const reportDelivery = (delivery: Delivery, threadId: string, identify: typeof note, clean: (text: string) => string) =>
   Effect.gen(function* () {
-    if (delivery.failedDelivery) yield* identify(`Your message failed delivery on thread ${threadId}.`)
+    if (delivery.failedDelivery) {
+      yield* identify(`Your message failed delivery on thread ${threadId}.`)
+    }
     const { outcome } = delivery
     const queuedNote = delivery.stillQueued ? `. ${stillQueued}` : ""
     if (outcome !== undefined) {
-      if (outcome.reason === "execution_lost")
+      if (outcome.reason === "execution_lost") {
         return yield* fail(
           `lost thread ${threadId}: another process recovered it by force, so this process stopped working on it${queuedNote}`,
           identify,
         )
+      }
       yield* identify(
         `${outcome.status} (${clean(outcome.reason)}) after ${plural(outcome.steps, "step")}, thread ${threadId}`,
       )
-      if (delivery.stillQueued) yield* note(stillQueued)
-      if (outcome.status === "failed") return yield* fail(outcome.error?.message ?? outcome.reason)
+      if (delivery.stillQueued) {
+        yield* note(stillQueued)
+      }
+      if (outcome.status === "failed") {
+        return yield* fail(outcome.error?.message ?? outcome.reason)
+      }
       return
     }
     const { status } = delivery
     yield* identify(`${status.state} (${clean(status.reason ?? "none")}), thread ${threadId}`)
-    if (status.state === "failed")
+    if (status.state === "failed") {
       return yield* fail(`the run of thread ${threadId} ended ${clean(status.reason ?? "none")}${queuedNote}`, identify)
-    if (delivery.stillQueued) yield* note(stillQueued)
+    }
+    if (delivery.stillQueued) {
+      yield* note(stillQueued)
+    }
   })
 
 interface DeliveryArgs {
@@ -86,7 +108,7 @@ interface DeliveryArgs {
   readonly dumpRequests: boolean
   readonly db: string
   readonly loadTimeout: number
-  readonly toolTimeout: ReadonlyArray<string>
+  readonly toolTimeout: readonly string[]
   readonly hookTimeout: Option.Option<number>
 }
 
@@ -124,7 +146,9 @@ const deliverTo = (
       const threadId = "agent" in target ? (yield* createThread(target.agent, secrets, reportId)).id : target.thread
       named = threadId
       address(threadId)
-      if ("thread" in target) yield* reportId(threadId)
+      if ("thread" in target) {
+        yield* reportId(threadId)
+      }
       const reported = stopped
         ? yield* Effect.exit(
             identify(`the message was not sent, because Ctrl-C stopped thread ${threadId} as it was created`),
@@ -194,11 +218,15 @@ const answerInterrupts = (
     const take = Queue.take(yield* (yield* Interrupts).listen)
     yield* take
     const stop = yield* firstStop(supervisor)
-    if (!stop.stopped && localWaits().size === 0) return yield* Effect.interrupt
+    if (!stop.stopped && localWaits().size === 0) {
+      return yield* Effect.interrupt
+    }
     onStop()
     yield* identify(`stopping ${label()} after its current operation. ${stop.held} Press Ctrl-C again to abort it.`)
     yield* take
-    if (!(yield* supervisor.abortAll(true))) return yield* Effect.interrupt
+    if (!(yield* supervisor.abortAll(true))) {
+      return yield* Effect.interrupt
+    }
   }).pipe(
     Effect.scoped,
     Effect.andThen(Effect.suspend(() => identify(`aborting ${label()}`))),

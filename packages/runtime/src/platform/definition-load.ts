@@ -3,7 +3,10 @@ import { setTimeout as delay } from "node:timers/promises"
 import { Context, Duration, Effect, Semaphore } from "effect"
 
 type Read = <A, E>(file: string, load: () => Promise<A>, failure: (cause: unknown) => E) => Effect.Effect<A, E>
-type Fault = { file: string; cause: unknown }
+interface Fault {
+  file: string
+  cause: unknown
+}
 
 const read: Read = (_, load, failure) => Effect.tryPromise({ try: load, catch: failure })
 const DefinitionLoad = Context.Reference<Read>("spindle/DefinitionLoad", { defaultValue: () => read })
@@ -16,9 +19,9 @@ const lock = Semaphore.makeUnsafe(1)
 
 const listen = (seconds: number) => {
   const source = new AsyncLocalStorage<string>()
-  const faults: Array<Fault> = []
+  const faults: Fault[] = []
   const exits = new Map<unknown, string>()
-  const exit = process.exit
+  const { exit } = process
   const currentFile = () => source.getStore() ?? "agents"
   const onError = (cause: unknown) => {
     const file = exits.get(cause) ?? currentFile()
@@ -70,7 +73,9 @@ export const isolateDefinitionLoads = <A, E, R>(
       Effect.gen(function* () {
         const value = yield* Effect.provideService(load, DefinitionLoad, evaluate)
         yield* Effect.promise(() => delay(0))
-        for (const [cause, file] of exits) faults.push({ file, cause })
+        for (const [cause, file] of exits) {
+          faults.push({ file, cause })
+        }
         return { value, faults: faults.map(({ file, cause }) => ({ file, reason: describe(cause) })) }
       }),
     ({ restore }) => Effect.sync(restore),

@@ -1,27 +1,21 @@
 import { Effect } from "effect"
-import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
+import { BeginTransaction } from "effect/sql/SqlClient"
+import type { SqlClient } from "effect/sql/SqlClient"
 import { transition } from "#runtime/execution/run-status.ts"
 import {
-  type Database,
   hasPending,
   nowMicros,
   pendingEffect,
   pendingIn,
-  type RunRow,
   resting,
   runColumns,
   startObligation,
   unyielding,
 } from "#runtime/store/database.ts"
+import type { Database, RunRow } from "#runtime/store/database.ts"
 import { endRequests } from "#runtime/store/env-requests.ts"
-import {
-  type Claim,
-  external,
-  HandleExpired,
-  type RootFacts,
-  ThreadBusy,
-  type WriteOrigin,
-} from "#runtime/store/model.ts"
+import { external, HandleExpired, ThreadBusy } from "#runtime/store/model.ts"
+import type { Claim, RootFacts, WriteOrigin } from "#runtime/store/model.ts"
 import { toStatus } from "#runtime/store/schema.ts"
 
 // Follow-up M4-17: the reads and writes that walk a thread's tree, and the claims of a run, which read its tree's root.
@@ -51,7 +45,9 @@ export const cascade = <E>(
       const now = yield* nowMicros
       const run = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, run, origin)
-      if (refusal && !(run.terminated_at !== null && ownTermination(refusal))) return yield* refusal
+      if (refusal && !(run.terminated_at !== null && ownTermination(refusal))) {
+        return yield* refusal
+      }
       const tree = sql`WITH RECURSIVE tree(id) AS (SELECT ${threadId}
         UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)`
       const live = yield* sql<RunRow & { id: string }>`${tree} SELECT t.id, ${sql.literal(runColumns)}
@@ -61,14 +57,18 @@ export const cascade = <E>(
         // Defect 19: a terminated parent's bootstrap requests end with it.
         yield* endRequests(sql, row.id)
         terminated?.(row.id, now)
-        if (row.run_state !== "running") continue
+        if (row.run_state !== "running") {
+          continue
+        }
         yield* settle(row.id, row)
         settled?.(row.id)
       }
       // Server rule 39: a terminate deletes the effects of every thread it reaches.
       yield* sql`${tree} DELETE FROM effects WHERE thread_id IN (SELECT id FROM tree)`
       // Review finding 7: expiry last, as a deadline can elapse during repair. The flows were fenced under this lock.
-      if (origin.kind === "handle" && origin.expired()) return yield* new HandleExpired()
+      if (origin.kind === "handle" && origin.expired()) {
+        return yield* new HandleExpired()
+      }
       return run.terminated_at ?? now
     },
     sql.withTransaction,
@@ -104,7 +104,7 @@ const treeRoot = (sql: SqlClient) =>
 // which tells the stopping process's claims whether a later send and stop replaced its hold (fix round 1, item 5).
 const holdTrees = (sql: SqlClient) =>
   Effect.fn("RunStore.holdTrees")(
-    function* (threadIds: ReadonlyArray<string>) {
+    function* (threadIds: readonly string[]) {
       yield* sql`UPDATE threads SET work_held = 1 WHERE id IN (SELECT root_id FROM threads WHERE ${sql.in("id", threadIds)})`
       return yield* sql<{ id: string; root: string; settings_seq: number | null }>`SELECT t.id, r.id AS root,
         r.settings_seq FROM threads t JOIN threads r ON r.id = t.root_id WHERE ${sql.in("t.id", threadIds)}`
@@ -127,13 +127,21 @@ type Start = "direct" | "start" | "obliged" | "effect"
 export const claiming = (sql: SqlClient) => (threadId: string, row: RunRow, claim: Claim, now: number, start: Start) =>
   Effect.gen(function* () {
     const next = transition(toStatus(row), { type: "start" }, now)
-    if (next === undefined) return false
+    if (next === undefined) {
+      return false
+    }
     const ordinary = start !== "direct"
-    if (ordinary && claim.stop?.writing()) return "stopping" as const
+    if (ordinary && claim.stop?.writing()) {
+      return "stopping" as const
+    }
     const root = yield* rootFacts(sql, threadId)
     const exempt = start === "effect" ? undefined : claim.stop?.exempt(threadId, root)
-    if (ordinary && root.held && !(yield* exempt ?? Effect.succeed(false))) return "held" as const
-    if (root.scriptHolder !== null && root.scriptHolder !== claim.holder) return "foreign" as const
+    if (ordinary && root.held && !(yield* exempt ?? Effect.succeed(false))) {
+      return "held" as const
+    }
+    if (root.scriptHolder !== null && root.scriptHolder !== claim.holder) {
+      return "foreign" as const
+    }
     const obligation = sql`SELECT 1 FROM threads t WHERE t.id = ${threadId} AND ${sql.literal(startObligation("t"))}`
     const obliged = start === "obliged" || (start === "start" && (yield* obligation).length > 0)
     yield* sql`UPDATE threads SET run_state = ${next.state}, run_reason = NULL, run_since = ${next.since},
@@ -183,7 +191,11 @@ export const treeQueries = ({ sql }: Database) => {
     subtreeBusy: Effect.fn("RunStore.subtreeBusy")(
       function* (threadId: string) {
         const now = yield* nowMicros
-        type Busy = { running: number; waiting: number; held: number | null }
+        interface Busy {
+          running: number
+          waiting: number
+          held: number | null
+        }
         const [row] = yield* sql<Busy>`WITH RECURSIVE tree(id) AS (SELECT id FROM threads WHERE id = ${threadId}
             UNION SELECT t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
           SELECT coalesce(sum(t.terminated_at IS NULL AND t.run_state = 'running'), 0) AS running,
@@ -209,10 +221,14 @@ export const claims = ({ sql, selectRun, runRows, fence }: Database, claimRun: C
       if (after && "seq" in after) {
         const [eligible] = yield* sql`SELECT 1 FROM waiting_senders WHERE seq = ${after.seq}
           AND settled_flow IS ${after.flowId} AND finished = 0`
-        if (!eligible) return false
+        if (!eligible) {
+          return false
+        }
       }
       const [row] = yield* runRows(threadId)
-      if (row === undefined || row.terminated_at !== null) return false
+      if (row === undefined || row.terminated_at !== null) {
+        return false
+      }
       return (
         (yield* hasPending(sql, threadId, after && "watermark" in after ? after.watermark : 0)) &&
         (yield* claimRun(threadId, row, claim, yield* nowMicros, "start"))
@@ -226,9 +242,12 @@ export const claims = ({ sql, selectRun, runRows, fence }: Database, claimRun: C
     function* (threadId: string, claim: Claim, origin: WriteOrigin = external) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
-      if (refusal) return yield* refusal
-      if ((yield* claimRun(threadId, row, claim, yield* nowMicros, "direct")) !== true)
+      if (refusal) {
+        return yield* refusal
+      }
+      if ((yield* claimRun(threadId, row, claim, yield* nowMicros, "direct")) !== true) {
         return yield* new ThreadBusy({ threadId })
+      }
       const [last] = yield* sql<{
         watermark: number
       }>`SELECT coalesce(max(seq), 0) AS watermark FROM queue WHERE ${pendingIn(sql, threadId)}`

@@ -8,7 +8,8 @@ import { Registry } from "#runtime/registry/service.ts"
 import { jsonBody } from "#runtime/server/body.ts"
 import { microseconds, wholeSeconds } from "#runtime/server/time.ts"
 import type { KeyCaller } from "#runtime/store/keys.ts"
-import { loneSurrogate, type Thread } from "#runtime/store/model.ts"
+import { loneSurrogate } from "#runtime/store/model.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -22,10 +23,14 @@ type Projector = Effect.Success<ReturnType<typeof threadProjector>>
 // title, or its name (section 5 item 3). Labels are projected with the thread's secret set (rule 13).
 const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector) {
   const agent = yield* assignedAgent(thread.agentId)
-  if (agent === undefined) return null
+  if (agent === undefined) {
+    return null
+  }
   const { title, name, description, icon, sideA, sideB } = agent.value
   const [a, b] = [backingOf(sideA), backingOf(sideB)]
-  if (a === undefined || b === undefined) return null
+  if (a === undefined || b === undefined) {
+    return null
+  }
   return {
     id: thread.agentId,
     title: project.text(title ?? name),
@@ -40,7 +45,9 @@ const agentOf = Effect.fnUntraced(function* (thread: Thread, project: Projector)
 const publishable = Effect.fnUntraced(function* (thread: Thread) {
   const project = yield* threadProjector(thread.id)
   const identifiers = [thread.id, thread.agentId, thread.parentId, thread.owner]
-  if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) return yield* new Unpublishable()
+  if (someIndex(identifiers, (id) => id !== null && project.classifies(id))) {
+    return yield* new Unpublishable()
+  }
   return project
 })
 
@@ -67,7 +74,7 @@ export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
 })
 
 // Rule 21 and decision "Limits": at most 100 tags, each of at most 256 code points, counted as Array.from counts them.
-const Tags = Schema.Array(Schema.String.check(Schema.makeFilter((tag: string) => Array.from(tag).length <= 256))).check(
+const Tags = Schema.Array(Schema.String.check(Schema.makeFilter((tag: string) => [...tag].length <= 256))).check(
   Schema.isMaxLength(100),
 )
 // A name with a lone surrogate cannot be stored as written, as setEnv refuses one. A refined record key would drop such
@@ -92,12 +99,16 @@ class AgentNotFound extends Data.TaggedError("AgentNotFound") {}
 // the creatable set answers 404. The startup fact admitted {}, which the root stores as given (B9).
 export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, bytes: Uint8Array, deadline: bigint) {
   const { agent_id, tags, env } = yield* createBody(bytes)
-  if (!(yield* Registry).facts.creatable.has(agent_id)) return yield* new AgentNotFound()
+  if (!(yield* Registry).facts.creatable.has(agent_id)) {
+    return yield* new AgentNotFound()
+  }
   const root = { arguments: {}, admitted: true, owner: caller.id, tags, env, deadline }
   const thread = yield* createThread(agent_id, root)
   // Rule 13: env or a birth hook can classify a value the new ids hold, which a projection would change.
   const project = yield* threadProjector(thread.id)
-  if (someIndex([thread.id, thread.agentId], project.classifies)) return yield* new Unpublishable()
+  if (someIndex([thread.id, thread.agentId], project.classifies)) {
+    return yield* new Unpublishable()
+  }
   return HttpServerResponse.jsonUnsafe({ threadId: thread.id, agent_id }, { status: 200 })
 })
 
@@ -115,7 +126,9 @@ export const threadUpdate = Effect.fnUntraced(function* (threadId: string, bytes
       }),
     ),
   )
-  if (project === undefined) return yield* new Unpublishable()
+  if (project === undefined) {
+    return yield* new Unpublishable()
+  }
   const body = {
     id: thread.id,
     agent_id: thread.agentId,

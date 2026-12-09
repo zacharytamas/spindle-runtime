@@ -1,23 +1,13 @@
 import type { Message, MessageUpdates, ToolResult } from "@standardagents/spec"
 import { Cause, Effect, Exit, Option, Predicate, Result } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { callerEnded, pendingOn, targetGuard, untilChainAbort } from "#runtime/execution/abort-link.ts"
+import type { TargetGuard } from "#runtime/execution/abort-link.ts"
+import { notJson, plainFields, plainMetadata, SecretInArguments } from "#runtime/execution/admission.ts"
+import type { Provenance } from "#runtime/execution/admission.ts"
+import { sourceOf } from "#runtime/execution/authority.ts"
+import type { Authority } from "#runtime/execution/authority.ts"
 import {
-  callerEnded,
-  pendingOn,
-  type TargetGuard,
-  targetGuard,
-  untilChainAbort,
-} from "#runtime/execution/abort-link.ts"
-import {
-  notJson,
-  type Provenance,
-  plainFields,
-  plainMetadata,
-  SecretInArguments,
-} from "#runtime/execution/admission.ts"
-import { type Authority, sourceOf } from "#runtime/execution/authority.ts"
-import {
-  type Call,
   callOrigin,
   currentCall,
   detachedUntil,
@@ -27,37 +17,36 @@ import {
   spanned,
   within,
 } from "#runtime/execution/call-context.ts"
+import type { Call } from "#runtime/execution/call-context.ts"
 import { redactedResult } from "#runtime/execution/crossing-files.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import {
-  type CrossedWrite,
   injectMessage,
   redactFields,
   redactMetadata,
   redactUpdates,
   updateMessage,
-  type WriteContext,
 } from "#runtime/execution/messages.ts"
+import type { CrossedWrite, WriteContext } from "#runtime/execution/messages.ts"
 import { holdsSecret, isPlain, redactor } from "#runtime/execution/redact.ts"
 import { agentDeclares } from "#runtime/execution/relationships.ts"
-import { atRest, type DirectCall, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import type { DirectCall, ThreadControl } from "#runtime/execution/thread-state.ts"
 import { callTarget, failed } from "#runtime/execution/tools.ts"
-import { assignedAgent, type FunctionTool, type Loaded } from "#runtime/execution/turn.ts"
+import { assignedAgent } from "#runtime/execution/turn.ts"
+import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import {
-  type FlowEnded,
-  HandleExpired,
-  type IdentifiedMessage,
-  InvalidArguments,
-  MessageNotFound,
-  type NewMessage,
-  SecretInValue,
-  type Thread,
-  type ThreadNotFound,
-  type ThreadTerminated,
-  type ValueNotJson,
+import { HandleExpired, InvalidArguments, MessageNotFound, SecretInValue } from "#runtime/store/model.ts"
+import type {
+  FlowEnded,
+  IdentifiedMessage,
+  NewMessage,
+  Thread,
+  ThreadNotFound,
+  ThreadTerminated,
+  ValueNotJson,
 } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -75,7 +64,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => Predicate
 // the child it came from.
 const provenanceOf = (authority: Authority): Provenance => {
   const source = sourceOf(authority)
-  if (source === undefined) return {}
+  if (source === undefined) {
+    return {}
+  }
   return authority.target.parentId === source ? { forwarded_from: source } : { subagent_id: source }
 }
 
@@ -154,15 +145,26 @@ const takeDraft = (
   input: unknown,
   secrets: ReadonlySet<string>,
 ): Result.Result<Draft, InvalidArguments | ValueNotJson> => {
-  if (!Predicate.isObject(input)) return invalidInput("injectMessage takes a message object")
+  if (!Predicate.isObject(input)) {
+    return invalidInput("injectMessage takes a message object")
+  }
   const fields = plainFields(input, ["role", "content", "silent", "metadata"], secrets)
-  if (Result.isFailure(fields)) return Result.fail(fields.failure)
+  if (Result.isFailure(fields)) {
+    return Result.fail(fields.failure)
+  }
   const { role, content, silent, metadata } = fields.success
-  if (role !== "user" && role !== "assistant" && role !== "system")
+  if (role !== "user" && role !== "assistant" && role !== "system") {
     return invalidInput("injectMessage takes the role user, assistant or system")
-  if (typeof content !== "string") return invalidInput("injectMessage takes string content")
-  if (silent !== undefined && typeof silent !== "boolean") return invalidInput("silent must be boolean")
-  if (metadata !== undefined && !isRecord(metadata)) return invalidInput("metadata must be an object")
+  }
+  if (typeof content !== "string") {
+    return invalidInput("injectMessage takes string content")
+  }
+  if (silent !== undefined && typeof silent !== "boolean") {
+    return invalidInput("silent must be boolean")
+  }
+  if (metadata !== undefined && !isRecord(metadata)) {
+    return invalidInput("metadata must be an object")
+  }
   const plain = metadata === undefined ? Result.succeed(undefined) : plainMetadata(metadata, secrets)
   return Result.map(plain, (taken) => ({ role, content, silent, metadata: taken }))
 }
@@ -172,12 +174,20 @@ const takePatch = (
   updates: unknown,
   secrets: ReadonlySet<string>,
 ): Result.Result<MessageUpdates, InvalidArguments | ValueNotJson> => {
-  if (!Predicate.isObject(updates)) return invalidInput("updateMessage takes an updates object")
+  if (!Predicate.isObject(updates)) {
+    return invalidInput("updateMessage takes an updates object")
+  }
   const fields = plainFields(updates, ["content", "metadata"], secrets)
-  if (Result.isFailure(fields)) return Result.fail(fields.failure)
+  if (Result.isFailure(fields)) {
+    return Result.fail(fields.failure)
+  }
   const { content, metadata } = fields.success
-  if (content !== undefined && typeof content !== "string") return invalidInput("content must be a string")
-  if (metadata !== undefined && !isRecord(metadata)) return invalidInput("metadata must be an object")
+  if (content !== undefined && typeof content !== "string") {
+    return invalidInput("content must be a string")
+  }
+  if (metadata !== undefined && !isRecord(metadata)) {
+    return invalidInput("metadata must be an object")
+  }
   const plain = metadata === undefined ? Result.succeed(undefined) : plainMetadata(metadata, secrets)
   return Result.map(plain, (taken): MessageUpdates => ({
     ...(content !== undefined && { content }),
@@ -234,9 +244,12 @@ export const relayedUpdate = (authority: Authority, control: ThreadControl, id: 
     return yield* crossedWrite(authority, "write", (crossed, guard, precheck) =>
       Effect.gen(function* () {
         const full = yield* precheck
-        if (holdsSecret(full, undefined, messageId)) return yield* new SecretInValue()
-        if ((yield* (yield* MessageStore).getMessage(threadId, messageId)) === null)
+        if (holdsSecret(full, undefined, messageId)) {
+          return yield* new SecretInValue()
+        }
+        if ((yield* (yield* MessageStore).getMessage(threadId, messageId)) === null) {
           return yield* new MessageNotFound({ threadId, messageId })
+        }
         const write = yield* targetWrite(authority, control, yield* (yield* ThreadStore).getThread(threadId), guard)
         return yield* updateMessage(write, messageId, redactPatch(redactor(full))(given), { ...crossed, atCommit })
       }),
@@ -300,7 +313,9 @@ export const crossingCall = (call: Call, name: string, args: Record<string, unkn
         Effect.map(
           RunStore.use((runs) => runs.fullSet(origin)),
           (full) => {
-            if (holdsSecret(full, stored)) refusal ??= new SecretInArguments()
+            if (holdsSecret(full, stored)) {
+              refusal ??= new SecretInArguments()
+            }
             return refusal === undefined
           },
         ),
@@ -352,10 +367,16 @@ const takeCall = (
   input: unknown,
   secrets: ReadonlySet<string>,
 ): Result.Result<{ name: string; args: Record<string, unknown> }, InvalidArguments | ValueNotJson> => {
-  if (typeof name !== "string") return invalidInput("invokeTool takes a string name")
-  if (!Predicate.isObject(input)) return invalidInput("invokeTool takes an object of arguments")
+  if (typeof name !== "string") {
+    return invalidInput("invokeTool takes a string name")
+  }
+  if (!Predicate.isObject(input)) {
+    return invalidInput("invokeTool takes an object of arguments")
+  }
   const plain = toPlainObject(input)
-  if (Result.isFailure(plain)) return Result.fail(notJson("the invokeTool arguments", plain.failure, secrets))
+  if (Result.isFailure(plain)) {
+    return Result.fail(notJson("the invokeTool arguments", plain.failure, secrets))
+  }
   return Result.succeed({ name, args: plain.success })
 }
 
@@ -368,20 +389,26 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
     const runs = yield* RunStore
     const origin = originOf(authority)
     const ended = () => callerEnded(authority.chain)
-    if (ended()) return yield* new HandleExpired()
+    if (ended()) {
+      return yield* new HandleExpired()
+    }
     // Fix round 1, B9: the receipt's transaction is a wait of the span, so the caller is not left pending past its
     // deadline.
     const read = <A, E2, R2>(effect: Effect.Effect<A, E2, R2>) => spanned(authority.deadline, effect)
     if (Exit.isSuccess(exit)) {
       const full = yield* read(runs.fullSet(origin))
-      if (ended()) return yield* new HandleExpired()
+      if (ended()) {
+        return yield* new HandleExpired()
+      }
       return redactedResult(exit.value, full)
     }
     const error = Cause.findErrorOption(exit.cause)
     if (Option.isSome(error)) {
       const fields = Predicate.isObject(error.value) ? { ...error.value } : undefined
       yield* read(runs.refuseHeld(origin, describeCause(error.value), fields))
-      if (ended()) return yield* new HandleExpired()
+      if (ended()) {
+        return yield* new HandleExpired()
+      }
     }
     return yield* exit
   })
@@ -392,19 +419,23 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
 export const relayedInvoke = (
   authority: Authority,
   direct: (call: Call, name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
-  name: unknown,
+  rawName: unknown,
   input: unknown,
   run: Runner,
 ): Promise<ToolResult> => {
-  const taken = takeCall(name, input, authority.secrets)
+  const taken = takeCall(rawName, input, authority.secrets)
   const release = pendingOn(authority.chain, crossedLabel(authority.target.id))
   const work = Effect.gen(function* () {
     const { name, args } = yield* Effect.fromResult(taken)
     const full = yield* (yield* RunStore).precheck(authority.target.id, originOf(authority))
-    if (holdsSecret(full, undefined, name)) return yield* new SecretInValue()
-    if (holdsSecret(full, args)) return yield* new SecretInArguments()
+    if (holdsSecret(full, undefined, name)) {
+      return yield* new SecretInValue()
+    }
+    if (holdsSecret(full, args)) {
+      return yield* new SecretInArguments()
+    }
     const problem = yield* callProblem(authority, name)
-    return problem !== undefined ? failed(problem) : yield* direct(yield* currentCall, name, args)
+    return problem === undefined ? yield* direct(yield* currentCall, name, args) : failed(problem)
   })
   return run(receive(authority, detachedUntil(authority.deadline, work))).finally(release)
 }

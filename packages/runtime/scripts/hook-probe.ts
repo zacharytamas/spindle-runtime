@@ -62,5 +62,8 @@ const inject = async () => {
   )
 }
 
-if (command === "inject") await inject()
-else console.log(USAGE)
+if (command === "inject") {
+  await inject()
+} else {
+  console.log(USAGE)
+}

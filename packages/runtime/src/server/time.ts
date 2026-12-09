@@ -8,4 +8,4 @@ export const wholeSeconds = (micros: number) => Math.floor(micros / 1_000_000)
 export const microseconds = (micros: number) => micros
 
 // An event's timestamp.
-export const milliseconds = (micros: number) => Math.floor(micros / 1_000)
+export const milliseconds = (micros: number) => Math.floor(micros / 1000)

@@ -3,45 +3,34 @@ import { Data, Effect, Predicate } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { declarationsOf } from "#runtime/execution/definition-facts.ts"
-import {
-  type EnvScope,
-  flagEnabled,
-  hasLearnedOutside,
-  learnFacts,
-  learnRow,
-  lookupEnv,
-  newSecrets,
-  type SecretExemption,
-  type Secrets,
-} from "#runtime/execution/env.ts"
-import { agentHooks, countHooks, type HookScope, observeHooks } from "#runtime/execution/hooks.ts"
+import { flagEnabled, hasLearnedOutside, learnFacts, learnRow, lookupEnv, newSecrets } from "#runtime/execution/env.ts"
+import type { EnvScope, SecretExemption, Secrets } from "#runtime/execution/env.ts"
+import { agentHooks, countHooks, observeHooks } from "#runtime/execution/hooks.ts"
+import type { HookScope } from "#runtime/execution/hooks.ts"
 import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
-import { type Gaps, resolveTransfers, type SubagentEnvRequired, type Transfer } from "#runtime/execution/scoped-env.ts"
-import { relayFrom, type ThreadControl } from "#runtime/execution/thread-state.ts"
-import {
-  type DeclaredTurn,
-  type Loaded,
-  lookup,
-  type Relationship,
-  relationshipsOf,
-  SetupError,
-} from "#runtime/execution/turn.ts"
+import { resolveTransfers } from "#runtime/execution/scoped-env.ts"
+import type { Gaps, SubagentEnvRequired, Transfer } from "#runtime/execution/scoped-env.ts"
+import { relayFrom } from "#runtime/execution/thread-state.ts"
+import type { ThreadControl } from "#runtime/execution/thread-state.ts"
+import { lookup, relationshipsOf, SetupError } from "#runtime/execution/turn.ts"
+import type { DeclaredTurn, Loaded, Relationship } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { ValueNotJson } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
-import { type ChildRows, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { ChildRows } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Design note section 13: a thread's immediate children are created with it, in its creation's transaction.
 
 // Rule 64 and R2: the definition check refuses an immediate cycle. A caller that skips it is stopped by the ancestors.
-class ImmediateCycle extends Data.TaggedError("ImmediateCycle")<{ readonly members: ReadonlyArray<string> }> {
+class ImmediateCycle extends Data.TaggedError("ImmediateCycle")<{ readonly members: readonly string[] }> {
   override get message() {
     return `Immediate relationships form a cycle, ${this.members.join(" -> ")}, so Spindle created none of them`
   }
@@ -60,18 +49,18 @@ export type ImmediateRefused =
 interface Parent {
   readonly id: string
   readonly agent: Loaded<AgentDefinition, "agent">
-  readonly env: ReadonlyArray<Transfer>
-  readonly ancestors: ReadonlyArray<string>
+  readonly env: readonly Transfer[]
+  readonly ancestors: readonly string[]
   readonly known: ReadonlySet<string>
   // Recheck 2 F6 and Codex P1: independent caller secrets, the manual creator's live set and classified rows, and its
   // agent when transferred.
   readonly caller?: ReadonlySet<string> | undefined
   readonly live?: Set<string>
-  readonly named?: ReadonlyArray<Transfer>
+  readonly named?: readonly Transfer[]
   readonly creatorAgent?: string
   // Server rules 44 to 46: a lifecycle create's graph, and this thread's path of relationship names in it.
   readonly gaps?: Gaps
-  readonly path?: ReadonlyArray<string>
+  readonly path?: readonly string[]
 }
 
 export interface Spawned {
@@ -90,12 +79,20 @@ const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: Secr
     ...newSecrets(new Set(parent.known), exempt),
     threadEnv: (name) => Effect.succeed(rows.get(name)),
   }
-  for (const row of rows.values()) learnRow(secrets, row)
+  for (const row of rows.values()) {
+    learnRow(secrets, row)
+  }
   const { facts } = yield* Registry
   const declared = declarationsOf(facts, { agentId: parent.agent.qualifiedName, handoffEntry: null })
-  for (const name of declared.secrets.names) secrets.names.add(name)
-  for (const name of declared.secrets.agentText) secrets.agentText.add(name)
-  for (const name of declared.secrets.declaredText) secrets.declaredText.add(name)
+  for (const name of declared.secrets.names) {
+    secrets.names.add(name)
+  }
+  for (const name of declared.secrets.agentText) {
+    secrets.agentText.add(name)
+  }
+  for (const name of declared.secrets.declaredText) {
+    secrets.declaredText.add(name)
+  }
   learnFacts(secrets.values, declared.learned, exempt)
   return { secrets, sides: declared.sides }
 })
@@ -104,7 +101,7 @@ const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: Secr
 const sideScope = Effect.fnUntraced(function* (
   agent: Loaded<AgentDefinition, "agent">,
   config: SideConfig | undefined,
-  sides: ReadonlyArray<DeclaredTurn>,
+  sides: readonly DeclaredTurn[],
   shared: Secrets,
 ) {
   const prompt = typeof config?.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
@@ -122,16 +119,21 @@ const immediateAgent = Effect.fnUntraced(function* (
   scope: EnvScope,
   secrets: Secrets,
 ) {
-  if (!declared.immediate) return undefined
-  if (typeof declared.optional === "string" && !(yield* flagEnabled(scope, declared.optional, secrets)))
+  if (!declared.immediate) {
     return undefined
+  }
+  if (typeof declared.optional === "string" && !(yield* flagEnabled(scope, declared.optional, secrets))) {
+    return undefined
+  }
   const agent = yield* lookup("agent", declared.agent, parent.agent)
-  if (agent === undefined)
+  if (agent === undefined) {
     return yield* new SetupError({
       message: `Immediate relationship ${name} of ${parent.agent.qualifiedName} names ${declared.agent}, which is not defined`,
     })
-  if (parent.ancestors.includes(agent.qualifiedName))
+  }
+  if (parent.ancestors.includes(agent.qualifiedName)) {
     return yield* new ImmediateCycle({ members: [...parent.ancestors, agent.qualifiedName] })
+  }
   return agent
 })
 
@@ -142,7 +144,7 @@ const independentOf = Effect.fnUntraced(function* (
   parent: Parent,
   variable: string,
   found: { readonly value: string; readonly secret: boolean; readonly fromInstance: boolean },
-  transfers: ReadonlyArray<Transfer>,
+  transfers: readonly Transfer[],
 ) {
   const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
   const exempt: SecretExemption = { name: variable, value: found.value, fromInstance: found.fromInstance }
@@ -150,8 +152,9 @@ const independentOf = Effect.fnUntraced(function* (
   if (
     parent.creatorAgent !== undefined &&
     someIndex(parent.env, (row) => row.name === variable && row.value === found.value)
-  )
+  ) {
     exemptAgents.add(parent.creatorAgent)
+  }
   const other = rows.flatMap((row) => (row.name === variable && row.value === found.value ? [] : [row.value]))
   const historical = [...parent.known].filter(
     (value) =>
@@ -184,9 +187,13 @@ const childRows = Effect.fnUntraced(function* (
   // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
   const posted = new Set(parent.gaps?.values.values())
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
-    if (variable === undefined) return undefined
+    if (variable === undefined) {
+      return undefined
+    }
     const found = yield* lookupEnv(scope, variable, secrets)
-    if (found === undefined || posted.has(found.value)) return undefined
+    if (found === undefined || posted.has(found.value)) {
+      return undefined
+    }
     return redactor(new Set([...(yield* independentOf(parent, variable, found, transfers)), ...posted]))(found.value)
   })
   const threadName = yield* promoted(form.nameEnv)
@@ -211,11 +218,11 @@ const childRows = Effect.fnUntraced(function* (
 export const spawnImmediate = (
   sql: SqlClient,
   parent: Parent,
-): Effect.Effect<ReadonlyArray<Spawned>, ImmediateRefused, Registry> =>
+): Effect.Effect<readonly Spawned[], ImmediateRefused, Registry> =>
   Effect.gen(function* () {
     const { secrets: shared, sides } = yield* parentSecrets(parent)
     const spawnGroupId = crypto.randomUUID()
-    const spawned: Array<Spawned> = []
+    const spawned: Spawned[] = []
     // Fix rule F3: the thread's own hooks are part of its birth set, so they resolve in this transaction too.
     yield* agentHooks(parent.agent)
     for (const side of ["a", "b"] as const) {
@@ -224,7 +231,9 @@ export const spawnImmediate = (
       yield* requireParentHooks(parent.agent, config, scope, secrets)
       for (const relationship of relationshipsOf(config)) {
         const agent = yield* immediateAgent(parent, relationship, scope, secrets)
-        if (agent === undefined) continue
+        if (agent === undefined) {
+          continue
+        }
         const rows = yield* childRows(relationship, agent, { scope, secrets, side }, parent)
         const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
         const ancestors = [...parent.ancestors, agent.qualifiedName]
@@ -250,8 +259,10 @@ export const spawnImmediate = (
 // They run after the commit, outside the write lock, and a failure leaves the children as they are. Fix rule F1: a
 // refused composition is the owner's failure, so it propagates, and an initialization that meets one does not finish.
 export const announceChildren = Effect.fnUntraced(
-  function* (hooks: HookScope, references: ReadonlyArray<string>) {
-    if (countHooks(hooks, "after_subagent_created") === 0) return
+  function* (hooks: HookScope, references: readonly string[]) {
+    if (countHooks(hooks, "after_subagent_created") === 0) {
+      return
+    }
     const services = yield* Effect.context<Registry | Stores>()
     for (const reference of references) {
       const target = yield* (yield* ThreadStore).getThread(reference)
@@ -270,7 +281,9 @@ export const announceChildren = Effect.fnUntraced(
 // children it can have before then, and the only ones with a spawn group. The durable rows decide, because a reopened
 // registry may no longer declare the relationship that spawned them. An agent with no hook to run reads nothing.
 export const announceImmediate = Effect.fnUntraced(function* (hooks: HookScope, threadId: string) {
-  if (countHooks(hooks, "after_subagent_created") === 0) return
+  if (countHooks(hooks, "after_subagent_created") === 0) {
+    return
+  }
   const rows = yield* (yield* SubagentStore).list(threadId)
   yield* announceChildren(
     hooks,
@@ -284,7 +297,7 @@ export const startImmediate = Effect.fnUntraced(function* (
   hooks: HookScope,
   control: ThreadControl,
   ownerId: string,
-  spawned: ReadonlyArray<Spawned>,
+  spawned: readonly Spawned[],
 ) {
   const wake = Effect.forEach(spawned, ({ reference }) => control.of(reference).wake, { concurrency: 1, discard: true })
   // Each committed descendant owes its own start, even when the root's announcement is refused (fix rule F1).

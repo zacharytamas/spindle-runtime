@@ -1,17 +1,12 @@
 import type { AgentDefinition, ProviderTool, SubagentRelationship, ToolArgs } from "@standardagents/spec"
 import { Effect } from "effect"
-import { type EnvScope, flagEnabled, type Secrets } from "#runtime/execution/env.ts"
+import { flagEnabled } from "#runtime/execution/env.ts"
+import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
-import { scopeFor, type ToolEnvironment } from "#runtime/execution/tools.ts"
-import {
-  assignedAgent,
-  type Loaded,
-  lookup,
-  type PromptSideValue,
-  type Relationship,
-  relationshipsOf,
-  type Side,
-} from "#runtime/execution/turn.ts"
+import { scopeFor } from "#runtime/execution/tools.ts"
+import type { ToolEnvironment } from "#runtime/execution/tools.ts"
+import { assignedAgent, lookup, relationshipsOf } from "#runtime/execution/turn.ts"
+import type { Loaded, PromptSideValue, Relationship, Side } from "#runtime/execution/turn.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 
@@ -27,7 +22,9 @@ interface Caller {
 
 // Rule 11: a call belongs to the calling turn's side, or, for a hook or a direct call, to the run's current side.
 const callerOf = (turn: ToolEnvironment, run: Execution | undefined): Caller => {
-  if (turn.kind !== "agent") return { side: turn.side, config: turn.config, scope: scopeFor(turn, undefined) }
+  if (turn.kind !== "agent") {
+    return { side: turn.side, config: turn.config, scope: scopeFor(turn, undefined) }
+  }
   const agent = turn.agent.value
   const side = run?.directSide ?? run?.currentSide ?? (agent.sideA.human ? "b" : "a")
   return { side, config: side === "a" ? agent.sideA : agent.sideB, scope: scopeFor(turn, undefined) }
@@ -54,11 +51,15 @@ export const agentDeclares = (agentId: string) =>
 
 // Rules 7, 8, and 9: the relationships a caller may see, read from the flags at the moment of use.
 const viewOf = Effect.fnUntraced(function* (caller: Caller, secrets: Secrets, model: boolean) {
-  const view: Array<Relationship> = []
+  const view: Relationship[] = []
   for (const relationship of relationshipsOf(caller.config)) {
-    if (model && relationship.declared.hidden === true) continue
+    if (model && relationship.declared.hidden === true) {
+      continue
+    }
     const flag = relationship.declared.optional
-    if (typeof flag === "string" && !(yield* flagEnabled(caller.scope, flag, secrets))) continue
+    if (typeof flag === "string" && !(yield* flagEnabled(caller.scope, flag, secrets))) {
+      continue
+    }
     view.push(relationship)
   }
   return view
@@ -81,13 +82,17 @@ export const modelView = (turn: ToolEnvironment, run: Execution | undefined, sec
 
 export const sideASchema = Effect.fnUntraced(function* (child: Loaded<AgentDefinition>) {
   const side = child.value.sideA
-  if (side === undefined || typeof side.prompt !== "string") return undefined
+  if (side === undefined || typeof side.prompt !== "string") {
+    return undefined
+  }
   return (yield* lookup("prompt", side.prompt, child))?.value.requiredSchema
 })
 
 // R2 and review finding 4: an immediate child's empty creation payload never passed side A's schema, as a create's did.
 export const bornImmediate = Effect.fnUntraced(function* ({ id, parentId }: Pick<Thread, "id" | "parentId">) {
-  if (parentId === null) return false
+  if (parentId === null) {
+    return false
+  }
   const row = yield* (yield* SubagentStore).get(parentId, id)
   return row !== undefined && row.spawn_group_id !== null
 })
@@ -120,9 +125,13 @@ const providerTool = (name: string, description: string, parameters: Record<stri
 // Rule 9: computed for each request from the side's current flags. No view, no lifecycle tools.
 export const lifecycleDefinitions = Effect.fnUntraced(function* (turn: PromptSideValue, secrets: Secrets) {
   const view = yield* modelView(turn, undefined, secrets)
-  if (view.length === 0) return []
-  const lines: Array<string> = []
-  for (const relationship of view) lines.push(yield* describeRelationship(relationship, turn.agent))
+  if (view.length === 0) {
+    return []
+  }
+  const lines: string[] = []
+  for (const relationship of view) {
+    lines.push(yield* describeRelationship(relationship, turn.agent))
+  }
   const agent = { type: "string", enum: view.map((relationship) => relationship.name) }
   return [
     providerTool(
