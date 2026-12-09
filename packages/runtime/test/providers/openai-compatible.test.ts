@@ -1308,16 +1308,16 @@ describe("Images on the chat completions wire", () => {
       { instanceEnv: { TWO_LINES: lines.join("\n") } },
     )
     expect(provider.requests).toHaveLength(2)
-    for (const [step, req] of provider.requests.entries()) {
-      const messages = await wire(req)
-      if (step === 1) {
-        expect.soft(messages).toContainEqual(wireResult("A", "[redacted]"))
-        for (const line of lines) {
-          expect.soft(JSON.stringify(messages)).not.toContain(line)
-        }
-        expect.soft(messages).toContainEqual(user([text("[Images from tool call A (noop)]"), wireImage]))
-      }
-      groupsAreContiguous(req.messages)
+    const [first, second] = provider.requests
+    expect.assert(first && second)
+    await wire(first)
+    groupsAreContiguous(first.messages)
+    const messages = await wire(second)
+    expect.soft(messages).toContainEqual(wireResult("A", "[redacted]"))
+    for (const line of lines) {
+      expect.soft(JSON.stringify(messages)).not.toContain(line)
     }
+    expect.soft(messages).toContainEqual(user([text("[Images from tool call A (noop)]"), wireImage]))
+    groupsAreContiguous(second.messages)
   })
 })

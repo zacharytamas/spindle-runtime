@@ -8,13 +8,11 @@ describe("toPlainObject", () => {
     const nested = { count: 1 }
     const input = { customer: "alice", nested, skipped: undefined, tags: ["a", null, true] }
     const parsed = toPlainObject(input)
-    expect(Result.isSuccess(parsed)).toBe(true)
-    if (Result.isSuccess(parsed)) {
-      const value: JsonObject = parsed.success
-      expect(value).toStrictEqual({ customer: "alice", nested: { count: 1 }, tags: ["a", null, true] })
-      nested.count = 99
-      expect(value.nested).toStrictEqual({ count: 1 })
-    }
+    expect.assert(Result.isSuccess(parsed))
+    const value: JsonObject = parsed.success
+    expect(value).toStrictEqual({ customer: "alice", nested: { count: 1 }, tags: ["a", null, true] })
+    nested.count = 99
+    expect(value.nested).toStrictEqual({ count: 1 })
   })
 
   it("rejects non-object JSON values", () => {
@@ -26,16 +24,7 @@ describe("toPlainObject", () => {
   })
 
   it("rejects non-JSON values and non-plain objects", () => {
-    const mapFailure = toPlainObject({ when: new Map() })
-    expect(Result.isFailure(mapFailure)).toBe(true)
-    if (Result.isFailure(mapFailure)) {
-      expect(mapFailure.failure).toStrictEqual({ path: "$.when", found: "a Map object" })
-    }
-
-    const nanFailure = toPlainObject({ score: Number.NaN })
-    expect(Result.isFailure(nanFailure)).toBe(true)
-    if (Result.isFailure(nanFailure)) {
-      expect(nanFailure.failure).toStrictEqual({ path: "$.score", found: "NaN" })
-    }
+    expect(toPlainObject({ when: new Map() })).toStrictEqual(Result.fail({ path: "$.when", found: "a Map object" }))
+    expect(toPlainObject({ score: Number.NaN })).toStrictEqual(Result.fail({ path: "$.score", found: "NaN" }))
   })
 })

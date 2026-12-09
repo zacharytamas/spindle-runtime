@@ -239,9 +239,8 @@ describe("Images in requests", () => {
         const final = lastHistory(provider)
         const original = { role: "tool", toolName: "make", toolCallId: "A", content: caption("original", ref) }
         const moved = change === "move and reattach" ? refOf(rows, "B") : undefined
-        if (moved) {
-          expect(moved).toMatchObject({ path: "/moved.png", id: ref.id })
-        }
+        const expectedMoved = expect.objectContaining({ path: "/moved.png", id: ref.id })
+        expect(moved).toEqual(change === "move and reattach" ? expectedMoved : undefined)
         expect(final.slice(1)).toStrictEqual([
           { role: "assistant", content: null, toolCalls: [call("A", "make")] },
           original,
@@ -507,11 +506,9 @@ describe("Images in requests", () => {
       ]
       lastHistory(provider)
       expect(provider.requests[0]?.messages).toStrictEqual(initial)
-      if (hooked) {
-        expect(observed).toMatchObject([
-          { role: "tool", tool_status: "error", tool_call_id: "A", content: [text(body), image()] },
-        ])
-      }
+      expect(observed).toMatchObject(
+        hooked ? [{ role: "tool", tool_status: "error", tool_call_id: "A", content: [text(body), image()] }] : [],
+      )
       expect(provider.requests[1]?.messages).toStrictEqual([
         ...initial,
         { role: "assistant", content: null, toolCalls: [call("A", "draw")] },
