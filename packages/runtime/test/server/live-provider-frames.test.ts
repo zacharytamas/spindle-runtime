@@ -66,6 +66,52 @@ describe("live provider frames", () => {
   }
 
   streamTest(
+    "withholds reasoning chunks for an empty, 0 or false reasoning value and sends them for any other value",
+    Effect.gen(function* () {
+      const s = yield* liveServer({ provider: new ScriptedProvider([reply]) })
+      const declined = [
+        yield* s.subscribe("?reasoning="),
+        yield* s.subscribe("?reasoning=0"),
+        yield* s.subscribe("?reasoning=false"),
+      ]
+      const opted = yield* s.subscribe("?reasoning=no")
+      const sent = yield* s.post()
+      for (const peer of declined) {
+        const frames = yield* transcript(peer, sent)
+        expect(chunks(frames, "message_chunk")).toBe("one two")
+        expect(frames.filter((f) => f.type === "reasoning_chunk")).toEqual([])
+      }
+      expect(chunks(yield* transcript(opted, sent), "reasoning_chunk")).toBe("think twice")
+    }),
+  )
+
+  streamTest(
+    "supersedes the streamed chunks with the record a create hook edited under the same id",
+    Effect.gen(function* () {
+      const hook = defineHook({
+        id: "edit",
+        hook: "before_create_message",
+        execute: async (_, m) => (m.role === "assistant" ? { ...m, content: "edited" } : m),
+      })
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([reply]),
+        prompt: { hooks: ["edit"] },
+        hooks: [hook],
+      })
+      const peer = yield* s.subscribe("?includeSilent=true")
+      const frames = yield* transcript(peer, yield* s.post())
+      const id = records(frames)[0]?.message_id
+      expect(lifecycle(frames)).toEqual([
+        [id, "pending"],
+        [id, "completed"],
+      ])
+      expect(frames.filter((f) => f.type === "message_chunk").map((f) => f.message_id)).toEqual([id, id])
+      expect(chunks(frames, "message_chunk")).toBe("one two")
+      expect(records(frames).at(-1)?.data.content).toBe("edited")
+    }),
+  )
+
+  streamTest(
     "ends a rejected attempt failed and completes the retry under a fresh draft id",
     Effect.gen(function* () {
       const provider = new ScriptedProvider([{ text: " " }, { text: "retry succeeded" }])

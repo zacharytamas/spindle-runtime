@@ -1,5 +1,5 @@
 import { describe, expect } from "@effect/vitest"
-import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { z } from "zod"
@@ -124,6 +124,48 @@ describe("live thread events", () => {
           data: { id: "job", name: "work", status: "success" },
         },
       ])
+    }),
+  )
+
+  streamTest(
+    "delivers events raised inside a nested prompt to a depth 0 connection",
+    Effect.gen(function* () {
+      const notify = defineTool({
+        description: "Emit from the nested prompt",
+        execute: async (state: ThreadState) => {
+          state.emit("nested-progress", { step: 1 })
+          return ok("sent")
+        },
+      })
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([
+          { toolCalls: [{ id: "outer", name: "inner", arguments: {} }] },
+          { toolCalls: [{ id: "deep", name: "notify", arguments: {} }] },
+          { text: "inner done" },
+          { text: "finished" },
+        ]),
+        prompt: { tools: ["inner"] },
+        prompts: [
+          definePrompt({
+            name: "inner",
+            model: "scripted",
+            prompt: "answer",
+            toolDescription: "Nested",
+            tools: ["notify"],
+          }),
+        ],
+        tools: { notify },
+      })
+      const peer = yield* s.subscribe("?depth=0")
+      const frames = yield* transcript(peer, yield* s.post())
+      expect(frames.filter((f) => "depth" in f && f.depth > 0)).toEqual([])
+      expect(yield* s.sql`SELECT depth FROM messages WHERE tool_call_id='deep'`).toEqual([{ depth: 1 }])
+      expect(frames.filter(event("nested-progress")).map((f) => f.type === "event" && f.data)).toEqual([{ step: 1 }])
+      expect(frames.filter(event("tool_call_done")).map((f) => f.type === "event" && f.data)).toContainEqual({
+        id: "deep",
+        name: "notify",
+        status: "success",
+      })
     }),
   )
 
