@@ -42,6 +42,8 @@ export default defineConfig({
     "unicorn/no-await-expression-member": "off",
     // Off outside packages/runtime/src, which turns it back on: tests, scenarios, fixtures and probes await sequentially by design.
     "no-await-in-loop": "off",
+    // Off outside packages/runtime/src, which turns it back on: tests and scripts reuse short names like id and round.
+    "no-shadow": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
@@ -150,6 +152,8 @@ export default defineConfig({
         "unicorn/no-await-expression-member": "error",
         // Most runtime code uses Effect rather than await; an async loop at the Promise edge should justify being sequential.
         "no-await-in-loop": "error",
+        // Keep core runtime scopes unambiguous; self-initializations like `const x = list.find((x) => ...)` are fine.
+        "no-shadow": ["error", { ignoreOnInitialization: true }],
       },
     },
     {
