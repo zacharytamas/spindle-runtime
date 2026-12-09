@@ -361,7 +361,7 @@ const immediateEdges = (at: Site, agent: Shape) =>
       if (!Predicate.isObject(side) || side.human === true || !Array.isArray(side.subagents)) {
         return []
       }
-      return Array.from(side.subagents as unknown[]).flatMap((relationship, index) =>
+      return [...(side.subagents as unknown[])].flatMap((relationship, index) =>
         Predicate.isObject(relationship) && relationship.immediate !== undefined && relationship.immediate !== false
           ? [[relationship.agent, `${sideKey}.subagents[${index}].agent`] as const]
           : [],
@@ -375,7 +375,7 @@ const checkAgentHooks = (at: Site, agent: Shape) => {
   const spellings = new Map<Definition, string>()
   const required: unknown = agent.parentHooks
   if (Array.isArray(required)) {
-    for (const [index, requirement] of Array.from(required as unknown[]).entries()) {
+    for (const [index, requirement] of [...(required as unknown[])].entries()) {
       // validateAgentDefinition uses forEach, which skips a missing element, so this check reports it.
       if (!(index in required)) {
         at.report("agent_parent_hooks_invalid", `parentHooks[${index}]`, "parentHooks entries must be objects")

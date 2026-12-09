@@ -61,15 +61,13 @@ const message = (response: Response) => {
 const events = (response: Response) => {
   const { content, reasoning_content, tool_calls, finish_reason } = message(response)
   const delta = (value: object) => ({ choices: [{ index: 0, delta: value }] })
-  return [
+  const chunks = [
     ...(reasoning_content === undefined ? [] : [delta({ reasoning_content })]),
     ...(content === null ? [] : [delta({ content })]),
     ...(tool_calls ?? []).map((call, index) => delta({ tool_calls: [{ index, ...call }] })),
     { choices: [{ index: 0, delta: {}, finish_reason }], usage },
-  ]
-    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-    .concat("data: [DONE]\n\n")
-    .join("")
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`)
+  return [...chunks, "data: [DONE]\n\n"].join("")
 }
 
 const completion = (response: Response, k: number) => {
