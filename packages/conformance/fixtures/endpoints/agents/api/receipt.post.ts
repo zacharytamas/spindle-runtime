@@ -1,4 +1,5 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
+
 export default defineThreadEndpoint(
   async (req) =>
     new Response(await req.arrayBuffer(), {

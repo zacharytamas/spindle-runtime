@@ -29,7 +29,7 @@ import {
   S35,
 } from "#conformance/scenarios/step-loop/turn-assembly.ts"
 
-export const stepLoopScenarios: ReadonlyArray<Scenario> = [
+export const stepLoopScenarios: readonly Scenario[] = [
   S01,
   S02a,
   S02b,

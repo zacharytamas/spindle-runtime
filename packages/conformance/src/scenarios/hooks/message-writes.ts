@@ -1,6 +1,9 @@
-import { defineHook, defineTool, type Message, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { Message, ThreadState } from "@standardagents/spec"
+import { Predicate } from "effect"
 import { expect } from "vitest"
-import { history, ok, rolesFor, type Scenario, SIDES, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, rolesFor, SIDES, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds, noop } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -11,11 +14,11 @@ export const H9: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human, model } = rolesFor(humanOn)
-      const before: Array<Message> = []
-      const beforeReads: Array<unknown> = []
-      const after: Array<unknown> = []
-      const updates: Array<unknown> = []
-      const seen: Array<unknown> = []
+      const before: Message[] = []
+      const beforeReads: unknown[] = []
+      const after: unknown[] = []
+      const updates: unknown[] = []
+      const seen: unknown[] = []
       let filterInjected = false
       const hooks = [
         defineHook({
@@ -73,11 +76,12 @@ export const H9: Scenario = {
         work: defineTool({
           description: "Write messages",
           execute: async (state: ThreadState) => {
-            const call = state.execution?.messageHistory.findLast((m) => m.tool_calls != null)
-            seen.push((await state.getMessage(call?.id ?? ""))?.tool_calls != null)
-            for (const role of ["user", "assistant", "system"] as const)
+            const call = state.execution?.messageHistory.findLast((m) => Predicate.isNotNullish(m.tool_calls))
+            seen.push(Predicate.isNotNullish((await state.getMessage(call?.id ?? ""))?.tool_calls))
+            for (const role of ["user", "assistant", "system"] as const) {
               await state.injectMessage({ role, content: `${role} from a tool` })
-            const quiet = (await state.getMessages({ includeSilent: true, order: "asc" })).messages[0]
+            }
+            const [quiet] = (await state.getMessages({ includeSilent: true, order: "asc" })).messages
             await state.updateMessage(quiet?.id ?? "", { content: "edited by a tool", metadata: { by: "tool" } })
             return ok("worked")
           },
@@ -105,7 +109,7 @@ export const H9: Scenario = {
           await session.seed(thread, [{ role: human, content: "old", silent: true, metadata: { orig: "x" } }])
           await session.send(thread, "go")
           const state = await session.state(thread)
-          const quiet = (await session.messages(thread))[0]
+          const [quiet] = await session.messages(thread)
           await state.updateMessage(quiet?.id ?? "", { content: "edited at rest", metadata: { by: "rest" } })
           const stored = await session.messages(thread)
           const created = stored.slice(1)
@@ -123,7 +127,9 @@ export const H9: Scenario = {
           expect(before.map((m) => [m.id, m.created_at, m.content])).toEqual(
             created.map((m) => [m.id, m.created_at, m.content]),
           )
-          for (const message of created) expect(message.metadata?.stamp).toBe(`s-${message.content}`)
+          for (const message of created) {
+            expect(message.metadata?.stamp).toBe(`s-${message.content}`)
+          }
           expect(beforeReads).toEqual(created.map(() => null))
           expect(updates).toHaveLength(4)
           expect(after).toEqual(created.map((message) => [message, message]))
@@ -164,17 +170,24 @@ export const H9b: Scenario = {
   name: "H9b stores a hook's own id, time, and JSON metadata text, and refuses an id another message holds or an update key it adds",
   requirements: ["41d77a88", "2fae890e", "7aa8424d", "1d6d311a"],
   run: async (driver) => {
-    const outcomes: Array<unknown> = []
+    const outcomes: unknown[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
         id: "ident",
         execute: async (_state, message) => {
-          if (message.content === "own id") return { ...message, id: "chosen_id", created_at: 12345 }
-          if (message.content === "json metadata")
+          if (message.content === "own id") {
+            return { ...message, id: "chosen_id", created_at: 12_345 }
+          }
+          if (message.content === "json metadata") {
             return { ...message, metadata: JSON.stringify({ flow: "x" }) as unknown as Record<string, unknown> }
-          if (message.content === "taken id" || message.content === "reply") return { ...message, id: "chosen_id" }
-          if (message.content === "bad shape") return { ...message, id: 42 as unknown as string }
+          }
+          if (message.content === "taken id" || message.content === "reply") {
+            return { ...message, id: "chosen_id" }
+          }
+          if (message.content === "bad shape") {
+            return { ...message, id: 42 as unknown as string }
+          }
           return message
         },
       }),
@@ -195,11 +208,13 @@ export const H9b: Scenario = {
         description: "Inject with chosen identities",
         execute: async (state: ThreadState) => {
           const own = await state.injectMessage({ role: "user", content: "own id" })
-          outcomes.push([own.id, own.created_at, (await state.getMessage("chosen_id"))?.content])
-          outcomes.push((await state.injectMessage({ role: "user", content: "json metadata" })).metadata)
-          outcomes.push(await settle(state.injectMessage({ role: "user", content: "taken id" })))
-          outcomes.push(await settle(state.injectMessage({ role: "user", content: "bad shape" })))
-          outcomes.push(await settle(state.updateMessage(own.id, { content: "stamped" })))
+          outcomes.push(
+            [own.id, own.created_at, (await state.getMessage("chosen_id"))?.content],
+            (await state.injectMessage({ role: "user", content: "json metadata" })).metadata,
+            await settle(state.injectMessage({ role: "user", content: "taken id" })),
+            await settle(state.injectMessage({ role: "user", content: "bad shape" })),
+            await settle(state.updateMessage(own.id, { content: "stamped" })),
+          )
           const passed = { content: "kept key", silent: true } as { content: string }
           outcomes.push(await settle(state.updateMessage(own.id, passed).then((message) => message.content)))
           return ok("probed")
@@ -222,7 +237,7 @@ export const H9b: Scenario = {
       },
     )
     expect(outcomes).toEqual([
-      ["chosen_id", 12345, "own id"],
+      ["chosen_id", 12_345, "own id"],
       { flow: "x" },
       ["rejected", 'a message with id "chosen_id" already exists'],
       [
@@ -243,7 +258,7 @@ export const H9c: Scenario = {
   requirements: ["41d77a88", "3d8dede1"],
   run: async (driver) => {
     let taken = ""
-    const given: Array<string> = []
+    const given: string[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
@@ -292,15 +307,17 @@ export const H10: Scenario = {
   name: "H10 refuses a write whose before hook fails, keeps a write whose after hook fails, and finishes the turn",
   requirements: ["765e84ae", "9d7eaeac", "e1b53f31", "d7e8a202", "3d8dede1"],
   run: async (driver) => {
-    const afters: Array<string | null> = []
-    const afterUpdates: Array<string | null> = []
-    const outcomes: Array<unknown> = []
+    const afters: (string | null)[] = []
+    const afterUpdates: (string | null)[] = []
+    const outcomes: unknown[] = []
     const hooks = [
       defineHook({
         hook: "before_create_message",
         id: "veto",
         execute: async (_state, message) => {
-          if (message.content === "veto me" || message.role === "assistant") throw new Error("no")
+          if (message.content === "veto me" || message.role === "assistant") {
+            throw new Error("no")
+          }
           return message
         },
       }),
@@ -309,14 +326,18 @@ export const H10: Scenario = {
         id: "after_boom",
         execute: async (_state, message) => {
           afters.push(message.content)
-          if (message.content === "after boom") throw new Error("after")
+          if (message.content === "after boom") {
+            throw new Error("after")
+          }
         },
       }),
       defineHook({
         hook: "before_update_message",
         id: "veto_update",
         execute: async (_state, _id, updates) => {
-          if (updates.content === "veto update") throw new Error("no update")
+          if (updates.content === "veto update") {
+            throw new Error("no update")
+          }
           return updates
         },
       }),
@@ -340,11 +361,13 @@ export const H10: Scenario = {
         execute: async (state: ThreadState) => {
           outcomes.push(await settle(state.injectMessage({ role: "user", content: "veto me" })))
           const kept = await state.injectMessage({ role: "user", content: "after boom" })
-          outcomes.push((await state.getMessage(kept.id))?.content)
-          outcomes.push(await settle(state.updateMessage(kept.id, { content: "veto update" })))
-          outcomes.push((await state.getMessage(kept.id))?.content)
-          outcomes.push(await settle(state.updateMessage(kept.id, { content: "after update" })))
-          outcomes.push((await state.getMessage(kept.id))?.content)
+          outcomes.push(
+            (await state.getMessage(kept.id))?.content,
+            await settle(state.updateMessage(kept.id, { content: "veto update" })),
+            (await state.getMessage(kept.id))?.content,
+            await settle(state.updateMessage(kept.id, { content: "after update" })),
+            (await state.getMessage(kept.id))?.content,
+          )
           return ok("wrote")
         },
       }),
@@ -391,14 +414,16 @@ export const H18: Scenario = {
   requirements: ["b74ef581", "8fe975d3", "487717df", "37cadafc"],
   run: async (driver) => {
     for (const humanOn of SIDES) {
-      const returned: Array<Message> = []
+      const returned: Message[] = []
       const tools = {
         inject: defineTool({
           description: "Inject one of each role",
           execute: async (state: ThreadState) => {
-            returned.push(await state.injectMessage({ role: "user", content: "from B", metadata: { n: 1 } }))
-            returned.push(await state.injectMessage({ role: "assistant", content: "from A", silent: true }))
-            returned.push(await state.injectMessage({ role: "system", content: "", silent: false }))
+            returned.push(
+              await state.injectMessage({ role: "user", content: "from B", metadata: { n: 1 } }),
+              await state.injectMessage({ role: "assistant", content: "from A", silent: true }),
+              await state.injectMessage({ role: "system", content: "", silent: false }),
+            )
             return ok("injected")
           },
         }),
@@ -415,7 +440,9 @@ export const H18: Scenario = {
           ["assistant", "from A", true, {}],
           ["system", "", false, {}],
         ])
-        for (const message of returned) expect(stored.find((row) => row.id === message.id)).toEqual(message)
+        for (const message of returned) {
+          expect(stored.find((row) => row.id === message.id)).toEqual(message)
+        }
         const presented = history(provider.requests[1])
           .filter((m) => m.role !== "tool" && (m.role !== "assistant" || m.toolCalls === undefined))
           .map((m) => [m.role, m.content])
@@ -453,7 +480,7 @@ export const H20: Scenario = {
   name: "H20 lets hooks and tools read each other's key-value writes in one thread",
   requirements: ["70e01371", "b680018e"],
   run: async (driver) => {
-    const seen: Array<unknown> = []
+    const seen: unknown[] = []
     const hooks = [
       defineHook({
         hook: "after_create_message",

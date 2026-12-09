@@ -1,6 +1,8 @@
-import { defineHook, type LLMMessage } from "@standardagents/spec"
+import { defineHook } from "@standardagents/spec"
+import type { LLMMessage } from "@standardagents/spec"
 import { expect } from "vitest"
-import { history, rolesFor, type Scenario, type Setup, SIDES, stubTool, using } from "#conformance/scenarios/harness.ts"
+import { history, rolesFor, SIDES, stubTool, using } from "#conformance/scenarios/harness.ts"
+import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { hookIds } from "#conformance/scenarios/hooks/fixtures.ts"
@@ -103,10 +105,10 @@ export const H11: Scenario = {
       ]
       const excluded = await requestOf(humanOn, [pass], false)
       expect(assistants(excluded)).toEqual(bare)
-      expect(JSON.stringify(excluded)).not.toMatch(/thought|detail/)
+      expect(JSON.stringify(excluded)).not.toMatch(/thought|detail/u)
       const restored = await requestOf(humanOn, [restore], false)
       expect(assistants(restored)).toEqual(bare)
-      expect(JSON.stringify(restored)).not.toMatch(/thought|detail/)
+      expect(JSON.stringify(restored)).not.toMatch(/thought|detail/u)
     }
   },
 }
@@ -115,7 +117,7 @@ export const H11b: Scenario = {
   name: "H11b sends every field of the array prefilter_llm_history returns that a provider message can hold",
   requirements: ["dfde10dc", "5cf7c4b6"],
   run: async (driver) => {
-    const requestWith = async (returned: Array<LLMMessage>) => {
+    const requestWith = async (returned: LLMMessage[]) => {
       const provider = new ScriptedProvider([{ text: "done" }])
       const hooks = [
         defineHook({
@@ -192,7 +194,7 @@ export const H11b: Scenario = {
       },
       { role: "user", content: [{ type: "image", data: 7 }] },
       { role: "tool", tool_call_id: "x3", name: "noop", content: { type: "text", text: "an object" } },
-    ] as Array<LLMMessage>) {
+    ] as LLMMessage[]) {
       const refused = await requestWith([odd])
       expect(refused.history).toEqual([{ role: "user", content: "go" }])
       expect(refused.logs).toContain("Hook final_array (prefilter_llm_history")

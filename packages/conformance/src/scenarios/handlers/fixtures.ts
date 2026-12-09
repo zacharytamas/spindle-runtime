@@ -1,14 +1,11 @@
-import {
-  type AgentDefinition,
-  defineAgent,
-  defineHandler,
-  defineModel,
-  definePrompt,
-  type HandlerDefinition,
-  type Message,
-  type PromptDefinition,
-  type SideConfig,
-  type ThreadState,
+import { defineAgent, defineHandler, defineModel, definePrompt } from "@standardagents/spec"
+import type {
+  AgentDefinition,
+  HandlerDefinition,
+  Message,
+  PromptDefinition,
+  SideConfig,
+  ThreadState,
 } from "@standardagents/spec"
 import type {
   DriverRunOutcome,
@@ -40,7 +37,7 @@ export interface HandlerSendOptions extends SendOptions {
 }
 
 export interface HandlerRunOutcome extends DriverRunOutcome {
-  readonly handlerCalls?: ReadonlyArray<HandlerCall>
+  readonly handlerCalls?: readonly HandlerCall[]
 }
 
 export interface HandlerSetup {
@@ -49,9 +46,9 @@ export interface HandlerSetup {
   readonly handlers?: Readonly<Record<string, HandlerDefinition>>
   readonly provider?: ScriptedProvider
   readonly providers?: Readonly<Record<string, ScriptedProvider>>
-  readonly prompts?: ReadonlyArray<PromptDefinition>
+  readonly prompts?: readonly PromptDefinition[]
   readonly agent?: Partial<AgentDefinition>
-  readonly agents?: ReadonlyArray<AgentDefinition>
+  readonly agents?: readonly AgentDefinition[]
   readonly tools?: Project["tools"]
   readonly hooks?: Project["hooks"]
 }
@@ -65,20 +62,22 @@ export const handlerProject = (setup: HandlerSetup): HandlerProject => {
       defineModel({ name, provider: provider.factory, model: `scripted-${name}` }),
     ),
   ]
-  const prompts =
-    setup.prompts !== undefined
-      ? [...setup.prompts]
-      : setup.provider === undefined
-        ? []
-        : [
-            definePrompt({
-              name: "assistant",
-              toolDescription: "Answers questions",
-              model: "scripted",
-              prompt: "You are a test assistant.",
-              tools: Object.keys(setup.tools ?? {}),
-            } as PromptDefinition),
-          ]
+  let prompts: PromptDefinition[]
+  if (setup.prompts !== undefined) {
+    prompts = [...setup.prompts]
+  } else if (setup.provider === undefined) {
+    prompts = []
+  } else {
+    prompts = [
+      definePrompt({
+        name: "assistant",
+        toolDescription: "Answers questions",
+        model: "scripted",
+        prompt: "You are a test assistant.",
+        tools: Object.keys(setup.tools ?? {}),
+      } as PromptDefinition),
+    ]
+  }
   return {
     models,
     prompts,

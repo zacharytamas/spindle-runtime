@@ -1,4 +1,5 @@
 import { definePrompt } from "@standardagents/spec"
+
 export default definePrompt({
   name: "assistant",
   toolDescription: "Read and write fixture records",

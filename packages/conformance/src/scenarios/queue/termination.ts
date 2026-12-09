@@ -1,16 +1,18 @@
-import { defineHook, defineTool, type ThreadState } from "@standardagents/spec"
+import { defineHook, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
+import { Function } from "effect"
 import { expect } from "vitest"
 import {
   attempt,
   gate,
   ok,
   quiet,
-  type Scenario,
   shape,
   toolResults,
   using,
   waitForAdmission,
 } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 import { echo } from "#conformance/scenarios/queue/fixtures.ts"
@@ -26,7 +28,9 @@ export const Q13: Scenario = {
       execute: async (state: ThreadState) => {
         signal = state.execution?.abortSignal
         held.release()
-        await new Promise((resolve) => signal?.addEventListener("abort", resolve))
+        await new Promise((resolve) => {
+          signal?.addEventListener("abort", resolve)
+        })
         return ok("aborted")
       },
     })
@@ -76,7 +80,9 @@ export const Q14: Scenario = {
       expect(await session.send(thread, "first")).toMatchObject({ status: "idle" })
       const handles = [await session.state(thread), await session.state(fresh)]
       const settled = await handles[0]?.status()
-      for (const handle of handles) expect(await handle.terminate()).toBeUndefined()
+      for (const handle of handles) {
+        expect(await handle.terminate()).toBeUndefined()
+      }
       const peer = await session.peer()
       try {
         const reopened = await peer.state(thread)
@@ -137,7 +143,7 @@ export const Q16: Scenario = {
           (error: Error) => `rejected: ${error.message}`,
         )
         toolStarted.release()
-        await new Promise(() => {})
+        await new Promise(Function.constVoid)
         return ok("never")
       },
     })
@@ -151,8 +157,8 @@ export const Q16: Scenario = {
         await (await session.state(thread)).terminate()
         expect(await run).toMatchObject({ status: "idle", reason: "aborted" })
         releaseHook.release()
-        expect(await injection).toMatch(/^rejected: /)
-        await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/)
+        expect(await injection).toMatch(/^rejected: /u)
+        await expect(toolState?.getValue("anything")).rejects.toThrow(/has ended, so Spindle refused this call/u)
         expect((await session.messages(thread)).map((m) => m.content)).not.toContain("from the tool")
       },
     )
@@ -169,7 +175,9 @@ export const Q34: Scenario = {
       execute: async (state: ThreadState) => {
         const signal = state.execution?.abortSignal
         held.release()
-        await new Promise((resolve) => signal?.addEventListener("abort", resolve))
+        await new Promise((resolve) => {
+          signal?.addEventListener("abort", resolve)
+        })
         return ok("aborted")
       },
     })
@@ -239,7 +247,7 @@ export const Q39: Scenario = {
   run: async (driver) => {
     const entered = gate()
     const leave = gate()
-    const ran: Array<string> = []
+    const ran: string[] = []
     const hold = defineTool({
       description: "Wait for the test",
       execute: async () => {

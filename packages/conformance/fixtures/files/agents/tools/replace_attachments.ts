@@ -9,7 +9,9 @@ export default defineTool({
     const replaced: string[] = []
     for (const entry of entries) {
       const bytes = entry.isDirectory ? null : await state.readFile(entry.path)
-      if (bytes === null) continue
+      if (bytes === null) {
+        continue
+      }
       await state.writeFile(entry.path, new Uint8Array(bytes).map((byte) => byte ^ 255).buffer, entry.mimeType)
       replaced.push(entry.path)
     }

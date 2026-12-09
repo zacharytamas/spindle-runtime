@@ -1,6 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { expect } from "vitest"
-import { gate, ok, quiet, type Scenario, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import { gate, ok, quiet, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { usingDualPeer } from "#conformance/scenarios/sides/fixtures.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 

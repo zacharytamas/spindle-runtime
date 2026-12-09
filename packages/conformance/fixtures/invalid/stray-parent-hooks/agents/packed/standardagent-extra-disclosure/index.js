@@ -33,5 +33,5 @@ export const __meta = {
   packageId: "standardagent-extra-disclosure",
   version: "1.0.0",
   entryAgents: ["opener"],
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
 }

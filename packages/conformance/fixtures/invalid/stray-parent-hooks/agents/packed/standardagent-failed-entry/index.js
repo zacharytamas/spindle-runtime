@@ -28,7 +28,7 @@ export const __meta = {
   packageId: "standardagent-failed-entry",
   version: "1.0.0",
   entryAgents: ["gate"],
-  packedAt: 1764028800000,
+  packedAt: 1_764_028_800_000,
   parentHooks: {
     gate: [{ stage: "before_parent", reason: "Shows the gate context to the parent.", hook: "share_context" }],
   },

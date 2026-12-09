@@ -1,7 +1,8 @@
 import { definePrompt } from "@standardagents/spec"
 import { expect } from "vitest"
 import { handlerOf, sendWith, usingHandlerPeer } from "#conformance/scenarios/handlers/fixtures.ts"
-import { gate, quiet, type Scenario, stubTool } from "#conformance/scenarios/harness.ts"
+import { gate, quiet, stubTool } from "#conformance/scenarios/harness.ts"
+import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
 export const HD15: Scenario = {
@@ -11,7 +12,7 @@ export const HD15: Scenario = {
     // Part 1 (rule 20): crash after dequeue + cursor advance during queued-message handler delivery.
     const entered = gate()
     const leave = gate()
-    const seen: Array<string | null> = []
+    const seen: (string | null)[] = []
     const slow_handler = handlerOf(async (_state, message) => {
       seen.push(message.content)
       if (message.content === "in-flight") {
@@ -79,7 +80,7 @@ export const HD15: Scenario = {
     // Part 2 (rule 21): crash during prompt -> handler delivery after cursor advance for M1.
     const enteredM1 = gate()
     const leaveM1 = gate()
-    const seenB: Array<string | null> = []
+    const seenB: (string | null)[] = []
     const peer_handler = handlerOf(async (_state, message) => {
       seenB.push(message.content)
       if (message.content === "M1") {

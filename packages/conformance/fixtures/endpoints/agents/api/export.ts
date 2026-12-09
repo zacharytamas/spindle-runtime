@@ -1,4 +1,5 @@
 import { defineThreadEndpoint } from "@standardagents/spec"
+
 export default defineThreadEndpoint(
   async (_req, state) => {
     const { messages } = await state.getMessages({ order: "asc" })
