@@ -26,6 +26,7 @@ import {
 import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { endSettled } from "#runtime/store/env-requests.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { refuseLease, refuseServe, writeLease } from "#runtime/store/lease.ts"
 import {
   type Claim,
   external,
@@ -797,11 +798,19 @@ export const makeRunStore = (db: Database) => {
       }
     }, unyielding),
 
+    // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
+    // process. A serving holder also finds no live holder of another process, and takes the lease in that transaction.
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
-      (holder: Holder) =>
+      (holder: Holder, serving = false) =>
         Effect.acquireRelease(
           Effect.gen(function* () {
-            yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* serving ? refuseServe(sql) : refuseLease(sql)
+                yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
+                if (serving) yield* writeLease(sql, holder)
+              }),
+            )
             if (holder.pid === processId) localHolders.add(holder.id)
           }),
           () =>
