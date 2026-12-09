@@ -9,6 +9,7 @@ import { createInterface } from "node:readline"
 //   {"op":"write","bytes":base64} writes the bytes as they are, such as a handshake.
 //   {"op":"text","data":string} writes one masked text frame, of less than 64 KiB.
 //   {"op":"pause"} stops reading the connection and prints paused, and {"op":"resume"} reads it again.
+//   {"op":"count"} prints count with the bytes taken from the kernel so far, including any not yet read.
 // It prints one event per line: connected with its local port, head with the response head, frame with each frame's
 // opcode and its text or close code, and closed with the bytes after a head other than 101.
 const [port = "", limitMs = "20000"] = process.argv.slice(2)
@@ -72,6 +73,7 @@ commands.on("line", (line) => {
     socket.pause()
     print({ op: "paused" })
   } else if (command.op === "resume") socket.resume()
+  else if (command.op === "count") print({ op: "count", bytes: socket.bytesRead })
 })
 process.stdin.on("end", () => socket.destroy())
 setTimeout(() => socket.destroy(), Number(limitMs)).unref()

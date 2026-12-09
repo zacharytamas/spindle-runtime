@@ -11,6 +11,7 @@ export type Event =
   | { readonly op: "head"; readonly head: string }
   | { readonly op: "frame"; readonly opcode: number; readonly text?: string; readonly code?: number | null }
   | { readonly op: "paused" }
+  | { readonly op: "count"; readonly bytes: number }
   | { readonly op: "closed"; readonly rest: string }
 
 export interface Peer {
@@ -22,6 +23,8 @@ export interface Peer {
   // Stops reading the connection, and returns once the client has.
   readonly pause: Effect.Effect<void>
   readonly resume: Effect.Effect<void>
+  // The bytes the client has taken from the kernel, including those a paused client has not read.
+  readonly count: Effect.Effect<number>
   readonly next: (limit?: Duration.Input) => Effect.Effect<Event>
 }
 
@@ -64,6 +67,13 @@ export const connect = Effect.fn(function* (serverPort: number) {
       ),
     ),
     resume: command({ op: "resume" }),
+    count: Effect.andThen(command({ op: "count" }), next()).pipe(
+      Effect.flatMap((event) =>
+        event.op === "count"
+          ? Effect.succeed(event.bytes)
+          : Effect.die(new Error(`no count: ${JSON.stringify(event)}`)),
+      ),
+    ),
     next,
   } satisfies Peer
 })
