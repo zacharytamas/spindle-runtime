@@ -61,6 +61,10 @@ describe("ThreadStore", () => {
           handoffEntry: null,
           creationArguments: null,
           initializedAt: null,
+          owner: null,
+          tags: [],
+          deletingAt: null,
+          purgedAt: null,
         })
         expect(parent.id).not.toBe(child.id)
       }).pipe(Effect.provide(inMemory)),
