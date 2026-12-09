@@ -381,11 +381,12 @@ const takeTurn = Effect.fnUntraced(function* (
 // A new run takes the destination of its FIFO head. Work addressed to a human
 // is delivered by the automated peer, which can then park without calling a model.
 const advance = Effect.fnUntraced(function* (
-  thread: ThreadScope,
+  initialThread: ThreadScope,
   options: ExecutionOptions,
   head: Queued | undefined,
   agentEntry: boolean,
 ) {
+  let thread = initialThread
   const { run } = thread
   const entry = queueRecipient(thread.sides, undefined)
   const promptEntry = agentEntry && entry.kind === "prompt"

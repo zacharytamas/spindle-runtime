@@ -51,10 +51,8 @@ const escapeControls = (text: string) =>
     .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
-const formatLines = (message: Message, chat: Printing, reply: boolean) => {
-  if (chat.known.values.size) {
-    message = observedMessage(message, redactor(chat.known.values))
-  }
+const formatLines = (raw: Message, chat: Printing, reply: boolean) => {
+  const message = chat.known.values.size ? observedMessage(raw, redactor(chat.known.values)) : raw
   const content = message.content ?? ""
   if (message.role === "tool") {
     const label = `[tool result] ${chat.clean(String(message.name))}`

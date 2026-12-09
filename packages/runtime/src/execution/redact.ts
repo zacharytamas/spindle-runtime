@@ -33,7 +33,8 @@ const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] => {
   return [...patterns].toSorted((a, b) => b.length - a.length)
 }
 
-export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {
+export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
+  let text = input
   for (const pattern of secretPatterns(secrets)) {
     text = text.replaceAll(pattern, REDACTED)
   }

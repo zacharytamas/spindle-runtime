@@ -495,9 +495,10 @@ export class Execution {
     return Effect.gen({ self: this }, function* () {
       const store = yield* RunStore
       const { advance, report, stepCap } = yield* steps
+      let pendingHold = onHold
       const notify = (operation: string) => {
-        const once = onHold
-        onHold = undefined
+        const once = pendingHold
+        pendingHold = undefined
         return once?.(operation) ?? Effect.void
       }
       while (true) {

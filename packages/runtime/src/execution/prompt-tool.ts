@@ -157,8 +157,9 @@ const runNestedSteps = Effect.fnUntraced(
     thread: ThreadScope,
     options: ExecutionOptions,
     entry: SubpromptConfig | undefined,
-    initialize: ReturnType<typeof initMessage> | undefined,
+    initial: ReturnType<typeof initMessage> | undefined,
   ) {
+    let initialize = initial
     while (!thread.run.stopAtBoundary() && !thread.run.turns.handoff) {
       thread.counter.step++
       const step = yield* promptStep(side, thread, options, initialize)
