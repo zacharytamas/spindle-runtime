@@ -23,6 +23,23 @@ import { waits } from "#runtime/store/waits.ts"
 
 const isCount = Schema.is(Schema.Natural)
 
+interface InsertLink {
+  readonly callerSeq?: number | undefined
+  readonly dequeue?: number | undefined
+  readonly deliveredTo?: "a" | "b" | undefined
+  readonly resultPrompt?: string | undefined
+  // Rule 20: the new files of a tool result, written only where a final reference names their path.
+  readonly files?: readonly PendingFile[] | undefined
+  // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
+  readonly stored?: readonly AttachmentRef[] | undefined
+  // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
+  readonly redact?: ((text: string) => string) | undefined
+  // Design note rule C36: a crossing's message, redacted with the full set its transaction reads.
+  readonly atCommit?: ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage) | undefined
+  // Fix round 2, T4: the id is a hook's choice, which that full set refuses and never redacts.
+  readonly chosenId?: boolean | undefined
+}
+
 export const makeMessageStore = (db: Database) => {
   const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
   const writeFiles = pendingFiles(db)
@@ -51,29 +68,49 @@ export const makeMessageStore = (db: Database) => {
   const selectMessages = (where: ReturnType<typeof sql.and>) =>
     sql<MessageRow>`SELECT ${sql.literal(messageColumns)} FROM messages WHERE ${where}`
 
+  const dequeueEntry = (threadId: string, flowId: string | null, dequeue: number | undefined) =>
+    Effect.gen(function* () {
+      if (dequeue === undefined || flowId === null) {
+        return
+      }
+      const removed = yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
+      if (removed.length === 0) {
+        return yield* new QueueEntryGone({ seq: dequeue })
+      }
+      yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
+    })
+
+  const persistAttachments = (
+    threadId: string,
+    message: IdentifiedMessage,
+    link: Pick<InsertLink, "files" | "stored" | "redact">,
+  ) =>
+    Effect.gen(function* () {
+      const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
+      const kept = message.attachments?.length
+        ? {
+            ...message,
+            ...(yield* writeFiles(
+              threadId,
+              { content: message.content ?? null, attachments: message.attachments },
+              link.files ?? [],
+              writer,
+            )),
+          }
+        : message
+      const { attachments } = kept
+      return messageRow(threadId, message.id, message.created_at, kept, {
+        attachments: Predicate.isNullish(attachments) ? null : yield* json("the message attachments", attachments),
+        metadata: yield* json("the message metadata", message.metadata ?? {}),
+      })
+    })
+
   return {
     insertMessage: Effect.fn("MessageStore.insertMessage")(function* (
       threadId: string,
       given: IdentifiedMessage,
       origin: WriteOrigin,
-      link: {
-        readonly callerSeq?: number | undefined
-        readonly dequeue?: number | undefined
-        readonly deliveredTo?: "a" | "b" | undefined
-        readonly resultPrompt?: string | undefined
-        // Rule 20: the new files of a tool result, written only where a final reference names their path.
-        readonly files?: readonly PendingFile[] | undefined
-        // Rule 25: references already stored, such as a queued message's, which pass unchecked when carried unchanged.
-        readonly stored?: readonly AttachmentRef[] | undefined
-        // Fix rule F2: the writer's live set. A store caller that holds none redacts nothing.
-        readonly redact?: ((text: string) => string) | undefined
-        // Design note rule C36: a crossing's message, redacted with the full set its transaction reads.
-        readonly atCommit?:
-          | ((full: ReadonlySet<string>) => (message: IdentifiedMessage) => IdentifiedMessage)
-          | undefined
-        // Fix round 2, T4: the id is a hook's choice, which that full set refuses and never redacts.
-        readonly chosenId?: boolean | undefined
-      } = {},
+      link: InsertLink = {},
     ) {
       const nested = Option.isSome(yield* Effect.serviceOption(sql.transactionService))
       return yield* sql.withTransaction(
@@ -85,14 +122,7 @@ export const makeMessageStore = (db: Database) => {
           if (refusal) {
             return yield* refusal
           }
-          if (dequeue !== undefined && flowId !== null) {
-            const removed =
-              yield* sql`DELETE FROM queue WHERE ${pendingIn(sql, threadId)} AND seq = ${dequeue} RETURNING seq`
-            if (removed.length === 0) {
-              return yield* new QueueEntryGone({ seq: dequeue })
-            }
-            yield* Effect.andThen(takePart(threadId, flowId), wait.bind(threadId, dequeue))
-          }
+          yield* dequeueEntry(threadId, flowId, dequeue)
           const full = link.atCommit && (yield* fullSetOf(sql, origin))
           const message = full && link.atCommit ? link.atCommit(full)(given) : given
           if (full && link.chosenId && holdsSecret(full, undefined, message.id)) {
@@ -102,23 +132,7 @@ export const makeMessageStore = (db: Database) => {
           if (yield* messageIdTaken(message.id)) {
             return yield* new MessageIdTaken({ messageId: message.id })
           }
-          const writer = { stored: link.stored, redact: link.redact ?? ((text: string) => text) }
-          const kept = message.attachments?.length
-            ? {
-                ...message,
-                ...(yield* writeFiles(
-                  threadId,
-                  { content: message.content ?? null, attachments: message.attachments },
-                  link.files ?? [],
-                  writer,
-                )),
-              }
-            : message
-          const { attachments } = kept
-          const row = messageRow(threadId, message.id, message.created_at, kept, {
-            attachments: Predicate.isNullish(attachments) ? null : yield* json("the message attachments", attachments),
-            metadata: yield* json("the message metadata", message.metadata ?? {}),
-          })
+          const row = yield* persistAttachments(threadId, message, link)
           const facts = {
             admission_seq: dequeue ?? null,
             result_prompt: stored(resultPrompt ?? null),

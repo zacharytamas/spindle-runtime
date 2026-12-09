@@ -275,6 +275,272 @@ const firstInterrupt = Effect.fnUntraced(function* (
   return { kind: "prompt", draining: "stopped" } satisfies Phase
 })
 
+interface ChatLoop {
+  readonly chat: Conversation
+  readonly events: Queue.Queue<Event>
+  readonly own: Set<number>
+  readonly terminal: Terminal
+  readonly messageStore: MessageStore["Service"]
+  readonly threadStore: ThreadStore["Service"]
+  readonly supervisor: ThreadSupervisor["Service"]
+  readonly asks: Effect.Success<ReturnType<typeof chatAsks>>
+  readonly offer: (event: Event) => Effect.Effect<boolean>
+  readonly write: (text: string) => Effect.Effect<void>
+  cursor: number
+  previous: { settlement: Execution["settlement"]; ready: boolean } | undefined
+  phase: Phase
+  poll: Fiber.Fiber<never> | undefined
+}
+
+const flush = (loop: ChatLoop) =>
+  Effect.gen(function* () {
+    const rows = yield* loop.messageStore.messagesAfter(loop.chat.id, loop.cursor)
+    if (rows.length) {
+      for (const row of yield* loop.threadStore.listEnv(loop.chat.id)) {
+        learnRow(loop.chat.known, row)
+      }
+    }
+    for (const row of rows) {
+      const sent = row.admission !== null && loop.own.delete(row.admission)
+      for (const line of messageLines(row.message, loop.chat, sent)) {
+        yield* loop.terminal.write(`${line}\n`)
+      }
+      loop.cursor = row.seq
+    }
+  })
+
+const requireThreadOpen = (loop: ChatLoop) => Effect.flatMap(loop.threadStore.getThread(loop.chat.id), requireOpen)
+
+const prompt = (loop: ChatLoop) =>
+  Effect.gen(function* () {
+    yield* loop.asks.drop
+    yield* loop.write("> ")
+    yield* Effect.forkScoped(Effect.flatMap(loop.terminal.readLine, (line) => loop.offer({ kind: "line", line })))
+    return { kind: "prompt" } as const
+  })
+
+const finishPrevious = (loop: ChatLoop) =>
+  Effect.gen(function* () {
+    if (!loop.previous) {
+      return
+    }
+    const outcome = yield* loop.previous.settlement.await
+    loop.previous = undefined
+    yield* flush(loop)
+    yield* report(outcome)
+  })
+
+const onLine = (loop: ChatLoop, line: string | null) =>
+  Effect.gen(function* () {
+    if (line === null) {
+      return yield* finish(loop.terminal, "input")
+    }
+    if (loop.phase.kind === "prompt" && loop.phase.draining) {
+      return undefined
+    }
+    if (!loop.terminal.isTerminal) {
+      yield* loop.write(`${line}\n`)
+    }
+    if (line.trim() === "") {
+      yield* requireThreadOpen(loop)
+      loop.phase = yield* prompt(loop)
+      return undefined
+    }
+    if (loop.previous?.ready) {
+      yield* finishPrevious(loop)
+    }
+    yield* flush(loop)
+    // The turn ends once the thread's subtree is quiet, so this loop keeps printing the children's output.
+    const turn = yield* Effect.forkScoped(
+      loop.supervisor
+        .send(loop.chat.id, line, {
+          onAdmitted: (seq) => {
+            Queue.offerUnsafe(loop.events, { kind: "admitted", seq })
+          },
+          onWaiting: (holder) => Effect.asVoid(loop.offer({ kind: "waiting", holder })),
+        })
+        .pipe(Effect.tap(() => loop.asks.settle(loop.chat.id))),
+    )
+    turn.addObserver((exit) => Queue.offerUnsafe(loop.events, { kind: "done", turn, exit }))
+    loop.phase = { kind: "running", turn, admitted: false }
+    return undefined
+  })
+
+const onWaiting = (loop: ChatLoop, holder: WaitingHolder) =>
+  Effect.gen(function* () {
+    const { phase } = loop
+    if (phase.kind !== "running" && phase.kind !== "waiting") {
+      return
+    }
+    phase.kind = "waiting"
+    yield* loop.chat.identify(
+      holder.kind === "local" && holder.operation
+        ? `${loop.chat.clean(holder.operation)} has not returned, so the line waits in the queue until it does`
+        : `thread ${loop.chat.id} is running in process ${holder.pid}, so the line waits in its queue`,
+    )
+    if (holder.kind === "remote" && !loop.poll) {
+      loop.poll = yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.gen(function* () {
+            yield* Effect.sleep("50 millis")
+            const ack = yield* Deferred.make<undefined>()
+            yield* loop.offer({ kind: "poll", ack })
+            yield* Deferred.await(ack)
+          }),
+        ),
+      )
+    }
+  })
+
+const onRecord = (loop: ChatLoop, event: Extract<Event, { kind: "record" }>) =>
+  Effect.gen(function* () {
+    const { phase } = loop
+    if (phase.kind !== "prompt" && phase.kind !== "closing") {
+      if (phase.kind === "waiting") {
+        phase.kind = "running"
+      }
+      yield* finishPrevious(loop)
+      const record = event.event
+      if (record.type === "message") {
+        yield* Effect.andThen(flush(loop), childLines(loop.chat, record, loop.terminal.write))
+      }
+      if (record.type === "trace" && loop.chat.trace) {
+        yield* loop.write(`${formatTraceEntry(record.entry)}\n`)
+      }
+      if (record.type === "request" && loop.chat.dumpRequests) {
+        yield* loop.write(`${requestText(record.request)}\n`)
+      }
+      if ((yield* loop.terminal.isOutputClosed) && (yield* loop.supervisor.stop(loop.chat.id))) {
+        phase.kind = "closing"
+      }
+    }
+    yield* Deferred.succeed(event.ack, undefined)
+  })
+
+const onDone = (loop: ChatLoop, event: Extract<Event, { kind: "done" }>) =>
+  Effect.gen(function* () {
+    const { phase } = loop
+    if (phase.kind === "prompt" || phase.turn !== event.turn) {
+      return undefined
+    }
+    if (phase.kind === "closing") {
+      return yield* finish(loop.terminal, "closed")
+    }
+    if (Exit.isSuccess(event.exit)) {
+      yield* finishPrevious(loop)
+      yield* flush(loop)
+      yield* requireThreadOpen(loop)
+      yield* report(event.exit.value.outcome ?? event.exit.value.status)
+    } else {
+      const error = Cause.squash(event.exit.cause)
+      if (error instanceof ThreadTerminated) {
+        return yield* error
+      }
+      const problem = phase.admitted ? "the line was sent, but the run could not finish" : "the line was not sent"
+      yield* note(`${problem}: ${describeCause(error)}`)
+    }
+    loop.phase = yield* prompt(loop)
+    return undefined
+  })
+
+const onInterrupt = (loop: ChatLoop, kind: "closed" | "interrupt") =>
+  Effect.gen(function* () {
+    const { phase } = loop
+    if (phase.kind === "closing") {
+      return undefined
+    }
+    const ending: Ending = kind === "closed" ? "closed" : "input"
+    const draining = phase.kind === "prompt" ? phase.draining : undefined
+    if (kind === "interrupt" && (phase.kind === "stopping" || draining === "stopped")) {
+      yield* note("aborting the run")
+      const settlement = yield* loop.supervisor.abort(loop.chat.id)
+      yield* loop.supervisor.abortAll(false)
+      if (settlement) {
+        loop.previous = { settlement, ready: false }
+        yield* Effect.forkScoped(
+          Effect.andThen(Effect.exit(settlement.await), loop.offer({ kind: "settled", settlement })),
+        )
+      }
+      if (phase.kind === "prompt") {
+        loop.phase = { kind: "prompt", draining: "aborted" }
+      } else {
+        yield* Fiber.interrupt(phase.turn)
+        loop.phase = yield* prompt(loop)
+      }
+      return undefined
+    }
+    const next: Phase | undefined = yield* firstInterrupt(loop.supervisor, loop.chat.id, phase, ending, loop.events)
+    if (next === undefined) {
+      return yield* finish(loop.terminal, ending)
+    }
+    loop.phase = next
+    return undefined
+  })
+
+const handleEvent = (loop: ChatLoop, event: Event) =>
+  Effect.gen(function* () {
+    switch (event.kind) {
+      case "line": {
+        return yield* onLine(loop, event.line)
+      }
+      case "ask": {
+        if (loop.phase.kind !== "prompt" && loop.phase.kind !== "closing") {
+          yield* loop.asks.start(event.row)
+        }
+        return undefined
+      }
+      case "admitted": {
+        loop.own.add(event.seq)
+        if (loop.phase.kind !== "prompt") {
+          loop.phase.admitted = true
+        }
+        return undefined
+      }
+      case "waiting": {
+        yield* onWaiting(loop, event.holder)
+        return undefined
+      }
+      case "poll": {
+        if (loop.phase.kind === "waiting") {
+          yield* flush(loop)
+        }
+        yield* Deferred.succeed(event.ack, undefined)
+        return undefined
+      }
+      case "settled": {
+        if (loop.previous?.settlement === event.settlement) {
+          loop.previous.ready = true
+          if (loop.phase.kind !== "prompt") {
+            yield* finishPrevious(loop)
+          }
+        }
+        return undefined
+      }
+      case "record": {
+        yield* onRecord(loop, event)
+        return undefined
+      }
+      case "done": {
+        return yield* onDone(loop, event)
+      }
+      case "closed":
+      case "interrupt": {
+        return yield* onInterrupt(loop, event.kind)
+      }
+      default: {
+        return Function.absurd<never>(event)
+      }
+    }
+  })
+
+const stopPoll = (loop: ChatLoop) =>
+  Effect.gen(function* () {
+    if (loop.poll && loop.phase.kind !== "waiting") {
+      yield* Fiber.interrupt(loop.poll)
+      loop.poll = undefined
+    }
+  })
+
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
     const { terminal, human, interrupts } = controls
@@ -285,29 +551,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Queue.take(interrupts), offer({ kind: "interrupt" }))))
     yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
     const write = (text: string) => terminal.write(chat.clean(text))
-    let { cursor } = chat
-    const flush = Effect.gen(function* () {
-      const rows = yield* messageStore.messagesAfter(chat.id, cursor)
-      if (rows.length) {
-        for (const row of yield* threadStore.listEnv(chat.id)) {
-          learnRow(chat.known, row)
-        }
-      }
-      for (const row of rows) {
-        const sent = row.admission !== null && own.delete(row.admission)
-        for (const line of messageLines(row.message, chat, sent)) {
-          yield* terminal.write(`${line}\n`)
-        }
-        cursor = row.seq
-      }
-    })
-    const open = Effect.flatMap(threadStore.getThread(chat.id), requireOpen)
-    const prompt = Effect.gen(function* () {
-      yield* asks.drop
-      yield* write("> ")
-      yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
-      return { kind: "prompt" } as const
-    })
     const ended = yield* Deferred.make<undefined>()
     yield* Effect.addFinalizer(() => Deferred.succeed(ended, undefined))
     const observe = (event: ExecutionEvent) =>
@@ -316,16 +559,6 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
         yield* offer({ kind: "record", event, ack })
         yield* Effect.raceFirst(Deferred.await(ack), Deferred.await(ended))
       })
-    let previous: { settlement: Execution["settlement"]; ready: boolean } | undefined
-    const finishPrevious = Effect.gen(function* () {
-      if (!previous) {
-        return
-      }
-      const outcome = yield* previous.settlement.await
-      previous = undefined
-      yield* flush
-      yield* report(outcome)
-    })
     const onHold = (operation: string) =>
       chat.identify(holdNote(chat.id, operation, chat.clean, "abort, then once at the prompt to exit"))
     chat.serveTurns({ observe, onHold })
@@ -333,186 +566,30 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     supervisor.control(chat.id)
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
     const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
-    yield* flush
-    let phase: Phase = yield* prompt
-    let poll: Fiber.Fiber<never> | undefined
+    const loop: ChatLoop = {
+      chat,
+      events,
+      own,
+      terminal,
+      messageStore,
+      threadStore,
+      supervisor,
+      asks,
+      offer,
+      write,
+      cursor: chat.cursor,
+      previous: undefined,
+      phase: { kind: "prompt" },
+      poll: undefined,
+    }
+    yield* flush(loop)
+    loop.phase = yield* prompt(loop)
     while (true) {
-      const event = yield* Queue.take(events)
-      switch (event.kind) {
-        case "line": {
-          if (event.line === null) {
-            return yield* finish(terminal, "input")
-          }
-          if (phase.kind === "prompt" && phase.draining) {
-            break
-          }
-          if (!terminal.isTerminal) {
-            yield* write(`${event.line}\n`)
-          }
-          if (event.line.trim() === "") {
-            yield* open
-            phase = yield* prompt
-            break
-          }
-          if (previous?.ready) {
-            yield* finishPrevious
-          }
-          yield* flush
-          // The turn ends once the thread's subtree is quiet, so this loop keeps printing the children's output.
-          const turn = yield* Effect.forkScoped(
-            supervisor
-              .send(chat.id, event.line, {
-                onAdmitted: (seq) => {
-                  Queue.offerUnsafe(events, { kind: "admitted", seq })
-                },
-                onWaiting: (holder) => Effect.asVoid(offer({ kind: "waiting", holder })),
-              })
-              .pipe(Effect.tap(() => asks.settle(chat.id))),
-          )
-          turn.addObserver((exit) => Queue.offerUnsafe(events, { kind: "done", turn, exit }))
-          phase = { kind: "running", turn, admitted: false }
-          break
-        }
-        case "ask": {
-          if (phase.kind !== "prompt" && phase.kind !== "closing") {
-            yield* asks.start(event.row)
-          }
-          break
-        }
-        case "admitted": {
-          own.add(event.seq)
-          if (phase.kind !== "prompt") {
-            phase.admitted = true
-          }
-          break
-        }
-        case "waiting": {
-          if (phase.kind !== "running" && phase.kind !== "waiting") {
-            break
-          }
-          phase.kind = "waiting"
-          const { holder } = event
-          yield* chat.identify(
-            holder.kind === "local" && holder.operation
-              ? `${chat.clean(holder.operation)} has not returned, so the line waits in the queue until it does`
-              : `thread ${chat.id} is running in process ${holder.pid}, so the line waits in its queue`,
-          )
-          if (holder.kind === "remote" && !poll) {
-            poll = yield* Effect.forkScoped(
-              Effect.forever(
-                Effect.gen(function* () {
-                  yield* Effect.sleep("50 millis")
-                  const ack = yield* Deferred.make<undefined>()
-                  yield* offer({ kind: "poll", ack })
-                  yield* Deferred.await(ack)
-                }),
-              ),
-            )
-          }
-          break
-        }
-        case "poll": {
-          if (phase.kind === "waiting") {
-            yield* flush
-          }
-          yield* Deferred.succeed(event.ack, undefined)
-          break
-        }
-        case "settled": {
-          if (previous?.settlement === event.settlement) {
-            previous.ready = true
-            if (phase.kind !== "prompt") {
-              yield* finishPrevious
-            }
-          }
-          break
-        }
-        case "record": {
-          if (phase.kind !== "prompt" && phase.kind !== "closing") {
-            if (phase.kind === "waiting") {
-              phase.kind = "running"
-            }
-            yield* finishPrevious
-            const record = event.event
-            if (record.type === "message") {
-              yield* Effect.andThen(flush, childLines(chat, record, terminal.write))
-            }
-            if (record.type === "trace" && chat.trace) {
-              yield* write(`${formatTraceEntry(record.entry)}\n`)
-            }
-            if (record.type === "request" && chat.dumpRequests) {
-              yield* write(`${requestText(record.request)}\n`)
-            }
-            if ((yield* terminal.isOutputClosed) && (yield* supervisor.stop(chat.id))) {
-              phase.kind = "closing"
-            }
-          }
-          yield* Deferred.succeed(event.ack, undefined)
-          break
-        }
-        case "done": {
-          if (phase.kind === "prompt" || phase.turn !== event.turn) {
-            break
-          }
-          if (phase.kind === "closing") {
-            return yield* finish(terminal, "closed")
-          }
-          if (Exit.isSuccess(event.exit)) {
-            yield* finishPrevious
-            yield* flush
-            yield* open
-            yield* report(event.exit.value.outcome ?? event.exit.value.status)
-          } else {
-            const error = Cause.squash(event.exit.cause)
-            if (error instanceof ThreadTerminated) {
-              return yield* error
-            }
-            const problem = phase.admitted ? "the line was sent, but the run could not finish" : "the line was not sent"
-            yield* note(`${problem}: ${describeCause(error)}`)
-          }
-          phase = yield* prompt
-          break
-        }
-        case "closed":
-        case "interrupt": {
-          if (phase.kind === "closing") {
-            break
-          }
-          const ending = event.kind === "closed" ? "closed" : "input"
-          const draining = phase.kind === "prompt" ? phase.draining : undefined
-          if (event.kind === "interrupt" && (phase.kind === "stopping" || draining === "stopped")) {
-            yield* note("aborting the run")
-            const settlement = yield* supervisor.abort(chat.id)
-            yield* supervisor.abortAll(false)
-            if (settlement) {
-              previous = { settlement, ready: false }
-              yield* Effect.forkScoped(
-                Effect.andThen(Effect.exit(settlement.await), offer({ kind: "settled", settlement })),
-              )
-            }
-            if (phase.kind === "prompt") {
-              phase = { kind: "prompt", draining: "aborted" }
-            } else {
-              yield* Fiber.interrupt(phase.turn)
-              phase = yield* prompt
-            }
-            break
-          }
-          const next: Phase | undefined = yield* firstInterrupt(supervisor, chat.id, phase, ending, events)
-          if (next === undefined) {
-            return yield* finish(terminal, ending)
-          }
-          phase = next
-          break
-        }
-        default: {
-          return Function.absurd<never>(event)
-        }
+      const done = yield* handleEvent(loop, yield* Queue.take(events))
+      if (done !== undefined) {
+        return done
       }
-      if (poll && phase.kind !== "waiting") {
-        yield* Fiber.interrupt(poll)
-        poll = undefined
-      }
+      yield* stopPoll(loop)
     }
   })
 

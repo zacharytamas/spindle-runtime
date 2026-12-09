@@ -81,6 +81,41 @@ export const testStatuses = (
   return statuses
 }
 
+const checkEntry = (
+  id: string,
+  entry: Ledger[string],
+  known: ReadonlySet<string>,
+  tests: ReadonlyMap<string, readonly string[]>,
+  citations: Map<string, number>,
+  problems: string[],
+): void => {
+  if (!known.has(id)) {
+    problems.push(`${id} is stale because requirements.json does not contain it`)
+    return
+  }
+  const claimsCoverage = entry.status === "covered" || entry.status === "partial"
+  if (claimsCoverage && entry.tests.length === 0) {
+    problems.push(`${id} is ${entry.status} but names no test`)
+  }
+  if (entry.status !== "covered" && entry.status !== "planned" && entry.reason.trim() === "") {
+    problems.push(`${id} is ${entry.status} but gives no reason`)
+  }
+  for (const test of entry.tests) {
+    citations.set(test, (citations.get(test) ?? 0) + 1)
+    if (claimsCoverage && test.toLowerCase().startsWith("packages/conformance/test/")) {
+      problems.push(`${id} is covered by a test of the ledger tool, not of the runtime: ${test}`)
+    }
+    const statuses = tests.get(test)
+    if (statuses === undefined) {
+      problems.push(`${id} names a test that does not exist: ${test}`)
+    } else if (statuses.length > 1) {
+      problems.push(`${id} names a test that ${statuses.length} tests share: ${test}`)
+    } else if (statuses[0] !== "passed") {
+      problems.push(`${id} names a test that did not pass (${statuses[0]}): ${test}`)
+    }
+  }
+}
+
 export const checkLedger = (
   requirementIds: readonly string[],
   ledger: Ledger,
@@ -100,31 +135,7 @@ export const checkLedger = (
   }
   const citations = new Map<string, number>()
   for (const [id, entry] of Object.entries(ledger)) {
-    if (!known.has(id)) {
-      problems.push(`${id} is stale because requirements.json does not contain it`)
-      continue
-    }
-    const claimsCoverage = entry.status === "covered" || entry.status === "partial"
-    if (claimsCoverage && entry.tests.length === 0) {
-      problems.push(`${id} is ${entry.status} but names no test`)
-    }
-    if (entry.status !== "covered" && entry.status !== "planned" && entry.reason.trim() === "") {
-      problems.push(`${id} is ${entry.status} but gives no reason`)
-    }
-    for (const test of entry.tests) {
-      citations.set(test, (citations.get(test) ?? 0) + 1)
-      if (claimsCoverage && test.toLowerCase().startsWith("packages/conformance/test/")) {
-        problems.push(`${id} is covered by a test of the ledger tool, not of the runtime: ${test}`)
-      }
-      const statuses = tests.get(test)
-      if (statuses === undefined) {
-        problems.push(`${id} names a test that does not exist: ${test}`)
-      } else if (statuses.length > 1) {
-        problems.push(`${id} names a test that ${statuses.length} tests share: ${test}`)
-      } else if (statuses[0] !== "passed") {
-        problems.push(`${id} names a test that did not pass (${statuses[0]}): ${test}`)
-      }
-    }
+    checkEntry(id, entry, known, tests, citations, problems)
   }
   for (const [test, count] of citations) {
     if (count > MAX_REQUIREMENTS_PER_TEST) {
