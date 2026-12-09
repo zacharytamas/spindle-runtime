@@ -89,46 +89,44 @@ const messageHooks = (record: RecordCall) => [
   }),
 ]
 
-export function positionHooks(record: RecordCall) {
-  return [
-    ...messageHooks(record),
-    defineHook({
-      id: "start",
-      hook: "tool_call_started",
-      execute: async (_s, call, _p, c) => {
-        record("tool_call_started", c.source, call.function.name)
-      },
-    }),
-    defineHook({
-      id: "success",
-      hook: "after_tool_call_success",
-      execute: async (_s, call, r, c) => {
-        record("after_tool_call_success", c.source, call.function.name)
-        return r
-      },
-    }),
-    defineHook({
-      id: "failure",
-      hook: "after_tool_call_failure",
-      execute: async (_s, call, r, c) => {
-        record("after_tool_call_failure", c.source, call.function.name)
-        return r
-      },
-    }),
-    defineHook({
-      id: "store",
-      hook: "before_store_tool_result",
-      execute: async (_s, call, r, c) => {
-        record("before_store_tool_result", c.source, call.function.name)
-        return r
-      },
-    }),
-    defineHook({
-      id: "done",
-      hook: "tool_call_done",
-      execute: async (_s, call, _r, c) => {
-        record("tool_call_done", c.source, call.function.name)
-      },
-    }),
-  ]
-}
+export const positionHooks = (record: RecordCall) => [
+  ...messageHooks(record),
+  defineHook({
+    id: "start",
+    hook: "tool_call_started",
+    execute: async (_s, call, _p, c) => {
+      record("tool_call_started", c.source, call.function.name)
+    },
+  }),
+  defineHook({
+    id: "success",
+    hook: "after_tool_call_success",
+    execute: async (_s, call, r, c) => {
+      record("after_tool_call_success", c.source, call.function.name)
+      return r
+    },
+  }),
+  defineHook({
+    id: "failure",
+    hook: "after_tool_call_failure",
+    execute: async (_s, call, r, c) => {
+      record("after_tool_call_failure", c.source, call.function.name)
+      return r
+    },
+  }),
+  defineHook({
+    id: "store",
+    hook: "before_store_tool_result",
+    execute: async (_s, call, r, c) => {
+      record("before_store_tool_result", c.source, call.function.name)
+      return r
+    },
+  }),
+  defineHook({
+    id: "done",
+    hook: "tool_call_done",
+    execute: async (_s, call, _r, c) => {
+      record("tool_call_done", c.source, call.function.name)
+    },
+  }),
+]

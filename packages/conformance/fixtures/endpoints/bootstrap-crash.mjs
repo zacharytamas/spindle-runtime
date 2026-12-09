@@ -16,6 +16,11 @@ const seen = new WeakSet()
 const changed = `SELECT EXISTS(SELECT 1 FROM threads WHERE parent_id = ?)
                       OR EXISTS(SELECT 1 FROM env_requests WHERE id = ? AND status = 'consumed') AS touched`
 
+const die = () => {
+  writeFileSync(join(process.env.SPINDLE_GATE_DIR, boundary), String(process.pid))
+  process.kill(process.pid, "SIGKILL")
+}
+
 prototype[method] = function (sql, ...args) {
   const statement = prepare.call(this, sql, ...args)
   if (sql.trim().toUpperCase() !== "COMMIT" || seen.has(statement)) {
@@ -36,9 +41,4 @@ prototype[method] = function (sql, ...args) {
     return result
   }
   return statement
-}
-
-function die() {
-  writeFileSync(join(process.env.SPINDLE_GATE_DIR, boundary), String(process.pid))
-  process.kill(process.pid, "SIGKILL")
 }

@@ -69,18 +69,16 @@ export function projectPart(part: ContentPart, redact = unchanged): ContentPart 
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }
 
-export function projectDetail(
+export const projectDetail = (
   { type, text, data, id, format }: ProviderReasoningDetail,
   redact = unchanged,
-): ProviderReasoningDetail {
-  return {
-    type,
-    ...(text !== undefined && { text: redact(text) }),
-    ...(data !== undefined && { data }),
-    ...(id !== undefined && { id }),
-    ...(format !== undefined && { format }),
-  }
-}
+): ProviderReasoningDetail => ({
+  type,
+  ...(text !== undefined && { text: redact(text) }),
+  ...(data !== undefined && { data }),
+  ...(id !== undefined && { id }),
+  ...(format !== undefined && { format }),
+})
 
 const projectContent = <P extends ContentPart>(content: string | P[]) =>
   typeof content === "string" ? content : content.map((part) => projectPart(part))

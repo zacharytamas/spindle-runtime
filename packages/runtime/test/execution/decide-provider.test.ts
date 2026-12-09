@@ -21,7 +21,7 @@ const slots = {
   baseUrl: { type: "url", defaultEnv: "FIXTURE_DECISION_URL", required: true, overridable: true },
 } satisfies ProviderConfigSlots
 
-function threadCredentials() {
+const threadCredentials = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer(), answer()])
   provider.factory.configSlots = slots
   return Effect.gen(function* () {
@@ -54,7 +54,7 @@ function threadCredentials() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
-function liveSlots() {
+const liveSlots = () => {
   const env = { FIXTURE_DECISION_KEY: "fixture-startup-value", FIXTURE_DECISION_URL: "https://instance.invalid" }
   const chat = new ScriptedProvider([])
   chat.factory.configSlots = slots
@@ -97,7 +97,7 @@ function liveSlots() {
   )
 }
 
-function mixedScopes() {
+const mixedScopes = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer(), answer()])
   provider.factory.configSlots = {
     ...slots,
@@ -148,7 +148,7 @@ function mixedScopes() {
 
 // Fix round 1, F2: the configuration provider the CLI installs reads the process at the call, so a decision slot gets a
 // value that changed after startup.
-function processRotation() {
+const processRotation = () => {
   const name = "SPINDLE_FIXTURE_DECISION_TIMEOUT"
   const provider = new ScriptedDecisionProvider([answer(), answer()])
   provider.factory.configSlots = { timeout: { type: "number", defaultEnv: name, required: true } }
@@ -168,7 +168,7 @@ function processRotation() {
 
 // Fix round 1, F7: a caller that repoints a reused options object while a call waits leaves that call with the factory
 // it was given, configured by that factory's own slots.
-function reusedOptions() {
+const reusedOptions = () => {
   const first = new ScriptedDecisionProvider([answer()])
   first.factory.configSlots = { timeout: { type: "number", defaultEnv: "FIXTURE_DECISION_WAIT", default: 100 } }
   const second = new ScriptedDecisionProvider([answer()])
@@ -213,7 +213,7 @@ function reusedOptions() {
 // Fix round 2, F7: every handle takes what a call needs from its options at the call. A relayed handle's call made
 // before its gate does not see the factory, the model or the questions its caller sets on the reused options next, and
 // neither does a local one see an edit inside the questions.
-function editedOptions() {
+const editedOptions = () => {
   const first = new ScriptedDecisionProvider([answer(), answer()])
   const second = new ScriptedDecisionProvider([answer(), answer()])
   return Effect.gen(function* () {
@@ -267,7 +267,7 @@ const propagatedCopies = (root: ThreadState, own: ThreadState, decide: (state: T
     return { allInherited, childDestination, reassigned, inheritedDestination: await decide(own) }
   })
 
-function ancestorCopies() {
+const ancestorCopies = () => {
   const { provider, decide } = ancestorProvider()
   return Effect.gen(function* () {
     const { root, own } = yield* family
@@ -333,7 +333,7 @@ const transferPairs = (decide: (state: ThreadState) => Promise<string>) =>
   })
 
 // A credential whose origin cannot be told, as a legacy row's or one an older process wrote, pairs with no destination.
-function unknownOrigin() {
+const unknownOrigin = () => {
   const provider = new ScriptedDecisionProvider([answer(), answer()])
   provider.factory.configSlots = slots
   return Effect.gen(function* () {
@@ -352,7 +352,7 @@ function unknownOrigin() {
   }).pipe(Effect.provide(decisionLayer))
 }
 
-function originPairs() {
+const originPairs = () => {
   const provider = new ScriptedDecisionProvider(Array.from({ length: 6 }, answer))
   provider.factory.configSlots = slots
   const decide = (state: ThreadState) => attempt(() => state.decide(optionsFor(provider.factory)))

@@ -457,7 +457,7 @@ interface HookOptions<V> {
   argsFor?: (state: ThreadState) => readonly unknown[]
 }
 
-function accept<V>(row: Transform<V>, returned: unknown, current: V): V | typeof INVALID {
+const accept = <V>(row: Transform<V>, returned: unknown, current: V): V | typeof INVALID => {
   try {
     return row.accept(returned, current)
   } catch {

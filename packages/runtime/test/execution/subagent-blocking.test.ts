@@ -60,7 +60,7 @@ const manualStarts = Layer.effect(
 ).pipe(Layer.provideMerge(inMemory))
 
 const parentSteps = [{ toolCalls: [create()] }, { text: "parent settled" }]
-function setup(steps: readonly ScriptStep[] = [], options: Parameters<typeof upwardSetup>[1] = {}, manual = false) {
+const setup = (steps: readonly ScriptStep[] = [], options: Parameters<typeof upwardSetup>[1] = {}, manual = false) => {
   const env = upwardSetup(steps, {
     ...options,
     setup: {

@@ -135,7 +135,7 @@ export interface RunOutcome {
   readonly modelCalls: readonly ModelCall[]
 }
 
-function stepLog(threadId: string, run: Execution, secrets: Secrets, options: ExecutionOptions) {
+const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: ExecutionOptions) => {
   const { flowId } = run
   const handlerCalls: HandlerCall[] = []
   const trace: TraceEntry[] = []

@@ -14,7 +14,7 @@ import { children, posted, seedPending } from "#runtime/test/server/bootstrap-fi
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
-function blockingFixture(db: string) {
+const blockingFixture = (db: string) => {
   const announced = gate()
   const waiting = gate()
   const release = gate()

@@ -18,11 +18,11 @@ const make = (agent: string, name: string) =>
 const model = (name: string, p: ScriptedProvider) => defineModel({ name, model: name, provider: p.factory })
 const prompt = (name: string, tools: string[]) =>
   definePrompt({ name, model: name, prompt: "Run the requested tool.", toolDescription: name, tools })
-function nested(
+const nested = (
   action: (s: ThreadState) => Promise<void>,
   steps: ScriptStep[] = [calls("probe"), { text: "nested done" }],
   extra: Partial<ExtendedSetup> = {},
-) {
+) => {
   const base = treeSetup(
     {
       byModel: {

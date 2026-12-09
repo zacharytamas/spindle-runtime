@@ -47,7 +47,7 @@ const attachOnInjection = (attachments: AttachmentRef[]) => ({
 })
 const inject = (state: ThreadState) => state.injectMessage({ role: "user", content: "attach here" })
 
-async function storedResult(session: RuntimeSession, thread: string) {
+const storedResult = async (session: RuntimeSession, thread: string) => {
   await expect(session.send(thread, "go")).resolves.toMatchObject({ status: "idle" })
   const message = firstToolResult(await session.messages(thread))
   expect.assert(message, "expected a stored tool result")

@@ -406,7 +406,7 @@ const reasoningText = (delta: Json): string | undefined => {
   return undefined
 }
 
-async function* eventLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+const eventLines = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder()
   let buffer = ""
   for await (const bytes of body) {
@@ -438,7 +438,7 @@ const isJson = (text: string) => {
 // event must not wait for the one after it. Data that is not complete yet is joined to the next data line with a
 // newline, as the event-stream standard says, until it is complete or a blank line, the sentinel, or the end of
 // the stream delivers what there is.
-async function* serverSentEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+const serverSentEvents = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   let pending: string | undefined
   for await (const line of eventLines(body)) {
     if (line !== "" && !line.startsWith("data:")) {
@@ -480,7 +480,10 @@ interface WireCall {
 // A call whose argument text is not a JSON object gets no tool-call-done, so the runtime never runs it. A stream
 // that ends before a choice names its finish reason was cut off, so it ends in a retryable error, not a finish.
 // Prompts section 6.3: with exclude, reasoning is used by the model but not returned.
-async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean): AsyncGenerator<ProviderStreamChunk> {
+const streamChunks = async function* (
+  body: ReadableStream<Uint8Array>,
+  exclude: boolean,
+): AsyncGenerator<ProviderStreamChunk> {
   const calls = new Map<number, WireCall>()
   const details: ProviderReasoningDetail[] = []
   const indexed = new Map<number, ProviderReasoningDetail>()
@@ -592,7 +595,7 @@ async function* streamChunks(body: ReadableStream<Uint8Array>, exclude: boolean)
   }
 }
 
-async function* guarded(
+const guarded = async function* (
   chunks: AsyncIterable<ProviderStreamChunk>,
   fail: (cause: unknown) => ProviderError,
 ): AsyncGenerator<ProviderStreamChunk> {

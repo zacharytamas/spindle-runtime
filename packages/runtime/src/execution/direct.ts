@@ -148,7 +148,7 @@ const finishing = (call: DirectCall, outcome: Outcome) => (run: Execution, end: 
   return Effect.succeed(outcome.result)
 }
 
-export function directExecution(call: DirectCall, effect?: EffectAttempt) {
+export const directExecution = (call: DirectCall, effect?: EffectAttempt) => {
   const idle = { status: "idle" as const, reason: effect ? "effect" : "direct_tool" }
   const outcome: Outcome = { result: notRun, entered: false }
   const prepare = (threadId: string, run: Execution, control: ThreadControl, options: ExecutionOptions) => {

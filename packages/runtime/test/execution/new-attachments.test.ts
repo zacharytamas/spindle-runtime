@@ -61,7 +61,7 @@ const toolRow = (id: string) =>
     expect.assert(row, "expected a stored tool result")
     return row
   })
-function onlyRef(message: Message | undefined) {
+const onlyRef = (message: Message | undefined) => {
   expect(message?.attachments ?? [], "stored references").toHaveLength(1)
   const ref = message?.attachments?.[0]
   expect.assert(ref)

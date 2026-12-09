@@ -34,7 +34,7 @@ export const fnTool = (fn: (state: ThreadState) => Promise<void>) =>
   })
 export const calls = (name: string, args: Record<string, unknown> = {}) => ({ toolCalls: [{ name, arguments: args }] })
 
-export function upwardSetup(
+export const upwardSetup = (
   steps: readonly ScriptStep[],
   options: {
     child?: Partial<AgentDefinition>
@@ -45,7 +45,7 @@ export function upwardSetup(
     childProvider?: ScriptedProvider
     layer?: Parameters<typeof makeLayer>[1]
   } = {},
-) {
+) => {
   const parked = gate()
   const release = gate()
   let parentState: ThreadState | undefined

@@ -125,15 +125,13 @@ const hooksFor = (db: string) => {
   })
   return { snapshots, events, hooks: [start, child, checkScope] }
 }
-function project(hooks: ExtendedSetup["hooks"]): ExtendedSetup {
-  return {
-    provider: new ScriptedProvider(Array.from({ length: 12 }, () => ({ text: "done" }))),
-    side: { stopOnResponse: true, subagents: [{ agent: "hub" }] },
-    agents: [hub, branch, leaf],
-    handlers: { idle: defineHandler({ execute: async () => {} }) },
-    hooks,
-  }
-}
+const project = (hooks: ExtendedSetup["hooks"]): ExtendedSetup => ({
+  provider: new ScriptedProvider(Array.from({ length: 12 }, () => ({ text: "done" }))),
+  side: { stopOnResponse: true, subagents: [{ agent: "hub" }] },
+  agents: [hub, branch, leaf],
+  handlers: { idle: defineHandler({ execute: async () => {} }) },
+  hooks,
+})
 const auditBirths = SqlClient.use((sql) =>
   Effect.gen(function* () {
     yield* sql`CREATE TABLE births(id TEXT,initialized_at INTEGER)`
@@ -143,7 +141,7 @@ const auditBirths = SqlClient.use((sql) =>
   }),
 )
 
-function assertShape(owner: string, tree: Tree) {
+const assertShape = (owner: string, tree: Tree) => {
   const direct = tree.filter((t) => t.parent_id === owner)
   expect(direct.map((t) => [t.side, t.relationship, t.thread_name, t.description])).toStrictEqual([
     ["a", "branch", names.LABEL, names.ABOUT],
@@ -210,7 +208,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
     }
   })
 
-function assertHooks(owner: string, tree: Tree, observed: ReturnType<typeof hooksFor>) {
+const assertHooks = (owner: string, tree: Tree, observed: ReturnType<typeof hooksFor>) => {
   const spawned = assertShape(owner, tree)
   for (const id of [owner, ...spawned.map((t) => String(t.id))]) {
     const direct = tree.filter((t) => t.parent_id === id)

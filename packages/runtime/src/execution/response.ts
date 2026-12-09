@@ -91,7 +91,7 @@ export const responseMessage = (
 
 // The observation is a display copy. Keep the envelope keys intact even when a secret
 // is literally "arguments", and redact nested JSON after decoding its escapes.
-export function observedMessage(message: Message, redact: (text: string) => string): Message {
+export const observedMessage = (message: Message, redact: (text: string) => string): Message => {
   const redactJson = (text: string) => {
     const parsed = parseJson(text)
     return parsed === undefined ? redact(text) : JSON.stringify(mapStrings(parsed, redact, redact))
@@ -167,7 +167,7 @@ export function observedMessage(message: Message, redact: (text: string) => stri
   return copy
 }
 
-export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
+export const sessionUpdates = function* (turn: PromptSideValue, call: ToolCall) {
   if (call.problem || !turn.tools.has(call.name)) {
     return
   }

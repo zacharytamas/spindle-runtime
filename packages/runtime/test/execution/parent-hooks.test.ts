@@ -1287,7 +1287,7 @@ const treeCounts = SqlClient.use(
   (SELECT count(*) FROM queue) queued, (SELECT count(*) FROM subagent_waits) waits`,
 )
 
-function fixtureInstallation(filename: string, directory = "subagents-parent-hooks-load-failure") {
+const fixtureInstallation = (filename: string, directory = "subagents-parent-hooks-load-failure") => {
   const registry = Registry.layer(fixture(directory)).pipe(Layer.provide(PlatformLive))
   const services = Layer.merge(registry, storeAt(filename))
   return supervisorLayer().pipe(Layer.provideMerge(services))

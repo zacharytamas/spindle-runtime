@@ -223,7 +223,7 @@ it.effect("rule C18 a value read with env through a relayed handle joins the sou
 
 const deferredMethods = ["getUserValue", "setUserValue", "listUserValues", "runCode"] as const
 
-async function exerciseSurface(handle: ThreadState, own: ThreadState) {
+const exerciseSurface = async (handle: ThreadState, own: ThreadState) => {
   expect(handle).toMatchObject({
     threadId: own.threadId,
     agentId: own.agentId,

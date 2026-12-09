@@ -20,7 +20,7 @@ const raw =
   (value: unknown): DecisionStep =>
   () =>
     value as DecisionResult
-function malformedResults(): Record<string, DecisionStep> {
+const malformedResults = (): Record<string, DecisionStep> => {
   const result = answer()
   const { route, grade, ready } = result.answers
   const answers = (given: Record<string, unknown>) => raw({ ...result, answers: given })
@@ -42,7 +42,7 @@ function malformedResults(): Record<string, DecisionStep> {
 
 // Fix round 2, F8: the recheck's results that fulfilled the typed API with missing or non-numeric counts, or with maps
 // that describe no choice or level of the question, and a legend description that is not decision context.
-function offSchemaResults(): Record<string, DecisionStep> {
+const offSchemaResults = (): Record<string, DecisionStep> => {
   const result = answer()
   const { route, grade, ready } = result.answers
   const answers = (given: Record<string, unknown>) => raw({ ...result, answers: given })

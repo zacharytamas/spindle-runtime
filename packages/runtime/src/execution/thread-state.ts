@@ -413,12 +413,13 @@ const stateBridge = (state: StateContext) => {
 
 type Bridge = ReturnType<typeof stateBridge>
 
-function messageQuery(
-  messageStore: Context.Service.Shape<typeof MessageStore>,
-  threadId: string,
-  run: Bridge["run"],
-): ThreadState["getMessages"] {
-  return async (options = {}) => {
+const messageQuery =
+  (
+    messageStore: Context.Service.Shape<typeof MessageStore>,
+    threadId: string,
+    run: Bridge["run"],
+  ): ThreadState["getMessages"] =>
+  async (options = {}) => {
     if (!Predicate.isObject(options)) {
       return invalid("getMessages takes an options object")
     }
@@ -448,15 +449,14 @@ function messageQuery(
       }),
     )
   }
-}
 
-function messageMethods(
+const messageMethods = (
   state: StateContext,
   { run, read, origin, relayed }: Bridge,
 ): Pick<
   ThreadState,
   "getMessages" | "getMessage" | "injectMessage" | "updateMessage" | "deleteMessage" | "queueMessage"
-> {
+> => {
   const messageStore = Context.get(state.services, MessageStore)
   const threadId = state.thread.id
   const write = {
@@ -579,7 +579,7 @@ const relayProvenance =
     }))
   }
 
-function definitions(state: StateContext, { run, check }: Bridge) {
+const definitions = (state: StateContext, { run, check }: Bridge) => {
   const registry = Context.get(state.services, Registry)
   const load =
     (kind: "model" | "prompt" | "agent") =>
@@ -610,10 +610,10 @@ function definitions(state: StateContext, { run, check }: Bridge) {
   }
 }
 
-function environment(
+const environment = (
   state: StateContext,
   { run, read, origin }: Bridge,
-): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> {
+): Pick<ThreadState, "env" | "instanceEnv" | "envType" | "setEnv"> => {
   const { secrets } = state
   const store = Context.get(state.services, ThreadStore)
   // Rule C18: a relayed handle classifies with its target's declarations, into its source's live set.
@@ -698,110 +698,108 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
     ? callerSide(state.execution.toolContext.turn, state.execution.run)
     : (state.execution?.run.currentSide ?? null)
 
-function toolMethods(
+const toolMethods = (
   state: StateContext,
   { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
-): Pick<ThreadState, "invokeTool" | "queueTool"> {
-  return {
-    // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
-    // out the arguments.
-    queueTool: (toolName, args) =>
-      runSync(
-        Effect.gen(function* () {
-          if (typeof toolName !== "string") {
-            return yield* new InvalidArguments({ message: "queueTool takes a string name" })
-          }
-          const given: unknown = args === undefined ? {} : args
-          if (relayed && state.authority) {
-            return yield* relayedQueueTool(state.authority, relayed, toolName, given)
-          }
-          if (!Predicate.isObject(given)) {
-            return yield* new InvalidArguments({
-              message: `queueTool(${String(toolName)}) takes an object of arguments`,
-            })
-          }
-          const target = yield* queueTargetOf(state, toolName)
-          const side = queuedSide(state, target)
-          yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
-        }),
-      ),
-    // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
-    invokeTool: async (toolName, input) => {
-      if (relayed) {
-        return relayed.invokeTool(toolName, input, run)
-      }
-      const args = input === undefined && state.caller ? {} : input
-      if (typeof toolName !== "string") {
-        return invalid("invokeTool takes a string name")
-      }
-      if (!Predicate.isObject(args)) {
-        return invalid("invokeTool takes an object of arguments")
-      }
-      check()
-      const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
-      const writeCall = state.call ?? state.writeCall
-      if (!state.execution) {
-        return runPromise(
-          state.control.direct(
-            {
-              name: toolName,
-              args,
-              from: state.from,
-              deadlineNanos,
-              writeCall,
-              secrets: state.secrets,
-              // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
-              // through, so it stops when the hook or tool that started it ends.
-              // M4-3b fix round 1, F8: an endpoint's own link is its request, whose closure aborts the run.
-              chain:
-                origin.kind === "handle"
-                  ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
-                  : state.chain,
-            },
-            origin,
-          ),
-        )
-      }
-      const { run: owner, toolContext } = state.execution
-      const release = owner.track(`tool ${toolName}`)
-      let entered = false
-      try {
-        if (owner.stopAtBoundary()) {
-          return notRun
+): Pick<ThreadState, "invokeTool" | "queueTool"> => ({
+  // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
+  // out the arguments.
+  queueTool: (toolName, args) =>
+    runSync(
+      Effect.gen(function* () {
+        if (typeof toolName !== "string") {
+          return yield* new InvalidArguments({ message: "queueTool takes a string name" })
         }
-        const result = await runPromise(
-          invokeTool(
-            { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
-            state.from,
-            state.caller,
-            toolName,
+        const given: unknown = args === undefined ? {} : args
+        if (relayed && state.authority) {
+          return yield* relayedQueueTool(state.authority, relayed, toolName, given)
+        }
+        if (!Predicate.isObject(given)) {
+          return yield* new InvalidArguments({
+            message: `queueTool(${String(toolName)}) takes an object of arguments`,
+          })
+        }
+        const target = yield* queueTargetOf(state, toolName)
+        const side = queuedSide(state, target)
+        yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
+      }),
+    ),
+  // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
+  invokeTool: async (toolName, input) => {
+    if (relayed) {
+      return relayed.invokeTool(toolName, input, run)
+    }
+    const args = input === undefined && state.caller ? {} : input
+    if (typeof toolName !== "string") {
+      return invalid("invokeTool takes a string name")
+    }
+    if (!Predicate.isObject(args)) {
+      return invalid("invokeTool takes an object of arguments")
+    }
+    check()
+    const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
+    const writeCall = state.call ?? state.writeCall
+    if (!state.execution) {
+      return runPromise(
+        state.control.direct(
+          {
+            name: toolName,
             args,
-            () => {
-              entered = true
-            },
+            from: state.from,
+            deadlineNanos,
             writeCall,
-          ),
-          signal,
-        )
-        return !entered && owner.stopAtBoundary() ? notRun : result
-      } catch (error) {
-        if (owner.promptFailure) {
-          throw owner.promptFailure
-        }
-        if (entered) {
-          throw error
-        }
-        return owner.signal.aborted || owner.stopAtBoundary()
-          ? notRun
-          : failed(`Preparing tool ${toolName} threw: ${describe(error)}`)
-      } finally {
-        release()
+            secrets: state.secrets,
+            // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
+            // through, so it stops when the hook or tool that started it ends.
+            // M4-3b fix round 1, F8: an endpoint's own link is its request, whose closure aborts the run.
+            chain:
+              origin.kind === "handle"
+                ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
+                : state.chain,
+          },
+          origin,
+        ),
+      )
+    }
+    const { run: owner, toolContext } = state.execution
+    const release = owner.track(`tool ${toolName}`)
+    let entered = false
+    try {
+      if (owner.stopAtBoundary()) {
+        return notRun
       }
-    },
-  }
-}
+      const result = await runPromise(
+        invokeTool(
+          { ...toolContext, deadlineNanos, expired: () => origin.kind === "handle" && origin.expired() },
+          state.from,
+          state.caller,
+          toolName,
+          args,
+          () => {
+            entered = true
+          },
+          writeCall,
+        ),
+        signal,
+      )
+      return !entered && owner.stopAtBoundary() ? notRun : result
+    } catch (error) {
+      if (owner.promptFailure) {
+        throw owner.promptFailure
+      }
+      if (entered) {
+        throw error
+      }
+      return owner.signal.aborted || owner.stopAtBoundary()
+        ? notRun
+        : failed(`Preparing tool ${toolName} threw: ${describe(error)}`)
+    } finally {
+      release()
+    }
+  },
+})
 
-function unavailableMethods(check: () => void) {
+const unavailableMethods = (check: () => void) => {
   const unavailable = (member: string, arrival: string) => () => {
     check()
     return notYet(member, arrival)()
@@ -826,7 +824,7 @@ function unavailableMethods(check: () => void) {
   }
 }
 
-function freezeArguments<T>(value: T): T {
+const freezeArguments = <T>(value: T): T => {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) {
       freezeArguments(child)

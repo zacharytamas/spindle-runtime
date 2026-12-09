@@ -101,7 +101,7 @@ it.effect("a regular file at the target /attachments refuses the copy and remain
 
 // Observe the real store transaction. The handle expires as soon as both the copy and its admission
 // (or blocking wait) have reached SQL, whichever statement runs last.
-function cutAtCommit(operation: "create" | "relay") {
+const cutAtCommit = (operation: "create" | "relay") => {
   let admitted = false
   let copied = false
   let refusedByFence = false

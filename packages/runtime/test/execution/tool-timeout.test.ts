@@ -27,7 +27,7 @@ const elapsed = TestClock.adjust(limit)
 const messages = (id: string) =>
   MessageStore.use((store) => store.getMessages(id, { order: "asc", includeSilent: true }))
 
-function waitingTool() {
+const waitingTool = () => {
   const entered = gate()
   const leave = gate()
   let state: ThreadState
@@ -43,10 +43,10 @@ function waitingTool() {
   return { tool, entered, leave, state: () => state }
 }
 
-function fixture(
+const fixture = (
   tools: Setup["tools"],
   options: { steps?: ScriptStep[]; hooks?: Setup["hooks"]; limited?: boolean } = {},
-) {
+) => {
   const provider = new ScriptedProvider(options.steps ?? [{ toolCalls: [call] }, { text: "done" }])
   const registry = registryOf(
     project({ provider, tools, hooks: options.hooks, prompt: { hooks: options.hooks?.map((hook) => hook.id) ?? [] } }),
@@ -486,7 +486,7 @@ it.effect("refuses a tool write past its deadline even before the event loop can
   }),
 )
 
-function nestedFixture(options: { awaitInner?: boolean; fail?: boolean } = {}) {
+const nestedFixture = (options: { awaitInner?: boolean; fail?: boolean } = {}) => {
   const inner = waitingTool()
   const outer = defineTool({
     description: "Start the inner tool",
@@ -848,7 +848,7 @@ it.effect("an abort in a successful run's wait runs queued work in a fresh flow 
 })
 
 // M1c-4 rule 3: a nested call is pending from the call to invokeTool, which covers its argument validation.
-function validatingTool() {
+const validatingTool = () => {
   const validating = gate()
   const proceed = gate()
   const entered = gate()

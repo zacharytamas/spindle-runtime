@@ -167,21 +167,13 @@ const humanMessage = (role: QueueMessageInput["role"], content: string, attachme
 
 type SenderState = Effect.Success<ReturnType<RunStore["Service"]["senderState"]>>
 
-function waitingForRun({ status, disposition, settlement }: SenderState) {
-  return (
-    status.state === "running" &&
-    !settlement?.finished &&
-    !(disposition === "pending" && settlement?.tookEntry === false)
-  )
-}
+const waitingForRun = ({ status, disposition, settlement }: SenderState) =>
+  status.state === "running" && !settlement?.finished && !(disposition === "pending" && settlement?.tookEntry === false)
 
-function senderMayResume(settlement: { tookEntry: boolean; status: ThreadStatus }) {
-  return (
-    settlement.tookEntry &&
-    settlement.status.reason !== "aborted_by_user" &&
-    settlement.status.reason !== "execution_lost"
-  )
-}
+const senderMayResume = (settlement: { tookEntry: boolean; status: ThreadStatus }) =>
+  settlement.tookEntry &&
+  settlement.status.reason !== "aborted_by_user" &&
+  settlement.status.reason !== "execution_lost"
 
 // What a claim adds to its run: a direct run's watermark, a start obligation, and, for a direct run at rest, the call's
 // secret set, which the execution redacts with (design note rule C6).

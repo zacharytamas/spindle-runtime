@@ -307,15 +307,12 @@ export const loadThreadSecrets = Effect.fnUntraced(function* (
 const own = (record: EnvRecord, name: string) =>
   record !== undefined && Object.hasOwn(record, name) && typeof record[name] === "string" ? record[name] : undefined
 
-function secretDefault(secrets: Secrets, name: string, source: keyof EnvScope) {
-  return (
-    secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
-  )
-}
+const secretDefault = (secrets: Secrets, name: string, source: keyof EnvScope) =>
+  secrets.names.has(name) || !(secrets.declaredText.has(name) || (source === "agent" && secrets.agentText.has(name)))
 
 const sources = ["agent", "toolEntry", "prompt"] as const
 
-function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord) {
+const learnRecord = (secrets: Secrets, source: keyof EnvScope, record: EnvRecord) => {
   if (!Predicate.isObject(record)) {
     return
   }
@@ -326,7 +323,7 @@ function learnRecord(secrets: Secrets, source: keyof EnvScope, record: EnvRecord
   }
 }
 
-export function learnDefaults(secrets: Secrets, scope: EnvScope) {
+export const learnDefaults = (secrets: Secrets, scope: EnvScope) => {
   for (const source of sources) {
     learnRecord(secrets, source, scope[source])
   }

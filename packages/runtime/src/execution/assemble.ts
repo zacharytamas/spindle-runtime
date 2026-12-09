@@ -109,7 +109,7 @@ const renderArguments = Effect.fnUntraced(function* (
   return { ...(prompt.value.requiredSchema ? validated : thread.arguments), ...thread.creationArguments }
 })
 
-function declaresArgument(schema: unknown, property: string): boolean {
+const declaresArgument = (schema: unknown, property: string): boolean => {
   if (schema instanceof ZodObject) {
     return Object.hasOwn(schema.shape, property)
   }
@@ -225,7 +225,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
   return yield* render(root, [root])
 })
 
-function toolGroupDefect(messages: readonly ProviderMessage[]) {
+const toolGroupDefect = (messages: readonly ProviderMessage[]) => {
   const ids = new Set<string>()
   const answered = new Set<string>()
   for (const message of messages) {
@@ -259,9 +259,9 @@ function toolGroupDefect(messages: readonly ProviderMessage[]) {
   return answered.size === ids.size ? undefined : "missing tool result at end of history"
 }
 
-function redactMessages(messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] {
+const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
   const part = (value: ContentPart) => projectPart(value, redact)
-  function redactMessage(message: ProviderMessage): ProviderMessage {
+  const redactMessage = (message: ProviderMessage): ProviderMessage => {
     switch (message.role) {
       case "system": {
         return { ...message, content: redact(message.content) }
@@ -321,7 +321,7 @@ export interface HistoryView {
   readonly acceptsDetails: (message: Message) => boolean
 }
 
-function callEntries(message: Message) {
+const callEntries = (message: Message) => {
   const parsed = message.tool_calls == null ? undefined : parseJson(message.tool_calls)
   return Array.isArray(parsed)
     ? parsed.filter(
@@ -334,7 +334,7 @@ function callEntries(message: Message) {
 type Extras = WeakMap<object, Record<string, unknown> | undefined>
 
 // Keep shared extras shared inside request hooks. Dispatch only the fields represented by JSON.
-function jsonExtra(value: unknown, copies: Extras) {
+const jsonExtra = (value: unknown, copies: Extras) => {
   if (!Predicate.isObject(value) || Array.isArray(value)) {
     return undefined
   }

@@ -4,7 +4,7 @@ import type { ThreadState } from "@standardagents/spec"
 // C1), so the late write is a setValue through the kept handle, which the hook's expiry fences.
 const kept = new Map<string, ThreadState>()
 
-export async function startProbe(parent: ThreadState) {
+export const startProbe = async (parent: ThreadState) => {
   const entry = parent.children[0]
   const child = entry && (await parent.getChildThread(entry.reference))
   if (!child) {
@@ -14,7 +14,7 @@ export async function startProbe(parent: ThreadState) {
   kept.set(parent.threadId, child)
 }
 
-export async function releaseProbe(parent: ThreadState) {
+export const releaseProbe = async (parent: ThreadState) => {
   const child = kept.get(parent.threadId)
   kept.delete(parent.threadId)
   await child?.setValue("expired_write", "committed").catch(() => undefined)

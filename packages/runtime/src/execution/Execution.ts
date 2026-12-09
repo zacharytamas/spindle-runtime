@@ -44,7 +44,7 @@ const settledAs = {
   capped: { status: "idle", reason: "max_total_steps" },
 } as const satisfies Record<string, End>
 
-function failure(cause: Cause.Cause<{ readonly message: string }>, direct = false): End | FlowEnded {
+const failure = (cause: Cause.Cause<{ readonly message: string }>, direct = false): End | FlowEnded => {
   const found = Cause.findError(cause)
   if (found._tag === "Failure") {
     const defect = Cause.squash(cause)

@@ -36,13 +36,13 @@ export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth"
 
 // Sibling invocations may have the same caller, prompt, and depth. Only this
 // invocation's writes enter its history. The store still receives every write.
-function invocationHistory(
+const invocationHistory = (
   outer: ThreadScope,
   turn: PromptSideValue,
   caller: HistoryRow,
   rows: readonly HistoryRow[],
   depth: number,
-) {
+) => {
   const durable = outer.durableHistory ?? outer.history
   const source = outer.history
   const inherited = new Set(
@@ -124,7 +124,7 @@ const redactedCalls = (toolCalls: string, redact: (text: string) => string) => {
   )
 }
 
-function serialize(messages: readonly Message[], redact: (text: string) => string, entry?: SubpromptConfig) {
+const serialize = (messages: readonly Message[], redact: (text: string) => string, entry?: SubpromptConfig) => {
   const parts: string[] = []
   const includeCalls = entry?.includeToolCalls !== false
   const includeResult = { success: includeCalls, error: entry?.includeErrors !== false }
@@ -186,13 +186,13 @@ const runNestedSteps = Effect.fnUntraced(
   (steps, _side, thread) => (thread.refused ? Effect.raceFirst(steps, Deferred.await(thread.refused)) : steps),
 )
 
-export function promptRunner(
+export const promptRunner = (
   outer: ThreadScope,
   owner: AutomatedSide,
   options: ExecutionOptions,
   path: readonly string[],
   scope: Scope.Scope,
-): NonNullable<ToolContext["runPrompt"]> {
+): NonNullable<ToolContext["runPrompt"]> => {
   const { generation } = outer.run.turns
   return (prompt, entry, args, caller, inherited) =>
     Effect.gen(function* () {
@@ -253,6 +253,23 @@ export function promptRunner(
     })
 }
 
+const historyView = (turn: PromptSideValue, turnStartSeq: number) => {
+  const source = reasoningSource(turn)
+  const acceptsDetails = (message: Message) => {
+    const stored = message.metadata?.reasoning_source as Partial<typeof source> | null | undefined
+    return stored?.definition === source.definition && stored?.model === source.model
+  }
+  const prompt = turn.prompt.value
+  return {
+    side: turn.side,
+    turnStartSeq,
+    includeChat: prompt.includeChat === true,
+    includePastTools: prompt.includePastTools === true,
+    includeReasoning: prompt.reasoning?.include !== false,
+    acceptsDetails,
+  }
+}
+
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: PromptSideValue,
@@ -296,23 +313,6 @@ export const prepareSide = Effect.fnUntraced(function* (
   } satisfies SideScope
   return scope
 })
-
-function historyView(turn: PromptSideValue, turnStartSeq: number) {
-  const source = reasoningSource(turn)
-  const acceptsDetails = (message: Message) => {
-    const stored = message.metadata?.reasoning_source as Partial<typeof source> | null | undefined
-    return stored?.definition === source.definition && stored?.model === source.model
-  }
-  const prompt = turn.prompt.value
-  return {
-    side: turn.side,
-    turnStartSeq,
-    includeChat: prompt.includeChat === true,
-    includePastTools: prompt.includePastTools === true,
-    includeReasoning: prompt.reasoning?.include !== false,
-    acceptsDetails,
-  }
-}
 
 // Each accepted response owns its call group, even when concurrent prompt invocations
 // share the same parent message, depth, and provider call IDs. The first pending call

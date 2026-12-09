@@ -145,7 +145,7 @@ const verifyCopy = (
   })
 
 const attachmentRelationship = { agent: "asker", initUserMessageProperty: "topic", initAttachmentsProperty: "files" }
-function createSetup(continuation: boolean, rewrite: boolean, saw: unknown[]) {
+const createSetup = (continuation: boolean, rewrite: boolean, saw: unknown[]) => {
   const requiredSchema = z.object({ topic: z.string(), files: z.array(z.string()) }).overwrite((args) => {
     saw.push(args.files)
     return { ...args, topic: args.topic.toUpperCase(), files: rewrite ? ["/rewritten.txt"] : args.files }
@@ -1053,7 +1053,7 @@ for (const { kill, classify } of [
 // Fix round 1, blocker 3: the selector's key is a parent secret, so redaction renames it, and the optional schema field
 // drops the renamed key. Two absent values are not an unchanged selector, so the call commits nothing.
 const selectorKey = "attachmentPaths"
-function droppedSelectorSetup(continuation: boolean) {
+const droppedSelectorSetup = (continuation: boolean) => {
   const env = upwardSetup([calls("finish", { result: "received" })], {
     setup: {
       side: {
@@ -1197,7 +1197,7 @@ it.effect("create keeps an object selector whose keys the child schema only reor
 // caller's set was made. A create and a continuation redact it with the caller's classification, and a row written
 // while the child's schema runs refuses the call at commit, which writes nothing.
 const lateValue = "late-declared-5c1e09"
-function lateRowSetup(continuation: boolean, during?: () => Promise<unknown>) {
+const lateRowSetup = (continuation: boolean, during?: () => Promise<unknown>) => {
   const env = upwardSetup([calls("finish", { result: "received" })], {
     tools: { declared: declaredField },
     setup: {

@@ -89,10 +89,10 @@ export const adapter =
   })
 
 // Keep the tool callback open while the test operates its actual flow handle.
-export function heldFlow(): {
+export const heldFlow = (): {
   tool: ToolDefinition
   open(root: ThreadState): Promise<{ state: ThreadState; done: Promise<ToolResult>; release: () => void }>
-} {
+} => {
   const entered = gate()
   const finish = gate()
   let state: ThreadState | undefined

@@ -21,7 +21,7 @@ const utf8 = new TextEncoder()
 const fullPath = `/${Array(15).fill("x".repeat(255)).join("/")}/${"x".repeat(252)}`
 
 // A tool's exception becomes a tool result. Rethrow that exception to Vitest with its original stack.
-async function withHandle(context: "tool" | "at rest", check: (state: ThreadState) => Promise<void>) {
+const withHandle = async (context: "tool" | "at rest", check: (state: ThreadState) => Promise<void>) => {
   if (context === "at rest") {
     return using(spindleDriver, { provider: new ScriptedProvider([]) }, async (session, id) =>
       check(await session.state(id)),
@@ -51,7 +51,7 @@ async function withHandle(context: "tool" | "at rest", check: (state: ThreadStat
   })
 }
 
-async function iterator(state: ThreadState, path: string, options?: { signal: AbortSignal }) {
+const iterator = async (state: ThreadState, path: string, options?: { signal: AbortSignal }) => {
   const stream = await state.readFileStream(path, options)
   expect.assert(stream !== null, `expected a stream at ${path}`)
   return stream[Symbol.asyncIterator]()

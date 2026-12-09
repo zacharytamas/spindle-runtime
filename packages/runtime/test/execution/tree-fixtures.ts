@@ -27,10 +27,10 @@ export const relationships: SubagentRelationship[] = [
 interface ModelScript {
   responses: readonly ScriptStep[]
 }
-export function treeSetup(
+export const treeSetup = (
   script: { byModel?: Readonly<Record<string, ModelScript>> } = {},
   options: Partial<ExtendedSetup> = {},
-) {
+) => {
   const provider = (name: string) =>
     new ScriptedProvider(script.byModel?.[name]?.responses ?? [{ text: `${name} reply` }])
   const providers = {

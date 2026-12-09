@@ -98,7 +98,7 @@ const executionMembers = [
 // Threads section 11.3 (specification/threads.md:602-604): a method that returns a promise throws on invalid
 // parameters, so the call returns a promise and the promise rejects. A synchronous throw, a resolution, a storage
 // error, or a crash on the wrong type inside the method does not count as a refusal.
-async function refusal(call: () => unknown): Promise<string> {
+const refusal = async (call: () => unknown): Promise<string> => {
   let returned: unknown
   try {
     returned = call()
@@ -134,7 +134,7 @@ const refusals = async (calls: Record<string, () => unknown>) => {
 const allRefused = (calls: Record<string, unknown>) =>
   Object.fromEntries(Object.keys(calls).map((name) => [name, "refused"]))
 
-function members(value: object) {
+const members = (value: object) => {
   const keys = new Set<PropertyKey>(Reflect.ownKeys(value))
   for (
     let parent = Object.getPrototypeOf(value);

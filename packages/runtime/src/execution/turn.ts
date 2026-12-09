@@ -270,7 +270,7 @@ export const isPromptTool = (tool: Definition): tool is Loaded<PromptDefinition,
 export const isAgentTool = (tool: Definition): tool is Loaded<AgentDefinition, "agent"> =>
   tool.kind === "agent" && Object.hasOwn(tool, "value") && isAgentValue(tool.value)
 
-function handoffProblem(source: AgentDefinition, target: Loaded<AgentDefinition>) {
+const handoffProblem = (source: AgentDefinition, target: Loaded<AgentDefinition>) => {
   if (target.value.exposeAsTool !== true) {
     return `Agent ${target.qualifiedName} does not set exposeAsTool`
   }

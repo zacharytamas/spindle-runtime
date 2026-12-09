@@ -539,7 +539,7 @@ export const invokeTool = Effect.fn("invokeTool")(function* (
 
 export const REF_FIELDS = ["type", "id", "path", "name", "mimeType", "size", "width", "height", "description"] as const
 
-export function projectAttachment(value: unknown, redact: (text: string) => string): AttachmentRef | undefined {
+export const projectAttachment = (value: unknown, redact: (text: string) => string): AttachmentRef | undefined => {
   if (!Predicate.isObject(value)) {
     return undefined
   }
@@ -604,7 +604,7 @@ const copyErrorData = (value: unknown, copies = new Map<object, object>()): unkn
 
 // Preserve attachment extensions for result hooks. An uncloneable field still prevents a hook from
 // receiving an isolated copy. Only the reference fields survive the later projection for storage.
-function snapshotAttachment<A>(item: A): A {
+const snapshotAttachment = <A>(item: A): A => {
   if (!Predicate.isObject(item)) {
     return item
   }

@@ -8,18 +8,16 @@ import { main, spawn } from "#runtime/test/cli/processes.ts"
 import { childHandle } from "#runtime/test/execution/tree-fixtures.ts"
 import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 
-export function withAgentHooks(setup: ExtendedSetup, hooks: Record<string, string[]>): ExtendedSetup {
-  return {
-    ...setup,
-    agents: (setup.agents ?? []).map((agent) => {
-      const bindings = hooks[agent.name]
-      return bindings ? defineAgent({ ...agent, hooks: bindings }) : agent
-    }),
-  }
-}
+export const withAgentHooks = (setup: ExtendedSetup, hooks: Record<string, string[]>): ExtendedSetup => ({
+  ...setup,
+  agents: (setup.agents ?? []).map((agent) => {
+    const bindings = hooks[agent.name]
+    return bindings ? defineAgent({ ...agent, hooks: bindings }) : agent
+  }),
+})
 
 // A refused call must surface immediately, even when it never reaches the code that releases the gate.
-export async function reached(point: ReturnType<typeof gate>, pending: Promise<unknown>, name: string) {
+export const reached = async (point: ReturnType<typeof gate>, pending: Promise<unknown>, name: string) => {
   const outcome = await Promise.race([
     point.opened.then(() => "entered"),
     pending.then((value) => ({ returned: value })),
@@ -39,7 +37,7 @@ export const recover = (filename: string, id: string) =>
     expect(yield* peer.exit, peer.err.join("\n")).toBe(0)
   })
 
-export function firstChild(state: ThreadState) {
+export const firstChild = (state: ThreadState) => {
   const [entry] = state.children
   expect.assert(entry, "expected the seeded child")
   return childHandle(state, entry.reference)

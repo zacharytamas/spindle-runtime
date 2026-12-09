@@ -71,8 +71,8 @@ const olderWrites = (threadId: string) =>
       WHERE thread_id = ${threadId} ORDER BY name`
   })
 
-function keptOrigins() {
-  return Effect.gen(function* () {
+const keptOrigins = () =>
+  Effect.gen(function* () {
     const store = yield* ThreadStore
     const { id } = yield* store.createThread({ agentId: "parent" })
     const child = yield* store.createThread({ agentId: "child", parentId: id })
@@ -106,7 +106,6 @@ function keptOrigins() {
       unknown: [["LEGACY", null]],
     })
   }).pipe(Effect.provide(inMemory))
-}
 
 describe("environment row origins", () => {
   it.effect(

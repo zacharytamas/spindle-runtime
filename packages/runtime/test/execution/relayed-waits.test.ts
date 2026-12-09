@@ -35,11 +35,11 @@ const waits = SqlClient.use(
 const bindSingleton = (id: string) =>
   SqlClient.use((sql) => sql`UPDATE subagents SET blocking=1,parent_communication='explicit' WHERE reference=${id}`)
 
-function handlers(
+const handlers = (
   ask: ReturnType<typeof defineHandler<ThreadState>>,
   answer: ReturnType<typeof defineHandler<ThreadState>>,
   extra: Partial<ExtendedSetup> = {},
-) {
+) => {
   const { setup } = treeSetup(
     {},
     { handlers: { ask, answer }, side: { subagents: [blocking("asker"), blocking("notes")] }, ...extra },

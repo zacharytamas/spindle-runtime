@@ -113,7 +113,7 @@ export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queue
   })
 
 // A tool queued at rest belongs to the first prompt side, or the first handler if there is no prompt.
-export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
+export const queueRecipient = (sides: AgentSides, entry: Queued | undefined) => {
   if (entry?.kind === "tool" && entry.side && sides[entry.side].kind !== "human") {
     return sides[entry.side]
   }

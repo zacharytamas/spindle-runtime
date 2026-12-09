@@ -4,7 +4,7 @@ import type { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
 
 // Accept both the package request (camelCase) and the JSON received by fetch (snake_case).
-export function groupsAreContiguous(messages: unknown) {
+export const groupsAreContiguous = (messages: unknown) => {
   expect.assert(Array.isArray(messages), "expected a messages array")
   const pending = new Set<string>()
   for (const message of messages) {
@@ -31,7 +31,7 @@ export function groupsAreContiguous(messages: unknown) {
   expect([...pending], "missing result at end of request").toEqual([])
 }
 
-export function lastHistory(provider: ScriptedProvider) {
+export const lastHistory = (provider: ScriptedProvider) => {
   for (const request of provider.requests) {
     groupsAreContiguous(request.messages)
   }

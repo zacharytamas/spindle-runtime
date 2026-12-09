@@ -56,7 +56,7 @@ const send = (id: string, content = "go") =>
     const { outcome } = yield* sendMessage(id, content)
     expect(outcome).toMatchObject({ status: "idle" })
   })
-function refOf(rows: readonly Message[], callId: string) {
+const refOf = (rows: readonly Message[], callId: string) => {
   const ref = rows.find((m) => m.role === "tool" && m.tool_call_id === callId)?.attachments?.[0]
   expect.assert(ref, `expected a stored reference for ${callId}`)
   return ref

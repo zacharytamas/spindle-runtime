@@ -36,7 +36,7 @@ const returned = (fn: () => Promise<unknown>) =>
     () => null,
     (error: unknown) => error,
   )
-function heldTool(action: (state: ThreadState) => Promise<void>) {
+const heldTool = (action: (state: ThreadState) => Promise<void>) => {
   const entered = gate()
   const leave = gate()
   const tool = fnTool(async (state) => {

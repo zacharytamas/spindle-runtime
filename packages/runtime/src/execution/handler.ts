@@ -170,20 +170,20 @@ const executeHandler = Effect.fnUntraced(function* (
   return error
 })
 
-function handlerEnd(thread: ThreadScope, forced: boolean): End {
+const handlerEnd = (thread: ThreadScope, forced: boolean): End => {
   const error = thread.handlerCalls.at(-1)?.error
   return error && !forced
     ? { status: "failed", reason: "handler_error", error, continueIfQueued: true }
     : { status: "idle", reason: "handler_idle", continueIfQueued: !forced, due: thread.run.handlerDue }
 }
 
-function handlerHandoff(
+const handlerHandoff = (
   thread: ThreadScope,
   turn: HandlerSideValue,
   peer: SideValue,
   success: boolean,
   wrote: boolean,
-) {
+) => {
   const { run, sides, deliveries } = thread
   const target = run.turns.takeTarget()
   if (success && target) {

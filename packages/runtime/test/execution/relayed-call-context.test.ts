@@ -306,8 +306,8 @@ for (const stage of [
     let childId = ""
     let receipt = "pending"
     let childCall: Promise<string> | undefined
-    function holdOnce<A, E, R>(read: Effect.Effect<A, E, R>) {
-      return Effect.suspend(() => {
+    const holdOnce = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
         if (!armed) {
           return read
         }
@@ -318,7 +318,7 @@ for (const stage of [
           read,
         )
       })
-    }
+
     const worker = defineTool({
       description: "Record a completed call",
       variables: [{ name: "WORKER_LOOKUP", description: "Optional setting on worker", type: "text", required: false }],

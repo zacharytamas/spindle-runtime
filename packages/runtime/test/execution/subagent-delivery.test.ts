@@ -444,7 +444,7 @@ it.effect("rule 1 a direct tool can report a result from an idle child with no s
   }).pipe(Effect.provide(env.layer))
 })
 
-function routingFixture() {
+const routingFixture = () => {
   const received: string[] = []
   // Which side has the turn when the parent stores a child's delivery, which is the side that took the queue entry.
   const takenBy: (string | undefined)[] = []
