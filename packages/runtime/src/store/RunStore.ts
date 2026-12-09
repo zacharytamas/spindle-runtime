@@ -1012,22 +1012,25 @@ export const makeRunStore = (db: Database) => {
         }
         // The check and the release share one transaction, so work queued after the last drain either keeps this
         // run going or finds the thread released and starts the next one.
-        if (options.continueIfQueued && row.terminated_at === null) {
-          if ((options.atCap || !options.settleOnly) && (yield* hasPending(threadId))) {
-            if (!options.atCap) {
-              return "continue" as const
-            }
-            yield* settleWith(
-              threadId,
-              row,
-              { type: "settle", state: "idle", reason: "max_total_steps" },
-              options.closing,
-              options.tookEntry,
-              undefined,
-              options,
-            )
-            return "capped" as const
+        if (
+          options.continueIfQueued &&
+          row.terminated_at === null &&
+          (options.atCap || !options.settleOnly) &&
+          (yield* hasPending(threadId))
+        ) {
+          if (!options.atCap) {
+            return "continue" as const
           }
+          yield* settleWith(
+            threadId,
+            row,
+            { type: "settle", state: "idle", reason: "max_total_steps" },
+            options.closing,
+            options.tookEntry,
+            undefined,
+            options,
+          )
+          return "capped" as const
         }
         yield* settleWith(
           threadId,

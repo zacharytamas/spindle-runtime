@@ -135,7 +135,7 @@ const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): Provid
       return new ProviderFailure({ message: chunk.error, code: providerErrorCode(chunk.code) })
     }
     default: {
-      return
+      break
     }
   }
 }

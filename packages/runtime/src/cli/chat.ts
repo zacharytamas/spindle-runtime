@@ -43,8 +43,8 @@ const shellWord = (word: string) =>
 
 const escapeControls = (text: string) =>
   text
-    // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
     .replaceAll(
+      // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
       /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
       (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`,
     )

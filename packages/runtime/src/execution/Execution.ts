@@ -288,7 +288,7 @@ export class Execution {
     return callback.invoke(invoke, () => this.track(operation))
   }
   track(operation: string) {
-    const token = Symbol()
+    const token = Symbol(operation)
     this.#pending.set(token, operation)
     if (this.#phase !== "dropping") {
       this.#released.closeUnsafe()

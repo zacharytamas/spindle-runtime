@@ -109,7 +109,7 @@ export const toJson = (root: unknown): string | NotJson => {
         return text
       }
       default: {
-        throw new Found(path, typeof value === "undefined" ? "undefined" : `a ${typeof value}`)
+        throw new Found(path, value === undefined ? "undefined" : `a ${typeof value}`)
       }
     }
   }

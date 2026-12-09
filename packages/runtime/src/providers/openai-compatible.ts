@@ -701,7 +701,9 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
       specificationVersion: "1",
       generate: async (request) => {
         const { response, fail } = await post(request, false)
-        const body: unknown = await response.json().catch((error: unknown) => Promise.reject(fail(error)))
+        const body: unknown = await response.json().catch((error: unknown) => {
+          throw fail(error)
+        })
         return responseOf(body, request.reasoning?.exclude === true)
       },
       stream: async (request) => {

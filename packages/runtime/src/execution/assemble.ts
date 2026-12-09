@@ -182,7 +182,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
                       try: () => {
                         const serialized = JSON.stringify(value)
                         if (serialized === undefined) {
-                          throw new TypeError()
+                          throw new TypeError("not JSON")
                         }
                         return serialized
                       },

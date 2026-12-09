@@ -93,7 +93,7 @@ export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) 
 // where ASCII whitespace and up to two trailing = signs carry no data.
 const ESCAPE = /%(?<hex>[\da-f]{2})/giu
 const base64Size = (text: string) =>
-  Math.floor((text.replaceAll(/[\t\n\f\r ]/gu, "").replace(/={1,2}$/u, "").length * 3) / 4)
+  Math.floor((text.replaceAll(/[\t\n\f\r ]/gu, "").replace(/[=]{1,2}$/u, "").length * 3) / 4)
 // Each escape stands for one octet, and so does the one ASCII character that replaces it.
 const payloadSize = (payload: string, base64: boolean) =>
   base64
