@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { body, json } from "#runtime/test/server/app.ts"
-import { creationClient } from "#runtime/test/server/client-write-fixtures.ts"
+import { creatingWith, creationClient } from "#runtime/test/server/client-write-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 const internalError = body("internal_error", "Internal server error.")
@@ -70,4 +70,34 @@ describe("client create guards", () => {
       expect(yield* sql`SELECT id FROM threads`).toEqual(before)
     }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
   )
+
+  it.live("answers 504 at the request deadline and expires a slower birth hook's handle", () => {
+    const late = Promise.withResolvers<string>()
+    const layer = makeLayer({
+      provider: new ScriptedProvider([]),
+      agent: { hooks: ["slow"] },
+      hooks: [
+        defineHook({
+          id: "slow",
+          hook: "after_thread_created",
+          execute: async (state) => {
+            await new Promise((resolve) => setTimeout(resolve, 600))
+            await state.setEnv("LATE", "written").then(
+              () => late.resolve("wrote"),
+              () => late.resolve("refused"),
+            )
+          },
+        }),
+      ],
+    })
+    return Effect.gen(function* () {
+      const { post } = yield* creatingWith({ endpointTimeoutMs: 250 })
+      const started = performance.now()
+      const r = yield* post({ agent_id: "assistant" })
+      const elapsed = performance.now() - started
+      expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
+      expect(elapsed).toBeLessThan(550)
+      expect(yield* Effect.promise(() => late.promise)).toBe("refused")
+    }).pipe(Effect.provide(layer))
+  })
 })

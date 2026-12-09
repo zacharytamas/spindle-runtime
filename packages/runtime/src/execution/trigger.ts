@@ -31,6 +31,8 @@ export interface RootOptions {
   readonly owner?: string | null | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly env?: Readonly<Record<string, string>> | undefined
+  // Server rule 20: a request's monotonic deadline, which ends the root's hooks and expires their handles.
+  readonly deadline?: bigint | undefined
 }
 
 // The agent a root is created for, after the checks every caller shares, with its arguments validated unless admitted.
@@ -94,7 +96,7 @@ export const createThread = (
       (thread) =>
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
-          const hooks = yield* rootParentHooks(thread, control, agent, secrets)
+          const hooks = { ...(yield* rootParentHooks(thread, control, agent, secrets)), deadlineNanos: root.deadline }
           yield* observeHooks(hooks, "after_thread_created", [])
           yield* startImmediate(hooks, control, thread.id, spawned)
           return thread

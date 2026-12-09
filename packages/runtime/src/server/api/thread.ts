@@ -90,10 +90,10 @@ class AgentNotFound extends Data.TaggedError("AgentNotFound") {}
 
 // Client API section 6 and design note rules 14 and 15: the owner is the caller, whatever the body says. An id outside
 // the creatable set answers 404. The startup fact admitted {}, which the root stores as given (B9).
-export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, bytes: Uint8Array) {
+export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, bytes: Uint8Array, deadline: bigint) {
   const { agent_id, tags, env } = yield* createBody(bytes)
   if (!(yield* Registry).facts.creatable.has(agent_id)) return yield* new AgentNotFound()
-  const root = { arguments: {}, admitted: true, owner: caller.id, tags, env }
+  const root = { arguments: {}, admitted: true, owner: caller.id, tags, env, deadline }
   const thread = yield* createThread(agent_id, root)
   // Rule 13: env or a birth hook can classify a value the new ids hold, which a projection would change.
   const project = yield* threadProjector(thread.id)
