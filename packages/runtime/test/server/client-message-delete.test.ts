@@ -65,4 +65,38 @@ describe("client message delete", () => {
       expect(yield* store.getMessage(id, message.id)).toBeNull()
     }).pipe(Effect.provide(appLayer())),
   )
+
+  it.effect("deletes a message whose stored id holds a slash or a backslash through its percent-encoded spelling", () =>
+    Effect.gen(function* () {
+      const { id, request } = yield* client()
+      const store = yield* MessageStore
+      for (const [stored, spelled] of [
+        ["issue/42", "issue%2F42"],
+        ["a\\b", "a%5Cb"],
+      ] as const) {
+        yield* insert(id, stored)
+        const listed = (yield* json(yield* request("messages"))) as { messages: Array<{ id: string }> }
+        expect(listed.messages.map((message) => message.id)).toContain(stored)
+        const r = yield* request(`messages/${spelled}`, "DELETE")
+        expect([r.status, yield* json(r)], stored).toEqual([200, { success: true }])
+        expect(yield* store.getMessage(id, stored), stored).toBeNull()
+      }
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  it.effect("deletes messages whose ids are dot segments through the raw request target", () =>
+    Effect.gen(function* () {
+      const { id, raw } = yield* client()
+      const store = yield* MessageStore
+      for (const [stored, spelled] of [
+        ["..", "%2e%2e"],
+        [".", "."],
+      ] as const) {
+        yield* insert(id, stored)
+        const r = yield* raw(`messages/${spelled}`, "DELETE")
+        expect([r.status, yield* json(r)], stored).toEqual([200, { success: true }])
+        expect(yield* store.getMessage(id, stored), stored).toBeNull()
+      }
+    }).pipe(Effect.provide(appLayer())),
+  )
 })

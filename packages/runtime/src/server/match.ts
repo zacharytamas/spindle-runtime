@@ -46,30 +46,63 @@ export type ThreadPath =
   | { readonly kind: "invalid" }
   | { readonly kind: "thread"; readonly threadId: string; readonly segments: ReadonlyArray<string> | undefined }
 
-// Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
-const decoded = (segment: string, separator = /[/\\]/) => {
+const decodedOnce = (segment: string) => {
   try {
-    const text = decodeURIComponent(segment)
-    return separator.test(text) ? undefined : text
+    return decodeURIComponent(segment)
   } catch {
     return undefined
   }
 }
 
+// Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
+const decoded = (segment: string, separator = /[/\\]/) => {
+  const text = decodedOnce(segment)
+  return text === undefined || separator.test(text) ? undefined : text
+}
+
+// The undecoded segments of a raw request target, origin-form or absolute-form, after {prefix}/threads/{id}/, or
+// undefined when its path does not start with {prefix}/threads/.
+const rawRest = (target: string, prefix: string) => {
+  const path = target.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i, "").split(/[?#]/, 1)[0] ?? ""
+  const base = `${prefix}/threads/`
+  return path.startsWith(base) ? path.slice(base.length).split("/").slice(1) : undefined
+}
+
+const CLIENT_HEADS = ["messages", "fs"]
+
+// Client API design note rule 20 and M5-5 fix round 1, F1, F2, and F4: below messages and fs the raw target decides,
+// because the WHATWG parse resolves . and .. and reads \ as /. A message id keeps any character, so it may hold / or \
+// or be . or .., and one trailing empty segment is dropped. A file path keeps \ and refuses an empty, . or .. segment,
+// except that fs and fs/ name the root directory.
+const clientPath = (threadId: string, raw: ReadonlyArray<string> | undefined): ThreadPath => {
+  const [head = "", ...tail] = raw ?? []
+  const name = decoded(head)
+  if (name === undefined || !CLIENT_HEADS.includes(name)) return { kind: "invalid" }
+  const file = name === "fs"
+  if (file ? tail.length === 1 && tail[0] === "" : tail.at(-1) === "") tail.pop()
+  const segments = tail.map((segment) => (file ? decoded(segment, /\//) : decodedOnce(segment)))
+  const good = (segment: string | undefined): segment is string =>
+    segment !== undefined && segment !== "" && !(file && /^\.\.?$/.test(segment))
+  if (!everyIndex(segments, good)) return { kind: "invalid" }
+  return { kind: "thread", threadId, segments: [name, ...segments] }
+}
+
 // Rule 4: the pathname of the WHATWG parse, below {prefix}/threads/. The first segment is the thread id. Nothing after
 // it is M5's thread read (segments undefined), and "{id}/" is the endpoint path "/". An empty segment is refused, except
-// one trailing empty segment, which is dropped.
-export const threadPath = (pathname: string, prefix: string): ThreadPath => {
+// one trailing empty segment, which is dropped. A path whose parse or raw target starts with messages or fs is
+// clientPath's.
+export const threadPath = (pathname: string, prefix: string, target = pathname): ThreadPath => {
   const base = `${prefix}/threads/`
   if (!pathname.startsWith(base)) return { kind: "outside" }
   const [id = "", ...rest] = pathname.slice(base.length).split("/")
   const threadId = decoded(id)
   if (threadId === undefined || threadId === "") return { kind: "invalid" }
   if (rest.length === 0) return { kind: "thread", threadId, segments: undefined }
+  const raw = rawRest(target, prefix)
+  const rawHead = decodedOnce(raw?.[0] ?? "") ?? ""
+  if (CLIENT_HEADS.includes(rest[0] ?? "") || CLIENT_HEADS.includes(rawHead)) return clientPath(threadId, raw)
   if (rest.at(-1) === "") rest.pop()
-  // Client API design note rule 20: a file name may hold the \ that file-path.ts allows, so below fs only / separates.
-  const separator = rest[0] === "fs" ? /\// : undefined
-  const segments = rest.map((segment) => (segment === "" ? undefined : decoded(segment, separator)))
+  const segments = rest.map((segment) => (segment === "" ? undefined : decoded(segment)))
   if (!everyIndex(segments, (segment) => segment !== undefined)) return { kind: "invalid" }
   return { kind: "thread", threadId, segments }
 }

@@ -13,11 +13,12 @@ class FileReadRefused extends Data.TaggedError("FileReadRefused")<{
 const ACTIVE = ["text/html", "image/svg+xml", "application/xhtml+xml"]
 const essence = (type: string) => (type.split(";")[0] ?? "").trim().toLowerCase()
 
-// Client API section 14 and design note rules 12, 13, and 20. tail is the decoded segments after fs, joined by /. One
-// read takes the file's content id and type, and the body streams one stored chunk at a time, unchanged. The type is
-// projected with the thread's current secret set. A missing file and a directory answer 404.
+// Client API section 14 and design note rules 12, 13, and 20. tail is the decoded segments after fs, joined by /, and
+// empty for the root directory. One read takes the file's content id and type, and the body streams one stored chunk
+// at a time, unchanged. The type is projected with the thread's current secret set. A missing file and a directory,
+// the root's included, answer 404.
 export const fileRead = Effect.fnUntraced(function* (threadId: string, tail: string) {
-  const path = Result.getOrUndefined(toFilePath(tail))
+  const path = Result.getOrUndefined(toFilePath(`/${tail}`))
   if (path === undefined) return yield* new FileReadRefused({ code: "invalid_path" })
   const files = yield* FileStore
   const opened = yield* files

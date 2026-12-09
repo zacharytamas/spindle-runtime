@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { appLayer, text } from "#runtime/test/server/app.ts"
+import { appLayer, body, json, text } from "#runtime/test/server/app.ts"
 import { classify, client, terminate, writeFile } from "#runtime/test/server/message-file-fixtures.ts"
 
 describe("client file read", () => {
@@ -85,6 +85,40 @@ describe("client file read", () => {
       for (const path of ["fs/notes", "fs/notes/missing"]) expect.soft((yield* request(path)).status, path).toBe(404)
       const r = yield* request("fs/notes/entry")
       expect([r.status, yield* text(r)]).toEqual([200, "kept"])
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  it.effect("refuses dot, empty and trailing segments in the raw file path even when the resolved file exists", () =>
+    Effect.gen(function* () {
+      const { id, raw } = yield* client()
+      yield* writeFile(id, "/entry", "entry", "text/plain")
+      yield* writeFile(id, "/nest/inner", "inner", "text/plain")
+      const kept = yield* raw("fs/entry")
+      expect([kept.status, yield* text(kept)]).toEqual([200, "entry"])
+      for (const path of [
+        "fs/nest/../entry",
+        "fs/nest/%2e%2e/entry",
+        "fs/nest/%2E%2e/entry",
+        "fs/./entry",
+        "fs/%2e/entry",
+        "fs/entry/",
+        "fs//entry",
+        "nest/../fs/entry",
+      ]) {
+        const r = yield* raw(path)
+        expect.soft([r.status, yield* json(r)], path).toEqual([400, body("invalid_path", "Invalid thread path.")])
+      }
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  it.effect("returns 404 file_not_found for the root directory at fs and fs/", () =>
+    Effect.gen(function* () {
+      const { request, raw } = yield* client()
+      for (const send of [request, raw])
+        for (const path of ["fs", "fs/"]) {
+          const r = yield* send(path)
+          expect.soft([r.status, yield* json(r)], path).toEqual([404, body("file_not_found", "File not found.")])
+        }
     }).pipe(Effect.provide(appLayer())),
   )
 })
