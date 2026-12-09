@@ -591,10 +591,13 @@ for (const fail of [false, true]) {
             ...outcome,
             threadId: undefined,
             flowId: undefined,
-            trace: outcome?.trace.map(({ detail, ...entry }) => ({
-              ...entry,
-              detail: rows.reduce((text, row, i) => text.replaceAll(row.id, `message-${i}`), detail),
-            })),
+            trace: outcome?.trace.map(({ detail, ...entry }) => {
+              let normalized = detail
+              for (const [i, row] of rows.entries()) {
+                normalized = normalized.replaceAll(row.id, `message-${i}`)
+              }
+              return { ...entry, detail: normalized }
+            }),
             messages: rows.map(({ id, created_at, ...row }) => row),
           }
         }).pipe(Effect.ensuring(Effect.sync(inner.leave.release)), Effect.provide(live))
