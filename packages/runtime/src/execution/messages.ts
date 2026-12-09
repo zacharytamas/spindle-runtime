@@ -315,9 +315,11 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
       }),
     )
   const insertOnce = (id: string) => attempt(id, message, files)
-  // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
+  // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects. Fix round 1,
+  // finding 5 (requirement 2eb0a98d): a client send's 202 promised its id, so its message is never stored under another.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {
+      if (policy.reservedId !== undefined) return Effect.fail(error)
       const fresh = crypto.randomUUID()
       return Effect.logWarning(
         `Message id ${JSON.stringify(redact(error.messageId))} was taken when Spindle stored the message, so Spindle stored it once under the id ${fresh}.`,

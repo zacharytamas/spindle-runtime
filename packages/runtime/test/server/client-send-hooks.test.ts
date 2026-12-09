@@ -4,8 +4,10 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { delivered, receipt, sendClient, sendLayer } from "#runtime/test/server/client-send-fixtures.ts"
+import { insert } from "#runtime/test/server/message-file-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -103,6 +105,51 @@ describe("client and tool message ids", () => {
         release.release()
       }
       expect(yield* delivered(app.id, target)).toMatchObject({ content: "reserved" })
+    }).pipe(
+      Effect.provide(
+        sendLayer({
+          provider: new ScriptedProvider([{ text: "done" }]),
+          hooks: [hold],
+          agent: { hooks: ["hold"] },
+        }),
+      ),
+    )
+  })
+})
+
+// Fix round 1, finding 5 (requirement 2eb0a98d): a drain whose promised id was taken after admission never stores the
+// message under another id.
+describe("client send drain", () => {
+  it.live("never stores a client send under an id other than the one its 202 returned", () => {
+    const entered = gate()
+    const release = gate()
+    const hold = defineHook({
+      id: "hold",
+      hook: "before_create_message",
+      execute: async (_state, draft) => {
+        if (draft.content === "promised") {
+          entered.release()
+          await release.opened
+        }
+        return draft
+      },
+    })
+    return Effect.gen(function* () {
+      const app = yield* sendClient
+      const other = yield* createThread("assistant")
+      const sql = yield* SqlClient
+      try {
+        const target = yield* receipt(yield* app.post({ role: "user", content: "promised" }))
+        yield* Effect.promise(() => entered.opened)
+        // Only a defect elsewhere could store this id while it is reserved, so the test lifts the reservation to do so.
+        yield* sql`UPDATE queue SET message_id = NULL WHERE message_id = ${target}`
+        yield* insert(other.id, target)
+      } finally {
+        release.release()
+      }
+      yield* (yield* ThreadSupervisor).awaitQuiet(app.id)
+      const { messages } = yield* storedMessages(app.id)
+      expect(messages.filter((m) => m.content === "promised")).toEqual([])
     }).pipe(
       Effect.provide(
         sendLayer({
