@@ -41,8 +41,12 @@ export const makeMessageStore = (db: Database) => {
   const projectOne = (row: MessageRow) =>
     Effect.map(project([toMessage(row)]), ([message]) => message ?? toMessage(row))
   const one = (rows: ReadonlyArray<MessageRow>) => (rows[0] === undefined ? Effect.succeed(null) : projectOne(rows[0]))
+  // Client API design note rule 23: a client send's entry reserves its id until the drain stores it under that id.
   const messageIdTaken = (id: string) =>
-    Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
+    Effect.map(
+      sql`SELECT 1 FROM messages WHERE id = ${id} UNION ALL SELECT 1 FROM queue WHERE message_id = ${id} LIMIT 1`,
+      (rows) => rows.length > 0,
+    )
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
 
   const guardWrite = (threadId: string, origin: WriteOrigin, operation?: Operation) =>

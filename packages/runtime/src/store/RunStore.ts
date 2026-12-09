@@ -29,6 +29,7 @@ import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
 import { leasedElsewhere, refuseLease, refuseServe, Serving, writeLease } from "#runtime/store/lease.ts"
 import {
   type Claim,
+  type ClientMessage,
   external,
   FlowEnded,
   HandleExpired,
@@ -288,6 +289,16 @@ export interface Admitted {
   readonly redact: (text: string) => string
 }
 
+// Rule 23: a message entry with the content and references its files' write kept, whichever roles the entry may hold.
+const withStored = <E extends { readonly message: ClientMessage }>(
+  entry: E,
+  content: string,
+  attachments: Array<AttachmentRef> | null,
+): E => {
+  const { attachments: _, ...message } = entry.message
+  return { ...entry, message: { ...message, content, ...(attachments && { attachments }) } }
+}
+
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
 const admissions = (db: Database) => {
   const { sql, selectRun, fence, enqueue } = db
@@ -321,18 +332,11 @@ const admissions = (db: Database) => {
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       let admitted = entry
       if (entry.kind === "message" && entry.message.attachments?.length) {
-        const { attachments: listed = [], ...message } = entry.message
-        const kept = yield* writeFiles(
-          threadId,
-          { content: message.content, attachments: listed.filter(isAttachmentRef) },
-          files,
-          { redact },
-        )
-        const content = kept.content ?? ""
-        admitted = {
-          ...entry,
-          message: { ...message, content, ...(kept.attachments && { attachments: kept.attachments }) },
-        }
+        const listed = entry.message.attachments.filter(isAttachmentRef)
+        const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
+          redact,
+        })
+        admitted = withStored(entry, kept.content ?? "", kept.attachments)
       }
       const now = yield* nowMicros
       // Server rule 22: an admission whose origin is no flow of the target wakes it. A flow origin that passed the fence

@@ -19,11 +19,11 @@ import {
 } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import type { NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
+import type { ClientMessage, NewMessage, Queued, QueuedMessage } from "#runtime/store/model.ts"
 
 // Messages section 4: a queued message is stored with its own perspective and payload. Admission let only attachment
 // references through, and only the runtime sets subagent_id.
-const draftOf = (input: QueuedMessage): NewMessage => ({
+const draftOf = (input: QueuedMessage | ClientMessage): NewMessage => ({
   role: input.role,
   content: input.content,
   status: "completed",
@@ -118,7 +118,8 @@ export function queueRecipient(sides: AgentSides, entry: Queued | undefined) {
     if (sides.a.kind === "prompt") return sides.a
     return sides.b.kind === "prompt" || sides.a.kind === "human" ? sides.b : sides.a
   }
-  const target = entry.message.role === "user" ? sides.a : sides.b
+  // Client API design note rule 23: a system message starts the turn a user message would.
+  const target = entry.message.role === "assistant" ? sides.b : sides.a
   return target.kind === "human" ? sides[otherSide(target.side)] : target
 }
 
@@ -132,6 +133,7 @@ export const deliverQueued = Effect.fnUntraced(function* (
     dequeue: entry.seq,
     stored: draft.attachments ?? [],
     ...(deliveredTo && { deliveredTo }),
+    ...(entry.messageId !== undefined && { reservedId: entry.messageId }),
   })
   yield* thread.record("drain", `message ${message.id}`)
   const current = deliveredTo ? yield* (yield* MessageStore).messageAt(thread.thread.id, seq) : message

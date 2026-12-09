@@ -3,7 +3,7 @@ import { Context, Data, Effect, Layer, Option, Predicate, Scope, Semaphore } fro
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
-import { type Admission, admissionPolicy } from "#runtime/execution/admission.ts"
+import { type Admission, admissionPolicy, type ClientAdmission } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.ts"
@@ -92,6 +92,12 @@ export class ThreadSupervisor extends Context.Service<
       content: string,
       options?: SendOptions,
     ) => Effect.Effect<Delivery, AdmissionError | InvalidOption | SetupError, Registry | Stores>
+    // Client API section 12 and design note rule 23: one transaction stores a client send's files, writes its woken
+    // entry with its reserved id, and clears its tree's hold. It returns once that commits, and never waits for a run.
+    readonly sendClient: (
+      threadId: string,
+      admission: ClientAdmission,
+    ) => Effect.Effect<void, AdmissionError | InvalidOption, Registry | Stores>
     // Opens the thread's tree for this process. A run it starts reports with its tree's settings (design note rule C2).
     readonly control: (threadId: string) => ThreadControl
     // Asks the execution that this process runs for the thread to stop at its next boundary, for the human side.
@@ -556,6 +562,8 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         origin: WriteOrigin,
         send?: SendOptions,
         wake = false,
+        // Rule 23: a client send stores its settings and clears the hold as a send does, but nobody waits for delivery.
+        detached = false,
       ) =>
         Effect.gen(function* () {
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
@@ -564,6 +572,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
           const sent = send && selection.send(send)
+          const waits = send !== undefined && !detached
           let seq = 0
           let release = () => {}
           // Rule 22: an admission from outside the target's flows is a start obligation, so its claim is a start claim.
@@ -573,9 +582,9 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
               runStore.admit(
                 threadId,
                 policy,
-                send ? claim : startClaim(claim),
+                waits ? claim : startClaim(claim),
                 origin,
-                send !== undefined,
+                waits,
                 [],
                 wake || directOwn(live.get(threadId), origin),
                 sent?.human,
@@ -583,7 +592,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
               (admitted) => {
                 seq = admitted.queued.seq
                 sent?.admitted()
-                if (send && admitted.root !== undefined) {
+                if (waits && admitted.root !== undefined) {
                   release = selection.install(admitted.root, seq, send.secrets)
                   senders.set(seq, undefined)
                 }
@@ -767,6 +776,11 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 return Effect.asVoid(runStore.releaseSender(admitted.seq, holder.id))
               },
             )
+          }),
+        sendClient: (threadId, admission) =>
+          Effect.suspend(() => {
+            tree.open(threadId)
+            return Effect.asVoid(admit(threadId, admission, defaults.secrets ?? new Set(), external, {}, false, true))
           }),
         control,
         stop: (threadId) => Effect.sync(() => live.get(threadId)?.requestStop() ?? false),

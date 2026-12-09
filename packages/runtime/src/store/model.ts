@@ -74,9 +74,14 @@ export type NewMessage = Pick<Message, "role"> &
 // A queued message, with the child reference that only the runtime sets on traffic a child sends up (rule 23).
 export type QueuedMessage = QueueMessageInput & { readonly subagent_id?: string }
 
+// Client API design note rule 23: a client send's message, which may hold any of the three roles. Its entry reserves the
+// id that the send returned, and only such an entry may hold a system message.
+export type ClientMessage = Omit<QueuedMessage, "role"> & { readonly role: "user" | "assistant" | "system" }
+
 export type QueueEntry =
   | { readonly kind: "agent"; readonly agentName: string }
-  | { readonly kind: "message"; readonly message: QueuedMessage }
+  | { readonly kind: "message"; readonly message: QueuedMessage; readonly messageId?: undefined }
+  | { readonly kind: "message"; readonly message: ClientMessage; readonly messageId: string }
   | {
       readonly kind: "tool"
       readonly side?: "a" | "b" | null

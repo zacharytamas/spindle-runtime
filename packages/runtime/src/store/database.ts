@@ -177,7 +177,8 @@ export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
 
 export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
 export const queueHead = (sql: SqlClient, threadId: string) =>
-  sql<QueueRow>`SELECT seq, kind, payload, queued_at FROM queue WHERE ${pendingIn(sql, threadId)} ORDER BY seq LIMIT 1`
+  sql<QueueRow>`SELECT seq, kind, payload, queued_at, message_id FROM queue WHERE ${pendingIn(sql, threadId)}
+    ORDER BY seq LIMIT 1`
 export const hasPending = (sql: SqlClient, threadId: string, watermark = 0) =>
   Effect.map(
     sql`SELECT 1 FROM queue WHERE ${pendingIn(sql, threadId)} AND seq > ${watermark} LIMIT 1`,
@@ -190,9 +191,11 @@ const enqueue = (sql: SqlClient) => (threadId: string, entry: QueueEntry, wake: 
   Effect.gen(function* () {
     yield* sql`UPDATE threads SET start_failed_at = NULL WHERE id = ${threadId} AND start_failed_at IS NOT NULL`
     const payload = yield* json("the queue entry", queuePayload(entry))
-    const rows = yield* sql<QueueRow>`
-      INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
-      RETURNING seq, kind, payload, queued_at`
+    // Rule 23: a client send's entry reserves its message id, which the unique index keeps from every other entry.
+    const message_id = entry.kind === "message" ? (entry.messageId ?? null) : null
+    const row = { thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake), message_id }
+    const rows =
+      yield* sql<QueueRow>`INSERT INTO queue ${sql.insert(row)} RETURNING seq, kind, payload, queued_at, message_id`
     const queued = decodeQueued(yield* requireThread(threadId, rows))
     if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
     return queued
