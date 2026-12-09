@@ -25,8 +25,8 @@ const OPTION_KEYS = new Set([
 const EXECUTE_KEYS = new Set(["fn", "args"])
 const INTERNAL_PREFIX = "__spindle_"
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/iu
-// shortcut: ASCII identifiers only, so a global named with other Unicode letters is refused; widen if a caller needs it.
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/u
+// An ECMAScript IdentifierName without escapes.
+const IDENTIFIER = /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u
 const RESERVED = new Set(
   (
     "await break case catch class const continue debugger default delete do else enum export extends false finally for " +
@@ -138,7 +138,8 @@ const checkOptions = (options: unknown): Omit<RunRequest, "source" | "ctrl"> => 
     return { language: "typescript", filename: "<runCode>", memoryLimitBytes: DEFAULT_MEMORY_LIMIT_BYTES }
   }
   const read = fields(record(options, "options"), OPTION_KEYS, "options")
-  const language = read.get("language") ?? "typescript"
+  const raw = read.get("language")
+  const language = raw === undefined ? "typescript" : raw
   if (language !== "typescript" && language !== "javascript") {
     return refuse("language must be typescript or javascript")
   }

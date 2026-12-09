@@ -196,6 +196,18 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("accepts Unicode identifiers as globals and refuses a null language", () =>
+    withCodeState(async (state) => {
+      expect(() => Reflect.apply(state.runCode, state, ["export default 1", { language: null }])).toThrow(
+        expect.objectContaining({ _tag: "InvalidArguments" }),
+      )
+      await expect(state.runCode("export default 1", { globals: { π: 3.14 } })).resolves.toMatchObject({
+        status: "success",
+        result: 1,
+      })
+    }),
+  )
+
   it.effect("reports the original syntax location for TypeScript passed as JavaScript", () =>
     withCodeState(async (state) => {
       const result = await state.runCode("// first line\nconst x: number = 7\nexport default x", {
