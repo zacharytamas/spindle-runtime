@@ -7,7 +7,7 @@ const listen = (
   signal: "SIGINT" | "SIGTERM" = "SIGINT",
 ): Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const queue = yield* Queue.make<void>()
+    const queue = yield* Queue.make<undefined>()
     const offer = () => Queue.offerUnsafe(queue, undefined)
     yield* Effect.acquireRelease(
       Effect.sync(() => signals.on(signal, offer)),

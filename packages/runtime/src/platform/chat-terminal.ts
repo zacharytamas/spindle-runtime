@@ -1,9 +1,9 @@
-import { Deferred, Effect, Queue, Terminal } from "effect"
+import { Effect, Latch, Queue, Terminal } from "effect"
 import type { Cause } from "effect"
 
 export const openChatTerminal = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal
-  const closed = yield* Deferred.make<void>()
+  const closed = yield* Latch.make()
   const lines = yield* Queue.make<string, Cause.Done>()
   const input = process.stdin
   const output = process.stdout
@@ -28,7 +28,7 @@ export const openChatTerminal = Effect.gen(function* () {
     partial = ""
     Queue.endUnsafe(lines)
   }
-  const outputClosed = () => Deferred.doneUnsafe(closed, Effect.void)
+  const outputClosed = () => closed.openUnsafe()
   // A failed pipe write calls both the write callback and the stream's error listener.
   output.on("error", outputClosed)
   input.setEncoding("utf8")
@@ -56,13 +56,11 @@ export const openChatTerminal = Effect.gen(function* () {
       }
       return Queue.take(lines).pipe(Effect.orElseSucceed(() => null))
     }),
-    outputClosed: Deferred.await(closed),
-    isOutputClosed: Deferred.isDone(closed),
+    outputClosed: closed.await,
+    isOutputClosed: Effect.sync(() => closed.isOpen()),
     write: (text: string) =>
       Effect.suspend(() =>
-        Deferred.isDoneUnsafe(closed)
-          ? Effect.void
-          : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(Deferred.succeed(closed, undefined)))),
+        closed.isOpen() ? Effect.void : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(closed.open))),
       ),
   }
 })

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { ProviderError } from "@standardagents/spec"
 import type { ProviderStreamChunk } from "@standardagents/spec"
 import { Effect, Fiber, Latch } from "effect"
+import { gate } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { callModel } from "#runtime/execution/call.ts"
 import type { CallContext } from "#runtime/execution/call.ts"
@@ -45,7 +46,7 @@ it.effect("a graceful stop wakes a scheduled retry without advancing the clock",
 
 it.effect("a slow or failing iterator finalizer cannot replace the provider failure or hold its retry", () =>
   Effect.gen(function* () {
-    const release = Promise.withResolvers<void>()
+    const release = gate()
     let closing = false
     const recovered = new ScriptedProvider([{ text: "recovered" }])
     const broken = {
@@ -58,7 +59,7 @@ it.effect("a slow or failing iterator finalizer cannot replace the provider fail
           },
           return: async (): Promise<IteratorResult<ProviderStreamChunk>> => {
             closing = true
-            await release.promise
+            await release.opened
             throw new Error("cleanup failed")
           },
         }),
@@ -72,7 +73,7 @@ it.effect("a slow or failing iterator finalizer cannot replace the provider fail
       expect((yield* callModel(call, request))?.content).toBe("recovered")
       expect(call.calls.map((log) => log.error?.message)).toStrictEqual(["busy", undefined])
     } finally {
-      release.resolve()
+      release.release()
     }
   }),
 )
@@ -101,19 +102,19 @@ it.effect("a provider's request signal fires after an attempt that failed and no
 it.effect("aborts a failed request while its iterator is waiting for that signal to close", () =>
   Effect.gen(function* () {
     const scripted = new ScriptedProvider([])
-    const release = Promise.withResolvers<void>()
+    const release = gate()
     const events: string[] = []
     const provider = {
       ...scripted,
       generate: scripted.generate.bind(scripted),
       stream: async ({ signal }: Parameters<typeof scripted.stream>[0]) =>
         (async function* (): AsyncGenerator<ProviderStreamChunk> {
-          signal?.addEventListener("abort", () => release.resolve(), { once: true })
+          signal?.addEventListener("abort", () => release.release(), { once: true })
           try {
             yield { type: "error", code: "invalid_request", error: "bad request" }
           } finally {
             events.push("return")
-            await release.promise
+            await release.opened
             events.push("closed")
           }
         })(),
@@ -125,7 +126,7 @@ it.effect("aborts a failed request while its iterator is waiting for that signal
       yield* Effect.yieldNow
       expect([...events]).toStrictEqual(["return", "closed"])
     } finally {
-      release.resolve()
+      release.release()
     }
   }),
 )

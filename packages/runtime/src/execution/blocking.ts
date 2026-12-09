@@ -19,7 +19,7 @@ export const wakeWaits = () => {
     wake()
   }
 }
-const nextWake = Effect.callback<void>((resume) => {
+const nextWake: Effect.Effect<void> = Effect.callback((resume) => {
   const wake = () => {
     sleepers.delete(wake)
     resume(Effect.void)

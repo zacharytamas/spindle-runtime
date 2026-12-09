@@ -1,4 +1,4 @@
-import { Clock, Data, Deferred, Duration, Effect, Exit, Fiber, Function, Option, Scope, Stream } from "effect"
+import { Clock, Data, Duration, Effect, Exit, Fiber, Function, Latch, Option, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
@@ -259,15 +259,15 @@ const respond = Effect.fnUntraced(function* (
   // One wait for the whole body, which the body's end stops, and the request's scope too if the body is never sent. The
   // deadline's timer or a read that settles past it ends the wait.
   const clock = yield* Clock.Clock
-  const overdue = Deferred.makeUnsafe<void>()
+  const overdue = Latch.makeUnsafe()
   const body = deadlined(
     response.body,
     () => clock.monotonicTimeNanosUnsafe() >= deadline,
-    () => Deferred.doneUnsafe(overdue, Exit.void),
+    () => overdue.openUnsafe(),
   )
   const expiry = yield* Effect.forkScoped(
     Effect.gen(function* () {
-      yield* Effect.raceFirst(sleepUntil(deadline), Deferred.await(overdue))
+      yield* Effect.raceFirst(sleepUntil(deadline), overdue.await)
       yield* own.close
       yield* Effect.logWarning(`${label} status ${response.status} endpoint_timeout`)
       body.expire()

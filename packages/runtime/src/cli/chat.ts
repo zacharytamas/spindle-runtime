@@ -192,11 +192,11 @@ type SendError = Effect.Error<ReturnType<ThreadSupervisor["Service"]["send"]>>
 type Turn = Fiber.Fiber<Delivery, SendError>
 type Event =
   | { kind: "interrupt" | "closed" }
-  | { kind: "poll"; ack: Deferred.Deferred<void> }
+  | { kind: "poll"; ack: Deferred.Deferred<undefined> }
   | { kind: "line"; line: string | null }
   | { kind: "admitted"; seq: number }
   | { kind: "waiting"; holder: WaitingHolder }
-  | { kind: "record"; event: ExecutionEvent; ack: Deferred.Deferred<void> }
+  | { kind: "record"; event: ExecutionEvent; ack: Deferred.Deferred<undefined> }
   | { kind: "settled"; settlement: Execution["settlement"] }
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
   | { kind: "ask"; row: Parked }
@@ -310,11 +310,11 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       yield* Effect.forkScoped(Effect.flatMap(terminal.readLine, (line) => offer({ kind: "line", line })))
       return { kind: "prompt" } as const
     })
-    const ended = yield* Deferred.make<void>()
+    const ended = yield* Deferred.make<undefined>()
     yield* Effect.addFinalizer(() => Deferred.succeed(ended, undefined))
     const observe = (event: ExecutionEvent) =>
       Effect.gen(function* () {
-        const ack = yield* Deferred.make<void>()
+        const ack = yield* Deferred.make<undefined>()
         yield* offer({ kind: "record", event, ack })
         yield* Effect.raceFirst(Deferred.await(ack), Deferred.await(ended))
       })
@@ -404,7 +404,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
               Effect.forever(
                 Effect.gen(function* () {
                   yield* Effect.sleep("50 millis")
-                  const ack = yield* Deferred.make<void>()
+                  const ack = yield* Deferred.make<undefined>()
                   yield* offer({ kind: "poll", ack })
                   yield* Deferred.await(ack)
                 }),
@@ -547,7 +547,7 @@ const chatting = <A, E, R, E2, R2>(
   Effect.gen(function* () {
     const terminal = yield* openChatTerminal
     const interrupts = yield* (yield* Interrupts).listen
-    const ended = yield* Deferred.make<void>()
+    const ended = yield* Deferred.make<undefined>()
     const human = yield* humanAnswers(
       filename,
       identify,

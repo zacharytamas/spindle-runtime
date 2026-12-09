@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem } from "effect"
+import { Clock, Duration, Effect, Exit, Fiber, FileSystem, Latch } from "effect"
 import { vi } from "vitest"
 import { spanned } from "#runtime/execution/call-context.ts"
 import { HandleExpired } from "#runtime/store/model.ts"
@@ -12,13 +12,13 @@ import { appLayer, body, json, open, text } from "#runtime/test/server/app.ts"
 // set for less than 1 ms rings on time. Nothing advances the clock unless the test rings or sets it.
 const earlyClock = (real: Clock.Clock) => {
   let now = 0n
-  const alarms = new Set<{ readonly at: bigint; readonly ring: Deferred.Deferred<void> }>()
+  const alarms = new Set<{ readonly at: bigint; readonly ring: Latch.Latch }>()
   const sleep = (duration: Duration.Duration) =>
     Effect.suspend(() => {
-      const alarm = { at: now + Duration.toNanosUnsafe(duration), ring: Deferred.makeUnsafe<void>() }
+      const alarm = { at: now + Duration.toNanosUnsafe(duration), ring: Latch.makeUnsafe() }
       alarms.add(alarm)
       return Effect.ensuring(
-        Deferred.await(alarm.ring),
+        alarm.ring.await,
         Effect.sync(() => alarms.delete(alarm)),
       )
     })
@@ -39,7 +39,7 @@ const earlyClock = (real: Clock.Clock) => {
         if (alarm.at - early > now) {
           now = alarm.at - early
         }
-        Deferred.doneUnsafe(alarm.ring, Effect.void)
+        alarm.ring.openUnsafe()
       }
     },
   }

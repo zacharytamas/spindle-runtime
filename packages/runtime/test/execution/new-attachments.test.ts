@@ -723,14 +723,14 @@ describe("New file attachments", () => {
     let afterClaim: string | undefined
     // M4-3b fix round 2: the hook's deadline passes during the claim, so the run stops waiting for the hook there. The
     // test waits for the hook's own end before it reads what the hook saw.
-    const { promise: returned, resolve: hookReturned } = Promise.withResolvers<void>()
+    const returned = gate()
     const enqueue = defineHook({
       id: "enqueue",
       hook: "after_thread_created",
       execute: async (state) => {
         admission = await attempt(() => state.queueMessage({ role: "user", content: "late", attachments: [sample] }))
         afterClaim = await attempt(() => state.getValue("after-claim"))
-        hookReturned()
+        returned.release()
       },
     })
     return Effect.gen(function* () {
@@ -751,7 +751,7 @@ describe("New file attachments", () => {
         Effect.provideService(HookTimeout, Duration.millis(1)),
         Effect.provideService(Statement.CurrentTransformer, expireOnClaim),
       )
-      yield* Effect.promise(() => returned)
+      yield* Effect.promise(() => returned.opened)
       const sql = yield* SqlClient
       const queue = yield* sql`SELECT seq FROM queue WHERE thread_id = ${id}`
       const files = yield* counts(sql)

@@ -910,7 +910,7 @@ describe("spindle run", () => {
       const release = gate()
       const stopping = gate()
       yield* Effect.addFinalizer(() => Effect.sync(release.release))
-      const signals = yield* Queue.unbounded<void>()
+      const signals = yield* Queue.unbounded<undefined>()
       const interrupts = Interrupts.of({ listen: Effect.succeed(signals) })
       const fetch = async (_input: string | URL | Request, _init?: RequestInit) => {
         entered.release()
