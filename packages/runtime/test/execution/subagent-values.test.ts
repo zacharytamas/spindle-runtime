@@ -1156,12 +1156,7 @@ for (const bad of ["missing_agent", "missing_tool"] as const) {
         yield* seedMarkColumn
         yield* seedValue(id, "MODE", "before", 0)
         const parent = yield* stateAtRest(id)
-        const result = yield* Effect.promise(() =>
-          parent.setEnv("MODE", "after").then(
-            () => "",
-            (error) => String(error),
-          ),
-        )
+        const result = yield* Effect.promise(() => parent.setEnv("MODE", "after").then(() => "", String))
         expect(yield* plainSelectAt(filename, ["thread_id", "value"], (r) => r.name === "MODE")).toStrictEqual([
           { thread_id: id, value: "before" },
         ])

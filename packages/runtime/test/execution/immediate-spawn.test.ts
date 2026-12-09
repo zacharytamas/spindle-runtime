@@ -610,10 +610,9 @@ it.effect("a manual create fences the parent after inserting its immediate desce
       BEGIN UPDATE threads SET flow_id='displaced' WHERE id IN (SELECT id FROM creating_parent); END`
       const caller = yield* stateAtRest(id)
       const problem = yield* Effect.promise(() =>
-        caller.invokeTool("subagent_create", createCall("hub", "owner", {}).arguments).then(
-          (r) => r.error ?? r.status,
-          (error) => String(error),
-        ),
+        caller
+          .invokeTool("subagent_create", createCall("hub", "owner", {}).arguments)
+          .then((r) => r.error ?? r.status, String),
       )
       expect(yield* query(filename, "SELECT id FROM threads")).toEqual([{ id }])
       expect(yield* rowsOf(filename)).toStrictEqual([])
