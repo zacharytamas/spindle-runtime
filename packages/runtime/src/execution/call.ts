@@ -160,73 +160,101 @@ export const argumentWatcher = (key: string) => {
       return { value: undefined }
     }
   }
+  const advanceInString = (char: string, index: number): { readonly value: unknown } | undefined => {
+    if (escaped) {
+      escaped = false
+      return undefined
+    }
+    if (char === "\\") {
+      escaped = true
+      return undefined
+    }
+    if (char !== '"') {
+      return undefined
+    }
+    inString = false
+    if (depth === 1 && phase === "key") {
+      try {
+        name = JSON.parse(text.slice(start, index + 1))
+      } catch {
+        name = undefined
+      }
+      phase = "colon"
+      return undefined
+    }
+    if (depth === 1 && phase === "string") {
+      phase = "after"
+      return complete(index + 1)
+    }
+    return undefined
+  }
+  const finishScalar = (char: string, index: number, space: boolean) => {
+    if (depth !== 1 || phase !== "scalar" || (char !== "," && char !== "}" && !space)) {
+      return undefined
+    }
+    const found = complete(index)
+    if (found !== undefined) {
+      return found
+    }
+    phase = "after"
+    return undefined
+  }
+  const advanceTopLevel = (char: string, index: number, space: boolean) => {
+    if (depth !== 1) {
+      return
+    }
+    if (phase === "colon" && char === ":") {
+      phase = "value"
+    } else if (char === ",") {
+      phase = "key"
+    } else if (phase === "value" && !space) {
+      start = index
+      phase = "scalar"
+    }
+  }
+  const advanceOutsideString = (char: string, index: number): { readonly value: unknown } | undefined => {
+    const space = char.trim() === ""
+    const scalar = finishScalar(char, index, space)
+    if (scalar !== undefined) {
+      return scalar
+    }
+    if (char === '"') {
+      inString = true
+      if (depth === 1 && (phase === "key" || phase === "value")) {
+        start = index
+        if (phase === "value") {
+          phase = "string"
+        }
+      }
+      return undefined
+    }
+    if (char === "{" || char === "[") {
+      if (depth === 1 && phase === "value") {
+        start = index
+        phase = "nested"
+      }
+      depth += 1
+      return undefined
+    }
+    if (char === "}" || char === "]") {
+      depth -= 1
+      if (depth === 1 && phase === "nested") {
+        phase = "after"
+        return complete(index + 1)
+      }
+      return undefined
+    }
+    advanceTopLevel(char, index, space)
+    return undefined
+  }
   return (delta: string): { readonly value: unknown } | undefined => {
     const from = text.length
     text += delta
     for (let index = from; index < text.length; index++) {
       const char = text[index] ?? ""
-      if (inString) {
-        if (escaped) {
-          escaped = false
-        } else if (char === "\\") {
-          escaped = true
-        } else if (char === '"') {
-          inString = false
-          if (depth === 1 && phase === "key") {
-            try {
-              name = JSON.parse(text.slice(start, index + 1))
-            } catch {
-              name = undefined
-            }
-            phase = "colon"
-          } else if (depth === 1 && phase === "string") {
-            phase = "after"
-            const found = complete(index + 1)
-            if (found !== undefined) {
-              return found
-            }
-          }
-        }
-        continue
-      }
-      const space = char.trim() === ""
-      if (depth === 1 && phase === "scalar" && (char === "," || char === "}" || space)) {
-        const found = complete(index)
-        if (found !== undefined) {
-          return found
-        }
-        phase = "after"
-      }
-      if (char === '"') {
-        inString = true
-        if (depth === 1 && (phase === "key" || phase === "value")) {
-          start = index
-          if (phase === "value") {
-            phase = "string"
-          }
-        }
-      } else if (char === "{" || char === "[") {
-        if (depth === 1 && phase === "value") {
-          start = index
-          phase = "nested"
-        }
-        depth += 1
-      } else if (char === "}" || char === "]") {
-        depth -= 1
-        if (depth === 1 && phase === "nested") {
-          phase = "after"
-          const found = complete(index + 1)
-          if (found !== undefined) {
-            return found
-          }
-        }
-      } else if (depth === 1 && phase === "colon" && char === ":") {
-        phase = "value"
-      } else if (depth === 1 && char === ",") {
-        phase = "key"
-      } else if (depth === 1 && phase === "value" && !space) {
-        start = index
-        phase = "scalar"
+      const found = inString ? advanceInString(char, index) : advanceOutsideString(char, index)
+      if (found !== undefined) {
+        return found
       }
     }
     return undefined

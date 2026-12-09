@@ -231,6 +231,124 @@ const preparing = <A, E, R>(
         () => new PreparationTimedOut({ tool: name }),
       )
 
+const executePromptTool = Effect.fnUntraced(function* (
+  context: ToolContext,
+  tool: Loaded<PromptDefinition>,
+  entry: ToolEntry | undefined,
+  input: unknown,
+  onExecute: (() => void) | undefined,
+) {
+  if (!context.callerMessage || !context.runPrompt) {
+    return toolFailure("A prompt tool requires a stored caller message for its parent_id")
+  }
+  if (!Predicate.isObject(input) || Array.isArray(input)) {
+    return toolFailure("A prompt tool requires an object of arguments")
+  }
+  const encoded = toJson(input)
+  if (typeof encoded !== "string") {
+    return toolFailure("Prompt arguments must be plain JSON data")
+  }
+  if (context.execution.stopAtBoundary() || context.execution.signal.aborted) {
+    return undefined
+  }
+  enter(context, onExecute)
+  return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
+})
+
+const prepareFunctionTool = Effect.fnUntraced(function* (
+  context: ToolContext,
+  tool: Loaded<FunctionTool>,
+  entry: ToolEntry | undefined,
+) {
+  const scope = scopeFor(context.turn, entry)
+  const setup = yield* Effect.result(
+    preparing(
+      context,
+      tool.qualifiedName,
+      Effect.gen(function* () {
+        const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
+        const missing = yield* missingVariable(tool, scope, localSecrets)
+        return { localSecrets, missing }
+      }),
+    ),
+  )
+  if (Result.isFailure(setup)) {
+    if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") {
+      return Result.fail(undefined)
+    }
+    return Result.fail(toolFailure(setup.failure.message))
+  }
+  if (setup.success.missing) {
+    return Result.fail(toolFailure(setup.success.missing))
+  }
+  const { localSecrets } = setup.success
+  // Rule C41: the publication and the receipt of a direct run on another thread add the entered tool's declarations.
+  context.crossing?.dispatch(localSecrets.names)
+  return Result.succeed(localSecrets)
+})
+
+const timeoutMessage = (
+  name: string,
+  timeout: Duration.Duration | undefined,
+  inherited: bigint | undefined,
+  callback: Callback,
+) =>
+  timeout === undefined || (inherited !== undefined && callback.deadlineNanos === inherited)
+    ? `Tool ${name} timed out at its inherited deadline`
+    : `Tool ${name} timed out after ${Duration.format(timeout)}`
+
+const withinToolDeadline = <A, E, R>(
+  context: Pick<ToolContext, "deadlineNanos" | "scope">,
+  callback: Callback,
+  timeout: Duration.Duration | undefined,
+  onTimeout: () => string,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  timeout === undefined && context.deadlineNanos === undefined
+    ? effect
+    : callback.within(effect, timeout ?? Duration.infinity, onTimeout, context.scope)
+
+const parseToolArguments = Effect.fnUntraced(function* (
+  context: ToolContext,
+  name: string,
+  schema: FunctionTool["args"],
+  input: unknown,
+  operation: string,
+  timeout: Duration.Duration | undefined,
+  onExecute: (() => void) | undefined,
+) {
+  const validator = new Callback(context.deadlineNanos)
+  if (schema === null) {
+    return Result.succeed({ callback: validator, args: undefined as unknown })
+  }
+  const validate = () => schema.safeParseAsync(input)
+  // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
+  const parsing = Effect.tryPromise({
+    try: () => (onExecute ? context.execution.call(validator, operation, validate) : validate()),
+    catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
+  })
+  const parsed = yield* Effect.result(
+    withinToolDeadline(
+      context,
+      validator,
+      timeout,
+      () => timeoutMessage(name, timeout, context.deadlineNanos, validator),
+      parsing,
+    ),
+  )
+  const callback = new Callback(validator.deadlineNanos)
+  if (Result.isFailure(parsed)) {
+    return Result.fail(toolFailure(parsed.failure))
+  }
+  if (!parsed.success.success) {
+    const issues = parsed.success.error.issues
+      .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.join(".")}: ${issue.message}`)
+      .join("; ")
+    return Result.fail(toolFailure(`The arguments for ${name} do not match its schema. ${issues}`))
+  }
+  return Result.succeed({ callback, args: parsed.success.data as unknown })
+})
+
 // Tools section 9: arguments are validated against the declared schema before execute runs, and anything the
 // tool throws or returns becomes a ToolResult rather than a failure of the loop.
 export const executeTool = Effect.fn("executeTool")(function* (
@@ -256,83 +374,23 @@ export const executeTool = Effect.fn("executeTool")(function* (
     return yield* context.handoff(context, tool, entry, input, () => enter(context, onExecute))
   }
   if (!isFunctionTool(tool)) {
-    if (!context.callerMessage || !context.runPrompt) {
-      return toolFailure("A prompt tool requires a stored caller message for its parent_id")
-    }
-    if (!Predicate.isObject(input) || Array.isArray(input)) {
-      return toolFailure("A prompt tool requires an object of arguments")
-    }
-    const encoded = toJson(input)
-    if (typeof encoded !== "string") {
-      return toolFailure("Prompt arguments must be plain JSON data")
-    }
-    if (context.execution.stopAtBoundary() || context.execution.signal.aborted) {
-      return undefined
-    }
-    enter(context, onExecute)
-    return yield* context.runPrompt(tool, entry, JSON.parse(encoded), context.callerMessage, context.deadlineNanos)
+    return yield* executePromptTool(context, tool, entry, input, onExecute)
   }
+  const prepared = yield* prepareFunctionTool(context, tool, entry)
+  if (Result.isFailure(prepared)) {
+    return prepared.failure
+  }
+  const localSecrets = prepared.success
   const name = tool.qualifiedName
-  const scope = scopeFor(context.turn, entry)
-  const setup = yield* Effect.result(
-    preparing(
-      context,
-      name,
-      Effect.gen(function* () {
-        const localSecrets = yield* learnToolVariables(scope, tool, context.secrets)
-        const missing = yield* missingVariable(tool, scope, localSecrets)
-        return { localSecrets, missing }
-      }),
-    ),
-  )
-  if (Result.isFailure(setup)) {
-    if (setup.failure._tag === "FlowEnded" || setup.failure._tag === "HandleExpired") {
-      return undefined
-    }
-    return toolFailure(setup.failure.message)
-  }
-  if (setup.success.missing) {
-    return toolFailure(setup.success.missing)
-  }
-  const { localSecrets } = setup.success
-  // Rule C41: the publication and the receipt of a direct run on another thread add the entered tool's declarations.
-  context.crossing?.dispatch(localSecrets.names)
   const schema = tool.value.args ?? null
   const timeout = context.toolTimeout?.(name)
-  const timeoutMessage = () =>
-    timeout === undefined || (context.deadlineNanos !== undefined && active.deadlineNanos === context.deadlineNanos)
-      ? `Tool ${name} timed out at its inherited deadline`
-      : `Tool ${name} timed out after ${Duration.format(timeout)}`
-  let active = new Callback(context.deadlineNanos)
-  let args: unknown
   // Rule C40 and fix round 1, B8: a direct run on another thread waits under the member's label, not the tool's name.
   const operation = context.crossing?.label ?? `tool ${name}`
-  if (schema !== null) {
-    const validate = () => schema.safeParseAsync(input)
-    // Interrupting a nested invocation can return notRun while its user-supplied validator is still running.
-    const validator = active
-    const parsing = Effect.tryPromise({
-      try: () => (onExecute ? context.execution.call(validator, operation, validate) : validate()),
-      catch: (cause) => `Validating the arguments of ${name} threw: ${describe(cause)}`,
-    })
-    const parsed = yield* Effect.result(
-      timeout === undefined && context.deadlineNanos === undefined
-        ? parsing
-        : validator.within(parsing, timeout ?? Duration.infinity, timeoutMessage, context.scope),
-    )
-    active = new Callback(validator.deadlineNanos)
-    if (Result.isFailure(parsed)) {
-      return toolFailure(parsed.failure)
-    }
-    if (!parsed.success.success) {
-      const issues = parsed.success.error.issues
-        .map((issue) => `${issue.path.length === 0 ? "(arguments)" : issue.path.join(".")}: ${issue.message}`)
-        .join("; ")
-      return toolFailure(`The arguments for ${name} do not match its schema. ${issues}`)
-    }
-    args = parsed.success.data
+  const parsed = yield* parseToolArguments(context, name, schema, input, operation, timeout, onExecute)
+  if (Result.isFailure(parsed)) {
+    return parsed.failure
   }
-  const callback = active
+  const { callback, args } = parsed.success
   const state = context.stateFor(tool, entry, callback, writeCall, localSecrets, context.callerMessage)
   const work = Effect.tryPromise({
     try: () =>
@@ -345,11 +403,8 @@ export const executeTool = Effect.fn("executeTool")(function* (
       }),
     catch: (cause) => `Tool ${name} threw: ${describe(cause)}`,
   })
-  const bounded =
-    timeout === undefined && context.deadlineNanos === undefined
-      ? work
-      : callback.within(work, timeout ?? Duration.infinity, timeoutMessage, context.scope)
-  const returned = yield* Effect.result(bounded)
+  const onTimeout = () => timeoutMessage(name, timeout, context.deadlineNanos, callback)
+  const returned = yield* Effect.result(withinToolDeadline(context, callback, timeout, onTimeout, work))
   if (Result.isFailure(returned)) {
     return toolFailure(returned.failure)
   }
@@ -366,7 +421,7 @@ export const executeTool = Effect.fn("executeTool")(function* (
     }),
   )
   if (callback.pastDeadline) {
-    return toolFailure(timeoutMessage())
+    return toolFailure(onTimeout())
   }
   if (Result.isFailure(read)) {
     return toolFailure(`Reading the result of tool ${name} threw: ${read.failure}`)
