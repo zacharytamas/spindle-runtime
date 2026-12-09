@@ -6,6 +6,7 @@ import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
+import type { CodeWorkerPool } from "#runtime/execution/code-protocol.ts"
 import type * as BunPlatform from "#runtime/platform/bun.ts"
 import type * as NodePlatform from "#runtime/platform/node.ts"
 
@@ -63,6 +64,9 @@ export interface Platform {
   // Client API rule 31: pings the request's WebSocket, or cuts it off when the last ping got no pong, and says whether it
   // is still taken for alive. Bun sets no TCP keepalive, so this finds a vanished peer on both runtimes.
   readonly heartbeat: (request: HttpServerRequest) => boolean
+  // Code execution design note rule 3: a supervisor's sandbox Workers. The pool's module and the WebAssembly its Workers
+  // load stay unloaded until a command runs code. A test passes faults to start misbehaving Workers first.
+  readonly lazyCodeWorker: (faults?: readonly URL[]) => Promise<CodeWorkerPool>
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.

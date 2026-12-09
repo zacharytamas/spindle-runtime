@@ -23,6 +23,11 @@ export { processAlive } from "#runtime/platform/process-alive.ts"
 
 export const processId = process.pid
 
+export const lazyCodeWorker: Platform["lazyCodeWorker"] = async (faults) => {
+  const { codeWorkerPool } = await import("#runtime/platform/code-worker-host.ts")
+  return codeWorkerPool(faults)
+}
+
 // Node 23 and early Node 24 lack import.meta.main. With --eval, argv[1] is user input, not an entry path.
 export const isMain = (meta: ImportMeta): boolean => {
   if (meta.main !== undefined) {
