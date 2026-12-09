@@ -13,7 +13,7 @@ export const Serving = Context.Reference<boolean>("spindle/Serving", { defaultVa
 const startedText = (micros: number) => new Date(Math.floor(micros / 1000)).toISOString()
 
 // Rule 2: a refused command names the server's pid and start time.
-export class ServerLeased extends Data.TaggedError("ServerLeased")<{
+class ServerLeased extends Data.TaggedError("ServerLeased")<{
   readonly pid: number
   readonly startedAt: number
 }> {
@@ -23,7 +23,7 @@ export class ServerLeased extends Data.TaggedError("ServerLeased")<{
 }
 
 // Rule 1: a server refuses a database on which another live process runs work.
-export class DatabaseHeld extends Data.TaggedError("DatabaseHeld")<{ readonly pid: number }> {
+class DatabaseHeld extends Data.TaggedError("DatabaseHeld")<{ readonly pid: number }> {
   override get message() {
     return `process ${this.pid} runs work on this database, so it cannot be served. Let that command finish, or stop it first.`
   }
@@ -33,7 +33,7 @@ export class DatabaseHeld extends Data.TaggedError("DatabaseHeld")<{ readonly pi
 // process's own, is not another live process: a row with this pid that this process did not write outlived its writer.
 const otherLive = (pid: number) => (pid > 0 && pid !== processId ? processAlive(pid) : Effect.succeed(false))
 
-export const liveLease = (sql: SqlClient) =>
+const liveLease = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [lease] = yield* sql<{ pid: number; started_at: number }>`SELECT pid, started_at FROM server_lease`
     return lease !== undefined && (yield* otherLive(lease.pid)) ? lease : undefined
