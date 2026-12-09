@@ -1,4 +1,6 @@
-import { Effect, Predicate } from "effect"
+import type { AgentDefinition } from "@standardagents/spec"
+import { Effect, Exit, Predicate } from "effect"
+import { validatedArguments } from "#runtime/execution/assemble.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { type EnvRecord, type Learned, newSecrets, recording, type Secrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
@@ -9,7 +11,9 @@ import {
   type DeclaredTurn,
   isDeclaredAgent,
   isDeclaredPrompt,
+  isLoaded,
   type Loaded,
+  lookup,
   lookupCallable,
   resolveAssignedRaw,
 } from "#runtime/execution/turn.ts"
@@ -31,6 +35,9 @@ export interface Facts {
   readonly learning: ReadonlyArray<Contribution>
   // A stored name may be any spelling the registry assigns to its definition, such as `/assistant` for `assistant`.
   readonly assigned: (kind: "agent" | "prompt", name: string) => string
+  // Client API design note rule 15 (B9): the creatable set, by the id a create names. Startup validated {} once as each
+  // agent's side A arguments, and that result decides acceptance alone. A root stores the {} its caller gave.
+  readonly creatable: ReadonlyMap<string, Loaded<AgentDefinition, "agent">>
 }
 
 const keyOf = ({ agentId, handoffEntry }: Identity) =>
@@ -95,6 +102,34 @@ const identityFacts = Effect.fnUntraced(function* () {
   return facts
 })
 
+// Agents section 1: a side's backing, or undefined for a side that names none, which validation reports.
+export const backingOf = (side: AgentDefinition["sideA"]) =>
+  side.human === true
+    ? "human"
+    : typeof side.prompt === "string"
+      ? "prompt"
+      : typeof side.handler === "string"
+        ? "handler"
+        : undefined
+
+const acceptsEmpty = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition, "agent">) {
+  const name = agent.value.sideA.prompt
+  const prompt = typeof name === "string" ? yield* lookup("prompt", name, agent) : undefined
+  return prompt === undefined || Exit.isSuccess(yield* Effect.exit(validatedArguments(prompt, {})))
+})
+
+// Rule 15 (Client API section 5 item 6): every local agent and each packed package's entry agents whose side A accepts {}.
+const creatableFacts = Effect.fnUntraced(function* () {
+  const creatable = new Map<string, Loaded<AgentDefinition, "agent">>()
+  for (const agent of (yield* Registry).definitions) {
+    if (!isDeclaredAgent(agent) || !isLoaded(agent, "agent")) continue
+    if (backingOf(agent.value.sideA) === undefined || backingOf(agent.value.sideB) === undefined) continue
+    if (agent.package !== undefined && !agent.package.entryAgents.includes(agent.name)) continue
+    if (!creatable.has(agent.qualifiedName) && (yield* acceptsEmpty(agent))) creatable.set(agent.qualifiedName, agent)
+  }
+  return creatable
+})
+
 // Rules 27 and 28: the registry's configuration and facts, read once, outside SQLite, before any transaction. The facts
 // read through the snapshot, so a name read only while they are computed joins it. Their span reports how long startup
 // spent running definition code, which nothing limits.
@@ -104,9 +139,16 @@ export const configured = Effect.fn("configured")(function* (
   const configuration = yield* takeSnapshot(base.definitions)
   const assigned = (kind: "agent" | "prompt", name: string) =>
     resolveAssignedRaw(base, kind, name)?.qualifiedName ?? name
-  const startup = { ...base, configuration, facts: { identities: new Map(), learning: [], assigned } }
+  const startup = {
+    ...base,
+    configuration,
+    facts: { identities: new Map(), learning: [], assigned, creatable: new Map() },
+  }
   const facts = yield* Effect.provideService(
-    Effect.all({ identities: identityFacts(), learning: registryContributions() }, { concurrency: 1 }),
+    Effect.all(
+      { identities: identityFacts(), learning: registryContributions(), creatable: creatableFacts() },
+      { concurrency: 1 },
+    ),
     Registry,
     startup,
   )
