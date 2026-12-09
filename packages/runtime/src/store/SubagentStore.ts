@@ -181,6 +181,35 @@ const registryRows = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
     (rows) => rows.map(toRow),
   )
 
+// The registry facts a message read fills from, as the registry or a captured stream frame holds them.
+export type ChildFacts = Pick<
+  RawRow,
+  | "relationship"
+  | "agent"
+  | "title"
+  | "description"
+  | "blocking"
+  | "thread_name"
+  | "spawn_group_id"
+  | "status_text"
+  | "run_state"
+  | "terminated_at"
+  | "session_id"
+  | "session_due"
+>
+
+// Design note rule 24: the eight fields a read fills for a message that names a child.
+export const subagentFields = (row: ChildFacts) => ({
+  subagent_relationship: text(row.relationship),
+  subagent_name: text(row.agent),
+  subagent_title: text(row.title),
+  subagent_description: text(row.description),
+  subagent_status: statusOf({ ...row, status_text: text(row.status_text) }),
+  subagent_blocking: row.blocking === 1,
+  subagent_thread_name: text(row.thread_name),
+  subagent_spawn_group_id: row.spawn_group_id,
+})
+
 // Design note rule 24: a message stores only subagent_id, and every read fills the other eight fields from the
 // registry, so a hook's values for them never reach a reader.
 export const projected = (sql: SqlClient) =>
@@ -196,17 +225,7 @@ export const projected = (sql: SqlClient) =>
       if (!row) {
         return message
       }
-      return {
-        ...message,
-        subagent_relationship: row.relationship,
-        subagent_name: row.agent,
-        subagent_title: row.title,
-        subagent_description: row.description,
-        subagent_status: statusOf(row),
-        subagent_blocking: row.blocking === 1,
-        subagent_thread_name: row.thread_name,
-        subagent_spawn_group_id: row.spawn_group_id,
-      }
+      return { ...message, ...subagentFields(row) }
     })
   })
 

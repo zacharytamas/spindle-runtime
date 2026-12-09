@@ -5,11 +5,12 @@ import { isHook } from "#runtime/execution/hooks.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { microseconds, milliseconds } from "#runtime/server/time.ts"
-import { setWatched } from "#runtime/store/capture.ts"
+import { childFrameColumns, childOf, setWatched } from "#runtime/store/capture.ts"
+import type { ChildFrame } from "#runtime/store/capture.ts"
 import { onCommit } from "#runtime/store/database.ts"
 import { messageColumns, runReasonColumn, toMessage, toStatus } from "#runtime/store/schema.ts"
 import type { MessageRow, ThreadRow } from "#runtime/store/schema.ts"
-import { projected } from "#runtime/store/SubagentStore.ts"
+import { subagentFields } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API design note rules 30 and 33 to 36: one hub per server delivers captured changes and live frames to each
@@ -55,7 +56,8 @@ export interface Connection {
 type FrameRow = MessageRow & {
   readonly kind: "status" | "message" | "draft"
   readonly thread_id: string
-} & Pick<ThreadRow, "run_state" | "run_since" | "run_reason">
+} & Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
+  ChildFrame
 
 type BoundaryRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason" | "deleting_at">
 
@@ -83,21 +85,22 @@ const statusText = (project: Projector, { state, since, reason }: ThreadStatus) 
 export const statusFrame = (threadId: string, status: ThreadStatus) =>
   Effect.map(threadProjector(threadId), (project) => statusText(project, status))
 
-// Rule 34 and section 16.1 items 3, 4 and 8: a message record built as a read builds it at that change. A record whose
-// id holds a classified value is refused, as a read refuses its page, so no frame carries it.
-const messageFrame = (sql: SqlClient, row: FrameRow, project: Projector) =>
-  Effect.map(projected(sql)([toMessage(row)]), ([labeled]): Frame | undefined => {
-    const data = labeled && project.message(labeled)
-    if (data === undefined) {
-      return undefined
-    }
-    const frame = { type: "message_data", message_id: data.id, depth: data.depth, data }
-    return { kind: row.kind, message: data, text: JSON.stringify(frame) }
-  })
+// Rule 34 and section 16.1 items 3, 4 and 8: a message record built as a read builds it, with the child facts captured
+// at that change. A record whose id holds a classified value is refused, as a read refuses its page, so no frame
+// carries it.
+const messageFrame = (row: FrameRow, project: Projector): Frame | undefined => {
+  const child = childOf(row)
+  const data = project.message(child ? { ...toMessage(row), ...subagentFields(child) } : toMessage(row))
+  if (data === undefined) {
+    return undefined
+  }
+  const frame = { type: "message_data", message_id: data.id, depth: data.depth, data }
+  return { kind: row.kind, message: data, text: JSON.stringify(frame) }
+}
 
 // One drain projects each thread's frames with the secret set it read once. A frame that cannot be built is skipped and
 // the rest still go out (section 16.2 item 9).
-const framesOf = (sql: SqlClient) => {
+const framesOf = () => {
   const projectors = new Map<string, Projector>()
   const projectorOf = (threadId: string) => {
     const known = projectors.get(threadId)
@@ -109,7 +112,7 @@ const framesOf = (sql: SqlClient) => {
     Effect.flatMap(projectorOf(row.thread_id), (project) =>
       row.kind === "status"
         ? Effect.succeed<Frame | undefined>({ kind: "status", text: statusText(project, toStatus(row)) })
-        : messageFrame(sql, row, project),
+        : Effect.sync(() => messageFrame(row, project)),
     ).pipe(
       Effect.catch(() => Effect.as(Effect.logWarning("the stream hub could not build a frame"), undefined)),
       Effect.catchDefect(() => Effect.as(Effect.logWarning("a stream frame held a classified identifier"), undefined)),
@@ -119,7 +122,7 @@ const framesOf = (sql: SqlClient) => {
 const readFrames = (sql: SqlClient) =>
   Effect.gen(function* () {
     const rows = yield* sql<FrameRow>`SELECT kind, thread_id, ${sql.literal(messageColumns)}, run_state, run_since,
-      ${sql.literal(runReasonColumn)} FROM temp.frames ORDER BY seq`
+      ${sql.literal(runReasonColumn)}, ${sql.literal(childFrameColumns)} FROM temp.frames ORDER BY seq`
     if (rows.length > 0) {
       yield* sql`DELETE FROM temp.frames`
     }
@@ -154,7 +157,7 @@ export const makeHub = (createHooked: boolean) => {
           concurrency: 1,
         }),
       )
-      const frameOf = framesOf(sql)
+      const frameOf = framesOf()
       for (const row of rows) {
         const frame = yield* frameOf(row)
         if (frame !== undefined) {

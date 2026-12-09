@@ -48,6 +48,46 @@ describe("durable stream capture", () => {
   )
 
   streamTest(
+    "delivers two edits of a child's message with the child's status at each edit",
+    Effect.gen(function* () {
+      const { sql, subscribe } = yield* frameServer()
+      yield* sql`INSERT INTO threads (id, agent_id, parent_id, arguments, created_at)
+        VALUES ('child', 'sample/labeled', 'mine', '{}', 1)`
+      yield* sql`INSERT INTO subagents ${sql.insert({
+        reference: "child",
+        side: "a",
+        relationship: "helper",
+        agent: "sample/labeled",
+        description: "helps",
+        blocking: 0,
+        thread_name: "helper",
+        parent_communication: "implicit",
+      })}`
+      yield* insertMessage(sql, "reported")
+      yield* sql`UPDATE messages SET subagent_id='child' WHERE id='reported'`
+      const peer = yield* subscribe()
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE messages SET content='before review' WHERE id='reported'`
+          yield* sql`UPDATE subagents SET status_text='reviewing' WHERE reference='child'`
+          yield* sql`UPDATE messages SET content='after review' WHERE id='reported'`
+        }),
+      )
+      for (const [content, status] of [
+        ["before review", "idle"],
+        ["after review", "reviewing"],
+      ]) {
+        expect(yield* messageFrame(peer, "reported")).toMatchObject({
+          content,
+          subagent_id: "child",
+          subagent_name: "sample/labeled",
+          subagent_status: status,
+        })
+      }
+    }),
+  )
+
+  streamTest(
     "delivers only the committed message across a rolled-back write",
     Effect.gen(function* () {
       const { sql, subscribe } = yield* frameServer()

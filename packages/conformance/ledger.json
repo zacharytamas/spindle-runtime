@@ -3934,7 +3934,8 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > matches GET messages including decoded attachments, boolean silent and persisted reasoning on both subscriptions",
-			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId"
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers two edits of a child's message with the child's status at each edit"
 		],
 		"reason": ""
 	},
