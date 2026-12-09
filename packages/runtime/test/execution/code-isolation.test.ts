@@ -160,6 +160,23 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("maps a parse error across whitespace that TypeScript erasure rewrote", () =>
+    withCodeState(async (state) => {
+      const source = [
+        "enum Color {",
+        " Red,",
+        " Blue",
+        "}",
+        "namespace Palette { export const blue = Color.Blue }",
+        "interface Box<T> { value:T }",
+        "export default 1;",
+        "    export                default 2;",
+      ].join("\n")
+      const result = await state.runCode(source, { filename: "input.ts" })
+      expect(result).toMatchObject({ status: "link_error", error: { filename: "input.ts", line: 8, column: 27 } })
+    }),
+  )
+
   it.effect("reports the original syntax location for TypeScript passed as JavaScript", () =>
     withCodeState(async (state) => {
       const result = await state.runCode("// first line\nconst x: number = 7\nexport default x", {

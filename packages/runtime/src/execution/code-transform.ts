@@ -28,12 +28,36 @@ const decodeSegment = (segment: string) => {
   return fields
 }
 
+const BLANK = /\s/u
+
+// The column in the original line that the generated text from a segment to the error reaches. Amaro may rewrite the
+// whitespace between tokens, so only non-blank characters are matched, and a mismatch keeps the segment's column.
+const walk = (source: string, from: number, between: string) => {
+  let at = from
+  const skipBlanks = () => {
+    while (at < source.length && BLANK.test(source.charAt(at))) {
+      at++
+    }
+  }
+  for (const char of between) {
+    if (BLANK.test(char)) {
+      continue
+    }
+    skipBlanks()
+    if (source.charAt(at) !== char) {
+      return from
+    }
+    at++
+  }
+  skipBlanks()
+  return at
+}
+
 // Rule 10: maps a 1-based line and 0-based column of the erased JavaScript back to the TypeScript the caller wrote.
-const original = (mappings: string, line: number, column: number) => {
+const original = (erased: { code: string; mappings: string; source: string }, line: number, column: number) => {
   const state = [0, 0, 0, 0]
-  let found: { line: number; column: number } | undefined
-  const lines = mappings.split(";")
-  for (const [index, text] of lines.entries()) {
+  let found: { line: number; column: number; generated: number } | undefined
+  for (const [index, text] of erased.mappings.split(";").entries()) {
     state[0] = 0
     for (const segment of text.split(",").filter(Boolean)) {
       const fields = decodeSegment(segment)
@@ -42,14 +66,19 @@ const original = (mappings: string, line: number, column: number) => {
       }
       const [generated = 0, , sourceLine = 0, sourceColumn = 0] = state
       if (index === line - 1 && fields.length >= 4 && generated <= column) {
-        found = { line: sourceLine + 1, column: sourceColumn + column - generated }
+        found = { line: sourceLine + 1, column: sourceColumn, generated }
       }
     }
     if (index === line - 1) {
-      return found
+      break
     }
   }
-  return undefined
+  if (found === undefined) {
+    return undefined
+  }
+  const between = (erased.code.split("\n")[line - 1] ?? "").slice(found.generated, column)
+  const sourceLine = erased.source.split("\n")[found.line - 1] ?? ""
+  return { line: found.line, column: walk(sourceLine, found.column, between) }
 }
 
 const syntaxError = (message: string, filename: string, at?: { line: number; column: number }): CodeExecutionError => ({
@@ -65,7 +94,7 @@ const erase = (source: string, filename: string) => {
     const { code, map } = transformSync(source, { mode: "transform", sourceMap: true, filename })
     const parsed: unknown = map === undefined ? undefined : JSON.parse(map)
     const mappings = Predicate.isObject(parsed) ? Reflect.get(parsed, "mappings") : undefined
-    return { code, mappings: typeof mappings === "string" ? mappings : "" }
+    return { code, source, mappings: typeof mappings === "string" ? mappings : "" }
   } catch (error) {
     const read = (key: string): unknown => (Predicate.isObject(error) ? Reflect.get(error, key) : undefined)
     const line = read("startLine")
@@ -86,7 +115,7 @@ export const prepareSource = (
   language: "typescript" | "javascript",
   filename: string,
 ): { readonly code: string } | CodeExecutionError => {
-  const erased = language === "typescript" ? erase(source, filename) : { code: source, mappings: undefined }
+  const erased = language === "typescript" ? erase(source, filename) : { code: source }
   if (!("code" in erased)) {
     return erased
   }
@@ -99,7 +128,7 @@ export const prepareSource = (
     const column = Predicate.isObject(loc) ? Reflect.get(loc, "column") : undefined
     const at = typeof line === "number" && typeof column === "number" ? { line, column } : undefined
     const message = describeCause(error, "Invalid JavaScript syntax").replace(ACORN_LOCATION, "")
-    const mapped = at && erased.mappings !== undefined ? original(erased.mappings, at.line, at.column) : at
+    const mapped = at && "source" in erased ? original(erased, at.line, at.column) : at
     return syntaxError(message, filename, mapped)
   }
 }
