@@ -87,20 +87,23 @@ const clientPath = (threadId: string, raw: ReadonlyArray<string> | undefined): T
   return { kind: "thread", threadId, segments: [name, ...segments] }
 }
 
+const rawFor = (method: string, head: string | undefined) =>
+  head === "fs" || (method === "DELETE" && head === "messages")
+
 // Rule 4: the pathname of the WHATWG parse, below {prefix}/threads/. The first segment is the thread id. Nothing after
 // it is M5's thread read (segments undefined), and "{id}/" is the endpoint path "/". An empty segment is refused, except
-// one trailing empty segment, which is dropped. A path whose parse or raw target starts with messages or fs is
-// clientPath's.
-export const threadPath = (pathname: string, prefix: string, target = pathname): ThreadPath => {
+// one trailing empty segment, which is dropped. A raw fs path (even one that normalizes to the bare thread URL) and a
+// DELETE messages path use clientPath before normalization.
+export const threadPath = (pathname: string, prefix: string, target = pathname, method = ""): ThreadPath => {
   const base = `${prefix}/threads/`
   if (!pathname.startsWith(base)) return { kind: "outside" }
   const [id = "", ...rest] = pathname.slice(base.length).split("/")
   const threadId = decoded(id)
   if (threadId === undefined || threadId === "") return { kind: "invalid" }
-  if (rest.length === 0) return { kind: "thread", threadId, segments: undefined }
   const raw = rawRest(target, prefix)
   const rawHead = decodedOnce(raw?.[0] ?? "") ?? ""
-  if (CLIENT_HEADS.includes(rest[0] ?? "") || CLIENT_HEADS.includes(rawHead)) return clientPath(threadId, raw)
+  if (rawFor(method, rest[0]) || rawFor(method, rawHead)) return clientPath(threadId, raw)
+  if (rest.length === 0) return { kind: "thread", threadId, segments: undefined }
   if (rest.at(-1) === "") rest.pop()
   const segments = rest.map((segment) => (segment === "" ? undefined : decoded(segment)))
   if (!everyIndex(segments, (segment) => segment !== undefined)) return { kind: "invalid" }

@@ -97,6 +97,8 @@ describe("client file read", () => {
       const kept = yield* raw("fs/entry")
       expect([kept.status, yield* text(kept)]).toEqual([200, "entry"])
       for (const path of [
+        "fs/..",
+        "fs/%2e%2e",
         "fs/nest/../entry",
         "fs/nest/%2e%2e/entry",
         "fs/nest/%2E%2e/entry",

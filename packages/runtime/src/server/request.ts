@@ -76,7 +76,7 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
   Effect.gen(function* () {
     const url = urlOf(request)
     if (url === undefined) return yield* new Refused({ code: "invalid_path" })
-    const path = threadPath(url.pathname, prefix, request.originalUrl)
+    const path = threadPath(url.pathname, prefix, request.originalUrl, request.method)
     if (path.kind === "outside") return yield* new Refused({ code: "route_not_found" })
     if (path.kind === "invalid") return yield* new Refused({ code: "invalid_path" })
     // Rule 2 and Client API design note rule 5: a reserved path takes a runtime route or none, before any package route.

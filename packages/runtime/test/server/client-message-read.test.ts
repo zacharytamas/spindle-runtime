@@ -182,4 +182,15 @@ describe("client message read", () => {
       expect(yield* page()).toEqual(pageOf(["last"]))
     }).pipe(Effect.provide(appLayer())),
   )
+
+  it.effect("keeps URL normalization on GET messages when dot segments surround messages", () =>
+    Effect.gen(function* () {
+      const { id, raw } = yield* client()
+      yield* insert(id, "kept")
+      for (const path of ["./messages", "messages/."]) {
+        const r = yield* raw(path)
+        expect.soft([r.status, yield* json(r)], path).toEqual([200, pageOf(["kept"])])
+      }
+    }).pipe(Effect.provide(appLayer())),
+  )
 })
