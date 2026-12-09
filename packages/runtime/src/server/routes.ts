@@ -4,7 +4,10 @@ import { bestRoute, type Route, type Segment } from "#runtime/server/match.ts"
 // Client API design note rules 5 and 6, server rule 2: the runtime's routes below {prefix}/threads/{threadId}. Every one
 // is authenticated (Client API section 3.1 item 1).
 
-export type RuntimeRoute = Route & { readonly access: "authenticated"; readonly runtime: "variables" | "thread" }
+export type RuntimeRoute = Route & {
+  readonly access: "authenticated"
+  readonly runtime: "variables" | "thread" | "update"
+}
 
 // Runtime section 7.5: the bootstrap's GET and POST of variables/[].
 const VARIABLES: ReadonlyArray<RuntimeRoute> = ["GET", "POST"].map((method) => ({
@@ -20,6 +23,17 @@ const VARIABLES: ReadonlyArray<RuntimeRoute> = ["GET", "POST"].map((method) => (
 
 // Client API section 8: GET {prefix}/threads/{threadId}, the thread itself, with no endpoint path.
 const THREAD: RuntimeRoute = { method: "GET", pattern: [], key: "GET", access: "authenticated", runtime: "thread" }
+// Client API section 9: PATCH {prefix}/threads/{threadId}.
+const UPDATE: RuntimeRoute = { method: "PATCH", pattern: [], key: "PATCH", access: "authenticated", runtime: "update" }
+
+// Client API sections 5 and 6: the routes directly below {prefix}, outside any thread. Each is authenticated.
+const CLIENT = { "GET agents": "agents", "POST threads": "create" } as const
+export type ClientRoute = (typeof CLIENT)[keyof typeof CLIENT]
+export const clientRoute = (method: string, pathname: string, prefix: string): ClientRoute | undefined => {
+  if (!pathname.startsWith(`${prefix}/`)) return undefined
+  const key = `${method} ${pathname.slice(prefix.length + 1)}`
+  return Object.hasOwn(CLIENT, key) ? CLIENT[key as keyof typeof CLIENT] : undefined
+}
 
 const isStatic = (segment: Segment | undefined, texts: ReadonlyArray<string>) =>
   segment?.kind === "static" && texts.includes(segment.text)
@@ -44,7 +58,10 @@ export const dispatch = (
   segments: ReadonlyArray<string> | undefined,
   endpoints: ReadonlyArray<Endpoint>,
 ) => {
-  if (segments === undefined) return method === "GET" ? { route: THREAD, params: {} } : undefined
+  if (segments === undefined) {
+    const route = [THREAD, UPDATE].find((candidate) => candidate.method === method)
+    return route && { route, params: {} }
+  }
   const runtime = bestRoute<Endpoint | RuntimeRoute>(VARIABLES, method, segments)
   if (runtime !== undefined) return runtime
   const path = segments.map((text): Segment => ({ kind: "static", text }))

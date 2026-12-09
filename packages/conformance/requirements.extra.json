@@ -2198,5 +2198,11 @@
     "section": "3. Execution Semantics",
     "level": "MAY",
     "text": "Effect execution is runtime-managed and may occur after the invoking conversation has completed."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "5. Listing Agents",
+    "level": "MUST",
+    "text": "The caller's **creatable set** is every agent for which the caller may create a thread (§6). Of a [packed](/0.2.0/distribution/packaging) package's agents, only its entry agents are in it. A non-primary agent is in it."
   }
 ]
