@@ -70,10 +70,15 @@ const firstPages = (size: number) =>
       CASE k%4 WHEN 0 THEN 'key:operator' WHEN 1 THEN 'key:operator' ELSE 'key:owner-'||k END,
       '{}',k,CASE WHEN k>${size * 0.4} THEN k END FROM n`
       const costs: number[] = []
-      for (const level of ["admin", "owner"] as const) {
+      const levels = ["admin", "owner"] as const
+      // Bun leaves an EXPLAIN QUERY PLAN statement in progress, which refuses a later VACUUM, so every snapshot comes first.
+      for (const level of levels) {
+        yield* scope(level)
+        yield* sql`VACUUM INTO ${file + "-" + level}`
+      }
+      for (const level of levels) {
         yield* scope(level)
         const snapshot = file + "-" + level
-        yield* sql`VACUUM INTO ${snapshot}`
         for (const agent of [false, true]) {
           reads.length = 0
           const result = yield* page("?limit=3" + (agent ? "&agent_id=assistant" : ""))
