@@ -99,12 +99,9 @@ const withoutStrings = (line: string) =>
 
 const indent = (line: string) => line.length - line.trimStart().length
 
-// The expression around a line: back to the bracket that holds it, and on until the brackets close again. Twelve lines
-// before it are context, where a handle or a target thread is usually named.
-const expressionAround = (lines: readonly string[], index: number) => {
-  let start = index
+const openingBracketLine = (lines: readonly string[], index: number) => {
   let depth = 0
-  search: for (let i = index - 1; i >= Math.max(0, index - 15); i--) {
+  for (let i = index - 1; i >= Math.max(0, index - 15); i--) {
     const text = withoutStrings(lines[i] ?? "")
     for (let c = text.length - 1; c >= 0; c--) {
       const ch = text[c]
@@ -112,13 +109,19 @@ const expressionAround = (lines: readonly string[], index: number) => {
         depth++
       } else if (ch === "(" || ch === "[" || ch === "{") {
         if (depth === 0) {
-          start = i
-          break search
+          return i
         }
         depth--
       }
     }
   }
+  return index
+}
+
+// The expression around a line: back to the bracket that holds it, and on until the brackets close again. Twelve lines
+// before it are context, where a handle or a target thread is usually named.
+const expressionAround = (lines: readonly string[], index: number) => {
+  const start = openingBracketLine(lines, index)
   let open = 0
   let end = index
   for (let i = start; i < Math.min(lines.length, index + 15); i++) {
