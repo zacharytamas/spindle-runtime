@@ -53,4 +53,5 @@ describe("deletion fence", () => {
   refuses("queued claim", ({ id, runs }) => runs.claim(id, claim))
   refuses("effect claim", ({ id, runs }) => runs.claimEffect(id, claim))
   refuses("wake claim", ({ id, runs }) => runs.claimStart(id, claim))
+  refuses("tag update", ({ id, threads }) => threads.setTags(id, ["late"]))
 })

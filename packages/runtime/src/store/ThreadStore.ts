@@ -247,9 +247,10 @@ export const makeThreadStore = (db: Database) => {
       unyielding,
     ),
 
-    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one. The answer is
-    // the row as written, so a handoff that changed it since it was read shows. A failure of within, which reads that
-    // row in the transaction, rolls the tags back (rule 13).
+    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one, but never on a
+    // thread a deletion marked (rule 26), which rolls the update back. The answer is the row as written, so a handoff
+    // that changed it since it was read shows. A failure of within, which reads that row in the transaction, rolls the
+    // tags back (rule 13).
     setTags: Effect.fn("ThreadStore.setTags")(
       function* <E = never, R = never>(
         threadId: string,
@@ -259,6 +260,9 @@ export const makeThreadStore = (db: Database) => {
         const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
           WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
         const thread = toThread(yield* requireThread(threadId, rows))
+        if (thread.deletingAt !== null) {
+          return yield* new ThreadDeleting({ threadId, deletingAt: thread.deletingAt })
+        }
         if (within) {
           yield* within(thread)
         }

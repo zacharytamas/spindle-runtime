@@ -154,7 +154,7 @@ Kept in memory, each bounded by what is live (server rule 24):
     - A handshake checks `deleting_at` in its rule 6 lookup and answers 404 when it is set. A slot reserved after the deletion read the slot set makes that lookup after the mark committed, so it can never open on a marked thread.
     - The cancel is a held one: each run's signal aborts, and its settlement waits for its user code to return. The control poll leaves such a run to the deletion's wait, although the mark already settled its row.
 
-    A marked thread is also terminated, so the fence answers a write to it as a terminated thread's write, and refuses the writes a terminated thread still takes (decision 3 and a closing handle's insert). `ThreadDeleting` answers only where no termination applies: a child create under a marked parent, and a claim of a row that carries a mark. A client send to a marked thread answers 423, and in-process code sees the termination.
+    A marked thread is also terminated, so the fence answers a write to it as a terminated thread's write, and refuses the writes a terminated thread still takes (decision 3 and a closing handle's insert). `ThreadDeleting` answers only where no termination applies: a child create under a marked parent, and a claim of a row that carries a mark. A client send or tag update to a marked thread answers 423, and in-process code sees the termination.
 27. **Purge and answer** (B10). The purge runs in batches, one thread per transaction:
     - Each batch deletes a thread's messages, files, values, and environment rows, and the waits whose origin is in the set.
     - A wait that an outside parent owns stays, with the tombstone below, and so does any answer the child committed (`blocking.ts`).

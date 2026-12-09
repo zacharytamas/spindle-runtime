@@ -322,7 +322,11 @@ const runtime = (
     }
     case "update": {
       return threadUpdate(thread.id, bytes).pipe(
-        Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
+        Effect.catchTags({
+          ThreadNotFound: () => Effect.fail(new Refused({ code: "thread_not_found" })),
+          // Client API design note rule 26: a marked thread answers as a client send to it does.
+          ThreadDeleting: () => Effect.fail(new Refused({ code: "thread_terminated" })),
+        }),
       )
     }
     case "variables": {
