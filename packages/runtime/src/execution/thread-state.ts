@@ -23,6 +23,7 @@ import { relayedMessage } from "#runtime/execution/crossing-files.ts"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import { decideOn, decisionCaller } from "#runtime/execution/decide.ts"
 import { effectMethods } from "#runtime/execution/effect-schedule.ts"
+import { emitEvent } from "#runtime/execution/emit.ts"
 import { learnRow, loadThreadSecrets, lookupEnv, newSecrets, recordSecret } from "#runtime/execution/env.ts"
 import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { Execution } from "#runtime/execution/Execution.ts"
@@ -413,7 +414,21 @@ const stateBridge = (state: StateContext) => {
   const read = <A, E>(effect: Effect.Effect<A, E, Registry | Stores>) => run(afterRead(state.thread.id, origin, effect))
   // Review finding 9: a relayed handle's writes go through a control bound once to its authority.
   const relayed = authority && state.control.relayed(authority)
-  return { check, origin, ownOrigin, relayed, run, read, runSync, runPromise, signal, gateNow, awaitGate, authority }
+  return {
+    check,
+    expired,
+    origin,
+    ownOrigin,
+    relayed,
+    run,
+    read,
+    runSync,
+    runPromise,
+    signal,
+    gateNow,
+    awaitGate,
+    authority,
+  }
 }
 
 type Bridge = ReturnType<typeof stateBridge>
@@ -1001,7 +1016,7 @@ const treeMembers = (state: StateContext, bridge: Bridge) => {
 // The members that act on the thread's session, its queue of agents, and its status.
 const sessionMembers = (
   state: StateContext,
-  { run, read, check, origin, relayed }: Bridge,
+  { run, read, check, expired, origin, relayed }: Bridge,
 ): Pick<ThreadState, "runAgent" | "stopSession" | "emit" | "user" | "status"> => ({
   runAgent: async (name) => {
     if (typeof name !== "string" || !name.length) {
@@ -1036,12 +1051,12 @@ const sessionMembers = (
     }
     state.execution.run.stopSession("state_stop_session", recorded)
   },
-  // No client connects to a thread before the Thread Client API in M6, so an event has no receiver.
-  emit: (event) => {
+  // Client API design note rule 38: synchronous, and screened by the hub at delivery.
+  emit: (eventType, data) => {
     check()
-    if (typeof event !== "string") {
-      throw new InvalidArguments({ message: "emit takes a string event name" })
-    }
+    const { thread, services, secrets, authority } = state
+    const emitter = { threadId: thread.id, services, live: secrets.values, authority, ended: () => !!expired() }
+    emitEvent(emitter, eventType, data)
   },
   user: () => run(Effect.succeed(null)),
   status: () => read(relayed?.status ?? state.control.status),
