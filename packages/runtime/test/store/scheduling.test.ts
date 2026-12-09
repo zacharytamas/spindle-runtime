@@ -96,6 +96,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         holderOf: runs.holderOf(id),
         owned: runs.owned(claim.holder),
         settle: runs.settle(id, claim, { state: "idle", reason: "aborted" }, { continueIfQueued: false, closing: "" }),
+        stop: runs.stop(id, { at: 2n ** 62n, late: () => "late" as const }),
         claim: runs.claim(id, claim),
         pruneHolders: runs.pruneHolders(),
         recoverLost: runs.recoverLost(id),

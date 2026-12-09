@@ -40,6 +40,7 @@ const toHuman = new Set(["stop_tool", "stop_on_response", "max_side_steps", "for
 
 const settledAs = {
   terminated: { status: "idle", reason: "aborted" },
+  stopped: { status: "idle", reason: "aborted_by_user" },
   superseded: { status: "failed", reason: "execution_lost" },
   capped: { status: "idle", reason: "max_total_steps" },
 } as const satisfies Record<string, End>

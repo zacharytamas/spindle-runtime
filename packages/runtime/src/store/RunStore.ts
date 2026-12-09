@@ -74,6 +74,9 @@ type Recovery =
 // All connections in this process can observe claims held by its supervisors.
 const localHolders = new Set<string>()
 
+// Client API section 15 item 2: the outcome of a run that a stop names.
+const STOPPED = { type: "settle", state: "idle", reason: "aborted_by_user" } as const
+
 export type SessionAction = "session_stop" | "session_fail" | "state_stop_session" | "max_session_turns"
 const sessionActions = new Set<string>(["session_stop", "session_fail", "state_stop_session", "max_session_turns"])
 const failures = new Set<string>(["step_error", "fatal_error", "execution_lost"])
@@ -175,7 +178,7 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
   return Effect.as(
     sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
       start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
-      run_since = ${status.since}, holder_id = NULL, flow_id = NULL WHERE id = ${threadId}`,
+      run_since = ${status.since}, holder_id = NULL, flow_id = NULL, stop_flow = NULL WHERE id = ${threadId}`,
     { session, failedStart, sessionId: row.session_id } satisfies Released,
   )
 }
@@ -493,17 +496,33 @@ export const makeRunStore = (db: Database) => {
       }
     })
 
-  // Rule 39: every settlement path runs this, so a delivery commits in the settlement that decides it.
+  // Client API design note rule 25: whether a committed stop names the settling flow.
+  const stopNamed = (threadId: string, flowId: string | null) =>
+    flowId === null
+      ? Effect.succeed(false)
+      : Effect.map(
+          sql<{ stop_flow: string | null }>`SELECT stop_flow FROM threads WHERE id = ${threadId}`,
+          ([row]) => row?.stop_flow === flowId,
+        )
+
+  // Rule 39: every settlement path runs this, so a delivery commits in the settlement that decides it. Client API design
+  // note rule 25: a stop that names the flow is read first and decides the effective outcome, idle with aborted_by_user,
+  // whatever the run proposed. The session's disposition, the repair, and the receipts all follow from that outcome.
   const settleWith = (
     threadId: string,
     row: RunRow,
-    event: Parameters<typeof transition>[1],
+    proposed: Parameters<typeof transition>[1],
     closing: string,
     tookEntry = false,
     direct?: DirectSettlement,
-    facts: SessionFacts = {},
+    proposedFacts: SessionFacts = {},
   ) =>
     Effect.gen(function* () {
+      const stopped = yield* stopNamed(threadId, row.flow_id)
+      const event = stopped ? STOPPED : proposed
+      const facts = stopped
+        ? { ...proposedFacts, sessionAction: undefined, startFailed: false, due: null }
+        : proposedFacts
       const now = yield* nowMicros
       if (!direct) {
         yield* closeCalls(threadId, row.flow_id, closing, now)
@@ -786,9 +805,12 @@ export const makeRunStore = (db: Database) => {
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
           return Predicate.isNotNullish(row?.terminated_at) ? ("terminated" as const) : ("superseded" as const)
         }
+        // Client API design note rule 25: a stopped flow never continues, and its queued work stays pending.
+        const stopped = yield* stopNamed(threadId, row.flow_id)
         // The check and the release share one transaction, so work queued after the last drain either keeps this
         // run going or finds the thread released and starts the next one.
         if (
+          !stopped &&
           options.continueIfQueued &&
           row.terminated_at === null &&
           (options.atCap || !options.settleOnly) &&
@@ -817,7 +839,7 @@ export const makeRunStore = (db: Database) => {
           options.direct,
           options,
         )
-        return "settled" as const
+        return stopped ? ("stopped" as const) : ("settled" as const)
       },
       sql.withTransaction,
       unyielding,
@@ -857,6 +879,26 @@ export const makeRunStore = (db: Database) => {
           }),
         )
       }).pipe(Effect.withSpan("RunStore.recoverLost"), bounded(deadline), unyielding),
+
+    // Client API design note rule 25: one transaction reads the run. With none in flight it writes nothing and returns
+    // null. Otherwise it names the run's flow in stop_flow, guarded on that flow still running, and returns the flow.
+    // Server rule 20: the deadline bounds the wait for the write lock, and no commit passes it.
+    stop: <L>(threadId: string, deadline: Deadline<L>) =>
+      Effect.gen(function* () {
+        const [row] = yield* sql<{
+          run_state: string
+          flow_id: string | null
+        }>`SELECT run_state, flow_id FROM threads WHERE id = ${threadId}`
+        if (row?.run_state !== "running" || row.flow_id === null) {
+          return null
+        }
+        yield* sql`UPDATE threads SET stop_flow = ${row.flow_id}
+          WHERE id = ${threadId} AND run_state = 'running' AND flow_id = ${row.flow_id}`
+        if (yield* pastDeadline(deadline)) {
+          return yield* Effect.fail(deadline.late())
+        }
+        return row.flow_id
+      }).pipe(sql.withTransaction, Effect.withSpan("RunStore.stop"), bounded(deadline), unyielding),
 
     recoverThread: Effect.fn("RunStore.recoverThread")(
       function* (threadId: string, force: boolean): Effect.fn.Return<Recovery, ThreadNotFound | SqlError> {
