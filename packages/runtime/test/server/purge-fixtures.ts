@@ -55,8 +55,17 @@ export const responseBody = Effect.fn(function* (response: Response, status: num
 })
 
 export const deleted = Effect.fn(function* (response: Response, ids: readonly string[]) {
-  const result = z.object({ deletedThreadIds: z.array(z.string()) }).parse(yield* responseBody(response, 200))
+  const result = z
+    .object({
+      success: z.literal(true),
+      threadId: z.string(),
+      deletedThreadIds: z.array(z.string()),
+      deletedCount: z.number(),
+    })
+    .parse(yield* responseBody(response, 200))
   expect(result.deletedThreadIds.toSorted()).toEqual(ids.toSorted())
+  expect(result.deletedCount).toBe(ids.length)
+  expect(result.deletedThreadIds).toContain(result.threadId)
 })
 
 export const gone = Effect.fn(function* (s: PurgeServer, id: string) {

@@ -1,26 +1,44 @@
 import { Effect, Semaphore } from "effect"
+import { beforeDeadline } from "#runtime/execution/deadline.ts"
 import { nowMicros, pastDeadline, requireThread, unyielding } from "#runtime/store/database.ts"
 import type { Database, Deadline } from "#runtime/store/database.ts"
 
 // Client API design note rule 26: one lock per tree root, held from a deletion's mark to its last transaction, so
 // deletions that intersect run one at a time. A root's entry lives only while a deletion holds or waits for it.
+// Only acquiring the lock is bounded by the deadline; once inside, the work enforces its own deadline so a committed
+// final purge is never discarded after commit.
 export const makeDeletionLocks = () => {
   const locks = new Map<string, { readonly semaphore: Semaphore.Semaphore; users: number }>()
-  return <A, E, R>(root: string, effect: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
-      const lock = locks.get(root) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 }
-      lock.users += 1
-      locks.set(root, lock)
-      return Effect.ensuring(
-        lock.semaphore.withPermits(1)(effect),
-        Effect.sync(() => {
-          lock.users -= 1
-          if (lock.users === 0) {
-            locks.delete(root)
-          }
-        }),
-      )
-    })
+  return <A, E, R, L = never>(root: string, effect: Effect.Effect<A, E, R>, deadline?: Deadline<L>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lock = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const entry = locks.get(root) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 }
+            entry.users += 1
+            locks.set(root, entry)
+            return entry
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              entry.users -= 1
+              if (entry.users === 0) {
+                locks.delete(root)
+              }
+            }),
+        )
+        const acquire = lock.semaphore.take(1)
+        const took =
+          deadline === undefined
+            ? Effect.as(acquire, undefined)
+            : Effect.flatMap(
+                beforeDeadline(acquire, deadline.at, () => Effect.asVoid(lock.semaphore.release(1))),
+                Effect.fromOption(deadline.late),
+              )
+        yield* Effect.acquireRelease(took, () => lock.semaphore.release(1))
+        return yield* effect
+      }),
+    )
 }
 
 // A deletion's recorded members, read inside its transaction. One that reaches the deadline fails, so it rolls back.
@@ -100,10 +118,13 @@ const finish = <L>({ sql }: Database, deletion: string, deadline: Deadline<L> | 
     yield* sql`DELETE FROM subagent_waits WHERE child IN (${gone})`
     yield* sql`DELETE FROM subagents WHERE reference IN (${gone})`
     yield* sql`DELETE FROM threads WHERE id IN (${gone})`
-    const answer = yield* recorded(sql, deletion, deadline)
+    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${deletion}`
     yield* sql`DELETE FROM deletion_members WHERE deletion = ${deletion}`
     yield* sql`DELETE FROM deletions WHERE deletion = ${deletion}`
-    return answer
+    if (deadline !== undefined && (yield* pastDeadline(deadline))) {
+      return yield* Effect.fail(deadline.late())
+    }
+    return rows.map((row) => row.thread)
   })
 
 export const deletionMarks = (db: Database) => {

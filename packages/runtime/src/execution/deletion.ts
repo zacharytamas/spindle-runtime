@@ -56,6 +56,10 @@ export const deleteTree = (
   flows: ReadonlyMap<string, Flow>,
 ) => {
   const locked = makeDeletionLocks()
+  const bounded = <A, E, R, L>(effect: Effect.Effect<A, E, R>, deadline: Deadline<L> | undefined) =>
+    deadline === undefined
+      ? effect
+      : Effect.flatMap(beforeDeadline(effect, deadline.at), Effect.fromOption(deadline.late))
   const run = <A, E, L>(
     threadId: string,
     { streams, deadline }: DeletionOptions<L>,
@@ -68,17 +72,19 @@ export const deleteTree = (
       for (const [id, at] of ended) {
         announceTerminated(runStore, id, at)
       }
-      yield* Effect.all([settleSet(flows, members), streams.quiesce(new Set(members))], {
-        concurrency: 2,
-        discard: true,
-      })
+      // Server rule 20: quiescence waits that end at or after the deadline answer late, keeping marks intact.
+      // The final purge enforces the deadline inside its transaction before commit so a committed deletion never
+      // turns into a timeout response (Client API §10 items 8-9).
+      yield* bounded(
+        Effect.all([settleSet(flows, members), streams.quiesce(new Set(members))], {
+          concurrency: 2,
+          discard: true,
+        }),
+        deadline,
+      )
       return yield* then(members)
     })
-    const marked = Effect.flatMap(threadStore.deletionRoot(threadId), (root) => locked(root, work))
-    // Server rule 20: waits that end at or after the deadline answer late too.
-    return deadline === undefined
-      ? marked
-      : Effect.flatMap(beforeDeadline(marked, deadline.at), Effect.fromOption(deadline.late))
+    return Effect.flatMap(bounded(threadStore.deletionRoot(threadId), deadline), (root) => locked(root, work, deadline))
   }
   return {
     markForDeletion: <L = never>(threadId: string, options: DeletionOptions<L>) =>

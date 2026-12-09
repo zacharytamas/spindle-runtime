@@ -1278,6 +1278,7 @@
 		"status": "covered",
 		"milestone": "M5",
 		"tests": [
+			"packages/runtime/test/execution/deletion-mark.test.ts > deletion mark > clears queued work and scheduled effects throughout the subtree and aborts every live tool",
 			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the owner delete a tree, closes its streams and returns 404 on every member route",
 			"packages/runtime/test/server/deletion-purge.test.ts > DELETE thread > lets the admin delete a tree, closes its streams and returns 404 on every member route"
 		],
