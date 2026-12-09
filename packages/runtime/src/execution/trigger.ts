@@ -3,7 +3,8 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { validatedArguments } from "#runtime/execution/assemble.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
-import { type Spawned, spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
+import { spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
+import type { Spawned } from "#runtime/execution/immediate.ts"
 import { rootParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
@@ -29,7 +30,7 @@ export interface RootOptions {
   // stored as given and never validated again.
   readonly admitted?: boolean
   readonly owner?: string | null | undefined
-  readonly tags?: ReadonlyArray<string> | undefined
+  readonly tags?: readonly string[] | undefined
   readonly env?: Readonly<Record<string, string>> | undefined
   // Server rule 20: a request's monotonic deadline, which ends the root's hooks and expires their handles.
   readonly deadline?: bigint | undefined
@@ -38,14 +39,18 @@ export interface RootOptions {
 // The agent a root is created for, after the checks every caller shares, with its arguments validated unless admitted.
 const rootAgent = Effect.fnUntraced(function* (agentId: string, args: Record<string, unknown>, admitted: boolean) {
   const rawAgent = yield* lookupRaw("agent", agentId, undefined)
-  if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
+  if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden") {
     return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
-  if (rawAgent && !isLoaded(rawAgent, "agent"))
+  }
+  if (rawAgent && !isLoaded(rawAgent, "agent")) {
     return yield* new SetupError({ message: `Agent ${agentId} is not a valid agent definition` })
+  }
   const agent = rawAgent
   if (!admitted && agent?.value.sideA?.prompt) {
     const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
-    if (prompt) yield* validatedArguments(prompt, args)
+    if (prompt) {
+      yield* validatedArguments(prompt, args)
+    }
   }
   return agent
 })
@@ -61,8 +66,9 @@ export const createThread = (
     const store = yield* ThreadStore
     const root: RootOptions = options instanceof Set ? { secrets: options } : options
     const parsed = toPlainObject(root.arguments ?? {})
-    if (Result.isFailure(parsed))
+    if (Result.isFailure(parsed)) {
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
+    }
     const args = parsed.success
     const agent = yield* rootAgent(agentId, args, root.admitted === true)
     // The request's env values are the creator's secrets, so every field and hook of the tree redacts them.
@@ -71,8 +77,10 @@ export const createThread = (
     // Rules 61 and 63: the immediate tree commits with the root, and starts after the root's own hook. Its fields redact
     // what the caller and the registry classify (review finding 6).
     const known = newSecrets(new Set(secrets))
-    if (agent !== undefined) yield* learnRegistrySecrets(known)
-    const spawned: Array<Spawned> = []
+    if (agent !== undefined) {
+      yield* learnRegistrySecrets(known)
+    }
+    const spawned: Spawned[] = []
     const spawn = (sql: SqlClient, id: string) =>
       agent === undefined
         ? Effect.void

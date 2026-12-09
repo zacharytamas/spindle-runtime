@@ -2,19 +2,13 @@ import type { AgentDefinition } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { creatableFacts } from "#runtime/execution/creatable.ts"
-import { type EnvRecord, type Learned, newSecrets, recording, type Secrets } from "#runtime/execution/env.ts"
+import { newSecrets, recording } from "#runtime/execution/env.ts"
+import type { EnvRecord, Learned, Secrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
-import { type Contribution, registryContributions } from "#runtime/execution/registry-secrets.ts"
-import {
-  type DeclaredAgent,
-  type DeclaredPrompt,
-  type DeclaredTurn,
-  isDeclaredAgent,
-  isDeclaredPrompt,
-  type Loaded,
-  lookupCallable,
-  resolveAssignedRaw,
-} from "#runtime/execution/turn.ts"
+import { registryContributions } from "#runtime/execution/registry-secrets.ts"
+import type { Contribution } from "#runtime/execution/registry-secrets.ts"
+import { isDeclaredAgent, isDeclaredPrompt, lookupCallable, resolveAssignedRaw } from "#runtime/execution/turn.ts"
+import type { DeclaredAgent, DeclaredPrompt, DeclaredTurn, Loaded } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { Identity } from "#runtime/store/database.ts"
 
@@ -23,14 +17,14 @@ import type { Identity } from "#runtime/store/database.ts"
 // it by, the sides that declared them, and the agent's env, which an env read through a handle resolves in (rule C18).
 export interface Declarations {
   readonly secrets: Pick<Secrets, "names" | "agentText" | "declaredText" | "values">
-  readonly learned: ReadonlyArray<Learned>
-  readonly sides: ReadonlyArray<DeclaredTurn>
+  readonly learned: readonly Learned[]
+  readonly sides: readonly DeclaredTurn[]
   readonly env: EnvRecord
 }
 
 export interface Facts {
   readonly identities: ReadonlyMap<string, Declarations>
-  readonly learning: ReadonlyArray<Contribution>
+  readonly learning: readonly Contribution[]
   // A stored name may be any spelling the registry assigns to its definition, such as `/assistant` for `assistant`.
   readonly assigned: (kind: "agent" | "prompt", name: string) => string
   // Client API design note rule 15 (B9): the creatable set, by the id a create names. Startup validated {} once as each
@@ -62,7 +56,7 @@ export const declarationsOf = (facts: Facts, { agentId, handoffEntry }: Identity
 
 // A definition that throws while it is read declares what was read before. The validator reports the throw.
 const declare = Effect.fnUntraced(function* (agent: Loaded<DeclaredAgent, "agent">, entryEnv: EnvRecord) {
-  const learned: Array<Learned> = []
+  const learned: Learned[] = []
   const secrets = newSecrets(recording(learned))
   const sides = yield* Effect.catchCause(declaredSides(agent, entryEnv), () => Effect.succeed([]))
   yield* Effect.ignoreCause(learnSideSecrets(sides, secrets, agent, entryEnv))
@@ -79,13 +73,19 @@ const entryFacts = Effect.fnUntraced(function* (
   facts: Map<string, Declarations>,
 ) {
   for (const entry of Array.isArray(prompt.value.tools) ? prompt.value.tools : []) {
-    if (!Predicate.isObject(entry) || typeof entry.name !== "string") continue
+    if (!Predicate.isObject(entry) || typeof entry.name !== "string") {
+      continue
+    }
     const agent = yield* lookupCallable(entry.name, prompt)
-    if (agent === undefined || !isDeclaredAgent(agent)) continue
+    if (agent === undefined || !isDeclaredAgent(agent)) {
+      continue
+    }
     const identity = { agentId: agent.qualifiedName, handoffEntry: { prompt: prompt.qualifiedName, tool: entry.name } }
     const thread = { id: agent.qualifiedName, ...identity }
     const env = yield* Effect.orElseSucceed(handoffEntryEnv(thread, agent.qualifiedName), () => undefined)
-    if (env !== undefined && !facts.has(keyOf(identity))) facts.set(keyOf(identity), yield* declare(agent, env))
+    if (env !== undefined && !facts.has(keyOf(identity))) {
+      facts.set(keyOf(identity), yield* declare(agent, env))
+    }
   }
 })
 
@@ -93,10 +93,16 @@ const entryFacts = Effect.fnUntraced(function* (
 const identityFacts = Effect.fnUntraced(function* () {
   const { definitions } = yield* Registry
   const facts = new Map<string, Declarations>()
-  for (const agent of definitions)
-    if (isDeclaredAgent(agent))
+  for (const agent of definitions) {
+    if (isDeclaredAgent(agent)) {
       facts.set(keyOf({ agentId: agent.qualifiedName, handoffEntry: null }), yield* declare(agent, undefined))
-  for (const prompt of definitions) if (isDeclaredPrompt(prompt)) yield* Effect.ignoreCause(entryFacts(prompt, facts))
+    }
+  }
+  for (const prompt of definitions) {
+    if (isDeclaredPrompt(prompt)) {
+      yield* Effect.ignoreCause(entryFacts(prompt, facts))
+    }
+  }
   return facts
 })
 

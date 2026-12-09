@@ -24,7 +24,9 @@ export const beforeDeadline = <A, E, R>(
 ): Effect.Effect<Option.Option<A>, E, R> =>
   Effect.gen(function* () {
     const result = yield* Effect.raceFirst(Effect.asSome(effect), Effect.as(sleepUntil(deadline), Option.none<A>()))
-    if (Option.isNone(result) || !(yield* pastDeadline(deadline))) return result
+    if (Option.isNone(result) || !(yield* pastDeadline(deadline))) {
+      return result
+    }
     yield* late(result.value)
     return Option.none<A>()
   })

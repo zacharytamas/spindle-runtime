@@ -1,24 +1,24 @@
 import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
 import { loadThreadSecrets } from "#runtime/execution/env.ts"
-import { countHooks, type HookScope, observeHooks, type Progress, transformHooks } from "#runtime/execution/hooks.ts"
-import { commitMessage, type WriteContext } from "#runtime/execution/messages.ts"
+import { countHooks, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
+import type { HookScope, Progress } from "#runtime/execution/hooks.ts"
+import { commitMessage } from "#runtime/execution/messages.ts"
+import type { WriteContext } from "#runtime/execution/messages.ts"
 import { argumentsOf } from "#runtime/execution/response.ts"
 import type { ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import {
   describe,
   notRun,
-  type PromptError,
   ResultUnreadable,
   resultOf,
-  type StoredResult,
   storedResult,
-  type ToolCall,
-  type ToolOutcome,
   unstorableResult,
 } from "#runtime/execution/tools.ts"
-import { isFunctionTool, type PromptSideValue, type SetupError } from "#runtime/execution/turn.ts"
+import type { PromptError, StoredResult, ToolCall, ToolOutcome } from "#runtime/execution/tools.ts"
+import { isFunctionTool } from "#runtime/execution/turn.ts"
+import type { PromptSideValue, SetupError } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 
@@ -119,9 +119,9 @@ export const completeCall = (
           returned,
         )
     const final = skipped ? returned : yield* transformHooks(hooks, "before_store_tool_result", [toolCall], branched)
-    const read = (result: ToolResult) =>
+    const read = (candidate: ToolResult) =>
       Effect.try({
-        try: () => storedResult(turn, call, result),
+        try: () => storedResult(turn, call, candidate),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
       })
     // Review finding 1: a parent can rotate a transferred value while the call runs, so the result redacts the rows
@@ -144,5 +144,5 @@ export const completeCall = (
       ...(done && { progress: done }),
     })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
-    return stored.tool_status == null ? final : { ...final, status: stored.tool_status }
+    return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
   })

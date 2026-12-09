@@ -8,7 +8,8 @@ import { mapStrings } from "#runtime/execution/redact.ts"
 import type { StopToolOutcome } from "#runtime/execution/step.ts"
 import type { ToolCall } from "#runtime/execution/tools.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
-import { type PromptSideValue, roleOf } from "#runtime/execution/turn.ts"
+import { roleOf } from "#runtime/execution/turn.ts"
+import type { PromptSideValue } from "#runtime/execution/turn.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { NewMessage } from "#runtime/store/model.ts"
 
@@ -30,19 +31,29 @@ const storedArguments = (call: ToolCall) => {
 
 // A call is run only when the provider named it and finished its arguments as one JSON object. Its arguments are
 // serialized here, before any user code runs (review R7, N6).
-export const responseCalls = (response: ModelResponse): Array<ToolCall> =>
+const callProblemOf = (call: {
+  readonly id: string
+  readonly name: string
+  readonly arguments: unknown
+  readonly argumentsText: string
+}) => {
+  if (call.name === "") {
+    return `The provider sent call ${call.id} without the name of a tool`
+  }
+  if (call.arguments === undefined) {
+    return `The model sent arguments for ${call.name} that are not a valid JSON object, so the tool did not run. It sent: ${preview(call.argumentsText)}`
+  }
+  return undefined
+}
+
+export const responseCalls = (response: ModelResponse): ToolCall[] =>
   [...response.calls.values()].map((call) => ({
     id: call.id,
     name: call.name,
     arguments: call.arguments,
     argumentsText: call.argumentsText,
     stored: serialized(call),
-    problem:
-      call.name === ""
-        ? `The provider sent call ${call.id} without the name of a tool`
-        : call.arguments === undefined
-          ? `The model sent arguments for ${call.name} that are not a valid JSON object, so the tool did not run. It sent: ${preview(call.argumentsText)}`
-          : undefined,
+    problem: callProblemOf(call),
   }))
 
 // Messages section 1.3: reasoning details go back only to the model that produced them, so the message records
@@ -57,7 +68,7 @@ export const reasoningSource = (turn: PromptSideValue) => ({
 export const responseMessage = (
   turn: PromptSideValue,
   response: ModelResponse,
-  calls: ReadonlyArray<ToolCall>,
+  calls: readonly ToolCall[],
 ): NewMessage => {
   const extra = Object.fromEntries(
     [...response.calls.values()].flatMap((call) =>
@@ -90,16 +101,20 @@ export const responseMessage = (
 
 // The observation is a display copy. Keep the envelope keys intact even when a secret
 // is literally "arguments", and redact nested JSON after decoding its escapes.
-export function observedMessage(message: Message, redact: (text: string) => string): Message {
+export const observedMessage = (message: Message, redact: (text: string) => string): Message => {
   const redactJson = (text: string) => {
     const parsed = parseJson(text)
     return parsed === undefined ? redact(text) : JSON.stringify(mapStrings(parsed, redact, redact))
   }
   const copy = { ...message }
   const calls = message.tool_calls ? parseJson(message.tool_calls) : undefined
-  if (message.content != null) copy.content = redact(message.content)
-  if (message.reasoning_content != null) copy.reasoning_content = redact(message.reasoning_content)
-  if (message.reasoning_details != null) {
+  if (Predicate.isNotNullish(message.content)) {
+    copy.content = redact(message.content)
+  }
+  if (Predicate.isNotNullish(message.reasoning_content)) {
+    copy.reasoning_content = redact(message.reasoning_content)
+  }
+  if (Predicate.isNotNullish(message.reasoning_details)) {
     const details = parseJson(message.reasoning_details)
     copy.reasoning_details = Array.isArray(details)
       ? JSON.stringify(
@@ -111,7 +126,7 @@ export function observedMessage(message: Message, redact: (text: string) => stri
   }
   if (message.metadata) {
     const { tool_call_extra, reasoning_source, ...metadata } = message.metadata
-    copy.metadata = redactMetadata(metadata, redact, message.tool_status != null)
+    copy.metadata = redactMetadata(metadata, redact, Predicate.isNotNullish(message.tool_status))
     if (tool_call_extra !== undefined) {
       const ids = new Set(
         Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : [],
@@ -125,7 +140,7 @@ export function observedMessage(message: Message, redact: (text: string) => stri
           )
         : mapStrings(tool_call_extra, redact, redact)
     }
-    if (reasoning_source !== undefined)
+    if (reasoning_source !== undefined) {
       copy.metadata.reasoning_source =
         message.reasoning_details &&
         message.prompt &&
@@ -134,8 +149,11 @@ export function observedMessage(message: Message, redact: (text: string) => stri
         typeof reasoning_source.model === "string"
           ? { definition: reasoning_source.definition, model: reasoning_source.model }
           : mapStrings(reasoning_source, redact, redact)
+    }
   }
-  if (message.attachments) copy.attachments = message.attachments.flatMap((ref) => projectAttachment(ref, redact) ?? [])
+  if (message.attachments) {
+    copy.attachments = message.attachments.flatMap((ref) => projectAttachment(ref, redact) ?? [])
+  }
   if (message.tool_calls) {
     copy.tool_calls = Array.isArray(calls)
       ? JSON.stringify(
@@ -159,12 +177,16 @@ export function observedMessage(message: Message, redact: (text: string) => stri
   return copy
 }
 
-export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
-  if (call.problem || !turn.tools.has(call.name)) return
+export const sessionUpdates = function* (turn: PromptSideValue, call: ToolCall) {
+  if (call.problem || !turn.tools.has(call.name)) {
+    return
+  }
   const args = storedArguments(call)
   for (const key of ["sessionStatus", "sessionStop", "sessionFail"] as const) {
     const binding = turn.config[key]
-    if (binding?.name !== call.name) continue
+    if (binding?.name !== call.name) {
+      continue
+    }
     const value = binding.messageProperty === undefined ? undefined : args?.[binding.messageProperty]
     const text = typeof value === "string" ? value : undefined
     yield { key, text, detail: text === undefined ? key : `${key} ${text}` }
@@ -176,13 +198,15 @@ export function* sessionUpdates(turn: PromptSideValue, call: ToolCall) {
 // is kept, paths, references and invalid items alike, for the settlement to resolve whole.
 export const sessionResult = (
   turn: PromptSideValue,
-  calls: ReadonlyArray<ToolCall>,
+  calls: readonly ToolCall[],
   reason: "session_stop" | "session_fail",
 ) => {
   const binding = turn.config[reason === "session_stop" ? "sessionStop" : "sessionFail"]
   const call = calls.find((call) => call.problem === undefined && call.name === binding?.name)
   const args = call && storedArguments(call)
-  if (binding === undefined || args === undefined) return {}
+  if (binding === undefined || args === undefined) {
+    return {}
+  }
   const result = binding.messageProperty === undefined ? undefined : args[binding.messageProperty]
   const attachments = binding.attachmentsProperty === undefined ? [] : itemsOf(args[binding.attachmentsProperty])
   return { ...(typeof result === "string" && { result }), ...(attachments.length > 0 && { attachments }) }
@@ -191,22 +215,24 @@ export const sessionResult = (
 // The runtime reads the stop property from the result before redaction, and reports the value redacted.
 export const stopToolOutcome = (
   turn: PromptSideValue,
-  calls: ReadonlyArray<ToolCall>,
-  results: ReadonlyArray<ToolResult>,
+  calls: readonly ToolCall[],
+  results: readonly ToolResult[],
   redact: (text: string) => string,
 ) => {
   const index = calls.findIndex((call) => call.name === turn.config.stopTool)
   const call = calls[index]
   const result = results[index]
-  if (call === undefined || result === undefined) return undefined
+  if (call === undefined || result === undefined) {
+    return undefined
+  }
   const property = turn.config.stopToolResponseProperty
   const parsed = parseJson(result.result)
-  const value =
-    property === undefined
-      ? (result.result ?? null)
-      : Predicate.isObject(parsed) && Object.hasOwn(parsed, property)
-        ? parsed[property]
-        : null
+  let value: unknown = null
+  if (property === undefined) {
+    value = result.result ?? null
+  } else if (Predicate.isObject(parsed) && Object.hasOwn(parsed, property)) {
+    value = parsed[property]
+  }
   return {
     tool: call.name,
     callId: call.id,

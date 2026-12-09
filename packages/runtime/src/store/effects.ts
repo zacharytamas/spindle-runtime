@@ -1,21 +1,17 @@
 import type { ScheduledEffect } from "@standardagents/spec"
 import { Effect } from "effect"
-import { BeginTransaction, type SqlClient } from "effect/sql/SqlClient"
+import { BeginTransaction } from "effect/sql/SqlClient"
+import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { SecretInArguments } from "#runtime/execution/admission.ts"
 import { holdsSecret, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
-import {
-  type Database,
-  fullSetOf,
-  nowMicros,
-  pendingIn,
-  type RunRow,
-  resting,
-  unyielding,
-} from "#runtime/store/database.ts"
-import { type Claim, type Claimed, InvalidArguments, type WriteOrigin } from "#runtime/store/model.ts"
-import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
+import { fullSetOf, nowMicros, pendingIn, resting, unyielding } from "#runtime/store/database.ts"
+import type { Database, RunRow } from "#runtime/store/database.ts"
+import { InvalidArguments } from "#runtime/store/model.ts"
+import type { Claim, Claimed, WriteOrigin } from "#runtime/store/model.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
+import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 
 // Rule 36 and defect 14: what a schedule stores, the name as the caller wrote it, the qualified target that name
 // resolved to, and the snapshot of the arguments that the target's schema accepted.
@@ -59,7 +55,9 @@ const knownAt = (sql: SqlClient, threadId: string, secrets: ChildSecrets, origin
   Effect.gen(function* () {
     const known = yield* classifiedAt(sql, threadId, secrets)
     const full = origin && (yield* fullSetOf(sql, origin))
-    for (const value of [...(full ?? []), ...(yield* classifiedOf(sql, threadId))]) known.add(value)
+    for (const value of [...(full ?? []), ...(yield* classifiedOf(sql, threadId))]) {
+      known.add(value)
+    }
     return known
   })
 
@@ -75,8 +73,9 @@ export const releaseEffects = (sql: SqlClient, threadId: string, flowId: string,
       WHERE thread_id = ${threadId} AND flow_id = ${flowId} AND attempts >= ${ATTEMPTS} RETURNING target`
     if (spent.length > 0) {
       const redact = redactor(yield* knownAt(sql, threadId, secrets))
-      for (const { target } of spent)
+      for (const { target } of spent) {
         yield* sql.afterCommit(Effect.logWarning(redact(`Effect ${target} was given up after ${ATTEMPTS} attempts.`)))
+      }
     }
     yield* sql`UPDATE effects SET flow_id = NULL WHERE thread_id = ${threadId} AND flow_id = ${flowId}`
   })
@@ -91,14 +90,20 @@ const admission = ({ sql, selectRun, fence }: Database) =>
     function* (threadId: string, effect: NewEffect, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       const known = yield* knownAt(sql, threadId, secrets, origin)
-      if (holdsSecret(known, effect.args, effect.name, effect.target)) return yield* new SecretInArguments()
+      if (holdsSecret(known, effect.args, effect.name, effect.target)) {
+        return yield* new SecretInArguments()
+      }
       const id = crypto.randomUUID()
       const now = yield* nowMicros
       // Fix round 3, F3: a time SQLite cannot return as a safe integer would make the thread's schedule unreadable.
       const scheduledAt = now + Math.round(effect.delay * 1000)
-      if (!Number.isSafeInteger(scheduledAt)) return yield* new InvalidArguments({ message: tooLate })
+      if (!Number.isSafeInteger(scheduledAt)) {
+        return yield* new InvalidArguments({ message: tooLate })
+      }
       yield* sql`INSERT INTO effects ${sql.insert({
         id,
         thread_id: threadId,
@@ -112,7 +117,9 @@ const admission = ({ sql, selectRun, fence }: Database) =>
       // transaction, so the effect's run redacts what only the scheduling caller knew.
       yield* classify(sql, threadId, (yield* fullSetOf(sql, origin)) ?? secrets.values)
       const late = yield* fence(threadId, row, origin)
-      if (late) return yield* late
+      if (late) {
+        return yield* late
+      }
       return id
     },
     sql.withTransaction,
@@ -146,7 +153,9 @@ const inspection = ({ sql, selectRun, fence }: Database) => ({
   removeScheduledEffect: Effect.fn("RunStore.removeScheduledEffect")(
     function* (threadId: string, id: string, origin: WriteOrigin) {
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-      if (refusal) return yield* refusal
+      if (refusal) {
+        return yield* refusal
+      }
       const removed = yield* sql`DELETE FROM effects
         WHERE id = ${id} AND thread_id = ${threadId} AND flow_id IS NULL RETURNING id`
       return removed.length > 0
@@ -176,12 +185,16 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   claimEffect: Effect.fn("RunStore.claimEffect")(
     function* (threadId: string, claim: Claim) {
       const [row] = yield* runRows(threadId)
-      if (row === undefined || row.terminated_at !== null) return undefined
+      if (row === undefined || row.terminated_at !== null) {
+        return undefined
+      }
       const now = yield* nowMicros
       const [effect] = yield* sql<ClaimedEffect>`SELECT id, target, args FROM effects
         WHERE thread_id = ${threadId} AND flow_id IS NULL AND scheduled_at <= ${now}
         ORDER BY scheduled_at, created_at LIMIT 1`
-      if (effect === undefined || (yield* claimRun(threadId, row, claim, now, "effect")) !== true) return undefined
+      if (effect === undefined || (yield* claimRun(threadId, row, claim, now, "effect")) !== true) {
+        return undefined
+      }
       yield* sql`UPDATE effects SET flow_id = ${claim.flowId}, attempts = attempts + 1 WHERE id = ${effect.id}`
       const [last] = yield* sql<{ watermark: number }>`SELECT coalesce(max(seq), 0) AS watermark
         FROM queue WHERE ${pendingIn(sql, threadId)}`
@@ -198,7 +211,9 @@ const claims = ({ sql, runRows }: Database, claimRun: ClaimRun) => ({
   effectReceipt: Effect.fn("RunStore.effectReceipt")(
     function* (threadId: string, id: string, flowId: string, secrets: ChildSecrets, warning?: string) {
       const consumed = yield* sql`DELETE FROM effects WHERE id = ${id} AND flow_id = ${flowId} RETURNING id`
-      if (warning === undefined) return undefined
+      if (warning === undefined) {
+        return undefined
+      }
       const stale = consumed.length === 0
       const text = stale ? `${warning} Its row was already removed or claimed by another run.` : warning
       return { text: redactor(yield* knownAt(sql, threadId, secrets))(text), stale }

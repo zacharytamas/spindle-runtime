@@ -1,5 +1,6 @@
 import { Deferred, Effect, Fiber } from "effect"
-import { fail, type note, quietTree } from "#runtime/cli/shared.ts"
+import { fail, quietTree } from "#runtime/cli/shared.ts"
+import type { note } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -84,14 +85,21 @@ const answer = (terminal: Terminal, identify: typeof note, row: Parked, options:
     while (shown !== undefined) {
       yield* identify(promptLine(shown))
       const line = yield* terminal.readLine
-      if (line === null) return "closed" as const
-      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") return "answered" as const
+      if (line === null) {
+        return "closed" as const
+      }
+      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") {
+        return "answered" as const
+      }
       shown = yield* current(shown)
     }
     return "gone" as const
   })
 
-type Terminal = { readonly isTerminal: boolean; readonly readLine: Effect.Effect<string | null> }
+interface Terminal {
+  readonly isTerminal: boolean
+  readonly readLine: Effect.Effect<string | null>
+}
 type Asked = Effect.Success<ReturnType<typeof answer>>
 
 // The parked descendants of the addressed thread, which a command asks for once its subtree is quiet.
@@ -133,9 +141,13 @@ export const humanAnswers = Effect.fnUntraced(function* (
   const held = (row: Parked) =>
     Effect.gen(function* () {
       if (interactive) {
-        if ((yield* direct(row)) !== "closed") return
+        if ((yield* direct(row)) !== "closed") {
+          return
+        }
         interactive = false
-        if (closed) return yield* closed
+        if (closed) {
+          return yield* closed
+        }
       }
       yield* unattended(row)
     })
@@ -150,9 +162,15 @@ export const humanAnswers = Effect.fnUntraced(function* (
       while (true) {
         yield* quietTree(supervisor, threadId)
         const rows = yield* parkedBelow(threadId)
-        if (!interactive) return yield* Effect.forEach(rows, ending, { concurrency: 1, discard: true })
-        if (rows[0] === undefined) return
-        if ((yield* ask(rows[0])) === "closed") interactive = false
+        if (!interactive) {
+          return yield* Effect.forEach(rows, ending, { concurrency: 1, discard: true })
+        }
+        if (rows[0] === undefined) {
+          return
+        }
+        if ((yield* ask(rows[0])) === "closed") {
+          interactive = false
+        }
       }
     })
   return { holding, settle }
@@ -175,8 +193,9 @@ export const chatAsks = Effect.fnUntraced(function* (
   let reading: Fiber.Fiber<Asked, unknown> | undefined
   const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
   // Fix round 1, finding 6: a command with no terminal never reads a child's answer from its input.
-  if (terminal.isTerminal)
+  if (terminal.isTerminal) {
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
+  }
   const read = (row: Parked) =>
     Effect.tap(answer(terminal, identify, row, options), (ended) =>
       ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,

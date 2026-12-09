@@ -1,4 +1,5 @@
-import { type Context, Data, Effect, Option, Schedule, type Semaphore } from "effect"
+import { Data, Effect, Option, Schedule } from "effect"
+import type { Context, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { awaitedStart, localWaits, permitWaits } from "#runtime/execution/blocking.ts"
@@ -95,7 +96,9 @@ const quietWait =
           continue
         }
         const waiting = yield* quiet
-        if (waiting !== undefined) return waiting
+        if (waiting !== undefined) {
+          return waiting
+        }
         yield* Effect.sleep(CONTROL_POLL)
       }
     })
@@ -109,7 +112,7 @@ export class HoldFailed extends Data.TaggedError("HoldFailed")<{
 
 // Rule 23: the first Ctrl-C holds the roots of what it stopped in the database, so no process starts their work.
 // Another connection's write can keep the lock past the busy timeout, so the write is tried three times.
-const holdStopped = (runStore: RunStore["Service"], threads: ReadonlyArray<string>) =>
+const holdStopped = (runStore: RunStore["Service"], threads: readonly string[]) =>
   runStore.holdTrees(threads).pipe(
     Effect.retry({
       while: (error) => error.reason._tag === "LockTimeoutError",
@@ -135,8 +138,11 @@ interface StopState {
 const exemptOf =
   (stop: StopState) =>
   (threadId: string, root: RootFacts): Effect.Effect<boolean, SqlError, Stores> => {
-    for (const permit of stop.permits)
-      if (permit.root === root.id && permit.seq === root.settingsSeq) return awaitedStart(threadId)
+    for (const permit of stop.permits) {
+      if (permit.root === root.id && permit.seq === root.settingsSeq) {
+        return awaitedStart(threadId)
+      }
+    }
     return Effect.succeed(false)
   }
 
@@ -146,16 +152,20 @@ const exemptOf =
 const stopping = (deps: TreeDeps, stop: StopState) =>
   Effect.gen(function* () {
     stop.writing = true
-    const aborts = stop.aborts
+    const { aborts } = stop
     const accepted = [...deps.flows.values()].filter((flow) => flow.run?.requestStop() === true)
     const targets = [...accepted.map((flow) => flow.threadId), ...localWaits()]
-    if (targets.length === 0) return false
+    if (targets.length === 0) {
+      return false
+    }
     const held = yield* holdStopped(deps.runStore, targets).pipe(
       Effect.mapError((error) => new HoldFailed({ stopped: accepted.length > 0, reason: error.message })),
     )
     const permit = (threadId: string) => {
       const row = held.find((thread) => thread.id === threadId)
-      if (row === undefined || stop.aborts !== aborts) return undefined
+      if (row === undefined || stop.aborts !== aborts) {
+        return undefined
+      }
       const granted = { root: row.root, seq: row.settings_seq }
       stop.permits.add(granted)
       return () => stop.permits.delete(granted)
@@ -205,7 +215,9 @@ export const treeMethods = (deps: TreeDeps) => {
       },
     }),
     open: (threadId: string) => {
-      if (deps.scanScope === "opened") opened.add(threadId)
+      if (deps.scanScope === "opened") {
+        opened.add(threadId)
+      }
     },
     // Every poll, after recoverLost, claims each obligation in its scope that no live run holds, so work whose holder
     // died after an earlier poll still starts. Fix round 1, item 5: the scan leaves out held trees, so while a stop's
@@ -214,12 +226,16 @@ export const treeMethods = (deps: TreeDeps) => {
     // blocking wait it makes after the stop still starts its child. Server rule 37: then each thread at rest in the scope
     // with a due effect.
     takeover: Effect.gen(function* () {
-      if (Option.isNone(ambient)) return
+      if (Option.isNone(ambient)) {
+        return
+      }
       for (const threadId of scans()) {
         yield* each(yield* runStore.treeObligations(threadId, deps.holderId))(ambient.value)
         yield* each(yield* runStore.dueEffects(threadId, deps.holderId), claimEffect)(ambient.value)
       }
-      if (stop.permits.size > 0) yield* each(localWaits())(ambient.value)
+      if (stop.permits.size > 0) {
+        yield* each(localWaits())(ambient.value)
+      }
     }),
     awaitQuiet: quietWait(runStore, running, poll),
     stopAll: stopping(deps, stop),
@@ -228,7 +244,9 @@ export const treeMethods = (deps: TreeDeps) => {
         stop.aborts++
         stop.permits.clear()
         const active = runs().filter((run) => !run.ended)
-        for (const run of active) run.cancel(exiting ? "exit" : "hold")
+        for (const run of active) {
+          run.cancel(exiting ? "exit" : "hold")
+        }
         return active.length > 0
       }),
   }

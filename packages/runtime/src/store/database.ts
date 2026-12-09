@@ -3,30 +3,17 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { toJson } from "#runtime/store/json.ts"
 import {
-  type Chain,
   FlowEnded,
   HandleExpired,
   originFlow,
-  type QueueEntry,
   SecretInValue,
-  type Thread,
   ThreadNotFound,
   ThreadTerminated,
   ValueNotJson,
-  type WriteOrigin,
 } from "#runtime/store/model.ts"
-import {
-  callsIn,
-  decodeQueued,
-  type MessageRow,
-  type QueueRow,
-  queuePayload,
-  runReasonColumn,
-  type Text,
-  type ThreadRow,
-  text,
-  textColumn,
-} from "#runtime/store/schema.ts"
+import type { Chain, QueueEntry, Thread, WriteOrigin } from "#runtime/store/model.ts"
+import { callsIn, decodeQueued, queuePayload, runReasonColumn, text, textColumn } from "#runtime/store/schema.ts"
+import type { MessageRow, QueueRow, Text, ThreadRow } from "#runtime/store/schema.ts"
 
 export type RunRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> & {
   readonly flow_id: string | null
@@ -80,7 +67,9 @@ export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.o
 export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(StoreTransaction, (mark) => {
-      if (mark?.open) return sql.withTransaction(effect)
+      if (mark?.open) {
+        return sql.withTransaction(effect)
+      }
       const opened: Mark = { open: true }
       return Effect.ensuring(
         sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
@@ -98,11 +87,11 @@ export const nowMicros = Effect.map(Clock.currentTimeNanos, (nanos) => Number(na
 
 export const json = (field: string, value: unknown): Effect.Effect<string, ValueNotJson> =>
   Effect.suspend(() => {
-    const text = toJson(value)
-    return typeof text === "string" ? Effect.succeed(text) : Effect.fail(new ValueNotJson({ field, ...text }))
+    const encoded = toJson(value)
+    return typeof encoded === "string" ? Effect.succeed(encoded) : Effect.fail(new ValueNotJson({ field, ...encoded }))
   })
 
-export const first = <A, E>(rows: ReadonlyArray<A>, missing: () => E): Effect.Effect<A, E> =>
+export const first = <A, E>(rows: readonly A[], missing: () => E): Effect.Effect<A, E> =>
   rows[0] === undefined ? Effect.fail(missing()) : Effect.succeed(rows[0])
 
 // Client API design note decision 3 amends M1-6 decision 9 for the client's message delete alone: an external delete
@@ -116,19 +105,23 @@ export const authorize = (
   operation?: Operation,
 ) => {
   const flowId = originFlow(origin)
-  if (flowId !== null && row.flow_id !== flowId)
+  if (flowId !== null && row.flow_id !== flowId) {
     return new FlowEnded({
       threadId,
       flowId,
       why: row.terminated_at === null ? "superseded" : "terminated",
     })
-  if (origin.kind === "handle" && origin.expired()) return new HandleExpired()
+  }
+  if (origin.kind === "handle" && origin.expired()) {
+    return new HandleExpired()
+  }
   if (
     row.terminated_at !== null &&
     !(operation === "insert" && origin.kind === "handle" && origin.terminated === row.terminated_at) &&
     !(operation === "delete" && origin.kind === "external")
-  )
+  ) {
     return new ThreadTerminated({ threadId, terminated: row.terminated_at })
+  }
 }
 // Design note rule C41: a thread's identity, its agent and the handoff entry that scoped what its agent declares.
 export interface Identity {
@@ -142,7 +135,7 @@ export const crossingThreads = (threadId: string, chain: Chain) => [
 ]
 
 // Rule C41: the identity of each thread, read in the caller's transaction.
-export const identitiesAt = (sql: SqlClient, threadIds: ReadonlyArray<string>) =>
+export const identitiesAt = (sql: SqlClient, threadIds: readonly string[]) =>
   Effect.map(
     sql<{ id: string; agent_id: Text; handoff_entry: string | null }>`SELECT id, ${sql.literal(textColumn("agent_id"))},
       handoff_entry FROM threads WHERE ${sql.in("id", threadIds)}`,
@@ -165,14 +158,14 @@ export const fullSetOf = (sql: SqlClient, origin: WriteOrigin) =>
 
 // Rule C36: a crossing's identifiers and data are refused, never redacted, when a string or key holds a value of the full
 // set. The data is built only for a crossing, so another write reads nothing more.
-export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.Effect<ReadonlyArray<unknown>, E>) =>
+export const refuseHeld = <E>(sql: SqlClient, origin: WriteOrigin, data: Effect.Effect<readonly unknown[], E>) =>
   origin.kind === "handle" && origin.fullSet
     ? Effect.flatMap(Effect.zip(origin.fullSet(sql), data), ([full, items]) =>
         holdsSecret(full, items) ? Effect.fail(new SecretInValue()) : Effect.void,
       )
     : Effect.void
 
-export const requireThread = <A>(threadId: string, rows: ReadonlyArray<A>) =>
+export const requireThread = <A>(threadId: string, rows: readonly A[]) =>
   first(rows, () => new ThreadNotFound({ threadId }))
 
 export const pendingIn = (sql: SqlClient, threadId: string) => sql`disposition = 'pending' AND thread_id = ${threadId}`
@@ -194,7 +187,9 @@ const enqueue = (sql: SqlClient) => (threadId: string, entry: QueueEntry, wake: 
       INSERT INTO queue ${sql.insert({ thread_id: threadId, kind: entry.kind, payload, queued_at: now, wake: Number(wake) })}
       RETURNING seq, kind, payload, queued_at`
     const queued = decodeQueued(yield* requireThread(threadId, rows))
-    if (!queued) return yield* Effect.die(new Error("Invalid queued payload"))
+    if (!queued) {
+      return yield* Effect.die(new Error("Invalid queued payload"))
+    }
     return queued
   })
 
@@ -225,7 +220,9 @@ export const database = (sql: SqlClient) => {
   ) =>
     Effect.gen(function* () {
       const refusal = authorize(threadId, row, origin, operation)
-      if ((refusal && refusal._tag !== "ThreadTerminated") || origin.kind !== "handle") return refusal
+      if ((refusal && refusal._tag !== "ThreadTerminated") || origin.kind !== "handle") {
+        return refusal
+      }
       for (const link of origin.chain ?? []) {
         const flowId = originFlow(link.origin)
         if (flowId !== null || link.guards) {
@@ -233,16 +230,21 @@ export const database = (sql: SqlClient) => {
             flow_id: string | null
             terminated_at: number | null
           }>`SELECT flow_id, terminated_at FROM threads WHERE id = ${link.threadId}`
-          if (flowId !== null && held?.flow_id !== flowId) return new HandleExpired()
+          if (flowId !== null && held?.flow_id !== flowId) {
+            return new HandleExpired()
+          }
           // Fix round 1, S2: a guard link ends when its thread's termination no longer meets the member's condition.
           if (
             link.guards &&
             held &&
             authorize(link.threadId, held, link.origin, link.guards === "insert" ? "insert" : undefined)
-          )
+          ) {
             return new HandleExpired()
+          }
         }
-        if (link.origin.kind === "handle" && link.origin.expired()) return new HandleExpired()
+        if (link.origin.kind === "handle" && link.origin.expired()) {
+          return new HandleExpired()
+        }
       }
       return refusal
     })

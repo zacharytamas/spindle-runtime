@@ -16,12 +16,20 @@ const rootOf = (sql: SqlClient, threadId: string) =>
 
 export const classify = (sql: SqlClient, threadId: string, values: ReadonlySet<string>) =>
   Effect.gen(function* () {
-    if (values.size === 0) return
+    if (values.size === 0) {
+      return
+    }
     const root = yield* rootOf(sql, threadId)
-    if (root === undefined) return
+    if (root === undefined) {
+      return
+    }
     const union = new Set(root.values)
-    for (const value of values) union.add(value)
-    if (union.size === root.values.length) return
+    for (const value of values) {
+      union.add(value)
+    }
+    if (union.size === root.values.length) {
+      return
+    }
     yield* sql`UPDATE threads SET classified = ${sealClassified(sql, root.id, [...union])} WHERE id = ${root.id}`
   })
 

@@ -2,7 +2,8 @@ import type { AttachmentRef, QueueMessageInput, ToolResult } from "@standardagen
 import { Data, Effect, Equal, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { attachmentFields, type Provenance, plainFields, type Writer } from "#runtime/execution/admission.ts"
+import { attachmentFields, plainFields } from "#runtime/execution/admission.ts"
+import type { Provenance, Writer } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { AdmissionError, RelayedControl } from "#runtime/execution/thread-state.ts"
@@ -10,13 +11,16 @@ import { projectAttachment } from "#runtime/execution/tools.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { attachmentsOccupied, copyFile, ensureAttachmentsDir, sourceFile } from "#runtime/store/copies.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import { type FilePath, toFilePath } from "#runtime/store/file-path.ts"
+import { toFilePath } from "#runtime/store/file-path.ts"
+import type { FilePath } from "#runtime/store/file-path.ts"
 import { safeMimeType } from "#runtime/store/FileStore.ts"
 import type { QueuedMessage, ValueNotJson } from "#runtime/store/model.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
-import { type FileRow, isAttachmentRef, text, toFileRecord } from "#runtime/store/schema.ts"
+import { isAttachmentRef, text, toFileRecord } from "#runtime/store/schema.ts"
+import type { FileRow } from "#runtime/store/schema.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
-import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt } from "#runtime/store/SubagentStore.ts"
+import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 
 // Design note section 11: the one rule for a file that crosses to another thread. Every crossing resolves its whole
 // list in the writer's tree, then copies it into the target inside the crossing's own transaction and fences.
@@ -25,13 +29,13 @@ import { type ChildSecrets, classifiedAt } from "#runtime/store/SubagentStore.ts
 // (decision D3). The secrets are the writer's live set and the names it declares secret (decision D2).
 export interface Crossing {
   readonly source: string
-  readonly items: ReadonlyArray<unknown>
+  readonly items: readonly unknown[]
   readonly secrets: ChildSecrets
 }
 
 // An admission's crossing builds its message with the set its copies are sanitized with (fix round 1, blocker 1).
 export interface MessageCrossing extends Crossing {
-  readonly message: (redact: (text: string) => string, refs?: ReadonlyArray<AttachmentRef>) => QueuedMessage
+  readonly message: (redact: (text: string) => string, refs?: readonly AttachmentRef[]) => QueuedMessage
 }
 
 // Rule 53 and decision D1: outside a close, an item that cannot be copied fails the write, which copies nothing.
@@ -43,7 +47,7 @@ export class AttachmentRefused extends Data.TaggedError("AttachmentRefused")<{ r
 
 // Every label already redacted, and the first item that cannot be copied.
 interface Refusal {
-  readonly labels: ReadonlyArray<string>
+  readonly labels: readonly string[]
   readonly problem: string
 }
 
@@ -56,27 +60,37 @@ interface Named {
   readonly description?: string | undefined
 }
 
-type Problem = { readonly label: string; readonly reason: string }
+interface Problem {
+  readonly label: string
+  readonly reason: string
+}
 type Redact = (text: string) => string
 type Resolved = Named & { readonly row: FileRow }
-type Crossed = Result.Result<Array<AttachmentRef>, Refusal>
+type Crossed = Result.Result<AttachmentRef[], Refusal>
 
 const pathOf = (label: string, given: string, ref?: AttachmentRef): Result.Result<Named, Problem> => {
   const path = toFilePath(given)
-  if (Result.isFailure(path)) return Result.fail({ label, reason: "is not a well-formed file path" })
+  if (Result.isFailure(path)) {
+    return Result.fail({ label, reason: "is not a well-formed file path" })
+  }
   return Result.succeed({ label, path: path.success, version: ref?.id, name: ref?.name, description: ref?.description })
 }
 
 // Decision D1: only a path or an AttachmentRef crosses. Inline bytes and anything else are named and refused. An item
 // that carries data is inline even when it also reads as a valid ref, so the check comes first (fix round 1, blocker 4).
 const namedOf = (item: unknown): Result.Result<Named, Problem> => {
-  if (typeof item === "string") return pathOf(item, item)
-  if (Predicate.isObject(item) && item.data !== undefined)
+  if (typeof item === "string") {
+    return pathOf(item, item)
+  }
+  if (Predicate.isObject(item) && item.data !== undefined) {
     return Result.fail({
       label: typeof item.name === "string" ? item.name : "new file data",
       reason: "is new file data, and only a path or a file reference can cross to another thread",
     })
-  if (isAttachmentRef(item)) return pathOf(item.path, item.path, item)
+  }
+  if (isAttachmentRef(item)) {
+    return pathOf(item.path, item.path, item)
+  }
   return Result.fail({ label: "an attachment", reason: "is neither a path nor a file reference" })
 }
 
@@ -92,14 +106,21 @@ const returnedOf = (item: unknown): Result.Result<Named, Problem> =>
 const resolve = (sql: SqlClient, source: string, item: unknown, read = namedOf) =>
   Effect.gen(function* () {
     const named = read(item)
-    if (Result.isFailure(named)) return Result.fail(named.failure)
+    if (Result.isFailure(named)) {
+      return Result.fail(named.failure)
+    }
     const { label, path, version } = named.success
     const problem = (reason: string): Result.Result<Resolved, Problem> => Result.fail({ label, reason })
     const row = yield* sourceFile(sql, source, path)
-    if (row === undefined) return problem("does not exist")
-    if (row.is_directory === 1 || row.content_id === null) return problem("is a directory")
-    if (version !== undefined && row.content_id !== version)
+    if (row === undefined) {
+      return problem("does not exist")
+    }
+    if (row.is_directory === 1 || row.content_id === null) {
+      return problem("is a directory")
+    }
+    if (version !== undefined && row.content_id !== version) {
       return problem("no longer holds the version that its reference names")
+    }
     return Result.succeed({ ...named.success, row })
   })
 
@@ -136,10 +157,12 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
     const labels = items.map((item) => redact(labelOf(item)))
     const refused = (problem: Problem): Crossed =>
       Result.fail({ labels, problem: `${redact(problem.label)} ${problem.reason}` })
-    const resolved: Array<Resolved> = []
+    const resolved: Resolved[] = []
     for (const item of items) {
       const found = yield* resolve(sql, source, item)
-      if (Result.isFailure(found)) return refused(found.failure)
+      if (Result.isFailure(found)) {
+        return refused(found.failure)
+      }
       resolved.push(found.success)
     }
     const now = yield* nowMicros
@@ -147,12 +170,16 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
       Effect.as(undefined),
       Effect.catchTag("FileRefused", Effect.succeed),
     )
-    if (occupied) return refused({ label: occupied.path, reason: `in the receiving thread ${occupied.reason}` })
-    const refs: Array<AttachmentRef> = []
+    if (occupied) {
+      return refused({ label: occupied.path, reason: `in the receiving thread ${occupied.reason}` })
+    }
+    const refs: AttachmentRef[] = []
     for (const named of resolved) {
       const from = { threadId: source, path: named.path, contentId: named.version }
       const copied = yield* copyFile(sql, from, { threadId: target, ...sanitized(named.row, redact) }, now)
-      if (copied === undefined) return refused({ label: named.label, reason: "changed while it was copied" })
+      if (copied === undefined) {
+        return refused({ label: named.label, reason: "changed while it was copied" })
+      }
       refs.push(refOf(named, copied, redact))
     }
     const crossed: Crossed = Result.succeed(refs)
@@ -160,8 +187,12 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
   })
 
 // The items an attachments value names: none, one path, or a list of paths and references.
-export const itemsOf = (value: unknown): ReadonlyArray<unknown> =>
-  value == null ? [] : Array.isArray(value) ? value : [value]
+export const itemsOf = (value: unknown): readonly unknown[] => {
+  if (Predicate.isNullish(value)) {
+    return []
+  }
+  return Array.isArray(value) ? value : [value]
+}
 
 // The copies a crossing's message names, or a refusal of the whole write (rule 53).
 const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: (text: string) => string) =>
@@ -199,7 +230,7 @@ export const crossedEntry = (sql: SqlClient, { entry, files, crossing, redact }:
 
 // Rule 39 and R1: inside a close a refusal degrades. Nothing is copied, and the close's text names every attachment.
 export interface CloseFiles {
-  readonly refs: ReadonlyArray<AttachmentRef>
+  readonly refs: readonly AttachmentRef[]
   readonly note: string
 }
 export const noFiles: CloseFiles = { refs: [], note: "" }
@@ -228,26 +259,32 @@ const returnedFiles = <E>(
   sql: SqlClient,
   source: string,
   receiver: string,
-  items: ReadonlyArray<unknown>,
+  items: readonly unknown[],
   redact: Redact,
   receive: Effect.Effect<void, E>,
 ) =>
   Effect.gen(function* () {
-    const dropped: Array<string> = []
+    const dropped: string[] = []
     const drop = ({ label, reason }: Problem) => dropped.push(`${redact(label)} ${reason}`)
-    const resolved: Array<Resolved> = []
+    const resolved: Resolved[] = []
     for (const item of items) {
       const found = yield* resolve(sql, source, item, returnedOf)
-      if (Result.isFailure(found)) drop(found.failure)
-      else resolved.push(found.success)
+      if (Result.isFailure(found)) {
+        drop(found.failure)
+      } else {
+        resolved.push(found.success)
+      }
     }
-    const refs: Array<AttachmentRef> = []
-    if (resolved.length === 0) return { refs, dropped }
+    const refs: AttachmentRef[] = []
+    if (resolved.length === 0) {
+      return { refs, dropped }
+    }
     // Rule C43 and U7: the reads decide what can be copied before the receiver must be writable.
     const occupied = yield* attachmentsOccupied(sql, receiver)
     if (occupied) {
-      for (const named of resolved)
+      for (const named of resolved) {
         drop({ label: named.label, reason: `could not be copied, because ${occupied.path} ${occupied.reason}` })
+      }
       return { refs, dropped }
     }
     yield* receive
@@ -257,8 +294,11 @@ const returnedFiles = <E>(
     for (const named of resolved) {
       const from = { threadId: source, path: named.path, contentId: named.version }
       const copied = yield* copyFile(sql, from, { threadId: receiver, ...sanitized(named.row, redact) }, now)
-      if (copied === undefined) drop({ label: named.label, reason: "changed while it was copied" })
-      else refs.push(refOf(named, copied, redact))
+      if (copied === undefined) {
+        drop({ label: named.label, reason: "changed while it was copied" })
+      } else {
+        refs.push(refOf(named, copied, redact))
+      }
     }
     return { refs, dropped }
   })
@@ -269,9 +309,9 @@ const returnedFiles = <E>(
 export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): ToolResult => {
   const redact = redactor(full)
   const { status, attachments, ...rest } = result
-  const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
+  const redacted = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
   const shown = attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? [])
-  return { status, ...text, ...(shown !== undefined && { attachments: shown }) }
+  return { status, ...redacted, ...(shown !== undefined && { attachments: shown }) }
 }
 
 // Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its
@@ -286,7 +326,9 @@ export const crossedResult = <E = never>(
 ) =>
   Effect.gen(function* () {
     const { attachments, ...rest } = result
-    if (attachments === undefined) return redactedResult(rest, full)
+    if (attachments === undefined) {
+      return redactedResult(rest, full)
+    }
     const { refs, dropped } = yield* returnedFiles(sql, source, receiver, attachments, redactor(full), receive)
     const note = dropped.length === 0 ? "" : `\n\nSpindle did not copy ${dropped.join("; ")}.`
     const assembled = { ...rest, ...(note !== "" && { result: `${rest.result ?? ""}${note}` }) }
@@ -303,13 +345,16 @@ export const createSelector = (
   raw: Readonly<Record<string, unknown>>,
   seen: Readonly<Record<string, unknown>>,
   validated: Readonly<Record<string, unknown>>,
-): Result.Result<ReadonlyArray<unknown>, string> => {
-  if (property === undefined) return Result.succeed([])
+): Result.Result<readonly unknown[], string> => {
+  if (property === undefined) {
+    return Result.succeed([])
+  }
   const dropped = raw[property] !== undefined && validated[property] === undefined
-  if (dropped || !Equal.equals(validated[property], seen[property]))
+  if (dropped || !Equal.equals(validated[property], seen[property])) {
     return Result.fail(
       "The requiredSchema of the child changed the attachment selector, so Spindle cannot tell which files to copy and created nothing.",
     )
+  }
   return Result.succeed(itemsOf(raw[property]))
 }
 
@@ -323,12 +368,18 @@ export const relayedMessage = (
     metadata: unknown,
   ) => Result.Result<{ readonly metadata?: Record<string, unknown>; readonly provenance: Provenance }, ValueNotJson>,
 ): Effect.Effect<void, AdmissionError, Registry | Stores> => {
-  if (!Predicate.isObject(input)) return relayed.queueMessage(input)
+  if (!Predicate.isObject(input)) {
+    return relayed.queueMessage(input)
+  }
   const fields = plainFields(input, ["role", "content", "silent", "metadata", "attachments"], authority.secrets)
-  if (Result.isFailure(fields)) return Effect.fail(fields.failure)
+  if (Result.isFailure(fields)) {
+    return Effect.fail(fields.failure)
+  }
   const { role, content, silent, metadata, attachments } = fields.success
   const tags = provenance(metadata)
-  if (Result.isFailure(tags)) return Effect.fail(tags.failure)
+  if (Result.isFailure(tags)) {
+    return Effect.fail(tags.failure)
+  }
   const { provenance: given, ...tagged } = tags.success
   // Rule C36: each attachment is taken in the call too, as a snapshot of its fields.
   const taken = Array.isArray(attachments)

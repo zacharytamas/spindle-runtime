@@ -1,7 +1,8 @@
 import type { ThreadUser } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { type KeyCaller, keyCaller } from "#runtime/store/keys.ts"
+import { keyCaller } from "#runtime/store/keys.ts"
+import type { KeyCaller } from "#runtime/store/keys.ts"
 import type { Thread } from "#runtime/store/model.ts"
 
 // Server design note rule 8: the caller comes from the Authorization header alone. A Bearer credential whose digest
@@ -9,7 +10,8 @@ import type { Thread } from "#runtime/store/model.ts"
 // invalid credential on a public endpoint is anonymous and is not refused. M4-3b fix round 1, F10: RFC 7235 and RFC 6750
 // separate the scheme from its credential with one or more spaces.
 export const callerOf = (authorization: string | undefined) => {
-  const credential = authorization === undefined ? undefined : /^Bearer +([^\s]+)$/i.exec(authorization)?.[1]
+  const credential =
+    authorization === undefined ? undefined : /^Bearer +(?<token>[^\s]+)$/iu.exec(authorization)?.groups?.token
   return credential === undefined ? Effect.succeed(null) : SqlClient.use((sql) => keyCaller(sql, credential))
 }
 
@@ -24,7 +26,9 @@ export const threadAccess = (policy: Policy, caller: KeyCaller | null, thread: T
 
 // Package code gets the ThreadUser alone. The scope is the runtime's policy input.
 export const threadUser = (caller: KeyCaller | null): ThreadUser | null => {
-  if (caller === null) return null
+  if (caller === null) {
+    return null
+  }
   const { scope: _, ...user } = caller
   return user
 }

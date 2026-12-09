@@ -19,8 +19,12 @@ export const agentList = (primaryOnly: boolean) =>
     const agents = []
     for (const [id, agent] of (yield* Registry).facts.creatable) {
       const { name, title, description, icon, primary, sideA, sideB } = agent.value
-      if (primaryOnly && primary === false) continue
-      if (text(id) !== id || text(name) !== name) return yield* new Unpublishable()
+      if (primaryOnly && primary === false) {
+        continue
+      }
+      if (text(id) !== id || text(name) !== name) {
+        return yield* new Unpublishable()
+      }
       agents.push({
         id,
         name,

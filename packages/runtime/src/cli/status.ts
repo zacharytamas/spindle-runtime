@@ -34,11 +34,16 @@ export const statusCommand = Command.make(
         const { state, since, reason } = thread.status
         yield* Console.log(`${state} ${reason ?? "none"} since ${time(since)}`)
         const holder = yield* runStore.holderOf(thread.id)
-        if (holder !== null) yield* Console.log(`held by process ${holder.pid}`)
+        if (holder !== null) {
+          yield* Console.log(`held by process ${holder.pid}`)
+        }
         yield* Console.log(`queued ${yield* runStore.queueLength(thread.id)}`)
-        for (const failed of yield* runStore.failedDeliveries(thread.id))
+        for (const failed of yield* runStore.failedDeliveries(thread.id)) {
           yield* Console.log(`failed delivery ${failed.seq} ${failed.kind} queued ${time(failed.queued_at)}`)
-        if (thread.terminated !== null) yield* Console.log(`terminated ${time(thread.terminated)}`)
+        }
+        if (thread.terminated !== null) {
+          yield* Console.log(`terminated ${time(thread.terminated)}`)
+        }
       }).pipe(Effect.provide(database))
     }).pipe(commandErrors()),
 ).pipe(Command.withDescription("Print a thread's run status: idle, running, or failed, with the reason and the time"))
@@ -64,26 +69,32 @@ export const recoverCommand = Command.make(
       const sql = yield* SqlClient
       const refusing = <A, E, R>(write: Effect.Effect<A, E, R>) => refusingLease(sql, write)
       if (Option.isSome(discardFailed)) {
-        if (!/^-?[0-9]+$/.test(discardFailed.value))
+        if (!/^-?[0-9]+$/u.test(discardFailed.value)) {
           return yield* fail("--discard-failed takes an integer sequence number")
+        }
         const seq = BigInt(discardFailed.value).toString()
         const kind = yield* refusing(store.discardFailed(thread, seq)).pipe(
           Effect.catchTag("ThreadTerminated", () => fail(`thread ${thread} is terminated, so its queue is kept`)),
         )
-        if (kind === undefined) return yield* fail(`thread ${thread} has no failed delivery ${seq}`)
+        if (kind === undefined) {
+          return yield* fail(`thread ${thread} has no failed delivery ${seq}`)
+        }
         return yield* Console.log(`thread ${thread}: removed failed delivery ${seq} (${kind}). Nothing else changed.`)
       }
       const result = yield* refusing(store.recoverThread(thread, force))
-      if (result.kind === "atRest")
+      if (result.kind === "atRest") {
         return yield* Console.log(
           `thread ${thread} is not running (${result.thread.status.state} ${result.thread.status.reason ?? "none"}). Nothing changed.`,
         )
-      if (result.kind === "alive")
+      }
+      if (result.kind === "alive") {
         return yield* Console.log(
           `thread ${thread} is running in process ${result.pid}, which is alive. Nothing changed. Run again with --force to settle the thread as failed (execution_lost).`,
         )
-      if (result.kind === "missingHolder")
+      }
+      if (result.kind === "missingHolder") {
         return yield* Console.log(`thread ${thread} had no recorded holder. Settled it as failed (execution_lost).`)
+      }
       const line = force
         ? `thread ${thread} was running in process ${result.pid}. Settled it as failed (execution_lost). That process can write nothing more to the thread.`
         : `thread ${thread} was running in process ${result.pid}, which is gone. Settled it as failed (execution_lost).`

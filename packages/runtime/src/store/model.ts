@@ -1,5 +1,6 @@
 import type { EnvValueType, Message, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Data, type Effect } from "effect"
+import { Data } from "effect"
+import type { Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 
@@ -17,7 +18,7 @@ export interface Thread {
   readonly handoffEntry: { readonly prompt: string; readonly tool: string } | null
   // Client API design note section 1: the ThreadUser id of the key that created the tree, or null for a CLI tree.
   readonly owner: string | null
-  readonly tags: ReadonlyArray<string>
+  readonly tags: readonly string[]
   // Section 5: a deletion's mark, and a tombstone, which every route treats as missing.
   readonly deletingAt: number | null
   readonly purgedAt: number | null
@@ -43,7 +44,7 @@ export interface NewThread {
   readonly arguments?: Readonly<Record<string, unknown>>
   // Client API design note rule 14: a root's owner, tags, and sealed env, written in its insert transaction.
   readonly owner?: string | null | undefined
-  readonly tags?: ReadonlyArray<string> | undefined
+  readonly tags?: readonly string[] | undefined
   readonly env?: Readonly<Record<string, string>> | undefined
   // Server rule 20: a request's monotonic deadline, which a create that reaches it commits nothing past.
   readonly deadline?: bigint | undefined
@@ -105,7 +106,7 @@ export interface HistoryRow {
 // The revision is null when the read ran inside a caller's transaction, which may still roll back what it read.
 export interface ThreadHistory {
   readonly revision: number | null
-  readonly rows: ReadonlyArray<HistoryRow>
+  readonly rows: readonly HistoryRow[]
 }
 
 export class MessageIdTaken extends Data.TaggedError("MessageIdTaken")<{ readonly messageId: string }> {
@@ -251,12 +252,12 @@ export interface LinkRun {
   readonly signal: AbortSignal
   readonly track: (operation: string) => () => void
   // Fix round 2, T3: every flow that waits on the run, transitively (rule C34).
-  readonly callers?: ReadonlyArray<string>
+  readonly callers?: readonly string[]
 }
 
 // Fix round 1, S7: a link made by a crossing carries the names its thread declares secret, as far as the crossing knows
 // them, so every later crossing of the chain classifies that thread's text rows with them.
-export type Chain = ReadonlyArray<{
+export type Chain = readonly {
   readonly threadId: string
   readonly origin: WriteOrigin
   readonly run?: LinkRun
@@ -264,7 +265,7 @@ export type Chain = ReadonlyArray<{
   // Fix round 1, S2: set on the link a relayed message write adds for its target's hooks. The link holds while the
   // member's termination condition holds on its thread, which the fence reads in the store with the origin's snapshot.
   readonly guards?: "insert" | "write" | undefined
-}>
+}[]
 
 export type WriteOrigin =
   | { readonly kind: "external" }

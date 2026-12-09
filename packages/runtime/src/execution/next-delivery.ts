@@ -10,10 +10,15 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 export const nextDelivery = (threadId: string, run: Execution) =>
   Effect.gen(function* () {
     const entry = yield* (yield* RunStore).nextQueued(threadId, run)
-    if (entry === undefined) return undefined
+    if (entry === undefined) {
+      return undefined
+    }
     const values = yield* (yield* ThreadStore).classified(threadId)
     const scopes = [...run.turns.agents.values()].map((scope) => scope.secrets.values)
-    for (const set of [run.secrets, run.turns.handoff?.secrets.values, ...scopes])
-      for (const value of values) set?.add(value)
+    for (const set of [run.secrets, run.turns.handoff?.secrets.values, ...scopes]) {
+      for (const value of values) {
+        set?.add(value)
+      }
+    }
     return entry
   })

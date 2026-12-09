@@ -78,7 +78,7 @@ export const issue = (
 
 export interface Package {
   readonly signature: PackageSignature
-  readonly entryAgents: ReadonlyArray<string>
+  readonly entryAgents: readonly string[]
   readonly file: string
   readonly manifestFile: string
   readonly manifest: Readonly<Record<string, unknown>>

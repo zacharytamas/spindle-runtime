@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { type Text, text, textColumn } from "#runtime/store/schema.ts"
+import { text, textColumn } from "#runtime/store/schema.ts"
+import type { Text } from "#runtime/store/schema.ts"
 import { boundId, sealEnv } from "#runtime/store/sealed.ts"
 
 // Design note rule 34: the rename fails every statement a pre-M4 process prepared that reads or writes a value, the

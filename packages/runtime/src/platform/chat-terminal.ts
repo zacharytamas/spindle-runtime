@@ -1,14 +1,17 @@
-import { type Cause, Deferred, Effect, Queue, Terminal } from "effect"
+import { Effect, Latch, Queue, Terminal } from "effect"
+import type { Cause } from "effect"
 
 export const openChatTerminal = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal
-  const closed = yield* Deferred.make<void>()
+  const closed = yield* Latch.make()
   const lines = yield* Queue.make<string, Cause.Done>()
   const input = process.stdin
   const output = process.stdout
   let partial = ""
   const receive = (chunk: string) => {
-    if (chunk.includes("\n")) input.pause()
+    if (chunk.includes("\n")) {
+      input.pause()
+    }
     let start = 0
     for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
       const line = partial + chunk.slice(start, end)
@@ -19,11 +22,13 @@ export const openChatTerminal = Effect.gen(function* () {
     partial += chunk.slice(start)
   }
   const finish = () => {
-    if (partial.length > 0) Queue.offerUnsafe(lines, partial)
+    if (partial.length > 0) {
+      Queue.offerUnsafe(lines, partial)
+    }
     partial = ""
     Queue.endUnsafe(lines)
   }
-  const outputClosed = () => Deferred.doneUnsafe(closed, Effect.void)
+  const outputClosed = () => closed.openUnsafe()
   // A failed pipe write calls both the write callback and the stream's error listener.
   output.on("error", outputClosed)
   input.setEncoding("utf8")
@@ -31,7 +36,9 @@ export const openChatTerminal = Effect.gen(function* () {
   input.on("data", receive)
   input.once("end", finish)
   input.once("close", finish)
-  if (input.readableEnded) finish()
+  if (input.readableEnded) {
+    finish()
+  }
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       input.pause()
@@ -44,16 +51,16 @@ export const openChatTerminal = Effect.gen(function* () {
     isTerminal: input.isTTY === true,
     readLine: Effect.suspend(() => {
       // Resume the pipe only when the prompt has consumed every line from the last chunk.
-      if (Queue.sizeUnsafe(lines) === 0) input.resume()
+      if (Queue.sizeUnsafe(lines) === 0) {
+        input.resume()
+      }
       return Queue.take(lines).pipe(Effect.orElseSucceed(() => null))
     }),
-    outputClosed: Deferred.await(closed),
-    isOutputClosed: Deferred.isDone(closed),
+    outputClosed: closed.await,
+    isOutputClosed: Effect.sync(() => closed.isOpen()),
     write: (text: string) =>
       Effect.suspend(() =>
-        Deferred.isDoneUnsafe(closed)
-          ? Effect.void
-          : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(Deferred.succeed(closed, undefined)))),
+        closed.isOpen() ? Effect.void : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(closed.open))),
       ),
   }
 })

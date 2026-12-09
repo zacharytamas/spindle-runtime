@@ -4,15 +4,8 @@ import { PlatformLive } from "#platform"
 import { commandEnvironment, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { nowMicros, queueHead } from "#runtime/store/database.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
-import {
-  type Claim,
-  external,
-  type NewMessage,
-  type Queued,
-  type QueueEntry,
-  ThreadTerminated,
-  tookThread,
-} from "#runtime/store/model.ts"
+import { external, ThreadTerminated, tookThread } from "#runtime/store/model.ts"
+import type { Claim, NewMessage, Queued, QueueEntry } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { decodeQueued } from "#runtime/store/schema.ts"
 import { databaseKey } from "#runtime/store/sealed.ts"
@@ -43,7 +36,9 @@ export const drainEntries = (threadId: string, flowId: string) =>
     const delivered: Exclude<Queued, { kind: "agent" }>[] = []
     while (true) {
       const entry = yield* peekQueued(threadId)
-      if (!entry || entry.kind === "agent") return delivered
+      if (!entry || entry.kind === "agent") {
+        return delivered
+      }
       const message =
         entry.kind === "tool"
           ? { role: "assistant" as const, content: JSON.stringify({ toolName: entry.toolName, args: entry.args }) }
@@ -59,13 +54,15 @@ export const drainEntries = (threadId: string, flowId: string) =>
   })
 
 // A legacy row keeps its references as given, as history stored before the store checked them (rule 25).
-export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessage>, legacy = false) =>
+export const appendMessages = (threadId: string, drafts: readonly NewMessage[], legacy = false) =>
   ThreadStore.use((threads) =>
     threads.transaction(
       Effect.gen(function* () {
         const messages = yield* MessageStore
         const thread = yield* threads.getThread(threadId)
-        if (thread.terminated !== null) return yield* new ThreadTerminated({ threadId, terminated: thread.terminated })
+        if (thread.terminated !== null) {
+          return yield* new ThreadTerminated({ threadId, terminated: thread.terminated })
+        }
         const created_at = yield* nowMicros
         const rows = []
         for (const draft of drafts) {
@@ -84,8 +81,9 @@ export const appendMessages = (threadId: string, drafts: ReadonlyArray<NewMessag
 export const startRun = (threadId: string, claim: Claim) =>
   Effect.gen(function* () {
     const store = yield* RunStore
-    if (!tookThread(yield* store.claim(threadId, claim)))
+    if (!tookThread(yield* store.claim(threadId, claim))) {
       yield* store.admit(threadId, { kind: "message", message: { role: "user", content: "trigger" } }, claim, external)
+    }
     return (yield* ThreadStore.use((threads) => threads.getThread(threadId))).status
   })
 export const settleRun = (threadId: string, claim: Claim, outcome: { state: "idle" | "failed"; reason: string }) =>

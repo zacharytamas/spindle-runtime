@@ -3,20 +3,14 @@ import { Context, Effect, Equal, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { redactor } from "#runtime/execution/redact.ts"
-import { type Database, json, nowMicros, refuseHeld, unyielding } from "#runtime/store/database.ts"
-import {
-  ancestors,
-  byteLength,
-  type FilePath,
-  isWithin,
-  limits,
-  name,
-  parent,
-  root,
-  toFilePath,
-} from "#runtime/store/file-path.ts"
-import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
-import { type FileRow, fileColumns, stored, text, toFileRecord } from "#runtime/store/schema.ts"
+import { json, nowMicros, refuseHeld, unyielding } from "#runtime/store/database.ts"
+import type { Database } from "#runtime/store/database.ts"
+import { ancestors, byteLength, isWithin, limits, name, parent, root, toFilePath } from "#runtime/store/file-path.ts"
+import type { FilePath } from "#runtime/store/file-path.ts"
+import { FileRefused } from "#runtime/store/model.ts"
+import type { WriteOrigin } from "#runtime/store/model.ts"
+import { fileColumns, stored, text, toFileRecord } from "#runtime/store/schema.ts"
+import type { FileRow } from "#runtime/store/schema.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 
 const MiB = 1024 * 1024
@@ -50,21 +44,29 @@ const isCount = (value: unknown): value is number | undefined =>
 export const newFile = (
   value: unknown,
 ): Result.Result<PendingFile, { readonly name: string; readonly problem: string }> | undefined => {
-  if (!Predicate.isObject(value)) return undefined
-  const { name, mimeType, data, width, height } = value
-  if (typeof name !== "string" || typeof data !== "string") return undefined
-  const refused = (problem: string) => Result.fail({ name, problem })
-  if (typeof mimeType !== "string") return refused(`the new file ${name} has no string mimeType`)
-  if (!isCount(width) || !isCount(height))
-    return refused(`the width and height of the new file ${name} are not whole numbers`)
+  if (!Predicate.isObject(value)) {
+    return undefined
+  }
+  const { name: fileName, mimeType, data, width, height } = value
+  if (typeof fileName !== "string" || typeof data !== "string") {
+    return undefined
+  }
+  const refused = (problem: string) => Result.fail({ name: fileName, problem })
+  if (typeof mimeType !== "string") {
+    return refused(`the new file ${fileName} has no string mimeType`)
+  }
+  if (!isCount(width) || !isCount(height)) {
+    return refused(`the width and height of the new file ${fileName} are not whole numbers`)
+  }
   const decoded = Base64.decode(data)
-  if (Result.isFailure(decoded))
-    return refused(`the data of the new file ${name} is not valid base64 (${decoded.failure.message})`)
+  if (Result.isFailure(decoded)) {
+    return refused(`the data of the new file ${fileName} is not valid base64 (${decoded.failure.message})`)
+  }
   return Result.succeed({
     path: `/attachments/${crypto.randomUUID()}` as FilePath,
     bytes: decoded.success,
     mimeType,
-    name,
+    name: fileName,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   })
@@ -119,14 +121,18 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const lenient = new TextDecoder("utf-8", { ignoreBOM: true })
 
 // Rule 16: lines end at \n and lose a trailing \r. A final \n does not start another line.
-const matchingLines = (text: string, pattern: RegExp) => {
-  const lines = text.split("\n")
-  if (text.endsWith("\n")) lines.pop()
+const matchingLines = (input: string, pattern: RegExp) => {
+  const lines = input.split("\n")
+  if (input.endsWith("\n")) {
+    lines.pop()
+  }
   const matches: GrepResult["matches"] = []
-  lines.forEach((raw, index) => {
+  for (const [index, raw] of lines.entries()) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
-    if (pattern.test(line)) matches.push({ line: index + 1, content: line })
-  })
+    if (pattern.test(line)) {
+      matches.push({ line: index + 1, content: line })
+    }
+  }
   return matches
 }
 
@@ -143,7 +149,7 @@ const gates = ({ sql, selectRun, fence }: Database) => {
   const fenced = <A, E, R>(
     threadId: string,
     origin: WriteOrigin,
-    held: () => ReadonlyArray<unknown>,
+    held: () => readonly unknown[],
     body: Effect.Effect<A, E, R>,
   ) =>
     unyielding(
@@ -162,7 +168,9 @@ const gates = ({ sql, selectRun, fence }: Database) => {
   const readable = <A, E, R>(threadId: string, origin: WriteOrigin, body: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
       const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
-      if (refusal && refusal._tag !== "ThreadTerminated") return yield* refusal
+      if (refusal && refusal._tag !== "ThreadTerminated") {
+        return yield* refusal
+      }
       return yield* body
     }).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN"), unyielding)
   return { fenced, readable }
@@ -191,14 +199,20 @@ const lookups = ({ sql, threadRows }: Database) => {
   const ensureParents = (threadId: string, path: FilePath, now: number) =>
     Effect.gen(function* () {
       const chain = ancestors(path)
-      if (chain.length === 0) return
+      if (chain.length === 0) {
+        return
+      }
       const found = yield* sql<{ path: string; is_directory: 0 | 1 }>`SELECT path, is_directory FROM files
         WHERE thread_id = ${threadId} AND path IN ${sql.in(chain)}`
       const kinds = new Map(found.map((row) => [row.path, row.is_directory]))
       for (const at of chain) {
         const kind = kinds.get(at)
-        if (kind === 0) return yield* refuse(at, "is a file, not a directory, so nothing can be stored below it")
-        if (kind === undefined) yield* sql`INSERT INTO files ${sql.insert(directoryRow(threadId, at, now))}`
+        if (kind === 0) {
+          return yield* refuse(at, "is a file, not a directory, so nothing can be stored below it")
+        }
+        if (kind === undefined) {
+          yield* sql`INSERT INTO files ${sql.insert(directoryRow(threadId, at, now))}`
+        }
       }
     })
 
@@ -219,18 +233,23 @@ const pendingWriter =
   ({ sql, entry, ensureParents, dropContent }: Pick<FileQueries, "sql" | "entry" | "ensureParents" | "dropContent">) =>
   (threadId: string, file: FileWrite) =>
     Effect.gen(function* () {
-      if (Option.isNone(yield* Effect.serviceOption(sql.transactionService)))
+      if (Option.isNone(yield* Effect.serviceOption(sql.transactionService))) {
         return yield* Effect.die("writePending runs only inside a transaction")
+      }
       const { path, bytes, options } = file
       const metadata = yield* json("the file metadata", options?.metadata ?? {})
       const now = yield* nowMicros
       const existing = yield* entry(threadId, path)
-      if (existing?.is_directory === 1) return yield* refuse(path, "is a directory, so a file cannot be written there")
+      if (existing?.is_directory === 1) {
+        return yield* refuse(path, "is a directory, so a file cannot be written there")
+      }
       yield* ensureParents(threadId, path, now)
       const contentId = crypto.randomUUID()
       // node:sqlite before Node 26 binds a byte array over a zero-length ArrayBuffer as NULL, so an empty file's one
       // chunk is a SQL literal.
-      if (bytes.length === 0) yield* sql`INSERT INTO file_chunks (content_id, idx, data) VALUES (${contentId}, 0, X'')`
+      if (bytes.length === 0) {
+        yield* sql`INSERT INTO file_chunks (content_id, idx, data) VALUES (${contentId}, 0, X'')`
+      }
       for (let idx = 0; idx * chunkBytes < bytes.length; idx++) {
         const data = bytes.subarray(idx * chunkBytes, (idx + 1) * chunkBytes)
         yield* sql`INSERT INTO file_chunks ${sql.insert({ content_id: contentId, idx, data })}`
@@ -250,7 +269,9 @@ const pendingWriter =
           content_id = excluded.content_id, metadata = excluded.metadata, width = excluded.width,
           height = excluded.height, updated_at = excluded.updated_at
         RETURNING ${sql.literal(fileColumns)}`
-      if (written === undefined) return yield* Effect.die("The file insert returned no row")
+      if (written === undefined) {
+        return yield* Effect.die("The file insert returned no row")
+      }
       yield* dropContent(existing?.content_id ?? null)
       return { record: toFileRecord(written), contentId }
     })
@@ -261,8 +282,10 @@ export const safeMimeType = (mimeType: string, redact: (text: string) => string)
 
 // Rule 19: a path is never redacted, so the store keeps no reference whose path holds a secret, and the text says so. A
 // secret can span the content and the note, or the joined names, so the joined text is redacted as a whole.
-const noteSecretPaths = (content: string | null, names: ReadonlyArray<string>, redact: (text: string) => string) => {
-  if (names.length === 0) return content
+const noteSecretPaths = (content: string | null, names: readonly string[], redact: (text: string) => string) => {
+  if (names.length === 0) {
+    return content
+  }
   const note = `Spindle did not store the ${names.length === 1 ? "attachment" : "attachments"} ${names.join(", ")}, because a stored path may not hold a secret value.`
   return redact([content ?? "", note].filter((part) => part !== "").join("\n\n"))
 }
@@ -273,7 +296,7 @@ export interface RefWriter {
   readonly redact: (text: string) => string
   // Rule 25: references already stored on the row that the write carries, such as a queued message's. Each exempts at
   // most one identical reference (fix rule F3).
-  readonly stored?: ReadonlyArray<AttachmentRef> | undefined
+  readonly stored?: readonly AttachmentRef[] | undefined
 }
 
 // Rules 19, 20 and 25 and fix rules F2 and F3, in the caller's transaction. This is the one place that decides what a
@@ -287,8 +310,12 @@ const checkedRefs = (db: Database) => {
   const existing = (threadId: string, ref: AttachmentRef, path: FilePath, redact: (text: string) => string) =>
     Effect.gen(function* () {
       const row = yield* queries.entry(threadId, path)
-      if (row === undefined) return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
-      if (row.is_directory === 1) return yield* refuse(ref.path, "is a directory, so a message cannot attach it")
+      if (row === undefined) {
+        return yield* refuse(ref.path, "does not exist, so a message cannot attach it")
+      }
+      if (row.is_directory === 1) {
+        return yield* refuse(ref.path, "is a directory, so a message cannot attach it")
+      }
       const { mimeType, size, width, height } = toFileRecord(row)
       return {
         type: "file",
@@ -303,9 +330,9 @@ const checkedRefs = (db: Database) => {
     })
   return (
     threadId: string,
-    refs: ReadonlyArray<AttachmentRef>,
-    pending: ReadonlyArray<PendingFile>,
-    { stored = [], redact }: RefWriter,
+    refs: readonly AttachmentRef[],
+    pending: readonly PendingFile[],
+    { stored: storedRefs = [], redact }: RefWriter,
   ) =>
     Effect.gen(function* () {
       const holdsSecret = (path: string) => redact(path) !== path
@@ -313,23 +340,29 @@ const checkedRefs = (db: Database) => {
       const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
       const dropped: string[] = []
       // Fix rule F3: each stored reference exempts at most one identical reference, so a copy of it is new.
-      const unclaimed = [...stored]
+      const unclaimed = [...storedRefs]
       for (const ref of refs) {
         const claimed = unclaimed.findIndex((prior) => Equal.equals(prior, ref))
         const carried = claimed !== -1
-        if (carried) unclaimed.splice(claimed, 1)
+        if (carried) {
+          unclaimed.splice(claimed, 1)
+        }
         const path = carried ? undefined : Result.getOrUndefined(toFilePath(ref.path))
-        if (holdsSecret(ref.path) || (path !== undefined && holdsSecret(path))) dropped.push(ref.name)
-        else planned.push({ ref, carried, ...(path !== undefined && { path }) })
+        if (holdsSecret(ref.path) || (path !== undefined && holdsSecret(path))) {
+          dropped.push(ref.name)
+        } else {
+          planned.push({ ref, carried, ...(path !== undefined && { path }) })
+        }
       }
       const named = new Set<string>(planned.map(({ ref, path }) => path ?? ref.path))
       const kept = pending.filter((file) => named.has(file.path))
       const total = kept.reduce((sum, file) => sum + file.bytes.length, 0)
-      if (total > transactionBytes)
+      if (total > transactionBytes) {
         return yield* refuse(
           "/attachments",
           `would receive ${total} bytes of new files, over the 256 MiB that one transaction may write`,
         )
+      }
       const written = new Map<string, AttachmentRef>()
       for (const file of kept) {
         const options = {
@@ -350,7 +383,9 @@ const checkedRefs = (db: Database) => {
           checked.push(ref)
           continue
         }
-        if (path === undefined) return yield* refuse(ref.path, "is not a well-formed file path")
+        if (path === undefined) {
+          return yield* refuse(ref.path, "is not a well-formed file path")
+        }
         const facts = written.get(path) ?? (yield* existing(threadId, ref, path, redact))
         checked.push({
           ...facts,
@@ -369,13 +404,13 @@ export const pendingFiles = (db: Database) => {
   const check = checkedRefs(db)
   return (
     threadId: string,
-    message: { readonly content: string | null; readonly attachments: ReadonlyArray<AttachmentRef> },
-    pending: ReadonlyArray<PendingFile>,
+    message: { readonly content: string | null; readonly attachments: readonly AttachmentRef[] },
+    pending: readonly PendingFile[],
     writer: RefWriter,
   ) =>
     Effect.gen(function* () {
       const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
-      const redact = (text: string) => classified(writer.redact(text))
+      const redact = (value: string) => classified(writer.redact(value))
       const { refs, dropped } = yield* check(threadId, message.attachments, pending, { ...writer, redact })
       return {
         content: noteSecretPaths(message.content, dropped, redact),
@@ -390,22 +425,27 @@ const mover =
   (threadId: string, source: FilePath, destination: FilePath) =>
     Effect.gen(function* () {
       const moved = yield* entry(threadId, source)
-      if (moved === undefined) return yield* refuse(source, "does not exist, so it cannot be moved")
-      if (isWithin(destination, source))
+      if (moved === undefined) {
+        return yield* refuse(source, "does not exist, so it cannot be moved")
+      }
+      if (isWithin(destination, source)) {
         return yield* refuse(destination, `is ${source} itself or below it, so ${source} cannot move there`)
-      if ((yield* entry(threadId, destination)) !== undefined)
+      }
+      if ((yield* entry(threadId, destination)) !== undefined) {
         return yield* refuse(destination, "already exists, and moveFile does not overwrite")
+      }
       // An indexed range on the (thread_id, path) key: '0' is the code point after '/', so the range holds exactly the
       // paths that start with source/.
       const below = sql`thread_id = ${threadId} AND path > ${source} || '/' AND path < ${source} || '0'`
       const [longest] = yield* sql<{ bytes: number }>`SELECT max(length(CAST(path AS BLOB))) AS bytes FROM files
         WHERE ${below} OR (thread_id = ${threadId} AND path = ${source})`
       const rewritten = (longest?.bytes ?? 0) - byteLength(source) + byteLength(destination)
-      if (rewritten > limits.pathBytes)
+      if (rewritten > limits.pathBytes) {
         return yield* refuse(
           destination,
           `would make a moved path ${rewritten} UTF-8 bytes long, over ${limits.pathBytes}`,
         )
+      }
       yield* ensureParents(threadId, destination, yield* nowMicros)
       yield* sql`UPDATE files SET path = ${destination} || substr(path, length(${source}) + 1),
           parent = ${destination} || substr(parent, length(${source}) + 1)
@@ -413,7 +453,9 @@ const mover =
       const [record] = yield* sql<FileRow>`UPDATE files
         SET path = ${destination}, parent = ${parent(destination)}, name = ${name(destination)}
         WHERE thread_id = ${threadId} AND path = ${source} RETURNING ${sql.literal(fileColumns)}`
-      if (record === undefined) return yield* Effect.die("The moved file returned no row")
+      if (record === undefined) {
+        return yield* Effect.die("The moved file returned no row")
+      }
       return toFileRecord(record)
     })
 
@@ -428,9 +470,11 @@ const fileWrites = (q: FileQueries) => {
       mimeType: string,
       options: WriteFileOptions | undefined,
       origin: WriteOrigin,
-      supplied: ReadonlyArray<string> = [],
+      supplied: readonly string[] = [],
     ) {
-      if (bytes.length > transactionBytes) return yield* tooLarge(path, bytes.length)
+      if (bytes.length > transactionBytes) {
+        return yield* tooLarge(path, bytes.length)
+      }
       const { record } = yield* fenced(
         threadId,
         origin,
@@ -444,7 +488,7 @@ const fileWrites = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: ReadonlyArray<string> = [],
+      supplied: readonly string[] = [],
     ) {
       return yield* fenced(
         threadId,
@@ -452,7 +496,9 @@ const fileWrites = (q: FileQueries) => {
         () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* directory(threadId, path)
-          if (existing !== undefined) return toFileRecord(existing)
+          if (existing !== undefined) {
+            return toFileRecord(existing)
+          }
           const now = yield* nowMicros
           yield* ensureParents(threadId, path, now)
           const row = directoryRow(threadId, path, now)
@@ -472,7 +518,7 @@ const fileRemovals = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: ReadonlyArray<string> = [],
+      supplied: readonly string[] = [],
     ) {
       yield* fenced(
         threadId,
@@ -480,8 +526,12 @@ const fileRemovals = (q: FileQueries) => {
         () => [...supplied, path],
         Effect.gen(function* () {
           const existing = yield* entry(threadId, path)
-          if (existing === undefined) return
-          if (existing.is_directory === 1) return yield* refuse(path, "is a directory, so use rmdirFile")
+          if (existing === undefined) {
+            return
+          }
+          if (existing.is_directory === 1) {
+            return yield* refuse(path, "is a directory, so use rmdirFile")
+          }
           yield* sql`DELETE FROM files WHERE thread_id = ${threadId} AND path = ${path}`
           yield* dropContent(existing.content_id)
         }),
@@ -492,7 +542,7 @@ const fileRemovals = (q: FileQueries) => {
       threadId: string,
       path: FilePath,
       origin: WriteOrigin,
-      supplied: ReadonlyArray<string> = [],
+      supplied: readonly string[] = [],
     ) {
       yield* fenced(
         threadId,
@@ -500,10 +550,16 @@ const fileRemovals = (q: FileQueries) => {
         () => [...supplied, path],
         Effect.gen(function* () {
           // Path rule 3: the root always exists. move refuses the root already, as every destination is at or below it.
-          if (path === root) return yield* refuse(path, "is the root directory, which cannot be removed")
-          if ((yield* directory(threadId, path)) === undefined) return
+          if (path === root) {
+            return yield* refuse(path, "is the root directory, which cannot be removed")
+          }
+          if ((yield* directory(threadId, path)) === undefined) {
+            return
+          }
           const [child] = yield* sql`SELECT 1 FROM files WHERE thread_id = ${threadId} AND parent = ${path} LIMIT 1`
-          if (child !== undefined) return yield* refuse(path, "is a directory that is not empty")
+          if (child !== undefined) {
+            return yield* refuse(path, "is a directory that is not empty")
+          }
           yield* sql`DELETE FROM files WHERE thread_id = ${threadId} AND path = ${path}`
         }),
       )
@@ -514,7 +570,7 @@ const fileRemovals = (q: FileQueries) => {
       source: FilePath,
       destination: FilePath,
       origin: WriteOrigin,
-      supplied: ReadonlyArray<string> = [],
+      supplied: readonly string[] = [],
     ) {
       // Rule C36: each path that the move rewrote below its destination is an identifier too.
       const moved = sql<{ path: string }>`SELECT path FROM files
@@ -537,14 +593,18 @@ const fileRemovals = (q: FileQueries) => {
 
 // Rule 24: a reference built from a stored file's record. A missing path or a directory is refused by its path.
 const storedRef = (path: FilePath, row: FileRow | undefined) => {
-  if (row === undefined) return refuse(path, "does not exist, so it cannot be attached")
-  if (row.is_directory === 1 || row.content_id === null) return refuse(path, "is a directory, so it cannot be attached")
-  const { name, mimeType, size, width, height } = toFileRecord(row)
+  if (row === undefined) {
+    return refuse(path, "does not exist, so it cannot be attached")
+  }
+  if (row.is_directory === 1 || row.content_id === null) {
+    return refuse(path, "is a directory, so it cannot be attached")
+  }
+  const { name: fileName, mimeType, size, width, height } = toFileRecord(row)
   return Effect.succeed({
     type: "file",
     id: row.content_id,
     path,
-    name,
+    name: fileName,
     mimeType,
     size,
     ...(width !== undefined && { width }),
@@ -581,8 +641,12 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
         origin,
         Effect.gen(function* () {
           const row = yield* entry(threadId, path)
-          if (row === undefined) return null
-          if (row.is_directory === 1) return yield* refuse(path, "is a directory, so it has no bytes to read")
+          if (row === undefined) {
+            return null
+          }
+          if (row.is_directory === 1) {
+            return yield* refuse(path, "is a directory, so it has no bytes to read")
+          }
           return yield* bytesOf(row.content_id, row.size)
         }),
       ),
@@ -599,7 +663,9 @@ const fileReads = ({ sql, readable, entry, directory }: FileQueries) => {
         threadId,
         origin,
         Effect.gen(function* () {
-          if ((yield* directory(threadId, path)) === undefined) return []
+          if ((yield* directory(threadId, path)) === undefined) {
+            return []
+          }
           const rows = yield* sql<FileRow>`SELECT ${sql.literal(fileColumns)} FROM files
             WHERE thread_id = ${threadId} AND parent = ${path} ORDER BY name`
           return rows.map(toFileRecord)
@@ -634,7 +700,7 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
   // still holds its content id, its record has one of the four types and 1 byte to 5 MiB, and the kept pairs up to it
   // hold at most 20 MiB. Only a kept pair joins its chunks. The result maps the slotKey of each pair that passes the file
   // tests to its record, with bytes only when it fits the budget, so the caller can tell the budget from a failed test.
-  imageBytes: (threadId: string, slots: ReadonlyArray<ImageSlot>, origin: WriteOrigin) => {
+  imageBytes: (threadId: string, slots: readonly ImageSlot[], origin: WriteOrigin) => {
     const distinct = new Map(slots.map((slot) => [slotKey(slot), slot]))
     const keys = [...distinct.keys()]
     const pairs = JSON.stringify([...distinct.values()].map(({ path, id }) => [path, id]))
@@ -661,8 +727,12 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
           let at = 0
           for (const { ord, mime_type, size, spent, data } of rows) {
             const key = keys[ord] ?? ""
-            if (spent) images.set(key, { mediaType: mime_type, size })
-            if (spent || data === null) continue
+            if (spent) {
+              images.set(key, { mediaType: mime_type, size })
+            }
+            if (spent || data === null) {
+              continue
+            }
             let bytes = images.get(key)?.bytes
             if (bytes === undefined) {
               bytes = new Uint8Array(size)
@@ -686,17 +756,19 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
     readable(
       threadId,
       origin,
-      Effect.flatMap(entry(threadId, path), (row) =>
-        row === undefined
-          ? Effect.succeed(null)
-          : row.is_directory === 1 || row.content_id === null
-            ? refuse(path, "is a directory, so it has no bytes to read")
-            : Effect.succeed({
-                contentId: row.content_id,
-                totalChunks: chunkCount(row.size),
-                mimeType: text(row.mime_type),
-              }),
-      ),
+      Effect.flatMap(entry(threadId, path), (row) => {
+        if (row === undefined) {
+          return Effect.succeed(null)
+        }
+        if (row.is_directory === 1 || row.content_id === null) {
+          return refuse(path, "is a directory, so it has no bytes to read")
+        }
+        return Effect.succeed({
+          contentId: row.content_id,
+          totalChunks: chunkCount(row.size),
+          mimeType: text(row.mime_type),
+        })
+      }),
     ),
 
   readChunk: (threadId: string, path: FilePath, contentId: string, index: number, origin: WriteOrigin) =>
@@ -708,8 +780,9 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
           WHERE thread_id = ${threadId} AND path = ${path}`
         const [chunk] = yield* sql<{ data: Uint8Array }>`SELECT data FROM file_chunks
           WHERE content_id = ${contentId} AND idx = ${index}`
-        if (current?.content_id !== contentId || chunk === undefined)
+        if (current?.content_id !== contentId || chunk === undefined) {
           return yield* refuse(path, "changed while it was being read")
+        }
         return chunk.data
       }),
     ),
@@ -737,13 +810,17 @@ const fileSearches = ({ sql, readable }: FileQueries) => ({
           JOIN file_chunks AS c ON c.content_id = f.content_id
           WHERE f.thread_id = ${threadId} AND f.is_directory = 0 ORDER BY f.path, c.idx`,
         (rows) => {
-          const texts = new Map<string, Array<Uint8Array>>()
-          for (const { path, data } of rows) texts.set(path, [...(texts.get(path) ?? []), data])
-          const results: Array<GrepResult> = []
+          const texts = new Map<string, Uint8Array[]>()
+          for (const { path, data } of rows) {
+            texts.set(path, [...(texts.get(path) ?? []), data])
+          }
+          const results: GrepResult[] = []
           for (const [path, chunks] of texts) {
-            const text = decoded(chunks)
-            const matches = text === undefined ? [] : matchingLines(text, pattern)
-            if (matches.length > 0) results.push({ path, matches })
+            const content = decoded(chunks)
+            const matches = content === undefined ? [] : matchingLines(content, pattern)
+            if (matches.length > 0) {
+              results.push({ path, matches })
+            }
           }
           return results
         },
@@ -776,7 +853,7 @@ export const makeFileStore = (db: Database) => {
 }
 
 // Rule 16 skips a file whose bytes are not UTF-8.
-const decoded = (chunks: ReadonlyArray<Uint8Array>) => {
+const decoded = (chunks: readonly Uint8Array[]) => {
   try {
     return chunks.map((chunk, index) => utf8.decode(chunk, { stream: index < chunks.length - 1 })).join("")
   } catch {

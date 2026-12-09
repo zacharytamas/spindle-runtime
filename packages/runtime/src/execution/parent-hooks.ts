@@ -1,31 +1,18 @@
 import type { AgentDefinition, HookExecutionSource, PackageSignature } from "@standardagents/spec"
-import { type Context, Effect, Predicate } from "effect"
-import { type EnvScope, flagEnabled, loadThreadSecrets, type Secrets } from "#runtime/execution/env.ts"
-import {
-  agentHooks,
-  type Composition,
-  type HookScope,
-  type HookSet,
-  isHook,
-  isThreadHook,
-  type SelectedHook,
-  turnHooks,
-} from "#runtime/execution/hooks.ts"
+import { Effect, Predicate } from "effect"
+import type { Context } from "effect"
+import { flagEnabled, loadThreadSecrets } from "#runtime/execution/env.ts"
+import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
+import { agentHooks, isHook, isThreadHook, turnHooks } from "#runtime/execution/hooks.ts"
+import type { Composition, HookScope, HookSet, SelectedHook } from "#runtime/execution/hooks.ts"
 import { redactor } from "#runtime/execution/redact.ts"
-import { atRest, type ThreadControl } from "#runtime/execution/thread-state.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
-import {
-  type AgentSides,
-  type AutomatedSide,
-  isAgentTool,
-  isLoaded,
-  type Loaded,
-  lookup,
-  type PromptSideValue,
-  relationshipsOf,
-  SetupError,
-} from "#runtime/execution/turn.ts"
-import { namespaceOf, type Package } from "#runtime/registry/definition.ts"
+import { isAgentTool, isLoaded, lookup, relationshipsOf, SetupError } from "#runtime/execution/turn.ts"
+import type { AgentSides, AutomatedSide, Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
+import { namespaceOf } from "#runtime/registry/definition.ts"
+import type { Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -39,7 +26,7 @@ interface Side {
   readonly scope: EnvScope
 }
 
-type ByPosition = ReadonlyMap<string, ReadonlyArray<SelectedHook>>
+type ByPosition = ReadonlyMap<string, readonly SelectedHook[]>
 
 // One relationship or handoff. Rule 59: one that cannot resolve fails the first position it is enabled at.
 interface Source {
@@ -77,19 +64,25 @@ const childSource = Effect.fnUntraced(function* (
   flag: string | undefined,
   scope: EnvScope,
 ) {
-  if (child === undefined) return broken(flag, scope, `${label} ${name} names agent ${reference}, which did not load`)
+  if (child === undefined) {
+    return broken(flag, scope, `${label} ${name} names agent ${reference}, which did not load`)
+  }
   const required: unknown = child.value.parentHooks
-  if (!Array.isArray(required) || required.length === 0) return undefined
+  if (!Array.isArray(required) || required.length === 0) {
+    return undefined
+  }
   const source: HookExecutionSource = {
     kind: "child",
     relationshipName: name,
     agentName: child.name,
     ...(child.package && { package: signature(child.package) }),
   }
-  const before = new Map<string, Array<SelectedHook>>()
-  const after = new Map<string, Array<SelectedHook>>()
-  for (const requirement of required as ReadonlyArray<unknown>) {
-    if (!Predicate.isObject(requirement) || typeof requirement.hook !== "string") continue
+  const before = new Map<string, SelectedHook[]>()
+  const after = new Map<string, SelectedHook[]>()
+  for (const requirement of required as readonly unknown[]) {
+    if (!Predicate.isObject(requirement) || typeof requirement.hook !== "string") {
+      continue
+    }
     const found = yield* lookup("hook", requirement.hook, child)
     const value = found?.value
     if (found === undefined || !isHook(value) || !isThreadHook(value.hook)) {
@@ -107,31 +100,42 @@ const childSource = Effect.fnUntraced(function* (
 })
 
 // Rule 54: the relationships of side A, then of side B, in declaration order, hidden ones included.
-const relationshipSources = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, sides: ReadonlyArray<Side>) {
+const relationshipSources = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>, sides: readonly Side[]) {
   const registry = yield* Registry
-  const sources: Array<Source> = []
-  for (const { config, scope } of sides)
+  const sources: Source[] = []
+  for (const { config, scope } of sides) {
     for (const { name, declared } of relationshipsOf(config)) {
       const flag = typeof declared.optional === "string" ? declared.optional : undefined
       // Fix rule F3: an agent that no definition and no package names requires nothing, and the definition check refuses
       // it. One that failed to load, or that a package declares but did not load, is unloadable.
       const found = registry.resolve("agent", declared.agent, namespaceOf(agent))
-      if (found._tag !== "Found" && !registry.declaredEntries.has(declared.agent)) continue
+      if (found._tag !== "Found" && !registry.declaredEntries.has(declared.agent)) {
+        continue
+      }
       const child = found._tag === "Found" && isLoaded(found.definition, "agent") ? found.definition : undefined
       const source = yield* childSource("Relationship", name, child, declared.agent, flag, scope)
-      if (source) sources.push(source)
+      if (source) {
+        sources.push(source)
+      }
     }
+  }
   return sources
 })
 
 // Rule 54: then the active prompt's handoffs, in prompt tool order.
 const handoffSources = Effect.fnUntraced(function* (turn: AutomatedSide) {
-  const sources: Array<Source> = []
-  if (turn.kind !== "prompt") return sources
+  const sources: Source[] = []
+  if (turn.kind !== "prompt") {
+    return sources
+  }
   for (const { name, tool } of turn.tools.values()) {
-    if (!isAgentTool(tool)) continue
+    if (!isAgentTool(tool)) {
+      continue
+    }
     const source = yield* childSource("Handoff", name, tool, tool.qualifiedName, undefined, scopeFor(turn, undefined))
-    if (source) sources.push(source)
+    if (source) {
+      sources.push(source)
+    }
   }
   return sources
 })
@@ -140,13 +144,15 @@ const handoffSources = Effect.fnUntraced(function* (turn: AutomatedSide) {
 // resolve refuses the position before any of its hooks runs (decision D3). Fix rule F4: the refusal first reloads what
 // the thread classifies, which another handle may have changed during the step. A creation has no stored thread yet.
 const enabled = Effect.fnUntraced(function* <R>(
-  sources: ReadonlyArray<Source>,
+  sources: readonly Source[],
   secrets: Secrets,
   reload: Effect.Effect<void, never, R>,
 ) {
-  const live: Array<Source> = []
+  const live: Source[] = []
   for (const source of sources) {
-    if (source.flag !== undefined && !(yield* flagEnabled(source.scope, source.flag, secrets))) continue
+    if (source.flag !== undefined && !(yield* flagEnabled(source.scope, source.flag, secrets))) {
+      continue
+    }
     if (source.failure !== undefined) {
       yield* reload
       return yield* new SetupError({ message: redactor(secrets.values)(source.failure) })
@@ -157,18 +163,25 @@ const enabled = Effect.fnUntraced(function* <R>(
 })
 
 const composition = (
-  sources: ReadonlyArray<Source>,
+  sources: readonly Source[],
   secrets: Secrets,
   reload: Effect.Effect<void, never, ThreadStore>,
   services: Context.Context<Registry | ThreadStore>,
 ): Composition | undefined => {
-  if (sources.length === 0) return undefined
+  if (sources.length === 0) {
+    return undefined
+  }
   const counts = new Map<string, number>()
   let failing = 0
   for (const source of sources) {
-    if (source.failure !== undefined) failing++
-    for (const stage of [source.before, source.after])
-      for (const [position, hooks] of stage) counts.set(position, (counts.get(position) ?? 0) + hooks.length)
+    if (source.failure !== undefined) {
+      failing++
+    }
+    for (const stage of [source.before, source.after]) {
+      for (const [position, hooks] of stage) {
+        counts.set(position, (counts.get(position) ?? 0) + hooks.length)
+      }
+    }
   }
   const count = (position: string) => failing + (counts.get(position) ?? 0)
   // A position reads only the flags of the sources that could change it.
@@ -195,7 +208,7 @@ const reloadRows = (threadId: string, secrets: Secrets) => Effect.ignore(loadThr
 
 const withSources = Effect.fnUntraced(function* (
   set: HookSet,
-  sources: ReadonlyArray<Source>,
+  sources: readonly Source[],
   secrets: Secrets,
   threadId: string,
 ) {
@@ -208,14 +221,14 @@ const withSources = Effect.fnUntraced(function* (
   return compose ? { ...set, compose } : set
 })
 
-const preparedSides = (sides: AgentSides): ReadonlyArray<Side> =>
+const preparedSides = (sides: AgentSides): readonly Side[] =>
   [sides.a, sides.b].flatMap((side) =>
     side.kind === "human" ? [] : [{ config: side.config, scope: scopeFor(side, undefined) }],
   )
 
 // A side that no run prepared yet reads its flags with the environment its definitions declare.
 const definedSides = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition>) {
-  const sides: Array<Side> = []
+  const sides: Side[] = []
   for (const config of [agent.value.sideA, agent.value.sideB]) {
     const prompt = typeof config?.prompt === "string" ? yield* lookup("prompt", config.prompt, agent) : undefined
     sides.push({ config, scope: { agent: agent.value.env, toolEntry: undefined, prompt: prompt?.value.env } })

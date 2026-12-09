@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { toIncomingMessage } from "@effect/platform-node/NodeHttpServerRequest"
-import { lazyHttpServer, type Platform } from "#runtime/platform/Platform.ts"
+import { lazyHttpServer } from "#runtime/platform/Platform.ts"
+import type { Platform } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export { openChatTerminal } from "#runtime/platform/chat-terminal.ts"
@@ -23,10 +24,13 @@ export const processId = process.pid
 
 // Node 23 and early Node 24 lack import.meta.main. With --eval, argv[1] is user input, not an entry path.
 export const isMain = (meta: ImportMeta): boolean => {
-  if (meta.main !== undefined) return meta.main
-  const entry = process.argv[1]
-  if (entry === undefined || someIndex(process.execArgv, (arg) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/.test(arg)))
+  if (meta.main !== undefined) {
+    return meta.main
+  }
+  const [, entry] = process.argv
+  if (entry === undefined || someIndex(process.execArgv, (arg) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/u.test(arg))) {
     return false
+  }
   try {
     const url = new URL(meta.url)
     return !url.search && !url.hash && realpathSync(fileURLToPath(url)) === realpathSync(entry)
@@ -47,10 +51,12 @@ export const HttpServerLive = lazyHttpServer(async () => {
   // ws, and Bun's shim of it, build each server WebSocket from this option and hand the upgraded socket to its
   // setSocket, which @types/ws leaves out. Bun's shim uses what setSocket returns. Question 1's test pins both.
   const found: unknown = Reflect.get(WebSocket.prototype, "setSocket")
-  if (typeof found !== "function") throw new Error("the WebSocket class has no setSocket")
+  if (typeof found !== "function") {
+    throw new TypeError("the WebSocket class has no setSocket")
+  }
   const setSocket = found
   class Counted extends WebSocket {
-    setSocket(socket: object, ...rest: Array<unknown>): unknown {
+    setSocket(socket: object, ...rest: unknown[]): unknown {
       webSockets.set(socket, this)
       return setSocket.call(this, socket, ...rest)
     }

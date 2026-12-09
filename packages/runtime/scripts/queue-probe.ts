@@ -53,22 +53,28 @@ const required = (name: string) => {
 
 const act = (state: ThreadState): Promise<unknown> => {
   switch (command) {
-    case "queue-message":
+    case "queue-message": {
       return state.queueMessage({
         role: required("role") as "user" | "assistant",
         content: required("content"),
         ...(args.includes("--silent") ? { silent: true } : {}),
       })
-    case "queue-tool":
+    }
+    case "queue-tool": {
       return Promise.resolve().then(() => state.queueTool(required("tool"), JSON.parse(required("args"))))
-    case "invoke-tool":
+    }
+    case "invoke-tool": {
       return state.invokeTool(required("tool"), JSON.parse(required("args")))
-    case "run-agent":
+    }
+    case "run-agent": {
       return state.runAgent(required("agent"))
-    case "terminate":
+    }
+    case "terminate": {
       return state.terminate()
-    default:
+    }
+    default: {
       return Promise.resolve()
+    }
   }
 }
 
@@ -80,14 +86,18 @@ const bench = Effect.gen(function* () {
   const messageStore = yield* MessageStore
   const runStore = yield* RunStore
   const supervisor = yield* ThreadSupervisor
-  const ids: Array<string> = []
-  for (let index = 0; index < threads; index++) ids.push((yield* createThread("assistant")).id)
+  const ids: string[] = []
+  for (let index = 0; index < threads; index++) {
+    ids.push((yield* createThread("assistant")).id)
+  }
   const states = yield* Effect.forEach(ids, stateAtRest, { concurrency: 1 })
   const sequential = args.includes("--sequential")
   const rest = (id: string) =>
     Effect.gen(function* () {
       yield* supervisor.settled(id)
-      while ((yield* supervisor.status(id)).state === "running") yield* Effect.sleep("1 millis")
+      while ((yield* supervisor.status(id)).state === "running") {
+        yield* Effect.sleep("1 millis")
+      }
     })
   const started = performance.now()
   yield* Effect.forEach(
@@ -96,12 +106,16 @@ const bench = Effect.gen(function* () {
       Effect.gen(function* () {
         for (let index = 0; index < messages; index++) {
           yield* Effect.promise(() => state.queueMessage({ role: "user", content: `message ${index}` }))
-          if (sequential) yield* rest(state.threadId)
+          if (sequential) {
+            yield* rest(state.threadId)
+          }
         }
       }),
     { concurrency: "unbounded" },
   )
-  for (const id of ids) yield* rest(id)
+  for (const id of ids) {
+    yield* rest(id)
+  }
   const elapsed = performance.now() - started
   let stored = 0
   let replies = 0
@@ -126,7 +140,9 @@ const bench = Effect.gen(function* () {
       elapsedMs: Number(elapsed.toFixed(1)),
     }),
   )
-  if (!ok) process.exitCode = 1
+  if (!ok) {
+    process.exitCode = 1
+  }
 })
 
 const main = Effect.gen(function* () {
@@ -157,7 +173,9 @@ const main = Effect.gen(function* () {
   yield* supervisor.settled(threadId)
   // A child that this command started here runs to rest before the process exits. A run in another process is not
   // waited for, so a probe never waits on a thread that another command holds.
-  for (const child of (yield* stateAtRest(threadId)).children) yield* supervisor.settled(child.reference)
+  for (const child of (yield* stateAtRest(threadId)).children) {
+    yield* supervisor.settled(child.reference)
+  }
   console.log(`ok ${JSON.stringify(yield* supervisor.status(threadId))}`)
 })
 
@@ -188,9 +206,9 @@ if (command === "bench") {
   !["create", "queue-message", "queue-tool", "invoke-tool", "run-agent", "terminate", "status", "subagents"].includes(
     command,
   )
-)
+) {
   console.log(USAGE)
-else {
+} else {
   const script = option("script")
   const provider =
     script === undefined
