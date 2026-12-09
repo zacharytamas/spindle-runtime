@@ -4,10 +4,10 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 
 // Server rule 20: a stop whose write reaches the request's deadline before it commits names no flow.
-export class StopLate extends Data.TaggedError("StopLate") {}
+class StopLate extends Data.TaggedError("StopLate") {}
 
 // Client API section 15 item 1: a stop request has no body.
-export class StopBody extends Data.TaggedError("StopBody") {}
+class StopBody extends Data.TaggedError("StopBody") {}
 
 // Client API section 15 and design note rule 25. One transaction names the run's flow, or writes nothing when no run is
 // in flight (item 3). After the commit, only the execution of that flow is cancelled, and the route answers without
