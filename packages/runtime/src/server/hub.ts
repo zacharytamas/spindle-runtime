@@ -391,11 +391,13 @@ export const makeHub = (createHooked: boolean) => {
       return Effect.void
     }
     if (frame.kind === "draft") {
-      return Effect.flatMap(threadProjector(threadId), (project) => {
+      const send = Effect.flatMap(threadProjector(threadId), (project) => {
         const data = project.message(frame.message)
         const text = JSON.stringify({ type: "message_data", message_id: data.id, depth: data.depth, data })
         return deliver(threadId, { kind: "draft", message: data, text })
       }).pipe(skipped("the stream hub could not build a draft"))
+      // Drain captured rows before opening a new provider draft so stored user/tool messages precede it.
+      return frame.message.status === "pending" ? Effect.andThen(drainQuiet, send) : send
     }
     const { message, channel, chunk, patterns } = frame
     const text = chunkText(message, channel, chunk)
