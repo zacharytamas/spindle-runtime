@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Fiber, Option } from "effect"
+import { Clock, Duration, Effect, Fiber, Function, Option } from "effect"
 import type { Scope } from "effect"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
 import type { LinkRun } from "#runtime/store/model.ts"
@@ -108,4 +108,4 @@ export class Callback {
 // Rules C24 and C29: a direct run that an endpoint request's handle starts is pending on the request and ends when its
 // signal aborts, as one pending on a flow ends with that flow.
 export const linkRun = (callback: Callback | undefined): { readonly run?: LinkRun } =>
-  callback?.signal ? { run: { signal: callback.signal, track: () => () => {} } } : {}
+  callback?.signal ? { run: { signal: callback.signal, track: () => Function.constVoid } } : {}

@@ -210,6 +210,8 @@ export default defineConfig({
         "unicorn/no-empty-file": "off",
         // Spindle names each definition after its file, so fixture names are the definition names the tests use.
         "unicorn/filename-case": "off",
+        // Fixtures are standalone user projects with minimal stub handlers and hooks like `execute: async () => {}`.
+        "no-empty-function": "off",
       },
     },
   ],

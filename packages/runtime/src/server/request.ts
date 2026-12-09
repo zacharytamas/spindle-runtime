@@ -1,4 +1,4 @@
-import { Clock, Data, Deferred, Duration, Effect, Exit, Fiber, Option, Scope, Stream } from "effect"
+import { Clock, Data, Deferred, Duration, Effect, Exit, Fiber, Function, Option, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
@@ -166,12 +166,12 @@ class BodyTimedOut extends Data.TaggedError("BodyTimedOut") {}
 // end crosses the deadline ends incomplete even when no timer has fired yet. It calls overdue instead.
 const deadlined = (body: ReadableStream<Uint8Array>, past: () => boolean, overdue: () => void) => {
   const reader = body.getReader()
-  let expire = () => {}
+  let expire = Function.constVoid
   const stream = new ReadableStream<Uint8Array>({
     start: (controller) => {
       expire = () => {
         controller.error(new BodyTimedOut())
-        reader.cancel().catch(() => {})
+        reader.cancel().catch(Function.constVoid)
       }
     },
     pull: (controller) =>
@@ -197,7 +197,7 @@ const accepted = (request: HttpServerRequest.HttpServerRequest, url: URL, bytes:
 
 // A Response the runtime will not send: its body is cancelled, so a package stream's cancel runs, and never read.
 const cancelBody = (response: Response) => {
-  response.body?.cancel().catch(() => {})
+  response.body?.cancel().catch(Function.constVoid)
 }
 const discard = (response: Response) => Effect.sync(() => cancelBody(response))
 

@@ -1,5 +1,6 @@
 import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import type { AgentDefinition, Message, ModelDefinition, PromptDefinition, ProviderMessage } from "@standardagents/spec"
+import { Function } from "effect"
 import type { LoadOptions, Project, RuntimeDriver, RuntimeSession, SendOptions } from "#conformance/RuntimeDriver.ts"
 import type { RecordedRequest, ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -108,7 +109,7 @@ export const quiet = <A>(promise: Promise<A>): Promise<A> => {
 }
 
 export const gate = () => {
-  let release: () => void = () => {}
+  let release: () => void = Function.constVoid
   const opened = new Promise<void>((resolve) => {
     release = resolve
   })

@@ -1,5 +1,6 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
+import { Function } from "effect"
 import { expect } from "vitest"
 import {
   attempt,
@@ -140,7 +141,7 @@ export const Q16: Scenario = {
           (error: Error) => `rejected: ${error.message}`,
         )
         toolStarted.release()
-        await new Promise(() => {})
+        await new Promise(Function.constVoid)
         return ok("never")
       },
     })

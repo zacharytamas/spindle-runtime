@@ -1,5 +1,6 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
+import { Function } from "effect"
 import { expect } from "vitest"
 import { attempt, gate, ok, quiet, statusOf, usingPeer, waitForAdmission } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
@@ -246,7 +247,7 @@ export const O22: Scenario = {
       id: "hang",
       execute: async (_state, message) => {
         if (message.content === "A") {
-          await new Promise<void>(() => {})
+          await new Promise<void>(Function.constVoid)
         }
       },
     })

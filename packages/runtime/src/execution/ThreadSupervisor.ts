@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Effect, Layer, Option, Predicate, Scope, Semaphore } from "effect"
+import { Context, Data, Effect, Function, Layer, Option, Predicate, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
@@ -595,7 +595,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
           const sent = send && selection.send(send)
           let seq = 0
-          let release = () => {}
+          let release = Function.constVoid
           // Rule 22: an admission from outside the target's flows is a start obligation, so its claim is a start claim.
           // One from the target's own flow finds the thread running and claims nothing.
           const take = (claim: Claim) =>

@@ -50,8 +50,8 @@ export const upwardSetup = (
   const release = gate()
   let parentState: ThreadState | undefined
   const tools = {
-    noop: fnTool(async () => {}),
-    pass: fnTool(async () => {}),
+    noop: fnTool(() => Promise.resolve()),
+    pass: fnTool(() => Promise.resolve()),
     finish,
     give_up,
     update_status,

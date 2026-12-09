@@ -1,5 +1,5 @@
 import type { LLMProviderInterface } from "@standardagents/spec"
-import { Console, Duration, Effect, Logger } from "effect"
+import { Console, Duration, Effect, Function, Logger } from "effect"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
@@ -88,7 +88,7 @@ const printingSets = () => {
   }
 }
 
-const noRelease = () => {}
+const noRelease = Function.constVoid
 
 // Server rule 23 and fix round 1, items 1 and 7: what each claim of this process runs with. A send's own claim runs
 // with the send's settings (rule C3). Any other claim reads its tree's root under the write lock: the stored settings

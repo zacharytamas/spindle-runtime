@@ -9,7 +9,7 @@ import process from "node:process"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import type { Message, QueueMessageInput } from "@standardagents/spec"
-import { Effect, Layer } from "effect"
+import { Effect, Function, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
 import { PlatformLive, platformName, SqliteLive } from "#platform"
@@ -219,7 +219,7 @@ const runProbe = async (subcommand: string, flags: string[], runtime = platformN
 }
 
 // Bun exits once no timer or handle is left, even while a promise is pending, so a held child needs a timer.
-const stayAlive = () => setInterval(() => {}, 60_000)
+const stayAlive = () => setInterval(Function.constVoid, 60_000)
 
 const killedBySignal = (exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => {
   if (exit.signal !== "SIGKILL") {

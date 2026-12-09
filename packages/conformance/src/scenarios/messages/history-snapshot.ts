@@ -83,7 +83,7 @@ export const M8b: Scenario = {
   run: async (driver) => {
     for (const humanOn of SIDES) {
       const { human } = rolesFor(humanOn)
-      let writeElsewhere = async (_content: string) => {}
+      let writeElsewhere: (content: string) => Promise<void> = () => Promise.resolve()
       const seen: unknown[] = []
       const hooks = [
         defineHook({

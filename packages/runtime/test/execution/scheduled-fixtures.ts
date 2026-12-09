@@ -1,6 +1,6 @@
 import { defineEffect } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
-import { Effect, Logger } from "effect"
+import { Effect, Function, Logger } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -53,7 +53,7 @@ export const own = Effect.gen(function* () {
   return yield* stateAtRest(id)
 })
 
-export const alarm = (run: (state: ThreadState, label: string) => Promise<void> | void = () => {}) =>
+export const alarm = (run: (state: ThreadState, label: string) => Promise<void> | void = Function.constVoid) =>
   defineEffect("Record the alarm", z.object({ label: z.string() }), (state: ThreadState, { label }) =>
     run(state, label),
   )

@@ -213,7 +213,7 @@ export const DE04: Scenario = {
         return ok("survived-poll")
       },
     })
-    const noop_handler = handlerOf(async () => {})
+    const noop_handler = handlerOf(() => Promise.resolve())
     await usingDirectPeer(
       driver,
       {

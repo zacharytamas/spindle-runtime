@@ -7,7 +7,7 @@ import { connect } from "node:net"
 import process from "node:process"
 import { BunHttpServer } from "@effect/platform-bun"
 import { NodeHttpServer } from "@effect/platform-node"
-import { Effect, Stream } from "effect"
+import { Effect, Function, Stream } from "effect"
 import type { Layer } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 
@@ -103,7 +103,7 @@ const exchange = (port: number, wire: string, leaveAfter?: number) =>
     const socket = connect(port, "127.0.0.1", () => socket.write(wire))
     socket.on("data", (chunk) => chunks.push(chunk))
     socket.on("close", () => resolve(Buffer.concat(chunks)))
-    socket.on("error", () => {})
+    socket.on("error", Function.constVoid)
     setTimeout(() => socket.destroy(), leaveAfter ?? 5000)
   })
 

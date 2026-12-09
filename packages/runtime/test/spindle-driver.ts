@@ -256,7 +256,7 @@ const openSession = (
           return yield* supervisor.settled(threadId)
         }),
       ),
-    peer: async () => openSession(registry, filename, options, async () => {}),
+    peer: async () => openSession(registry, filename, options, () => Promise.resolve()),
     messages: (threadId) =>
       reader
         .runPromise(MessageStore.use((s) => s.getMessages(threadId, { order: "asc", includeSilent: true })))

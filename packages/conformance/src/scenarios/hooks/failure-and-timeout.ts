@@ -1,5 +1,6 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { Message, ThreadState } from "@standardagents/spec"
+import { Function } from "effect"
 import { expect } from "vitest"
 import { history, ok, sideOf, using } from "#conformance/scenarios/harness.ts"
 import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
@@ -16,9 +17,9 @@ export const H15: Scenario = {
       defineHook({
         hook: "filter_messages",
         id: "stuck_filter",
-        execute: () => new Promise<Message[]>(() => {}),
+        execute: () => new Promise<Message[]>(Function.constVoid),
       }),
-      defineHook({ hook: "tool_call_done", id: "stuck_done", execute: () => new Promise<void>(() => {}) }),
+      defineHook({ hook: "tool_call_done", id: "stuck_done", execute: () => new Promise<void>(Function.constVoid) }),
       defineHook({
         hook: "after_tool_call_success",
         id: "leaky",
@@ -73,7 +74,7 @@ export const H15b: Scenario = {
   name: "H15b discards a return that comes after the time limit and refuses later calls from that hook's state",
   requirements: ["cb48415f", "3d8dede1"],
   run: async (driver) => {
-    let late: (outcome: string) => void = () => {}
+    let late: (outcome: string) => void = Function.constVoid
     const lateCall = new Promise<string>((resolve) => {
       late = resolve
     })
