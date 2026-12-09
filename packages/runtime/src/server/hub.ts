@@ -67,8 +67,8 @@ type FrameRow = MessageRow & {
 
 type BoundaryRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason" | "deleting_at">
 
-// Rule 35 and Client API section 16.2 items 5 to 8. Rule 36 (B14): a draft that a create hook could make silent, and
-// each chunk of it, reaches only a connection that set includeSilent.
+// Rule 35 and Client API section 16.2 items 5 to 8, 15 and 16: a chunk is filtered by depth and the reasoning opt-in
+// only. Rule 36 (B14): a draft that a create hook could make silent reaches only a connection that set includeSilent.
 const admits = (filter: Filter, frame: Frame, createHooked: boolean) => {
   const { message } = frame
   if (message === undefined) {
@@ -77,8 +77,7 @@ const admits = (filter: Filter, frame: Frame, createHooked: boolean) => {
   if ((message.depth ?? 0) > filter.depth || (frame.channel === "reasoning_chunk" && !filter.reasoning)) {
     return false
   }
-  const drafted = frame.kind === "draft" || frame.kind === "chunk"
-  return filter.includeSilent || !(message.silent || (drafted && createHooked))
+  return frame.kind === "chunk" || filter.includeSilent || !(message.silent || (frame.kind === "draft" && createHooked))
 }
 
 type Projector = Effect.Success<ReturnType<typeof threadProjector>>
