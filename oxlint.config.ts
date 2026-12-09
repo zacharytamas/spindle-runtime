@@ -53,6 +53,9 @@ export default defineConfig({
     // throws from onFulfilled, which is intentional in request settlement, listener cleanup and test outcome helpers.
     "promise/prefer-catch": "off",
     "promise/catch-or-return": ["error", { allowThen: true }],
+    // Off: the rule is AST-only and mistakes Effect v4's data-first Effect.catch(eff, fn) for Promise.catch(fn);
+    // TypeScript already enforces arity on both.
+    "promise/valid-params": "off",
     // Off: its name-based heuristic flags any parameter named `error` or `callback`, false-positiving on Effect
     // catch/catchTag/tapError handlers, Promise .catch handlers, and the Callback class.
     "promise/prefer-await-to-callbacks": "off",
@@ -210,6 +213,8 @@ export default defineConfig({
       rules: {
         "no-restricted-imports": "off",
         "no-restricted-globals": "off",
+        // #platform resolves to node.ts or bun.ts as the runtime's platform entry point, re-exporting shared.ts.
+        "oxc/no-barrel-file": "off",
       },
     },
     {
