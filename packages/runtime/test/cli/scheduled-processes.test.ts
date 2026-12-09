@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { chat, prompt, type Session } from "#runtime/test/cli/chat-process.ts"
 import { exists, query, spindle, touch, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   acted,
@@ -15,6 +16,8 @@ import {
   schedule,
   waitForReceipt,
 } from "#runtime/test/cli/scheduled-process-fixtures.ts"
+import { fixture } from "#runtime/test/server/app.ts"
+import { refusedBy, serveArgs, servingOrExited } from "#runtime/test/server/lease-fixtures.ts"
 import { listen, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -26,93 +29,130 @@ const force = Effect.fn(function* (f: Effect.Success<typeof prepare>) {
   expect(yield* cmd.exit, cmd.err.join("\n")).toBe(0)
 })
 
+// A chat at its prompt keeps polling the opened tree without admitting more messages.
+const openChat = Effect.fn(function* (f: Effect.Success<typeof prepare>) {
+  const session = yield* chat(f.gate, ["assistant", "--thread", f.thread, "--db", f.db, "--dir", fixture])
+  yield* prompt(session, 1)
+  return session
+})
+
+const closeChat = Effect.fn(function* (session: Session) {
+  yield* session.end
+  expect(yield* session.exit, session.err()).toBe(0)
+})
+
 const competingWorkers = () =>
   Effect.gen(function* () {
     const f = yield* prepare
-    const a = yield* listen(f)
-    const b = yield* listen(f)
+    const a = yield* openChat(f)
+    const b = yield* openChat(f)
     const id = yield* schedule(f, { hold: true })
     yield* heldAction(f)
     const before = yield* attempts(f)
     expect(before).toEqual([{ key: f.key, pid: expect.any(Number), flow: expect.any(String) }])
-    const winner = before[0]?.pid === a.cli.pid ? a : b
-    expect(before[0]?.pid).toBe(winner.cli.pid)
-    // With the winner stopped, the peer must actually poll and complete unrelated work.
+    const winner = before[0]?.pid === a.pid ? a : b
+    expect(before[0]?.pid).toBe(winner.pid)
+    const peer = winner === a ? b : a
+    // Both chats scan the opened root's tree. A child receipt proves the peer polled while the winner was stopped.
     yield* whileFrozen(
-      winner.cli,
+      winner,
       Effect.gen(function* () {
-        const { id: other } = yield* ThreadStore.use((s) => s.createThread({ agentId: "assistant" })).pipe(
-          Effect.provide(storeAt(f.db)),
-        )
-        const sibling = yield* schedule(f, { key: crypto.randomUUID(), thread: other })
-        yield* waitForReceipt(f, sibling)
-        expect(yield* lease(f, id)).toEqual([{ flow_id: before[0]?.flow }])
-        expect((yield* attempts(f)).filter((r) => r.key === f.key)).toEqual(before)
+        const { id: other } = yield* ThreadStore.use((s) =>
+          s.createThread({ agentId: "assistant", parentId: f.thread }),
+        ).pipe(Effect.provide(storeAt(f.db)))
+        const childKey = crypto.randomUUID()
+        const childAlarm = yield* schedule(f, { key: childKey, thread: other })
+        yield* waitForReceipt(f, childAlarm)
+        expect(yield* claims(f, id)).toEqual([{ flow_id: before[0]?.flow, attempts: 1 }])
+        expect(yield* attempts(f)).toEqual([...before, { key: childKey, pid: peer.pid, flow: expect.any(String) }])
       }),
     )
-    yield* touch(f.at(`finish-${winner.cli.pid}`))
+    yield* touch(f.at(`finish-${winner.pid}`))
     yield* waitForReceipt(f, id)
-    yield* shutdown(a.cli, f.db)
-    yield* shutdown(b.cli, f.db)
+    yield* closeChat(a)
+    yield* closeChat(b)
     expect((yield* attempts(f)).filter((r) => r.key === f.key)).toEqual(before)
-  }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+  }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 const forcedRecovery = () =>
   Effect.gen(function* () {
     const f = yield* prepare
-    const owner = yield* listen(f)
+    const owner = yield* openChat(f)
     const old = yield* whileFrozen(
-      owner.cli,
+      owner,
       Effect.gen(function* () {
-        const claim = yield* claimBeforeEntry(f, owner.cli.pid).pipe(Effect.provide(storeAt(f.db)))
+        const claim = yield* claimBeforeEntry(f, owner.pid).pipe(Effect.provide(storeAt(f.db)))
         yield* force(f)
         expect(yield* query(f.db, "SELECT run_state,run_reason FROM threads WHERE id=?", [f.thread])).toEqual([
           { run_state: "failed", run_reason: "execution_lost" },
         ])
         expect(yield* attempts(f)).toEqual([])
-        expect(yield* lease(f, claim.id)).toEqual([{ flow_id: null }])
+        expect(yield* claims(f, claim.id)).toEqual([{ flow_id: null, attempts: 1 }])
         return claim
       }),
     )
     yield* waitForReceipt(f, old.id)
-    yield* shutdown(owner.cli, f.db)
+    yield* closeChat(owner)
     const records = yield* attempts(f)
-    expect(records).toEqual([{ key: f.key, flow: expect.any(String), pid: owner.cli.pid }])
+    expect(records).toEqual([{ key: f.key, flow: expect.any(String), pid: owner.pid }])
     expect(records[0]?.flow).not.toBe(old.flow)
-  }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+  }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 const staleSettlement = () =>
   Effect.gen(function* () {
     const f = yield* prepare
-    const old = yield* listen(f)
+    const old = yield* openChat(f)
     const id = yield* schedule(f, { hold: true })
-    yield* observe("the old handler", acted(f, old.cli.pid))
+    yield* observe("the old handler", acted(f, old.pid))
     const oldClaim = yield* lease(f, id)
     expect(oldClaim).toEqual([{ flow_id: expect.any(String) }])
     const next = yield* whileFrozen(
-      old.cli,
+      old,
       Effect.gen(function* () {
         yield* force(f)
-        const next = yield* listen(f)
-        yield* observe("the replacement handler", acted(f, next.cli.pid))
+        const next = yield* openChat(f)
+        yield* observe("the replacement handler", acted(f, next.pid))
         const replacement = yield* lease(f, id)
         expect(replacement).toEqual([{ flow_id: expect.any(String) }])
         expect(replacement).not.toEqual(oldClaim)
-        yield* touch(f.at(`finish-${old.cli.pid}`))
-        return { ...next, replacement }
+        yield* touch(f.at(`finish-${old.pid}`))
+        return { session: next, replacement }
       }),
     )
-    expect(yield* observe("the stale callback to finish", exists(f.at(`returned-${old.cli.pid}`)))).toBe(true)
-    yield* shutdown(old.cli, f.db)
+    expect(yield* observe("the stale callback to finish", exists(f.at(`returned-${old.pid}`)))).toBe(true)
+    yield* closeChat(old)
     expect(yield* lease(f, id)).toEqual(next.replacement)
     expect(yield* query(f.db, "SELECT run_state,flow_id FROM threads WHERE id=?", [f.thread])).toEqual([
       { run_state: "running", flow_id: next.replacement[0]?.flow_id },
     ])
-    yield* touch(f.at(`finish-${next.cli.pid}`))
+    yield* touch(f.at(`finish-${next.session.pid}`))
     yield* waitForReceipt(f, id)
-    yield* shutdown(next.cli, f.db)
+    yield* closeChat(next.session)
     expect((yield* attempts(f)).map((r) => r.flow)).toEqual([oldClaim[0]?.flow_id, next.replacement[0]?.flow_id])
-  }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+  }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
+
+const refusedServer = () =>
+  Effect.gen(function* () {
+    const f = yield* prepare
+    const server = yield* listen(f)
+    const id = yield* whileFrozen(
+      server.cli,
+      Effect.gen(function* () {
+        const id = yield* schedule(f)
+        const before = yield* query(f.db, "SELECT * FROM effects WHERE id=?", [id])
+        expect(before).toMatchObject([{ flow_id: null, attempts: 0, scheduled_at: 0 }])
+        const contender = yield* servingOrExited(yield* spindle(f.gate, serveArgs(f.db)))
+        expect.assert(contender.kind === "exited")
+        refusedBy(contender.cli, contender.code, server.cli.pid)
+        expect(yield* query(f.db, "SELECT * FROM effects WHERE id=?", [id])).toEqual(before)
+        expect(yield* attempts(f)).toEqual([])
+        return id
+      }),
+    )
+    yield* waitForReceipt(f, id)
+    yield* shutdown(server.cli, f.db)
+    expect(yield* attempts(f)).toEqual([{ key: f.key, pid: server.cli.pid, flow: expect.any(String) }])
+  }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 // Rule 38 and defect 14: a listening worker makes the first claim, so the replay counts the attempt it spent.
 const lostReceipt = () =>
@@ -141,15 +181,17 @@ const lostReceipt = () =>
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 describe("scheduled effects across processes", () => {
-  it.live("two listening workers race one due row and only its owner acts", competingWorkers, 30_000)
+  it.live("two chats polling one tree race one due row and only its owner acts", competingWorkers, 30_000)
 
-  it.live("recover --force releases a live holder's pre-handler claim for one later poll", forcedRecovery, 30_000)
+  it.live("recover --force releases a frozen chat's pre-handler claim for one later poll", forcedRecovery, 30_000)
 
   it.live(
     "a stale handler finishing after a replacement claim cannot settle the replacement's row",
     staleSettlement,
     30_000,
   )
+
+  it.live("a second serve refuses and leaves the due row for the serving process", refusedServer, 30_000)
 
   it.live("SIGKILL after the external action replays the handler with the same idempotency key", lostReceipt, 30_000)
 })

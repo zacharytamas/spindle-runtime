@@ -64,11 +64,8 @@ export const claimBeforeEntry = Effect.fn(function* (f: Prepared, pid: number) {
   expect.assert(owner)
   const flow = crypto.randomUUID()
   const runs = yield* RunStore
-  const id = yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* runs.claimDirect(f.thread, { holder: owner.id, flowId: flow })
-      return yield* seedEffect(f.thread, { args: { key: f.key }, flow })
-    }),
-  )
+  const id = yield* seedEffect(f.thread, { args: { key: f.key } })
+  const claim = yield* runs.claimEffect(f.thread, { holder: owner.id, flowId: flow })
+  expect(claim?.effect.id).toBe(id)
   return { flow, id }
 })
