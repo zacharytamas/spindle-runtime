@@ -4,8 +4,8 @@ import { processAlive, processId } from "#platform"
 import { nowMicros } from "#runtime/store/database.ts"
 import type { Holder } from "#runtime/store/model.ts"
 
-// Client API design note rules 1 to 3: the serving process's lease on its database. Every function here runs inside its
-// caller's write transaction, so its check and the write that follows commit together.
+// Client API design note rules 1 to 3: the serving process's lease on its database. Every check here runs inside its
+// caller's write transaction, so the check and the write that follows commit together. leftBehind only reads.
 
 // Rule 1: set by serve while it builds its supervisor, so that supervisor's holder takes the lease.
 export const Serving = Context.Reference<boolean>("spindle/Serving", { defaultValue: () => false })
