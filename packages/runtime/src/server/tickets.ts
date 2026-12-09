@@ -7,7 +7,7 @@ import { freshSecret } from "#runtime/store/keys.ts"
 
 // Client API design note rule 28 (Client API section 4, server rule 11): stream tickets, held in memory only. A ticket
 // lives 60 seconds by the monotonic clock, and a key holds at most 32 unused ones, so a new one evicts its oldest.
-export const TICKET_SECONDS = 60
+const TICKET_SECONDS = 60
 const TICKET_NANOS = Duration.toNanosUnsafe(Duration.seconds(TICKET_SECONDS))
 const PER_KEY = 32
 

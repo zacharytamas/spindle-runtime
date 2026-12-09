@@ -14,7 +14,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API section 16 and design note rules 28 to 32: GET {prefix}/threads/{id}/stream.
 
-export class StreamRefused extends Data.TaggedError("StreamRefused")<{
+class StreamRefused extends Data.TaggedError("StreamRefused")<{
   readonly code: "invalid_upgrade" | "too_many_streams"
 }> {}
 
