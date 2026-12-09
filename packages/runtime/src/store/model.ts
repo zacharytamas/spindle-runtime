@@ -41,6 +41,10 @@ export interface NewThread {
   readonly agentId: string
   readonly parentId?: string | null
   readonly arguments?: Readonly<Record<string, unknown>>
+  // Client API design note rule 14: a root's owner, tags, and sealed env, written in its insert transaction.
+  readonly owner?: string | null | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly env?: Readonly<Record<string, string>> | undefined
 }
 
 export type NewMessage = Pick<Message, "role"> &

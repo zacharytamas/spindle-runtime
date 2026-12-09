@@ -81,7 +81,7 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
 
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
 // all.
-const threadInsert = ({ sql, selectRun }: Database) =>
+const threadInsert = ({ sql, selectRun, threadRows }: Database) =>
   Effect.fn("ThreadStore.createThread")(
     function* <E = never, R = never>(
       thread: NewThread,
@@ -94,10 +94,16 @@ const threadInsert = ({ sql, selectRun }: Database) =>
         parent_id: thread.parentId ?? null,
         arguments: yield* json("the thread arguments", thread.arguments ?? {}),
         created_at: yield* nowMicros,
+        owner: thread.owner ?? null,
+        tags: JSON.stringify(thread.tags ?? []),
       }
-      const inserted =
-        yield* sql<ThreadRow>`INSERT INTO threads ${sql.insert(row)} RETURNING ${sql.literal(threadColumns)}`
-      const created = toThread(yield* requireThread(row.id, inserted))
+      yield* sql`INSERT INTO threads ${sql.insert(row)}`
+      // M5-3's carried note: RETURNING runs before the threads_owner trigger, so the row is read after it.
+      const created = toThread(yield* requireThread(row.id, yield* threadRows<ThreadRow>(row.id, threadColumns)))
+      // Client API design note rule 14: the request's env is sealed and typed secret, before any immediate child.
+      for (const [name, value] of Object.entries(thread.env ?? {}))
+        yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, origin)
+          VALUES (${row.id}, ${name}, ${sealEnv(sql, row.id, name, stored(value))}, 'secret', ${row.id})`
       if (within) yield* within(sql, created.id)
       return created
     },
@@ -194,6 +200,11 @@ export const makeThreadStore = (db: Database) => {
       sql.withTransaction,
       unyielding,
     ),
+
+    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one.
+    setTags: Effect.fn("ThreadStore.setTags")(function* (threadId: string, tags: ReadonlyArray<string>) {
+      yield* sql`UPDATE threads SET tags = ${JSON.stringify(tags)} WHERE id = ${threadId}`
+    }, unyielding),
 
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
       return toThread(yield* requireThread(threadId, yield* threadRows<ThreadRow>(threadId, threadColumns)))
