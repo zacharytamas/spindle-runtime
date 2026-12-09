@@ -160,6 +160,29 @@ describe("POST thread messages", () => {
     })
   }
 
+  // Fix round 1, finding 1: the writer drops a reference whose path the thread classifies. A client send that would lose
+  // an attachment is not accepted, so it answers 500 and commits no file, entry or message.
+  it.effect("answers 500 and commits nothing when the writer would drop an attachment", () =>
+    Effect.gen(function* () {
+      const { id, post } = yield* sendClient
+      yield* classify(id, "deadbeef")
+      const random = crypto.randomUUID.bind(crypto)
+      const ids = vi
+        .spyOn(crypto, "randomUUID")
+        .mockImplementation(() =>
+          new Error().stack?.includes("newFile") ? `deadbeef-1234-4567-89ab-${random().slice(-12)}` : random(),
+        )
+      try {
+        const r = yield* post({ role: "user", content: "keep both files", attachments: [note, png] })
+        expect(ids.mock.results.some((result) => String(result.value).startsWith("deadbeef"))).toBe(true)
+        yield* clean(id)
+        expect([r.status, yield* json(r)]).toEqual([500, body("internal_error", "Internal server error.")])
+      } finally {
+        ids.mockRestore()
+      }
+    }).pipe(Effect.provide(appLayer())),
+  )
+
   it.effect("refuses a messageId that the thread would redact before admission commits", () =>
     Effect.gen(function* () {
       const { id, post } = yield* sendClient

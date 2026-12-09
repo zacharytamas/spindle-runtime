@@ -31,6 +31,7 @@ import {
   type Claim,
   type ClientMessage,
   external,
+  FileRefused,
   FlowEnded,
   HandleExpired,
   type Holder,
@@ -336,6 +337,12 @@ const admissions = (db: Database) => {
         const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
           redact,
         })
+        // Fix round 1, finding 1 (client API section 12): a client send that would lose an attachment is not accepted.
+        if (entry.messageId !== undefined && (kept.attachments?.length ?? 0) < entry.message.attachments.length)
+          return yield* new FileRefused({
+            path: "/attachments",
+            reason: "held a file whose path the thread classifies",
+          })
         admitted = withStored(entry, kept.content ?? "", kept.attachments)
       }
       const now = yield* nowMicros
