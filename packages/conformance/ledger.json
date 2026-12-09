@@ -3511,57 +3511,78 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:6ee6fb3c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:99f5854d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > returns decoded records in microseconds and projects content, metadata and attachment MIME at read time"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:94092bde": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:5cd8dd4a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1c39a775": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:8f95c019": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:5d858ef9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:feb89bde": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:7c3f9961": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1d85bce4": {
@@ -3619,45 +3640,61 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:421dad93": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > returns 409 for an open tool call and leaves its caller intact"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b7e4c457": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > commits deletion on a terminated thread while an update remains refused"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:fef869c6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:24f2a5a5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:dc2f17e8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ed1f93c8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > sets attachment disposition for HTML, SVG and XHTML by MIME essence and leaves plain text inline"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:87e7bcf2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:4a694666": {
@@ -3859,9 +3896,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:edede3a6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1daf26ce": {
@@ -3871,9 +3912,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:9d1546ba": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cc0a9b81": {
@@ -3886,6 +3930,54 @@
 		"status": "planned",
 		"milestone": "M5",
 		"tests": [],
+		"reason": ""
+	},
+	"specification:threads/client-api:fdff72ac": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:4c1cac03": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:a505639c": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:4aeb5f42": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:84ded046": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:92dd2157": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > decodes each file segment once, accepts a backslash and refuses encoded slashes or malformed escapes"
+		],
 		"reason": ""
 	},
 	"specification:threads/code-execution:d9cd8ba5": {
@@ -4493,9 +4585,10 @@
 			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages omits silent messages unless includeSilent is true",
 			"packages/runtime/test/conformance.test.ts > step loop > S33 passes ThreadState message reads, updates, and deletes through to thread storage",
 			"packages/runtime/test/conformance.test.ts > messages > M3 stores a silent and a visible injection alike and hides only the silent one from a default read",
-			"packages/runtime/test/cli/chat.test.ts > spindle chat > a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)"
+			"packages/runtime/test/cli/chat.test.ts > spindle chat > a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
 		],
-		"reason": "ThreadState.getMessages and the store hide silent messages unless includeSilent is true, and M3 shows it for injected messages. M5 owes the ordinary lists of the client API. The terminal client hides the stored silent injection."
+		"reason": "ThreadState.getMessages and the store hide silent messages unless includeSilent is true, and M3 shows it for injected messages. The client API's message read does too (M5-5). M5-9 owes the stream's ordinary lists. The terminal client hides the stored silent injection."
 	},
 	"specification:threads/messages:b93f89a4": {
 		"status": "covered",
