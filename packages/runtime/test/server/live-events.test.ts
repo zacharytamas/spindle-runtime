@@ -1,0 +1,214 @@
+import { describe, expect } from "@effect/vitest"
+import { defineAgent, defineTool } from "@standardagents/spec"
+import type { ThreadState } from "@standardagents/spec"
+import { Effect } from "effect"
+import { z } from "zod"
+import { ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { external } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { insertMessage } from "#runtime/test/server/durable-frame-fixtures.ts"
+import {
+  heldOpening,
+  liveServer,
+  pause,
+  records,
+  through,
+  transcript,
+} from "#runtime/test/server/live-frame-fixtures.ts"
+import type { Wire } from "#runtime/test/server/live-frame-fixtures.ts"
+import { idle, openStream, path, snapshot, streamTest } from "#runtime/test/server/stream-fixtures.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
+
+const marker = "synthetic-event-marker"
+const event = (name: string) => (f: Wire) => f.type === "event" && f.eventType === name
+type Handle = "plain" | "relayed"
+const emitter = Effect.fn(function* (kind: Handle, run: (target: ThreadState) => Promise<void>) {
+  const notify = defineTool({
+    description: "Emit on the chosen thread",
+    execute: async (state: ThreadState) => {
+      const target = kind === "plain" ? state : await state.getChildThread("child-thread")
+      if (!target) {
+        throw new Error("expected a relayed child handle")
+      }
+      await run(target)
+      return ok("sent")
+    },
+  })
+  const s = yield* liveServer({
+    provider: new ScriptedProvider([{ toolCalls: [{ name: "notify", arguments: {} }] }, { text: "finished" }]),
+    tools: { notify },
+    side: { subagents: [{ agent: "child" }] },
+    agents: [
+      defineAgent({ name: "child", toolDescription: "Child", sideA: { prompt: "assistant" }, sideB: { human: true } }),
+    ],
+  })
+  if (kind === "relayed") {
+    yield* s.sql`INSERT INTO threads(id,parent_id,agent_id,owner,arguments,creation_arguments,initialized_at,created_at,run_since)
+      VALUES ('child-thread','mine','child','key:alice','{}','{}',1,1,456)`
+    yield* s.sql`INSERT INTO subagents(reference,side,relationship,agent,description,blocking,thread_name,parent_communication)
+      VALUES ('child-thread','a','child','child','Child',0,'child','implicit')`
+  }
+  const subscribe = Effect.fn(function* () {
+    if (kind === "plain") {
+      return yield* s.subscribe()
+    }
+    const peer = yield* openStream(s.port, path("child-thread"), s.key)
+    yield* snapshot(peer, { ...idle, since: 456 })
+    return peer
+  })
+  return { ...s, targetStream: subscribe }
+})
+
+const validation = (state: ThreadState) => {
+  const circle: Record<string, unknown> = {}
+  circle.self = circle
+  const returned = state.emit("without-data", undefined)
+  const refused = [
+    ["", null],
+    [12, null],
+    ["bigint", 1n],
+    ["cycle", circle],
+  ].map((args) => {
+    try {
+      Reflect.apply(state.emit, state, args)
+      return false
+    } catch {
+      return true
+    }
+  })
+  return { returned, refused }
+}
+
+describe("live thread events", () => {
+  streamTest(
+    "publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
+    Effect.gen(function* () {
+      const work = defineTool({
+        description: "Does the work",
+        args: z.object({ label: z.string() }),
+        progressArgument: "label",
+        execute: async () => ok("done"),
+      })
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([
+          { toolCalls: [{ id: "job", name: "work", arguments: { label: "checking" } }] },
+          { text: "finished" },
+        ]),
+        tools: { work },
+      })
+      const peer = yield* s.subscribe()
+      const frames = yield* transcript(peer, yield* s.post())
+      expect(records(frames).map((f) => f.data)).toContainEqual(
+        expect.objectContaining({ role: "tool", tool_call_id: "job", tool_status: "success" }),
+      )
+      expect(frames.filter((f) => f.type === "event")).toEqual([
+        {
+          type: "event",
+          eventType: "tool_call_started",
+          timestamp: expect.any(Number),
+          data: { id: "job", name: "work", progress: "checking" },
+        },
+        {
+          type: "event",
+          eventType: "tool_call_done",
+          timestamp: expect.any(Number),
+          data: { id: "job", name: "work", status: "success" },
+        },
+      ])
+    }),
+  )
+
+  for (const kind of ["plain", "relayed"] as const) {
+    streamTest(
+      `${kind} emit returns undefined and rejects invalid event names and non-JSON data synchronously`,
+      Effect.gen(function* () {
+        const outcomes: ReturnType<typeof validation>[] = []
+        const s = yield* emitter(kind, async (target) => {
+          outcomes.push(validation(target))
+        })
+        const peer = yield* s.subscribe()
+        const frames = yield* transcript(peer, yield* s.post())
+        expect(records(frames).map((f) => f.data)).toContainEqual(
+          expect.objectContaining({ role: "tool", tool_status: "success", content: "sent" }),
+        )
+        expect(outcomes).toEqual([{ returned: undefined, refused: [true, true, true, true] }])
+      }),
+    )
+
+    streamTest(
+      `${kind} emit sends null for undefined and screens buffered data with the ${kind === "plain" ? "thread's" : "parent's"} current secrets`,
+      Effect.gen(function* () {
+        const opening = yield* heldOpening()
+        const hold = pause()
+        const s = yield* emitter(kind, async (target) => {
+          target.emit("without-data", undefined)
+          target.emit("progress", { nested: [marker] })
+          await hold.wait()
+        })
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            hold.release()
+            opening.release()
+          }),
+        )
+        const active = yield* s.targetStream()
+        opening.arm()
+        const buffered = yield* s.targetStream()
+        yield* opening.entered
+        yield* s.post()
+        yield* hold.entered
+        const first = yield* through(active, "progress while the handle is live", event("progress"))
+        expect(first.filter(event("without-data"))).toEqual([
+          { type: "event", eventType: "without-data", timestamp: expect.any(Number), data: null },
+        ])
+        expect(first.at(-1)).toMatchObject({ data: { nested: [marker] } })
+        yield* ThreadStore.use((store) => store.setEnv("mine", "EVENT_MARKER", marker, "secret", external)).pipe(
+          Effect.provide(storeAt(s.db)),
+        )
+        expect(yield* s.sql`SELECT thread_id FROM thread_env WHERE name='EVENT_MARKER'`).toEqual([
+          { thread_id: "mine" },
+        ])
+        opening.release()
+        const delivered = yield* through(buffered, "rescreened progress", event("progress"))
+        expect(delivered.at(-1)).toMatchObject({ data: { nested: ["[redacted]"] } })
+      }),
+    )
+  }
+
+  streamTest(
+    "drops a buffered relayed event when its originating execution ends before delivery",
+    Effect.gen(function* () {
+      const opening = yield* heldOpening()
+      const hold = pause()
+      const s = yield* emitter("relayed", async (target) => {
+        target.emit("while-live", { step: 1 })
+        await hold.wait()
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          hold.release()
+          opening.release()
+        }),
+      )
+      const parent = yield* s.subscribe()
+      const active = yield* s.targetStream()
+      opening.arm()
+      const delayed = yield* s.targetStream()
+      yield* opening.entered
+      const sent = yield* s.post()
+      yield* hold.entered
+      yield* through(active, "relayed event while the chain is live", event("while-live"))
+      hold.release()
+      expect(records(yield* transcript(parent, sent)).at(-1)?.data.content).toBe("finished")
+      yield* insertMessage(s.sql, "after-expiry", "child-thread")
+      opening.release()
+      const seen = yield* through(
+        delayed,
+        "child message after parent settlement",
+        (f) => f.type === "message_data" && f.message_id === "after-expiry",
+      )
+      expect(seen.filter(event("while-live"))).toEqual([])
+    }),
+  )
+})
