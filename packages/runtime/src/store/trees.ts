@@ -10,6 +10,7 @@ import {
   resting,
   runColumns,
   startObligation,
+  ThreadDeleting,
   unyielding,
 } from "#runtime/store/database.ts"
 import type { Database, RunRow } from "#runtime/store/database.ts"
@@ -126,6 +127,10 @@ type Start = "direct" | "start" | "obliged" | "effect"
 // stop's hold. A tree whose settings name a local provider is claimed only by the holder that installed it.
 export const claiming = (sql: SqlClient) => (threadId: string, row: RunRow, claim: Claim, now: number, start: Start) =>
   Effect.gen(function* () {
+    // Client API design note rule 26: a marked thread starts no execution.
+    if (row.deleting_at !== null) {
+      return yield* new ThreadDeleting({ threadId, deletingAt: row.deleting_at })
+    }
     const next = transition(toStatus(row), { type: "start" }, now)
     if (next === undefined) {
       return false

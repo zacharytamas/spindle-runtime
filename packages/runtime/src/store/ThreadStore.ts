@@ -8,6 +8,7 @@ import {
   pastDeadline,
   refuseHeld,
   requireThread,
+  ThreadDeleting,
   unyielding,
 } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
@@ -100,8 +101,13 @@ const threadInsert = ({ sql, selectRun, threadRows, bounded }: Database) => {
     thread: NewThread,
     within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
   ) {
+    // Client API design note rule 26: a marked parent takes no child. A create that committed first joined the mark's
+    // set, as writers serialize.
     if (Predicate.isNotNullish(thread.parentId)) {
-      yield* selectRun(thread.parentId)
+      const parent = yield* selectRun(thread.parentId)
+      if (parent.deleting_at !== null) {
+        return yield* new ThreadDeleting({ threadId: thread.parentId, deletingAt: parent.deleting_at })
+      }
     }
     const row = {
       id: crypto.randomUUID(),

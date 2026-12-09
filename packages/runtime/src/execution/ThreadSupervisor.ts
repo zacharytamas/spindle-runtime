@@ -38,6 +38,7 @@ import type { Flow, HoldFailed, ScanScope } from "#runtime/execution/tree-work.t
 import { loadAgent, roleOf, senderSide } from "#runtime/execution/turn.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { ThreadDeleting } from "#runtime/store/database.ts"
 import type { Deadline } from "#runtime/store/database.ts"
 import { external, originFlow, ThreadTerminated, tookThread } from "#runtime/store/model.ts"
 import type { Claim, Claimed, Refusal, RootFacts, ThreadNotFound, WriteOrigin } from "#runtime/store/model.ts"
@@ -287,6 +288,17 @@ const afterSettlement = (live: ReadonlyMap<string, Execution>, run: Execution) =
   wakeWaits()
 }
 
+// Client API design note rule 26: a mark terminates its set, so in-process code and the human side see a marked thread
+// as the terminated thread it is.
+const asTerminated = <A, E, R>(
+  effect: Effect.Effect<A, E | ThreadDeleting, R>,
+): Effect.Effect<A, E | ThreadTerminated, R> =>
+  Effect.catchIf(
+    effect,
+    (error): error is ThreadDeleting => error instanceof ThreadDeleting,
+    ({ threadId, deletingAt }) => Effect.fail(new ThreadTerminated({ threadId, terminated: deletingAt })),
+  )
+
 // Runtime section 10 and ownership decision 3: the subtree is marked and its runs settled in one transaction. The
 // executions that ran them here are interrupted after the commit, all before any is awaited, and one in another process
 // stops at its next write or its next control poll.
@@ -295,11 +307,13 @@ const terminateTree =
     Effect.gen(function* () {
       const settled = new Set([threadId])
       const ended = new Map<string, number>()
-      const time = yield* runStore.terminate(
-        threadId,
-        origin,
-        (id) => settled.add(id),
-        (id, at) => ended.set(id, at),
+      const time = yield* asTerminated(
+        runStore.terminate(
+          threadId,
+          origin,
+          (id) => settled.add(id),
+          (id, at) => ended.set(id, at),
+        ),
       )
       // Fix round 1, S2: after the commit, a target hook that a termination governs ends at once, in this database (T1).
       for (const [id, at] of ended) {
@@ -622,16 +636,18 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           // One from the target's own flow finds the thread running and claims nothing.
           const take = (claim: Claim) =>
             Effect.map(
-              runStore.admit(
-                threadId,
-                policy,
-                waits ? claim : startClaim(claim),
-                origin,
-                waits,
-                [],
-                wake || directOwn(live.get(threadId), origin),
-                human,
-                deadline,
+              asTerminated(
+                runStore.admit(
+                  threadId,
+                  policy,
+                  waits ? claim : startClaim(claim),
+                  origin,
+                  waits,
+                  [],
+                  wake || directOwn(live.get(threadId), origin),
+                  human,
+                  deadline,
+                ),
               ),
               (admitted) => {
                 seq = admitted.queued.seq
@@ -677,7 +693,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 yield* Effect.flatten(recover(threadId))
                 const run = yield* Effect.uninterruptible(
                   Effect.gen(function* () {
-                    const claim = (entry: Claim) => runStore.claimDirect(threadId, entry, origin)
+                    const claim = (entry: Claim) => asTerminated(runStore.claimDirect(threadId, entry, origin))
                     const { flow, value, settings } = yield* reserve(threadId, claim)
                     const { secrets } = call
                     const classified = yield* classifiedFor(flow)
@@ -794,7 +810,9 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
             // Fix round 1, item 2: it is a start. A held tree leaves the entry for the next send, and a live foreign
             // holder or a stop's hold in writing is waited out at the poll's pace.
             const after = { seq: admitted.seq, flowId: snapshot.settlement?.flowId ?? null }
-            const claimed = yield* claimWith(threadId, (claim) => runStore.claim(threadId, startClaim(claim), after))
+            const claimed = yield* claimWith(threadId, (claim) =>
+              asTerminated(runStore.claim(threadId, startClaim(claim), after)),
+            )
             if (claimed === "held") {
               return { status: snapshot.settlement?.status ?? snapshot.status, stillQueued: true }
             }
