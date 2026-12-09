@@ -135,6 +135,60 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
       })
     }
   }
+  const renderVariablePart = Effect.fnUntraced(function* (property: string) {
+    const variable = variables.find((candidate) => candidate.name === property)
+    if (secrets.names.has(property)) {
+      return yield* new SetupError({
+        message: `Prompt ${root.qualifiedName} interpolates variable ${property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
+      })
+    }
+    yield* refuseTransferred(root.qualifiedName, property, secrets, used)
+    if (validated && Object.hasOwn(validated, property)) {
+      const value = validated[property]
+      if (value !== undefined) {
+        const encoded =
+          typeof value === "string"
+            ? value
+            : yield* Effect.try({
+                try: () => {
+                  const serialized = JSON.stringify(value)
+                  if (serialized === undefined) {
+                    throw new TypeError("not JSON")
+                  }
+                  return serialized
+                },
+                catch: () =>
+                  new SetupError({
+                    message: `Argument ${property} for prompt ${root.qualifiedName} is not JSON`,
+                  }),
+              })
+        return sanitize(redactor(secrets.values)(encoded))
+      }
+      if (!variable) {
+        return ""
+      }
+    }
+    if (validated && !variable && declaresArgument(root.value.requiredSchema, property)) {
+      return ""
+    }
+    if (variable === undefined || variable.type !== "text") {
+      return yield* new SetupError({
+        message: `Prompt ${root.qualifiedName} interpolates ${property}, which it does not declare as a text variable. A system prompt holds only declared text variables, never a secret.`,
+      })
+    }
+    const found = yield* lookupEnv(scope, property, secrets)
+    if (found?.fromInstance === true) {
+      return yield* new SetupError({
+        message: `Prompt ${root.qualifiedName} interpolates variable ${property}, whose value comes from the runtime instance environment. Spindle treats every instance value as secret, and a system prompt never holds a secret.`,
+      })
+    }
+    if (found?.secret) {
+      return yield* new SetupError({
+        message: `Prompt ${root.qualifiedName} interpolates secret thread variable ${property}`,
+      })
+    }
+    return found?.value ?? ""
+  })
   const render = (
     prompt: Loaded<PromptDefinition>,
     trail: readonly Definition[],
@@ -165,59 +219,7 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
           }
           text += yield* render(included, [...trail, included])
         } else {
-          const variable = variables.find((candidate) => candidate.name === part.property)
-          if (secrets.names.has(part.property)) {
-            return yield* new SetupError({
-              message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, which a declaration or the provider config marks secret. A system prompt never holds a secret.`,
-            })
-          }
-          yield* refuseTransferred(root.qualifiedName, part.property, secrets, used)
-          if (validated && Object.hasOwn(validated, part.property)) {
-            const value = validated[part.property]
-            if (value !== undefined) {
-              const encoded =
-                typeof value === "string"
-                  ? value
-                  : yield* Effect.try({
-                      try: () => {
-                        const serialized = JSON.stringify(value)
-                        if (serialized === undefined) {
-                          throw new TypeError("not JSON")
-                        }
-                        return serialized
-                      },
-                      catch: () =>
-                        new SetupError({
-                          message: `Argument ${part.property} for prompt ${root.qualifiedName} is not JSON`,
-                        }),
-                    })
-              text += sanitize(redactor(secrets.values)(encoded))
-              continue
-            }
-            if (!variable) {
-              continue
-            }
-          }
-          if (validated && !variable && declaresArgument(root.value.requiredSchema, part.property)) {
-            continue
-          }
-          if (variable === undefined || variable.type !== "text") {
-            return yield* new SetupError({
-              message: `Prompt ${root.qualifiedName} interpolates ${part.property}, which it does not declare as a text variable. A system prompt holds only declared text variables, never a secret.`,
-            })
-          }
-          const found = yield* lookupEnv(scope, part.property, secrets)
-          if (found?.fromInstance === true) {
-            return yield* new SetupError({
-              message: `Prompt ${root.qualifiedName} interpolates variable ${part.property}, whose value comes from the runtime instance environment. Spindle treats every instance value as secret, and a system prompt never holds a secret.`,
-            })
-          }
-          if (found?.secret) {
-            return yield* new SetupError({
-              message: `Prompt ${root.qualifiedName} interpolates secret thread variable ${part.property}`,
-            })
-          }
-          text += found?.value ?? ""
+          text += yield* renderVariablePart(part.property)
         }
       }
       return text

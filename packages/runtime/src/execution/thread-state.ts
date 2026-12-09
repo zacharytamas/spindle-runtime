@@ -706,67 +706,15 @@ const queuedSide = (state: StateContext, target: { readonly kind: string }) =>
 const toolMethods = (
   state: StateContext,
   { check, run, runPromise, runSync, signal, origin, relayed }: Bridge,
-): Pick<ThreadState, "invokeTool" | "queueTool"> => ({
-  // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
-  // out the arguments.
-  queueTool: (toolName, args) =>
-    runSync(
-      Effect.gen(function* () {
-        if (typeof toolName !== "string") {
-          return yield* new InvalidArguments({ message: "queueTool takes a string name" })
-        }
-        const given: unknown = args === undefined ? {} : args
-        if (relayed && state.authority) {
-          return yield* relayedQueueTool(state.authority, relayed, toolName, given)
-        }
-        if (!Predicate.isObject(given)) {
-          return yield* new InvalidArguments({
-            message: `queueTool(${String(toolName)}) takes an object of arguments`,
-          })
-        }
-        const target = yield* queueTargetOf(state, toolName)
-        const side = queuedSide(state, target)
-        yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
-      }),
-    ),
-  // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
-  invokeTool: async (toolName, input) => {
-    if (relayed) {
-      return relayed.invokeTool(toolName, input, run)
-    }
-    const args = input === undefined && state.caller ? {} : input
-    if (typeof toolName !== "string") {
-      return invalid("invokeTool takes a string name")
-    }
-    if (!Predicate.isObject(args)) {
-      return invalid("invokeTool takes an object of arguments")
-    }
-    check()
-    const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
-    const writeCall = state.call ?? state.writeCall
-    if (!state.execution) {
-      return runPromise(
-        state.control.direct(
-          {
-            name: toolName,
-            args,
-            from: state.from,
-            deadlineNanos,
-            writeCall,
-            secrets: state.secrets,
-            // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
-            // through, so it stops when the hook or tool that started it ends.
-            // M4-3b fix round 1, F8: an endpoint's own link is its request, whose closure aborts the run.
-            chain:
-              origin.kind === "handle"
-                ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
-                : state.chain,
-          },
-          origin,
-        ),
-      )
-    }
-    const { run: owner, toolContext } = state.execution
+): Pick<ThreadState, "invokeTool" | "queueTool"> => {
+  const invokeInFlow = async (
+    execution: ExecutionRecord,
+    toolName: string,
+    args: Record<string, unknown>,
+    deadlineNanos: bigint | undefined,
+    writeCall: WriteContext["call"],
+  ) => {
+    const { run: owner, toolContext } = execution
     const release = owner.track(`tool ${toolName}`)
     let entered = false
     try {
@@ -801,8 +749,71 @@ const toolMethods = (
     } finally {
       release()
     }
-  },
-})
+  }
+  return {
+    // Threads section 3.1 and Tools section 2.1. The constrained ThreadState of a tool with a uses list lets it leave
+    // out the arguments.
+    queueTool: (toolName, args) =>
+      runSync(
+        Effect.gen(function* () {
+          if (typeof toolName !== "string") {
+            return yield* new InvalidArguments({ message: "queueTool takes a string name" })
+          }
+          const given: unknown = args === undefined ? {} : args
+          if (relayed && state.authority) {
+            return yield* relayedQueueTool(state.authority, relayed, toolName, given)
+          }
+          if (!Predicate.isObject(given)) {
+            return yield* new InvalidArguments({
+              message: `queueTool(${String(toolName)}) takes an object of arguments`,
+            })
+          }
+          const target = yield* queueTargetOf(state, toolName)
+          const side = queuedSide(state, target)
+          yield* state.control.queueTool(target, given, origin, side, false, state.secrets.values)
+        }),
+      ),
+    // A nested call is pending from here, before its lookup and its validation, so the run waits for it.
+    invokeTool: async (toolName, input) => {
+      if (relayed) {
+        return relayed.invokeTool(toolName, input, run)
+      }
+      const args = input === undefined && state.caller ? {} : input
+      if (typeof toolName !== "string") {
+        return invalid("invokeTool takes a string name")
+      }
+      if (!Predicate.isObject(args)) {
+        return invalid("invokeTool takes an object of arguments")
+      }
+      check()
+      const deadlineNanos = (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
+      const writeCall = state.call ?? state.writeCall
+      if (!state.execution) {
+        return runPromise(
+          state.control.direct(
+            {
+              name: toolName,
+              args,
+              from: state.from,
+              deadlineNanos,
+              writeCall,
+              secrets: state.secrets,
+              // Rule 27: the direct run writes under the caller's own handle as well as the chain it was reached
+              // through, so it stops when the hook or tool that started it ends.
+              // M4-3b fix round 1, F8: an endpoint's own link is its request, whose closure aborts the run.
+              chain:
+                origin.kind === "handle"
+                  ? [...(state.chain ?? []), { threadId: state.thread.id, origin, ...linkRun(state.callback) }]
+                  : state.chain,
+            },
+            origin,
+          ),
+        )
+      }
+      return invokeInFlow(state.execution, toolName, args, deadlineNanos, writeCall)
+    },
+  }
+}
 
 const unavailableMethods = (check: () => void) => {
   const unavailable = (member: string, arrival: string) => () => {

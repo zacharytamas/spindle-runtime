@@ -378,6 +378,35 @@ const takeTurn = Effect.fnUntraced(function* (
   return boundary
 })
 
+const drainHandoffs = Effect.fnUntraced(function* (initialThread: ThreadScope, options: ExecutionOptions) {
+  let thread = initialThread
+  let transferred = false
+  const { run } = thread
+  while (run.turns.handoff && !run.stopAtBoundary()) {
+    thread = yield* transferredScope(thread, run.turns.handoff, options)
+    transferred = true
+  }
+  return { thread, transferred }
+})
+
+const agentBoundary = Effect.fnUntraced(function* (
+  thread: ThreadScope,
+  active: SideValue,
+  boundary: { readonly next: SideValue; readonly reason: string },
+) {
+  if (
+    boundary.reason === "force_turn" ||
+    boundary.next.kind !== "prompt" ||
+    (yield* nextDelivery(thread.thread.id, thread.run))?.kind !== "agent"
+  ) {
+    return undefined
+  }
+  if (active.kind === "handler" && thread.deliveries.inbox[active.side].length > 0) {
+    return "handler_delivery" as const
+  }
+  return "yield" as const
+})
+
 // A new run takes the destination of its FIFO head. Work addressed to a human
 // is delivered by the automated peer, which can then park without calling a model.
 const advance = Effect.fnUntraced(function* (
@@ -404,10 +433,9 @@ const advance = Effect.fnUntraced(function* (
     run.turns.pending = undefined
     yield* thread.record("stop", boundary.reason)
     const capped = "status" in boundary && atRuntimeCap(boundary.reason)
-    if (run.turns.handoff && !run.stopAtBoundary()) {
-      do {
-        thread = yield* transferredScope(thread, run.turns.handoff, options)
-      } while (run.turns.handoff && !run.stopAtBoundary())
+    const handoff = yield* drainHandoffs(thread, options)
+    if (handoff.transferred) {
+      thread = handoff.thread
       reason = "handoff"
       if (!capped) {
         continue
@@ -416,16 +444,13 @@ const advance = Effect.fnUntraced(function* (
     if (!("next" in boundary)) {
       return boundary
     }
-    if (
-      boundary.reason !== "force_turn" &&
-      boundary.next.kind === "prompt" &&
-      (yield* nextDelivery(thread.thread.id, run))?.kind === "agent"
-    ) {
-      if (active.kind === "handler" && thread.deliveries.inbox[active.side].length > 0) {
-        run.turns.active = active
-        reason = "handler_delivery"
-        continue
-      }
+    const pendingAgent = yield* agentBoundary(thread, active, boundary)
+    if (pendingAgent === "handler_delivery") {
+      run.turns.active = active
+      reason = "handler_delivery"
+      continue
+    }
+    if (pendingAgent === "yield") {
       return idle(boundary.reason, true)
     }
     run.turns.active = boundary.next

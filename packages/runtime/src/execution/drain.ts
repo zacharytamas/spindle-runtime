@@ -33,42 +33,51 @@ const draftOf = (input: QueuedMessage): NewMessage => ({
   ...(input.subagent_id === undefined ? {} : { subagent_id: input.subagent_id }),
 })
 
+const resolveQueuedTool = Effect.fnUntraced(function* (
+  side: ToolScope,
+  thread: ThreadScope,
+  entry: Queued & { readonly kind: "tool" },
+) {
+  const registry = yield* Registry
+  const { turn } = side
+  const candidates = registry.definitions.filter(
+    (candidate) =>
+      candidate.qualifiedName === entry.toolName && (entry.toolKind === undefined || entry.toolKind === candidate.kind),
+  )
+  const definition =
+    candidates.find(isFunctionTool) ??
+    candidates.find(isPromptTool) ??
+    (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
+  const lifecycle =
+    entry.toolKind === "lifecycle" && isLifecycleName(entry.toolName)
+      ? ({ kind: "lifecycle", name: entry.toolName, caller: "code" } as const)
+      : undefined
+  const tool: Callable | undefined = lifecycle ?? definition
+  const exposed =
+    turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
+  const name = exposed?.name ?? definition?.name ?? entry.toolName
+  if (tool && tool.kind !== "lifecycle" && !isAgentTool(tool)) {
+    const scope = scopeFor(turn, exposed?.entry)
+    if (isFunctionTool(tool)) {
+      yield* learnToolVariables(scope, tool, thread.secrets)
+    } else {
+      const promptScope = { ...scope, prompt: tool.value.env }
+      const local = yield* learnToolVariables(promptScope, tool, {
+        ...thread.secrets,
+        declaredText: new Set(),
+      })
+      learnDefaults(local, promptScope)
+    }
+  }
+  return { tool, exposed, name }
+})
+
 // Synthetic calls use the owning side’s role and hooks. A handler has no result prompt.
 export const runQueuedTool = (side: ToolScope, thread: ThreadScope, entry: Queued & { readonly kind: "tool" }) =>
   Effect.gen(function* () {
-    const registry = yield* Registry
     const { turn, toolContext, write } = side
     const { record, observe, redact } = thread
-    const candidates = registry.definitions.filter(
-      (candidate) =>
-        candidate.qualifiedName === entry.toolName &&
-        (entry.toolKind === undefined || entry.toolKind === candidate.kind),
-    )
-    const definition =
-      candidates.find(isFunctionTool) ??
-      candidates.find(isPromptTool) ??
-      (entry.toolKind === "agent" ? candidates.find(isAgentTool) : undefined)
-    const lifecycle =
-      entry.toolKind === "lifecycle" && isLifecycleName(entry.toolName)
-        ? ({ kind: "lifecycle", name: entry.toolName, caller: "code" } as const)
-        : undefined
-    const tool: Callable | undefined = lifecycle ?? definition
-    const exposed =
-      turn.kind === "prompt" ? [...turn.tools.values()].find((candidate) => candidate.tool === definition) : undefined
-    const name = exposed?.name ?? definition?.name ?? entry.toolName
-    if (tool && tool.kind !== "lifecycle" && !isAgentTool(tool)) {
-      const scope = scopeFor(turn, exposed?.entry)
-      if (isFunctionTool(tool)) {
-        yield* learnToolVariables(scope, tool, thread.secrets)
-      } else {
-        const promptScope = { ...scope, prompt: tool.value.env }
-        const local = yield* learnToolVariables(promptScope, tool, {
-          ...thread.secrets,
-          declaredText: new Set(),
-        })
-        learnDefaults(local, promptScope)
-      }
-    }
+    const { tool, exposed, name } = yield* resolveQueuedTool(side, thread, entry)
     const argumentsText = JSON.stringify(mapStrings(entry.args, redact, redact))
     const call: ToolCall = {
       id: `queued-${crypto.randomUUID()}`,
