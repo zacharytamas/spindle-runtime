@@ -92,6 +92,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         isQueued: runs.isQueued(id, 1),
         nextQueued: runs.nextQueued(id, claim),
         senderState: runs.senderState(id, 1),
+        endedAs: runs.endedAs(id, claim.flowId, "terminated"),
         queueLength: runs.queueLength(id),
         holderOf: runs.holderOf(id),
         owned: runs.owned(claim.holder),

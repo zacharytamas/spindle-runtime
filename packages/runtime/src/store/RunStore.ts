@@ -162,7 +162,8 @@ export interface SessionFacts {
 
 type Woke = SessionFacts["delivered"]
 
-// A settlement's release of its run, which returns what it decided for the session and the start.
+// A settlement's release of its run, which returns what it decided for the session and the start. A terminated thread
+// never runs again, so it keeps its stop_flow, and its execution that settles after the cascade reads the stop there.
 const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadStatus, facts: SessionFacts) => {
   const tookPart = row.flow_id !== null && row.session_flow === row.flow_id
   const session = disposition({ tookPart, reason: status.reason ?? "", sessionAction: facts.sessionAction })
@@ -178,7 +179,8 @@ const release = (sql: SqlClient, threadId: string, row: RunRow, status: ThreadSt
   return Effect.as(
     sql`UPDATE threads SET run_state = ${status.state}, run_reason = ${stored(status.reason ?? null)}, ${writes},
       start_failed_at = ${failedStart ? status.since : sql.literal("start_failed_at")},
-      run_since = ${status.since}, holder_id = NULL, flow_id = NULL, stop_flow = NULL WHERE id = ${threadId}`,
+      run_since = ${status.since}, holder_id = NULL, flow_id = NULL,
+      stop_flow = CASE WHEN terminated_at IS NULL THEN NULL ELSE stop_flow END WHERE id = ${threadId}`,
     { session, failedStart, sessionId: row.session_id } satisfies Released,
   )
 }
@@ -570,6 +572,13 @@ export const makeRunStore = (db: Database) => {
       return next
     })
 
+  // What a flow that no longer holds its thread reports. Client API design note rule 25: a cascade that settled a
+  // stopped flow stored aborted_by_user, so the flow reports the stop.
+  const endedAs = (threadId: string, flowId: string, terminated: boolean) =>
+    terminated
+      ? Effect.map(stopNamed(threadId, flowId), (stopped) => (stopped ? ("stopped" as const) : ("terminated" as const)))
+      : Effect.succeed("superseded" as const)
+
   interface HolderRow {
     holder_id: string | null
     pid: number | null
@@ -701,6 +710,10 @@ export const makeRunStore = (db: Database) => {
     }, unyielding),
 
     queueDisposition,
+    // A flow that found its thread displaced, by the FlowEnded that a write refused it with.
+    endedAs: Effect.fn("RunStore.endedAs")(function* (threadId: string, flowId: string, why: FlowEnded["why"]) {
+      return yield* endedAs(threadId, flowId, why === "terminated")
+    }, unyielding),
     senderState: Effect.fn("RunStore.senderState")(function* (threadId: string, seq: number) {
       const rows = yield* sql<
         Pick<ThreadRow, "terminated_at" | "run_state" | "run_since" | "run_reason"> & {
@@ -822,7 +835,7 @@ export const makeRunStore = (db: Database) => {
       ) {
         const [row] = yield* runRows(threadId)
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
-          return Predicate.isNotNullish(row?.terminated_at) ? ("terminated" as const) : ("superseded" as const)
+          return yield* endedAs(threadId, origin.flowId, Predicate.isNotNullish(row?.terminated_at))
         }
         // Client API design note rule 25: a stopped flow never continues, and its queued work stays pending.
         const stopped = yield* stopNamed(threadId, row.flow_id)

@@ -78,6 +78,9 @@ it.effect("a stopped flow that termination's cascade settles repairs open calls 
     const id = yield* stoppedWithOpenCall
     yield* runs.terminate(id, external)
     expect(yield* repairs(id)).toEqual([{ tool_status: "error", content: CLOSING.aborted }])
+    // The run that reaches its settlement after the cascade reports the stop that SQLite stored.
+    const done = { state: "idle", reason: "stop_on_response" } as const
+    expect(yield* runs.settle(id, claim, done, { continueIfQueued: false, closing: CLOSING.aborted })).toBe("stopped")
   }).pipe(Effect.scoped, Effect.provide(inMemory)),
 )
 

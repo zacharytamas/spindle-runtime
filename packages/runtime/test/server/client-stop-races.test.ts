@@ -5,6 +5,7 @@ import { vi } from "vitest"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { credential, json, open } from "#runtime/test/server/app.ts"
@@ -263,5 +264,28 @@ describe("client stop races", () => {
         }),
       ),
     )
+  })
+
+  it.live("a run that termination settles after a committed stop reports aborted_by_user", () => {
+    const provider = gatedReply("finished")
+    return Effect.gen(function* () {
+      const { id } = yield* open()
+      const supervisor = yield* ThreadSupervisor
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
+      yield* Effect.gen(function* () {
+        const sending = yield* Effect.forkScoped(supervisor.send(id, "start"))
+        yield* provider.entered
+        // Another process's stop, then its termination, settle the flow before this execution reaches its settlement.
+        yield* sql`UPDATE threads SET stop_flow=flow_id WHERE id=${id}`
+        yield* runs.terminate(id, external)
+        provider.release()
+        const { outcome } = yield* Fiber.join(sending).pipe(Effect.timeout("2 seconds"))
+        expect(outcome).toMatchObject({ status: "idle", reason: "aborted_by_user" })
+        expect(yield* sql`SELECT run_state,run_reason FROM threads WHERE id=${id}`).toEqual([
+          { run_state: "idle", run_reason: "aborted_by_user" },
+        ])
+      }).pipe(Effect.ensuring(Effect.sync(provider.release)))
+    }).pipe(Effect.provide(sendLayer({ provider: new ScriptedProvider([provider.step]) })))
   })
 })

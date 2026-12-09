@@ -411,7 +411,7 @@ export class Execution {
     const served: { readonly threadId: string; readonly flowId: string }[] = []
     const settle =
       end instanceof FlowEnded
-        ? Effect.succeed(end.why)
+        ? store.endedAs(threadId, this.flowId, end.why)
         : store.settle(
             threadId,
             { flowId: this.flowId },
