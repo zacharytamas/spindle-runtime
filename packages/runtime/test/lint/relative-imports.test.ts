@@ -11,7 +11,7 @@ const rejected = [
   "const e = () => import(`./e.ts`)",
   "const f = () => import(`./f.ts`, {})",
   'const g = () => import(`../package.json`, { with: { type: "json" } })',
-  "const h = (x: string) =>\n  import(`./$" + "{\n    x\n  }.ts`)",
+  `const h = (x: string) =>\n  import(\`./\${\n    x\n  }.ts\`)`,
   "const i = () => import(`./i.ts` as string)",
   'const j = () => import("./" + "j.ts")',
   'const k = () => import(("./k.ts"))',

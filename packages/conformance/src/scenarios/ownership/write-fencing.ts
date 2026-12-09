@@ -21,14 +21,15 @@ const WRITES = [
 
 // terminate is the last one, and a caller that goes on working with the thread leaves it out.
 const everyWrite = async (state: ThreadState, messageId: string, label: string, terminate = true) => {
-  const outcomes: Record<string, string> = {}
-  outcomes.setValue = await attempt(() => state.setValue(`${label}-key`, "written"))
-  outcomes.deleteValue = await attempt(() => state.setValue("early", null))
-  outcomes.updateMessage = await attempt(() => state.updateMessage(messageId, { content: `${label} edit` }))
-  outcomes.deleteMessage = await attempt(() => state.deleteMessage(messageId))
-  outcomes.injectMessage = await attempt(() => state.injectMessage({ role: "user", content: `${label} injection` }))
-  outcomes.queueMessage = await attempt(() => state.queueMessage({ role: "user", content: `${label} queued` }))
-  outcomes.queueTool = await attempt(() => state.queueTool("noop", {}))
+  const outcomes: Record<string, string> = {
+    setValue: await attempt(() => state.setValue(`${label}-key`, "written")),
+    deleteValue: await attempt(() => state.setValue("early", null)),
+    updateMessage: await attempt(() => state.updateMessage(messageId, { content: `${label} edit` })),
+    deleteMessage: await attempt(() => state.deleteMessage(messageId)),
+    injectMessage: await attempt(() => state.injectMessage({ role: "user", content: `${label} injection` })),
+    queueMessage: await attempt(() => state.queueMessage({ role: "user", content: `${label} queued` })),
+    queueTool: await attempt(() => state.queueTool("noop", {})),
+  }
   if (terminate) {
     outcomes.terminate = await attempt(() => state.terminate())
   }

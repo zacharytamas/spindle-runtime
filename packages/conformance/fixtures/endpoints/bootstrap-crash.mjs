@@ -21,7 +21,7 @@ const die = () => {
   process.kill(process.pid, "SIGKILL")
 }
 
-prototype[method] = function (sql, ...args) {
+prototype[method] = function wrapPrepare(sql, ...args) {
   const statement = prepare.call(this, sql, ...args)
   if (sql.trim().toUpperCase() !== "COMMIT" || seen.has(statement)) {
     return statement

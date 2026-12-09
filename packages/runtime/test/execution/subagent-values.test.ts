@@ -39,7 +39,7 @@ const prompt = (name: string, options: Partial<PromptDefinition> = {}) =>
 const seedMarkColumn = SqlClient.use((sql) =>
   Effect.gen(function* () {
     const columns = yield* sql<{ name: string }>`PRAGMA table_info(thread_env)`
-    if (!columns.find((c) => c.name === "transfer")) {
+    if (!columns.some((c) => c.name === "transfer")) {
       yield* sql`ALTER TABLE thread_env ADD COLUMN transfer INTEGER NOT NULL DEFAULT 0 CHECK (transfer IN (0,1))`
     }
   }),

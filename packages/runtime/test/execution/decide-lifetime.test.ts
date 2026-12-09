@@ -522,11 +522,10 @@ describe("decision lifetime", () => {
           if (end === "tool deadline") {
             yield* TestClock.adjust("99 millis")
             expect(received.aborted).toBe(false)
-            yield* TestClock.adjust("1 millis")
           } else {
             yield* ThreadSupervisor.use((supervisor) => supervisor.abort(root.threadId))
-            yield* TestClock.adjust("1 millis")
           }
+          yield* TestClock.adjust("1 millis")
           expect(caller.signal.aborted).toBe(false)
           expect(received.aborted).toBe(true)
           pending.finish()

@@ -246,7 +246,7 @@ describe("ThreadStore", () => {
           const error = yield* Effect.flip(store.setValue(thread.id, "odd", value, external))
           expect(error._tag).toBe("ValueNotJson")
         }
-        expect(yield* store.getValue(thread.id, "odd")).toBe(null)
+        expect(yield* store.getValue(thread.id, "odd")).toBeNull()
       }).pipe(Effect.provide(inMemory)),
     )
 

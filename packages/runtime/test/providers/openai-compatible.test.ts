@@ -476,10 +476,13 @@ describe("openaiCompatible", () => {
 
   it("throws a typed ProviderError with the status, retry delay, and origin of an HTTP failure", async () => {
     const answers = [
-      new Response(JSON.stringify({ error: { message: "slow down" } }), {
-        status: 429,
-        headers: { "retry-after": "3" },
-      }),
+      Response.json(
+        { error: { message: "slow down" } },
+        {
+          status: 429,
+          headers: { "retry-after": "3" },
+        },
+      ),
       new Response("nope", { status: 401 }),
       new Response("forbidden", { status: 403 }),
       new Response("bad", { status: 400 }),

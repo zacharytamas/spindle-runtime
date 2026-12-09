@@ -86,8 +86,7 @@ it.effect(
           expected.push(
             delivery(
               ref,
-              resultText(ref, "[redacted]") +
-                "\n\nSpindle did not copy /[redacted], because /[redacted] does not exist.",
+              `${resultText(ref, "[redacted]")}\n\nSpindle did not copy /[redacted], because /[redacted] does not exist.`,
             ),
           )
         }

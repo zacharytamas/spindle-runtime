@@ -462,7 +462,9 @@ describe("Inherited monotonic deadlines (M2b-2)", () => {
             hookInvoke.release()
             yield* waitFor(childEntered)
             yield* TestClock.adjust("39 millis")
-            yield* Effect.promise(() => childState?.setValue("before-expiry", true) ?? Promise.reject())
+            yield* Effect.promise(
+              () => childState?.setValue("before-expiry", true) ?? Promise.reject(new Error("missing child state")),
+            )
             yield* TestClock.adjust("1 millis")
             expect(yield* Effect.promise(() => attempt(() => childState?.setValue("after-expiry", true)))).toBe(
               "HandleExpired",

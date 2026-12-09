@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { decide, defineTool } from "@standardagents/spec"
-import type { ThreadState } from "@standardagents/spec"
+import type { ThreadState, ToolResult } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { expectTypeOf, vi } from "vitest"
@@ -113,7 +113,7 @@ describe("decision history", () => {
     it.effect(`leaves history, queued tools and run state alone ${kind}`, () => {
       const hold = heldFlow()
       const chat = new ScriptedProvider([])
-      const ran = vi.fn(async () => ok("ran"))
+      const ran = vi.fn<() => Promise<ToolResult>>(async () => ok("ran"))
       const sentinel = defineTool({ description: "Observe unintended tool execution", execute: ran })
       return Effect.gen(function* () {
         const root = yield* resting
