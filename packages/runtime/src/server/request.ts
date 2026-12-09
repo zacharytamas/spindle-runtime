@@ -20,7 +20,7 @@ import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
 import type { ClientRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
 import { clientRoute, dispatch } from "#runtime/server/routes.ts"
-import { openStream, streamCaller } from "#runtime/server/stream.ts"
+import { prepareStream, runStream, streamCaller } from "#runtime/server/stream.ts"
 import { issueTicket } from "#runtime/server/tickets.ts"
 import type { KeyCaller } from "#runtime/store/keys.ts"
 import type { Thread } from "#runtime/store/model.ts"
@@ -348,24 +348,35 @@ const runtime = (
 }
 
 // Client API design note rule 29: the stream reserves its slot before any asynchronous check, then keeps rule 6's order
-// with the caller a ticket or the header names. The slot counts until the socket closes.
+// with the caller a ticket or the header names, bounded by the HTTP request deadline until the upgrade is accepted.
+// The slot counts until the socket closes.
 const stream = (
   request: HttpServerRequest.HttpServerRequest,
   found: { readonly url: URL; readonly threadId: string; readonly route: StreamRoute },
   streams: Streams,
   policy: Policy,
+  deadline: bigint,
 ) => {
   const slot = streams.reserve(found.threadId)
   if (slot === undefined) {
     return Effect.fail(new Refused({ code: "too_many_streams" }))
   }
   return Effect.gen(function* () {
-    const caller = yield* streamCaller(request, found.url, streams)
-    const { thread } = yield* admit(found.route, found.threadId, caller, policy)
-    if (caller !== null) {
-      slot.hash = caller.hash
+    const initial = yield* beforeDeadline(
+      Effect.gen(function* () {
+        const caller = yield* streamCaller(request, found.url, streams)
+        const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+        if (caller !== null) {
+          slot.hash = caller.hash
+        }
+        return yield* prepareStream(request, thread)
+      }),
+      deadline,
+    )
+    if (Option.isNone(initial)) {
+      return yield* logged(`GET stream thread ${found.threadId}`, "endpoint_timeout")
     }
-    return yield* openStream(request, slot, thread)
+    return yield* runStream(request, slot, initial.value)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
 }
 
@@ -428,7 +439,7 @@ export const requestApp = (options: RequestOptions = {}) => {
       return yield* outside(request, found.url, found.client, maxBody, deadline, streams, prefix)
     }
     if ("runtime" in found.route && found.route.runtime === "stream") {
-      return yield* stream(request, { ...found, route: found.route }, streams, policy)
+      return yield* stream(request, { ...found, route: found.route }, streams, policy, deadline)
     }
     const caller = yield* callerOf(request.headers.authorization)
     const { thread, auth } = yield* admit(found.route, found.threadId, caller, policy)

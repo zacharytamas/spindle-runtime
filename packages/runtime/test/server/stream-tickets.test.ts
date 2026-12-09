@@ -164,4 +164,14 @@ describe("stream tickets", () => {
       }
     }),
   )
+
+  streamTest(
+    "rejects a pathname with an empty segment in the configured prefix",
+    Effect.gen(function* () {
+      const s = yield* server({ prefix: "/service//v1" })
+      const res = yield* s.post({ pathname: "/service//v1/threads/mine/stream" })
+      expect(res.status).toBe(400)
+      expect(yield* json(res)).toEqual(errorBody)
+    }),
+  )
 })

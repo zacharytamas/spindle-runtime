@@ -78,10 +78,10 @@ export type Tickets = ReturnType<typeof makeTickets>
 // segment, and no percent-encoded ., / or \, that names a thread's stream route. Spindle refuses a raw \ as well, which
 // the router's parse would read as /.
 const streamPathname = (pathname: string, prefix: string) => {
-  if (!pathname.startsWith(`${prefix}/`) || /[?#\\]|%(?:2e|2f|5c)/iu.test(pathname)) {
+  if (!pathname.startsWith("/") || !pathname.startsWith(`${prefix}/`) || /[?#\\]|%(?:2e|2f|5c)/iu.test(pathname)) {
     return false
   }
-  const segments = pathname.slice(prefix.length + 1).split("/")
+  const segments = pathname.slice(1).split("/")
   if (segments.includes("") || segments.includes(".") || segments.includes("..")) {
     return false
   }

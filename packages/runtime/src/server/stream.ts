@@ -74,7 +74,7 @@ const snapshot = Effect.fnUntraced(function* (thread: Thread) {
 
 // Rules 29 to 32: the upgrade, the status frame, and the reader, until the socket closes. The reader answers the exact
 // text stream_ping and ignores every other frame, so nothing it reads runs work (section 16.3).
-const session = (request: HttpServerRequest, slot: Slot, thread: Thread) =>
+const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
   Effect.gen(function* () {
     const socket = yield* request.upgrade
     const writer = yield* socket.writer
@@ -99,7 +99,7 @@ const session = (request: HttpServerRequest, slot: Slot, thread: Thread) =>
           : close(1013)
       })
     slot.close = close
-    yield* send(yield* snapshot(thread))
+    yield* send(initial)
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.andThen(
@@ -121,12 +121,17 @@ const session = (request: HttpServerRequest, slot: Slot, thread: Thread) =>
     Effect.catchTag("SocketError", () => Effect.void),
   )
 
-// Rule 29: after rule 6's steps, a request that fails a handshake check answers 400. The response after an upgrade is
-// never sent.
-export const openStream = Effect.fnUntraced(function* (request: HttpServerRequest, slot: Slot, thread: Thread) {
+// Rule 29: validate the handshake and prepare the projected first frame before accepting the upgrade, so any bad
+// header or store failure answers with Spindle's HTTP JSON error instead of upgrading and closing.
+export const prepareStream = Effect.fnUntraced(function* (request: HttpServerRequest, thread: Thread) {
   if (!upgradeable(request)) {
     return yield* new StreamRefused({ code: "invalid_upgrade" })
   }
-  yield* session(request, slot, thread)
+  return yield* snapshot(thread)
+})
+
+// Rule 29: once the handshake is accepted, the HTTP request deadline ends and the response is never sent.
+export const runStream = Effect.fnUntraced(function* (request: HttpServerRequest, slot: Slot, initial: string) {
+  yield* session(request, slot, initial)
   return HttpServerResponse.empty()
 })

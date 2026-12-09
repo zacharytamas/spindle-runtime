@@ -1,8 +1,9 @@
 import { describe, expect } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
 import { sha256Hex } from "#platform"
-import { setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
+import { query, setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
 import { endpointFixture as fixture, json } from "#runtime/test/server/app.ts"
+import { responses } from "#runtime/test/server/live.ts"
 import { connect } from "#runtime/test/server/socket.ts"
 import {
   accepted,
@@ -17,6 +18,7 @@ import {
   refused,
   server,
   snapshot,
+  streamClock,
   streamTest,
 } from "#runtime/test/server/stream-fixtures.ts"
 
@@ -119,6 +121,51 @@ describe("stream handshake", () => {
       yield* closeCode(active, 1000)
       expect(yield* active.next()).toMatchObject({ op: "closed" })
       yield* snapshot(yield* openStream(s.port, path(), s.key), idle)
+    }),
+  )
+
+  streamTest(
+    "refuses an expired handshake with 504 JSON and releases its slot",
+    Effect.gen(function* () {
+      const { clock, timer } = yield* streamClock
+      const reading = yield* Deferred.make<undefined>()
+      const resume = yield* Deferred.make<undefined>()
+      let holdHash: string | undefined
+      const s = yield* server({
+        clock,
+        flags: ["--endpoint-timeout", "0.1", "--max-streams", "1"],
+        transform: (statement) => {
+          if (holdHash === undefined || !statement.compile()[1].includes(holdHash)) {
+            return Effect.succeed(statement)
+          }
+          holdHash = undefined
+          return Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)), Effect.as(statement))
+        },
+      })
+      holdHash = sha256Hex(s.key)
+      yield* Effect.addFinalizer(() => Deferred.succeed(resume, undefined))
+      const pending = yield* connect(s.port)
+      yield* pending.write(head(path(), s.key))
+      yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"))
+      yield* timer.adjust("1 second")
+      yield* Deferred.succeed(resume, undefined)
+      const event = yield* pending.next()
+      expect.assert(event.op === "head")
+      expect(event.head.split(" ")[1]).toBe("504")
+      const closed = yield* pending.next()
+      expect.assert(closed.op === "closed")
+      const [response] = responses(`${event.head}\r\n\r\n${closed.rest}`)
+      expect(JSON.parse(response?.body ?? "")).toEqual(errorBody)
+      yield* snapshot(yield* openStream(s.port, path(), s.key), idle)
+    }),
+  )
+
+  streamTest(
+    "answers 500 JSON before upgrading when the initial snapshot read fails",
+    Effect.gen(function* () {
+      const s = yield* server()
+      yield* query(s.db, "DROP TABLE thread_env")
+      yield* refused(s.port, head(path(), s.key), 500)
     }),
   )
 

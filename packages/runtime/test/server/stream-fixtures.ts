@@ -29,11 +29,13 @@ export const streamTest = <E, A>(
 
 export const server = Effect.fn(function* (
   options: {
+    readonly prefix?: string
     readonly flags?: string[]
     readonly clock?: Clock.Clock
     readonly transform?: Transformer
   } = {},
 ) {
+  const mount = options.prefix ?? prefix
   const files = yield* setupWithPrefix("spindle-stream-")
   const listening = yield* Deferred.make<string>()
   const terminate = yield* Queue.make<undefined>()
@@ -56,7 +58,7 @@ export const server = Effect.fn(function* (
     "--db",
     files.db,
     "--prefix",
-    prefix,
+    mount,
     ...(options.flags ?? []),
     fixture,
   ]).pipe(
@@ -90,7 +92,7 @@ export const server = Effect.fn(function* (
   const request = (target: string, init?: RequestInit) =>
     Effect.promise((signal) => fetch(url + target, { ...init, signal }))
   const post = (body: unknown, as = key) =>
-    request(`${prefix}/auth/websocket-ticket`, writeBody("POST", body, bearer(as)))
+    request(`${mount}/auth/websocket-ticket`, writeBody("POST", body, bearer(as)))
   const issue = Effect.fn(function* (pathname = path(), as = key) {
     const res = yield* post({ pathname }, as)
     expect(res.status, "issue a stream ticket").toBe(200)
