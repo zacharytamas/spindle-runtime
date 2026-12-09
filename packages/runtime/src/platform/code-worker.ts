@@ -11,10 +11,14 @@ import { describeCause } from "#runtime/untrusted.ts"
 const INSPECTION_HEADROOM_BYTES = 1024 * 1024
 
 // Code execution design note rule 4: run before any user code, in the fresh context. The host capabilities QuickJS adds
-// go, every route to the Function constructor throws, and structuredClone is a plain-JavaScript copy.
+// go, every route to the Function constructor throws, and structuredClone is a plain-JavaScript copy. Its value is the
+// check for a heap exhaustion: InternalError leaves the global object, so code cannot make one before the engine throws
+// one for a failed allocation, and an Error that only says "out of memory" is not one.
 const LOCKDOWN = String.raw`(() => {
   "use strict"
-  for (const name of ["eval", "SharedArrayBuffer", "Atomics", "DOMException", "performance", "WebAssembly"]) {
+  const exhausted = InternalError.prototype
+  for (const name of ["eval", "SharedArrayBuffer", "Atomics", "DOMException", "performance", "WebAssembly",
+    "InternalError"]) {
     delete globalThis[name]
   }
   const intrinsic = Function.prototype
@@ -27,13 +31,29 @@ const LOCKDOWN = String.raw`(() => {
   }
   const refuse = (value) => { throw new TypeError("The value " + typeof value + " could not be cloned") }
   const { isArray } = Array
-  const { getPrototypeOf, keys } = Object
+  const { create, defineProperty, getPrototypeOf, hasOwn, keys } = Object
+  const own = (out, key, value) =>
+    defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true })
+  const hidden = (out, key, value) =>
+    defineProperty(out, key, { value, writable: true, enumerable: false, configurable: true })
+  const errorTypes = new Map([Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError,
+    AggregateError].map((type) => [type.name, type]))
+  // A wrapper's own valueOf reads its primitive and throws for any other object, so it checks the wrapper as well.
+  const boxes = [Number, String, Boolean, BigInt].map((type) => type.prototype.valueOf)
+  const unbox = (value) => {
+    for (const valueOf of boxes) {
+      try { return { primitive: valueOf.call(value) } } catch {}
+    }
+    return undefined
+  }
   const views = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
     Float32Array, Float64Array, BigInt64Array, BigUint64Array]
   const shaped = (value, seen) => {
     if (value instanceof Date) return new Date(value.getTime())
     if (value instanceof RegExp) return new RegExp(value.source, value.flags)
     if (value instanceof ArrayBuffer) return value.slice(0)
+    const boxed = unbox(value)
+    if (boxed) return Object(boxed.primitive)
     if (value instanceof DataView) return new DataView(copy(value.buffer, seen), value.byteOffset, value.byteLength)
     const view = views.find((type) => value instanceof type)
     if (view) return new view(copy(value.buffer, seen), value.byteOffset, value.length)
@@ -58,39 +78,94 @@ const LOCKDOWN = String.raw`(() => {
     if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet || value instanceof WeakRef) {
       refuse(value)
     }
-    const out = isArray(value) ? new Array(value.length) : {}
+    if (value instanceof Error) return copyError(value, seen)
+    const out = isArray(value) ? new Array(value.length) : getPrototypeOf(value) === null ? create(null) : {}
     seen.set(value, out)
-    for (const key of keys(value)) out[key] = copy(value[key], seen)
+    for (const key of keys(value)) own(out, key, copy(value[key], seen))
+    return out
+  }
+  const copyError = (value, seen) => {
+    const type = errorTypes.get(value.name) ?? Error
+    const out = type === AggregateError ? new AggregateError([]) : new type()
+    seen.set(value, out)
+    if (hasOwn(value, "message")) hidden(out, "message", String(value.message))
+    if (typeof value.stack === "string") hidden(out, "stack", value.stack)
+    if (hasOwn(value, "cause")) hidden(out, "cause", copy(value.cause, seen))
+    if (type === AggregateError && hasOwn(value, "errors")) hidden(out, "errors", copy(value.errors, seen))
     return out
   }
   Object.defineProperty(globalThis, "structuredClone", {
     value: function structuredClone(value) { return copy(value, new Map()) },
     writable: true, configurable: true, enumerable: false,
   })
+  return (error) => {
+    try {
+      return typeof error === "object" && error !== null && getPrototypeOf(error) === exhausted &&
+        error.message === "out of memory"
+    } catch {
+      return false
+    }
+  }
 })()`
 
 const load = () => newQuickJSWASMModuleFromVariant(import("@jitl/quickjs-ng-wasmfile-release-sync"))
 let engine = await load()
 
-const outOfMemory = (error: unknown) =>
-  typeof error === "object" && error !== null && Reflect.get(error, "message") === "out of memory"
-
 const failed = (message: string): RunReply => ({ status: "error", error: { name: "Error", message } })
 
+const memoryLimit = (limit: number): RunReply => ({
+  status: "memory",
+  error: { name: "MemoryLimitError", message: `The sandbox heap exceeded its memory limit of ${limit} bytes` },
+})
+
+interface Sandbox {
+  readonly ctx: QuickJSContext
+  readonly rt: QuickJSRuntime
+  readonly limit: number
+  // The lockdown's check for a heap exhaustion. It is absent while the lockdown itself runs.
+  exhausted?: QuickJSHandle
+}
+
+// Before any user code runs, only the engine can have thrown its out-of-memory InternalError.
+const engineOutOfMemory = (dumped: unknown) =>
+  typeof dumped === "object" &&
+  dumped !== null &&
+  Reflect.get(dumped, "name") === "InternalError" &&
+  Reflect.get(dumped, "message") === "out of memory"
+
+const outOfMemory = (sandbox: Sandbox, handle: QuickJSHandle, dumped: unknown) => {
+  const { ctx, exhausted } = sandbox
+  if (exhausted === undefined) {
+    return engineOutOfMemory(dumped)
+  }
+  const checked = ctx.callFunction(exhausted, ctx.undefined, handle)
+  if (checked.error) {
+    checked.error.dispose()
+    return false
+  }
+  try {
+    return ctx.dump(checked.value) === true
+  } finally {
+    checked.value.dispose()
+  }
+}
+
 // Rule 7: the limit is raised a little before the error is read, so reading it never fails for want of heap.
-const failure = (ctx: QuickJSContext, rt: QuickJSRuntime, handle: QuickJSHandle, limit: number): RunReply => {
+const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
+  const { ctx, rt, limit } = sandbox
   rt.setMemoryLimit(limit + INSPECTION_HEADROOM_BYTES)
   let dumped: unknown
+  let memory = false
   try {
     dumped = ctx.dump(handle)
+    memory = outOfMemory(sandbox, handle, dumped)
   } catch (error) {
     dumped = { name: "Error", message: describeCause(error) }
   } finally {
     handle.dispose()
   }
-  if (outOfMemory(dumped)) {
-    const message = `The sandbox heap exceeded its memory limit of ${limit} bytes`
-    return { status: "memory", error: { name: "MemoryLimitError", message } }
+  if (memory) {
+    return memoryLimit(limit)
   }
   const name = typeof dumped === "object" && dumped !== null ? Reflect.get(dumped, "name") : undefined
   const error: CodeExecutionError = {
@@ -101,11 +176,12 @@ const failure = (ctx: QuickJSContext, rt: QuickJSRuntime, handle: QuickJSHandle,
 }
 
 // Rule 9: the module's default export, once its jobs have run.
-const settleModule = (ctx: QuickJSContext, rt: QuickJSRuntime, namespace: QuickJSHandle, limit: number): RunReply => {
+const settleModule = (sandbox: Sandbox, namespace: QuickJSHandle): RunReply => {
+  const { ctx, rt } = sandbox
   const jobs = rt.executePendingJobs()
   if (jobs.error) {
     namespace.dispose()
-    return failure(ctx, rt, jobs.error, limit)
+    return failure(sandbox, jobs.error)
   }
   const state = ctx.getPromiseState(namespace)
   if (state.type === "pending") {
@@ -114,7 +190,7 @@ const settleModule = (ctx: QuickJSContext, rt: QuickJSRuntime, namespace: QuickJ
   }
   if (state.type === "rejected") {
     namespace.dispose()
-    return failure(ctx, rt, state.error, limit)
+    return failure(sandbox, state.error)
   }
   const exports = state.value
   const value = ctx.getProp(exports, "default")
@@ -129,17 +205,17 @@ const settleModule = (ctx: QuickJSContext, rt: QuickJSRuntime, namespace: QuickJ
   }
 }
 
-const evaluate = (ctx: QuickJSContext, rt: QuickJSRuntime, code: string, request: RunRequest): RunReply => {
-  const locked = ctx.evalCode(LOCKDOWN, "<lockdown>")
+const evaluate = (sandbox: Sandbox, code: string, filename: string): RunReply => {
+  const locked = sandbox.ctx.evalCode(LOCKDOWN, "<lockdown>")
   if (locked.error) {
-    return failure(ctx, rt, locked.error, request.memoryLimitBytes)
+    return failure(sandbox, locked.error)
   }
-  locked.value.dispose()
-  const evaluated = ctx.evalCode(code, request.filename, { type: "module" })
+  sandbox.exhausted = locked.value
+  const evaluated = sandbox.ctx.evalCode(code, filename, { type: "module" })
   if (evaluated.error) {
-    return failure(ctx, rt, evaluated.error, request.memoryLimitBytes)
+    return failure(sandbox, evaluated.error)
   }
-  return settleModule(ctx, rt, evaluated.value, request.memoryLimitBytes)
+  return settleModule(sandbox, evaluated.value)
 }
 
 // Rule 2: a fresh runtime and context for each call, both disposed when it ends. A run whose disposal aborts the
@@ -151,21 +227,30 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
     return { status: "link_error", error: prepared }
   }
   let disposed = false
-  const rt = engine.newRuntime()
-  rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
-  rt.setMemoryLimit(request.memoryLimitBytes)
-  rt.setMaxStackSize(STACK_LIMIT_BYTES)
-  const ctx = rt.newContext()
+  let rt: QuickJSRuntime | undefined
+  let sandbox: Sandbox | undefined
   let reply: RunReply
   try {
-    reply = Atomics.load(ctrl, 0) === 0 ? evaluate(ctx, rt, prepared.code, request) : failed("Terminated before start")
+    rt = engine.newRuntime()
+    rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
+    rt.setMemoryLimit(request.memoryLimitBytes)
+    rt.setMaxStackSize(STACK_LIMIT_BYTES)
+    sandbox = { ctx: rt.newContext(), rt, limit: request.memoryLimitBytes }
+    reply =
+      Atomics.load(ctrl, 0) === 0
+        ? evaluate(sandbox, prepared.code, request.filename)
+        : failed("Terminated before start")
   } catch (error) {
-    reply = failed(describeCause(error))
+    // QuickJS-NG does not check every allocation while it builds a context, so a limit too small for one traps the
+    // WebAssembly instance instead of throwing its out-of-memory error. Disposal then fails and replaces the engine.
+    reply =
+      error instanceof WebAssembly.RuntimeError ? memoryLimit(request.memoryLimitBytes) : failed(describeCause(error))
   }
   disposed = true
   try {
-    ctx.dispose()
-    rt.dispose()
+    sandbox?.exhausted?.dispose()
+    sandbox?.ctx.dispose()
+    rt?.dispose()
   } catch {
     engine = await load()
   }

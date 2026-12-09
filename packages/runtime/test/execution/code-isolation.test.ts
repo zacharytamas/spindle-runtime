@@ -67,6 +67,36 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("clones errors, boxed primitives, null-prototype objects, and own __proto__ keys", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(`
+        const plain = structuredClone(new Error("missing file"))
+        const typed = structuredClone(new TypeError("bad", { cause: { n: 1 } }))
+        const boxed = [new Number(3), new String("hi"), new Boolean(false)].map((value) => structuredClone(value))
+        const bare = structuredClone(Object.create(null))
+        const parsed = structuredClone(JSON.parse('{"__proto__":{"polluted":1},"ok":2}'))
+        export default {
+          plain: [plain instanceof Error, plain.name, plain.message],
+          typed: [typed instanceof TypeError, typed.name, typed.message, typed.cause],
+          boxed: [boxed[0] instanceof Number, boxed[1] instanceof String, boxed[2] instanceof Boolean,
+            ...boxed.map((value) => value.valueOf())],
+          bare: Object.getPrototypeOf(bare) === null,
+          parsed: [Object.getPrototypeOf(parsed) === Object.prototype, Object.keys(parsed),
+            Object.getOwnPropertyDescriptor(parsed, "__proto__").value, "polluted" in parsed],
+        }`)
+      expect(result).toMatchObject({
+        status: "success",
+        result: {
+          plain: [true, "Error", "missing file"],
+          typed: [true, "TypeError", "bad", { n: 1 }],
+          boxed: [true, true, true, 3, "hi", false],
+          bare: true,
+          parsed: [true, ["__proto__", "ok"], { polluted: 1 }, false],
+        },
+      })
+    }),
+  )
+
   it.effect("disables eval and locks every dynamic function constructor", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(`

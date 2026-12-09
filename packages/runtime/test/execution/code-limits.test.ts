@@ -38,6 +38,33 @@ describe("runCode limits", () => {
     )
   }
 
+  it.effect("settles a thrown out-of-memory message as an ordinary error", () =>
+    withCodeState(async (state) => {
+      for (const [thrown, name] of [
+        ['new Error("out of memory")', "Error"],
+        ['new RangeError("out of memory")', "RangeError"],
+        ['{ name: "InternalError", message: "out of memory" }', "InternalError"],
+      ] as const) {
+        const result = await state.runCode(`throw ${thrown}`, { language: "javascript" })
+        expect(result, thrown).toMatchObject({ status: "error", error: { name, message: "out of memory" } })
+      }
+      await expect(state.runCode("export default typeof InternalError")).resolves.toMatchObject({
+        status: "success",
+        result: "undefined",
+      })
+    }),
+  )
+
+  it.effect("settles a limit too small for the sandbox's own setup as memory and keeps the Worker", () =>
+    withCodeState(async (state) => {
+      await expect(state.runCode("export default 1", { memoryLimitBytes: 1024 })).resolves.toMatchObject({
+        status: "memory",
+        error: { name: "MemoryLimitError", message: expect.stringContaining("1024") },
+      })
+      await expect(state.runCode("export default 2")).resolves.toMatchObject({ status: "success", result: 2 })
+    }),
+  )
+
   it.effect("settles stack exhaustion as a runtime error and accepts another call", () =>
     withCodeState(async (state) => {
       const result = await state.runCode("function recurse(n) { return 1 + recurse(n+1) }\nexport default recurse(0)")
