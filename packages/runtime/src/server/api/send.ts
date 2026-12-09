@@ -81,7 +81,13 @@ export const sendMessage = Effect.fnUntraced(function* (thread: Thread, bytes: U
     return !(yield* MessageStore.use((store) => store.messageIdTaken(messageId)))
   }).pipe(
     // A thread whose secrets cannot be read cannot be shown the id is publishable.
-    Effect.catchTags({ FlowEnded: refuse, HandleExpired: refuse, InvalidSealedEnv: refuse, ThreadNotFound: refuse }),
+    Effect.catchTags({
+      FlowEnded: refuse,
+      HandleExpired: refuse,
+      InvalidSealedEnv: refuse,
+      ThreadDeleting: refuse,
+      ThreadNotFound: refuse,
+    }),
     Effect.provideContext(services),
   )
   const admission = { kind: "message", author: "client", role, content, messageId, files } as const

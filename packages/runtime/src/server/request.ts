@@ -322,7 +322,11 @@ const runtime = (
     }
     case "update": {
       return threadUpdate(thread.id, bytes).pipe(
-        Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
+        Effect.catchTags({
+          ThreadNotFound: () => Effect.fail(new Refused({ code: "thread_not_found" })),
+          // Client API design note rule 26: a marked thread answers as a client send to it does.
+          ThreadDeleting: () => Effect.fail(new Refused({ code: "thread_terminated" })),
+        }),
       )
     }
     case "variables": {
@@ -371,7 +375,11 @@ const stream = (
     const initial = yield* beforeDeadline(
       Effect.gen(function* () {
         const caller = yield* streamCaller(request, found.url, streams)
-        yield* admit(found.route, found.threadId, caller, policy)
+        const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+        // Client API design note rule 26 (B1): a marked thread opens no stream.
+        if (thread.deletingAt !== null) {
+          return yield* new Refused({ code: "thread_not_found" })
+        }
         if (caller !== null) {
           slot.hash = caller.hash
         }
@@ -384,6 +392,9 @@ const stream = (
     }
     if (slot.revoked) {
       return yield* new Refused({ code: "unauthenticated" })
+    }
+    if (slot.fenced) {
+      return yield* new Refused({ code: "thread_not_found" })
     }
     return yield* runStream(request, slot, initial.value, streams.hub)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))

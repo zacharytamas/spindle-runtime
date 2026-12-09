@@ -126,9 +126,9 @@ describe("stream opening boundary", () => {
   streamTest(
     "closes a deleting thread with 1000 before sending any snapshot",
     Effect.gen(function* () {
-      const { port, key, sql } = yield* frameServer()
+      const { peer, sql, release } = yield* opening()
       yield* sql`UPDATE threads SET deleting_at=456 WHERE id='mine'`
-      const peer = yield* openStream(port, path(), key)
+      yield* release
       yield* closeCode(peer, 1000)
     }),
   )

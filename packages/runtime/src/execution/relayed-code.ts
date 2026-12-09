@@ -36,6 +36,7 @@ import { callTarget, failed } from "#runtime/execution/tools.ts"
 import { assignedAgent } from "#runtime/execution/turn.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
+import type { ThreadDeleting } from "#runtime/store/database.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { HandleExpired, InvalidArguments, MessageNotFound, SecretInValue } from "#runtime/store/model.ts"
@@ -275,7 +276,7 @@ export interface DirectCrossing {
   readonly returned: (
     result: ToolResult,
     flowId: string,
-  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded, Registry | Stores>
+  ) => Effect.Effect<ToolResult, SqlError | ThreadNotFound | FlowEnded | ThreadDeleting, Registry | Stores>
   readonly refusal: () => Refusal | undefined
 }
 

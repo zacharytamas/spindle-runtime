@@ -43,7 +43,7 @@ describe("server lease format boundary", () => {
         expect(yield* raw(db, snapshot)).toEqual({ ...before, spindle_migrations: [] })
         yield* open(db, key)
         expect(yield* raw(db, (sql) => sql`SELECT max(migration_id) AS latest FROM spindle_schema_migrations`)).toEqual(
-          [{ latest: 29 }],
+          [{ latest: 30 }],
         )
       }),
     ),
@@ -69,6 +69,7 @@ describe("server lease format boundary", () => {
           { migration_id: 27, name: "listing" },
           { migration_id: 28, name: "client_send" },
           { migration_id: 29, name: "stop" },
+          { migration_id: 30, name: "deletion" },
         ])
         expect(yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name = 'spindle_migrations'`)).toEqual(
           [],

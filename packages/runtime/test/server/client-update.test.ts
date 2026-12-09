@@ -95,6 +95,17 @@ describe("client thread update", () => {
     }).pipe(Effect.provide(appLayer())),
   )
 
+  it.effect("answers 423 and keeps the tags of a thread a deletion marked", () =>
+    Effect.gen(function* () {
+      const { id, patch } = yield* updating
+      const sql = yield* SqlClient
+      yield* sql`UPDATE threads SET owner='key:operator', tags='["old"]', terminated_at=2, deleting_at=2 WHERE id=${id}`
+      const refused = yield* patch(id, { tags: ["late"] })
+      expect([refused.status, yield* json(refused)]).toEqual([423, body("thread_terminated", "Thread is terminated.")])
+      expect((yield* (yield* ThreadStore).getThread(id)).tags).toEqual(["old"])
+    }).pipe(Effect.provide(appLayer())),
+  )
+
   it.effect("answers with the row the update wrote when a handoff lands while the body arrives", () =>
     Effect.gen(function* () {
       const { id, handle, headers } = yield* updating
