@@ -99,6 +99,16 @@ M4 was planned as its design note and plan (#86) and seven code pull requests, a
 - **Independent pull requests still meet in the migrations.** M4-4 and M4-6 each added a migration. The migrator skips an id lower than the latest one applied, so #97 had to merge before #98, and #98 was rebased onto it.
 - The follow-up list grew to 34 notes during M4. M4's own pull requests closed six of them. The cleanup took three and found one already closed, and the operator approved leaving the rest.
 
+## What M5 cost
+
+M5 was planned as its design note and plan (#103) and thirteen feature pull requests, and it took all thirteen: #104 (M5-1), #105 (M5-2), #106 (M5-3), #108 (M5-4), #107 (M5-5), #112 (M5-6), #111 (M5-7), #117 (M5-8), #118 (M5-10), #119 (M5-9), #120 (M5-12), #121 (M5-13), and #122 (M5-11), plus this closing pull request. One CI flake fix (#109) and four Ultracite v8 lint/format compliance pull requests (#113–#116) landed alongside them. #103 merged on 2026-12-08 and #122 on 2026-12-09.
+
+- Tests went from 2300 (in 180 files) to 2615 (in 237 files) on Node and Bun. The ledger grew from 1024 to 1052 statements (28 curated statements without RFC 2119 keywords added across M5), and covered statements went from 655 to 830. M5 tags 175 statements covered and 4 not testable, with 0 partial and 0 planned.
+- Eight SQLite migrations (`0024_server_lease` through `0031_deletion_roots`) landed in strict numeric order across the thirteen pull requests. M5-13 added `0031_deletion_roots` to satisfy Owed B10 (unfinished deletion addressability and ownership enforcement after an ancestor removes the child row).
+- GPT-6.2 Astra wrote failing behavioral tests first and audited every build on both Node 22 and Bun 1.4.5, and Claude Opus 5.5 built each slice. Every feature pull request stayed within Rule 4's two fix rounds (plus targeted single-line bot fixes before merge).
+- Rule 3 held throughout: at most two feature pull requests were open at once, with migration-bearing PRs serialized on `main` while migration-free PRs (M5-4, M5-8, M5-9, M5-11) ran in parallel.
+- The closing pull request promoted `c147b37c` (idle stop sends no stream frame) and `79171656` (silent messages hidden from ordinary stream lists) from partial to covered, moved three client/UI-only partials (`33001fe2`, `1a0354bc`, `7029c151`) to `none`, and folded in two small `hub.ts` follow-ups (buffered provider draft re-projection and defect isolation on subscriber delivery).
+
 ## The list as revised on 2026-11-27
 
 This is the table the operator accepted on 2026-11-27. Its statement counts were estimates. `docs/plans/milestones.md` has the current counts.
