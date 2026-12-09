@@ -147,6 +147,30 @@ describe("live provider frames", () => {
   )
 
   streamTest(
+    "stores a provider message completed when a create hook returns it pending",
+    Effect.gen(function* () {
+      const hook = defineHook({
+        id: "hold",
+        hook: "before_create_message",
+        execute: async (_, m) => (m.role === "assistant" ? { ...m, status: "pending" } : m),
+      })
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([reply]),
+        prompt: { hooks: ["hold"] },
+        hooks: [hook],
+      })
+      const peer = yield* s.subscribe("?includeSilent=true")
+      const frames = yield* transcript(peer, yield* s.post())
+      const id = records(frames)[0]?.message_id
+      expect(lifecycle(frames)).toEqual([
+        [id, "pending"],
+        [id, "completed"],
+      ])
+      expect(yield* s.sql`SELECT status FROM messages WHERE role='assistant'`).toEqual([{ status: "completed" }])
+    }),
+  )
+
+  streamTest(
     "filters nested drafts and both chunk channels at the stored depth and parent",
     Effect.gen(function* () {
       const provider = new ScriptedProvider([
