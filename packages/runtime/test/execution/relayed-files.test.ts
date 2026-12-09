@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import type { ThreadState } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Function } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt } from "#conformance/scenarios/harness.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
@@ -46,6 +46,9 @@ const apply = (handle: ThreadState, method: Method, path: string, to = "renamed"
     }
     case "renameFile": {
       return handle.renameFile(path, to)
+    }
+    default: {
+      return Function.absurd<never>(method)
     }
   }
 }

@@ -14,7 +14,7 @@ import type {
   ProviderToolResultContent,
   TextPart,
 } from "@standardagents/spec"
-import { Context, Effect, Equal, Predicate, Result, Scheduler } from "effect"
+import { Context, Effect, Equal, Function, Predicate, Result, Scheduler } from "effect"
 import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
 import { lookupEnv } from "#runtime/execution/env.ts"
@@ -308,6 +308,9 @@ const redactMessages = (messages: ProviderMessage[], redact: (text: string) => s
               }
             : {}),
         }
+      }
+      default: {
+        return Function.absurd(message)
       }
     }
   }
@@ -762,7 +765,9 @@ const toProviderMessages = (history: readonly RequestRow[], view: HistoryView): 
         if (showChat && visibleToPeer(message)) {
           messages.push({ role: "user", content })
         }
+        break
       }
+      // no default
     }
   }
   return renderRows(history, requestOrder(history, callsAt), visit, messages)

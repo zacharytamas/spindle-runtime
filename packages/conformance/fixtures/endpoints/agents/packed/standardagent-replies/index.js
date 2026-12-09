@@ -66,6 +66,9 @@ export const threadEndpoints = {
               )
             return { local: await call("alarm"), qualified: await call("replies/alarm") }
           }
+          default: {
+            break
+          }
         }
       },
       { access: "public" },

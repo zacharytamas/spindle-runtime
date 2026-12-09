@@ -1,5 +1,5 @@
 import type { Message, ThreadStatus } from "@standardagents/spec"
-import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Queue, Scheduler } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Queue, Scheduler } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Interrupts, openChatTerminal } from "#platform"
 import { chatAsks, humanAnswers } from "#runtime/cli/human-answer.ts"
@@ -506,6 +506,9 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
           }
           phase = next
           break
+        }
+        default: {
+          return Function.absurd<never>(event)
         }
       }
       if (poll && phase.kind !== "waiting") {

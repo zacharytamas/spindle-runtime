@@ -18,7 +18,7 @@ import type {
   ProviderToolResultContent,
   ProviderUsage,
 } from "@standardagents/spec"
-import { Predicate } from "effect"
+import { Function, Predicate } from "effect"
 import { isTimeout } from "#runtime/providers/errors.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -164,6 +164,9 @@ const nativeMessage = (message: ProviderMessage): Json => {
     }
     case "tool": {
       return { role: "tool", tool_call_id: message.toolCallId, content: toolResultText(message.content) }
+    }
+    default: {
+      return Function.absurd(message)
     }
   }
 }

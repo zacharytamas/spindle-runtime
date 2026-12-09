@@ -9,7 +9,7 @@ import type {
   ProviderToolResultContent,
   TextPart,
 } from "@standardagents/spec"
-import { Predicate, Schema } from "effect"
+import { Function, Predicate, Schema } from "effect"
 import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
@@ -176,6 +176,9 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
         content: "parts" in content ? [...content.parts] : content.error,
         tool_status: "error",
       }
+    }
+    default: {
+      return Function.absurd(message)
     }
   }
 }

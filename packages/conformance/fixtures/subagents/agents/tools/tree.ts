@@ -53,6 +53,7 @@ export default defineTool({
       case "message": {
         return state.invokeTool("subagent_message", { agent: "researcher", reference: handle.threadId, content })
       }
+      // no default
     }
     return { status: "success", result: "written" }
   },
