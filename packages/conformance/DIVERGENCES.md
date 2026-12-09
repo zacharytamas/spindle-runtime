@@ -570,6 +570,13 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Disagreement.** None between the two. Neither bounds a page.
 - **Spindle.** A `limit` above 1,000 is read as 1,000, so a client that asks for more gets a full page of 1,000 with exact `total` and `hasMore`, and pages on with `offset` (Client API design note rule 17 and its limits decision). `limit`, `offset`, and `depth` are decimal safe integers, and `order` is `asc` or `desc`. Anything else answers 400 `invalid_query`, after the caller, the thread, and access are checked. `packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000` and `> rejects invalid limits, offsets, depths and order with 400` show it.
 
+## A thread listing page holds at most 1,000 threads, and a preview at most 200 code points
+
+- **Spec.** Client API section 7 gives `limit` a default of 50 and the meaning "Maximum number of threads returned", and sets no upper bound. Item 7 leaves the source message and the length of `last_message_preview` to the runtime.
+- **Package.** `@standardagents/spec` 0.45.13 declares no Client API route and no `ThreadListEntry`.
+- **Disagreement.** None between the two. Neither bounds a page, and item 7 leaves the preview open.
+- **Spindle.** A `limit` above 1,000 is read as 1,000, with exact `total` and `hasMore`. `limit` and `offset` are decimal safe integers, and anything else answers 400 `invalid_query` (Client API design note rule 18). The preview is the newest message that is neither silent nor nested, by `created_at` then `seq`. Its content is redacted with the thread's current secret set, its whitespace collapsed to single spaces, and redacted again, then cut to at most 200 Unicode code points, before any `[redacted]` marker the cut would split. Empty or null content previews as `null`, and `last_message_at` still gives that message's time (rule 19). `packages/runtime/test/server/client-listing.test.ts > client thread listing > defaults to 50 threads and clamps an oversized limit to 1,000`, `> refuses invalid decimal limits and offsets with 400`, and `packages/runtime/test/server/client-listing-projection.test.ts > client listing projection > cuts previews at 200 Unicode code points and keeps redaction markers whole at the cut` show it.
+
 ## A client message delete commits on a terminated thread
 
 - **Spec.** Client API section 3.2 item 6 says every route but send behaves on a terminated thread as on an open one, and section 13 deletes with the semantics of `deleteMessage`.
