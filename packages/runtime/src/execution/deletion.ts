@@ -1,4 +1,5 @@
 import { Effect, Latch } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
 import { announceTerminated } from "#runtime/execution/abort-link.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { beforeDeadline } from "#runtime/execution/deadline.ts"
@@ -6,6 +7,7 @@ import type { Flow } from "#runtime/execution/tree-work.ts"
 import type { Deadline } from "#runtime/store/database.ts"
 import { makeDeletionLocks } from "#runtime/store/deletion.ts"
 import { external } from "#runtime/store/model.ts"
+import type { ThreadNotFound } from "#runtime/store/model.ts"
 import type { RunStore } from "#runtime/store/RunStore.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -14,7 +16,8 @@ export interface Quiescing {
   readonly quiesce: (threadIds: ReadonlySet<string>) => Effect.Effect<void>
 }
 
-export type DeletionError = Effect.Error<ReturnType<ThreadStore["Service"]["markDeletion"]>>
+// The mark's failures: its statements, a thread with neither a row nor an unfinished deletion, and terminate's own.
+export type DeletionError = SqlError | ThreadNotFound | Effect.Error<ReturnType<RunStore["Service"]["terminate"]>>
 
 // Rule 26: a held cancel aborts each local run of the set and settles it once its user code has returned, so nothing of
 // the set still runs when the wait ends. The wait covers every flow of the set, a claim that committed before the mark
@@ -35,16 +38,25 @@ const settleSet = (flows: ReadonlyMap<string, Flow>, members: readonly string[])
   return Effect.all(dropped, { concurrency: "unbounded", discard: true })
 }
 
-// Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. One deadline
-// bounds the lock wait, the mark, and both waits, and the marks stay when it passes (§10 item 8).
+export interface DeletionOptions<L> {
+  readonly streams: Quiescing
+  readonly deadline?: Deadline<L>
+}
+
+// Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. Rule 27: a
+// deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, both waits, and the
+// purge, and the marks stay when it passes (§10 item 8).
 export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
   flows: ReadonlyMap<string, Flow>,
 ) => {
   const locked = makeDeletionLocks()
-  return <L = never>(threadId: string, options: { readonly streams: Quiescing; readonly deadline?: Deadline<L> }) => {
-    const { streams, deadline } = options
+  const run = <A, E, L>(
+    threadId: string,
+    { streams, deadline }: DeletionOptions<L>,
+    then: (members: readonly string[]) => Effect.Effect<A, E>,
+  ) => {
     const work = Effect.gen(function* () {
       const ended = new Map<string, number>()
       const terminate = runStore.terminate(threadId, external, undefined, (id, at) => ended.set(id, at))
@@ -56,12 +68,18 @@ export const deleteTree = (
         concurrency: 2,
         discard: true,
       })
-      return members
+      return yield* then(members)
     })
     const marked = Effect.flatMap(threadStore.deletionRoot(threadId), (root) => locked(root, work))
     // Server rule 20: waits that end at or after the deadline answer late too.
     return deadline === undefined
       ? marked
       : Effect.flatMap(beforeDeadline(marked, deadline.at), Effect.fromOption(deadline.late))
+  }
+  return {
+    markForDeletion: <L = never>(threadId: string, options: DeletionOptions<L>) =>
+      run(threadId, options, Effect.succeed),
+    deleteThread: <L = never>(threadId: string, options: DeletionOptions<L>) =>
+      run(threadId, options, (members) => threadStore.purgeDeletion(threadId, members, options.deadline)),
   }
 }
