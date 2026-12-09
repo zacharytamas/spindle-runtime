@@ -9,7 +9,7 @@ import { ancestors, byteLength, isWithin, limits, name, parent, root, toFilePath
 import type { FilePath } from "#runtime/store/file-path.ts"
 import { FileRefused } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
-import { fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
+import { fileColumns, stored, text, toFileRecord } from "#runtime/store/schema.ts"
 import type { FileRow } from "#runtime/store/schema.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 
@@ -121,9 +121,9 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const lenient = new TextDecoder("utf-8", { ignoreBOM: true })
 
 // Rule 16: lines end at \n and lose a trailing \r. A final \n does not start another line.
-const matchingLines = (text: string, pattern: RegExp) => {
-  const lines = text.split("\n")
-  if (text.endsWith("\n")) {
+const matchingLines = (input: string, pattern: RegExp) => {
+  const lines = input.split("\n")
+  if (input.endsWith("\n")) {
     lines.pop()
   }
   const matches: GrepResult["matches"] = []
@@ -410,7 +410,7 @@ export const pendingFiles = (db: Database) => {
   ) =>
     Effect.gen(function* () {
       const classified = redactor(yield* classifiedAt(db.sql, threadId, { values: new Set(), names: new Set() }))
-      const redact = (text: string) => classified(writer.redact(text))
+      const redact = (value: string) => classified(writer.redact(value))
       const { refs, dropped } = yield* check(threadId, message.attachments, pending, { ...writer, redact })
       return {
         content: noteSecretPaths(message.content, dropped, redact),
@@ -750,7 +750,8 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
 })
 
 const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
-  // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it.
+  // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it. Client API
+  // design note rule 20: the same read gives the file's MIME type, so a response's type and bytes are one file's.
   openStream: (threadId: string, path: FilePath, origin: WriteOrigin) =>
     readable(
       threadId,
@@ -762,7 +763,11 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
         if (row.is_directory === 1 || row.content_id === null) {
           return refuse(path, "is a directory, so it has no bytes to read")
         }
-        return Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) })
+        return Effect.succeed({
+          contentId: row.content_id,
+          totalChunks: chunkCount(row.size),
+          mimeType: text(row.mime_type),
+        })
       }),
     ),
 
@@ -811,8 +816,8 @@ const fileSearches = ({ sql, readable }: FileQueries) => ({
           }
           const results: GrepResult[] = []
           for (const [path, chunks] of texts) {
-            const text = decoded(chunks)
-            const matches = text === undefined ? [] : matchingLines(text, pattern)
+            const content = decoded(chunks)
+            const matches = content === undefined ? [] : matchingLines(content, pattern)
             if (matches.length > 0) {
               results.push({ path, matches })
             }

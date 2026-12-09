@@ -16,7 +16,7 @@ import { inMemory, storedMessages } from "#runtime/test/store/contract-fixtures.
 const migration = () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient
-    expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
+    expect(yield* sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=22`).toEqual([{ name: "effects" }])
     const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('effects')`
     expect(cols.map((c) => c.name)).toStrictEqual(
       expect.arrayContaining(["id", "thread_id", "name", "target", "args", "scheduled_at", "created_at", "flow_id"]),

@@ -86,6 +86,19 @@ After #73, M3b took its cleanup (#76) and three more code pull requests for M3b-
 - #80 took the build audit (12 findings, 6 blocking under the narrowed rule), two fix rounds, a final recheck that found two blockers introduced by round 2, and a third round that the operator authorized. Round 3 reverted one round-2 change instead of reworking it.
 - Cause: the declarations a check needs can require an asynchronous configuration read, which cannot run inside a transaction. A memo, retries and a retry budget were built around that, and most new findings in #80 came from them. Follow-up items 9 and 10 owe one design that reads configuration outside every transaction.
 
+## What M4 cost
+
+M4 was planned as its design note and plan (#86) and seven code pull requests, and it took seven: #87 (M4-1), #88 (M4-2), #93 (M4-3a), #95 (M4-5), #96 (M4-3b), #97 (M4-4) and #98 (M4-6), then its cleanup. Five process pull requests landed beside them: #84 and #85 added lint rules before the plan, #89 and #90 shared test fixtures, and #99 configured Cursor Bugbot. #86 merged on 2026-12-05 at 20:52 and #98 on 2026-12-08 at 11:52 (US Eastern), about two and a half days.
+
+- Tests went from 1917 to 2300. The ledger grew from 1011 statements to 1024, and covered statements went from 601 to 655. M4 now tags 56 statements covered and 1 not testable, with none partial or planned.
+- GPT-6.2 Astra wrote the tests first and audited each build, and Claude Opus 5.5 built. After the audits, Astra ran a code quality review (a strict maintainability pass and a correctness review) on #87, #88, #93 and #97. Each found findings worth taking, and #97's found three that blocked after two fix rounds of audit.
+- Rule 4 held for four pull requests. M4-1 used one fix round, and M4-2, M4-3a and M4-6 used two. The operator authorized more for the other three. M4-3b took four rounds and a final check, M4-5 three rounds and a final check, and M4-4 three, its third after its quality review.
+- **Rounds past two fixed findings and added new ones.** On #97, Astra's recheck of round 3 found three regressions that round 3 itself had made, and Bugbot found a fourth. The same happened in M3b-6c. A late round changes code the earlier reviews no longer read, so each late round needs its own recheck before it lands.
+- **Two runtimes, one server.** Bun's own HTTP server could not keep request pipelining correct. The operator chose to keep fixing it, and M4-3b moved both runtimes onto `node:http` through Effect's Node layer.
+- **The operator narrowed one guarantee and owed the rest to M7.** On 2026-12-07 the operator read Runtime 7.4 and Subagents 3.2 as forbidding a short scoped value that a child's own tool echoes. Three statements went partial for M7, because the eight-code-point redaction floor still lets such a value through.
+- **Independent pull requests still meet in the migrations.** M4-4 and M4-6 each added a migration. The migrator skips an id lower than the latest one applied, so #97 had to merge before #98, and #98 was rebased onto it.
+- The follow-up list grew to 34 notes during M4. M4's own pull requests closed six of them. The cleanup took three and found one already closed, and the operator approved leaving the rest.
+
 ## The list as revised on 2026-11-27
 
 This is the table the operator accepted on 2026-11-27. Its statement counts were estimates. `docs/plans/milestones.md` has the current counts.

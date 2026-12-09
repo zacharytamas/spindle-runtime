@@ -22,9 +22,9 @@ export interface Options {
   readonly policy?: (caller: ThreadUser, thread: Thread) => boolean
 }
 
-export const appLayer = (logs: string[] = []) =>
+export const appLayer = (logs: string[] = [], root = fixture) =>
   layer({}, { scanScope: "database" }).pipe(
-    Layer.provideMerge(Layer.merge(inMemory, Registry.layer(fixture))),
+    Layer.provideMerge(Layer.merge(inMemory, Registry.layer(root))),
     Layer.provideMerge(PlatformLive),
     Layer.provideMerge(Logger.layer([Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)))])),
   )
@@ -42,14 +42,28 @@ export const open = Effect.fn(function* (options: Options = {}, agentId = "assis
   )
   const base = `http://test${options.prefix ?? ""}/threads/`
   const send = (path: string, init?: RequestInit) => Effect.promise(() => handle(new Request(base + path, init)))
-  return { id, handle, send, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
+  // new Request resolves dot segments, which Node's request line keeps, so this one reports the target as written.
+  const raw = (path: string, init?: RequestInit) =>
+    Effect.promise(() => {
+      const url = `${base}${id}/${path}`
+      const request = new Request(url, init)
+      const field = (key: string | symbol) => {
+        const value: unknown = Reflect.get(request, key, request)
+        return typeof value === "function" ? value.bind(request) : value
+      }
+      return handle(new Proxy(request, { get: (_, key) => (key === "url" ? url : field(key)) }))
+    })
+  return { id, handle, send, raw, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
 })
 
 export const credential = Effect.gen(function* () {
   const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")
   const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)))
   const hash = [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("")
-  yield* SqlClient.use((sql) => sql`INSERT INTO api_keys(name, hash, created_at) VALUES ('operator', ${hash}, 1)`)
+  // An admin key, since these threads have no owner (Client API decision 2). The scope tests set their own.
+  yield* SqlClient.use(
+    (sql) => sql`INSERT INTO api_keys(name, hash, created_at, scope) VALUES ('operator', ${hash}, 1, 'admin')`,
+  )
   return { key, headers: { authorization: `Bearer ${key}` } }
 })
 

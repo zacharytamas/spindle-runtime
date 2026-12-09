@@ -40,6 +40,10 @@ export interface ThreadRow {
   readonly handoff_entry: string | null
   readonly creation_arguments: string | null
   readonly initialized_at: number | null
+  readonly owner: Text | null
+  readonly tags: string
+  readonly deleting_at: number | null
+  readonly purged_at: number | null
 }
 
 export const threadColumns = [
@@ -55,6 +59,10 @@ export const threadColumns = [
   "handoff_entry",
   "creation_arguments",
   "initialized_at",
+  textColumn("owner"),
+  "tags",
+  "deleting_at",
+  "purged_at",
 ].join(", ")
 
 export const runReasonColumn = textColumn("run_reason")
@@ -76,6 +84,10 @@ export const toThread = (row: ThreadRow): Thread => ({
   terminated: row.terminated_at,
   status: toStatus(row),
   handoffEntry: row.handoff_entry === null ? null : JSON.parse(row.handoff_entry),
+  owner: text(row.owner),
+  tags: JSON.parse(row.tags),
+  deletingAt: row.deleting_at,
+  purgedAt: row.purged_at,
 })
 
 export interface FileRow {

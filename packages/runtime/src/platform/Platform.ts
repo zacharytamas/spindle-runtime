@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect"
 import type { Duration, FileSystem, Path, Stdio, Terminal } from "effect"
 import type { HttpServer } from "effect/http/HttpServer"
 import type { ServeError } from "effect/http/HttpServerError"
+import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -46,7 +47,19 @@ export interface Platform {
     readonly port: number
     readonly host: string
     readonly gracefulShutdownTimeout: Duration.Input
+    // Client API rule 31: a client frame larger than maxPayload bytes closes its connection with 1009.
+    readonly websocket?: { readonly maxPayload: number }
+    // Node's HTTP timeouts, in milliseconds. Left out, Node's defaults hold. None of them reaches an upgraded socket.
+    readonly httpTimeouts?: {
+      readonly keepAliveTimeout: number
+      readonly headersTimeout: number
+      readonly requestTimeout: number
+      readonly connectionsCheckingInterval: number
+    }
   }) => Layer.Layer<HttpServer, ServeError>
+  // Client API rule 32: the bytes a request's WebSocket has written that the kernel has not taken yet, or 0 before its
+  // handshake.
+  readonly outboundBytes: (request: HttpServerRequest) => number
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.

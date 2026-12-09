@@ -1138,12 +1138,18 @@ describe("Agent handoff tools (M2b-4)", () => {
     const release = gate()
     const failures: string[] = []
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "target", arguments: {} }] }])
+    let armed = false
     const schema = z.object({}).refine(async () => {
+      // Startup checks {} with this schema once, before the test arms its gate (Client API design note rule 15).
+      if (!armed) {
+        return true
+      }
       entered.release()
       await release.opened
       return true
     })
     return Effect.gen(function* () {
+      armed = true
       const thread = yield* createThread("assistant")
       const sent = yield* Effect.forkChild(sendMessage(thread.id, "go"))
       yield* Effect.promise(() => entered.opened)

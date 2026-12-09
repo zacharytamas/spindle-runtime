@@ -2,6 +2,7 @@ import type { ThreadUser } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { keyCaller } from "#runtime/store/keys.ts"
+import type { KeyCaller } from "#runtime/store/keys.ts"
 import type { Thread } from "#runtime/store/model.ts"
 
 // Server design note rule 8: the caller comes from the Authorization header alone. A Bearer credential whose digest
@@ -14,11 +15,20 @@ export const callerOf = (authorization: string | undefined) => {
   return credential === undefined ? Effect.succeed(null) : SqlClient.use((sql) => keyCaller(sql, credential))
 }
 
-export type Policy = (caller: ThreadUser, thread: Thread) => boolean
+export type Policy = (caller: KeyCaller, thread: Thread) => boolean
 
-// Rule 9 and decision 2: every key is administrative in M4, so the policy grants every thread. M5's owner model
-// changes the policy alone.
-export const everyThread: Policy = () => true
+// Client API design note rule 7 and decision 2: one policy for every thread route, package endpoints' threadAccess, and
+// the bootstrap. An admin key reaches every thread, and an owner key the threads whose owner is its ThreadUser id.
+export const scoped: Policy = (caller, thread) => caller.scope === "admin" || thread.owner === caller.id
 
-export const threadAccess = (policy: Policy, caller: ThreadUser | null, thread: Thread) =>
+export const threadAccess = (policy: Policy, caller: KeyCaller | null, thread: Thread) =>
   caller !== null && policy(caller, thread)
+
+// Package code gets the ThreadUser alone. The scope is the runtime's policy input.
+export const threadUser = (caller: KeyCaller | null): ThreadUser | null => {
+  if (caller === null) {
+    return null
+  }
+  const { scope: _, ...user } = caller
+  return user
+}

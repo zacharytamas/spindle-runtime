@@ -1209,15 +1209,20 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:1018e374": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > maps a thread store failure to a fixed 500 envelope without exposing its text",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > refuses a thread read when a stable identifier contains a currently classified value"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:ef2bea18": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:1ead943d": {
@@ -1377,7 +1382,7 @@
 			"packages/runtime/test/execution/parent-hooks.test.ts > orders handoffs around the prompt in declaration and stage order",
 			"packages/runtime/test/execution/parent-hooks.test.ts > drops the source composition before the handoff target's initialization write"
 		],
-		"reason": "Declaring a relationship or offering a handoff activates every parentHooks requirement, and an installed package that nothing composes stays inert. Spindle has no composition UI to disclose the hook ID, reason and stage before a relationship is added, so that clause waits for the client API in M5. DIVERGENCES.md records the scope under Parent hooks have no composition UI."
+		"reason": "Composing an agent activates its parentHooks requirements with no second accept-list, which the three tests witness: an enabled relationship, an enabled handoff, and a dropped composition. The disclosure clause binds a composition UI, and Spindle ships none, so no part of Spindle discloses or can be tested to disclose the hook id, reason, and stage. See DIVERGENCES.md, \"Parent hooks have no composition UI\"."
 	},
 	"specification:agents:fd653f22": {
 		"status": "covered",
@@ -3108,33 +3113,43 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:14da923f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/server/bootstrap-create.test.ts > temporary bootstrap endpoint > the refusal ID opens GET under the runtime prefix until a successful POST consumes it"
+		],
+		"reason": "A permission Spindle uses: the temporary bootstrap GET and POST variables/{id} routes live under the runtime prefix beside the Client API routes."
 	},
 	"specification:threads/client-api:3514aab2": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A client's duty. Spindle ships no Client API client: spindle status reads the store, and prints every reason code raw."
 	},
 	"specification:threads/client-api:d9e56a97": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > stop/x and stream/x validate, load, and serve their package handlers",
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > messages, messages/x, fs, fs/x, stop, and stream each produce a package definition error",
+			"packages/runtime/test/server/client-routes.test.ts > client route reservations > a package catch-all serves adjacent paths and yields 404 on unimplemented reserved methods"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e2fedec8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > anonymous and URL-only credentials get 401 on both existing and missing thread reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a7366fa9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > CLI owner and admin keys enforce scope on thread reads and package endpoints"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:83720726": {
@@ -3144,33 +3159,45 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:8e022256": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > anonymous and URL-only credentials get 401 on both existing and missing thread reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:9a043b83": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A permission. Spindle reads a credential from the Authorization header alone (server design note rule 8)."
 	},
 	"specification:threads/client-api:b37e6cf3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > CLI owner and admin keys enforce scope on thread reads and package endpoints",
+			"packages/runtime/test/server/client-owners.test.ts > client thread access > purged_at hides a thread from its owner and an admin on runtime and package routes"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d2250172": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-body.test.ts > runtime JSON bodies > rejects malformed UTF-8, JSON, and field types and ignores unknown top-level fields",
+			"packages/runtime/test/server/body.test.ts > request body decoder > refuses malformed UTF-8, invalid JSON, and a schema mismatch with InvalidBody"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:2487b55b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:653f5213": {
@@ -3186,9 +3213,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:ed8c882c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > maps a thread store failure to a fixed 500 envelope without exposing its text",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > refuses a thread read when a stable identifier contains a currently classified value"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b1e4959b": {
@@ -3270,75 +3300,111 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:7039e594": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:6cd3f1b4": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > uses startup acceptance and stores and shows raw arguments before rendering a strict transform on send"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d1689dce": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1f9ebd0b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d20086c5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:af32a454": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b64f2c5d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:bca9d410": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > refuses unknown, packed non-entry, and argument-requiring agents on the working create route"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:64e9475a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ab532b8e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e5f1d82b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > sets the owner from the caller, accepts tags at both limits, and leaves the root idle",
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > seals the request env and transfers it to the immediate child before its creation hook"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:11431545": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > rejects invalid agent_id, tags, and env without inserting a root"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ca9671fc": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client thread creation > refuses unknown, packed non-entry, and argument-requiring agents on the working create route"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:03bfe8e9": {
@@ -3384,39 +3450,54 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:76181117": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:e0e1a6f8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:88ebcfdb": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:28e98c0a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > replaces tags, projects current secrets, and floors created_at on a terminated thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d2c66a1f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > replaces tags, projects current secrets, and floors created_at on a terminated thread"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:d7aab1fa": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-update.test.ts > client thread update > rejects empty, unknown-only, and invalid tag updates and preserves existing tags"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cbc7f792": {
@@ -3474,57 +3555,78 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:6ee6fb3c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:99f5854d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > returns decoded records in microseconds and projects content, metadata and attachment MIME at read time"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:94092bde": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:5cd8dd4a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1c39a775": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:8f95c019": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:5d858ef9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:feb89bde": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:7c3f9961": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads hook-backdated messages by created_at and insertion sequence on repeated reads"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1d85bce4": {
@@ -3582,45 +3684,64 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:421dad93": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > returns 409 for an open tool call and leaves its caller intact",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes a message whose stored id holds a slash or a backslash through its percent-encoded spelling",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes messages whose ids are dot segments through the raw request target"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:b7e4c457": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > commits deletion on a terminated thread while an update remains refused"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:fef869c6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:24f2a5a5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:dc2f17e8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:ed1f93c8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > sets attachment disposition for HTML, SVG and XHTML by MIME essence and leaves plain text inline"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:87e7bcf2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns 404 file_not_found for the root directory at fs and fs/"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:4a694666": {
@@ -3804,9 +3925,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:cd4fdfcf": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:555fec05": {
@@ -3822,9 +3946,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:edede3a6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum",
+			"packages/runtime/test/server/client-message-delete.test.ts > client message delete > deletes the caller and its tool result at rest and returns 404 for a missing or foreign message"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:1daf26ce": {
@@ -3834,9 +3962,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:9d1546ba": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > returns stored binary bytes across a chunk boundary unchanged after classification",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:cc0a9b81": {
@@ -3849,6 +3980,56 @@
 		"status": "planned",
 		"milestone": "M5",
 		"tests": [],
+		"reason": ""
+	},
+	"specification:threads/client-api:fdff72ac": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:4c1cac03": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:a505639c": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > pages from the requested end and returns each selected page oldest first with exact counts"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:4aeb5f42": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:84ded046": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:92dd2157": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > decodes each file segment once, accepts a backslash and refuses encoded slashes or malformed escapes",
+			"packages/runtime/test/server/client-file-read.test.ts > client file read > refuses dot, empty and trailing segments in the raw file path even when the resolved file exists"
+		],
 		"reason": ""
 	},
 	"specification:threads/code-execution:d9cd8ba5": {
@@ -3965,7 +4146,7 @@
 		"tests": [
 			"packages/runtime/test/execution/decide-result.test.ts > decision result > returns complete distributions, non-unit totals, score legends, fractional scores and P(true) unchanged"
 		],
-		"reason": "Spindle passes every probability, legend and confidence value a provider returns through unchanged, which the scripted fixture shows. Generating the complete distribution, the legend and any available confidence is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
+		"reason": "Spindle passes every probability, legend and confidence value a provider returns through unchanged, which the scripted fixture shows, unless the result nests past 64 containers, which DIVERGENCES.md records under A decision result nests at most 64 containers. Generating the complete distribution, the legend and any available confidence is the provider's half, and Spindle ships no decision provider (docs/design/server.md rule 43). DIVERGENCES.md records this under A decision provider's duties."
 	},
 	"specification:threads/decisions:13a1205f": {
 		"status": "covered",
@@ -4230,9 +4411,11 @@
 			"packages/runtime/test/conformance.test.ts > sides > T05 (rules 9, 10, 11) enforces maxSessionTurns on prompt x prompt, counts multi-step turns as one, keeps queued work pending, and resets",
 			"packages/runtime/test/conformance.test.ts > handlers > HD01 (rules 1, 2, 4, 5, 19, 20, 22, 32) delivers full persisted Messages on handler x human and human x handler with zero steps, empty promptPath, and no auto-reply",
 			"packages/runtime/test/conformance.test.ts > handlers > HD12 (rules 14, 18) root-thread state.stopSession() ends the session with state_stop_session, resets session_turns, gives sibling tools notRun, ignores forceTurn, keeps thread open, and rejects at rest",
-			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times",
+			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime idle reasons include session_stop and state_stop_session. Handling unknown codes in clients belongs to M5."
+		"reason": "Runtime idle reasons include session_stop and state_stop_session. The thread read sends a stored code unmapped, and spindle status prints it raw."
 	},
 	"specification:threads/execution-state:7029c151": {
 		"status": "partial",
@@ -4240,9 +4423,11 @@
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > run status > R16 settles each run with the stop reason code that applies",
 			"packages/runtime/test/cli/queue.test.ts > spindle across processes > a process killed in a model call leaves a thread that live observers settle as lost while another thread runs on",
-			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()"
+			"packages/runtime/test/execution/session-tools.test.ts > Session tools (M2b-4) > evaluates sessionStop and sessionFail ahead of forceTurn, stopTool, maxSteps, maxSessionTurns, and stepCap, and yields to cooperative stop()",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns agent null and the raw unknown reason when the definition has gone",
+			"packages/runtime/test/server/client-owners.test.ts > status command > spindle status prints handoff and unknown stored reason codes verbatim"
 		],
-		"reason": "Runtime failure reasons include session_fail. Handling unknown codes in clients belongs to M5."
+		"reason": "Runtime failure reasons include session_fail. The thread read sends a stored code unmapped, and spindle status prints it raw."
 	},
 	"specification:threads/execution-state:37e4432c": {
 		"status": "covered",
@@ -4452,9 +4637,10 @@
 			"packages/runtime/test/store/history.test.ts > ThreadStore > messages > getMessages omits silent messages unless includeSilent is true",
 			"packages/runtime/test/conformance.test.ts > step loop > S33 passes ThreadState message reads, updates, and deletes through to thread storage",
 			"packages/runtime/test/conformance.test.ts > messages > M3 stores a silent and a visible injection alike and hides only the silent one from a default read",
-			"packages/runtime/test/cli/chat.test.ts > spindle chat > a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)"
+			"packages/runtime/test/cli/chat.test.ts > spindle chat > a silent message never prints, and a human-side message the chat did not send prints as elsewhere (O4, O7)",
+			"packages/runtime/test/server/client-message-read.test.ts > client message read > includes silent rows only for literal true and treats depth as an inclusive maximum"
 		],
-		"reason": "ThreadState.getMessages and the store hide silent messages unless includeSilent is true, and M3 shows it for injected messages. M5 owes the ordinary lists of the client API. The terminal client hides the stored silent injection."
+		"reason": "ThreadState.getMessages and the store hide silent messages unless includeSilent is true, and M3 shows it for injected messages. The client API's message read does too (M5-5). M5-9 owes the stream's ordinary lists. The terminal client hides the stored silent injection."
 	},
 	"specification:threads/messages:b93f89a4": {
 		"status": "covered",
@@ -5880,9 +6066,12 @@
 		"reason": ""
 	},
 	"specification:agents:afee8031": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > lists exactly the creatable local and packed entries and creates every listed id",
+			"packages/runtime/test/server/client-create.test.ts > client agent listing > primary=true lists only primary entries and leaves non-primary entries creatable"
+		],
 		"reason": ""
 	},
 	"specification:agents:6e269b7f": {
@@ -6676,9 +6865,9 @@
 	},
 	"specification:providers:da82bb5b": {
 		"status": "planned",
-		"milestone": "M5",
+		"milestone": "M7",
 		"tests": [],
-		"reason": "Spindle has no source of a runtime request option, and the spec names none. S06a covers the model and prompt tiers. The first interface that can carry request options owes this tier, at the latest the Thread Client API in M5."
+		"reason": "Spindle has no source of a runtime request option. S06a covers the model and prompt tiers. The Client API's send has no per-request options field, so the request tier waits for M7's model configuration (Client API design note decision 5)."
 	},
 	"specification:providers:8fd04a52": {
 		"status": "covered",

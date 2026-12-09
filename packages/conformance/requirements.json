@@ -9571,5 +9571,75 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Effect execution is runtime-managed and may occur after the invoking conversation has completed."
+	},
+	{
+		"id": "specification:threads/client-api:bca9d410",
+		"page": "specification:threads/client-api",
+		"line": 136,
+		"section": "5. Listing Agents",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The caller's creatable set is every agent for which the caller may create a thread (§6). Of a [packed](/0.2.0/distribution/packaging) package's agents, only its entry agents are in it. A non-primary agent is in it."
+	},
+	{
+		"id": "specification:threads/client-api:fdff72ac",
+		"page": "specification:threads/client-api",
+		"line": 310,
+		"section": "11. Reading Messages",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `limit` | `100` | Maximum number of messages returned |"
+	},
+	{
+		"id": "specification:threads/client-api:4c1cac03",
+		"page": "specification:threads/client-api",
+		"line": 311,
+		"section": "11. Reading Messages",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `offset` | `0` | Number of messages skipped from the start of the selection |"
+	},
+	{
+		"id": "specification:threads/client-api:a505639c",
+		"page": "specification:threads/client-api",
+		"line": 312,
+		"section": "11. Reading Messages",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `order` | `desc` | `desc` selects from the newest message backwards. `asc` selects from the oldest message forwards |"
+	},
+	{
+		"id": "specification:threads/client-api:4aeb5f42",
+		"page": "specification:threads/client-api",
+		"line": 313,
+		"section": "11. Reading Messages",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `includeSilent` | `false` | `true` includes [silent](/0.2.0/specification/threads/messages#32-presentation-silent) messages. Any other value is `false` |"
+	},
+	{
+		"id": "specification:threads/client-api:84ded046",
+		"page": "specification:threads/client-api",
+		"line": 314,
+		"section": "11. Reading Messages",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `depth` | `0` | Maximum message depth included |"
+	},
+	{
+		"id": "specification:threads/client-api:92dd2157",
+		"page": "specification:threads/client-api",
+		"line": 389,
+		"section": "14. Reading a File",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
 	}
 ]

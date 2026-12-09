@@ -1,5 +1,6 @@
-import { Context, Data, Effect, Predicate } from "effect"
+import { Clock, Context, Data, Effect, Predicate, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { isSqlError } from "effect/sql/SqlError"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import { fullSetOf, json, nowMicros, refuseHeld, requireThread, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
@@ -79,35 +80,84 @@ const inherit = (sql: SqlClient, threadId: string, row: Written, walk: Inheritan
     }
   })
 
+// Server rule 20: a create that reaches its request's deadline commits nothing.
+class CreateLate extends Data.TaggedError("CreateLate") {}
+
+const past = (deadline: bigint | undefined) =>
+  Effect.map(Clock.monotonicTimeNanos, (now) => deadline !== undefined && now >= deadline)
+
+// Rule 20: BEGIN IMMEDIATE waits for the write lock no longer than the deadline. The busy wait is synchronous, so no
+// timer could end it sooner. A per-connection semaphore serializes deadlined inserts and acquireUseRelease restores
+// PRAGMA busy_timeout uninterruptibly, so overlapping creates can never read or leave a shortened timeout.
+const lockedBefore =
+  (sql: SqlClient, busyLock: Semaphore.Semaphore, deadline: bigint | undefined) =>
+  <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+    deadline === undefined
+      ? transaction
+      : busyLock.withPermits(1)(
+          Effect.acquireUseRelease(
+            Effect.gen(function* () {
+              const left = Number((deadline - (yield* Clock.monotonicTimeNanos)) / 1_000_000n)
+              if (left <= 0) {
+                return yield* new CreateLate()
+              }
+              const [{ timeout } = { timeout: 5000 }] = yield* sql<{ timeout: number }>`PRAGMA busy_timeout`
+              yield* sql.unsafe(`PRAGMA busy_timeout = ${Math.max(0, Math.min(timeout, left))}`)
+              return timeout
+            }),
+            () =>
+              transaction.pipe(
+                Effect.catchIf(
+                  (error) => isSqlError(error) && error.reason._tag === "LockTimeoutError",
+                  (error) => Effect.flatMap(past(deadline), (late) => Effect.fail(late ? new CreateLate() : error)),
+                ),
+              ),
+            (timeout) => Effect.ignore(sql.unsafe(`PRAGMA busy_timeout = ${timeout}`)),
+          ),
+        )
+
 // Rule 61 and R2: within runs in the creation's transaction, so the immediate tree commits with the thread or not at
 // all.
-const threadInsert = ({ sql, selectRun }: Database) =>
-  Effect.fn("ThreadStore.createThread")(
-    function* <E = never, R = never>(
-      thread: NewThread,
-      within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
-    ) {
-      if (Predicate.isNotNullish(thread.parentId)) {
-        yield* selectRun(thread.parentId)
-      }
-      const row = {
-        id: crypto.randomUUID(),
-        agent_id: stored(thread.agentId),
-        parent_id: thread.parentId ?? null,
-        arguments: yield* json("the thread arguments", thread.arguments ?? {}),
-        created_at: yield* nowMicros,
-      }
-      const inserted =
-        yield* sql<ThreadRow>`INSERT INTO threads ${sql.insert(row)} RETURNING ${sql.literal(threadColumns)}`
-      const created = toThread(yield* requireThread(row.id, inserted))
-      if (within) {
-        yield* within(sql, created.id)
-      }
-      return created
-    },
-    sql.withTransaction,
-    unyielding,
-  )
+const threadInsert = ({ sql, selectRun, threadRows }: Database) => {
+  const busyLock = Semaphore.makeUnsafe(1)
+  const insert = Effect.fn("ThreadStore.createThread")(function* <E = never, R = never>(
+    thread: NewThread,
+    within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
+  ) {
+    if (Predicate.isNotNullish(thread.parentId)) {
+      yield* selectRun(thread.parentId)
+    }
+    const row = {
+      id: crypto.randomUUID(),
+      agent_id: stored(thread.agentId),
+      parent_id: thread.parentId ?? null,
+      arguments: yield* json("the thread arguments", thread.arguments ?? {}),
+      created_at: yield* nowMicros,
+      owner: thread.owner ?? null,
+      tags: JSON.stringify(thread.tags ?? []),
+    }
+    yield* sql`INSERT INTO threads ${sql.insert(row)}`
+    // M5-3's carried note: RETURNING runs before the threads_owner trigger, so the row is read after it.
+    const created = toThread(yield* requireThread(row.id, yield* threadRows<ThreadRow>(row.id, threadColumns)))
+    // Client API design note rule 14: the request's env is sealed and typed secret, before any immediate child.
+    for (const [name, value] of Object.entries(thread.env ?? {})) {
+      yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, origin)
+          VALUES (${row.id}, ${name}, ${sealEnv(sql, row.id, name, stored(value))}, 'secret', ${row.id})`
+    }
+    if (within) {
+      yield* within(sql, created.id)
+    }
+    // Rule 20: the deadline can pass while the tree is written, so it is checked last, before the commit.
+    if (yield* past(thread.deadline)) {
+      return yield* new CreateLate()
+    }
+    return created
+  }, sql.withTransaction)
+  return <E = never, R = never>(
+    thread: NewThread,
+    within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
+  ) => unyielding(lockedBefore(sql, busyLock, thread.deadline)(insert(thread, within)))
+}
 
 // Rule 48: a write of the thread's own row, then of every live descendant the walk reaches, in one transaction.
 const envWrite = ({ sql, selectRun, fence }: Database) =>
@@ -208,6 +258,27 @@ export const makeThreadStore = (db: Database) => {
         if (late) {
           return yield* late
         }
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
+
+    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one. The answer is
+    // the row as written, so a handoff that changed it since it was read shows. A failure of within, which reads that
+    // row in the transaction, rolls the tags back (rule 13).
+    setTags: Effect.fn("ThreadStore.setTags")(
+      function* <E = never, R = never>(
+        threadId: string,
+        tags: readonly string[],
+        within?: (thread: Thread) => Effect.Effect<void, E, R>,
+      ) {
+        const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
+          WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
+        const thread = toThread(yield* requireThread(threadId, rows))
+        if (within) {
+          yield* within(thread)
+        }
+        return thread
       },
       sql.withTransaction,
       unyielding,

@@ -1,6 +1,8 @@
 import { Console, Effect, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { commandErrors, fail, openDatabase } from "#runtime/cli/shared.ts"
+import { SqlClient } from "effect/sql/SqlClient"
+import { commandErrors, fail, openDatabase, openKeyedDatabase } from "#runtime/cli/shared.ts"
+import { refusingLease } from "#runtime/store/lease.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -23,6 +25,8 @@ export const statusCommand = Command.make(
       yield* Effect.gen(function* () {
         const runStore = yield* RunStore
         const threadStore = yield* ThreadStore
+        // Client API design note rule 2: the repair checks the lease in its own transaction, which it opens only for a run
+        // whose process looks gone. While a server holds the database, its stored status is the thread's status.
         yield* runStore.recoverLost(args.thread)
         const thread = yield* threadStore
           .getThread(args.thread)
@@ -61,20 +65,23 @@ export const recoverCommand = Command.make(
   ({ thread, db, force, discardFailed }) =>
     Effect.gen(function* () {
       const store = yield* RunStore
+      // Client API design note rule 2 and decision 6: every path refuses while a server holds the database.
+      const sql = yield* SqlClient
+      const refusing = <A, E, R>(write: Effect.Effect<A, E, R>) => refusingLease(sql, write)
       if (Option.isSome(discardFailed)) {
         if (!/^-?[0-9]+$/u.test(discardFailed.value)) {
           return yield* fail("--discard-failed takes an integer sequence number")
         }
         const seq = BigInt(discardFailed.value).toString()
-        const kind = yield* store
-          .discardFailed(thread, seq)
-          .pipe(Effect.catchTag("ThreadTerminated", () => fail(`thread ${thread} is terminated, so its queue is kept`)))
+        const kind = yield* refusing(store.discardFailed(thread, seq)).pipe(
+          Effect.catchTag("ThreadTerminated", () => fail(`thread ${thread} is terminated, so its queue is kept`)),
+        )
         if (kind === undefined) {
           return yield* fail(`thread ${thread} has no failed delivery ${seq}`)
         }
         return yield* Console.log(`thread ${thread}: removed failed delivery ${seq} (${kind}). Nothing else changed.`)
       }
-      const result = yield* store.recoverThread(thread, force)
+      const result = yield* refusing(store.recoverThread(thread, force))
       if (result.kind === "atRest") {
         return yield* Console.log(
           `thread ${thread} is not running (${result.thread.status.state} ${result.thread.status.reason ?? "none"}). Nothing changed.`,
@@ -93,7 +100,7 @@ export const recoverCommand = Command.make(
         : `thread ${thread} was running in process ${result.pid}, which is gone. Settled it as failed (execution_lost).`
       yield* Console.log(line)
     }).pipe(
-      Effect.provide(openDatabase(db)),
+      Effect.provide(openKeyedDatabase(db)),
       Effect.catchTag("ThreadNotFound", () => fail(`no thread ${thread} in ${db}`)),
       commandErrors(),
     ),

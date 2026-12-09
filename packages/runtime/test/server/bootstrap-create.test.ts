@@ -206,9 +206,9 @@ describe("bootstrap identity", () => {
       const west = requestId(s.results[0], ["BOOT_PIN"])
       const east = requestId(s.results[1], ["BOOT_PIN"])
       expect(west).not.toBe(east)
-      expect(yield* SqlClient.use((sql) => sql`SELECT name FROM spindle_migrations WHERE migration_id=23`)).toEqual([
-        { name: "env_requests" },
-      ])
+      expect(
+        yield* SqlClient.use((sql) => sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=23`),
+      ).toEqual([{ name: "env_requests" }])
       const rows = yield* requests
       expect(
         rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at]),

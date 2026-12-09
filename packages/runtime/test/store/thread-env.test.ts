@@ -64,6 +64,20 @@ describe("thread_env store and migration 0010", () => {
       }).pipe(Effect.provide(inMemory)),
   )
 
+  // Follow-up M4-15: listEnv takes the primary key's order, the names' UTF-8 bytes, so a name with a NUL byte sorts
+  // among the others rather than after them as the blob its read column makes it.
+  it.effect("listEnv lists names in byte order, a name with a NUL byte among them", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      for (const name of ["B", "A\u0000Z", "AB", "A", "�", "\u{1F600}", "a"]) {
+        yield* threads.setEnv(id, name, "value", "text", external)
+      }
+      const names = (yield* threads.listEnv(id)).map((row) => row.name)
+      expect(names).toEqual(["A", "A\u0000Z", "AB", "B", "a", "�", "\u{1F600}"])
+    }).pipe(Effect.provide(inMemory)),
+  )
+
   it.effect(
     "migration 0010 creates thread_env (STRICT, WITHOUT ROWID, type CHECK, threads FK) cleanly on upgrade from v9",
     () =>

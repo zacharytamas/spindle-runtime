@@ -50,35 +50,66 @@ export const routeOf = (spec: string): Route | undefined => {
   return { method, pattern, key: `${method} /${pattern.map(keyText).join("/")}` }
 }
 
-// Server design note section 2, rule 2: the runtime's exact routes, which no package route may take.
-export const RESERVED: readonly Route[] = ["GET", "POST"].map((method) => ({
-  method,
-  pattern: [
-    { kind: "static", text: "variables" },
-    { kind: "param", name: "id" },
-  ],
-  key: `${method} /variables/[]`,
-}))
-
 export type ThreadPath =
   | { readonly kind: "outside" }
   | { readonly kind: "invalid" }
   | { readonly kind: "thread"; readonly threadId: string; readonly segments: readonly string[] | undefined }
 
-// Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
-const decoded = (segment: string) => {
+const decodedOnce = (segment: string) => {
   try {
-    const text = decodeURIComponent(segment)
-    return /[/\\]/u.test(text) ? undefined : text
+    return decodeURIComponent(segment)
   } catch {
     return undefined
   }
 }
 
+// Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
+const decoded = (segment: string, separator = /[/\\]/u) => {
+  const text = decodedOnce(segment)
+  return text === undefined || separator.test(text) ? undefined : text
+}
+
+// The undecoded segments of a raw request target, origin-form or absolute-form, after {prefix}/threads/{id}/, or
+// undefined when its path does not start with {prefix}/threads/.
+const rawRest = (target: string, prefix: string) => {
+  const path = target.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/iu, "").split(/[?#]/u, 1)[0] ?? ""
+  const base = `${prefix}/threads/`
+  return path.startsWith(base) ? path.slice(base.length).split("/").slice(1) : undefined
+}
+
+const CLIENT_HEADS = new Set(["messages", "fs"])
+
+// Client API design note rule 20 and M5-5 fix round 1, F1, F2, and F4: below messages and fs the raw target decides,
+// because the WHATWG parse resolves . and .. and reads \ as /. A message id keeps any character, so it may hold / or \
+// or be . or .., and one trailing empty segment is dropped. A file path keeps \ and refuses an empty, . or .. segment,
+// except that fs and fs/ name the root directory.
+const clientPath = (threadId: string, raw: readonly string[] | undefined): ThreadPath => {
+  const [head = "", ...tail] = raw ?? []
+  const name = decoded(head)
+  if (name === undefined || !CLIENT_HEADS.has(name)) {
+    return { kind: "invalid" }
+  }
+  const file = name === "fs"
+  if (file ? tail.length === 1 && tail[0] === "" : tail.at(-1) === "") {
+    tail.pop()
+  }
+  const segments = tail.map((segment) => (file ? decoded(segment, /\//u) : decodedOnce(segment)))
+  const good = (segment: string | undefined): segment is string =>
+    segment !== undefined && segment !== "" && !(file && /^\.\.?$/u.test(segment))
+  if (!everyIndex(segments, good)) {
+    return { kind: "invalid" }
+  }
+  return { kind: "thread", threadId, segments: [name, ...segments] }
+}
+
+const rawFor = (method: string, head: string | undefined) =>
+  head === "fs" || (method === "DELETE" && head === "messages")
+
 // Rule 4: the pathname of the WHATWG parse, below {prefix}/threads/. The first segment is the thread id. Nothing after
 // it is M5's thread read (segments undefined), and "{id}/" is the endpoint path "/". An empty segment is refused, except
-// one trailing empty segment, which is dropped.
-export const threadPath = (pathname: string, prefix: string): ThreadPath => {
+// one trailing empty segment, which is dropped. A raw fs path (even one that normalizes to the bare thread URL) and a
+// DELETE messages path use clientPath before normalization.
+export const threadPath = (pathname: string, prefix: string, target = pathname, method = ""): ThreadPath => {
   const base = `${prefix}/threads/`
   if (!pathname.startsWith(base)) {
     return { kind: "outside" }
@@ -87,6 +118,11 @@ export const threadPath = (pathname: string, prefix: string): ThreadPath => {
   const threadId = decoded(id)
   if (threadId === undefined || threadId === "") {
     return { kind: "invalid" }
+  }
+  const raw = rawRest(target, prefix)
+  const rawHead = decodedOnce(raw?.[0] ?? "") ?? ""
+  if (rawFor(method, rest[0]) || rawFor(method, rawHead)) {
+    return clientPath(threadId, raw)
   }
   if (rest.length === 0) {
     return { kind: "thread", threadId, segments: undefined }

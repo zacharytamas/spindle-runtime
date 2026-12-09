@@ -54,11 +54,13 @@ describe("sealed database activation", () => {
             env[i]?.value,
           )
         }
-        expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toStrictEqual([])
-        expect(yield* sql`SELECT * FROM spindle_migrations WHERE migration_id<=16 ORDER BY migration_id`).toStrictEqual(
-          history,
-        )
-        expect(yield* sql`SELECT name FROM spindle_migrations WHERE migration_id=17`).toEqual([{ name: "sealed_env" }])
+        expect(yield* sql`SELECT name FROM sqlite_schema WHERE name='effect_sql_migrations'`).toEqual([])
+        expect(
+          yield* sql`SELECT * FROM spindle_schema_migrations WHERE migration_id<=16 ORDER BY migration_id`,
+        ).toEqual(history)
+        expect(yield* sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=17`).toEqual([
+          { name: "sealed_env" },
+        ])
         expect(yield* sql`SELECT key_id FROM binding`).toEqual([
           { key_id: yield* Effect.promise(() => referenceKeyId(key)) },
         ])

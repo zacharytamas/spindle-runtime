@@ -1,5 +1,7 @@
+import type { AgentDefinition } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
+import { creatableFacts } from "#runtime/execution/creatable.ts"
 import { newSecrets, recording } from "#runtime/execution/env.ts"
 import type { EnvRecord, Learned, Secrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
@@ -25,6 +27,9 @@ export interface Facts {
   readonly learning: readonly Contribution[]
   // A stored name may be any spelling the registry assigns to its definition, such as `/assistant` for `assistant`.
   readonly assigned: (kind: "agent" | "prompt", name: string) => string
+  // Client API design note rule 15 (B9): the creatable set, by the id a create names. Startup validated {} once as each
+  // agent's side A arguments, and that result decides acceptance alone. A root stores the {} its caller gave.
+  readonly creatable: ReadonlyMap<string, Loaded<AgentDefinition, "agent">>
 }
 
 const keyOf = ({ agentId, handoffEntry }: Identity) =>
@@ -110,9 +115,16 @@ export const configured = Effect.fn("configured")(function* (
   const configuration = yield* takeSnapshot(base.definitions)
   const assigned = (kind: "agent" | "prompt", name: string) =>
     resolveAssignedRaw(base, kind, name)?.qualifiedName ?? name
-  const startup = { ...base, configuration, facts: { identities: new Map(), learning: [], assigned } }
+  const startup = {
+    ...base,
+    configuration,
+    facts: { identities: new Map(), learning: [], assigned, creatable: new Map() },
+  }
   const facts = yield* Effect.provideService(
-    Effect.all({ identities: identityFacts(), learning: registryContributions() }, { concurrency: 1 }),
+    Effect.all(
+      { identities: identityFacts(), learning: registryContributions(), creatable: creatableFacts() },
+      { concurrency: 1 },
+    ),
     Registry,
     startup,
   )

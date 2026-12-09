@@ -1,4 +1,4 @@
-import type { GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
+import type { AttachmentRef, GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -35,8 +35,33 @@ const KEPT: ReadonlySet<string> = new Set([
 // value classified after it was stored. A redacted id would change, and two could collide, so the page is refused.
 const IDS = ["id", "parent_id", "subagent_id", "subagent_spawn_group_id"] as const
 
-const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message => {
-  const redact = redactor(secrets)
+const ATTACHMENT_IDS = ["id", "path"] as const
+
+// Client API design note rule 13: a MIME type that would redact is sent as application/octet-stream, never as a
+// redacted type a client would try to parse. Attachment id and path are stable identifiers, so classifying either
+// refuses the record instead of returning an unusable reference.
+const mimeTypeOf = (type: string, redact: (text: string) => string) =>
+  redact(type) === type ? type : "application/octet-stream"
+
+const projectAttachment = (attachment: AttachmentRef, redact: (text: string) => string): AttachmentRef => {
+  const classified = (field: (typeof ATTACHMENT_IDS)[number]) => {
+    const value = attachment[field]
+    return typeof value === "string" && redact(value) !== value
+  }
+  if (someIndex(ATTACHMENT_IDS, classified)) {
+    throw new Error("publicMessages cannot publish an attachment identifier that holds a classified value")
+  }
+  const projected = mapStrings(attachment, redact)
+  return {
+    ...projected,
+    id: attachment.id,
+    type: attachment.type,
+    path: attachment.path,
+    ...(typeof attachment.mimeType === "string" && { mimeType: mimeTypeOf(attachment.mimeType, redact) }),
+  }
+}
+
+const projectMessage = (message: Message, redact: (text: string) => string): Message => {
   const classified = (field: (typeof IDS)[number]) => {
     const id = message[field]
     return typeof id === "string" && redact(id) !== id
@@ -51,7 +76,7 @@ const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message
     ...message,
     ...Object.fromEntries(text),
     ...(message.metadata && { metadata: mapStrings(message.metadata, redact, redact) }),
-    ...(message.attachments && { attachments: mapStrings(message.attachments, redact) }),
+    ...(message.attachments && { attachments: message.attachments.map((a) => projectAttachment(a, redact)) }),
   }
 }
 
@@ -64,5 +89,21 @@ export const publicMessages = async (state: ThreadState, options?: GetMessagesOp
   }
   const page = await state.getMessages(options)
   const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
-  return { ...page, messages: page.messages.map((message) => projectMessage(message, secrets)) }
+  const redact = redactor(secrets)
+  return { ...page, messages: page.messages.map((message) => projectMessage(message, redact)) }
 }
+
+// Rule 13: the thread's current secret set as a projector for the records the Client API returns. text redacts a label
+// or a tag. classifies tells a stable identifier that holds a classified value, which refuses its record: a redacted id
+// would change, and two could collide. message projects a message record and throws for such an id, and mimeType
+// sends a type that would redact as application/octet-stream.
+export const threadProjector = (threadId: string) =>
+  Effect.map(currentSecrets(threadId), (secrets) => {
+    const text = redactor(secrets)
+    return {
+      text,
+      classifies: (id: string) => text(id) !== id,
+      message: (message: Message) => projectMessage(message, text),
+      mimeType: (type: string) => mimeTypeOf(type, text),
+    }
+  })

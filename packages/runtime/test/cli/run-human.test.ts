@@ -557,7 +557,13 @@ const gatedBootstrap = {
     execute:async state=>{await state.setValue("plan",await state.invokeTool("subagent_create",{agent:"approver",name:"plan"}))}}`,
   "prompts/approver.ts": `import { existsSync, writeFileSync } from "node:fs"
     import { z } from "zod"
+    // Startup checks {} with this schema once, before any creation (Client API design note rule 15).
+    let startup = true
     const gate = async () => {
+      if (startup) {
+        startup = false
+        return true
+      }
       writeFileSync(process.env.SPINDLE_TEST_VALIDATING, "")
       while (!existsSync(process.env.SPINDLE_TEST_ALLOW)) await new Promise((resolve) => setTimeout(resolve, 10))
       return true

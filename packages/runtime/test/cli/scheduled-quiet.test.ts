@@ -114,30 +114,25 @@ const raceRemoval = () =>
   Effect.gen(function* () {
     const f = yield* prepare
     const scanner = yield* listen(f)
-    const remover = yield* listen(f)
     const id = yield* schedule(f, { due: ((yield* Clock.currentTimeMillis) + 86_400_000) * 1000 })
-    const request = yield* Effect.forkScoped(cancel(remover, f.thread, id, true))
+    const request = yield* Effect.forkScoped(cancel(scanner, f.thread, id, true))
     yield* until("the cancellation request to reach its gate", exists(f.at("cancel-ready")))
-    // Both workers are stopped while the already-admitted removal and the due row become runnable.
+    // On resume the same server can run both its control poll and the admitted cancellation request.
     yield* whileFrozen(
       scanner.cli,
-      whileFrozen(
-        remover.cli,
-        Effect.gen(function* () {
-          yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
-          yield* touch(f.at("cancel-go"))
-          // Leave a control tick ready in both processes.
-          yield* Effect.sleep("300 millis")
-        }),
-      ),
+      Effect.gen(function* () {
+        yield* query(f.db, "UPDATE effects SET scheduled_at=0 WHERE id=?", [id])
+        yield* touch(f.at("cancel-go"))
+        // Leave a control tick ready alongside the cancellation.
+        yield* Effect.sleep("300 millis")
+      }),
     )
     const answer = yield* Fiber.join(request)
     expect(answer).toStrictEqual({ status: 200, body: expect.any(Boolean) })
     yield* waitForReceipt(f, id)
     yield* shutdown(scanner.cli, f.db)
-    yield* shutdown(remover.cli, f.db)
     expect((yield* attempts(f)).map((r) => r.key)).toStrictEqual(answer.body ? [] : [f.key])
-  }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+  }).pipe(Effect.timeout("25 seconds"), Effect.scoped, Effect.provide(PlatformLive))
 
 describe("scheduled effect commands", () => {
   it.live(

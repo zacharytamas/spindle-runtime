@@ -18,9 +18,18 @@ const withKeys = <A, E>(db: string, body: (sql: SqlClient) => Effect.Effect<A, E
   }).pipe(commandErrors())
 
 // The credential is printed once, on stdout alone, and only its digest is stored.
-const addCommand = Command.make("add", keyArgs, ({ name, db }) =>
+// Client API design note decision 2: a new key reaches only the threads it creates, and --admin reaches every thread.
+const addArgs = {
+  ...keyArgs,
+  admin: Flag.Boolean("admin").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Reach every thread, not only the ones this key creates"),
+  ),
+}
+
+const addCommand = Command.make("add", addArgs, ({ name, db, admin }) =>
   withKeys(db, (sql) =>
-    Effect.flatMap(addKey(sql, name), (credential) =>
+    Effect.flatMap(addKey(sql, name, admin ? "admin" : "owner"), (credential) =>
       credential === undefined ? fail(`a key named ${name} already exists`) : Console.log(credential),
     ),
   ),

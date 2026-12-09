@@ -58,7 +58,7 @@ describe("key checks before migration and recovery", () => {
         // Force an observable migration if an opener checks the key too late. The real 0017 cannot run twice.
         const removed = yield* raw(
           db,
-          (sql) => sql`DELETE FROM spindle_migrations WHERE migration_id=17 RETURNING name`,
+          (sql) => sql`DELETE FROM spindle_schema_migrations WHERE migration_id=17 RETURNING name`,
         )
         expect(removed).toEqual([{ name: "sealed_env" }])
         const before = yield* snapshot(db)

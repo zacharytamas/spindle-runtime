@@ -313,11 +313,17 @@ it.effect("a manual create transfers a value the parent committed while the chil
     const released = new Promise<void>((resolve) => {
       resume = resolve
     })
+    let armed = false
     const schema = z.object({}).superRefine(async () => {
+      // Startup checks {} with this schema once, before the test arms its gate (Client API design note rule 15).
+      if (!armed) {
+        return
+      }
       reached()
       await released
     })
     return Effect.gen(function* () {
+      armed = true
       const { id } = yield* createThread("assistant")
       const caller = yield* stateAtRest(id)
       const writer = yield* stateAtRest(id)

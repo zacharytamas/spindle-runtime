@@ -14,7 +14,7 @@ export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 // Never repair a migrated file. The separate migration test opens a fresh store without this fixture.
 export const seedSchema = Effect.gen(function* () {
   const sql = yield* SqlClient
-  if ((yield* sql`SELECT 1 FROM spindle_migrations WHERE migration_id=22`).length === 0) {
+  if ((yield* sql`SELECT 1 FROM spindle_schema_migrations WHERE migration_id=22`).length === 0) {
     yield* sql`CREATE TABLE IF NOT EXISTS effects (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id), name TEXT NOT NULL,
       target TEXT NOT NULL, args TEXT NOT NULL, scheduled_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
