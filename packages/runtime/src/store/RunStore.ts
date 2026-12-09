@@ -11,10 +11,12 @@ import {
   authorize,
   crossingThreads,
   type Database,
+  type Deadline,
   fullSetOf,
   hasPending,
   identitiesAt,
   nowMicros,
+  pastDeadline,
   pendingIn,
   queueHead,
   type RunRow,
@@ -302,76 +304,78 @@ const withStored = <E extends { readonly message: ClientMessage }>(
 
 // The claim of a run and the admission of a queue entry, which runs a caller's policy inside its transaction.
 const admissions = (db: Database) => {
-  const { sql, selectRun, fence, enqueue } = db
+  const { sql, selectRun, fence, enqueue, bounded } = db
   const writeFiles = pendingFiles(db)
   const claimRun = claiming(sql)
   // Design note rule C9 and review finding 1: an entry may be a policy, which runs here, after the fence and with no
   // yield before the commit, so the row stores what the policy decides with the live values it reads at that moment.
-  const admit = Effect.fn("RunStore.admit")(
-    function* <E = never>(
-      threadId: string,
-      admission: QueueEntry | ((full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>),
-      // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
-      claim: Claim | undefined,
-      origin: WriteOrigin,
-      waitForDelivery = false,
-      given: ReadonlyArray<PendingFile> = [],
-      wake = false,
-      // Server rule 23: a human send stores its settings on its tree's root and clears the tree's hold.
-      human?: HumanSend,
-    ) {
-      const row = yield* selectRun(threadId)
-      const refusal = yield* fence(threadId, row, origin)
-      if (refusal) return yield* refusal
-      // An entry given whole comes from a store caller that holds no secret set, so it redacts nothing. A crossing's
-      // policy runs with its full set (rule C36).
-      const policy =
-        typeof admission === "function"
-          ? yield* admission(yield* fullSetOf(sql, origin))
-          : { entry: admission, files: given, redact: (text: string) => text }
-      const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
-      // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
-      let admitted = entry
-      if (entry.kind === "message" && entry.message.attachments?.length) {
-        const listed = entry.message.attachments.filter(isAttachmentRef)
-        const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
-          redact,
+  const admitted = Effect.fn("RunStore.admit")(function* <E = never, L = never>(
+    threadId: string,
+    admission: QueueEntry | ((full?: ReadonlySet<string>) => Effect.Effect<Admitted, E>),
+    // Undefined admits the entry without starting the thread. A sender that waits for delivery always claims.
+    claim: Claim | undefined,
+    origin: WriteOrigin,
+    waitForDelivery = false,
+    given: ReadonlyArray<PendingFile> = [],
+    wake = false,
+    // Server rule 23: a human send stores its settings on its tree's root and clears the tree's hold.
+    human?: HumanSend,
+    // Server rule 20 and fix round 1, finding 2: a client send's request deadline, which no commit passes.
+    deadline?: Deadline<L>,
+  ) {
+    const row = yield* selectRun(threadId)
+    const refusal = yield* fence(threadId, row, origin)
+    if (refusal) return yield* refusal
+    // An entry given whole comes from a store caller that holds no secret set, so it redacts nothing. A crossing's
+    // policy runs with its full set (rule C36).
+    const policy =
+      typeof admission === "function"
+        ? yield* admission(yield* fullSetOf(sql, origin))
+        : { entry: admission, files: given, redact: (text: string) => text }
+    const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
+    // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
+    let admitted = entry
+    if (entry.kind === "message" && entry.message.attachments?.length) {
+      const listed = entry.message.attachments.filter(isAttachmentRef)
+      const kept = yield* writeFiles(threadId, { content: entry.message.content, attachments: listed }, files, {
+        redact,
+      })
+      // Fix round 1, finding 1 (client API section 12): a client send that would lose an attachment is not accepted.
+      if (entry.messageId !== undefined && (kept.attachments?.length ?? 0) < entry.message.attachments.length)
+        return yield* new FileRefused({
+          path: "/attachments",
+          reason: "held a file whose path the thread classifies",
         })
-        // Fix round 1, finding 1 (client API section 12): a client send that would lose an attachment is not accepted.
-        if (entry.messageId !== undefined && (kept.attachments?.length ?? 0) < entry.message.attachments.length)
-          return yield* new FileRefused({
-            path: "/attachments",
-            reason: "held a file whose path the thread classifies",
-          })
-        admitted = withStored(entry, kept.content ?? "", kept.attachments)
-      }
-      const now = yield* nowMicros
-      // Server rule 22: an admission whose origin is no flow of the target wakes it. A flow origin that passed the fence
-      // holds the target, so only a flow's own admission leaves the entry for the next trigger.
-      const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
-      // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
-      const [root] = human
-        ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+      admitted = withStored(entry, kept.content ?? "", kept.attachments)
+    }
+    const now = yield* nowMicros
+    // Server rule 22: an admission whose origin is no flow of the target wakes it. A flow origin that passed the fence
+    // holds the target, so only a flow's own admission leaves the entry for the next trigger.
+    const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
+    // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
+    const [root] = human
+      ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
             settings_seq = ${queued.seq}, script_holder = ${human.scriptHolder}
             WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
-        : []
-      if (waitForDelivery && claim)
-        yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
-      // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
-      // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
-      const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now, "start"))
-      const late = yield* fence(threadId, row, origin)
-      if (late) return yield* late
-      return { queued, claimed, root: root?.id }
-    },
-    sql.withTransaction,
-    unyielding,
-  )
+      : []
+    if (waitForDelivery && claim)
+      yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
+    // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
+    // claimed. Checked last, as FileStore's fence does, an expired handle commits neither the files nor the queue row.
+    const claimed = claim !== undefined && (yield* claimRun(threadId, row, claim, now, "start"))
+    const late = yield* fence(threadId, row, origin)
+    if (late) return yield* late
+    if (deadline !== undefined && (yield* pastDeadline(deadline))) return yield* Effect.fail(deadline.late())
+    return { queued, claimed, root: root?.id }
+  }, sql.withTransaction)
+  // Rule 20: the deadline also bounds the wait for the write lock.
+  const admit = <E = never, L = never>(...args: Parameters<typeof admitted<E, L>>) =>
+    unyielding(bounded(args[8])(admitted(...args)))
   return { claimRun, admit }
 }
 
 export const makeRunStore = (db: Database) => {
-  const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart } = db
+  const { sql, selectRun, runRows, openCalls, deliveryCursor, fence, takePart, bounded } = db
   const { claimRun, admit } = admissions(db)
   const writeRefs = pendingFiles(db)
   const toParent = upward(db)
@@ -752,7 +756,8 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
-    recoverLost: (threadId?: string, delivered?: Woke) =>
+    // Fix round 1, finding 2: a client send's recovery waits for the write lock no longer than its request's deadline.
+    recoverLost: <L = never>(threadId?: string, delivered?: Woke, deadline?: Deadline<L>) =>
       Effect.gen(function* () {
         const candidates = heldRows<RunRow & { id: string }>(
           `id, ${runColumns}`,
@@ -774,7 +779,7 @@ export const makeRunStore = (db: Database) => {
             return recovered
           }),
         )
-      }).pipe(Effect.withSpan("RunStore.recoverLost"), unyielding),
+      }).pipe(Effect.withSpan("RunStore.recoverLost"), bounded(deadline), unyielding),
 
     recoverThread: Effect.fn("RunStore.recoverThread")(
       function* (threadId: string, force: boolean): Effect.fn.Return<Recovery, ThreadNotFound | SqlError> {

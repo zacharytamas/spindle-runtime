@@ -36,7 +36,7 @@ const pauseAfterCommit = (db: string) => {
     RunStore.use((store) =>
       Effect.succeed({
         ...store,
-        admit: <E = never>(...args: Parameters<typeof store.admit<E>>) =>
+        admit: <E = never, L = never>(...args: Parameters<typeof store.admit<E, L>>) =>
           store.admit(...args).pipe(
             Effect.tap(() =>
               Effect.suspend(() => {

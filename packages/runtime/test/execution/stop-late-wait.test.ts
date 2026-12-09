@@ -109,8 +109,8 @@ const pausedSecondSend = (committed: ReturnType<typeof gate>, resume: ReturnType
       let sends = 0
       return Effect.succeed({
         ...store,
-        admit: <E = never>(...args: Parameters<typeof store.admit<E>>) =>
-          Effect.tap(store.admit<E>(...args), () =>
+        admit: <E = never, L = never>(...args: Parameters<typeof store.admit<E, L>>) =>
+          Effect.tap(store.admit<E, L>(...args), () =>
             args[7] !== undefined && ++sends === 2
               ? Effect.andThen(
                   Effect.sync(committed.release),

@@ -97,8 +97,8 @@ export const selecting = (setup: ExtendedSetup, seen: Array<readonly [string, un
         claimStart: (thread: string, claim: Claim) => store.claimStart(thread, spy(thread, claim)),
         claim: (thread: string, claim: Claim, after?: Parameters<typeof store.claim>[2]) =>
           store.claim(thread, spy(thread, claim), after),
-        admit: <E = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E>>) =>
-          store.admit<E>(thread, admission, claim && spy(thread, claim), ...rest),
+        admit: <E = never, L = never>(...[thread, admission, claim, ...rest]: Parameters<typeof store.admit<E, L>>) =>
+          store.admit<E, L>(thread, admission, claim && spy(thread, claim), ...rest),
       }),
     ),
   ).pipe(Layer.provideMerge(inMemory))

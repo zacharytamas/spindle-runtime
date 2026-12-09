@@ -41,6 +41,7 @@ import {
 } from "#runtime/execution/tree-work.ts"
 import { loadAgent, roleOf, type SetupError, senderSide } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import type { Deadline } from "#runtime/store/database.ts"
 import {
   type Claim,
   type Claimed,
@@ -94,10 +95,13 @@ export class ThreadSupervisor extends Context.Service<
     ) => Effect.Effect<Delivery, AdmissionError | InvalidOption | SetupError, Registry | Stores>
     // Client API section 12 and design note rule 23: one transaction stores a client send's files, writes its woken
     // entry with its reserved id, and clears its tree's hold. It returns once that commits, and never waits for a run.
-    readonly sendClient: (
+    // Fix round 1, findings 2, 3 and 5: the request's deadline bounds recovery and the write lock, and admitIf is read
+    // under that lock.
+    readonly sendClient: <L>(
       threadId: string,
       admission: ClientAdmission,
-    ) => Effect.Effect<void, AdmissionError | InvalidOption, Registry | Stores>
+      options: { readonly deadline: Deadline<L>; readonly admitIf: Effect.Effect<boolean, SqlError> },
+    ) => Effect.Effect<void, AdmissionError | InvalidOption | L, Registry | Stores>
     // Opens the thread's tree for this process. A run it starts reports with its tree's settings (design note rule C2).
     readonly control: (threadId: string) => ThreadControl
     // Asks the execution that this process runs for the thread to stop at its next boundary, for the human side.
@@ -230,11 +234,11 @@ const reserving =
 // Fix round 2: it returns those wakes, so a send runs them after its admission, which may clear an earlier stop.
 const recoverWaking =
   (runStore: RunStore["Service"], wake: (threadId: string) => Effect.Effect<void, never, Registry | Stores>) =>
-  (threadId: string) =>
+  <L = never>(threadId: string, deadline?: Deadline<L>) =>
     Effect.suspend(() => {
       const parents: Array<string> = []
       return runStore
-        .recoverLost(threadId, (parentId) => parents.push(parentId))
+        .recoverLost(threadId, (parentId) => parents.push(parentId), deadline)
         .pipe(Effect.as(Effect.suspend(() => Effect.forEach(parents, wake, { concurrency: 1, discard: true }))))
     })
 
@@ -555,7 +559,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
       // this process, and an active one takes the entry before its next model call. Rule C9 and review finding 1: the
       // payload is read once here, and its policy runs in the queue's transaction. Server rule 23: a send stores its
       // settings on its tree's root in that transaction, and a local provider binds the tree to this holder.
-      const admit = (
+      const admit = <L = never>(
         threadId: string,
         admission: Admission,
         secrets: ReadonlySet<string>,
@@ -564,13 +568,14 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         wake = false,
         // Rule 23: a client send stores its settings and clears the hold as a send does, but nobody waits for delivery.
         detached = false,
+        deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
-          const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId) : Effect.void
+          const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
           const sent = send && selection.send(send)
           const waits = send !== undefined && !detached
           let seq = 0
@@ -588,6 +593,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 [],
                 wake || directOwn(live.get(threadId), origin),
                 sent?.human,
+                deadline,
               ),
               (admitted) => {
                 seq = admitted.queued.seq
@@ -777,10 +783,11 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
               },
             )
           }),
-        sendClient: (threadId, admission) =>
+        sendClient: (threadId, admission, { deadline, admitIf }) =>
           Effect.suspend(() => {
             tree.open(threadId)
-            return Effect.asVoid(admit(threadId, admission, defaults.secrets ?? new Set(), external, {}, false, true))
+            const secrets = defaults.secrets ?? new Set<string>()
+            return Effect.asVoid(admit(threadId, admission, secrets, external, { admitIf }, false, true, deadline))
           }),
         control,
         stop: (threadId) => Effect.sync(() => live.get(threadId)?.requestStop() ?? false),
