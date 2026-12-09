@@ -47,10 +47,10 @@ export type ThreadPath =
   | { readonly kind: "thread"; readonly threadId: string; readonly segments: ReadonlyArray<string> | undefined }
 
 // Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
-const decoded = (segment: string) => {
+const decoded = (segment: string, separator = /[/\\]/) => {
   try {
     const text = decodeURIComponent(segment)
-    return /[/\\]/.test(text) ? undefined : text
+    return separator.test(text) ? undefined : text
   } catch {
     return undefined
   }
@@ -67,7 +67,9 @@ export const threadPath = (pathname: string, prefix: string): ThreadPath => {
   if (threadId === undefined || threadId === "") return { kind: "invalid" }
   if (rest.length === 0) return { kind: "thread", threadId, segments: undefined }
   if (rest.at(-1) === "") rest.pop()
-  const segments = rest.map((segment) => (segment === "" ? undefined : decoded(segment)))
+  // Client API design note rule 20: a file name may hold the \ that file-path.ts allows, so below fs only / separates.
+  const separator = rest[0] === "fs" ? /\// : undefined
+  const segments = rest.map((segment) => (segment === "" ? undefined : decoded(segment, separator)))
   if (!everyIndex(segments, (segment) => segment !== undefined)) return { kind: "invalid" }
   return { kind: "thread", threadId, segments }
 }

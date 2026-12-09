@@ -60,8 +60,7 @@ const projectAttachment = (attachment: AttachmentRef, redact: (text: string) => 
   }
 }
 
-const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message => {
-  const redact = redactor(secrets)
+const projectMessage = (message: Message, redact: (text: string) => string): Message => {
   const classified = (field: (typeof IDS)[number]) => {
     const id = message[field]
     return typeof id === "string" && redact(id) !== id
@@ -86,14 +85,21 @@ export const publicMessages = async (state: ThreadState, options?: GetMessagesOp
   if (services === undefined) throw new TypeError("publicMessages takes a ThreadState that Spindle made")
   const page = await state.getMessages(options)
   const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
-  return { ...page, messages: page.messages.map((message) => projectMessage(message, secrets)) }
+  const redact = redactor(secrets)
+  return { ...page, messages: page.messages.map((message) => projectMessage(message, redact)) }
 }
 
 // Rule 13: the thread's current secret set as a projector for the records the Client API returns. text redacts a label
 // or a tag. classifies tells a stable identifier that holds a classified value, which refuses its record: a redacted id
-// would change, and two could collide.
+// would change, and two could collide. message projects a message record and throws for such an id, and mimeType
+// sends a type that would redact as application/octet-stream.
 export const threadProjector = (threadId: string) =>
   Effect.map(currentSecrets(threadId), (secrets) => {
     const text = redactor(secrets)
-    return { text, classifies: (id: string) => text(id) !== id }
+    return {
+      text,
+      classifies: (id: string) => text(id) !== id,
+      message: (message: Message) => projectMessage(message, text),
+      mimeType: (type: string) => mimeTypeOf(type, text),
+    }
   })

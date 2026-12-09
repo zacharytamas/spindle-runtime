@@ -4,6 +4,8 @@ import { Callback } from "#runtime/execution/callback.ts"
 import { beforeDeadline, sleepUntil } from "#runtime/execution/deadline.ts"
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { fileRead } from "#runtime/server/api/files.ts"
+import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { threadRead } from "#runtime/server/api/thread.ts"
 import { callerOf, type Policy, scoped, threadAccess, threadUser } from "#runtime/server/auth.ts"
 import { variables } from "#runtime/server/bootstrap.ts"
@@ -11,6 +13,7 @@ import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
 import { dispatch, type RuntimeRoute } from "#runtime/server/routes.ts"
+import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export interface RequestOptions {
@@ -36,6 +39,11 @@ const REFUSALS = {
   endpoint_failed: [500, "Endpoint failed."],
   endpoint_timeout: [504, "Endpoint timed out."],
   internal_error: [500, "Internal server error."],
+  // Client API sections 11, 13, and 14 and design note rule 22: the message and file routes' own refusals.
+  invalid_query: [400, "Invalid query."],
+  message_not_found: [404, "Message not found."],
+  message_busy: [409, "Message has an open tool call."],
+  file_not_found: [404, "File not found."],
   // Server design note rules 45 and 46: the bootstrap's own refusals.
   invalid_variables: [400, "Invalid variable values."],
   env_request_conflict: [409, "Variable request can no longer be completed."],
@@ -245,6 +253,28 @@ const respond = Effect.fnUntraced(function* (
   return passThrough(response, Stream.ensuring(body.stream, Fiber.interrupt(expiry)))
 })
 
+// Client API design note rule 5: a runtime route's handler, after rule 3 admitted the caller and read the body.
+const runtime = (
+  route: RuntimeRoute,
+  { url, params }: { readonly url: URL; readonly params: Record<string, string> },
+  method: string,
+  thread: Thread,
+  bytes: Uint8Array,
+) => {
+  switch (route.runtime) {
+    case "thread":
+      return threadRead(thread)
+    case "variables":
+      return variables(method, thread.id, params.id ?? "", bytes)
+    case "messages":
+      return messagesRead(thread.id, url.searchParams)
+    case "message":
+      return messageDelete(thread.id, params.messageId ?? "")
+    case "file":
+      return fileRead(thread.id, params["*"] ?? "")
+  }
+}
+
 const answered = (code: Code, missing?: ReadonlyArray<string>) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
@@ -266,10 +296,7 @@ export const requestApp = (options: RequestOptions = {}) => {
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
     if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-    if ("runtime" in found.route)
-      return yield* found.route.runtime === "thread"
-        ? threadRead(thread)
-        : variables(request.method, thread.id, found.params.id ?? "", bytes.value)
+    if ("runtime" in found.route) return yield* runtime(found.route, found, request.method, thread, bytes.value)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
@@ -278,6 +305,8 @@ export const requestApp = (options: RequestOptions = {}) => {
     Effect.catchTags({
       Refused: ({ code }) => answered(code),
       BootstrapRefused: ({ code, missing }) => answered(code, missing),
+      MessageRefused: ({ code }) => answered(code),
+      FileReadRefused: ({ code }) => answered(code),
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),

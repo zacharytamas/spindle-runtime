@@ -20,6 +20,8 @@ const reading = Effect.fn(function* () {
   }
 })
 
+type Page = { messages: Array<{ id: string }>; total: number; hasMore: boolean }
+
 const pageOf = (ids: string[], total = ids.length, hasMore = false) => ({
   messages: ids.map((id) => expect.objectContaining({ id })),
   total,
@@ -154,6 +156,19 @@ describe("client message read", () => {
       ]) {
         expect.soft((yield* request("messages?" + query)).status, query).toBe(400)
       }
+    }).pipe(Effect.provide(appLayer())),
+  )
+
+  // Spindle's page limit (DIVERGENCES.md): a larger limit reads as 1,000, with exact total and hasMore.
+  it.effect("clamps a limit above 1,000 to a full page of 1,000 messages", () =>
+    Effect.gen(function* () {
+      const { id, page } = yield* reading()
+      for (let n = 1; n <= 1001; n++) yield* insert(id, `m${n}`, n)
+      for (const query of ["?order=asc&limit=1001", "?order=asc&limit=9007199254740991"]) {
+        const { messages, total, hasMore } = (yield* page(query)) as Page
+        expect.soft([messages.length, messages.at(-1)?.id, total, hasMore], query).toEqual([1000, "m1000", 1001, true])
+      }
+      expect(((yield* page("?limit=1000")) as Page).messages.length).toBe(1000)
     }).pipe(Effect.provide(appLayer())),
   )
 
