@@ -16,9 +16,12 @@ import {
   withOutput,
 } from "#runtime/cli/shared.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
+import { LiveFrames } from "#runtime/execution/live.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import type { Registry } from "#runtime/registry/service.ts"
 import { MAX_STREAMS, makeStreams } from "#runtime/server/connections.ts"
+import type { Streams } from "#runtime/server/connections.ts"
 import { projectCreateHooked } from "#runtime/server/hub.ts"
 import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/request.ts"
 import type { RequestOptions } from "#runtime/server/request.ts"
@@ -28,6 +31,7 @@ import { leftBehind, Serving, unsettledRuns } from "#runtime/store/lease.ts"
 import type { Holder } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ProjectBinding } from "#runtime/store/sqlite.ts"
+import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const serveFlags = {
   db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file to serve")),
@@ -92,17 +96,12 @@ const prefixOf = (prefix: string) => {
 // Rules 1, 22 and 25: one process, one database, one supervisor that scans the whole file, and one listener. SIGTERM
 // stops accepting connections and lets in-flight requests finish within the request deadline, then applies the
 // orderly exit to every live run and drops the holder row, as the scope closes in reverse.
-const serving = (
-  options: RequestOptions,
-  listen: { readonly port: number; readonly host: string },
-  maxStreams: number,
-) =>
+const serving = (options: RequestOptions, listen: { readonly port: number; readonly host: string }, streams: Streams) =>
   Effect.gen(function* () {
     const supervisor = yield* ThreadSupervisor
     yield* Effect.addFinalizer(() => Effect.asVoid(supervisor.abortAll(true)))
     const timeout = Duration.millis(options.endpointTimeoutMs ?? ENDPOINT_TIMEOUT_MS)
     // Client API design note rule 31: each control poll rechecks the keys that streams and tickets hold.
-    const streams = makeStreams(maxStreams, yield* projectCreateHooked)
     yield* Effect.forkScoped(streams.poll)
     // Rules 33 and 34: capture on the serving connection, and the hub fiber that delivers what it captures.
     yield* installCapture(yield* SqlClient)
@@ -151,6 +150,9 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
         const unsettled: string[] = []
+        // Client API design note rule 36: every run this server claims writes its live frames to the hub.
+        const streams = makeStreams(args.maxStreams, yield* projectCreateHooked)
+        const live = streams.hub.sink(yield* Effect.provideContext(Effect.context<Registry | ThreadStore>(), stores))
         const holderId = yield* Effect.scoped(
           Effect.gen(function* () {
             // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders
@@ -161,11 +163,11 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
             )
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
             const listen = { port: args.port, host: args.host }
-            const address = yield* serving(options, listen, args.maxStreams).pipe(Effect.provideContext(services))
+            const address = yield* serving(options, listen, streams).pipe(Effect.provideContext(services))
             yield* identify(`listening ${address}`)
             yield* Queue.take(yield* (yield* Terminations).listen)
             return Context.get(services, ThreadSupervisor).holderId
-          }),
+          }).pipe(Effect.provideService(LiveFrames, live)),
         )
         // M5-2 fix round 1, finding 2: the supervisor has closed, so a clean exit needs its writes on disk.
         const rows = yield* SqlClient.use((sql) => leftBehind(sql, holderId)).pipe(Effect.provideContext(stores))
