@@ -23,6 +23,16 @@ export const makeDeletionLocks = () => {
     })
 }
 
+// A deletion's recorded members, read inside its transaction. One that reaches the deadline fails, so it rolls back.
+const recorded = <L>(sql: Database["sql"], deletion: string, deadline: Deadline<L> | undefined) =>
+  Effect.gen(function* () {
+    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${deletion}`
+    if (deadline !== undefined && (yield* pastDeadline(deadline))) {
+      return yield* Effect.fail(deadline.late())
+    }
+    return rows.map((row) => row.thread)
+  })
+
 // Rule 26: the mark, one transaction. It records the addressed thread and its descendants in deletion_members, with the
 // tree's root and owner, runs terminate on the addressed thread, then marks the recorded set and deletes its queue entries
 // and effects (§10 items 1 to 3). A retry records nothing new, since a marked thread takes no child, and keeps the first
@@ -49,12 +59,8 @@ const mark = <E, L>(
     yield* sql`UPDATE threads SET deleting_at = ${yield* nowMicros} WHERE id IN (${members}) AND deleting_at IS NULL`
     yield* sql`DELETE FROM queue WHERE thread_id IN (${members})`
     yield* sql`DELETE FROM effects WHERE thread_id IN (${members})`
-    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${threadId}`
     // Server rule 20: the deadline can pass during the mark, so it is checked last, before the commit.
-    if (deadline !== undefined && (yield* pastDeadline(deadline))) {
-      return yield* Effect.fail(deadline.late())
-    }
-    return rows.map((row) => row.thread)
+    return yield* recorded(sql, threadId, deadline)
   })
 
 // Rule 27 (Bugbot, #103): one batch, one transaction, deletes every row of a member's that references it, so the final
@@ -78,7 +84,7 @@ const purgeMember = ({ sql }: Database, deletion: string, thread: string) =>
           AND o.id NOT IN (SELECT thread FROM deletion_members WHERE deletion = ${deletion})))`
   })
 
-// Rule 27: the final transaction. An addressed thread whose parent lies outside the set is tombstoned and stays in its
+// Rule 27: the final transaction, which checks the deadline before it commits so the retry keeps its record. An addressed thread whose parent lies outside the set is tombstoned and stays in its
 // parent's children with its registry row and kept waits. Every other row of the set that still exists goes, and so do
 // the deletion's records. It answers the recorded members, those an intersecting deletion removed first included.
 const finish = <L>({ sql }: Database, deletion: string, deadline: Deadline<L> | undefined) =>
@@ -94,14 +100,10 @@ const finish = <L>({ sql }: Database, deletion: string, deadline: Deadline<L> | 
     yield* sql`DELETE FROM subagent_waits WHERE child IN (${gone})`
     yield* sql`DELETE FROM subagents WHERE reference IN (${gone})`
     yield* sql`DELETE FROM threads WHERE id IN (${gone})`
-    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${deletion}`
+    const answer = yield* recorded(sql, deletion, deadline)
     yield* sql`DELETE FROM deletion_members WHERE deletion = ${deletion}`
     yield* sql`DELETE FROM deletions WHERE deletion = ${deletion}`
-    // Server rule 20: a final transaction that reaches the deadline rolls back, so the retry still finds its record.
-    if (deadline !== undefined && (yield* pastDeadline(deadline))) {
-      return yield* Effect.fail(deadline.late())
-    }
-    return rows.map((row) => row.thread)
+    return answer
   })
 
 export const deletionMarks = (db: Database) => {
