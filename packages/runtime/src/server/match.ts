@@ -41,16 +41,6 @@ export const routeOf = (spec: string): Route | undefined => {
   return { method, pattern, key: `${method} /${pattern.map(keyText).join("/")}` }
 }
 
-// Server design note section 2, rule 2: the runtime's exact routes, which no package route may take.
-export const RESERVED: ReadonlyArray<Route> = ["GET", "POST"].map((method) => ({
-  method,
-  pattern: [
-    { kind: "static", text: "variables" },
-    { kind: "param", name: "id" },
-  ],
-  key: `${method} /variables/[]`,
-}))
-
 export type ThreadPath =
   | { readonly kind: "outside" }
   | { readonly kind: "invalid" }

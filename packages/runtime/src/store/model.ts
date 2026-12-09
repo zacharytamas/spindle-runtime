@@ -15,6 +15,12 @@ export interface Thread {
   readonly terminated: number | null
   readonly status: ThreadStatus
   readonly handoffEntry: { readonly prompt: string; readonly tool: string } | null
+  // Client API design note section 1: the ThreadUser id of the key that created the tree, or null for a CLI tree.
+  readonly owner: string | null
+  readonly tags: ReadonlyArray<string>
+  // Section 5: a deletion's mark, and a tombstone, which every route treats as missing.
+  readonly deletingAt: number | null
+  readonly purgedAt: number | null
 }
 
 export interface ThreadEnv {

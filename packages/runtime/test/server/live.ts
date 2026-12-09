@@ -70,8 +70,9 @@ export const responses = (wire: string) => {
   return found
 }
 
+// The M4 tests reach CLI threads, which have no owner, so an added key is an admin key (Client API decision 2).
 export const keyCommand = (f: Files, action: "add" | "revoke", name = "operator") =>
-  spindle(f.gate, ["key", action, name, "--db", f.db])
+  spindle(f.gate, ["key", action, name, ...(action === "add" ? ["--admin"] : []), "--db", f.db])
 export const shutdown = Effect.fn(function* (cli: Child, db: string) {
   yield* cli.signal("SIGTERM")
   expect(yield* cli.exit, cli.err.join("\n")).toBe(0)

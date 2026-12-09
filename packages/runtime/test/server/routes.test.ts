@@ -138,7 +138,9 @@ describe("thread request paths", () => {
       const app = yield* open()
       for (const [path, method, status, error] of [
         ["/public", "GET", 400, invalid],
-        [app.id, "GET", 404, missing],
+        // Client API section 8: the thread read is an authenticated runtime route, and no route takes PUT there.
+        [app.id, "GET", 401, unauthorized],
+        [app.id, "PUT", 404, missing],
         [`${app.id}/absent`, "GET", 404, missing],
         [`${app.id}/private`, "DELETE", 404, missing],
         [`${app.id}/replies/packed/text`, "GET", 404, missing],
