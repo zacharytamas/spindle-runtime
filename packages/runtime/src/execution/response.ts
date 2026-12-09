@@ -99,6 +99,22 @@ export const responseMessage = (
   }
 }
 
+// Client API design note rule 36: what a provider attempt's draft starts as, so side B's draft has role user.
+export const draftMessage = (turn: PromptSideValue) =>
+  responseMessage(
+    turn,
+    {
+      content: null,
+      reasoning: null,
+      reasoningDetails: undefined,
+      calls: new Map(),
+      images: new Set(),
+      providerTools: 0,
+      finish: undefined,
+    },
+    [],
+  )
+
 // The observation is a display copy. Keep the envelope keys intact even when a secret
 // is literally "arguments", and redact nested JSON after decoding its escapes.
 export const observedMessage = (message: Message, redact: (text: string) => string): Message => {

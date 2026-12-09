@@ -8,12 +8,14 @@ import { attachmentRefs } from "#runtime/execution/handoff.ts"
 import type { History } from "#runtime/execution/history.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
-import { commitMessage } from "#runtime/execution/messages.ts"
+import { openDraft } from "#runtime/execution/live.ts"
+import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
 import {
   argumentsOf,
+  draftMessage,
   reasoningSource,
   responseCalls,
   responseMessage,
@@ -399,11 +401,18 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
   const work = Effect.gen(function* () {
     const { toolContext, turn, write } = side
     const { run, record, observe } = thread
+    const tracked = Boolean(thread.promptCallback) && calls.length > 0
+    const { draft } = response
+    // Client API design note rule 36: the commit that stores the response under its draft's id ends the draft.
     const { message: assistant, seq } = yield* commitMessage(write, responseMessage(turn, response, calls), {
+      draft,
       onStored:
-        thread.promptCallback && calls.length
+        tracked || draft
           ? (seq) => {
-              callerSeq = seq
+              draft?.stored()
+              if (tracked) {
+                callerSeq = seq
+              }
             }
           : undefined,
     })
@@ -490,6 +499,9 @@ export const promptStep = Effect.fnUntraced(function* (
         record: (detail: string) => record("call", detail),
         toolChoice: turn.prompt.value.toolChoice,
         ...(streamed && { streamed }),
+        draft: Effect.flatMap(draftRecord(side.write, draftMessage(turn)), (draft) =>
+          openDraft(draft, side.write.secrets.values, side.write.threadId),
+        ),
       },
       request,
     )
@@ -497,6 +509,7 @@ export const promptStep = Effect.fnUntraced(function* (
       if (completed && streamed) {
         yield* streamed.abandoned(completed.calls.values())
       }
+      yield* completed?.draft?.fail ?? Effect.void
       return undefined
     }
     if (completed) {
@@ -513,5 +526,7 @@ export const promptStep = Effect.fnUntraced(function* (
   if (!response) {
     return undefined
   }
-  return { response, ...(yield* storeResponse(side, thread, response)) }
+  // Rule 36: a response that is never stored ends its draft failed. Once stored, the draft has ended.
+  const stored = yield* storeResponse(side, thread, response).pipe(Effect.ensuring(response.draft?.fail ?? Effect.void))
+  return { response, ...stored }
 })
