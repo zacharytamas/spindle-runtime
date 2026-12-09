@@ -96,6 +96,9 @@ export class ThreadSupervisor extends Context.Service<
     readonly stop: (threadId: string) => Effect.Effect<boolean>
     // Interrupts that execution. The run settles idle, and the thread stays open.
     readonly abort: (threadId: string, exiting?: boolean) => Effect.Effect<Execution["settlement"] | undefined>
+    // Client API design note rule 25: interrupts the execution of that flow alone, never a successor that holds the
+    // thread by then, and does not wait for its settlement.
+    readonly cancelFlow: (threadId: string, flowId: string) => Effect.Effect<void>
     // The outcome of the execution that this process runs for the thread, once it settles.
     readonly settled: (threadId: string) => Effect.Effect<RunOutcome | undefined, SqlError | ThreadNotFound>
     readonly status: (threadId: string) => Effect.Effect<ThreadStatus, ThreadNotFound | SqlError>
@@ -523,6 +526,9 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           }
           live.set(threadId, run)
           flow.run = run
+          if (flow.stopped) {
+            run.cancel("hold")
+          }
           const wakeDelivered = Effect.suspend(() => (run.delivered ? tree.wake(run.delivered) : Effect.void))
           const resume = Effect.suspend(() =>
             closing
@@ -841,6 +847,21 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         control,
         stop: (threadId) => Effect.sync(() => live.get(threadId)?.requestStop() ?? false),
         abort: (threadId, exiting) => Effect.sync(() => live.get(threadId)?.cancel(exiting ? "exit" : "hold")),
+        cancelFlow: (threadId, flowId) =>
+          Effect.sync(() => {
+            const run = live.get(threadId)
+            if (run?.flowId === flowId) {
+              if (!run.ended) {
+                run.cancel("hold")
+              }
+              return
+            }
+            // A claim that committed before its attach published the run: attach cancels it before it starts.
+            const flow = flows.get(flowId)
+            if (flow?.threadId === threadId) {
+              flow.stopped = true
+            }
+          }),
         settled: (threadId) => Effect.suspend(() => live.get(threadId)?.settlement.await ?? Effect.undefined),
         status: statusOf,
         awaitQuiet: tree.awaitQuiet,

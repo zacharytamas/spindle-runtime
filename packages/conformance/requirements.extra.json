@@ -2282,5 +2282,11 @@
     "section": "16.1 Server frames",
     "level": "MUST",
     "text": "`thread_status` carries the thread's [run status](/0.2.0/specification/threads/execution-state#4-run-status)."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "15. Stopping Execution",
+    "level": "MUST",
+    "text": "The request has no body."
   }
 ]

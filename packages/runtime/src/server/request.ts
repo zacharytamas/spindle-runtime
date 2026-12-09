@@ -8,6 +8,7 @@ import { agentList } from "#runtime/server/api/agents.ts"
 import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { sendMessage } from "#runtime/server/api/send.ts"
+import { threadStop } from "#runtime/server/api/stop.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
 import { threadList } from "#runtime/server/api/threads.ts"
 import type { Policy } from "#runtime/server/auth.ts"
@@ -341,6 +342,11 @@ const runtime = (
     case "file": {
       return fileRead(thread.id, params["*"] ?? "", deadline)
     }
+    case "stop": {
+      return threadStop(thread.id, bytes, deadline).pipe(
+        Effect.catchTag("StopLate", () => logged(`POST stop thread ${thread.id}`, "endpoint_timeout")),
+      )
+    }
     default: {
       return route.runtime satisfies never
     }
@@ -466,6 +472,7 @@ export const requestApp = (options: RequestOptions = {}) => {
       MessageRefused: ({ code }) => answered(code),
       FileReadRefused: ({ code }) => answered(code),
       SendRefused: ({ code }) => answered(code),
+      StopBody: () => answered("invalid_body"),
       InvalidBody: () => answered("invalid_body"),
       InvalidPathname: () => answered("invalid_body"),
       StreamRefused: ({ code }) => answered(code),
