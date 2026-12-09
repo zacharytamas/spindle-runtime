@@ -470,7 +470,7 @@ export const makeRunStore = (db: Database) => {
       const kept = yield* keptRepair(threadId, message, redact)
       return { ...repair, status: kept.tool_status, content: kept.content, attachments: kept.attachments }
     })
-  const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number) =>
+  const closeCalls = (threadId: string, flowId: string | null, closing: string, now: number, cascading: boolean) =>
     Effect.gen(function* () {
       const callers = yield* sql<Pick<MessageRow, "tool_calls" | "parent_id" | "prompt" | "depth"> & { seq: number }>`
           SELECT seq, depth, tool_calls, CAST(parent_id AS BLOB) AS parent_id, CAST(coalesce(result_prompt, prompt) AS BLOB) AS prompt FROM messages
@@ -479,10 +479,7 @@ export const makeRunStore = (db: Database) => {
       for (const caller of callers) {
         for (const call of yield* openCalls(caller)) {
           // Review R9: only the cascade's own settlement closes with the terminated text.
-          const repair =
-            flowId === null
-              ? undefined
-              : yield* repaired(threadId, flowId, caller.seq, call.id, closing === CLOSING.terminated)
+          const repair = flowId === null ? undefined : yield* repaired(threadId, flowId, caller.seq, call.id, cascading)
           yield* sql`INSERT INTO messages ${sql.insert({
             flow_id: flowId,
             caller_seq: caller.seq,
@@ -526,7 +523,7 @@ export const makeRunStore = (db: Database) => {
     proposed: Parameters<typeof transition>[1],
     closing: string,
     tookEntry = false,
-    direct?: DirectSettlement,
+    proposedDirect?: DirectSettlement,
     proposedFacts: SessionFacts = {},
   ) =>
     Effect.gen(function* () {
@@ -535,11 +532,19 @@ export const makeRunStore = (db: Database) => {
       const facts = stopped
         ? { ...proposedFacts, sessionAction: undefined, startFailed: false, due: null }
         : proposedFacts
+      // A stopped direct run is repaired as any aborted run, and with no restart every waiting sender gets its receipt.
+      const direct = stopped ? undefined : proposedDirect
       const now = yield* nowMicros
       if (!direct) {
-        // A stopped run's open calls were aborted, not failed. Lost and terminated texts still say what happened.
-        const repair = stopped && closing === CLOSING.failed ? CLOSING.aborted : closing
-        yield* closeCalls(threadId, row.flow_id, repair, now)
+        // A stopped run's open calls were aborted, whichever path settles it. Review R9: a cascade's unanswered waits
+        // still say their child was terminated.
+        yield* closeCalls(
+          threadId,
+          row.flow_id,
+          stopped ? CLOSING.aborted : closing,
+          now,
+          closing === CLOSING.terminated,
+        )
       }
       const next = transition(toStatus(row), event, now)
       if (next === undefined) {
