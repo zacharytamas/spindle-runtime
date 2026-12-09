@@ -8709,7 +8709,8 @@
 		"milestone": "M5",
 		"tests": [
 			"packages/runtime/test/server/stream-opening.test.ts > stream opening boundary > folds a pre-boundary status into the snapshot exactly once and delivers the next status",
-			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > captures a watched write but no unwatched writes into temp.frames before drain"
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > captures a watched write but no unwatched writes into temp.frames before drain",
+			"packages/runtime/test/server/stream-hub.test.ts > stream hub registration > delivers a frame captured before a registration to the held connection and never to the new one"
 		],
 		"reason": ""
 	}

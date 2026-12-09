@@ -147,16 +147,12 @@ export const makeHub = (createHooked: boolean) => {
         connection.send ? connection.send(frame.text) : Effect.sync(() => connection.buffer.push(frame)),
       { concurrency: 1, discard: true },
     )
-  // Rule 30: one transaction drains temp.frames and, for an opening connection, reads its boundary. Frames go out after
-  // it commits, so a failed projection loses only its frame (section 16.2 item 9).
-  const drain = (opening?: Connection) =>
+  // Rule 30: one transaction drains temp.frames with `also`, an opening connection's boundary read or a registration's
+  // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9).
+  const drain = <A, E>(also: (sql: SqlClient) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
-      const [rows, boundary] = yield* sql.withTransaction(
-        Effect.all([readFrames(sql), opening ? readBoundary(sql, opening.threadId) : Effect.undefined], {
-          concurrency: 1,
-        }),
-      )
+      const [rows, value] = yield* sql.withTransaction(Effect.all([readFrames(sql), also(sql)], { concurrency: 1 }))
       const frameOf = framesOf()
       for (const row of rows) {
         const frame = yield* frameOf(row)
@@ -164,19 +160,25 @@ export const makeHub = (createHooked: boolean) => {
           yield* deliver(row.thread_id, frame)
         }
       }
-      return boundary
+      return value
     })
   // Rule 30 (B6): a connection registers, and its thread is watched, before its upgrade is accepted. Watching is set
   // under the lock from the connections held then, so a close and an open of one thread cannot unwatch it.
   const watch = (threadId: string) =>
     lock.withPermits(1)(SqlClient.use((sql) => setWatched(sql, threadId, threads.has(threadId))))
+  // Rule 30 and section 16.2 item 9: the transaction that watches the thread is the connection's cutoff. Frames captured
+  // before it go to the connections held then, and the connection joins only after they go out (fix round 1, finding 1).
   const register = (threadId: string, filter: Filter) =>
-    Effect.suspend(() => {
-      const connection: Connection = { threadId, filter, buffer: [] }
-      const held = threads.get(threadId) ?? new Set()
-      threads.set(threadId, held.add(connection))
-      return Effect.as(watch(threadId), connection)
-    })
+    lock.withPermits(1)(
+      Effect.map(
+        drain((sql) => setWatched(sql, threadId, true)),
+        () => {
+          const connection: Connection = { threadId, filter, buffer: [] }
+          threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
+          return connection
+        },
+      ),
+    )
   const unregister = (connection: Connection) =>
     Effect.suspend(() => {
       const held = threads.get(connection.threadId)
@@ -190,11 +192,14 @@ export const makeHub = (createHooked: boolean) => {
   // while a message captured since registration stays for after the snapshot. Undefined for a missing thread.
   const boundary = (connection: Connection) =>
     lock.withPermits(1)(
-      Effect.map(drain(connection), (row) => {
-        const kept = connection.buffer.filter((frame) => frame.kind !== "status")
-        connection.buffer.splice(0, connection.buffer.length, ...kept)
-        return row && { status: toStatus(row), deleting: row.deleting_at !== null }
-      }),
+      Effect.map(
+        drain((sql) => readBoundary(sql, connection.threadId)),
+        (row) => {
+          const kept = connection.buffer.filter((frame) => frame.kind !== "status")
+          connection.buffer.splice(0, connection.buffer.length, ...kept)
+          return row && { status: toStatus(row), deleting: row.deleting_at !== null }
+        },
+      ),
     )
   // Rule 30: the buffer goes out after the snapshot, then the connection receives every later frame directly.
   const open = (connection: Connection, send: (text: string) => Effect.Effect<void>) =>
@@ -221,7 +226,7 @@ export const makeHub = (createHooked: boolean) => {
         wake.closeUnsafe()
         if (threads.size > 0) {
           yield* lock
-            .withPermits(1)(drain())
+            .withPermits(1)(drain(() => Effect.undefined))
             .pipe(Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")))
         }
       }),
