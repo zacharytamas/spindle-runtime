@@ -3672,7 +3672,8 @@
 			"packages/runtime/test/server/client-send.test.ts > POST thread messages > stores readable attachment references without content",
 			"packages/runtime/test/server/client-send.test.ts > POST thread messages > stores readable attachment references with content",
 			"packages/runtime/test/server/client-send.test.ts > POST thread messages > refuses malformed attachments and invalid base64 data or thumbnails",
-			"packages/runtime/test/server/client-send.test.ts > POST thread messages > rolls back the first file, queue entry and delivery when the second file cannot be stored"
+			"packages/runtime/test/server/client-send.test.ts > POST thread messages > rolls back the first file, queue entry and delivery when the second file cannot be stored",
+			"packages/runtime/test/server/client-send.test.ts > POST thread messages > answers 500 and commits nothing when the writer would drop an attachment"
 		],
 		"reason": ""
 	},
@@ -3695,7 +3696,11 @@
 		"tests": [
 			"packages/runtime/test/server/client-send.test.ts > POST thread messages > rolls back the first file, queue entry and delivery when the second file cannot be stored",
 			"packages/runtime/test/server/client-send.test.ts > POST thread messages > rolls back attachments and preserves the hold when the queue write fails",
-			"packages/runtime/test/server/client-send.test.ts > POST thread messages > refuses a messageId that the thread would redact before admission commits"
+			"packages/runtime/test/server/client-send.test.ts > POST thread messages > refuses a messageId that the thread would redact before admission commits",
+			"packages/runtime/test/server/client-send.test.ts > POST thread messages > answers 500 and commits nothing when the writer would drop an attachment",
+			"packages/runtime/test/server/client-send-admission.test.ts > client send admission > answers 504 while another connection holds the write lock, admits nothing and restores busy_timeout",
+			"packages/runtime/test/server/client-send-admission.test.ts > client send admission > refuses an id that a setEnv committed after the handler chose it",
+			"packages/runtime/test/server/client-send-admission.test.ts > client send admission > refuses an id that a persisted message already holds"
 		],
 		"reason": ""
 	},
@@ -3706,7 +3711,10 @@
 			"packages/runtime/test/server/client-send-perspective.test.ts > client message perspective > starts side A for role user on a two-prompt thread",
 			"packages/runtime/test/server/client-send-perspective.test.ts > client message perspective > starts side B for role assistant on a two-prompt thread",
 			"packages/runtime/test/server/client-send-perspective.test.ts > client message perspective > starts side A for role system on a two-prompt thread",
-			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > keeps the promised client id, applies the hook's other edits and logs a warning"
+			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > keeps the promised client id, applies the hook's other edits and logs a warning",
+			"packages/runtime/test/server/client-send-perspective.test.ts > client system messages take the user perspective > leaves a user message for the human side A without a model call from side B",
+			"packages/runtime/test/server/client-send-perspective.test.ts > client system messages take the user perspective > leaves a system message for the human side A without a model call from side B",
+			"packages/runtime/test/server/client-send-perspective.test.ts > client system messages take the user perspective > gives a handler side the same input for system as for user"
 		],
 		"reason": ""
 	},
@@ -3718,7 +3726,10 @@
 			"packages/runtime/test/server/client-send-restart.test.ts > durable client sends > acknowledges a pending assistant send and drains it under the same id after server restart",
 			"packages/runtime/test/server/client-send-restart.test.ts > durable client sends > acknowledges a pending system send and drains it under the same id after server restart",
 			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > keeps the promised client id, applies the hook's other edits and logs a warning",
-			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > refuses injectMessage with MessageIdTaken while another thread owns the queued client id"
+			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > refuses injectMessage with MessageIdTaken while another thread owns the queued client id",
+			"packages/runtime/test/server/client-send-hooks.test.ts > client send drain > never stores a client send under an id other than the one its 202 returned",
+			"packages/runtime/test/server/client-send-hooks.test.ts > client and tool message ids > shows a later hook the reserved id and keeps the id out of the rename warning",
+			"packages/runtime/test/server/client-send-admission.test.ts > client send admission > refuses an id that a persisted message already holds"
 		],
 		"reason": ""
 	},
