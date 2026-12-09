@@ -1,6 +1,7 @@
-import { Data, Effect, Predicate } from "effect"
+import { Data, Effect, Option, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { bootRequest, describeRequest } from "#runtime/execution/bootstrap.ts"
+import { jsonBody } from "#runtime/server/body.ts"
 
 // Server design note rules 2 and 45 to 46: the runtime's variables routes, which answer GET and POST at
 // {prefix}/threads/{parentId}/variables/{requestId} after rule 3 admitted the caller and rule 5 read the body. No body
@@ -16,19 +17,8 @@ class BootstrapRefused extends Data.TaggedError("BootstrapRefused")<{
 const refuse = (code: BootstrapCode) => Effect.fail(new BootstrapRefused({ code }))
 
 // Rule 46: the body is { values: Record<string, string> }. Anything else is no value map, which the request refuses
-// whole once it stands.
-const valuesOf = (bytes: Uint8Array): Readonly<Record<string, string>> | undefined => {
-  try {
-    const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
-    const values = Predicate.isObject(body) && !Array.isArray(body) ? body.values : undefined
-    if (!Predicate.isObject(values) || Array.isArray(values)) return undefined
-    const entries = Object.entries(values)
-    const strings = entries.filter((entry): entry is [string, string] => typeof entry[1] === "string")
-    return strings.length === entries.length ? Object.fromEntries(strings) : undefined
-  } catch {
-    return undefined
-  }
-}
+// whole once it stands. Client API design note rule 9: an unknown member is ignored.
+const valuesOf = jsonBody(Schema.Struct({ values: Schema.Record(Schema.String, Schema.String) }))
 
 // An unknown, consumed or expired request is no resource to GET. POST tells a replay or an owner change from a deadline.
 const endedCode = (ended: "unknown" | "conflict" | "expired", method: string): BootstrapCode =>
@@ -45,7 +35,8 @@ export const variables = (method: string, parentId: string, requestId: string, b
       if (typeof described === "string") return yield* refuse(endedCode(described, method))
       return HttpServerResponse.jsonUnsafe(described, { status: 200 })
     }
-    const booted = yield* bootRequest(parentId, requestId, valuesOf(bytes)).pipe(
+    const values = Option.getOrUndefined(yield* Effect.option(valuesOf(bytes)))?.values
+    const booted = yield* bootRequest(parentId, requestId, values).pipe(
       Effect.catchTags({
         InvalidValues: () => refuse("invalid_variables"),
         // Fix round 2, F1: an answer can switch on an edge that needs more names. The request stays pending for them.
