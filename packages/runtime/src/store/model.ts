@@ -220,11 +220,14 @@ export interface Claim {
 }
 
 // Server rule 23: what a human send's admission stores on its tree's root. A send that names a local provider records
-// the holder that installed it, the only one that may claim the tree.
-export interface HumanSend {
-  readonly settings: string
-  readonly scriptHolder: string | null
-}
+// the holder that installed it, the only one that may claim the tree. A client send carries no send options and only
+// clears the tree's hold, preserving any stored caps or local-provider pin.
+export type HumanSend =
+  | {
+      readonly settings: string
+      readonly scriptHolder: string | null
+    }
+  | "clearHold"
 
 export interface Holder {
   readonly id: string

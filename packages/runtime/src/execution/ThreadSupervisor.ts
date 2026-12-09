@@ -566,7 +566,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
         origin: WriteOrigin,
         send?: SendOptions,
         wake = false,
-        // Rule 23: a client send stores its settings and clears the hold as a send does, but nobody waits for delivery.
+        // Rule 23: a client send clears the tree's hold without overwriting stored settings, and nobody waits for delivery.
         detached = false,
         deadline?: Deadline<L>,
       ) =>
@@ -576,8 +576,9 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           const invalid = checkOptions({ ...defaults, ...send })
           if (invalid) return yield* invalid
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
-          const sent = send && selection.send(send)
           const waits = send !== undefined && !detached
+          const sent = waits ? selection.send(send) : undefined
+          const human = sent ? sent.human : detached ? ("clearHold" as const) : undefined
           let seq = 0
           let release = () => {}
           // Rule 22: an admission from outside the target's flows is a start obligation, so its claim is a start claim.
@@ -592,7 +593,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 waits,
                 [],
                 wake || directOwn(live.get(threadId), origin),
-                sent?.human,
+                human,
                 deadline,
               ),
               (admitted) => {

@@ -111,4 +111,28 @@ describe("client send admission", () => {
       expect(yield* admitted(app.id)).toEqual({ queue: [], messages: [] })
     }).pipe(Effect.provide(appLayer())),
   )
+
+  // Fix round 1, Bugbot: a client send clears work_held without overwriting stored tree settings or script_holder.
+  it.effect("preserves root tree settings and script_holder while clearing work_held", () =>
+    Effect.gen(function* () {
+      const app = yield* sendClient
+      const sql = yield* SqlClient
+      yield* sql`UPDATE threads SET work_held = 1, settings_json = '{"stepCap":4,"local":"1"}',
+        settings_seq = 7, script_holder = 'holder-1' WHERE id = ${app.id}`
+      const r = yield* app.post({ role: "user", content: "keep settings" })
+      expect(r.status).toBe(202)
+      const [row] = yield* sql<{
+        work_held: number
+        settings_json: string | null
+        settings_seq: number | null
+        script_holder: string | null
+      }>`SELECT work_held, settings_json, settings_seq, script_holder FROM threads WHERE id = ${app.id}`
+      expect(row).toEqual({
+        work_held: 0,
+        settings_json: '{"stepCap":4,"local":"1"}',
+        settings_seq: 7,
+        script_holder: "holder-1",
+      })
+    }).pipe(Effect.provide(appLayer())),
+  )
 })

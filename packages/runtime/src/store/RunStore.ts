@@ -353,11 +353,15 @@ const admissions = (db: Database) => {
     // holds the target, so only a flow's own admission leaves the entry for the next trigger.
     const queued = yield* enqueue(threadId, admitted, wake || originFlow(origin) === null, now)
     // The sequence is assigned under the writer lock in this transaction, so it is above every stored one (rule C3).
-    const [root] = human
-      ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
-            settings_seq = ${queued.seq}, script_holder = ${human.scriptHolder}
+    const [root] =
+      human === "clearHold"
+        ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0
             WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
-      : []
+        : human
+          ? yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+              settings_seq = ${queued.seq}, script_holder = ${human.scriptHolder}
+              WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
+          : []
     if (waitForDelivery && claim)
       yield* sql`INSERT INTO waiting_senders (seq, thread_id, holder_id) VALUES (${queued.seq}, ${threadId}, ${claim.holder})`
     // The write lock keeps the row as read, but a handle can expire while the files are written or the run is
