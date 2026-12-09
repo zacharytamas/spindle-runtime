@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, FileSystem, Layer, Queue, Scope } from "effect"
+import { Context, Duration, Effect, Exit, FileSystem, Layer, Queue, Scope } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import type { Socket } from "effect/socket"
@@ -203,32 +203,31 @@ describe("a WebSocket served through HttpServerLive", () => {
     }),
   )
 
-  // Question 3, first half. Each control connection shows that one timeout is live while the upgraded one sits idle.
+  // Question 3, first half. Each control connection shows that one timeout is live while the upgraded one sits idle. The
+  // headers control must close halfway to the request timeout, so it is the headers timeout that closes it.
   live(
     "keeps an idle upgraded connection past the keep-alive, headers, and request timeouts",
     Effect.gen(function* () {
       const timeouts = {
         keepAliveTimeout: 100,
         headersTimeout: 200,
-        requestTimeout: 300,
+        requestTimeout: 1000,
         connectionsCheckingInterval: 20,
       }
       const { port } = yield* serve({ websocket: { maxPayload: 4096 }, httpTimeouts: timeouts })
       const peer = yield* upgrade(port)
       const controls = [
-        ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "200"],
-        ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n", "408"],
-        ["POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\nabc", "408"],
+        ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "200", Infinity],
+        ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n", "408", (timeouts.headersTimeout + timeouts.requestTimeout) / 2],
+        ["POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\nabc", "408", Infinity],
       ] as const
       yield* Effect.forEach(
         controls,
-        Effect.fnUntraced(function* ([request, status]) {
+        Effect.fnUntraced(function* ([request, status, before]) {
           const control = yield* connect(port)
-          yield* control.write(request)
-          expect(yield* control.next()).toMatchObject({
-            op: "head",
-            head: expect.stringContaining(`HTTP/1.1 ${status} `),
-          })
+          const [elapsed, head] = yield* Effect.timed(Effect.andThen(control.write(request), control.next()))
+          expect(head).toMatchObject({ op: "head", head: expect.stringContaining(`HTTP/1.1 ${status} `) })
+          expect(Duration.toMillis(elapsed)).toBeLessThan(before)
           expect(yield* control.next()).toMatchObject({ op: "closed" })
         }),
         { concurrency: "unbounded" },
