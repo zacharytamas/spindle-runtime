@@ -8,7 +8,7 @@ export const processVariable = (name: string) => {
     },
     restore: () => {
       if (saved === undefined) {
-        delete process.env[name]
+        Reflect.deleteProperty(process.env, name)
       } else {
         process.env[name] = saved
       }

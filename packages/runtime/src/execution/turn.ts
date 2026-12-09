@@ -443,7 +443,7 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
     const target = yield* lookupCallable(typeof binding === "string" ? binding : binding.name, agent)
     const offered = [...tools.values()].find((tool) => tool.tool === target)
     if (!offered && key !== "stopTool") {
-      delete resolved[key]
+      Reflect.deleteProperty(resolved, key)
     } else if (offered && key === "stopTool") {
       resolved.stopTool = offered.name
     } else if (offered && key !== "stopTool" && typeof binding !== "string") {
