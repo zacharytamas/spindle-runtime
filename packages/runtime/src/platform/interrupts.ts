@@ -25,6 +25,7 @@ export const Terminations = Context.Reference("spindle/Terminations", {
 })
 
 export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
+  // oxlint-disable-next-line unicorn/prefer-event-target -- shares listen() with process and uses emit()'s listener-present boolean
   const keyboard = new EventEmitter()
   Runtime.makeRunMain(({ fiber, teardown }) => {
     const onSignal = (signal: string) => {

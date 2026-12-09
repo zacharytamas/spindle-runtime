@@ -36,6 +36,7 @@ const cyclesOf = (edges: Edges) => {
 // A caller reads inherited fields too, so keys come from for...in.
 const keysOf = (value: Record<string, unknown>) => {
   const keys: string[] = []
+  // oxlint-disable-next-line guard-for-in -- intentionally collects inherited enumerable properties
   for (const key in value) {
     keys.push(key)
   }
