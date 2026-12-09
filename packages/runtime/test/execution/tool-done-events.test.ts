@@ -24,6 +24,7 @@ describe("tool_call_done events", () => {
             done.push(event.data)
           }
         }),
+      flush: () => Effect.void,
     }
     const slow = defineTool({
       description: "Waits past the deadline",

@@ -32,8 +32,8 @@ export const hookCall = (call: { readonly id: string; readonly name: string }, a
 
 // Client API design note rule 38 (Hooks sections 5.1 and 5.5): the tool lifecycle's events go to the thread's stream
 // connections whenever it is watched, whatever hooks are installed.
-const lifecycleEvent = (write: WriteContext, eventType: string, data: Record<string, unknown>) =>
-  publishEvent(write.threadId, write.secrets.values, eventType, data)
+const lifecycleEvent = (write: WriteContext, eventType: string, data: Record<string, unknown>, beforeStatus = false) =>
+  publishEvent(write.threadId, write.secrets.values, eventType, data, beforeStatus)
 
 // M5-11 fix round 1, finding 4: each call announces its end once, whichever path settles it first, its own completion,
 // an abort that interrupts it, or a prompt deadline's cleanup.
@@ -43,13 +43,19 @@ export const doneEvent = (
   write: WriteContext,
   call: Pick<ToolCall, "name" | "id">,
   status: string | null | undefined,
+  beforeStatus = false,
 ) =>
   Effect.suspend(() => {
     if (announced.has(call)) {
       return Effect.void
     }
     announced.add(call)
-    return lifecycleEvent(write, "tool_call_done", { id: call.id, name: call.name, status: status ?? null })
+    return lifecycleEvent(
+      write,
+      "tool_call_done",
+      { id: call.id, name: call.name, status: status ?? null },
+      beforeStatus,
+    )
   })
 
 export const callStarted = (
@@ -92,18 +98,21 @@ export const streamedHooks = (
             Effect.forEach(
               calls,
               (call) =>
-                observeHooks(
-                  write.hooks,
-                  "tool_call_done",
-                  [
-                    hookCall(call, call.argumentsText),
-                    {
-                      status: "error",
-                      error: "Spindle did not run this call, because the model response that held it failed.",
-                    },
-                  ],
-                  { cleanup: true },
-                ).pipe(Effect.andThen(doneEvent(write, call, "error"))),
+                Effect.andThen(
+                  doneEvent(write, call, "error"),
+                  observeHooks(
+                    write.hooks,
+                    "tool_call_done",
+                    [
+                      hookCall(call, call.argumentsText),
+                      {
+                        status: "error",
+                        error: "Spindle did not run this call, because the model response that held it failed.",
+                      },
+                    ],
+                    { cleanup: true },
+                  ),
+                ),
               { concurrency: 1, discard: true },
             ),
           ),
@@ -140,6 +149,7 @@ export const completeCall = (
   call: ToolCall,
   outcome: Effect.Effect<ToolOutcome | undefined, PromptError, Registry | Stores>,
   done?: Progress,
+  deferInterrupt = true,
 ) =>
   Effect.gen(function* () {
     const { hooks } = write
@@ -189,4 +199,4 @@ export const completeCall = (
     })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
-  }).pipe(Effect.onInterrupt(() => doneEvent(write, call, "error")))
+  }).pipe(Effect.onInterrupt(() => (deferInterrupt ? doneEvent(write, call, "error", true) : Effect.void)))

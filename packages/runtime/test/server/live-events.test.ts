@@ -240,6 +240,12 @@ describe("live thread events", () => {
         { id: "job", name: "work", status: "error" },
         { id: "next", name: "work", status: "error" },
       ])
+      const resultIndexes = frames.flatMap((f, index) =>
+        f.type === "message_data" && f.data.role === "tool" ? [index] : [],
+      )
+      const firstDone = frames.findIndex(event("tool_call_done"))
+      expect(resultIndexes).toHaveLength(2)
+      expect(firstDone).toBeGreaterThan(resultIndexes[1] ?? -1)
       expect(yield* s.sql`SELECT tool_call_id, tool_status FROM messages WHERE role='tool' ORDER BY seq`).toEqual([
         { tool_call_id: "job", tool_status: "error" },
         { tool_call_id: "next", tool_status: "error" },

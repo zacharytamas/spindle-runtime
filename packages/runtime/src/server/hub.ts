@@ -203,6 +203,7 @@ const skipped =
 
 export const makeHub = (createHooked: boolean) => {
   const threads = new Map<string, Set<Connection>>()
+  const pending = new Map<string, LiveEvent[]>()
   const lock = Semaphore.makeUnsafe(1)
   const wake = Latch.makeUnsafe(false)
   // One frame to one connection, through its filter. A frame a buffer releases is screened again (owed B6).
@@ -243,6 +244,36 @@ export const makeHub = (createHooked: boolean) => {
           : Effect.sync(() => connection.buffer.push(frame)),
       { concurrency: 1, discard: true },
     )
+  // B18 and rule 38: a live event reaches every connection of its thread, buffered while one opens. It is screened at
+  // delivery, and again when a buffer releases it.
+  const eventText = (event: LiveEvent) =>
+    Effect.map(event.screen, (set) => {
+      if (set === undefined) {
+        return
+      }
+      const redact = redactor(set)
+      const data = mapStrings(event.data, redact, redact)
+      // Rule 13: an event's name is text it carries, as its data's keys are.
+      return JSON.stringify({
+        type: "event",
+        eventType: redact(event.eventType),
+        data,
+        timestamp: milliseconds(event.timestamp),
+      })
+    }).pipe(skipped("the stream hub could not screen an event"))
+  const deliverEvent = (threadId: string, event: LiveEvent) =>
+    Effect.flatMap(eventText(event), (text) =>
+      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }),
+    )
+  const flushPending = (threadId: string) =>
+    Effect.suspend(() => {
+      const queued = pending.get(threadId)
+      if (queued === undefined) {
+        return Effect.void
+      }
+      pending.delete(threadId)
+      return Effect.forEach(queued, (event) => deliverEvent(threadId, event), { concurrency: 1, discard: true })
+    })
   // Rule 30: one transaction drains temp.frames with `also`, an opening connection's boundary read or a registration's
   // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9).
   const drain = <A, E>(also: (sql: SqlClient) => Effect.Effect<A, E>) =>
@@ -251,6 +282,9 @@ export const makeHub = (createHooked: boolean) => {
       const [rows, value] = yield* sql.withTransaction(Effect.all([readFrames(sql), also(sql)], { concurrency: 1 }))
       const frameOf = framesOf()
       for (const row of rows) {
+        if (row.kind === "status") {
+          yield* flushPending(row.thread_id)
+        }
         const frame = yield* frameOf(row)
         if (frame !== undefined) {
           yield* deliver(row.thread_id, frame)
@@ -308,27 +342,6 @@ export const makeHub = (createHooked: boolean) => {
       }
       connection.send = send
     })
-  // B18 and rule 38: a live event reaches every connection of its thread, buffered while one opens. It is screened at
-  // delivery, and again when a buffer releases it.
-  const eventText = (event: LiveEvent) =>
-    Effect.map(event.screen, (set) => {
-      if (set === undefined) {
-        return
-      }
-      const redact = redactor(set)
-      const data = mapStrings(event.data, redact, redact)
-      // Rule 13: an event's name is text it carries, as its data's keys are.
-      return JSON.stringify({
-        type: "event",
-        eventType: redact(event.eventType),
-        data,
-        timestamp: milliseconds(event.timestamp),
-      })
-    }).pipe(skipped("the stream hub could not screen an event"))
-  const deliverEvent = (threadId: string, event: LiveEvent) =>
-    Effect.flatMap(eventText(event), (text) =>
-      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }),
-    )
   const pushEvent = (threadId: string, eventType: string, data: unknown, timestamp: number) =>
     deliverEvent(threadId, { eventType, data, timestamp, screen: Effect.succeed(new Set()) })
   // Rule 38: state.emit enqueues synchronously, and the hub fiber delivers in order.
@@ -345,17 +358,31 @@ export const makeHub = (createHooked: boolean) => {
       discard: true,
     }),
   )
+  const drainQuiet = lock
+    .withPermits(1)(drain(() => Effect.undefined))
+    .pipe(Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")))
   // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was
   // captured before it, so a tool result's message_data precedes its tool_call_done even when the hub fiber lags.
-  const announce = (threadId: string, event: LiveEvent) =>
-    threads.has(threadId)
-      ? lock
-          .withPermits(1)(drain(() => Effect.undefined))
-          .pipe(
-            Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
-            Effect.andThen(deliverEvent(threadId, event)),
-          )
-      : Effect.void
+  // When beforeStatus is set (interrupted calls whose error rows settlement writes), the event waits for settlement's
+  // drain so error rows precede tool_call_done and tool_call_done precedes thread_status: idle.
+  const announce = (threadId: string, event: LiveEvent, beforeStatus = false) => {
+    if (!threads.has(threadId)) {
+      return Effect.void
+    }
+    if (beforeStatus) {
+      return Effect.sync(() => {
+        const queued = pending.get(threadId)
+        if (queued === undefined) {
+          pending.set(threadId, [event])
+        } else {
+          queued.push(event)
+        }
+      })
+    }
+    return Effect.andThen(drainQuiet, deliverEvent(threadId, event))
+  }
+  const flush = (threadId: string) =>
+    pending.has(threadId) ? Effect.andThen(drainQuiet, flushPending(threadId)) : Effect.void
   // Rules 36 and 39: a provider draft, projected as a read would project it, and its screened chunks, written before the
   // message commits.
   const publish = (threadId: string, frame: LiveFrame) => {
@@ -396,7 +423,9 @@ export const makeHub = (createHooked: boolean) => {
     live: true,
     publish: (threadId, frame) => Effect.provideContext(publish(threadId, frame), context),
     event: enqueue,
-    announce: (threadId, event) => Effect.provideContext(announce(threadId, event), context),
+    announce: (threadId, event, beforeStatus) =>
+      Effect.provideContext(announce(threadId, event, beforeStatus), context),
+    flush: (threadId) => Effect.provideContext(flush(threadId), context),
   })
   return { register, unregister, boundary, open, pushEvent, sink, run }
 }

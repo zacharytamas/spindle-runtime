@@ -430,7 +430,9 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
       }
       yield* record("tools", `${call.name} ${call.id}${skipped ? " not run" : ""}`)
       const context = { ...toolContext, callerMessage: assistant, storedCall: { seq, id: call.id } }
-      results.push(yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done))
+      results.push(
+        yield* completeCall(side, thread, seq, call, sessionCall(thread, updates, context, call), done, false),
+      )
       completed++
       done = { invoked: 0 }
       if (!run.stopAtBoundary()) {
@@ -443,22 +445,23 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
   })
   // M5-11 fix round 1, finding 4: every call that started and never completed announces its end as an error, whether
   // a deadline's cleanup stores its result or an abort leaves that to the run's settlement.
-  const unannounced = Effect.suspend(() =>
-    Effect.forEach(calls.slice(completed), (call) => doneEvent(side.write, call, "error"), {
-      concurrency: 1,
-      discard: true,
-    }),
-  )
+  const unannounced = (beforeStatus = false) =>
+    Effect.suspend(() =>
+      Effect.forEach(calls.slice(completed), (call) => doneEvent(side.write, call, "error", beforeStatus), {
+        concurrency: 1,
+        discard: true,
+      }),
+    )
   return yield* work.pipe(
     Effect.onInterrupt(() =>
-      (callerSeq !== undefined &&
+      callerSeq !== undefined &&
       completed < calls.length &&
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
+            Effect.ensuring(unannounced(false)),
           )
-        : Effect.void
-      ).pipe(Effect.ensuring(unannounced)),
+        : unannounced(true),
     ),
   )
 })

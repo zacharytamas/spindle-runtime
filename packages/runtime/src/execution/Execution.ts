@@ -5,6 +5,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { ProviderFailure } from "#runtime/execution/call.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { callerSecretsOf } from "#runtime/execution/env.ts"
+import { flushEvents } from "#runtime/execution/live.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import type { ExecutionOptions, RunOutcome, SideScope, ThreadScope, ToolScope } from "#runtime/execution/step.ts"
 import { atRuntimeCap } from "#runtime/execution/stop-rules.ts"
@@ -512,6 +513,7 @@ export class Execution {
         if (settlement === "continue") {
           continue
         }
+        yield* flushEvents(threadId)
         const result = settlement === "settled" ? end : settledAs[settlement]
         // A run that ended at the step cap leaves queued work for the next trigger, whatever ended its wait.
         const restart = settlement === "settled" && this.#shouldRestart(phase, end)

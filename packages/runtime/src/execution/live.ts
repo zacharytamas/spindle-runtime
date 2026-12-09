@@ -36,8 +36,10 @@ export interface LiveSink {
   readonly publish: (threadId: string, frame: LiveFrame) => Effect.Effect<void>
   // Synchronous, because state.emit is (Threads section 1.2.2). The hub delivers what it enqueues in order.
   readonly event: (threadId: string, event: LiveEvent) => void
-  // Rule 34: a lifecycle event, delivered after every row its run committed before it.
-  readonly announce: (threadId: string, event: LiveEvent) => Effect.Effect<void>
+  // Rule 34: a lifecycle event, delivered after every row its run committed before it. When beforeStatus is set,
+  // delivery waits until the thread's next status row is drained (after settlement writes its error rows).
+  readonly announce: (threadId: string, event: LiveEvent, beforeStatus?: boolean) => Effect.Effect<void>
+  readonly flush: (threadId: string) => Effect.Effect<void>
 }
 
 const offline: LiveSink = {
@@ -45,6 +47,7 @@ const offline: LiveSink = {
   publish: () => Effect.void,
   event: () => undefined,
   announce: () => Effect.void,
+  flush: () => Effect.void,
 }
 
 export const LiveFrames = Context.Reference<LiveSink>("spindle/LiveFrames", { defaultValue: () => offline })
@@ -54,15 +57,24 @@ export const threadScreen = (threadId: string, live: ReadonlySet<string>, contex
   Effect.provideContext(effectiveSet(threadId, live), context)
 
 // Hooks sections 5.1 and 5.5: the tool lifecycle's events, sent whenever the thread is watched.
-export const publishEvent = (threadId: string, live: ReadonlySet<string>, eventType: string, data: unknown) =>
+export const publishEvent = (
+  threadId: string,
+  live: ReadonlySet<string>,
+  eventType: string,
+  data: unknown,
+  beforeStatus = false,
+) =>
   Effect.gen(function* () {
     const frames = yield* LiveFrames
     if (!frames.live) {
       return
     }
     const screen = threadScreen(threadId, live, yield* Effect.context<ScreenServices>())
-    yield* frames.announce(threadId, { eventType, data, timestamp: yield* nowMicros, screen })
+    yield* frames.announce(threadId, { eventType, data, timestamp: yield* nowMicros, screen }, beforeStatus)
   })
+
+export const flushEvents = (threadId: string) =>
+  Effect.flatMap(LiveFrames, (frames) => (frames.live ? frames.flush(threadId) : Effect.void))
 
 // Rule 36: one provider attempt's draft. Every draft a connection received ends there, with its stored record under its
 // id, or sent again as failed. stored is synchronous, so the store's commit and the draft's end are one step.
