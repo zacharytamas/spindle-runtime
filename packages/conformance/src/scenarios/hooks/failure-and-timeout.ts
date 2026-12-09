@@ -156,7 +156,10 @@ export const H15c: Scenario = {
         hook: "before_create_message",
         id: "recurse",
         execute: async (state, message) => {
-          const depth = message.content === "start" ? 0 : Number(message.content?.match(/^nested (\d+)$/u)?.[1] ?? 12)
+          const depth =
+            message.content === "start"
+              ? 0
+              : Number(message.content?.match(/^nested (?<depth>\d+)$/u)?.groups?.depth ?? 12)
           if (depth < 12) {
             await state.injectMessage({ role: "user", content: `nested ${depth + 1}` }).catch((error: Error) => {
               refused.push(`${error.name}: ${error.message}`)

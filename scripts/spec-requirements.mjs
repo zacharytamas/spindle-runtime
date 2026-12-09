@@ -20,11 +20,11 @@ const lockFile = path.join(conformance, "spec.lock.json")
 const requirementsFile = path.join(conformance, "requirements.json")
 const extrasFile = path.join(conformance, "requirements.extra.json")
 
-const KEYWORD = /\b(MUST NOT|MUST|SHOULD NOT|SHOULD|MAY)\b/u
-const LOWERCASE = /\b(must not|must|should not|should)\b/u
-const FENCE = /^\s*(```|~~~)/u
-const HEADING = /^#{1,6}\s+(.*)$/u
-const ITEM = /^\s*([-*]|\d+\.)\s+/u
+const KEYWORD = /\b(?<level>MUST NOT|MUST|SHOULD NOT|SHOULD|MAY)\b/u
+const LOWERCASE = /\b(?<level>must not|must|should not|should)\b/u
+const FENCE = /^\s*(?:```|~~~)/u
+const HEADING = /^#{1,6}\s+(?<title>.*)$/u
+const ITEM = /^\s*(?:[-*]|\d+\.)\s+/u
 
 const normalize = (text) => text.replaceAll(/\s+/gu, " ").replaceAll("**", "").trim()
 
@@ -47,7 +47,7 @@ const extract = (specDir) => {
       .split(path.sep)
       .join("/")
       .replace(/\.md$/u, "")
-      .replace(/^(specification|infrastructure|distribution|getting-started)\//u, "$1:")
+      .replace(/^(?<section>specification|infrastructure|distribution|getting-started)\//u, "$<section>:")
   const requirements = []
   for (const file of walk(specDir).toSorted()) {
     const page = slug(file)

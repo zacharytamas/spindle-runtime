@@ -500,7 +500,7 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
     hook: "before_create_message",
     id: "bounce_hook",
     execute: async (state, message) => {
-      const match = message.content?.match(/^bounce (\d+)$/u)
+      const match = message.content?.match(/^bounce (?<depth>\d+)$/u)
       if (match) {
         const depth = Number(match[1])
         if (depth < 12) {

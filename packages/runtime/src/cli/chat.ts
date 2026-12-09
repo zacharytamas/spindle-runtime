@@ -65,7 +65,7 @@ const formatLines = (message: Message, chat: Printing, reply: boolean) => {
     if (!text) {
       return [`${label} ok`]
     }
-    const preview = chat.fullResults ? text : text.replace(/^(.{200}).+$/su, "$1...")
+    const preview = chat.fullResults ? text : text.replace(/^(?<prefix>.{200}).+$/su, "$<prefix>...")
     return [`${label} ok: ${preview}`]
   }
   if (reply) {

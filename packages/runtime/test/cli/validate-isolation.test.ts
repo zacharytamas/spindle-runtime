@@ -16,7 +16,7 @@ const VALID = 'export default { description: "A valid tool", execute: async () =
 // A file whose top-level await settles after 200 ms. It keeps the load running while a timer of another file fires.
 const SLOW = `await new Promise((resolve) => setTimeout(resolve, 200))\n${VALID}`
 
-const SUMMARY = /^(\d+) errors?, (\d+) warnings?$/u
+const SUMMARY = /^(?<errors>\d+) errors?, (?<warnings>\d+) warnings?$/u
 
 const project = (files: Record<string, string>) =>
   Effect.gen(function* () {

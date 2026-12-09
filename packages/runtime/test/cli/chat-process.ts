@@ -94,7 +94,7 @@ export const prompt = (session: Session, n: number) =>
     Effect.sync(() => promptsIn(session.out()) === n && segments(session.out()).at(-1) === "> "),
   )
 
-const THREAD = /^spindle: thread ([0-9a-f-]{36})$/mu
+const THREAD = /^spindle: thread (?<id>[0-9a-f-]{36})$/mu
 
 export const threadOf = (session: Session) =>
   Effect.gen(function* () {

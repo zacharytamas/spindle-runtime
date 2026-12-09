@@ -77,12 +77,12 @@ const MEMBERS = new Set([
   "admit",
 ])
 
-const MEMBER = /^\s*(?:async\s+)?([\w$]+)\s*(?::|\()/u
+const MEMBER = /^\s*(?:async\s+)?(?<name>[\w$]+)\s*(?::|\()/u
 
 const DECLARATION = [
-  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+([\w$]+)/u,
-  /^\s*(?:get\s+)?([\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/u,
-  /^\s*(?:async\s+|get\s+)?([\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/u,
+  /^\s*(?:export\s+)?(?:const|let|function\*?|class)\s+(?<name>[\w$]+)/u,
+  /^\s*(?:get\s+)?(?<name>[\w$]+)\s*:\s*(?:async\s+)?(?:\(|Effect\.fn|[\w$]+\s*=>|function)/u,
+  /^\s*(?:async\s+|get\s+)?(?<name>[\w$]+)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/u,
 ]
 
 const isTypeOnly = (line: string) =>

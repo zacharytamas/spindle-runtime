@@ -21,7 +21,9 @@ export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] 
   const cli = yield* spindle(gate, ["serve", "--db", db, "--port", "0", ...flags, fixture], options)
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>
-    cli.err.map((line) => /^spindle: listening (http:\/\/127\.0\.0\.1:\d+)$/u.exec(line)?.[1]).find(Boolean)
+    cli.err
+      .map((line) => /^spindle: listening (?<url>http:\/\/127\.0\.0\.1:\d+)$/u.exec(line)?.groups?.url)
+      .find(Boolean)
   yield* until(
     "the ephemeral listening address or process exit",
     Effect.sync(() => address() !== undefined || exited.pollUnsafe() !== undefined),

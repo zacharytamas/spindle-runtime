@@ -43,7 +43,7 @@ export const decodeLedger = decode(Ledger, "ledger.json", { onExcessProperty: "e
 export const duplicateKeys = (json: string): string[] => {
   const duplicates: string[] = []
   const frames: { readonly path: string; readonly seen: Set<string>; last: string }[] = []
-  for (const [token, key, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/gu)) {
+  for (const [token, key, colon] of json.matchAll(/(?<key>"(?:[^"\\]|\\.)*")(?<colon>\s*:)?|[{}[\]]/gu)) {
     const frame = frames.at(-1)
     if (token === "{" || token === "[") {
       frames.push({ path: frame === undefined ? "" : `${frame.path}${frame.last}.`, seen: new Set(), last: "" })

@@ -243,7 +243,7 @@ export const T11: Scenario = {
             ["c"],
           ),
         )
-        expect(expired).toMatch(/^(HandleExpired|ExecutionEnded)$/u)
+        expect(expired).toMatch(/^(?:HandleExpired|ExecutionEnded)$/u)
       },
     )
   },

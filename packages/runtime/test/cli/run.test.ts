@@ -60,7 +60,7 @@ const run = (args: readonly string[], env: Record<string, string> = {}, fixture 
 
 const storedMessages = (filename: string, err: readonly string[]) =>
   Effect.gen(function* () {
-    const threadId = err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+    const threadId = err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
   }).pipe(Effect.provide(Layer.provide(settingsStores(filename), SqliteLive({ filename }))))
@@ -91,7 +91,7 @@ const billingThread = Effect.gen(function* () {
   const db = path.join(root, "run.db")
   const first = yield* run(["source", "-m", "Transfer", "--script", "@transfer.json", "--db", db], {}, root)
   expect(Exit.isSuccess(first.exit), first.err.join("\n")).toBe(true)
-  const id = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+  const id = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
   expect(id).not.toBe("")
   return { root, db, id }
 })
@@ -629,7 +629,7 @@ describe("spindle run", () => {
 
       const first = yield* run(["assistant", "-m", "hi", "--script", "@text-reply.json", "--db", db])
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
       expect(threadId).not.toBe("")
 
       // Persist an undeclared secret directly into thread_env on disk, then close the connection.
@@ -685,7 +685,7 @@ describe("spindle run", () => {
       yield* fs.writeFileString(reply, JSON.stringify({ responses: [{ text: `reply ${value}` }] }))
       const first = yield* run(["main", "-m", "hi", "--script", reply, "--db", db], {}, root)
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
       yield* query(db, "INSERT INTO thread_env (thread_id, name, sealed, type) VALUES (?, 'REGION', ?, 'text')", [
         threadId,
         sealedAt(threadId, "REGION", value),
@@ -870,7 +870,7 @@ describe("spindle run", () => {
         const first = yield* run(["capped", "-m", "m1", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(first.exit)).toBe(true)
         expect(first.err.at(-1)).toMatch(/^spindle: idle \(stop_on_response\) after 1 step, thread /u)
-        const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+        const threadId = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
         const second = yield* invoke("send", [threadId, "-m", "m2", "--script", "@reply.json", "--db", db], {}, "sides")
         expect(Exit.isSuccess(second.exit)).toBe(true)
         expect(second.err.at(-1)).toMatch(/^spindle: idle \(max_session_turns\) after 1 step, thread /u)
@@ -904,7 +904,7 @@ describe("spindle run", () => {
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-sides-" }), "queued.db")
       const first = yield* run(["capped", "-m", "m1", "--script", "@reply.json", "--db", db], {}, "sides")
       expect(Exit.isSuccess(first.exit)).toBe(true)
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
 
       const entered = gate()
       const release = gate()
@@ -1014,7 +1014,7 @@ describe("quality review, one open per command", () => {
       const path = yield* Path.Path
       const db = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "spindle-send-" }), "send.db")
       const first = yield* run(["assistant", "-m", "hello", "--script", "@text-reply.json", "--db", db])
-      const threadId = first.err.join("\n").match(/thread ([0-9a-f-]{36})/u)?.[1] ?? ""
+      const threadId = first.err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
       let opens = 0
       const counting = (statement: Statement.Statement<unknown>) =>
         Effect.sync(() => {

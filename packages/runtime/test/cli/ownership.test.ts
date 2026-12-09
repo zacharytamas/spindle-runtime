@@ -235,7 +235,7 @@ describe("spindle ownership across processes", () => {
           stored: yield* stored(db, thread),
           failed: code !== 0,
           lastLine: old.err.at(-1),
-          reportedAnOutcome: old.err.filter((line) => /^spindle: (idle|failed) \(/u.test(line)),
+          reportedAnOutcome: old.err.filter((line) => /^spindle: (?:idle|failed) \(/u.test(line)),
         }).toStrictEqual({
           outcomes: writes.slice(0, outcomes.length).map(refused),
           stored: before,

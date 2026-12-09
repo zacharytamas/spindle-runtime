@@ -291,7 +291,7 @@ export const DE05: Scenario = {
             expect(res).toEqual({ status: "success", result: "stamped-at-rest" })
             return { ...message, metadata: { ...message.metadata, tag: res.status === "success" ? res.result : "" } }
           }
-          const match = message.content?.match(/^rest-bounce (\d+)$/u)
+          const match = message.content?.match(/^rest-bounce (?<depth>\d+)$/u)
           if (match) {
             const depth = Number(match[1])
             if (depth < 12) {

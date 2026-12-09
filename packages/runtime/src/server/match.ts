@@ -17,7 +17,7 @@ export interface Route {
 const METHODS = new Set(["get", "post", "put", "patch", "delete"])
 
 const segmentOf = (text: string): Segment => {
-  const param = /^\[([^[\]/]+)\]$/u.exec(text)?.[1]
+  const param = /^\[(?<name>[^[\]/]+)\]$/u.exec(text)?.groups?.name
   return param === undefined ? { kind: "static", text } : { kind: "param", name: param }
 }
 

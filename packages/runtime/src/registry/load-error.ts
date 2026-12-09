@@ -45,7 +45,7 @@ export const describeImportFailure = (cause: unknown): string => {
 }
 
 // The definition helpers in @standardagents/spec, such as defineAgent, throw one "<path>: <message>" line per issue.
-const FIELD_LINE = /^([A-Za-z_$][\w$]*(?:\.[\w$]+|\[\d+\])*): (.+)$/u
+const FIELD_LINE = /^(?<field>[A-Za-z_$][\w$]*(?:\.[\w$]+|\[\d+\])*): (?<message>.+)$/u
 
 // defineAgent throws an ordinary Error with no issue payload. Check its origin before interpreting authored text.
 const fromDefineAgent = (cause: unknown) => {

@@ -430,7 +430,7 @@ export const O10: Scenario = {
       // After the terminate two refusals apply, and either one may come first.
       expect({ afterReturn, afterTerminate }).toEqual({
         afterReturn: "HandleExpired",
-        afterTerminate: expect.stringMatching(/^(HandleExpired|ThreadTerminated)$/u),
+        afterTerminate: expect.stringMatching(/^(?:HandleExpired|ThreadTerminated)$/u),
       })
       expect(await contents(session, thread)).toEqual(["first", "done"])
     })
@@ -481,7 +481,7 @@ export const O11: Scenario = {
         expect(await sent).toMatchObject({ status: "idle", reason: "stop_on_response" })
         const after = await peer.inspect(thread)
         expect({ outcome, first: after.messages[0]?.content, revision: after.revision }).toEqual({
-          outcome: expect.stringMatching(/^(HandleExpired|FlowEnded|ExecutionEnded)$/u),
+          outcome: expect.stringMatching(/^(?:HandleExpired|FlowEnded|ExecutionEnded)$/u),
           first: "A",
           revision: before.revision,
         })
@@ -532,7 +532,7 @@ export const O12: Scenario = {
         const before = await peer.inspect(thread)
         releaseCreate.release()
         const outcome = await submitted
-        expect(outcome).toMatch(/^(HandleExpired|FlowEnded|ThreadTerminated)$/u)
+        expect(outcome).toMatch(/^(?:HandleExpired|FlowEnded|ThreadTerminated)$/u)
         expect(await sent).toMatchObject({ status: "idle", reason: "aborted" })
         expect(await peer.inspect(thread)).toEqual(before)
         expect(await contents(peer, thread)).toEqual(["first", "done"])

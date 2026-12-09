@@ -35,7 +35,7 @@ const sparseIndexes = (table: "threads" | "queue", members: number) =>
     WHERE type='index' AND tbl_name=${table} AND sql IS NOT NULL`
       const names: string[] = []
       for (const index of schema) {
-        const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/iu)?.[1]
+        const predicate = index.sql.match(/\bWHERE\s+(?<predicate>[\s\S]+)$/iu)?.groups?.predicate
         if (!predicate) {
           continue
         }
@@ -154,7 +154,7 @@ it.effect("the production read visits no terminal child among 10,000 terminated 
           WHERE type='index' AND name IN ('threads_unstarted','queue_woken')`
         const counts: Record<string, number> = {}
         for (const index of schema) {
-          const predicate = index.sql.match(/\bWHERE\s+([\s\S]+)$/iu)?.[1] ?? "1"
+          const predicate = index.sql.match(/\bWHERE\s+(?<predicate>[\s\S]+)$/iu)?.groups?.predicate ?? "1"
           const table = index.name === "queue_woken" ? "queue" : "threads"
           const [row] = yield* sql.unsafe<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${predicate}`)
           counts[index.name] = row?.n ?? -1
