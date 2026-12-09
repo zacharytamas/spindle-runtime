@@ -50,6 +50,9 @@ export default defineConfig({
     // Off: two-argument .then(onFulfilled, onRejected) handles only the original promise's rejection without catching
     // throws from onFulfilled, which is intentional in request settlement, listener cleanup and test outcome helpers.
     "promise/prefer-catch": "off",
+    // Off: its name-based heuristic flags any parameter named `error` or `callback`, false-positiving on Effect
+    // catch/catchTag/tapError handlers, Promise .catch handlers, and the Callback class.
+    "promise/prefer-await-to-callbacks": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
