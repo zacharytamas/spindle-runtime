@@ -296,7 +296,9 @@ export const requestApp = (options: RequestOptions = {}) => {
       return yield* found.route.runtime === "thread"
         ? threadRead(thread)
         : found.route.runtime === "update"
-          ? threadUpdate(thread, bytes.value)
+          ? threadUpdate(thread.id, bytes.value).pipe(
+              Effect.catchTag("ThreadNotFound", () => Effect.fail(new Refused({ code: "thread_not_found" }))),
+            )
           : variables(request.method, thread.id, found.params.id ?? "", bytes.value)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)

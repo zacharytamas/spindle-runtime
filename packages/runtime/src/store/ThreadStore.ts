@@ -201,9 +201,12 @@ export const makeThreadStore = (db: Database) => {
       unyielding,
     ),
 
-    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one.
+    // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one. The answer is
+    // the row as written, so a handoff that changed it since it was read shows.
     setTags: Effect.fn("ThreadStore.setTags")(function* (threadId: string, tags: ReadonlyArray<string>) {
-      yield* sql`UPDATE threads SET tags = ${JSON.stringify(tags)} WHERE id = ${threadId}`
+      const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
+        WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
+      return toThread(yield* requireThread(threadId, rows))
     }, unyielding),
 
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {

@@ -103,15 +103,16 @@ export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, byte
 
 // Client API section 9 and design note rules 12, 13, and 21: tags are replaced, a terminated thread's included, and the
 // answer is projected with the thread's current secret set.
-export const threadUpdate = Effect.fnUntraced(function* (thread: Thread, bytes: Uint8Array) {
+export const threadUpdate = Effect.fnUntraced(function* (threadId: string, bytes: Uint8Array) {
   const { tags } = yield* updateBody(bytes)
+  // The row the update wrote, never the one admission read: a handoff while the body arrived changes agent_id.
+  const thread = yield* ThreadStore.use((store) => store.setTags(threadId, tags))
   const project = yield* publishable(thread)
-  yield* ThreadStore.use((store) => store.setTags(thread.id, tags))
   const body = {
     id: thread.id,
     agent_id: thread.agentId,
     user_id: thread.owner,
-    tags: tags.map(project.text),
+    tags: thread.tags.map(project.text),
     created_at: wholeSeconds(thread.createdAt),
   }
   return HttpServerResponse.jsonUnsafe(body, { status: 200 })

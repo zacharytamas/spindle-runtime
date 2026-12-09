@@ -93,6 +93,37 @@ describe("client thread update", () => {
     }).pipe(Effect.provide(appLayer())),
   )
 
+  it.effect("answers with the row the update wrote when a handoff lands while the body arrives", () =>
+    Effect.gen(function* () {
+      const { id, handle, headers } = yield* updating
+      const sql = yield* SqlClient
+      const pulled = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const tags = new TextEncoder().encode(JSON.stringify({ tags: ["after"] }))
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull: async (controller) => {
+            pulled.resolve()
+            await release.promise
+            controller.enqueue(tags)
+            controller.close()
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      const init = { method: "PATCH", headers, body: stream, duplex: "half" as const }
+      const pending = handle(new Request(`http://test/service/v1/threads/${id}`, init))
+      yield* Effect.promise(() => pulled.promise)
+      yield* sql`UPDATE threads SET agent_id='handed_off' WHERE id=${id}`
+      release.resolve()
+      const r = yield* Effect.promise(() => pending)
+      expect([r.status, yield* json(r)]).toEqual([
+        200,
+        expect.objectContaining({ id, agent_id: "handed_off", tags: ["after"] }),
+      ])
+    }).pipe(Effect.provide(appLayer())),
+  )
+
   it.effect("refuses a response whose stable identifier would redact", () =>
     Effect.gen(function* () {
       const { id, patch } = yield* updating
