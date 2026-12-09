@@ -1,5 +1,5 @@
 import { describe, expect } from "@effect/vitest"
-import { defineAgent, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { z } from "zod"
@@ -124,6 +124,42 @@ describe("live thread events", () => {
           data: { id: "job", name: "work", status: "success" },
         },
       ])
+    }),
+  )
+
+  streamTest(
+    "publishes each lifecycle event when its tool hook is invoked, before the hook returns",
+    Effect.gen(function* () {
+      const started = pause()
+      const done = pause()
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([
+          { toolCalls: [{ id: "job", name: "work", arguments: {} }] },
+          { text: "finished" },
+        ]),
+        tools: { work: defineTool({ description: "Does the work", execute: async () => ok("done") }) },
+        hooks: [
+          defineHook({ id: "on_started", hook: "tool_call_started", execute: started.wait }),
+          defineHook({ id: "on_done", hook: "tool_call_done", execute: done.wait }),
+        ],
+        prompt: { hooks: ["on_started", "on_done"] },
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          started.release()
+          done.release()
+        }),
+      )
+      const peer = yield* s.subscribe()
+      const sent = yield* s.post()
+      yield* started.entered
+      yield* through(peer, "tool_call_started while its hook runs", event("tool_call_started"))
+      started.release()
+      yield* done.entered
+      const before = yield* through(peer, "tool_call_done while its hook runs", event("tool_call_done"))
+      expect(before.at(-1)).toMatchObject({ data: { id: "job", name: "work", status: "success" } })
+      done.release()
+      expect(records(yield* transcript(peer, sent)).at(-1)?.data.content).toBe("finished")
     }),
   )
 

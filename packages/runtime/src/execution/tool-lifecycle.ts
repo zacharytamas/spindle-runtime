@@ -166,12 +166,13 @@ export const completeCall = (
     )
     yield* record("persist-results", `${call.id} ${stored.tool_status}`)
     yield* observe({ type: "message", message: stored })
-    // Hooks section 5.5: tool_call_done sees the result as the store holds it, after every hook and redaction.
+    // Hooks section 5.5: the event goes out as the hook is invoked, and the hook sees the result as the store holds it,
+    // after every hook and redaction.
+    yield* doneEvent(write, call, stored.tool_status)
     yield* observeHooks(hooks, "tool_call_done", [toolCall, resultOf(stored)], {
       cleanup: true,
       ...(done && { progress: done }),
     })
-    yield* doneEvent(write, call, stored.tool_status)
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
   })
