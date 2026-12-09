@@ -39,7 +39,18 @@ export const open = Effect.fn(function* (options: Options = {}, agentId = "assis
   )
   const base = `http://test${options.prefix ?? ""}/threads/`
   const send = (path: string, init?: RequestInit) => Effect.promise(() => handle(new Request(base + path, init)))
-  return { id, handle, send, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
+  // new Request resolves dot segments, which Node's request line keeps, so this one reports the target as written.
+  const raw = (path: string, init?: RequestInit) =>
+    Effect.promise(() => {
+      const url = `${base}${id}/${path}`
+      const request = new Request(url, init)
+      const field = (key: string | symbol) => {
+        const value: unknown = Reflect.get(request, key, request)
+        return typeof value === "function" ? value.bind(request) : value
+      }
+      return handle(new Proxy(request, { get: (_, key) => (key === "url" ? url : field(key)) }))
+    })
+  return { id, handle, send, raw, call: (path: string, init?: RequestInit) => send(`${id}/${path}`, init) }
 })
 
 export const credential = Effect.gen(function* () {

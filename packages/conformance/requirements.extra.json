@@ -2204,5 +2204,41 @@
     "section": "5. Listing Agents",
     "level": "MUST",
     "text": "The caller's **creatable set** is every agent for which the caller may create a thread (§6). Of a [packed](/0.2.0/distribution/packaging) package's agents, only its entry agents are in it. A non-primary agent is in it."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "11. Reading Messages",
+    "level": "MUST",
+    "text": "| `limit` | `100` | Maximum number of messages returned |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "11. Reading Messages",
+    "level": "MUST",
+    "text": "| `offset` | `0` | Number of messages skipped from the start of the selection |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "11. Reading Messages",
+    "level": "MUST",
+    "text": "| `order` | `desc` | `desc` selects from the newest message backwards. `asc` selects from the oldest message forwards |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "11. Reading Messages",
+    "level": "MUST",
+    "text": "| `includeSilent` | `false` | `true` includes [silent](/0.2.0/specification/threads/messages#32-presentation-silent) messages. Any other value is `false` |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "11. Reading Messages",
+    "level": "MUST",
+    "text": "| `depth` | `0` | Maximum message depth included |"
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "14. Reading a File",
+    "level": "MUST",
+    "text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
   }
 ]

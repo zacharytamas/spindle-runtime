@@ -105,11 +105,15 @@ export const json = (field: string, value: unknown): Effect.Effect<string, Value
 export const first = <A, E>(rows: ReadonlyArray<A>, missing: () => E): Effect.Effect<A, E> =>
   rows[0] === undefined ? Effect.fail(missing()) : Effect.succeed(rows[0])
 
+// Client API design note decision 3 amends M1-6 decision 9 for the client's message delete alone: an external delete
+// commits on a terminated thread. A handle's delete, an update, and a value write stay refused.
+export type Operation = "insert" | "delete"
+
 export const authorize = (
   threadId: string,
   row: { flow_id: string | null; terminated_at: number | null },
   origin: WriteOrigin,
-  operation?: "insert",
+  operation?: Operation,
 ) => {
   const flowId = originFlow(origin)
   if (flowId !== null && row.flow_id !== flowId)
@@ -121,7 +125,8 @@ export const authorize = (
   if (origin.kind === "handle" && origin.expired()) return new HandleExpired()
   if (
     row.terminated_at !== null &&
-    !(operation === "insert" && origin.kind === "handle" && origin.terminated === row.terminated_at)
+    !(operation === "insert" && origin.kind === "handle" && origin.terminated === row.terminated_at) &&
+    !(operation === "delete" && origin.kind === "external")
   )
     return new ThreadTerminated({ threadId, terminated: row.terminated_at })
 }
@@ -216,7 +221,7 @@ export const database = (sql: SqlClient) => {
     threadId: string,
     row: { flow_id: string | null; terminated_at: number | null },
     origin: WriteOrigin,
-    operation?: "insert",
+    operation?: Operation,
   ) =>
     Effect.gen(function* () {
       const refusal = authorize(threadId, row, origin, operation)

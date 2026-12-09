@@ -2,8 +2,18 @@ import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from 
 import { Context, Effect, Option, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
-import { type Database, first, fullSetOf, json, pendingIn, refuseHeld, unyielding } from "#runtime/store/database.ts"
+import {
+  type Database,
+  first,
+  fullSetOf,
+  json,
+  type Operation,
+  pendingIn,
+  refuseHeld,
+  unyielding,
+} from "#runtime/store/database.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
+import { messagePages } from "#runtime/store/message-pages.ts"
 import {
   CallerHasOpenCalls,
   type IdentifiedMessage,
@@ -35,11 +45,11 @@ export const makeMessageStore = (db: Database) => {
     Effect.map(sql`SELECT 1 FROM messages WHERE id = ${id}`, (rows) => rows.length > 0)
   const revision = (threadId: string) => Effect.map(selectRun(threadId), (row) => row.revision)
 
-  const guardWrite = (threadId: string, origin: WriteOrigin) =>
+  const guardWrite = (threadId: string, origin: WriteOrigin, operation?: Operation) =>
     Effect.gen(function* () {
       const [row] = yield* runRows(threadId)
       if (row) {
-        const refusal = yield* fence(threadId, row, origin)
+        const refusal = yield* fence(threadId, row, origin, operation)
         if (refusal) return yield* refusal
       }
       return row
@@ -255,7 +265,7 @@ export const makeMessageStore = (db: Database) => {
 
     deleteMessage: Effect.fn("MessageStore.deleteMessage")(
       function* (threadId: string, messageId: string, origin: WriteOrigin) {
-        const run = yield* guardWrite(threadId, origin)
+        const run = yield* guardWrite(threadId, origin, "delete")
         // Design note rule C36: a crossing's message id is an identifier.
         yield* refuseHeld(sql, origin, Effect.succeed([messageId]))
         const [active] = yield* sql<{ seq: number; tool_calls: string }>`
@@ -285,12 +295,15 @@ export const makeMessageStore = (db: Database) => {
                   AND CASE WHEN json_each.type = 'object' THEN json_extract(json_each.value, '$.id') END = result.tool_call_id)`
         }
         // R4: a deadline can pass during the scan and the deletes, so the origin is checked again last, before the commit.
-        yield* guardWrite(threadId, origin)
+        yield* guardWrite(threadId, origin, "delete")
         return true
       },
       sql.withTransaction,
       unyielding,
     ),
+
+    // Client API section 11: a page in created_at order.
+    page: messagePages(db),
 
     revision: Effect.fn("MessageStore.revision")(revision, unyielding),
 
