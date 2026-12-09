@@ -37,6 +37,16 @@ export const leases = Effect.fn(function* (db: string) {
   return schema.length ? yield* query(db, "SELECT * FROM server_lease") : []
 })
 
+// Waits for a gate file that the child writes, and fails with its output when the child exits first.
+export const atGate = Effect.fn(function* (child: Child, file: string) {
+  const exited = yield* Effect.forkScoped(child.exit)
+  yield* until(
+    file,
+    Effect.map(exists(file), (ready) => ready || exited.pollUnsafe() !== undefined),
+  )
+  expect(yield* exists(file), child.err.join("\n")).toBe(true)
+})
+
 export const servingOrExited = Effect.fn(function* (cli: Child) {
   const exited = yield* Effect.forkScoped(cli.exit)
   const address = () =>

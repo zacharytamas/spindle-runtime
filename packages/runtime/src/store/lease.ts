@@ -5,7 +5,8 @@ import { nowMicros } from "#runtime/store/database.ts"
 import type { Holder } from "#runtime/store/model.ts"
 
 // Client API design note rules 1 to 3: the serving process's lease on its database. Every check here runs inside its
-// caller's write transaction, so the check and the write that follows commit together. leftBehind only reads.
+// caller's write transaction, so the check and the write that follows commit together. unsettledRuns and leftBehind only
+// read.
 
 // Rule 1: set by serve while it builds its supervisor, so that supervisor's holder takes the lease.
 export const Serving = Context.Reference<boolean>("spindle/Serving", { defaultValue: () => false })
@@ -64,19 +65,21 @@ export const refuseServe = (sql: SqlClient) =>
       if (pid > 0 && pid !== processId && (yield* processAlive(pid))) return yield* new DatabaseHeld({ pid })
   })
 
-// Fix round 1, finding 2: what a server's shutdown left on disk, read after its supervisor closed. A writer that holds
-// the database past the busy timeout keeps out the settlements and the holder deletion, and with it the lease's.
+// M5-2 fix round 2: the runs a server's holder still claims, read just before that holder's release. The server's live
+// lease keeps every other process from settling them, so each one found is a run whose settlement did not commit.
+export const unsettledRuns = (sql: SqlClient, holderId: string) =>
+  Effect.map(
+    sql<{ id: string }>`SELECT id FROM threads WHERE run_state = 'running' AND holder_id = ${holderId} ORDER BY id`,
+    (threads) => threads.map((thread) => `its run on thread ${thread.id} did not settle`),
+  )
+
+// Fix round 1, finding 2: the rows a server's shutdown left, read after its supervisor closed. A writer that holds the
+// database past the busy timeout keeps out the holder deletion, and with it the lease's.
 export const leftBehind = (sql: SqlClient, holderId: string) =>
   Effect.gen(function* () {
-    const threads = yield* sql<{ id: string }>`SELECT id FROM threads
-      WHERE run_state = 'running' AND holder_id = ${holderId} ORDER BY id`
     const holder = yield* sql`SELECT 1 FROM holders WHERE id = ${holderId}`
     const lease = yield* sql`SELECT 1 FROM server_lease WHERE holder_id = ${holderId}`
-    return [
-      ...threads.map((thread) => `thread ${thread.id} reads running`),
-      ...(holder.length ? ["its holder row remains"] : []),
-      ...(lease.length ? ["its lease remains"] : []),
-    ]
+    return [...(holder.length ? ["its holder row remains"] : []), ...(lease.length ? ["its lease remains"] : [])]
   })
 
 // Rule 3: serve's lease replaces a dead one in the transaction that checked it. It references its holder row, so the

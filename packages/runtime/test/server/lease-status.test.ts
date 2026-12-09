@@ -1,7 +1,7 @@
 import { describe, expect } from "@effect/vitest"
 import { Effect } from "effect"
-import { type Child, exists, query, spindle, stored, touch, until } from "#runtime/test/cli/processes.ts"
-import { heldSend, leaseTest, serveArgs } from "#runtime/test/server/lease-fixtures.ts"
+import { exists, query, spindle, stored, touch } from "#runtime/test/cli/processes.ts"
+import { atGate, heldSend, leaseTest, serveArgs } from "#runtime/test/server/lease-fixtures.ts"
 import { seed } from "#runtime/test/server/live.ts"
 
 const preload = decodeURIComponent(
@@ -10,14 +10,6 @@ const preload = decodeURIComponent(
 const options = (thread: string, mode: string) => ({
   preload,
   env: { SPINDLE_LEASE_THREAD: thread, SPINDLE_LEASE_GATE: mode },
-})
-const atGate = Effect.fn(function* (child: Child, file: string) {
-  const exited = yield* Effect.forkScoped(child.exit)
-  yield* until(
-    file,
-    Effect.map(exists(file), (ready) => ready || exited.pollUnsafe() !== undefined),
-  )
-  expect(yield* exists(file), child.err.join("\n")).toBe(true)
 })
 
 describe("status repair", () => {
