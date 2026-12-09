@@ -1,8 +1,9 @@
 import type { ControllerContext } from "@standardagents/spec"
+import { Data } from "effect"
 
 // Server design note rule 19: a controller's return converts once. A Response is sent as returned. Text, a byte stream,
 // nothing, and any other value each get their own status and type. A value with no JSON text is the endpoint's failure.
-class NotConvertible extends Error {}
+class NotConvertible extends Data.TaggedError("NotConvertible") {}
 
 export const converted = (value: unknown): Response => {
   if (value instanceof Response) {

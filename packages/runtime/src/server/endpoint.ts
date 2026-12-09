@@ -1,5 +1,5 @@
 import type { ThreadEndpointAuth } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -21,7 +21,7 @@ export interface Invocation {
   readonly token: Callback
 }
 
-class NotResponse extends Error {}
+class NotResponse extends Data.TaggedError("NotResponse") {}
 
 const asResponse = (value: unknown) => {
   if (value instanceof Response) {

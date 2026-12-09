@@ -106,7 +106,9 @@ describe("an interrupted hook", () => {
 })
 
 describe("an attachment with a throwing size getter", () => {
-  class AttachmentError extends Error {}
+  class AttachmentError extends Error {
+    override readonly name = "AttachmentError"
+  }
   const failure = new AttachmentError("unavailable size")
   const file = {
     type: "file" as const,

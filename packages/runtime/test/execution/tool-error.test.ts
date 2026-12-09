@@ -6,6 +6,7 @@ import { spindleDriver } from "#runtime/test/spindle-driver.ts"
 
 test("stores a tool error and runs its sibling when reading the thrown Error's message throws", async () => {
   class UnreadableError extends Error {
+    override readonly name = "UnreadableError"
     override get message(): string {
       throw new Error("message getter failed")
     }
