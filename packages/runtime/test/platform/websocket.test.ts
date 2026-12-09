@@ -112,10 +112,16 @@ const live = <A, E>(name: string, body: Effect.Effect<A, E, Services>, skip = fa
 
 describe("a WebSocket served through HttpServerLive", () => {
   live(
-    "upgrades, and the reader reads a text frame as a string",
+    "upgrades without compression, and the reader reads a text frame as a string",
     Effect.gen(function* () {
       const { port } = yield* serve()
-      yield* echoes(yield* upgrade(port), "hi")
+      const peer = yield* connect(port)
+      // The handshake offers permessage-deflate, and rule 29 turns it down.
+      yield* peer.write(handshake("/"))
+      const head = yield* peer.next()
+      expect(head).toMatchObject({ op: "head", head: expect.stringMatching(/^HTTP\/1\.1 101 /) })
+      expect(head.op === "head" && head.head.toLowerCase()).not.toContain("sec-websocket-extensions")
+      yield* echoes(peer, "hi")
     }),
   )
 

@@ -78,9 +78,10 @@ export const connect = Effect.fn(function* (serverPort: number) {
   } satisfies Peer
 })
 
+// It offers permessage-deflate, as browsers do, which client API rule 29 has the server decline.
 export const handshake = (path: string) => {
   const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
-  return `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`
+  return `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n\r\n`
 }
 
 // Connects and completes the handshake, or dies with the head the server answered.
