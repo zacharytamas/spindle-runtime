@@ -170,6 +170,7 @@ for (const kind of ["create", "handoff"] as const) {
   it.effect(`B10 C42: an abort retains the direct claim until the ${kind} requiredSchema settles`, () => {
     const entered = gate()
     const release = gate()
+    let armed = false
     const { setup } = treeSetup()
     const agents = (setup.agents ?? []).map((a) =>
       a.name === "asker"
@@ -183,6 +184,8 @@ for (const kind of ["create", "handoff"] as const) {
         ? definePrompt({
             ...p,
             requiredSchema: z.object({}).refine(async () => {
+              // Startup checks {} with this schema once, before the test arms its gate (Client API design note rule 15).
+              if (!armed) return true
               entered.release()
               await release.opened
               return true
@@ -191,6 +194,7 @@ for (const kind of ["create", "handoff"] as const) {
         : p,
     )
     return Effect.gen(function* () {
+      armed = true
       const { ref, live } = yield* family
       const result = live.invokeTool(
         kind === "create" ? "subagent_create" : "auditRecipient",
