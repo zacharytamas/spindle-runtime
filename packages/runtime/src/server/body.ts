@@ -3,7 +3,7 @@ import { Data, Effect, Schema } from "effect"
 // Client API design note rule 9: a route that takes a body decodes it as UTF-8 JSON with one Effect Schema per request
 // type, and anything else answers 400 (Client API section 3.2 item 1). An unknown member is ignored, since section 1 item
 // 3 only permits extensions. The refusal carries no detail, so no answer echoes what the caller sent.
-export class InvalidBody extends Data.TaggedError("InvalidBody") {}
+class InvalidBody extends Data.TaggedError("InvalidBody") {}
 
 // fatal: a malformed sequence is refused, never read as U+FFFD into otherwise valid input.
 const utf8 = new TextDecoder("utf-8", { fatal: true })
