@@ -372,6 +372,10 @@ const stream = (
       Effect.gen(function* () {
         const caller = yield* streamCaller(request, found.url, streams)
         const { thread } = yield* admit(found.route, found.threadId, caller, policy)
+        // Client API design note rule 26 (B1): a marked thread opens no stream.
+        if (thread.deletingAt !== null) {
+          return yield* new Refused({ code: "thread_not_found" })
+        }
         if (caller !== null) {
           slot.hash = caller.hash
         }
@@ -384,6 +388,9 @@ const stream = (
     }
     if (slot.revoked) {
       return yield* new Refused({ code: "unauthenticated" })
+    }
+    if (slot.fenced) {
+      return yield* new Refused({ code: "thread_not_found" })
     }
     return yield* runStream(request, slot, initial.value)
   }).pipe(Effect.ensuring(Effect.sync(() => streams.release(slot))))
