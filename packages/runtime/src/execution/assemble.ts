@@ -180,11 +180,11 @@ export const renderSystemPrompt = Effect.fn("renderSystemPrompt")(function* (
                   ? value
                   : yield* Effect.try({
                       try: () => {
-                        const text = JSON.stringify(value)
-                        if (text === undefined) {
+                        const serialized = JSON.stringify(value)
+                        if (serialized === undefined) {
                           throw new TypeError()
                         }
-                        return text
+                        return serialized
                       },
                       catch: () =>
                         new SetupError({
@@ -915,7 +915,7 @@ const requestHistory = Effect.fnUntraced(
     const mapped = filtered.map((message, index) => {
       let row = rows[index]
       if (row?.message.id !== message.id) {
-        byId ??= new Map(rows.map((row) => [row.message.id, row]))
+        byId ??= new Map(rows.map((entry) => [entry.message.id, entry]))
         const stored = byId.get(message.id)
         // A caller renamed in place keeps its sequence. A copy alongside the original is new.
         if (!stored && row && message.tool_calls != null && sameButId(row.message, message)) {

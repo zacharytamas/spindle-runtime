@@ -70,20 +70,20 @@ const answerWaits =
     childId: string,
     released: Released,
     facts: UpwardFacts | undefined,
-    text: string,
+    summary: string,
     secrets: ReadonlySet<string>,
     files: CloseFiles,
   ) => {
     const wait = waits(sql)
     const redact = (value: string) => redactor(secrets)(stored(value))
     if (released.session.kind !== "close") {
-      return wait.answerPending(childId, redact(text))
+      return wait.answerPending(childId, redact(summary))
     }
     if (released.sessionId === null) {
       return Effect.void
     }
     const { cause, outcome } = released.session
-    const result = redact(answerText(cause, facts, text, files.note))
+    const result = redact(answerText(cause, facts, summary, files.note))
     return wait.answerSession(childId, released.sessionId, { outcome, result, attachments: files.refs })
   }
 
@@ -187,8 +187,8 @@ export const upward = (db: Database) => {
       }
       const secrets = yield* classifiedAt(sql, childId, facts?.secrets ?? { values: new Set(), names: new Set() })
       const files = yield* resultFiles(sql, childId, parent, released, facts)
-      const text = yield* message(childId, released, facts, files.note)
-      yield* answer(childId, released, facts, text, secrets, files)
+      const summary = yield* message(childId, released, facts, files.note)
+      yield* answer(childId, released, facts, summary, secrets, files)
       // Rule 42: only stopSession records a label and a notification, and only its own close writes them.
       const own =
         released.session.kind === "close" && released.session.cause === "state_stop_session" ? facts : undefined
@@ -205,7 +205,7 @@ export const upward = (db: Database) => {
         delivered = true
       }
       if (parent.parent_communication === "implicit") {
-        yield* entry(parent, childId, text, secrets, now, files.refs)
+        yield* entry(parent, childId, summary, secrets, now, files.refs)
         delivered = true
       }
       if (delivered) {

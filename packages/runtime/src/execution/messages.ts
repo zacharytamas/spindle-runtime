@@ -306,14 +306,14 @@ export const commitMessage = Effect.fn("commitMessage")(function* (
   }
   // Rules 20 and 21: a refusal rolls the insert back. A tool result is stored again by refusedResult's rule until the
   // store takes it. Each round drops a reference, and no hook runs again. Any other message fails with the refusal.
-  const attempt = (id: string, stored: Message, pending: readonly PendingFile[]): ReturnType<typeof insert> =>
-    insert(id, stored, pending).pipe(
+  const attempt = (messageId: string, stored: Message, pending: readonly PendingFile[]): ReturnType<typeof insert> =>
+    insert(messageId, stored, pending).pipe(
       Effect.catchTag("FileRefused", (error) => {
         const retry = refusedResult(stored, pending, error, redact)
-        return retry === undefined ? Effect.fail(error) : attempt(id, retry, [])
+        return retry === undefined ? Effect.fail(error) : attempt(messageId, retry, [])
       }),
     )
-  const insertOnce = (id: string) => attempt(id, message, files)
+  const insertOnce = (messageId: string) => attempt(messageId, message, files)
   // A nested write can take a checked id. Retry the insert once without replaying a hook's side effects.
   const storeMessage = insertOnce(id).pipe(
     Effect.catchTag("MessageIdTaken", (error) => {

@@ -265,8 +265,8 @@ const crossingReads = ({ sql, threadRows, selectRun, fence }: Database) => {
           return yield* fence(receiver, yield* selectRun(receiver), origin)
         })
         const refusal = Effect.gen(function* () {
-          const held = yield* fence(source, yield* selectRun(source), producer)
-          return held ?? (copies ? yield* writable : undefined)
+          const blocked = yield* fence(source, yield* selectRun(source), producer)
+          return blocked ?? (copies ? yield* writable : undefined)
         })
         const receive = Effect.gen(function* () {
           copies = true
@@ -463,7 +463,7 @@ const admissions = (db: Database) => {
       const policy =
         typeof admission === "function"
           ? yield* admission(yield* fullSetOf(sql, origin))
-          : { entry: admission, files: given, redact: (text: string) => text }
+          : { entry: admission, files: given, redact: (value: string) => value }
       const { entry, files, redact } = yield* crossedEntry(sql, policy, threadId)
       // Rule 23: the new files of a queued message commit with its queue row, which holds only their references.
       let admitted = entry
@@ -551,9 +551,9 @@ export const makeRunStore = (db: Database) => {
   // Ownership decision 4 and review R9: a wait's answer repairs its call with the text the parent's own classification
   // leaves, as a normal insert redacts with the parent's live set. A settlement without a run reads the thread's rows,
   // classified with the names the parent declared secret when it inserted the wait (recheck blocker 1).
-  const repaired = (threadId: string, flowId: string, seq: number, callId: string, cascade: boolean) =>
+  const repaired = (threadId: string, flowId: string, seq: number, callId: string, cascading: boolean) =>
     Effect.gen(function* () {
-      const repair = yield* wait.repair(flowId, seq, callId, cascade)
+      const repair = yield* wait.repair(flowId, seq, callId, cascading)
       if (repair?.content == null) {
         return repair
       }
@@ -923,7 +923,7 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
     isQueued: (threadId: string, seq: number) =>
-      Effect.map(queueDisposition(threadId, seq), (disposition) => disposition === "pending"),
+      Effect.map(queueDisposition(threadId, seq), (state) => state === "pending"),
 
     failedDeliveries: Effect.fn("RunStore.failedDeliveries")(
       (threadId: string) => sql<Pick<QueueRow, "kind" | "queued_at"> & { seq: string }>`

@@ -109,7 +109,7 @@ const checkDisclosures = (registry: Registry["Service"], issues: Issue[]) => {
   }
 }
 
-const order = (issue: Issue) => `${issue.file}\u0000${issue.path}\u0000${issue.code}`
+const order = (entry: Issue) => `${entry.file}\u0000${entry.path}\u0000${entry.code}`
 
 export const validate = Effect.map(Registry, (registry): Validation => {
   const issues = [...registry.issues]

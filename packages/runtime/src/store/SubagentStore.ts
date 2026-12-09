@@ -418,14 +418,15 @@ export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes
 // it in the settlement's transaction, and setStatus in its own.
-export const writeStatusText = (sql: SqlClient) => (reference: string, text: string, secrets: ReadonlySet<string>) =>
-  sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(text))} WHERE reference = ${reference}`
+export const writeStatusText =
+  (sql: SqlClient) => (reference: string, statusText: string, secrets: ReadonlySet<string>) =>
+    sql`UPDATE subagents SET status_text = ${redactor(secrets)(stored(statusText))} WHERE reference = ${reference}`
 
 // Finding 10: a standalone setStatus commits when it is called, fenced on the caller's own origin first and again last,
 // so a handle that expires while the transaction waits writes nothing.
 const setStatusText = ({ sql, selectRun, fence }: Database) =>
   Effect.fn("SubagentStore.setStatusText")(
-    function* (threadId: string, text: string, origin: WriteOrigin, secrets: ChildSecrets) {
+    function* (threadId: string, statusText: string, origin: WriteOrigin, secrets: ChildSecrets) {
       const row = yield* selectRun(threadId)
       const refusal = yield* fence(threadId, row, origin)
       if (refusal) {
@@ -433,7 +434,7 @@ const setStatusText = ({ sql, selectRun, fence }: Database) =>
       }
       // Rule C25: through a relayed handle, the full set of the crossing (rule C36).
       const known = (yield* fullSetOf(sql, origin)) ?? (yield* classifiedAt(sql, threadId, secrets))
-      yield* writeStatusText(sql)(threadId, text, known)
+      yield* writeStatusText(sql)(threadId, statusText, known)
       const late = yield* fence(threadId, row, origin)
       if (late) {
         return yield* late

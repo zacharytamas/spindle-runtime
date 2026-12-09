@@ -40,7 +40,7 @@ const read = <A>(path: string, get: () => A): A => {
 
 // Builds the text from the same reads that validate it, so a value that changes between the check and
 // the write cannot reach the database. JSON.stringify would drop or rewrite the values rejected here.
-export const toJson = (value: unknown): string | NotJson => {
+export const toJson = (root: unknown): string | NotJson => {
   const ancestors = new Set<object>()
   const write = (value: unknown, path: string): string => {
     switch (typeof value) {
@@ -114,7 +114,7 @@ export const toJson = (value: unknown): string | NotJson => {
     }
   }
   try {
-    return write(value, "$")
+    return write(root, "$")
   } catch (error) {
     if (error instanceof Found) {
       return { path: error.path, found: error.found }

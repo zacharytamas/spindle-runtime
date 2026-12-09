@@ -175,14 +175,14 @@ const acceptUpdate = (returned: unknown, current: Record<string, unknown>) => {
     return INVALID
   }
   const patch = { ...value, ...(metadata === undefined ? {} : { metadata }) }
-  for (const [key, value] of Object.entries(patch)) {
-    if (key === "content" && (value === undefined || typeof value === "string")) {
+  for (const [key, field] of Object.entries(patch)) {
+    if (key === "content" && (field === undefined || typeof field === "string")) {
       continue
     }
     if (key === "metadata") {
       continue
     }
-    if (Object.hasOwn(current, key) && current[key] === value) {
+    if (Object.hasOwn(current, key) && current[key] === field) {
       continue
     }
     return INVALID

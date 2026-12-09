@@ -47,26 +47,26 @@ export const newFile = (
   if (!Predicate.isObject(value)) {
     return undefined
   }
-  const { name, mimeType, data, width, height } = value
-  if (typeof name !== "string" || typeof data !== "string") {
+  const { name: fileName, mimeType, data, width, height } = value
+  if (typeof fileName !== "string" || typeof data !== "string") {
     return undefined
   }
-  const refused = (problem: string) => Result.fail({ name, problem })
+  const refused = (problem: string) => Result.fail({ name: fileName, problem })
   if (typeof mimeType !== "string") {
-    return refused(`the new file ${name} has no string mimeType`)
+    return refused(`the new file ${fileName} has no string mimeType`)
   }
   if (!isCount(width) || !isCount(height)) {
-    return refused(`the width and height of the new file ${name} are not whole numbers`)
+    return refused(`the width and height of the new file ${fileName} are not whole numbers`)
   }
   const decoded = Base64.decode(data)
   if (Result.isFailure(decoded)) {
-    return refused(`the data of the new file ${name} is not valid base64 (${decoded.failure.message})`)
+    return refused(`the data of the new file ${fileName} is not valid base64 (${decoded.failure.message})`)
   }
   return Result.succeed({
     path: `/attachments/${crypto.randomUUID()}` as FilePath,
     bytes: decoded.success,
     mimeType,
-    name,
+    name: fileName,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   })
@@ -332,7 +332,7 @@ const checkedRefs = (db: Database) => {
     threadId: string,
     refs: readonly AttachmentRef[],
     pending: readonly PendingFile[],
-    { stored = [], redact }: RefWriter,
+    { stored: storedRefs = [], redact }: RefWriter,
   ) =>
     Effect.gen(function* () {
       const holdsSecret = (path: string) => redact(path) !== path
@@ -340,7 +340,7 @@ const checkedRefs = (db: Database) => {
       const planned: { readonly ref: AttachmentRef; readonly carried: boolean; readonly path?: FilePath }[] = []
       const dropped: string[] = []
       // Fix rule F3: each stored reference exempts at most one identical reference, so a copy of it is new.
-      const unclaimed = [...stored]
+      const unclaimed = [...storedRefs]
       for (const ref of refs) {
         const claimed = unclaimed.findIndex((prior) => Equal.equals(prior, ref))
         const carried = claimed !== -1
@@ -599,12 +599,12 @@ const storedRef = (path: FilePath, row: FileRow | undefined) => {
   if (row.is_directory === 1 || row.content_id === null) {
     return refuse(path, "is a directory, so it cannot be attached")
   }
-  const { name, mimeType, size, width, height } = toFileRecord(row)
+  const { name: fileName, mimeType, size, width, height } = toFileRecord(row)
   return Effect.succeed({
     type: "file",
     id: row.content_id,
     path,
-    name,
+    name: fileName,
     mimeType,
     size,
     ...(width !== undefined && { width }),

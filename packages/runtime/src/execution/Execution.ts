@@ -423,8 +423,8 @@ export class Execution {
               atCap: this.steps >= stepCap,
               closing: end.status === "failed" ? CLOSING.failed : CLOSING.aborted,
               ...this.#sessionFacts(end),
-              served: (threadId, flowId) => {
-                served.push({ threadId, flowId })
+              served: (childId, flowId) => {
+                served.push({ threadId: childId, flowId })
               },
             },
           )

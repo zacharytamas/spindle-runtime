@@ -50,9 +50,9 @@ export const liveEnv = (name: string) => Effect.flatMap(live(name), Effect.fromR
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
 
 // A definition's getter is module code, and one that throws holds no name. The validator reports it.
-const tolerant = <A>(read: () => A, otherwise: A) => {
+const tolerant = <A>(probe: () => A, otherwise: A) => {
   try {
-    return read()
+    return probe()
   } catch {
     return otherwise
   }

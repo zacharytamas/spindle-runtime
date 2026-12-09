@@ -419,11 +419,11 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
 export const relayedInvoke = (
   authority: Authority,
   direct: (call: Call, name: string, args: Record<string, unknown>) => ReturnType<ThreadControl["direct"]>,
-  name: unknown,
+  rawName: unknown,
   input: unknown,
   run: Runner,
 ): Promise<ToolResult> => {
-  const taken = takeCall(name, input, authority.secrets)
+  const taken = takeCall(rawName, input, authority.secrets)
   const release = pendingOn(authority.chain, crossedLabel(authority.target.id))
   const work = Effect.gen(function* () {
     const { name, args } = yield* Effect.fromResult(taken)

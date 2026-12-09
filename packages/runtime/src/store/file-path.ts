@@ -111,8 +111,10 @@ const piece = (token: string): string => {
     const negated = token[1] === "!" || token[1] === "^"
     const members = token
       .slice(negated ? 2 : 1, -1)
-      .replaceAll(bracketMember, (found, name: keyof typeof posixClasses | undefined, escaped: string | undefined) =>
-        name === undefined ? (escaped ?? found).replace(classSyntax, "\\$&") : posixClasses[name],
+      .replaceAll(
+        bracketMember,
+        (found, className: keyof typeof posixClasses | undefined, escaped: string | undefined) =>
+          className === undefined ? (escaped ?? found).replace(classSyntax, "\\$&") : posixClasses[className],
       )
     return `(?!/)[${negated ? "^" : ""}${members}]`
   }

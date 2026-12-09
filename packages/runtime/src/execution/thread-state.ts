@@ -625,11 +625,11 @@ function environment(
       }
       const found = await read(
         Effect.flatMap(classified, (known) =>
-          Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (found) => {
-            if (found?.secret) {
-              recordSecret(known.secrets.values, found.fromInstance ? `instance:${name}` : name, found.value)
+          Effect.map(lookupEnv(known.scope, name, known.secrets, origin), (entry) => {
+            if (entry?.secret) {
+              recordSecret(known.secrets.values, entry.fromInstance ? `instance:${name}` : name, entry.value)
             }
-            return found
+            return entry
           }),
         ),
       )

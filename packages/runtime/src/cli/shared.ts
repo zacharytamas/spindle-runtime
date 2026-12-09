@@ -377,9 +377,9 @@ const ownerSides = (owner: Parameters<typeof prepareSides>[0], stored: Thread | 
 export const definitionErrors = (root: string) =>
   Effect.gen(function* () {
     const { issues } = yield* validate
-    const errors = issues.filter((issue) => issue.severity === "error")
-    for (const issue of errors) {
-      yield* Console.error(`${issue.code} ${issue.file}${issue.path === "" ? "" : `:${issue.path}`} ${issue.message}`)
+    const errors = issues.filter((entry) => entry.severity === "error")
+    for (const entry of errors) {
+      yield* Console.error(`${entry.code} ${entry.file}${entry.path === "" ? "" : `:${entry.path}`} ${entry.message}`)
     }
     if (errors.length) {
       return yield* fail(`${root} has ${plural(errors.length, "definition error")}`)

@@ -249,8 +249,8 @@ const checkHandoffSurface = (at: Site, agent: Shape, sideKey: string, prompt: De
 }
 
 const checkAgent = (at: Site, agent: unknown) => {
-  for (const issue of validateAgentDefinition(agent)) {
-    at.report(issue.code, issue.path, issue.message, issue.severity)
+  for (const finding of validateAgentDefinition(agent)) {
+    at.report(finding.code, finding.path, finding.message, finding.severity)
   }
   if (!Predicate.isObject(agent)) {
     return

@@ -377,7 +377,7 @@ const guarded =
 
 // Rule C3: a send's onAdmitted runs after its run is attached. A throw is logged and changes nothing, because the entry
 // and the claim are durable and the run is attached. Review finding 9: the text is redacted with the send's printing set.
-const admitted = (send: SendOptions, seq: number, printing: ReadonlySet<string> = new Set()) =>
+const notifyAdmitted = (send: SendOptions, seq: number, printing: ReadonlySet<string> = new Set()) =>
   Effect.suspend(() => {
     try {
       send.onAdmitted?.(seq)
@@ -444,7 +444,7 @@ interface LayerOptions {
   readonly persistDefaultSettings?: boolean
 }
 
-export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {}) =>
+export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOptions = {}) =>
   Layer.effect(
     ThreadSupervisor,
     Effect.gen(function* () {
@@ -461,11 +461,11 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
       const senders = new Map<number, Execution | undefined>()
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
-      const selection = claimSelection(defaults, holder.id, options.persistDefaultSettings)
+      const selection = claimSelection(defaults, holder.id, layerOptions.persistDefaultSettings)
       const tree = treeMethods({
         runStore,
         holderId: holder.id,
-        scanScope: options.scanScope ?? "opened",
+        scanScope: layerOptions.scanScope ?? "opened",
         flows,
         poll,
         stores,
@@ -631,7 +631,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
           // A send's own claim reports with the send's settings, and prints the addressed thread as itself.
           const started = yield* claimWith(threadId, take, sent?.settings).pipe(Effect.ensuring(wakeRecovered))
           if (send?.onAdmitted) {
-            yield* admitted(send, seq, send.secrets ?? defaults.secrets)
+            yield* notifyAdmitted(send, seq, send.secrets ?? defaults.secrets)
           }
           return { seq, started: started instanceof Execution ? started : undefined, release }
         })
@@ -662,7 +662,7 @@ export const layer = (defaults: ExecutionOptions = {}, options: LayerOptions = {
                 yield* Effect.flatten(recover(threadId))
                 const run = yield* Effect.uninterruptible(
                   Effect.gen(function* () {
-                    const claim = (claim: Claim) => runStore.claimDirect(threadId, claim, origin)
+                    const claim = (entry: Claim) => runStore.claimDirect(threadId, entry, origin)
                     const { flow, value, settings } = yield* reserve(threadId, claim)
                     const { secrets } = call
                     const classified = yield* classifiedFor(flow)

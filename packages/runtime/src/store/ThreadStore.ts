@@ -21,17 +21,17 @@ const valueWrite =
       }
       return yield* sql.withTransaction(
         Effect.gen(function* () {
-          const text = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
+          const serialized = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) {
             return yield* refusal
           }
           yield* refuseHeld(sql, origin, Effect.succeed([key, value]))
-          if (text === null) {
+          if (serialized === null) {
             yield* sql`DELETE FROM kv WHERE thread_id = ${threadId} AND key = ${key}`
           } else {
             yield* sql`
-              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: text })}
+              INSERT INTO kv ${sql.insert({ thread_id: threadId, key, value: serialized })}
               ON CONFLICT (thread_id, key) DO UPDATE SET value = excluded.value`
           }
           // Review finding 7: a deadline can elapse during the write, so expiry is checked last, before the commit.

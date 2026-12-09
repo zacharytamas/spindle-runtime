@@ -119,9 +119,9 @@ export const completeCall = (
           returned,
         )
     const final = skipped ? returned : yield* transformHooks(hooks, "before_store_tool_result", [toolCall], branched)
-    const read = (result: ToolResult) =>
+    const read = (candidate: ToolResult) =>
       Effect.try({
-        try: () => storedResult(turn, call, result),
+        try: () => storedResult(turn, call, candidate),
         catch: (cause) => new ResultUnreadable({ message: `reading it threw: ${describe(cause)}` }),
       })
     // Review finding 1: a parent can rotate a transferred value while the call runs, so the result redacts the rows

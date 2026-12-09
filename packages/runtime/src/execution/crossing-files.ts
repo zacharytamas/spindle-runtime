@@ -305,9 +305,9 @@ const returnedFiles = <E>(
 export const redactedResult = (result: ToolResult, full: ReadonlySet<string>): ToolResult => {
   const redact = redactor(full)
   const { status, attachments, ...rest } = result
-  const text = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
+  const redacted = mapStrings(rest, redact, redact) as Omit<ToolResult, "status" | "attachments">
   const shown = attachments?.flatMap((ref) => projectAttachment(ref, redact) ?? [])
-  return { status, ...text, ...(shown !== undefined && { attachments: shown }) }
+  return { status, ...redacted, ...(shown !== undefined && { attachments: shown }) }
 }
 
 // Design note rule C37: a direct run's attachments cross as returnedFiles says. The result keeps its status, and its

@@ -64,7 +64,10 @@ function invocationHistory(
     ...source,
     read,
     since: (seq) =>
-      Effect.map(read, ({ rows }) => ({ rows: rows.filter((row) => row.seq >= seq), total: rows.length })),
+      Effect.map(read, (snapshot) => ({
+        rows: snapshot.rows.filter((row) => row.seq >= seq),
+        total: snapshot.rows.length,
+      })),
     inserted: (row) => {
       if (row.message.depth === depth) {
         ownRows.add(row.seq)

@@ -87,8 +87,8 @@ export const nowMicros = Effect.map(Clock.currentTimeNanos, (nanos) => Number(na
 
 export const json = (field: string, value: unknown): Effect.Effect<string, ValueNotJson> =>
   Effect.suspend(() => {
-    const text = toJson(value)
-    return typeof text === "string" ? Effect.succeed(text) : Effect.fail(new ValueNotJson({ field, ...text }))
+    const encoded = toJson(value)
+    return typeof encoded === "string" ? Effect.succeed(encoded) : Effect.fail(new ValueNotJson({ field, ...encoded }))
   })
 
 export const first = <A, E>(rows: readonly A[], missing: () => E): Effect.Effect<A, E> =>

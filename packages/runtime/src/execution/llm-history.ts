@@ -15,11 +15,11 @@ import { parseJson, toJson } from "#runtime/store/json.ts"
 
 const string = Schema.String
 const optionalString = Schema.optional(string)
-const detail = Schema.optional(Schema.Literals(["auto", "low", "high"]))
+const detailSchema = Schema.optional(Schema.Literals(["auto", "low", "high"]))
 const parts = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), text: string }),
-  Schema.Struct({ type: Schema.Literal("image"), data: string, mediaType: string, detail }),
-  Schema.Struct({ type: Schema.Literal("image_url"), image_url: Schema.Struct({ url: string, detail }) }),
+  Schema.Struct({ type: Schema.Literal("image"), data: string, mediaType: string, detail: detailSchema }),
+  Schema.Struct({ type: Schema.Literal("image_url"), image_url: Schema.Struct({ url: string, detail: detailSchema }) }),
   Schema.Struct({ type: Schema.Literal("file"), data: string, mediaType: string, filename: optionalString }),
 ])
 const isPart = Schema.is(parts)
@@ -101,35 +101,38 @@ export type AssembledMessage =
 export const errorContent = (content: string | readonly ErrorPart[]) =>
   typeof content === "string" ? { type: "error" as const, error: content } : { type: "error" as const, parts: content }
 
-const content = Schema.Union([string, Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u))))])
+const contentSchema = Schema.Union([
+  string,
+  Schema.mutable(Schema.Array(Schema.declare((u): u is ContentPart => isPart(u)))),
+])
 const errorParts = Schema.mutable(Schema.Array(Schema.declare((u): u is ErrorPart => isPart(u) && u.type !== "file")))
 const jsonRecord = Schema.declare(
   (u): u is Record<string, unknown> => Predicate.isObject(u) && typeof toJson(u) === "string",
 )
 const objectText = Schema.declare((u): u is string => typeof u === "string" && Predicate.isObject(parseJson(u)))
-const call = Schema.Struct({
+const callSchema = Schema.Struct({
   id: string,
   function: Schema.Struct({ name: string, arguments: Schema.Union([objectText, jsonRecord]) }),
   extra_content: Schema.optional(jsonRecord),
 })
 const tool = { role: Schema.Literal("tool"), tool_call_id: string, name: optionalString }
-const message = Schema.Union([
+const messageSchema = Schema.Union([
   Schema.Struct({ role: Schema.Literal("system"), content: string }),
-  Schema.Struct({ role: Schema.Literal("user"), content }),
+  Schema.Struct({ role: Schema.Literal("user"), content: contentSchema }),
   Schema.Struct({
     role: Schema.Literal("assistant"),
     content: Schema.optional(Schema.NullOr(string)),
-    tool_calls: Schema.optional(Schema.Array(call)),
+    tool_calls: Schema.optional(Schema.Array(callSchema)),
     reasoning_content: optionalString,
     reasoning_details: Schema.optional(
       Schema.mutable(Schema.Array(Schema.declare((u): u is ProviderReasoningDetail => isDetail(u)))),
     ),
   }),
   Schema.Struct({ ...tool, tool_status: Schema.Literal("error"), content: Schema.Union([string, errorParts]) }),
-  Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content }),
+  Schema.Struct({ ...tool, tool_status: Schema.optional(Schema.Literal("success")), content: contentSchema }),
 ])
-export type RequestMessage = typeof message.Type
-export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(message)))
+export type RequestMessage = typeof messageSchema.Type
+export const isRequestHistory = Schema.is(Schema.mutable(Schema.Array(messageSchema)))
 
 // Hooks section 3.3 hands prefilter_llm_history the history in chat completion format, the shape of LLMMessage.
 // A tool error keeps its kind in tool_status, the field a stored tool message uses for it, and an error with images
@@ -179,7 +182,7 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
   }
 }
 
-const callFrom = (entry: typeof call.Type): ProviderToolCallPart => ({
+const callFrom = (entry: typeof callSchema.Type): ProviderToolCallPart => ({
   id: entry.id,
   name: entry.function.name,
   arguments:
