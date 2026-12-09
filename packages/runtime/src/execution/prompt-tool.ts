@@ -24,7 +24,7 @@ import {
 } from "#runtime/execution/response.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { makeThreadState } from "#runtime/execution/thread-state.ts"
-import { completeCall, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
+import { completeCall, doneEvent, hookCall, streamedHooks } from "#runtime/execution/tool-lifecycle.ts"
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, resultOf, runToolCall, storedResult, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolCall, ToolContext } from "#runtime/execution/tools.ts"
@@ -345,6 +345,7 @@ const closeTimedOutCalls = Effect.fnUntraced(function* (
       message = inserted.message
       yield* thread.observe({ type: "message", message })
     }
+    yield* doneEvent(side.write, call, message.tool_status)
     yield* observeHooks(side.write.hooks, "tool_call_done", [hookCall(call, argumentsOf(call)), resultOf(message)], {
       cleanup: true,
       ...(index === 0 && { progress: done }),
@@ -440,15 +441,24 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
     }
     return { calls, results }
   })
+  // M5-11 fix round 1, finding 4: every call that started and never completed announces its end as an error, whether
+  // a deadline's cleanup stores its result or an abort leaves that to the run's settlement.
+  const unannounced = Effect.suspend(() =>
+    Effect.forEach(calls.slice(completed), (call) => doneEvent(side.write, call, "error"), {
+      concurrency: 1,
+      discard: true,
+    }),
+  )
   return yield* work.pipe(
     Effect.onInterrupt(() =>
-      callerSeq !== undefined &&
+      (callerSeq !== undefined &&
       completed < calls.length &&
       (thread.promptCallback?.pastDeadline || side.toolContext.generation !== thread.run.turns.generation)
         ? closeTimedOutCalls(side, thread, callerSeq, calls.slice(completed), done).pipe(
             Effect.tapError((error) => Effect.sync(() => thread.run.failPrompt(error))),
           )
-        : Effect.void,
+        : Effect.void
+      ).pipe(Effect.ensuring(unannounced)),
     ),
   )
 })

@@ -17,7 +17,7 @@ import {
   transcript,
 } from "#runtime/test/server/live-frame-fixtures.ts"
 import type { Wire } from "#runtime/test/server/live-frame-fixtures.ts"
-import { idle, openStream, path, snapshot, streamTest } from "#runtime/test/server/stream-fixtures.ts"
+import { bearer, idle, openStream, path, prefix, snapshot, streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const marker = "synthetic-event-marker"
@@ -160,6 +160,48 @@ describe("live thread events", () => {
       expect(before.at(-1)).toMatchObject({ data: { id: "job", name: "work", status: "success" } })
       done.release()
       expect(records(yield* transcript(peer, sent)).at(-1)?.data.content).toBe("finished")
+    }),
+  )
+
+  streamTest(
+    "announces tool_call_done once as an error for each call a stop aborts",
+    Effect.gen(function* () {
+      const hold = pause()
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([
+          {
+            toolCalls: [
+              { id: "job", name: "work", arguments: {} },
+              { id: "next", name: "work", arguments: {} },
+            ],
+          },
+        ]),
+        tools: {
+          work: defineTool({
+            description: "Waits",
+            execute: async () => {
+              await hold.wait()
+              return ok("late")
+            },
+          }),
+        },
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(hold.release))
+      const peer = yield* s.subscribe()
+      const sent = yield* s.post()
+      yield* hold.entered
+      const stopped = yield* s.request(`${prefix}/threads/mine/stop`, { method: "POST", headers: bearer(s.key) })
+      expect(stopped.status).toBe(200)
+      hold.release()
+      const frames = yield* transcript(peer, sent)
+      expect(frames.filter(event("tool_call_done")).map((f) => f.type === "event" && f.data)).toEqual([
+        { id: "job", name: "work", status: "error" },
+        { id: "next", name: "work", status: "error" },
+      ])
+      expect(yield* s.sql`SELECT tool_call_id, tool_status FROM messages WHERE role='tool' ORDER BY seq`).toEqual([
+        { tool_call_id: "job", tool_status: "error" },
+        { tool_call_id: "next", tool_status: "error" },
+      ])
     }),
   )
 

@@ -35,8 +35,22 @@ export const hookCall = (call: { readonly id: string; readonly name: string }, a
 const lifecycleEvent = (write: WriteContext, eventType: string, data: Record<string, unknown>) =>
   publishEvent(write.threadId, write.secrets.values, eventType, data)
 
-const doneEvent = (write: WriteContext, call: Pick<ToolCall, "name" | "id">, status: string | null | undefined) =>
-  lifecycleEvent(write, "tool_call_done", { id: call.id, name: call.name, status: status ?? null })
+// M5-11 fix round 1, finding 4: each call announces its end once, whichever path settles it first, its own completion,
+// an abort that interrupts it, or a prompt deadline's cleanup.
+const announced = new WeakSet<object>()
+
+export const doneEvent = (
+  write: WriteContext,
+  call: Pick<ToolCall, "name" | "id">,
+  status: string | null | undefined,
+) =>
+  Effect.suspend(() => {
+    if (announced.has(call)) {
+      return Effect.void
+    }
+    announced.add(call)
+    return lifecycleEvent(write, "tool_call_done", { id: call.id, name: call.name, status: status ?? null })
+  })
 
 export const callStarted = (
   write: WriteContext,
@@ -118,7 +132,7 @@ const commitResult =
     })
 
 // Hooks section 5: the branch the tool's own outcome picks, then before_store_tool_result, then the stored
-// message, then tool_call_done with what was stored.
+// message, then tool_call_done with what was stored. A call an abort interrupts announces its end as an error.
 export const completeCall = (
   { turn, write }: ToolScope,
   { run, record, observe }: ThreadScope,
@@ -175,4 +189,4 @@ export const completeCall = (
     })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
     return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
-  })
+  }).pipe(Effect.onInterrupt(() => doneEvent(write, call, "error")))
