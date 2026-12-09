@@ -1,4 +1,4 @@
-import { Context, Data, Effect } from "effect"
+import { Context, Data, Effect, Predicate } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { classifiedOf, classify } from "#runtime/store/classified.ts"
 import { fullSetOf, json, nowMicros, refuseHeld, requireThread, unyielding } from "#runtime/store/database.ts"
@@ -21,7 +21,9 @@ const valueWrite =
       }
       return yield* sql.withTransaction(
         Effect.gen(function* () {
-          const serialized = value == null ? null : yield* json(`the value of key ${JSON.stringify(key)}`, value)
+          const serialized = Predicate.isNullish(value)
+            ? null
+            : yield* json(`the value of key ${JSON.stringify(key)}`, value)
           const refusal = yield* fence(threadId, yield* selectRun(threadId), origin)
           if (refusal) {
             return yield* refusal
@@ -85,7 +87,7 @@ const threadInsert = ({ sql, selectRun }: Database) =>
       thread: NewThread,
       within?: (sql: SqlClient, threadId: string) => Effect.Effect<void, E, R>,
     ) {
-      if (thread.parentId != null) {
+      if (Predicate.isNotNullish(thread.parentId)) {
         yield* selectRun(thread.parentId)
       }
       const row = {

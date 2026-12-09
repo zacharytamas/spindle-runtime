@@ -127,7 +127,7 @@ export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], u
 ): M => ({
   ...message,
   ...Object.fromEntries(
-    FIELDS.filter((field) => message[field] != null).map((field) => [
+    FIELDS.filter((field) => Predicate.isNotNullish(message[field])).map((field) => [
       field,
       redactField(field, message[field], redact, false),
     ]),
@@ -159,7 +159,7 @@ const secretId = "returned an id that holds a secret value"
 
 // Design note rule 24: a hook may name no subagent, or a child of the thread it writes to.
 const subagentProblem = (threadId: string, next: Message, current: Message) =>
-  next.subagent_id === current.subagent_id || next.subagent_id == null
+  next.subagent_id === current.subagent_id || Predicate.isNullish(next.subagent_id)
     ? Effect.undefined
     : SubagentStore.use((store) => store.isChild(threadId, next.subagent_id ?? "")).pipe(
         Effect.map((child) => (child ? undefined : "returned a subagent_id that names no child of this thread")),

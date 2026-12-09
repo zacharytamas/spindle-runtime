@@ -748,7 +748,7 @@ export const resultOf = (message: Message): ToolResult => {
   const { error_code, error_data } = message.metadata ?? {}
   return {
     ...(message.tool_status === "error" ? { status: "error", error: text } : { status: "success", result: text }),
-    ...(message.attachments == null ? {} : { attachments: message.attachments }),
+    ...(Predicate.isNullish(message.attachments) ? {} : { attachments: message.attachments }),
     ...(typeof error_code === "string" ? { error_code } : {}),
     ...(Predicate.isObject(error_data) ? { error_data } : {}),
   }

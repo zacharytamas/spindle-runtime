@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
-import { Context, Effect, Fiber, Layer } from "effect"
+import { Context, Effect, Fiber, Layer, Predicate } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -21,7 +21,7 @@ const peer = Effect.map(Layer.build(supervisorLayer()), (context) => Context.get
 const contents = (id: string) => Effect.map(storedMessages(id), (stored) => stored.messages.map((m) => m.content))
 const replies = (id: string) =>
   Effect.map(storedMessages(id), (stored) =>
-    stored.messages.filter((m) => m.role === "assistant" && m.tool_calls == null).map((m) => m.content),
+    stored.messages.filter((m) => m.role === "assistant" && Predicate.isNullish(m.tool_calls)).map((m) => m.content),
   )
 const childOf = (root: string) =>
   Effect.gen(function* () {

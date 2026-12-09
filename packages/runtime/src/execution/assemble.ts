@@ -324,7 +324,7 @@ export interface HistoryView {
 }
 
 const callEntries = (message: Message) => {
-  const parsed = message.tool_calls == null ? undefined : parseJson(message.tool_calls)
+  const parsed = Predicate.isNullish(message.tool_calls) ? undefined : parseJson(message.tool_calls)
   return Array.isArray(parsed)
     ? parsed.filter(
         (entry: unknown): entry is { id: string; function: Record<string, unknown> } =>
@@ -387,18 +387,18 @@ type RowImages = ReadonlyMap<number, readonly ImagePart[]>
 const NO_IMAGES: RowImages = new Map()
 
 const visibleToPeer = (message: Message) =>
-  message.tool_calls == null || !!message.content || !!message.attachments?.length
+  Predicate.isNullish(message.tool_calls) || !!message.content || !!message.attachments?.length
 
 const reasoningOf = (message: Message, view: HistoryView): Partial<ProviderAssistantMessage> => {
   if (!view.includeReasoning) {
     return {}
   }
   const details =
-    message.reasoning_details == null || !view.acceptsDetails(message)
+    Predicate.isNullish(message.reasoning_details) || !view.acceptsDetails(message)
       ? undefined
       : parseJson(message.reasoning_details)
   return {
-    ...(message.reasoning_content == null ? {} : { reasoning: message.reasoning_content }),
+    ...(Predicate.isNullish(message.reasoning_content) ? {} : { reasoning: message.reasoning_content }),
     ...(Array.isArray(details) ? { reasoningDetails: details.filter(isDetail).map((d) => projectDetail(d)) } : {}),
   }
 }
@@ -434,7 +434,7 @@ const requestOrder = (history: readonly RequestRow[], callsAt: (index: number) =
   }
   const holderOf = ({ message, seq, callerSeq }: RequestRow, index: number) => {
     if (message.role === "tool") {
-      const at = callerSeq == null ? holder.get(message.tool_call_id ?? "") : bySeq.get(callerSeq)
+      const at = Predicate.isNullish(callerSeq) ? holder.get(message.tool_call_id ?? "") : bySeq.get(callerSeq)
       return at !== undefined && span[index] === span[at] ? at : undefined
     }
     if (seq !== undefined) {
@@ -650,11 +650,14 @@ const attachImages = ({ messages, emitted }: Rendered, images: RowImages): Assem
 // result needs to resolve its holder by id, so a hidden row's call ids are kept only then. A hidden holder can shadow
 // a visible id.
 const callsOfRows = (history: readonly RequestRow[], view: HistoryView, own: string, other: string) => {
-  const needsIds = someIndex(history, ({ message, callerSeq }) => message.role === "tool" && callerSeq == null)
+  const needsIds = someIndex(
+    history,
+    ({ message, callerSeq }) => message.role === "tool" && Predicate.isNullish(callerSeq),
+  )
   const hiddenIds = new Map<number, { id: string }[]>()
   const extras: Extras = new WeakMap()
   const parsed = history.map(({ message, seq }, index) => {
-    if (message.tool_calls == null || (message.role !== own && message.role !== other)) {
+    if (Predicate.isNullish(message.tool_calls) || (message.role !== own && message.role !== other)) {
       return NO_CALLS
     }
     if (message.role === own && (view.includePastTools || seq === undefined || seq >= view.turnStartSeq)) {
@@ -678,9 +681,9 @@ const resultShown = (
     return true
   }
   const id = message.tool_call_id ?? ""
-  const calls = callerSeq == null ? undefined : shownBySeq.get(callerSeq)
-  const visible = callerSeq == null ? shownCalls.get(id) : someIndex(calls ?? [], (call) => call.id === id)
-  const hidden = callerSeq == null ? visible === false : calls?.length === 0
+  const calls = Predicate.isNullish(callerSeq) ? undefined : shownBySeq.get(callerSeq)
+  const visible = Predicate.isNullish(callerSeq) ? shownCalls.get(id) : someIndex(calls ?? [], (call) => call.id === id)
+  const hidden = Predicate.isNullish(callerSeq) ? visible === false : calls?.length === 0
   return visible === true || (filtered === true && !hidden)
 }
 
@@ -920,7 +923,7 @@ const requestHistory = Effect.fnUntraced(
         byId ??= new Map(rows.map((entry) => [entry.message.id, entry]))
         const stored = byId.get(message.id)
         // A caller renamed in place keeps its sequence. A copy alongside the original is new.
-        if (!stored && row && message.tool_calls != null && sameButId(row.message, message)) {
+        if (!stored && row && Predicate.isNotNullish(message.tool_calls) && sameButId(row.message, message)) {
           retainedIds ??= new Set(filtered.map((entry) => entry.id))
           if (!retainedIds.has(row.message.id)) {
             return row
@@ -930,7 +933,7 @@ const requestHistory = Effect.fnUntraced(
       }
       if (row && row.message.role !== message.role) {
         // Changing perspective cannot promote a stored peer call into an own-side call.
-        const promoted = message.role === roleOf(view.side) && row.message.tool_calls != null
+        const promoted = message.role === roleOf(view.side) && Predicate.isNotNullish(row.message.tool_calls)
         return { message: promoted ? { ...message, tool_calls: null } : message, filtered: true }
       }
       if (row && message.role === "tool") {

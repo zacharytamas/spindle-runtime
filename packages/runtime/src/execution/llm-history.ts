@@ -157,7 +157,7 @@ export const toLLMMessage = (message: AssembledMessage): RequestMessage => {
                 ...(call.extraContent === undefined ? {} : { extra_content: call.extraContent }),
               })),
             }),
-        ...(message.reasoning == null ? {} : { reasoning_content: message.reasoning }),
+        ...(Predicate.isNullish(message.reasoning) ? {} : { reasoning_content: message.reasoning }),
         ...(message.reasoningDetails === undefined ? {} : { reasoning_details: message.reasoningDetails }),
       }
     }

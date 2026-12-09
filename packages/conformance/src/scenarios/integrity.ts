@@ -1,5 +1,6 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { LLMMessage, ThreadState } from "@standardagents/spec"
+import { Predicate } from "effect"
 import { expect } from "vitest"
 import {
   callsOf,
@@ -28,7 +29,9 @@ export const integrityScenarios: readonly Scenario[] = [
           hook: "before_create_message",
           id: "rename_calls",
           execute: async (_state, message) =>
-            message.tool_calls == null ? message : { ...message, tool_calls: message.tool_calls.replace("c1", "c9") },
+            Predicate.isNullish(message.tool_calls)
+              ? message
+              : { ...message, tool_calls: message.tool_calls.replace("c1", "c9") },
         }),
       ]
       const tools = {

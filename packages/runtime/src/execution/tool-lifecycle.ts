@@ -1,5 +1,5 @@
 import type { HookToolCall, Message, ToolResult } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
 import type { StreamedCalls } from "#runtime/execution/call.ts"
 import { loadThreadSecrets } from "#runtime/execution/env.ts"
 import { countHooks, observeHooks, transformHooks } from "#runtime/execution/hooks.ts"
@@ -144,5 +144,5 @@ export const completeCall = (
       ...(done && { progress: done }),
     })
     // Storing a result can turn a success into an error, and the stop tool outcome reports what was stored.
-    return stored.tool_status == null ? final : { ...final, status: stored.tool_status }
+    return Predicate.isNullish(stored.tool_status) ? final : { ...final, status: stored.tool_status }
   })

@@ -1,5 +1,18 @@
 import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
-import { Cause, Console, Data, Effect, FileSystem, Layer, Logger, Option, Path, Result, Runtime } from "effect"
+import {
+  Cause,
+  Console,
+  Data,
+  Effect,
+  FileSystem,
+  Layer,
+  Logger,
+  Option,
+  Path,
+  Predicate,
+  Result,
+  Runtime,
+} from "effect"
 import { Flag } from "effect/cli"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -340,8 +353,8 @@ const toolTimeoutFor = Effect.fnUntraced(function* (values: readonly string[], e
 
 export const isModelMessage = (message: Message, initialModelRole: Message["role"]) =>
   message.role === initialModelRole ||
-  message.prompt != null ||
-  (message.metadata?.queued === true && message.tool_calls != null)
+  Predicate.isNotNullish(message.prompt) ||
+  (message.metadata?.queued === true && Predicate.isNotNullish(message.tool_calls))
 
 // Whether spindle run and spindle chat print a message event of the run: a tool result, a handler's reply, or a model's
 // message. Both commands decide from these fields alone.

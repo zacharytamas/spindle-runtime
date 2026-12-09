@@ -1,5 +1,6 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { Message, ThreadState } from "@standardagents/spec"
+import { Predicate } from "effect"
 import { expect } from "vitest"
 import { history, ok, rolesFor, SIDES, using } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
@@ -75,8 +76,8 @@ export const H9: Scenario = {
         work: defineTool({
           description: "Write messages",
           execute: async (state: ThreadState) => {
-            const call = state.execution?.messageHistory.findLast((m) => m.tool_calls != null)
-            seen.push((await state.getMessage(call?.id ?? ""))?.tool_calls != null)
+            const call = state.execution?.messageHistory.findLast((m) => Predicate.isNotNullish(m.tool_calls))
+            seen.push(Predicate.isNotNullish((await state.getMessage(call?.id ?? ""))?.tool_calls))
             for (const role of ["user", "assistant", "system"] as const) {
               await state.injectMessage({ role, content: `${role} from a tool` })
             }

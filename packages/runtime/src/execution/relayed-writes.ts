@@ -21,7 +21,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // data are checked with the live set now, and the store checks them again with the full set at commit. A value with a
 // secret is refused, not redacted, because code reads it back as data. Null and undefined delete the key.
 export const relayedValue = (key: string, value: unknown, secrets: ReadonlySet<string>) => {
-  const plain = value == null ? Result.succeed(null) : toPlain(value)
+  const plain = Predicate.isNullish(value) ? Result.succeed(null) : toPlain(value)
   return Effect.suspend((): Effect.Effect<unknown, SecretInValue | ValueNotJson> => {
     if (holdsSecret(secrets, Result.isSuccess(plain) ? plain.success : undefined, key)) {
       return Effect.fail(new SecretInValue())

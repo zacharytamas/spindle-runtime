@@ -1,5 +1,5 @@
 import type { AttachmentRef, Message, ThreadStatus, ToolResult } from "@standardagents/spec"
-import { Context, Effect } from "effect"
+import { Context, Effect, Predicate } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
@@ -557,7 +557,7 @@ export const makeRunStore = (db: Database) => {
   const repaired = (threadId: string, flowId: string, seq: number, callId: string, cascading: boolean) =>
     Effect.gen(function* () {
       const repair = yield* wait.repair(flowId, seq, callId, cascading)
-      if (repair?.content == null) {
+      if (Predicate.isNullish(repair?.content)) {
         return repair
       }
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
@@ -1008,7 +1008,7 @@ export const makeRunStore = (db: Database) => {
       ) {
         const [row] = yield* runRows(threadId)
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
-          return row?.terminated_at != null ? ("terminated" as const) : ("superseded" as const)
+          return Predicate.isNotNullish(row?.terminated_at) ? ("terminated" as const) : ("superseded" as const)
         }
         // The check and the release share one transaction, so work queued after the last drain either keeps this
         // run going or finds the thread released and starts the next one.

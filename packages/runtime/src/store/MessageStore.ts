@@ -1,5 +1,5 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessageUpdates } from "@standardagents/spec"
-import { Context, Effect, Option, Schema } from "effect"
+import { Context, Effect, Option, Predicate, Schema } from "effect"
 import { BeginTransaction } from "effect/sql/SqlClient"
 import { holdsSecret } from "#runtime/execution/redact.ts"
 import { first, fullSetOf, json, pendingIn, refuseHeld, unyielding } from "#runtime/store/database.ts"
@@ -116,7 +116,7 @@ export const makeMessageStore = (db: Database) => {
             : message
           const { attachments } = kept
           const row = messageRow(threadId, message.id, message.created_at, kept, {
-            attachments: attachments == null ? null : yield* json("the message attachments", attachments),
+            attachments: Predicate.isNullish(attachments) ? null : yield* json("the message attachments", attachments),
             metadata: yield* json("the message metadata", message.metadata ?? {}),
           })
           const facts = {

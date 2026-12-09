@@ -674,7 +674,7 @@ const checkTool = (at: Site, tool: unknown) => {
   if (typeof tool.description !== "string") {
     at.report("tool_invalid", "description", "description must be a string")
   }
-  if (tool.args != null && !(tool.args instanceof ZodObject)) {
+  if (Predicate.isNotNullish(tool.args) && !(tool.args instanceof ZodObject)) {
     at.report("tool_invalid", "args", "args must be a Zod object schema or null")
   }
   if (tool.uses === undefined || tool.uses === null) {

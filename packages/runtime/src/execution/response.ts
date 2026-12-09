@@ -108,13 +108,13 @@ export const observedMessage = (message: Message, redact: (text: string) => stri
   }
   const copy = { ...message }
   const calls = message.tool_calls ? parseJson(message.tool_calls) : undefined
-  if (message.content != null) {
+  if (Predicate.isNotNullish(message.content)) {
     copy.content = redact(message.content)
   }
-  if (message.reasoning_content != null) {
+  if (Predicate.isNotNullish(message.reasoning_content)) {
     copy.reasoning_content = redact(message.reasoning_content)
   }
-  if (message.reasoning_details != null) {
+  if (Predicate.isNotNullish(message.reasoning_details)) {
     const details = parseJson(message.reasoning_details)
     copy.reasoning_details = Array.isArray(details)
       ? JSON.stringify(
@@ -126,7 +126,7 @@ export const observedMessage = (message: Message, redact: (text: string) => stri
   }
   if (message.metadata) {
     const { tool_call_extra, reasoning_source, ...metadata } = message.metadata
-    copy.metadata = redactMetadata(metadata, redact, message.tool_status != null)
+    copy.metadata = redactMetadata(metadata, redact, Predicate.isNotNullish(message.tool_status))
     if (tool_call_extra !== undefined) {
       const ids = new Set(
         Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : [],

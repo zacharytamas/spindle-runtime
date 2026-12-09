@@ -188,7 +188,7 @@ const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string,
 
 // The items an attachments value names: none, one path, or a list of paths and references.
 export const itemsOf = (value: unknown): readonly unknown[] => {
-  if (value == null) {
+  if (Predicate.isNullish(value)) {
     return []
   }
   return Array.isArray(value) ? value : [value]

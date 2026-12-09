@@ -1,5 +1,5 @@
 import type { LLMProviderInterface, Message, ProviderRequest } from "@standardagents/spec"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Predicate } from "effect"
 import type { Console, Context, Deferred, Logger } from "effect"
 import type { HistoryView } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelCall } from "#runtime/execution/call.ts"
@@ -186,7 +186,7 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
             ...call,
             ...(call.error === undefined ? {} : { error: redactError(call.error) }),
             ...(call.metadataError === undefined ? {} : { metadataError: redact(call.metadataError) }),
-            ...(call.metadata == null ? {} : { metadata: redactLog(call.metadata) }),
+            ...(Predicate.isNullish(call.metadata) ? {} : { metadata: redactLog(call.metadata) }),
           }))
       return {
         threadId,
