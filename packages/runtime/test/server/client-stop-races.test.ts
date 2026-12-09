@@ -6,6 +6,7 @@ import { gate } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { credential, json, open } from "#runtime/test/server/app.ts"
 import { sendLayer } from "#runtime/test/server/client-send-fixtures.ts"
 
@@ -33,6 +34,25 @@ const beforeSettlement = (runs: RunStore["Service"]) => {
   })
   return {
     entered: Effect.promise(() => entered.promise),
+    release: () => release.openUnsafe(),
+    close: () => {
+      release.openUnsafe()
+      spy.mockRestore()
+    },
+  }
+}
+
+// Holds the first claim between its commit and the attach that publishes its execution.
+const beforeAttach = (threads: ThreadStore["Service"]) => {
+  const entered = Latch.makeUnsafe()
+  const release = Latch.makeUnsafe()
+  const { classified } = threads
+  const spy = vi.spyOn(threads, "classified").mockImplementationOnce((...args) => {
+    entered.openUnsafe()
+    return Effect.andThen(release.await, classified(...args))
+  })
+  return {
+    entered: entered.await,
     release: () => release.openUnsafe(),
     close: () => {
       release.openUnsafe()
@@ -208,5 +228,40 @@ describe("client stop races", () => {
         ),
       )
     }).pipe(Effect.provide(sendLayer({ provider: new ScriptedProvider([a.step, b.step]) })))
+  })
+
+  it.live("a stop committed between a claim and its attach cancels that flow before any provider call", () => {
+    let called = false
+    return Effect.gen(function* () {
+      const app = yield* open({ prefix: "/api" })
+      const { headers } = yield* credential
+      const supervisor = yield* ThreadSupervisor
+      const sql = yield* SqlClient
+      const wait = beforeAttach(yield* ThreadStore)
+      yield* Effect.gen(function* () {
+        const sending = yield* Effect.forkScoped(supervisor.send(app.id, "start"))
+        yield* wait.entered.pipe(Effect.timeout("2 seconds"))
+        const r = yield* app.call("stop", { method: "POST", headers }).pipe(Effect.timeout("2 seconds"))
+        expect([r.status, yield* json(r)]).toEqual([200, { status: "stopped" }])
+        wait.release()
+        const delivery = yield* Fiber.join(sending).pipe(Effect.timeout("2 seconds"))
+        expect(called, "the stopped flow must not call the provider").toBe(false)
+        expect(delivery.outcome).toMatchObject({ status: "idle", reason: "aborted_by_user" })
+        expect(yield* sql`SELECT run_state,run_reason,stop_flow FROM threads WHERE id=${app.id}`).toEqual([
+          { run_state: "idle", run_reason: "aborted_by_user", stop_flow: null },
+        ])
+      }).pipe(Effect.ensuring(Effect.sync(wait.close)))
+    }).pipe(
+      Effect.provide(
+        sendLayer({
+          provider: new ScriptedProvider([
+            () => {
+              called = true
+              return { text: "must never arrive" }
+            },
+          ]),
+        }),
+      ),
+    )
   })
 })

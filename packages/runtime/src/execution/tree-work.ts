@@ -24,6 +24,8 @@ export interface Flow {
   run?: Execution
   permit?: (() => void) | undefined
   lease?: (() => void) | undefined
+  // Client API design note rule 25: a stop that named this flow after its claim committed and before its run published.
+  stopped?: boolean
 }
 
 // Ends a flow's reservation, and what the flow holds.
