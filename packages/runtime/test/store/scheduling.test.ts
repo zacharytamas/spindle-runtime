@@ -65,6 +65,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         getMessage: messages.getMessage(id, "m"),
         messageAt: messages.messageAt(id, 1),
         getMessages: messages.getMessages(id),
+        page: messages.page(id, { limit: 100, offset: 0, order: "desc", includeSilent: false, depth: 0 }),
         latestMessageSeq: messages.latestMessageSeq(id),
         messagesAfter: messages.messagesAfter(id, 0),
         history: messages.history(id),

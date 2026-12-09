@@ -16,7 +16,7 @@ import {
   toFilePath,
 } from "#runtime/store/file-path.ts"
 import { FileRefused, type WriteOrigin } from "#runtime/store/model.ts"
-import { type FileRow, fileColumns, stored, toFileRecord } from "#runtime/store/schema.ts"
+import { type FileRow, fileColumns, stored, text, toFileRecord } from "#runtime/store/schema.ts"
 import { classifiedAt } from "#runtime/store/SubagentStore.ts"
 
 const MiB = 1024 * 1024
@@ -680,7 +680,8 @@ const imageReads = ({ sql, readable }: FileQueries) => ({
 })
 
 const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
-  // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it.
+  // Rule 10: a stream opens on one content id and reads one chunk per step while the path still holds it. Client API
+  // design note rule 20: the same read gives the file's MIME type, so a response's type and bytes are one file's.
   openStream: (threadId: string, path: FilePath, origin: WriteOrigin) =>
     readable(
       threadId,
@@ -690,7 +691,11 @@ const fileStreams = ({ sql, readable, entry }: FileQueries) => ({
           ? Effect.succeed(null)
           : row.is_directory === 1 || row.content_id === null
             ? refuse(path, "is a directory, so it has no bytes to read")
-            : Effect.succeed({ contentId: row.content_id, totalChunks: chunkCount(row.size) }),
+            : Effect.succeed({
+                contentId: row.content_id,
+                totalChunks: chunkCount(row.size),
+                mimeType: text(row.mime_type),
+              }),
       ),
     ),
 
