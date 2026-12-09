@@ -116,7 +116,7 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
         }
         const pending = outboundBytes(request)
         return pending === 0 || pending + utf8.encode(text).byteLength <= OUTPUT_LIMIT
-          ? Effect.ignore(writer.write(text))
+          ? writer.write(text).pipe(Effect.catch(() => close(1011)))
           : close(1013)
       })
     slot.close = close
