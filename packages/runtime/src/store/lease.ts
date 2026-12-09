@@ -31,13 +31,15 @@ class DatabaseHeld extends Data.TaggedError("DatabaseHeld")<{ readonly pid: numb
 }
 
 // Rule 3 and decision 6: only processAlive frees a lease, and time never decides. The lease a holder of this process
-// took is its own, whatever its pid. Fix round 1, note 4: any other lease whose pid probes alive is live, so a pid the
-// system gave to another process keeps the lease until that process exits, even when that process is this one.
+// took is its own. M5-2 fix round 2: any other lease under this process's pid is dead, because two live processes of one
+// PID namespace never share a pid, so the process that took it has exited, as a server restarted as a container's PID 1
+// finds. Any other lease is live while its pid probes alive, so a recycled pid keeps it until that process exits.
+// Processes in different PID namespaces that share one file are outside what processAlive decides (ownership M1-6).
 const liveLease = (sql: SqlClient, own: ReadonlySet<string>) =>
   Effect.gen(function* () {
     const [lease] = yield* sql<{ holder_id: string; pid: number; started_at: number }>`
       SELECT holder_id, pid, started_at FROM server_lease`
-    if (lease === undefined || own.has(lease.holder_id) || lease.pid <= 0) return undefined
+    if (lease === undefined || own.has(lease.holder_id) || lease.pid <= 0 || lease.pid === processId) return undefined
     return (yield* processAlive(lease.pid)) ? lease : undefined
   })
 
