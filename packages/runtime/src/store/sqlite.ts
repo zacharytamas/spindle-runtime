@@ -30,6 +30,7 @@ import envRequests from "#runtime/store/migrations/0023_env_requests.ts"
 import serverLease from "#runtime/store/migrations/0024_server_lease.ts"
 import owners from "#runtime/store/migrations/0025_owners.ts"
 import messageOrder from "#runtime/store/migrations/0026_message_order.ts"
+import listing from "#runtime/store/migrations/0027_listing.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -72,6 +73,7 @@ const migrate = Effect.suspend(() => {
       "0024_server_lease": serverLease,
       "0025_owners": owners,
       "0026_message_order": messageOrder,
+      "0027_listing": listing,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.
