@@ -44,6 +44,18 @@ export const publishable = Effect.fnUntraced(function* (thread: Thread) {
   return project
 })
 
+// Rules 8, 11, and 13: the stored row's fields that a read and a listing entry share. user_id is the owner, created_at
+// is whole seconds, and terminated stays microseconds.
+export const threadFields = (thread: Thread, project: Projector) => ({
+  id: thread.id,
+  agent_id: thread.agentId,
+  user_id: thread.owner,
+  tags: thread.tags.map(project.text),
+  parent: thread.parentId,
+  terminated: thread.terminated === null ? null : microseconds(thread.terminated),
+  created_at: wholeSeconds(thread.createdAt),
+})
+
 // Client API section 8 and design note rules 8, 11, 12, and 16: the stored row, read the same on a terminated thread.
 // user_id is the owner. created_at is whole seconds, and terminated and since stay microseconds. status is the stored
 // row's, which equals state.status(), and its reason is sent unmapped.
@@ -51,15 +63,7 @@ export const threadRead = Effect.fnUntraced(function* (thread: Thread) {
   const project = yield* publishable(thread)
   const { state, since, reason } = thread.status
   const body = {
-    thread: {
-      id: thread.id,
-      agent_id: thread.agentId,
-      user_id: thread.owner,
-      tags: thread.tags.map(project.text),
-      parent: thread.parentId,
-      terminated: thread.terminated === null ? null : microseconds(thread.terminated),
-      created_at: wholeSeconds(thread.createdAt),
-    },
+    thread: threadFields(thread, project),
     agent: yield* agentOf(thread, project),
     status: { state, since: microseconds(since), reason },
   }

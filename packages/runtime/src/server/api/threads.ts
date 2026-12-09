@@ -3,8 +3,8 @@ import { HttpServerResponse } from "effect/http"
 import { backingOf } from "#runtime/execution/creatable.ts"
 import { assignedAgent } from "#runtime/execution/turn.ts"
 import { countOf } from "#runtime/server/api/messages.ts"
-import { publishable } from "#runtime/server/api/thread.ts"
-import { microseconds, wholeSeconds } from "#runtime/server/time.ts"
+import { publishable, threadFields } from "#runtime/server/api/thread.ts"
+import { wholeSeconds } from "#runtime/server/time.ts"
 import type { KeyCaller } from "#runtime/store/keys.ts"
 import { listThreads } from "#runtime/store/listing.ts"
 import type { Thread } from "#runtime/store/model.ts"
@@ -39,13 +39,7 @@ const entryOf = Effect.fnUntraced(function* ({ thread, lastActivityAt, preview, 
   const project = yield* publishable(thread)
   const { state, reason } = thread.status
   return {
-    id: thread.id,
-    agent_id: thread.agentId,
-    user_id: thread.owner,
-    tags: thread.tags.map(project.text),
-    parent: thread.parentId,
-    terminated: thread.terminated === null ? null : microseconds(thread.terminated),
-    created_at: wholeSeconds(thread.createdAt),
+    ...threadFields(thread, project),
     last_activity_at: wholeSeconds(lastActivityAt),
     last_message_preview: project.preview(preview),
     last_message_at: previewAt === null ? null : wholeSeconds(previewAt),
