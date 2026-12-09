@@ -504,7 +504,7 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Spec.** Endpoints section 2 says how a file path becomes an endpoint path and does not say how a request's path is decoded.
 - **Package.** `ThreadEndpointRouteParams` in `@standardagents/spec` 0.45.13 is a record of strings.
 - **Disagreement.** None between the two. Neither says how `..`, an encoded separator or an empty segment routes.
-- **Spindle.** The path is the pathname of the WHATWG URL the request target parses to, so `.` and `..` segments, percent-encoded ones included, resolve and `\` reads as `/` before routing, and the access check applies to the thread the path resolves to. Below `{prefix}/threads/`, each segment is percent-decoded once. A segment that does not decode, or decodes to `/` or `\`, and an empty segment answer 400 `invalid_path`, except one trailing empty segment, which is dropped. A path with nothing after the thread id is the Client API's thread read, `GET` only from M5, and `{id}/` is the endpoint path `/` (server design note rule 4). `packages/runtime/test/server/routes.test.ts > thread routing` and the `thread request paths > rejects an invalid path before routing` cases show it.
+- **Spindle.** The path is the pathname of the WHATWG URL the request target parses to, so `.` and `..` segments, percent-encoded ones included, resolve and `\` reads as `/` before routing, and the access check applies to the thread the path resolves to. Below `{prefix}/threads/`, each segment is percent-decoded once. A segment that does not decode, or decodes to `/` or `\`, and an empty segment answer 400 `invalid_path`, except one trailing empty segment, which is dropped. From M5, a segment after `fs` may decode to `\`, which a thread file name may hold, and only `/` is refused there (Client API design note rule 20). A path with nothing after the thread id is the Client API's thread read, `GET` only from M5, and `{id}/` is the endpoint path `/` (server design note rule 4). `packages/runtime/test/server/routes.test.ts > thread routing` and the `thread request paths > rejects an invalid path before routing` cases show it.
 
 ## Runtime routes are exact and win
 
@@ -554,3 +554,24 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Package.** `ProviderRequest.providerOptions` in `@standardagents/spec` 0.45.13 is a record, and no Client API request type carries one.
 - **Disagreement.** None between the two. Neither names a source of a runtime override.
 - **Spindle.** It merges the model's and the prompt's tiers and has no request tier. The Client API gives a caller no way to set one, so the ledger moves the statement to M7, with model configuration (Client API design note decision 5). That would change if the Client API gained a per-request options field. `S06a merges provider options from the model and then the prompt, later keys winning` shows the two tiers.
+
+## A directory under `fs/` answers 404
+
+- **Spec.** Client API section 14 item 4 says a missing file answers 404, and item 5 leaves the response for a path that names a directory to the runtime. `{path}` is the file's path without its leading `/`, with each segment percent-encoded.
+- **Package.** `@standardagents/spec` 0.45.13 declares no Client API route.
+- **Disagreement.** None between the two. Item 5 leaves the choice open.
+- **Spindle.** A path that names a directory, the root included, answers 404 `file_not_found`, as a missing file does (Client API design note rule 20). Each segment after `fs` is percent-decoded once. A decoded `\` is part of a file name, and a decoded `/`, bad percent-encoding, and an empty, `.`, or `..` segment answer 400 `invalid_path`. A served file sends `Content-Security-Policy: sandbox`, and `Content-Disposition: attachment` when its type's essence is `text/html`, `image/svg+xml`, or `application/xhtml+xml` in any case. A type that would redact is sent as `application/octet-stream`, and the body is the stored bytes unchanged. `packages/runtime/test/server/client-file-read.test.ts > client file read > reads a nested file on a terminated thread and returns 404 for its directory and a missing file` and `> decodes each file segment once, accepts a backslash and refuses encoded slashes or malformed escapes` show it.
+
+## A message page holds at most 1,000 messages
+
+- **Spec.** Client API section 11 gives `limit` a default of 100 and the meaning "Maximum number of messages returned", and sets no upper bound.
+- **Package.** `GetMessagesOptions.limit` in `@standardagents/spec` 0.45.13 is a number with no bound, and the package declares no Client API route.
+- **Disagreement.** None between the two. Neither bounds a page.
+- **Spindle.** A `limit` above 1,000 is read as 1,000, so a client that asks for more gets a full page of 1,000 with exact `total` and `hasMore`, and pages on with `offset` (Client API design note rule 17 and its limits decision). `limit`, `offset`, and `depth` are decimal safe integers, and `order` is `asc` or `desc`. Anything else answers 400 `invalid_query`, after the caller, the thread, and access are checked. `packages/runtime/test/server/client-message-read.test.ts > client message read > reads 100 messages by default and clamps a limit above 1,000 to a full page of 1,000` and `> rejects invalid limits, offsets, depths and order with 400` show it.
+
+## A client message delete commits on a terminated thread
+
+- **Spec.** Client API section 3.2 item 6 says every route but send behaves on a terminated thread as on an open one, and section 13 deletes with the semantics of `deleteMessage`.
+- **Package.** `ThreadState.deleteMessage` in `@standardagents/spec` 0.45.13 returns a boolean and says nothing about termination.
+- **Disagreement.** None between the two. Thread-ownership M1-6 decision 9 refused every update, delete, and value write from outside a terminated thread, which section 3.2 item 6 does not allow for this route.
+- **Spindle.** `DELETE {prefix}/threads/{threadId}/messages/{messageId}` commits on a terminated thread (Client API design note decision 3). A `ThreadState` handle's `deleteMessage`, `updateMessage`, and value writes stay refused there with `ThreadTerminated`, as scenario O19 shows. A message whose tool call is still open answers 409 `message_busy` and stays (M1-6 decision 8), and an id the thread does not hold answers 404 `message_not_found`. `packages/runtime/test/server/client-message-delete.test.ts > client message delete > commits deletion on a terminated thread while an update remains refused` and `> returns 409 for an open tool call and leaves its caller intact` show it.
