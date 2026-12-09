@@ -47,6 +47,8 @@ export default defineConfig({
     // Off outside packages/runtime/src, which turns it back on: tests, scenarios, fixtures and probes use new Promise
     // for timer sleeps, test gates, listener bridges and never-settling fixtures.
     "promise/avoid-new": "off",
+    // Off outside packages/runtime/src, which turns it back on: crypto and binary test fixtures use intentional bit ops.
+    "no-bitwise": "off",
     // Off: two-argument .then(onFulfilled, onRejected) handles only the original promise's rejection without catching
     // throws from onFulfilled, which is intentional in request settlement, listener cleanup and test outcome helpers.
     "promise/prefer-catch": "off",
@@ -187,6 +189,8 @@ export default defineConfig({
         "no-shadow": ["error", { ignoreOnInitialization: true }],
         // Production code should use Effect primitives or async/await rather than raw new Promise wrappers.
         "promise/avoid-new": "error",
+        // Catch accidental `&` / `|` typos in production code.
+        "no-bitwise": "error",
       },
     },
     {
