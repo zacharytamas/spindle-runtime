@@ -1,8 +1,8 @@
-import { Effect } from "effect"
+import { Effect, Latch } from "effect"
 import { announceTerminated } from "#runtime/execution/abort-link.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { sleepUntil } from "#runtime/execution/deadline.ts"
-import type { Execution } from "#runtime/execution/Execution.ts"
+import type { Flow } from "#runtime/execution/tree-work.ts"
 import type { Deadline } from "#runtime/store/database.ts"
 import { makeDeletionLocks } from "#runtime/store/deletion.ts"
 import { external } from "#runtime/store/model.ts"
@@ -17,30 +17,22 @@ export interface Quiescing {
 export type DeletionError = Effect.Error<ReturnType<ThreadStore["Service"]["markDeletion"]>>
 
 // Rule 26: a held cancel aborts each local run of the set and settles it once its user code has returned, so nothing of
-// the set still runs when the wait ends. The control poll leaves a run in quiescing to this wait, as the mark already
-// settled its row.
-const settleSet = (live: ReadonlyMap<string, Execution>, quiescing: Set<Execution>, members: readonly string[]) => {
-  const runs = members.flatMap((id) => {
-    const run = live.get(id)
-    return run === undefined || run.ended ? [] : [run]
-  })
-  for (const run of runs) {
-    quiescing.add(run)
-    run.cancel("hold")
-  }
+// the set still runs when the wait ends. The wait covers every flow of the set, a claim that committed before the mark
+// but has not attached its run included: attach finds it stopped and cancels the run before it starts. A flow keeps
+// its mark until it drops, after its run settled, so a deadline that ends this wait leaves the run to the control poll's
+// care, and a retry waits for the same flow.
+const settleSet = (flows: ReadonlyMap<string, Flow>, members: readonly string[]) => {
+  const set = new Set(members)
+  const dropped = [...flows.values()]
+    .filter((flow) => set.has(flow.threadId))
+    .map((flow) => {
+      flow.stopped = true
+      flow.run?.cancel("hold")
+      flow.deletion ??= Latch.makeUnsafe()
+      return flow.deletion.await
+    })
   wakeWaits()
-  return Effect.forEach(runs, (run) => Effect.exit(run.settlement.await), {
-    concurrency: "unbounded",
-    discard: true,
-  }).pipe(
-    Effect.ensuring(
-      Effect.sync(() => {
-        for (const run of runs) {
-          quiescing.delete(run)
-        }
-      }),
-    ),
-  )
+  return Effect.all(dropped, { concurrency: "unbounded", discard: true })
 }
 
 // Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. One deadline
@@ -48,8 +40,7 @@ const settleSet = (live: ReadonlyMap<string, Execution>, quiescing: Set<Executio
 export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
-  live: ReadonlyMap<string, Execution>,
-  quiescing: Set<Execution>,
+  flows: ReadonlyMap<string, Flow>,
 ) => {
   const locked = makeDeletionLocks()
   return <L = never>(threadId: string, options: { readonly streams: Quiescing; readonly deadline?: Deadline<L> }) => {
@@ -61,7 +52,7 @@ export const deleteTree = (
       for (const [id, at] of ended) {
         announceTerminated(runStore, id, at)
       }
-      yield* Effect.all([settleSet(live, quiescing, members), streams.quiesce(new Set(members))], {
+      yield* Effect.all([settleSet(flows, members), streams.quiesce(new Set(members))], {
         concurrency: 2,
         discard: true,
       })

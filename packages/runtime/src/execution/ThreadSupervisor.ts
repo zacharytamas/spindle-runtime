@@ -257,7 +257,6 @@ const recoverWaking =
 const controlPoll = (deps: {
   readonly runStore: RunStore["Service"]
   readonly live: ReadonlyMap<string, Execution>
-  readonly quiescing: ReadonlySet<Execution>
   readonly flows: ReadonlyMap<string, Flow>
   readonly holderId: string
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
@@ -279,7 +278,7 @@ const controlPoll = (deps: {
     // Server design note defect 19: a bootstrap request past its stored deadline ends here, with no client poll.
     yield* deps.expireRequests()
     for (const [threadId, run] of running) {
-      if (!(run.ended || deps.quiescing.has(run)) && owned.get(threadId) !== run.flowId) {
+      if (!(run.ended || flows.get(run.flowId)?.deletion) && owned.get(threadId) !== run.flowId) {
         yield* Effect.exit(run.cancel("displace").await)
       }
     }
@@ -678,8 +677,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         })
 
       const terminate = terminateTree(runStore, live)
-      const quiescing = new Set<Execution>()
-      const markForDeletion = deleteTree(runStore, threadStore, live, quiescing)
+      const markForDeletion = deleteTree(runStore, threadStore, flows)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
@@ -746,7 +744,6 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const tick = controlPoll({
         runStore,
         live,
-        quiescing,
         flows,
         holderId: holder.id,
         takeover: tree.takeover,

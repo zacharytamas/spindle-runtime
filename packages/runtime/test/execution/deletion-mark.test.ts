@@ -1,14 +1,18 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Latch } from "effect"
+import { Effect, Fiber, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
+import type { Claim } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { deadlineAfter, deletion, expectMembers } from "#runtime/test/execution/deletion-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { invoke, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { appLayer } from "#runtime/test/server/app.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const blockingTool = (count: number) => {
   const entered = gate()
@@ -37,13 +41,35 @@ const blockingTool = (count: number) => {
       return ok("finished")
     },
   })
+  const { setup, layer } = treeSetup({}, { tools: { wait } })
   return {
     signals,
     entered: Effect.promise(() => entered.opened),
     aborted: Effect.promise(() => aborted.opened),
     release: release.release,
-    layer: treeSetup({}, { tools: { wait } }).layer,
+    setup,
+    layer,
   }
+}
+
+// A RunStore whose direct claims of the armed thread commit, then pause before the supervisor attaches their run.
+const pausedClaims = () => {
+  const committed = Latch.makeUnsafe()
+  const resume = Latch.makeUnsafe()
+  const armed = new Set<string>()
+  const stores = Layer.effect(
+    RunStore,
+    RunStore.use((store) =>
+      Effect.succeed({
+        ...store,
+        claimDirect: (thread: string, claim: Claim, origin?: Parameters<typeof store.claimDirect>[2]) =>
+          Effect.tap(store.claimDirect(thread, claim, origin), () =>
+            armed.delete(thread) ? Effect.andThen(committed.open, resume.await) : Effect.void,
+          ),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(inMemory))
+  return { stores, armed, committed: committed.await, resume: () => resume.openUnsafe() }
 }
 
 describe("deletion mark", () => {
@@ -141,5 +167,55 @@ describe("deletion mark", () => {
         tools.release()
       }
     }).pipe(Effect.provide(tools.layer))
+  })
+
+  it.effect("keeps an aborted tool from the control poll after a deadline, so a retry waits for its settlement", () => {
+    const tools = blockingTool(1)
+    return Effect.gen(function* () {
+      const { id, ref } = yield* family
+      try {
+        const running = yield* Effect.forkChild(invoke(ref, "wait"))
+        yield* tools.entered
+        const mark = yield* deletion()
+        const first = yield* Effect.forkChild(Effect.result(mark(id, yield* deadlineAfter(1000))))
+        yield* Effect.raceFirst(tools.aborted, Fiber.join(first))
+        yield* TestClock.adjust("1 second")
+        expect(yield* Fiber.join(first)).toMatchObject({ _tag: "Failure", failure: "deletion deadline" })
+        // Several control polls pass while the aborted tool still runs.
+        yield* TestClock.adjust("2 seconds")
+        const retry = yield* Effect.forkChild(mark(id))
+        yield* TestClock.adjust("1 second")
+        expect(retry.pollUnsafe()).toBeUndefined()
+        tools.release()
+        expect(yield* Fiber.join(retry)).toEqual(expect.arrayContaining([id, ref]))
+        yield* Fiber.join(running)
+      } finally {
+        tools.release()
+      }
+    }).pipe(Effect.provide(tools.layer))
+  })
+
+  it.effect("waits for a claim that committed before the mark and starts no work from it", () => {
+    const tools = blockingTool(1)
+    const claims = pausedClaims()
+    return Effect.gen(function* () {
+      const { id } = yield* family
+      try {
+        claims.armed.add(id)
+        const running = yield* Effect.forkChild(invoke(id, "wait"))
+        yield* claims.committed
+        const mark = yield* deletion()
+        const marking = yield* Effect.forkChild(mark(id))
+        yield* TestClock.adjust("1 second")
+        expect(marking.pollUnsafe()).toBeUndefined()
+        claims.resume()
+        yield* Fiber.join(marking)
+        yield* Fiber.join(running)
+        expect(tools.signals.size).toBe(0)
+      } finally {
+        claims.resume()
+        tools.release()
+      }
+    }).pipe(Effect.provide(makeLayer(tools.setup, { stores: claims.stores })))
   })
 })
