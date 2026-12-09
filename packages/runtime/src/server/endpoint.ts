@@ -31,8 +31,7 @@ const asResponse = (value: unknown) => {
 }
 
 // Starts the package code when the caller waits for it. A synchronous throw rejects like an asynchronous one.
-const settle = (call: () => unknown, convert: (value: unknown) => Response) => () =>
-  new Promise<unknown>((resolve) => resolve(call())).then(convert)
+const settle = (call: () => unknown, convert: (value: unknown) => Response) => async () => convert(await call())
 
 const namesOf = ({ definitions }: Registry["Service"], kind: Kind) => [
   ...new Set(definitions.filter((d) => d.kind === kind && Object.hasOwn(d, "value")).map((d) => d.qualifiedName)),

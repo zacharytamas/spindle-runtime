@@ -44,6 +44,9 @@ export default defineConfig({
     "no-await-in-loop": "off",
     // Off outside packages/runtime/src, which turns it back on: tests and scripts reuse short names like id and round.
     "no-shadow": "off",
+    // Off outside packages/runtime/src, which turns it back on: tests, scenarios, fixtures and probes use new Promise
+    // for timer sleeps, test gates, listener bridges and never-settling fixtures.
+    "promise/avoid-new": "off",
     // Kebab-case, or PascalCase for a module named after the Effect service or class it exports, as ThreadStore.ts.
     "unicorn/filename-case": ["error", { cases: { kebabCase: true, pascalCase: true } }],
     // Off: oxfmt handles line breaks without semicolons, and ++/-- is idiomatic in loops and counters here.
@@ -157,6 +160,8 @@ export default defineConfig({
         "no-await-in-loop": "error",
         // Keep core runtime scopes unambiguous; self-initializations like `const x = list.find((x) => ...)` are fine.
         "no-shadow": ["error", { ignoreOnInitialization: true }],
+        // Production code should use Effect primitives or async/await rather than raw new Promise wrappers.
+        "promise/avoid-new": "error",
       },
     },
     {

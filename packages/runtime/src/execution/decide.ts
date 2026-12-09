@@ -329,6 +329,7 @@ export const untilAborted = <A>(pending: Promise<A>, signal: AbortSignal | undef
     pending.catch(() => undefined)
     return Promise.reject(new DecisionAborted())
   }
+  // oxlint-disable-next-line promise/avoid-new -- Bridges an AbortSignal listener to race against the pending promise and remove the listener on settle.
   return new Promise<A>((resolve, reject) => {
     const abort = () => reject(new DecisionAborted())
     signal.addEventListener("abort", abort, { once: true })
