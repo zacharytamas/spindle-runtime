@@ -42,11 +42,11 @@ const mark = <E, L>(
     yield* sql`UPDATE threads SET deleting_at = ${yield* nowMicros} WHERE id IN (${members}) AND deleting_at IS NULL`
     yield* sql`DELETE FROM queue WHERE thread_id IN (${members})`
     yield* sql`DELETE FROM effects WHERE thread_id IN (${members})`
+    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${threadId}`
     // Server rule 20: the deadline can pass during the mark, so it is checked last, before the commit.
     if (deadline !== undefined && (yield* pastDeadline(deadline))) {
       return yield* Effect.fail(deadline.late())
     }
-    const rows = yield* sql<{ thread: string }>`SELECT thread FROM deletion_members WHERE deletion = ${threadId}`
     return rows.map((row) => row.thread)
   })
 

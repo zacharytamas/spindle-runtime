@@ -1,7 +1,7 @@
 import { Effect, Latch } from "effect"
 import { announceTerminated } from "#runtime/execution/abort-link.ts"
 import { wakeWaits } from "#runtime/execution/blocking.ts"
-import { sleepUntil } from "#runtime/execution/deadline.ts"
+import { beforeDeadline } from "#runtime/execution/deadline.ts"
 import type { Flow } from "#runtime/execution/tree-work.ts"
 import type { Deadline } from "#runtime/store/database.ts"
 import { makeDeletionLocks } from "#runtime/store/deletion.ts"
@@ -59,8 +59,9 @@ export const deleteTree = (
       return members
     })
     const marked = Effect.flatMap(threadStore.deletionRoot(threadId), (root) => locked(root, work))
+    // Server rule 20: waits that end at or after the deadline answer late too.
     return deadline === undefined
       ? marked
-      : Effect.raceFirst(marked, Effect.andThen(sleepUntil(deadline.at), Effect.fail(deadline.late())))
+      : Effect.flatMap(beforeDeadline(marked, deadline.at), Effect.fromOption(deadline.late))
   }
 }

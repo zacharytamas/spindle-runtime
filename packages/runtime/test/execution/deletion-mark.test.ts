@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
-import { Effect, Fiber, Latch, Layer } from "effect"
+import { Clock, Effect, Fiber, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import type { Claim } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -218,4 +219,34 @@ describe("deletion mark", () => {
       }
     }).pipe(Effect.provide(makeLayer(tools.setup, { stores: claims.stores })))
   })
+
+  it.effect("answers late when its waits end at or after the deadline", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      // A clock whose timers never fire, so only the check after the waits can see the deadline pass.
+      let now = 1_700_000_000_000_000_000n
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => Number(now / 1_000_000n),
+        currentTimeMillis: Effect.sync(() => Number(now / 1_000_000n)),
+        currentTimeNanosUnsafe: () => now,
+        currentTimeNanos: Effect.sync(() => now),
+        monotonicTimeNanosUnsafe: () => now,
+        monotonicTimeNanos: Effect.sync(() => now),
+        sleep: () => Effect.never,
+      }
+      const streams = {
+        quiesce: () =>
+          Effect.sync(() => {
+            now += 2_000_000_000n
+          }),
+      }
+      const deadline = { at: now + 1_000_000_000n, late: () => "deletion deadline" as const }
+      const result = yield* (yield* ThreadSupervisor)
+        .markForDeletion(id, { streams, deadline })
+        .pipe(Effect.provideService(Clock.Clock, clock), Effect.result)
+      expect(result).toMatchObject({ _tag: "Failure", failure: "deletion deadline" })
+      yield* expectMembers(id, [id])
+    }).pipe(Effect.provide(appLayer())),
+  )
 })
