@@ -485,6 +485,87 @@ interface WireCall {
   extraContent?: Json
 }
 
+type ParsedEvent =
+  | { readonly kind: "error"; readonly chunk: ProviderStreamChunk }
+  | { readonly kind: "ignore" }
+  | { readonly kind: "event"; readonly event: Json }
+
+const parseEvent = (data: string): ParsedEvent => {
+  let event: unknown
+  try {
+    event = JSON.parse(data)
+  } catch {
+    return {
+      kind: "error",
+      chunk: { type: "error", error: `The endpoint sent an event that is not JSON: ${data.slice(0, 200)}` },
+    }
+  }
+  if (!Predicate.isObject(event)) {
+    return { kind: "ignore" }
+  }
+  if (Predicate.isObject(event.error)) {
+    return {
+      kind: "error",
+      chunk: {
+        type: "error",
+        error: typeof event.error.message === "string" ? event.error.message : JSON.stringify(event.error),
+        ...(typeof event.error.code === "string" ? { code: event.error.code } : {}),
+      },
+    }
+  }
+  return { kind: "event", event }
+}
+
+const firstChoice = (event: Json): Json | undefined =>
+  Array.isArray(event.choices) && Predicate.isObject(event.choices[0]) ? event.choices[0] : undefined
+
+const collectToolCallDeltas = (calls: Map<number, WireCall>, toolCalls: unknown): ProviderStreamChunk[] => {
+  if (!Array.isArray(toolCalls)) {
+    return []
+  }
+  const chunks: ProviderStreamChunk[] = []
+  for (const part of toolCalls) {
+    if (!Predicate.isObject(part)) {
+      continue
+    }
+    const index = typeof part.index === "number" ? part.index : calls.size
+    const fn = Predicate.isObject(part.function) ? part.function : {}
+    let call = calls.get(index)
+    if (call === undefined) {
+      call = { id: typeof part.id === "string" ? part.id : `call_${index}`, name: "", arguments: "" }
+      calls.set(index, call)
+    }
+    if (Predicate.isObject(part.extra_content)) {
+      call.extraContent = part.extra_content
+    }
+    if (call.name === "" && typeof fn.name === "string" && fn.name !== "") {
+      call.name = fn.name
+      chunks.push({ type: "tool-call-start", id: call.id, name: call.name })
+    }
+    if (typeof fn.arguments === "string" && fn.arguments !== "") {
+      call.arguments += fn.arguments
+      chunks.push({ type: "tool-call-delta", id: call.id, argumentsDelta: fn.arguments })
+    }
+  }
+  return chunks
+}
+
+const finalizeToolCalls = (calls: ReadonlyMap<number, WireCall>): ProviderStreamChunk[] => {
+  const chunks: ProviderStreamChunk[] = []
+  for (const call of calls.values()) {
+    const parsed = parseArguments(call.arguments)
+    if (parsed !== undefined) {
+      chunks.push({
+        type: "tool-call-done",
+        id: call.id,
+        arguments: parsed,
+        ...(call.extraContent === undefined ? {} : { extraContent: call.extraContent }),
+      })
+    }
+  }
+  return chunks
+}
+
 // A call whose argument text is not a JSON object gets no tool-call-done, so the runtime never runs it. A stream
 // that ends before a choice names its finish reason was cut off, so it ends in a retryable error, not a finish.
 // Prompts section 6.3: with exclude, reasoning is used by the model but not returned.
@@ -500,70 +581,37 @@ const streamChunks = async function* (
   let sawContent = false
   let sawReasoning = false
   for await (const data of serverSentEvents(body)) {
-    let event: unknown
-    try {
-      event = JSON.parse(data)
-    } catch {
-      yield { type: "error", error: `The endpoint sent an event that is not JSON: ${data.slice(0, 200)}` }
+    const parsed = parseEvent(data)
+    if (parsed.kind === "error") {
+      yield parsed.chunk
       return
     }
-    if (!Predicate.isObject(event)) {
+    if (parsed.kind === "ignore") {
       continue
     }
-    if (Predicate.isObject(event.error)) {
-      yield {
-        type: "error",
-        error: typeof event.error.message === "string" ? event.error.message : JSON.stringify(event.error),
-        ...(typeof event.error.code === "string" ? { code: event.error.code } : {}),
-      }
-      return
-    }
-    if (event.usage !== undefined && event.usage !== null) {
+    const { event } = parsed
+    if (Predicate.isNotNullish(event.usage)) {
       usage = event.usage
     }
-    const choice = Array.isArray(event.choices) && Predicate.isObject(event.choices[0]) ? event.choices[0] : undefined
+    const choice = firstChoice(event)
     if (choice === undefined) {
       continue
     }
     const delta = Predicate.isObject(choice.delta) ? choice.delta : {}
-    const reasoning = exclude ? undefined : reasoningText(delta)
     if (!exclude) {
       addDetails(details, indexed, delta.reasoning_details)
-    }
-    if (reasoning !== undefined && reasoning !== "") {
-      sawReasoning = true
-      yield { type: "reasoning-delta", delta: reasoning }
+      const reasoning = reasoningText(delta)
+      if (reasoning !== undefined && reasoning !== "") {
+        sawReasoning = true
+        yield { type: "reasoning-delta", delta: reasoning }
+      }
     }
     if (typeof delta.content === "string" && delta.content !== "") {
       sawContent = true
       yield { type: "content-delta", delta: delta.content }
     }
-    if (Array.isArray(delta.tool_calls)) {
-      for (const part of delta.tool_calls) {
-        if (!Predicate.isObject(part)) {
-          continue
-        }
-        const index = typeof part.index === "number" ? part.index : calls.size
-        const fn = Predicate.isObject(part.function) ? part.function : {}
-        let call = calls.get(index)
-        if (call === undefined) {
-          call = { id: typeof part.id === "string" ? part.id : `call_${index}`, name: "", arguments: "" }
-          calls.set(index, call)
-        }
-        if (Predicate.isObject(part.extra_content)) {
-          call.extraContent = part.extra_content
-        }
-        if (call.name === "" && typeof fn.name === "string" && fn.name !== "") {
-          call.name = fn.name
-          yield { type: "tool-call-start", id: call.id, name: call.name }
-        }
-        if (typeof fn.arguments === "string" && fn.arguments !== "") {
-          call.arguments += fn.arguments
-          yield { type: "tool-call-delta", id: call.id, argumentsDelta: fn.arguments }
-        }
-      }
-    }
-    if (choice.finish_reason !== undefined && choice.finish_reason !== null) {
+    yield* collectToolCallDeltas(calls, delta.tool_calls)
+    if (Predicate.isNotNullish(choice.finish_reason)) {
       finish = choice.finish_reason
     }
   }
@@ -584,17 +632,7 @@ const streamChunks = async function* (
   if (sawContent) {
     yield { type: "content-done" }
   }
-  for (const call of calls.values()) {
-    const parsed = parseArguments(call.arguments)
-    if (parsed !== undefined) {
-      yield {
-        type: "tool-call-done",
-        id: call.id,
-        arguments: parsed,
-        ...(call.extraContent === undefined ? {} : { extraContent: call.extraContent }),
-      }
-    }
-  }
+  yield* finalizeToolCalls(calls)
   yield {
     type: "finish",
     finishReason: finishReason(finish),

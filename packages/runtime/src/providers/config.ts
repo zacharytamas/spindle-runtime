@@ -58,6 +58,30 @@ const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderCon
   return coerce(value, slot.type)
 })
 
+const resolveSource = Effect.fnUntraced(function* (
+  source: Record<string, unknown>,
+  slot: ProviderConfigSlot | undefined,
+  found: Resolution,
+) {
+  if (source.type === "const") {
+    if (slot?.type === "secret") {
+      learn(found, undefined, source.value)
+    }
+    return source.value
+  }
+  const name = String(source.name)
+  const value = (yield* found.readEnv(name)) ?? source.default
+  const required = typeof source.required === "boolean" ? source.required : slot?.required === true
+  if (value === undefined && required) {
+    found.missing.push(name)
+  }
+  const type = source.valueType ?? slot?.type
+  if (type === undefined || source.valueType === "secret" || slot?.type === "secret") {
+    learn(found, name, value)
+  }
+  return coerce(value, type)
+})
+
 // Providers section 1.3, Config Slots: an extension's value source wins, then the base slot's defaultEnv, then
 // its default. A nested map resolves leaf by leaf, and a leaf with no value is left out.
 const fromSource = (
@@ -67,23 +91,7 @@ const fromSource = (
 ): Effect.Effect<unknown, SetupError, Registry> =>
   Effect.gen(function* () {
     if (isSource(source)) {
-      if (source.type === "const") {
-        if (slot?.type === "secret") {
-          learn(found, undefined, source.value)
-        }
-        return source.value
-      }
-      const name = String(source.name)
-      const value = (yield* found.readEnv(name)) ?? source.default
-      const required = typeof source.required === "boolean" ? source.required : slot?.required === true
-      if (value === undefined && required) {
-        found.missing.push(name)
-      }
-      const type = source.valueType ?? slot?.type
-      if (type === undefined || source.valueType === "secret" || slot?.type === "secret") {
-        learn(found, name, value)
-      }
-      return coerce(value, type)
+      return yield* resolveSource(source, slot, found)
     }
     if (!Predicate.isObject(source)) {
       if (slot?.type === "secret") {

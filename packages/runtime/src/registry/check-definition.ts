@@ -255,6 +255,104 @@ const checkHandoffSurface = (at: Site, agent: Shape, sideKey: string, prompt: De
   }
 }
 
+const checkSideOptions = (at: Site, side: Shape, sideKey: string, backing: ReturnType<typeof backingOf>) => {
+  if (side.label !== undefined && typeof side.label !== "string") {
+    at.report("agent_side_invalid", `${sideKey}.label`, "label must be a string")
+  }
+  if (backing === "prompt") {
+    if (side.stopOnResponse !== undefined && typeof side.stopOnResponse !== "boolean") {
+      at.report("agent_side_invalid", `${sideKey}.stopOnResponse`, "stopOnResponse must be a boolean")
+    }
+    if (typeof side.stopTool === "string") {
+      const [packageId] = parseQualifiedName(side.stopTool)
+      if (packageId !== null && !at.hasPackage(packageId)) {
+        at.report(
+          "agent_stop_tool_missing",
+          `${sideKey}.stopTool`,
+          `stopTool names a tool in missing package ${packageId}`,
+        )
+      }
+    }
+    for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
+      const binding = side[key]
+      if (!Predicate.isObject(binding) || typeof binding.name !== "string") {
+        continue
+      }
+      const [pkg] = parseQualifiedName(binding.name)
+      if (pkg && !at.hasPackage(pkg)) {
+        at.report("agent_stop_tool_missing", `${sideKey}.${key}`, `${key} names a tool in missing package ${pkg}`)
+      }
+    }
+  } else if (backing === "human") {
+    for (const key of Object.keys(side)) {
+      if (HUMAN_SIDE_KEYS.has(key) || REPORTED_BY_SPEC_PACKAGE.has(key)) {
+        continue
+      }
+      at.report(
+        "agent_side_option_invalid_for_backing",
+        `${sideKey}.${key}`,
+        `'${key}' is not legal on a human-backed side. A human side takes only human and label.`,
+      )
+    }
+  }
+}
+
+const checkSideSubagents = (
+  at: Site,
+  side: Shape,
+  sideKey: string,
+  backing: ReturnType<typeof backingOf>,
+  toolsOfSide: readonly string[],
+) => {
+  if (backing === "human" || !Array.isArray(side.subagents)) {
+    return
+  }
+  for (const [index, relationship] of side.subagents.entries()) {
+    if (!Predicate.isObject(relationship) || !hasName(relationship, "agent")) {
+      continue
+    }
+    const path = `${sideKey}.subagents[${index}]`
+    checkRelationshipOptions(at, relationship, path)
+    at.reference("agent", () => relationship.agent, "subagent_agent_undefined", `${path}.agent`)
+    if (isNonEmptyString(relationship.as) && relationship.as.includes("/")) {
+      at.report(
+        "subagent_relationship_invalid",
+        `${path}.as`,
+        `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`,
+      )
+    }
+    const name = isNonEmptyString(relationship.as) ? relationship.as : parseQualifiedName(relationship.agent)[1]
+    if (toolsOfSide.includes(name)) {
+      at.report(
+        "subagent_relationship_tool_collision",
+        `${path}.as`,
+        `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`,
+      )
+    }
+  }
+}
+
+const checkAgentSide = (at: Site, agent: Shape, sideKey: string) => {
+  const side = agent[sideKey]
+  if (!Predicate.isObject(side)) {
+    return
+  }
+  const backing = backingOf(side)
+  checkSideOptions(at, side, sideKey, backing)
+  let toolsOfSide: string[] = []
+  if (backing === "prompt" && hasName(side, "prompt")) {
+    const prompt = at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)
+    toolsOfSide = toolNames(prompt?.value)
+    if (prompt) {
+      checkHandoffSurface(at, agent, sideKey, prompt)
+    }
+  }
+  if (backing === "handler" && hasName(side, "handler")) {
+    at.reference("handler", () => side.handler, "agent_handler_undefined", `${sideKey}.handler`)
+  }
+  checkSideSubagents(at, side, sideKey, backing, toolsOfSide)
+}
+
 const checkAgent = (at: Site, agent: unknown) => {
   for (const finding of validateAgentDefinition(agent)) {
     at.report(finding.code, finding.path, finding.message, finding.severity)
@@ -267,86 +365,7 @@ const checkAgent = (at: Site, agent: unknown) => {
   }
   at.snakeCase()
   for (const sideKey of ["sideA", "sideB"]) {
-    const side = agent[sideKey]
-    if (!Predicate.isObject(side)) {
-      continue
-    }
-    const backing = backingOf(side)
-    if (side.label !== undefined && typeof side.label !== "string") {
-      at.report("agent_side_invalid", `${sideKey}.label`, "label must be a string")
-    }
-    if (backing === "prompt" && side.stopOnResponse !== undefined && typeof side.stopOnResponse !== "boolean") {
-      at.report("agent_side_invalid", `${sideKey}.stopOnResponse`, "stopOnResponse must be a boolean")
-    }
-    if (backing === "prompt" && typeof side.stopTool === "string") {
-      const [packageId] = parseQualifiedName(side.stopTool)
-      if (packageId !== null && !at.hasPackage(packageId)) {
-        at.report(
-          "agent_stop_tool_missing",
-          `${sideKey}.stopTool`,
-          `stopTool names a tool in missing package ${packageId}`,
-        )
-      }
-    }
-    for (const key of ["sessionStop", "sessionFail", "sessionStatus"]) {
-      const binding = side[key]
-      if (backing !== "prompt" || !Predicate.isObject(binding) || typeof binding.name !== "string") {
-        continue
-      }
-      const [pkg] = parseQualifiedName(binding.name)
-      if (pkg && !at.hasPackage(pkg)) {
-        at.report("agent_stop_tool_missing", `${sideKey}.${key}`, `${key} names a tool in missing package ${pkg}`)
-      }
-    }
-    if (backing === "human") {
-      for (const key of Object.keys(side)) {
-        if (HUMAN_SIDE_KEYS.has(key) || REPORTED_BY_SPEC_PACKAGE.has(key)) {
-          continue
-        }
-        at.report(
-          "agent_side_option_invalid_for_backing",
-          `${sideKey}.${key}`,
-          `'${key}' is not legal on a human-backed side. A human side takes only human and label.`,
-        )
-      }
-    }
-    let toolsOfSide: string[] = []
-    if (backing === "prompt" && hasName(side, "prompt")) {
-      const prompt = at.reference("prompt", () => side.prompt, "agent_prompt_undefined", `${sideKey}.prompt`)
-      toolsOfSide = toolNames(prompt?.value)
-      if (prompt) {
-        checkHandoffSurface(at, agent, sideKey, prompt)
-      }
-    }
-    if (backing === "handler" && hasName(side, "handler")) {
-      at.reference("handler", () => side.handler, "agent_handler_undefined", `${sideKey}.handler`)
-    }
-    if (backing === "human" || !Array.isArray(side.subagents)) {
-      continue
-    }
-    for (const [index, relationship] of side.subagents.entries()) {
-      if (!Predicate.isObject(relationship) || !hasName(relationship, "agent")) {
-        continue
-      }
-      const path = `${sideKey}.subagents[${index}]`
-      checkRelationshipOptions(at, relationship, path)
-      at.reference("agent", () => relationship.agent, "subagent_agent_undefined", `${path}.agent`)
-      if (isNonEmptyString(relationship.as) && relationship.as.includes("/")) {
-        at.report(
-          "subagent_relationship_invalid",
-          `${path}.as`,
-          `Relationship name ${relationship.as} contains a slash. A relationship name is a tool name and cannot contain one.`,
-        )
-      }
-      const name = isNonEmptyString(relationship.as) ? relationship.as : parseQualifiedName(relationship.agent)[1]
-      if (toolsOfSide.includes(name)) {
-        at.report(
-          "subagent_relationship_tool_collision",
-          `${path}.as`,
-          `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`,
-        )
-      }
-    }
+    checkAgentSide(at, agent, sideKey)
   }
   checkAgentHooks(at, agent)
   return immediateEdges(at, agent)
@@ -596,6 +615,43 @@ const checkCapabilities = (at: Site, capabilities: unknown) => {
   }
 }
 
+const checkModelFallbacks = (at: Site, fallbacks: unknown) => {
+  if (!isStringArray(fallbacks)) {
+    return
+  }
+  for (const [index, name] of fallbacks.entries()) {
+    const target = at.reference("model", () => name, "model_fallback_undefined", `fallbacks[${index}]`)
+    if (target === at.definition) {
+      at.report(
+        "model_fallback_self",
+        `fallbacks[${index}]`,
+        `fallbacks names model ${name} itself. A fallback must name another model.`,
+      )
+    }
+  }
+}
+
+const checkModelProviderOptions = (at: Site, model: Shape) => {
+  if (model.providerOptions === undefined) {
+    return
+  }
+  const schema =
+    typeof model.provider === "function" ? (model.provider as { providerOptions?: unknown }).providerOptions : undefined
+  // The provider's schema decides the type of providerOptions, which may be a scalar. Without one, it is an object.
+  if (Predicate.isObject(schema) && typeof schema.safeParse === "function") {
+    const parsed: unknown = schema.safeParse(model.providerOptions)
+    if (Predicate.isObject(parsed) && parsed.success === false) {
+      at.report(
+        "model_provider_options_invalid",
+        "providerOptions",
+        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`,
+      )
+    }
+  } else if (!Predicate.isObject(model.providerOptions)) {
+    at.report("model_property_invalid", "providerOptions", "providerOptions must be an object")
+  }
+}
+
 const checkModel = (at: Site, model: unknown) => {
   if (!Predicate.isObject(model)) {
     return at.report("model_property_invalid", "", "A model definition must be an object")
@@ -621,36 +677,8 @@ const checkModel = (at: Site, model: unknown) => {
     }
   }
   checkCapabilities(at, model.capabilities)
-  if (isStringArray(model.fallbacks)) {
-    for (const [index, name] of model.fallbacks.entries()) {
-      const target = at.reference("model", () => name, "model_fallback_undefined", `fallbacks[${index}]`)
-      if (target === at.definition) {
-        at.report(
-          "model_fallback_self",
-          `fallbacks[${index}]`,
-          `fallbacks names model ${name} itself. A fallback must name another model.`,
-        )
-      }
-    }
-  }
-  const schema =
-    typeof model.provider === "function" ? (model.provider as { providerOptions?: unknown }).providerOptions : undefined
-  // The provider's schema decides the type of providerOptions, which may be a scalar. Without one, it is an object.
-  if (model.providerOptions !== undefined && Predicate.isObject(schema) && typeof schema.safeParse === "function") {
-    const parsed: unknown = schema.safeParse(model.providerOptions)
-    if (Predicate.isObject(parsed) && parsed.success === false) {
-      at.report(
-        "model_provider_options_invalid",
-        "providerOptions",
-        `providerOptions do not match the provider's schema: ${describeCause(parsed.error)}`,
-      )
-    }
-  } else if (model.providerOptions !== undefined && !Predicate.isObject(model.providerOptions)) {
-    at.report("model_property_invalid", "providerOptions", "providerOptions must be an object")
-  }
-  if (!Predicate.isObject(model)) {
-    return
-  }
+  checkModelFallbacks(at, model.fallbacks)
+  checkModelProviderOptions(at, model)
   return at.edgesTo(
     isStringArray(model.fallbacks) ? model.fallbacks.map((name, i) => [name, `fallbacks[${i}]`] as const) : [],
   )
