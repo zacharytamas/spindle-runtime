@@ -21,7 +21,7 @@ export interface Options {
   readonly prefix?: string
   readonly maxBody?: number
   readonly endpointTimeoutMs?: number
-  readonly policy?: (caller: ThreadUser, thread: Thread) => boolean
+  readonly policy?: (caller: ThreadUser, thread: Pick<Thread, "id" | "owner">) => boolean
 }
 
 export const appLayer = (logs: string[] = [], project: string | ReturnType<typeof Registry.layer> = endpointFixture) =>

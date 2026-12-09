@@ -163,6 +163,13 @@ Kept in memory, each bounded by what is live (server rule 24):
 
     A retry reads the recorded set. A thread whose row an intersecting deletion removed first is still reported (§10 items 5, 6, 8, and 9). After the 200, every route answers 404, including the stream route without an upgrade (§10 item 7).
 
+    Settled in M5-13:
+    - **The tables** (Bugbot, #103). A batch deletes the member's `messages`, `files`, `kv`, `thread_env`, `queue`, `waiting_senders`, `effects`, and `env_requests` (by `parent_id`) rows, and its `subagent_waits` through `(child, entry_seq)`. A file's chunks go with the last `files` row that names their content, so a copy outside the set keeps them. The final transaction deletes the remaining waits, the `subagents` rows, and the `threads` rows of the set in that order. `deletion-storage.test.ts` fills every table that `pragma_foreign_key_list` shows referencing `threads`, so a new one fails it until the purge covers it.
+    - **Kept waits.** A wait on the addressed thread stays while its `origin_flow` is the current flow of a thread outside the set. The mark cleared every member's flow, so the batch's check gives the answer the mark would have.
+    - **Unfinished deletions** (B10). Migration `0031_deletion_roots` adds `deletions (deletion, root, owner)`, written at the first mark and deleted by the final transaction. When the addressed row is gone or a tombstone, `DELETE` alone falls back to it: the policy sees its recorded owner, and the lock is its recorded root. The policy reads a thread's id and owner only (rule 7).
+    - **The deadline.** Each batch and the final transaction are bounded by the request deadline, and the final transaction checks it before it commits, so a late answer leaves the record for the retry. The route answers 504 `endpoint_timeout` then, and 500 `internal_error` when a batch fails.
+    - **The answer** is Client API §10's `DeleteThreadResponse`: `success`, `threadId`, `deletedThreadIds`, and `deletedCount`.
+
 ## 6. The stream
 
 28. **Tickets** (§4, server rule 11). Issuance answers 400 unless `pathname` passes §4 item 2 and names a thread's stream route. Spindle also refuses a `?` or `#`.

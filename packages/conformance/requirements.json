@@ -9633,6 +9633,16 @@
 		"text": "`ThreadListEntry.status` is the [run state](/0.2.0/specification/threads/execution-state#4-run-status) only. It is not a `ThreadStatus` object."
 	},
 	{
+		"id": "specification:threads/client-api:53df2faf",
+		"page": "specification:threads/client-api",
+		"line": 290,
+		"section": "10. Deleting a Thread",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "The deletion set of a request is the addressed thread and every descendant thread."
+	},
+	{
 		"id": "specification:threads/client-api:fdff72ac",
 		"page": "specification:threads/client-api",
 		"line": 310,

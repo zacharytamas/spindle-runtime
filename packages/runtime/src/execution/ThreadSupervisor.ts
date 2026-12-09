@@ -11,7 +11,7 @@ import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.t
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
 import { deleteTree } from "#runtime/execution/deletion.ts"
-import type { DeletionError, Quiescing } from "#runtime/execution/deletion.ts"
+import type { Deletion, DeletionError } from "#runtime/execution/deletion.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
@@ -115,10 +115,9 @@ export class ThreadSupervisor extends Context.Service<
     // Client API design note rule 26: marks the thread's deletion set, then cancels the set's local runs and quiesces its
     // streams, and returns the recorded members once every run settled and every socket closed. Past the deadline it
     // fails with the deadline's error and keeps every mark. Deletions whose trees share a root run one at a time.
-    readonly markForDeletion: <L = never>(
-      threadId: string,
-      options: { readonly streams: Quiescing; readonly deadline?: Deadline<L> },
-    ) => Effect.Effect<readonly string[], DeletionError | L>
+    readonly markForDeletion: Deletion<DeletionError>
+    // Rule 27: then purges the set under the same lock, and keeps every mark when a batch fails or the deadline passes.
+    readonly deleteThread: Deletion<DeletionError>
     // Server design note rule 46: work that outlives the request that started it, such as a bootstrap child's start and
     // its parent's hooks, in this supervisor's scope with the settings of the thread's tree.
     readonly background: <R>(threadId: string, work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
@@ -677,7 +676,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         })
 
       const terminate = terminateTree(runStore, live)
-      const markForDeletion = deleteTree(runStore, threadStore, flows)
+      const { markForDeletion, deleteThread } = deleteTree(runStore, threadStore, flows)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
@@ -897,6 +896,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         abortAll: tree.abortAll,
         background: backgroundIn(scope, runStore, selection, defaults),
         markForDeletion,
+        deleteThread,
       })
     }),
   )

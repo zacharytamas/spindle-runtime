@@ -2237,6 +2237,12 @@
   },
   {
     "page": "specification:threads/client-api",
+    "section": "10. Deleting a Thread",
+    "level": "MUST",
+    "text": "The deletion set of a request is the addressed thread and every descendant thread."
+  },
+  {
+    "page": "specification:threads/client-api",
     "section": "11. Reading Messages",
     "level": "MUST",
     "text": "| `limit` | `100` | Maximum number of messages returned |"
