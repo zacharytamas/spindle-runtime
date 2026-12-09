@@ -10,6 +10,7 @@ import { wakeWaits } from "#runtime/execution/blocking.ts"
 import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.ts"
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
+import { sleepUntil } from "#runtime/execution/deadline.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
@@ -40,6 +41,7 @@ import type { SetupError } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { ThreadDeleting } from "#runtime/store/database.ts"
 import type { Deadline } from "#runtime/store/database.ts"
+import { makeDeletionLocks } from "#runtime/store/deletion.ts"
 import { external, originFlow, ThreadTerminated, tookThread } from "#runtime/store/model.ts"
 import type { Claim, Claimed, Refusal, RootFacts, ThreadNotFound, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -110,6 +112,13 @@ export class ThreadSupervisor extends Context.Service<
     // Fix round 1, item 6: it fails with HoldFailed when the stop's hold could not be written.
     readonly stopAll: Effect.Effect<boolean, HoldFailed>
     readonly abortAll: (exiting: boolean) => Effect.Effect<boolean>
+    // Client API design note rule 26: marks the thread's deletion set, then cancels the set's local runs and quiesces its
+    // streams, and returns the recorded members once every run settled and every socket closed. Past the deadline it
+    // fails with the deadline's error and keeps every mark. Deletions whose trees share a root run one at a time.
+    readonly markForDeletion: <L = never>(
+      threadId: string,
+      options: { readonly streams: Quiescing; readonly deadline?: Deadline<L> },
+    ) => Effect.Effect<readonly string[], DeletionError | L>
     // Server design note rule 46: work that outlives the request that started it, such as a bootstrap child's start and
     // its parent's hooks, in this supervisor's scope with the settings of the thread's tree.
     readonly background: <R>(threadId: string, work: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>
@@ -248,6 +257,7 @@ const recoverWaking =
 const controlPoll = (deps: {
   readonly runStore: RunStore["Service"]
   readonly live: ReadonlyMap<string, Execution>
+  readonly quiescing: ReadonlySet<Execution>
   readonly flows: ReadonlyMap<string, Flow>
   readonly holderId: string
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
@@ -269,7 +279,7 @@ const controlPoll = (deps: {
     // Server design note defect 19: a bootstrap request past its stored deadline ends here, with no client poll.
     yield* deps.expireRequests()
     for (const [threadId, run] of running) {
-      if (!run.ended && owned.get(threadId) !== run.flowId) {
+      if (!(run.ended || deps.quiescing.has(run)) && owned.get(threadId) !== run.flowId) {
         yield* Effect.exit(run.cancel("displace").await)
       }
     }
@@ -326,6 +336,71 @@ const terminateTree =
       }
       return time
     })
+
+// Client API design note rule 26 (B1): the streams of a server, which a deletion closes and waits for.
+export interface Quiescing {
+  readonly quiesce: (threadIds: ReadonlySet<string>) => Effect.Effect<void>
+}
+
+type DeletionError = Effect.Error<ReturnType<ThreadStore["Service"]["markDeletion"]>>
+
+// Rule 26: a held cancel aborts each local run of the set and settles it once its user code has returned, so nothing of
+// the set still runs when the wait ends. The control poll leaves a run in quiescing to this wait, as the mark already
+// settled its row.
+const settleSet = (live: ReadonlyMap<string, Execution>, quiescing: Set<Execution>, members: readonly string[]) => {
+  const runs = members.flatMap((id) => {
+    const run = live.get(id)
+    return run === undefined || run.ended ? [] : [run]
+  })
+  for (const run of runs) {
+    quiescing.add(run)
+    run.cancel("hold")
+  }
+  wakeWaits()
+  return Effect.forEach(runs, (run) => Effect.exit(run.settlement.await), {
+    concurrency: "unbounded",
+    discard: true,
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        for (const run of runs) {
+          quiescing.delete(run)
+        }
+      }),
+    ),
+  )
+}
+
+// Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. One deadline
+// bounds the lock wait, the mark, and both waits, and the marks stay when it passes (§10 item 8).
+const deleteTree = (
+  runStore: RunStore["Service"],
+  threadStore: ThreadStore["Service"],
+  live: ReadonlyMap<string, Execution>,
+  quiescing: Set<Execution>,
+) => {
+  const locked = makeDeletionLocks()
+  return <L = never>(threadId: string, options: { readonly streams: Quiescing; readonly deadline?: Deadline<L> }) => {
+    const { streams, deadline } = options
+    const work = Effect.gen(function* () {
+      const ended = new Map<string, number>()
+      const terminate = runStore.terminate(threadId, external, undefined, (id, at) => ended.set(id, at))
+      const members = yield* threadStore.markDeletion(threadId, terminate, deadline)
+      for (const [id, at] of ended) {
+        announceTerminated(runStore, id, at)
+      }
+      yield* Effect.all([settleSet(live, quiescing, members), streams.quiesce(new Set(members))], {
+        concurrency: 2,
+        discard: true,
+      })
+      return members
+    })
+    const marked = Effect.flatMap(threadStore.deletionRoot(threadId), (root) => locked(root, work))
+    return deadline === undefined
+      ? marked
+      : Effect.raceFirst(marked, Effect.andThen(sleepUntil(deadline.at), Effect.fail(deadline.late())))
+  }
+}
 
 // Review finding 9: a relayed handle's control. The target, the fence, and the secret set all come from the authority,
 // bound once, and an admission wakes the target.
@@ -668,6 +743,8 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         })
 
       const terminate = terminateTree(runStore, live)
+      const quiescing = new Set<Execution>()
+      const markForDeletion = deleteTree(runStore, threadStore, live, quiescing)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
@@ -734,6 +811,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const tick = controlPoll({
         runStore,
         live,
+        quiescing,
         flows,
         holderId: holder.id,
         takeover: tree.takeover,
@@ -886,6 +964,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         stopAll: tree.stopAll,
         abortAll: tree.abortAll,
         background: backgroundIn(scope, runStore, selection, defaults),
+        markForDeletion,
       })
     }),
   )

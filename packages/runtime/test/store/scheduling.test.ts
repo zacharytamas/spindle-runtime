@@ -34,6 +34,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const agentRun = yield* threads.createThread({ agentId: "assistant" })
     const { queued } = yield* runs.admit(agentRun.id, { kind: "agent", agentName: "assistant" }, claim, external)
     const fileThread = yield* threads.createThread({ agentId: "assistant" })
+    const doomed = yield* threads.createThread({ agentId: "assistant" })
     const sampleBytes = new TextEncoder().encode("hello")
     yield* files.writeFile(fileThread.id, parseFilePath("/seed.txt"), sampleBytes, "text/plain", undefined, external)
     const stream = yield* files.openStream(fileThread.id, parseFilePath("/seed.txt"), external)
@@ -62,6 +63,8 @@ it.effect("every store operation prevents scheduler yields while using the conne
         getValue: threads.getValue(id, "key"),
         classify: threads.classify(id, new Set(["classified value"])),
         classified: threads.classified(id),
+        deletionRoot: threads.deletionRoot(doomed.id),
+        markDeletion: threads.markDeletion(doomed.id, Effect.void),
       },
       "spindle/MessageStore": {
         insertMessage: messages.insertMessage(id, { id: "m", role: "user", created_at: 1 }, external),

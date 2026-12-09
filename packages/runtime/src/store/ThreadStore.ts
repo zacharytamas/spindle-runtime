@@ -12,6 +12,7 @@ import {
   unyielding,
 } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
+import { deletionMarks } from "#runtime/store/deletion.ts"
 import { endRequests } from "#runtime/store/env-requests.ts"
 import { HandleExpired, KeyNotWellFormed, loneSurrogate } from "#runtime/store/model.ts"
 import type { NewThread, Thread, ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
@@ -216,6 +217,7 @@ export const makeThreadStore = (db: Database) => {
     transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => unyielding(sql.withTransaction(effect)),
 
     createThread: threadInsert(db),
+    ...deletionMarks(db),
 
     setAgent: Effect.fn("ThreadStore.setAgent")(
       function* (
