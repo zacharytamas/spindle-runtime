@@ -191,4 +191,42 @@ describe("client thread read", () => {
       ])
     }).pipe(Effect.provide(appLayer())),
   )
+
+  it.effect("publicMessages refuses when an attachment path or id holds a classified value", () =>
+    Effect.gen(function* () {
+      const { id } = yield* open()
+      const state = yield* stateAtRest(id)
+      const dirSecret = "secret-vault-dir"
+      const idSecret = "secret-version-id"
+      const record = yield* Effect.promise(() => state.injectMessage({ role: "user", content: "attached" }))
+      const byPath = [
+        {
+          type: "file",
+          id: "att-1",
+          path: `/${dirSecret}/report.txt`,
+          name: "report.txt",
+          size: 1,
+          mimeType: "text/plain",
+        },
+      ]
+      yield* SqlClient.use(
+        (sql) => sql`UPDATE messages SET attachments=${JSON.stringify(byPath)} WHERE id=${record.id}`,
+      )
+      yield* Effect.promise(() => state.setEnv("DIR_SECRET", dirSecret, { type: "secret" }))
+      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/))
+      const byId = [
+        {
+          type: "file",
+          id: idSecret,
+          path: "/clean/report.txt",
+          name: "report.txt",
+          size: 1,
+          mimeType: "text/plain",
+        },
+      ]
+      yield* SqlClient.use((sql) => sql`UPDATE messages SET attachments=${JSON.stringify(byId)} WHERE id=${record.id}`)
+      yield* Effect.promise(() => state.setEnv("ID_SECRET", idSecret, { type: "secret" }))
+      yield* Effect.promise(() => expect(publicMessages(state)).rejects.toThrow(/attachment identifier/))
+    }).pipe(Effect.provide(appLayer())),
+  )
 })

@@ -3114,10 +3114,9 @@
 		"status": "covered",
 		"milestone": "M5",
 		"tests": [
-			"packages/runtime/test/server/routes.test.ts > reserved runtime routes > the runtime's exact variables route wins over a public package catch-all",
-			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times"
+			"packages/runtime/test/server/bootstrap-create.test.ts > temporary bootstrap endpoint > the refusal ID opens GET under the runtime prefix until a successful POST consumes it"
 		],
-		"reason": "A permission Spindle uses: the bootstrap's variables routes beside the Client API's, and the reason codes handoff, max_total_turns, and handler_error."
+		"reason": "A permission Spindle uses: the temporary bootstrap GET and POST variables/{id} routes live under the runtime prefix beside the Client API routes."
 	},
 	"specification:threads/client-api:3514aab2": {
 		"status": "not-testable",

@@ -35,16 +35,29 @@ const KEPT: ReadonlySet<string> = new Set([
 // value classified after it was stored. A redacted id would change, and two could collide, so the page is refused.
 const IDS = ["id", "parent_id", "subagent_id", "subagent_spawn_group_id"] as const
 
+const ATTACHMENT_IDS = ["id", "path"] as const
+
 // Client API design note rule 13: a MIME type that would redact is sent as application/octet-stream, never as a
-// redacted type a client would try to parse.
+// redacted type a client would try to parse. Attachment id and path are stable identifiers, so classifying either
+// refuses the record instead of returning an unusable reference.
 const mimeTypeOf = (type: string, redact: (text: string) => string) =>
   redact(type) === type ? type : "application/octet-stream"
 
 const projectAttachment = (attachment: AttachmentRef, redact: (text: string) => string): AttachmentRef => {
+  const classified = (field: (typeof ATTACHMENT_IDS)[number]) => {
+    const value = attachment[field]
+    return typeof value === "string" && redact(value) !== value
+  }
+  if (someIndex(ATTACHMENT_IDS, classified))
+    throw new Error("publicMessages cannot publish an attachment identifier that holds a classified value")
   const projected = mapStrings(attachment, redact)
-  return typeof attachment.mimeType === "string"
-    ? { ...projected, mimeType: mimeTypeOf(attachment.mimeType, redact) }
-    : projected
+  return {
+    ...projected,
+    id: attachment.id,
+    type: attachment.type,
+    path: attachment.path,
+    ...(typeof attachment.mimeType === "string" && { mimeType: mimeTypeOf(attachment.mimeType, redact) }),
+  }
 }
 
 const projectMessage = (message: Message, secrets: ReadonlySet<string>): Message => {
