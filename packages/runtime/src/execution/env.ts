@@ -38,10 +38,14 @@ export interface Secrets {
 
 const initialCallers = new WeakMap<Set<string>, ReadonlySet<string>>()
 const learnedByName = new WeakMap<Set<string>, Map<string, Set<string>>>()
+const linkedSets = new WeakMap<Set<string>, readonly Set<string>[]>()
 
 const recordLearned = (set: Set<string>, name: string, value: string): void => {
-  if (set instanceof LinkedSecrets) {
-    set.recordLearned(name, value)
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    for (const member of members) {
+      recordLearned(member, name, value)
+    }
     return
   }
   let byValue = learnedByName.get(set)
@@ -65,8 +69,9 @@ export const recordSecret = (set: Set<string>, name: string, value: string): voi
 // Codex P1 & Copilot T3 on PR #70: whether a secret value was learned into this set from any env/instance source other
 // than exempt.
 export const hasLearnedOutside = (set: Set<string>, exempt: string, value: string, fromInstance = false): boolean => {
-  if (set instanceof LinkedSecrets) {
-    return set.hasLearnedOutside(exempt, value, fromInstance)
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    return someIndex(members, (member) => hasLearnedOutside(member, exempt, value, fromInstance))
   }
   const names = learnedByName.get(set)?.get(value)
   if (names === undefined) {
@@ -86,8 +91,15 @@ export const hasLearnedOutside = (set: Set<string>, exempt: string, value: strin
 
 // Captures the values a caller supplied in a secret set before Spindle learns registry or thread rows into it.
 export const callerSecretsOf = (set: Set<string>): ReadonlySet<string> => {
-  if (set instanceof LinkedSecrets) {
-    return set.callerSecrets()
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    const union = new Set<string>()
+    for (const member of members) {
+      for (const value of callerSecretsOf(member)) {
+        union.add(value)
+      }
+    }
+    return union
   }
   let captured = initialCallers.get(set)
   if (captured === undefined) {
@@ -110,31 +122,12 @@ export class LinkedSecrets extends Set<string> {
       callerSecretsOf(set)
     }
     this.#sets = sets
+    linkedSets.set(this, sets)
     for (const value of this.#union()) {
       for (const set of sets) {
         set.add(value)
       }
     }
-  }
-
-  callerSecrets(): ReadonlySet<string> {
-    const union = new Set<string>()
-    for (const set of this.#sets) {
-      for (const value of callerSecretsOf(set)) {
-        union.add(value)
-      }
-    }
-    return union
-  }
-
-  recordLearned(name: string, value: string): void {
-    for (const set of this.#sets) {
-      recordLearned(set, name, value)
-    }
-  }
-
-  hasLearnedOutside(exempt: string, value: string, fromInstance = false): boolean {
-    return someIndex(this.#sets, (set) => hasLearnedOutside(set, exempt, value, fromInstance))
   }
 
   static {
