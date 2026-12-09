@@ -29,35 +29,39 @@ class DatabaseHeld extends Data.TaggedError("DatabaseHeld")<{ readonly pid: numb
   }
 }
 
-// Rule 3 and decision 6: only processAlive frees a lease, and time never decides. A pid that is not positive, or this
-// process's own, is not another live process: a row with this pid that this process did not write outlived its writer.
-const otherLive = (pid: number) => (pid > 0 && pid !== processId ? processAlive(pid) : Effect.succeed(false))
-
-const liveLease = (sql: SqlClient) =>
+// Rule 3 and decision 6: only processAlive frees a lease, and time never decides. The lease a holder of this process
+// took is its own, whatever its pid. Fix round 1, note 4: any other lease whose pid probes alive is live, so a pid the
+// system gave to another process keeps the lease until that process exits, even when that process is this one.
+const liveLease = (sql: SqlClient, own: ReadonlySet<string>) =>
   Effect.gen(function* () {
-    const [lease] = yield* sql<{ pid: number; started_at: number }>`SELECT pid, started_at FROM server_lease`
-    return lease !== undefined && (yield* otherLive(lease.pid)) ? lease : undefined
+    const [lease] = yield* sql<{ holder_id: string; pid: number; started_at: number }>`
+      SELECT holder_id, pid, started_at FROM server_lease`
+    if (lease === undefined || own.has(lease.holder_id) || lease.pid <= 0) return undefined
+    return (yield* processAlive(lease.pid)) ? lease : undefined
   })
 
 // Rules 1 and 2: a command that runs work or writes recovery state refuses while another process holds a live lease.
-export const refuseLease = (sql: SqlClient) =>
-  Effect.flatMap(liveLease(sql), (lease) =>
+export const refuseLease = (sql: SqlClient, own: ReadonlySet<string> = new Set()) =>
+  Effect.flatMap(liveLease(sql, own), (lease) =>
     lease ? Effect.fail(new ServerLeased({ pid: lease.pid, startedAt: lease.started_at })) : Effect.void,
   )
 
-// Rule 2: a command that writes without becoming a holder checks the lease in its own write transaction. recover
-// refuses, and status reports without repairing.
+// Rule 2: recover checks the lease in its own write transaction, and refuses.
 export const refusingLease = <A, E, R>(sql: SqlClient, write: Effect.Effect<A, E, R>) =>
   sql.withTransaction(Effect.andThen(refuseLease(sql), write))
-export const unlessLeased = <A, E, R>(sql: SqlClient, write: Effect.Effect<A, E, R>) =>
-  sql.withTransaction(Effect.flatMap(liveLease(sql), (lease) => (lease ? Effect.void : Effect.asVoid(write))))
 
-// Rule 1: serve finds no live lease and no live holder of another process before it writes its holder.
+// Rule 2: a repair checks the lease in the write transaction that would commit it, so status reports without repairing.
+export const leasedElsewhere = (sql: SqlClient, own: ReadonlySet<string>) =>
+  Effect.map(liveLease(sql, own), (lease) => lease !== undefined)
+
+// Rule 1: serve finds no live lease and no live holder of another process before it writes its holder. A holder row
+// with this process's pid outlived its writer, as recovery reads it (thread ownership, M1c-4 decision 2), because serve
+// registers no holder before this check.
 export const refuseServe = (sql: SqlClient) =>
   Effect.gen(function* () {
     yield* refuseLease(sql)
     for (const { pid } of yield* sql<{ pid: number }>`SELECT DISTINCT pid FROM holders`)
-      if (yield* otherLive(pid)) return yield* new DatabaseHeld({ pid })
+      if (pid > 0 && pid !== processId && (yield* processAlive(pid))) return yield* new DatabaseHeld({ pid })
   })
 
 // Rule 3: serve's lease replaces a dead one in the transaction that checked it. It references its holder row, so the

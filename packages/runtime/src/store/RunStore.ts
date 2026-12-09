@@ -26,7 +26,7 @@ import {
 import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { endSettled } from "#runtime/store/env-requests.ts"
 import { type PendingFile, pendingFiles } from "#runtime/store/FileStore.ts"
-import { refuseLease, refuseServe, Serving, writeLease } from "#runtime/store/lease.ts"
+import { leasedElsewhere, refuseLease, refuseServe, Serving, writeLease } from "#runtime/store/lease.ts"
 import {
   type Claim,
   external,
@@ -752,6 +752,8 @@ export const makeRunStore = (db: Database) => {
         if (!ids.size) return []
         return yield* sql.withTransaction(
           Effect.gen(function* () {
+            // Client API design note rule 2: no repair commits while another process holds a live lease.
+            if (yield* leasedElsewhere(sql, localHolders)) return []
             const recovered = []
             for (const row of yield* candidates) {
               if (!ids.has(row.flow_id) || !(yield* lost(row))) continue
@@ -808,7 +810,7 @@ export const makeRunStore = (db: Database) => {
             Effect.gen(function* () {
               yield* sql.withTransaction(
                 Effect.gen(function* () {
-                  yield* serving ? refuseServe(sql) : refuseLease(sql)
+                  yield* serving ? refuseServe(sql) : refuseLease(sql, localHolders)
                   yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
                   if (serving) yield* writeLease(sql, holder)
                 }),

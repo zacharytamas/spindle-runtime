@@ -1,8 +1,8 @@
 import { Console, Effect, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { SqlClient } from "effect/sql/SqlClient"
-import { commandErrors, fail, openKeyedDatabase } from "#runtime/cli/shared.ts"
-import { refusingLease, unlessLeased } from "#runtime/store/lease.ts"
+import { commandErrors, fail, openDatabase, openKeyedDatabase } from "#runtime/cli/shared.ts"
+import { refusingLease } from "#runtime/store/lease.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -21,12 +21,13 @@ export const statusCommand = Command.make(
       const path = yield* Path.Path
       // Audit finding 14: :memory: names SQLite's in-memory database, not a file in the working directory.
       const filename = args.db === ":memory:" ? args.db : path.resolve(args.db)
-      const database = openKeyedDatabase(filename)
+      const database = openDatabase(filename)
       yield* Effect.gen(function* () {
         const runStore = yield* RunStore
         const threadStore = yield* ThreadStore
-        // Client API design note rule 2: while a server holds the database, its stored status is the thread's status.
-        yield* unlessLeased(yield* SqlClient, runStore.recoverLost(args.thread))
+        // Client API design note rule 2: the repair checks the lease in its own transaction, which it opens only for a run
+        // whose process looks gone. While a server holds the database, its stored status is the thread's status.
+        yield* runStore.recoverLost(args.thread)
         const thread = yield* threadStore
           .getThread(args.thread)
           .pipe(Effect.catchTag("ThreadNotFound", () => fail(`no thread ${args.thread} in ${filename}`)))
