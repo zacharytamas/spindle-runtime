@@ -10,7 +10,7 @@ import {
   usingDirectPeer,
 } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, gate, history, ok, quiet, sideOf, waitForAdmission } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, history, ok, quiet, sideOf, sleep, waitForAdmission } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -32,7 +32,7 @@ const runValidationAndTermination = async (driver: RuntimeDriver) => {
     hook: "filter_messages",
     id: "slow_run_agent",
     execute: async (state, messages) => {
-      await new Promise((resolve) => setTimeout(resolve, 180))
+      await sleep(180)
       expiredHookTag = await attempt(() => state.runAgent("helper"))
       lateDone.release()
       return messages

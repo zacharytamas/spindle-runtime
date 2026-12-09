@@ -5,7 +5,7 @@ import { Clock, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, project, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
@@ -407,7 +407,7 @@ const relayedHeldInsert = () => {
     const held = yield* holdingConnection(
       Effect.gen(function* () {
         go.release()
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+        yield* Effect.promise(() => sleep(20))
         yield* TestClock.adjust("251 millis")
         return yield* Effect.promise(() => Promise.race([receipt, Promise.resolve("pending")]))
       }),

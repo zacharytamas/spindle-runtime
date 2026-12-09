@@ -21,7 +21,9 @@ const wait = async (file: string, signal: AbortSignal | undefined) => {
     if (signal?.aborted === true) {
       throw new Error("the request was aborted")
     }
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10)
+    })
   }
 }
 

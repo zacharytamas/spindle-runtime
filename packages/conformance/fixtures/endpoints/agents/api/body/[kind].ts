@@ -8,7 +8,10 @@ import type { Controller } from "@standardagents/spec"
 const bytes = Uint8Array.from({ length: 1024 }, (_, i) => i & 255)
 const type = { "content-type": "application/x-package" }
 const microtask = () => Promise.resolve()
-const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
+const pause = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 5)
+  })
 
 const halves = (wait: () => Promise<unknown>) => {
   let half = 0

@@ -116,6 +116,11 @@ export const gate = () => {
   return { release, opened }
 }
 
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+
 export const ok = (result: string) => ({ status: "success" as const, result })
 
 export const callsOf = (message: Message | undefined) =>
@@ -194,7 +199,7 @@ export const waitForAdmission = async (admitted: () => Promise<boolean>) => {
     if (await admitted()) {
       return
     }
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await sleep(10)
   }
   throw new Error("Admission did not happen within 500 polls")
 }

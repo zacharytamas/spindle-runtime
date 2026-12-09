@@ -18,6 +18,7 @@ import {
   gate,
   ok,
   quiet,
+  sleep,
   statusOf,
   stubTool,
   toolResults,
@@ -208,7 +209,7 @@ export const DE04: Scenario = {
       description: "Sleeps across control poll interval",
       execute: async (state: ThreadState) => {
         expect(state.execution?.currentSide).toBe("a")
-        await new Promise((resolve) => setTimeout(resolve, 350))
+        await sleep(350)
         await state.setValue("after_poll", true)
         return ok("survived-poll")
       },
@@ -359,7 +360,7 @@ export const DE05: Scenario = {
       hook: "after_thread_created",
       id: "slow_created_invoke",
       execute: async (state) => {
-        await new Promise((resolve) => setTimeout(resolve, 180))
+        await sleep(180)
         expiredOutcome = await attempt(() => state.invokeTool("never_runs", {}))
         lateDone.release()
       },
@@ -534,7 +535,7 @@ const runWatermarkParkedOnly = async (driver: RuntimeDriver) => {
     // Direct invokeTool at rest must leave pre-existing parked work (seq <= watermark) untouched.
     const rest = await session.state(thread)
     expect(await rest.invokeTool("quick", {})).toEqual({ status: "success", result: "quick-done" })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await sleep(60)
     const after = await peer.inspect(thread)
     expect(after.status).toMatchObject({ state: "idle", reason: "direct_tool" })
     expect(after.queue).toHaveLength(1)

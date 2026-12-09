@@ -15,7 +15,9 @@ export default defineTool({
     fs.appendFileSync(path.join(dir, "tool-log"), `${name}\n`)
     fs.writeFileSync(path.join(dir, `tool-entered-${name}`), "")
     while (!fs.existsSync(path.join(dir, `release-${name}`))) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 10)
+      })
     }
     const writes: [string, () => Promise<unknown>][] = [
       ["setValue", () => state.setValue("late", "1")],

@@ -317,7 +317,9 @@ export const S11: Scenario = {
       expect(pendingAtSecondRequest).toBe(true)
       const early = await Promise.race([
         running.then(() => "settled"),
-        new Promise((resolve) => setTimeout(() => resolve("waiting"), 100)),
+        new Promise((resolve) => {
+          setTimeout(() => resolve("waiting"), 100)
+        }),
       ])
       expect(early).toBe("waiting")
       metadataGate.release()

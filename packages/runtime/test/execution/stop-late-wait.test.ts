@@ -5,7 +5,7 @@ import type { Fiber } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -23,7 +23,7 @@ const polls = TestClock.adjust("1 second")
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 100 && !done(); tries++) {
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+      yield* Effect.promise(() => sleep(5))
       yield* TestClock.adjust("250 millis")
     }
   })

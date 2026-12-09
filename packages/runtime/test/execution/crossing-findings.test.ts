@@ -4,7 +4,7 @@ import type { ThreadState } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
-import { attempt, callsOf, gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, callsOf, gate, ok, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { cross } from "#runtime/execution/authority.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
@@ -182,7 +182,7 @@ it.live(
       hook: "after_subagent_created",
       execute: async (s, child) => {
         try {
-          await new Promise((resolve) => setTimeout(resolve, 300))
+          await sleep(300)
           outcomes.lookup = await attempt(async () => {
             const looked = await s.getChildThread(child.threadId)
             await looked?.setValue("via_lookup", true)

@@ -13,6 +13,7 @@ import {
   runTurn,
   shape,
   sideOf,
+  sleep,
   stubTool,
   toolResults,
   using,
@@ -422,7 +423,7 @@ export const S05: Scenario = {
         args: z.object({ q: z.string().describe("The word to look up"), limit: z.number().int().optional() }),
         execute: async (_state, { q }) => {
           events.push(`${q}:start`)
-          await new Promise((resolve) => setTimeout(resolve, 20))
+          await sleep(20)
           events.push(`${q}:end`)
           return ok(q)
         },

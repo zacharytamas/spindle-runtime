@@ -18,7 +18,10 @@ import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 const [listener = "bun", options = "{}"] = process.argv.slice(2)
 const KiB = 1024
 const SIZES: Record<string, number> = { small: KiB, big: 2 * KiB * KiB, large: 17 * KiB * KiB }
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
 // A timer, then real I/O: the first handler stays pending across several event-loop tasks.
 const work = async () => {
   await pause(5)
@@ -202,7 +205,9 @@ if (listener === "bun") {
   await server.stop(true)
 } else if (listener === "node-http") {
   const server = createServer(nodeHandler)
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve)
+  })
   await run((server.address() as { port: number }).port)
   server.closeAllConnections()
   server.close()

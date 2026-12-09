@@ -108,7 +108,12 @@ export const Q12: Scenario = {
           const signal = state.execution?.abortSignal
           held.release()
           await (watching
-            ? Promise.race([release.opened, new Promise((resolve) => signal?.addEventListener("abort", resolve))])
+            ? Promise.race([
+                release.opened,
+                new Promise((resolve) => {
+                  signal?.addEventListener("abort", resolve)
+                }),
+              ])
             : release.opened)
           observed.push({ stopped: state.execution?.stopped, aborted: signal?.aborted })
           finished = true

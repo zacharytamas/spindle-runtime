@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { RuntimeDriver } from "#conformance/RuntimeDriver.ts"
 import { STORAGE_HOOK_IDS, storageHooks, usingDirect } from "#conformance/scenarios/direct-execution/fixtures.ts"
 import { executionSnapshot, handlerOf } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, ok, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
+import { attempt, ok, sleep, stubTool, toolResults } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -449,7 +449,7 @@ const runHookValidationAndErrors = async (driver: RuntimeDriver) => {
     hook: "filter_messages",
     id: "slow_invoke",
     execute: async (state, messages) => {
-      await new Promise((resolve) => setTimeout(resolve, 180))
+      await sleep(180)
       expiredResult = await attempt(() => state.invokeTool("expired_target", {}))
       lateDone?.()
       return messages

@@ -4,7 +4,7 @@ import type { AgentDefinition } from "@standardagents/spec"
 import { Console, Effect, Fiber, Layer, Logger } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -357,7 +357,7 @@ it.effect(
       const { release } = yield* holdConnection
       finishValidation.release()
       // The create runs up to the connection it waits for, and then the parent learns the value.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      yield* Effect.promise(() => sleep(50))
       secrets.add(secret)
       yield* release
       const result = yield* Fiber.join(create)
@@ -403,7 +403,7 @@ it.effect("rule C9 a queueTool that throws while another transaction holds the c
     const { release } = yield* holdConnection
     const thrown = thrownBy(() => state.queueTool("subagents", {}))
     yield* release
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    yield* Effect.promise(() => sleep(50))
     expect(thrown).toMatchObject({ message: asyncRunSync })
     expect(yield* sql`SELECT seq FROM queued`).toStrictEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),

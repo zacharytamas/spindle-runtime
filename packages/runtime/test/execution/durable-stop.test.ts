@@ -3,7 +3,7 @@ import { Context, Effect, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { LockTimeoutError, SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { RecordedRequest } from "#conformance/ScriptedProvider.ts"
 import { watching } from "#runtime/execution/blocking.ts"
@@ -323,7 +323,7 @@ describe("quality review, what a stop keeps", () => {
       const local = yield* ThreadSupervisor
       const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
       const { stopped, secrets } = yield* stoppedSend(local, root, named)
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      yield* Effect.promise(() => sleep(0))
       collectGarbage()
       expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toStrictEqual({
         stopped: true,

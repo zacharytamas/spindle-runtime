@@ -8,7 +8,7 @@ import {
   settledWith,
   usingHandler,
 } from "#conformance/scenarios/handlers/fixtures.ts"
-import { callsOf, history, ok, sideOf, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
+import { callsOf, history, ok, sideOf, sleep, statusOf, stubTool } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -328,7 +328,7 @@ export const HD03: Scenario = {
         overlapped = true
       }
       trace.push(`enter:a:${message.content}`)
-      await new Promise((resolve) => setTimeout(resolve, 5))
+      await sleep(5)
       if (message.content === "kickoff") {
         await state.injectMessage({ role: "assistant", content: "A-1" })
         await state.injectMessage({ role: "assistant", content: "A-2" })
@@ -342,7 +342,7 @@ export const HD03: Scenario = {
         overlapped = true
       }
       trace.push(`enter:b:${message.content}`)
-      await new Promise((resolve) => setTimeout(resolve, 5))
+      await sleep(5)
       // Ignore A-1 (rule 23: continues to A-2), reply on A-2.
       if (message.content === "A-2") {
         await state.injectMessage({ role: "user", content: "B-reply" })

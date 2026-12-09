@@ -774,7 +774,9 @@ describe("openaiCompatible event stream", () => {
     })
     const { fetch } = transport(() => new Response(body))
     const chunks = (await openaiCompatible({ apiKey: "", fetch }).stream(request))[Symbol.asyncIterator]()
-    const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), 500))
+    const late = new Promise<"late">((resolve) => {
+      setTimeout(() => resolve("late"), 500)
+    })
     const first = await Promise.race([chunks.next(), late])
     expect(first).toStrictEqual({ done: false, value: { type: "content-delta", delta: "now" } })
     await chunks.return?.()

@@ -2,7 +2,7 @@ import { defineHook, defineTool } from "@standardagents/spec"
 import type { Message, ThreadState } from "@standardagents/spec"
 import { Function } from "effect"
 import { expect } from "vitest"
-import { history, ok, sideOf, using } from "#conformance/scenarios/harness.ts"
+import { history, ok, sideOf, sleep, using } from "#conformance/scenarios/harness.ts"
 import type { Scenario, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -102,7 +102,7 @@ export const H15b: Scenario = {
             return messages
           }
           waited = true
-          await new Promise((resolve) => setTimeout(resolve, 400))
+          await sleep(400)
           late(
             await state.injectMessage({ role: "user", content: "too late" }).then(
               () => "stored",

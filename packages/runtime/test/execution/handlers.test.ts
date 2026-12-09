@@ -6,7 +6,7 @@ import * as Statement from "effect/sql/Statement"
 import { TestClock } from "effect/testing"
 import { handlerOf, handlerProject } from "#conformance/scenarios/handlers/fixtures.ts"
 import type { HandlerRunOutcome, HandlerSetup } from "#conformance/scenarios/handlers/fixtures.ts"
-import { attempt, gate, ok, project } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, project, sleep } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -583,7 +583,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         await state.injectMessage({ role: "assistant", content: "from-unawaited-tool" })
         return ok("done")
       },
@@ -612,7 +612,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     const delayed = defineTool({
       description: "Writes a late own-role reply",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         await state.injectMessage({ role: "assistant", content: "from-unawaited-prompt-tool" })
         return ok("done")
       },
@@ -655,7 +655,7 @@ describe("handler runtime loading, turnCap, stopSession, and performance guard",
     const delayed = defineTool({
       description: "Forces another prompt turn after a delay",
       execute: async (state: ThreadState) => {
-        await new Promise((resolve) => setTimeout(resolve, 25))
+        await sleep(25)
         state.execution?.forceTurn("a")
         return ok("forced")
       },

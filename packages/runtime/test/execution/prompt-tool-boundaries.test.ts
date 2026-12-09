@@ -21,7 +21,7 @@ import { ConfigProvider, Duration, Effect, Fiber, Layer } from "effect"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { attempt, gate, holding, ok, project } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, holding, ok, project, sleep } from "#conformance/scenarios/harness.ts"
 import type { Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { MaxPromptDepth } from "#runtime/execution/prompt-tool.ts"
@@ -1733,7 +1733,7 @@ describe("Prompt tool budgets, secrets, final check, deadlines, and missing-call
       yield* TestClock.adjust("50 millis")
       expect((yield* Fiber.join(sent)).outcome?.reason).toBe("stop_on_response")
       release.release()
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      yield* Effect.promise(() => sleep(0))
       expect(first).toStrictEqual(["inner"])
       expect(second).toStrictEqual([["inner", "success"]])
     }).pipe(

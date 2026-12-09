@@ -20,6 +20,8 @@ export const wait = async (name: string) => {
     if (Date.now() >= deadline) {
       throw new Error("Fixture release timed out")
     }
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10)
+    })
   }
 }

@@ -29,7 +29,9 @@ export default defineTool({
       if (watch && signal?.aborted) {
         return { status: "error", error: `hold ${name} saw the abort` }
       }
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 10)
+      })
     }
     if (watch) {
       signal?.removeEventListener("abort", recordAbort)

@@ -271,7 +271,9 @@ const finalReadAbort = () => {
       const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
       yield* Effect.promise(() => reached(reading, outcome, "final liveness read"))
       caller.abort()
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the read")
+      })
       expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
     } finally {
       resume.release()
@@ -316,7 +318,9 @@ const errorScreenAbort = () => {
         .catch((error: unknown) => error)
       yield* Effect.promise(() => reached(screening, outcome, "relay error screen"))
       caller.abort()
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the screen"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the screen")
+      })
       const settled = yield* Effect.promise(() => Promise.race([outcome, waiting]))
       expect(Reflect.get(Object(settled), "_tag")).toBe("DecisionAborted")
       expect(disclosed(settled)).not.toContain("public provider diagnostic")
@@ -355,7 +359,9 @@ const spentSignal = () => {
       const relay = yield* Effect.promise(() => childHandle(flow.state, ref))
       armed = true
       const outcome = attempt(() => relay.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
-      const waiting = new Promise((resolve) => setTimeout(resolve, 0, "waiting for the read"))
+      const waiting = new Promise((resolve) => {
+        setTimeout(resolve, 0, "waiting for the read")
+      })
       expect(yield* Effect.promise(() => Promise.race([outcome, waiting]))).toBe("DecisionAborted")
       expect(provider.requests).toHaveLength(0)
     } finally {

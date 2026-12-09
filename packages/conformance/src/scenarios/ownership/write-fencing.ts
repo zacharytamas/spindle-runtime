@@ -1,7 +1,7 @@
 import { defineHook, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { expect } from "vitest"
-import { attempt, gate, ok, quiet, usingPeer } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, quiet, sleep, usingPeer } from "#conformance/scenarios/harness.ts"
 import type { Scenario } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 
@@ -367,7 +367,7 @@ export const O09: Scenario = {
   requirements: [],
   run: async (driver) => {
     const outcomes: Record<string, string> = {}
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const tick = () => sleep(0)
     const slow = defineTool({
       description: "Wait a turn of the event loop, then write",
       execute: async (state: ThreadState) => {

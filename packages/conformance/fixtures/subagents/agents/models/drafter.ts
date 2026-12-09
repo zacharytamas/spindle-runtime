@@ -21,7 +21,9 @@ export default defineModel({
           if (signal?.aborted || Date.now() >= until) {
             throw new Error("Metadata gate expired")
           }
-          await new Promise((resolve) => setTimeout(resolve, 10))
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 10)
+          })
         }
         return {}
       },

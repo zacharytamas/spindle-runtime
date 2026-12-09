@@ -10,7 +10,9 @@ export default defineHook({
     if (fs.existsSync(path.join(dir, "hold-hook"))) {
       fs.writeFileSync(path.join(dir, "hook-entered"), "")
       while (!fs.existsSync(path.join(dir, "release-hook"))) {
-        await new Promise((resolve) => setTimeout(resolve, 10))
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10)
+        })
       }
     }
     return result

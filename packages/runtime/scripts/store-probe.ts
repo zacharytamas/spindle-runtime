@@ -175,7 +175,7 @@ const spawnProbe = (
     stderr += chunk
   })
   let done = false
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.on("exit", (code, signal) => {
       done = true
       for (const wake of waiters.splice(0)) {
@@ -188,8 +188,8 @@ const spawnProbe = (
         console.error(`[${runtime} ${subcommand} stderr] ${problems.join("\n")}`)
       }
       resolve({ code, signal })
-    }),
-  )
+    })
+  })
   const waitForLine = async (predicate: (line: string) => boolean): Promise<string> => {
     for (;;) {
       const found = lines.find(predicate)
@@ -199,7 +199,9 @@ const spawnProbe = (
       if (done) {
         throw new Error(`${subcommand} exited before it printed the expected line`)
       }
-      await new Promise<void>((wake) => waiters.push(wake))
+      await new Promise<void>((wake) => {
+        waiters.push(wake)
+      })
     }
   }
   return { pid: child.pid, lines, waitForLine, exited, kill: (signal) => child.kill(signal) }
@@ -227,7 +229,10 @@ const killedBySignal = (exit: { readonly code: number | null; readonly signal: N
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
 
 const toolCalls = (name: string, ...ids: string[]) =>
   JSON.stringify(ids.map((id) => ({ id, type: "function", function: { name, arguments: "{}" } })))

@@ -505,7 +505,9 @@ const blockingChild = async () => {
 const startBlockingChild = (db: string, lead: string) => {
   const flags = ["--conditions=spindle-source", import.meta.filename, "blocking-child", "--db", db, "--thread", lead]
   const child = spawn(process.execPath, flags, { stdio: ["ignore", "pipe", "inherit"] })
-  const exited = new Promise<void>((done) => child.on("exit", () => done()))
+  const exited = new Promise<void>((done) => {
+    child.on("exit", () => done())
+  })
   const ready = new Promise<void>((done, failed) => {
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       if (chunk.includes("ready")) {

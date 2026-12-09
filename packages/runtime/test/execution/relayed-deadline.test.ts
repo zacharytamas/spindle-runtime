@@ -3,7 +3,7 @@ import { defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { z } from "zod"
-import { attempt, gate, ok } from "#conformance/scenarios/harness.ts"
+import { attempt, gate, ok, sleep } from "#conformance/scenarios/harness.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { firstChild, reached, withAgentHooks } from "#runtime/test/execution/relayed-code-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
@@ -150,7 +150,7 @@ it.effect("C26: the required-variable read ends the claim at the caller deadline
       yield* TestClock.adjust("2 millis")
       expect(yield* row(ref)).toMatchObject({ run_state: "idle", run_reason: "direct_tool", flow_id: null })
       // The receipt settles on the caller's promise chain, which runs after the settlement commits.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      yield* Effect.promise(() => sleep(0))
       expect(receipt).toMatch(/timed out|deadline|expired/iu)
     } finally {
       finish.release()

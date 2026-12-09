@@ -28,7 +28,9 @@ export const Q13: Scenario = {
       execute: async (state: ThreadState) => {
         signal = state.execution?.abortSignal
         held.release()
-        await new Promise((resolve) => signal?.addEventListener("abort", resolve))
+        await new Promise((resolve) => {
+          signal?.addEventListener("abort", resolve)
+        })
         return ok("aborted")
       },
     })
@@ -173,7 +175,9 @@ export const Q34: Scenario = {
       execute: async (state: ThreadState) => {
         const signal = state.execution?.abortSignal
         held.release()
-        await new Promise((resolve) => signal?.addEventListener("abort", resolve))
+        await new Promise((resolve) => {
+          signal?.addEventListener("abort", resolve)
+        })
         return ok("aborted")
       },
     })
