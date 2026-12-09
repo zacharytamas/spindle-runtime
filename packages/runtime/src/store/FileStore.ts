@@ -127,12 +127,12 @@ const matchingLines = (text: string, pattern: RegExp) => {
     lines.pop()
   }
   const matches: GrepResult["matches"] = []
-  lines.forEach((raw, index) => {
+  for (const [index, raw] of lines.entries()) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
     if (pattern.test(line)) {
       matches.push({ line: index + 1, content: line })
     }
-  })
+  }
   return matches
 }
 

@@ -324,9 +324,9 @@ const checkAgent = (at: Site, agent: unknown) => {
     if (backing === "human" || !Array.isArray(side.subagents)) {
       continue
     }
-    side.subagents.forEach((relationship: unknown, index) => {
+    for (const [index, relationship] of side.subagents.entries()) {
       if (!Predicate.isObject(relationship) || !hasName(relationship, "agent")) {
-        return
+        continue
       }
       const path = `${sideKey}.subagents[${index}]`
       checkRelationshipOptions(at, relationship, path)
@@ -346,7 +346,7 @@ const checkAgent = (at: Site, agent: unknown) => {
           `Relationship name ${name} collides with a tool of the same name in the prompt of ${sideKey}. Choose another 'as' name.`,
         )
       }
-    })
+    }
   }
   checkAgentHooks(at, agent)
   return immediateEdges(at, agent)
@@ -622,7 +622,7 @@ const checkModel = (at: Site, model: unknown) => {
   }
   checkCapabilities(at, model.capabilities)
   if (isStringArray(model.fallbacks)) {
-    model.fallbacks.forEach((name, index) => {
+    for (const [index, name] of model.fallbacks.entries()) {
       const target = at.reference("model", () => name, "model_fallback_undefined", `fallbacks[${index}]`)
       if (target === at.definition) {
         at.report(
@@ -631,7 +631,7 @@ const checkModel = (at: Site, model: unknown) => {
           `fallbacks names model ${name} itself. A fallback must name another model.`,
         )
       }
-    })
+    }
   }
   const schema =
     typeof model.provider === "function" ? (model.provider as { providerOptions?: unknown }).providerOptions : undefined
@@ -683,12 +683,12 @@ const checkTool = (at: Site, tool: unknown) => {
   if (!isStringArray(tool.uses)) {
     return at.report("tool_invalid", "uses", "uses must be an array of names")
   }
-  tool.uses.forEach((name, index) => {
+  for (const [index, name] of tool.uses.entries()) {
     const target = at.tool(name, "all")
     if (target._tag !== "Found") {
       at.report("tool_uses_undefined", `uses[${index}]`, at.describe("tool", name, target))
     }
-  })
+  }
 }
 
 const checkHook = (at: Site, hook: unknown) => {

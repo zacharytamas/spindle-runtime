@@ -96,49 +96,47 @@ const extract = (specDir) => {
         lead = { ...own, line: blockLine, text, used: false, rowsOnly: !text.endsWith(":") }
       }
     }
-    fs.readFileSync(file, "utf8")
-      .split(/\r?\n/u)
-      .forEach((line, index) => {
-        tableRow = /^\s*\|/u.test(line) ? tableRow + 1 : 0
-        if (FENCE.test(line)) {
-          flush()
-          closeLead()
-          fenced = !fenced
-          return
+    for (const [index, line] of fs.readFileSync(file, "utf8").split(/\r?\n/u).entries()) {
+      tableRow = /^\s*\|/u.test(line) ? tableRow + 1 : 0
+      if (FENCE.test(line)) {
+        flush()
+        closeLead()
+        fenced = !fenced
+        continue
+      }
+      if (fenced) {
+        continue
+      }
+      const heading = line.match(HEADING)
+      if (heading) {
+        flush()
+        closeLead()
+        section = heading[1].trim()
+        continue
+      }
+      const item = ITEM.test(line)
+      const row = /^\s*\|/u.test(line)
+      if (line.trim() === "" || item || row) {
+        flush()
+      }
+      if (line.trim() === "") {
+        continue
+      }
+      if (!block.length) {
+        blockLine = index + 1
+        if (item) {
+          blockKind = "item"
+        } else if (row) {
+          blockKind = "row"
+        } else {
+          blockKind = "paragraph"
         }
-        if (fenced) {
-          return
-        }
-        const heading = line.match(HEADING)
-        if (heading) {
-          flush()
-          closeLead()
-          section = heading[1].trim()
-          return
-        }
-        const item = ITEM.test(line)
-        const row = /^\s*\|/u.test(line)
-        if (line.trim() === "" || item || row) {
-          flush()
-        }
-        if (line.trim() === "") {
-          return
-        }
-        if (!block.length) {
-          blockLine = index + 1
-          if (item) {
-            blockKind = "item"
-          } else if (row) {
-            blockKind = "row"
-          } else {
-            blockKind = "paragraph"
-          }
-        }
-        block.push(line.replace(ITEM, "").trim())
-        if (row) {
-          flush()
-        }
-      })
+      }
+      block.push(line.replace(ITEM, "").trim())
+      if (row) {
+        flush()
+      }
+    }
     flush()
     closeLead()
   }
@@ -148,7 +146,7 @@ const extract = (specDir) => {
 const sections = (markdown) => {
   const found = [{ section: "", text: "", starts: [] }]
   let fenced = false
-  markdown.split(/\r?\n/u).forEach((line, index) => {
+  for (const [index, line] of markdown.split(/\r?\n/u).entries()) {
     if (FENCE.test(line)) {
       fenced = !fenced
       found.push({ section: found.at(-1).section, text: "", starts: [] })
@@ -159,12 +157,12 @@ const sections = (markdown) => {
     }
     const part = normalize(line.replace(ITEM, ""))
     if (fenced || FENCE.test(line) || heading || part === "") {
-      return
+      continue
     }
     const current = found.at(-1)
     current.starts.push({ at: current.text.length, line: index + 1 })
     current.text += `${part} `
-  })
+  }
   return found
 }
 

@@ -200,13 +200,13 @@ interface Site {
 
 const sitesIn = (file: string, lines: readonly string[]): Site[] => {
   const sites: Site[] = []
-  lines.forEach((line, index) => {
+  for (const [index, line] of lines.entries()) {
     if (isSkipped(line)) {
-      return
+      continue
     }
     const facts = FACTS.filter(([, pattern]) => pattern.test(line)).map(([fact]) => fact)
     if (facts.length === 0) {
-      return
+      continue
     }
     const member = enclosingMember(lines, index)
     sites.push({
@@ -217,7 +217,7 @@ const sitesIn = (file: string, lines: readonly string[]): Site[] => {
       crossing: member !== undefined || CROSSING.test(expressionAround(lines, index)),
       code: line.trim(),
     })
-  })
+  }
   return sites
 }
 

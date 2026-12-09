@@ -448,7 +448,7 @@ const requestOrder = (history: readonly RequestRow[], callsAt: (index: number) =
   let last = -1
   let position = -1
   let stored = true
-  history.forEach((row, index) => {
+  for (const [index, row] of history.entries()) {
     const { message } = row
     const at = holderOf(row, index)
     if (message.role !== "tool") {
@@ -461,17 +461,17 @@ const requestOrder = (history: readonly RequestRow[], callsAt: (index: number) =
       }
       position = next
     }
-  })
+  }
   if (stored) {
     return undefined
   }
   holder.clear()
   const results = new Map<number, number[]>()
   const moved = new Set<number>()
-  history.forEach((message, index) => {
+  for (const [index, message] of history.entries()) {
     const at = holderOf(message, index)
     if (at === undefined) {
-      return
+      continue
     }
     moved.add(index)
     const group = results.get(at)
@@ -480,17 +480,17 @@ const requestOrder = (history: readonly RequestRow[], callsAt: (index: number) =
     } else {
       results.set(at, [index])
     }
-  })
+  }
   const order: number[] = []
-  history.forEach((_message, index) => {
+  for (const index of history.keys()) {
     if (moved.has(index)) {
-      return
+      continue
     }
     order.push(index)
     const ids = callsAt(index).map((call) => call.id)
     const at = (result: number) => ids.indexOf(history[result]?.message.tool_call_id ?? "")
     order.push(...(results.get(index) ?? []).toSorted((a, b) => at(a) - at(b)))
-  })
+  }
   return order
 }
 
@@ -609,7 +609,9 @@ const renderRows = (
     }
   }
   if (order === undefined) {
-    history.forEach(step)
+    for (const [index, row] of history.entries()) {
+      step(row, index)
+    }
   } else {
     for (const index of order) {
       step(history[index] as RequestRow, index)

@@ -126,7 +126,7 @@ const piece = (token: string): string => {
 const alternations = (tokens: readonly string[]) => {
   const found = new Map<number, string>()
   const open: { at: number; commas: number[] }[] = []
-  tokens.forEach((token, at) => {
+  for (const [at, token] of tokens.entries()) {
     if (token === "{") {
       open.push({ at, commas: [] })
     }
@@ -135,13 +135,13 @@ const alternations = (tokens: readonly string[]) => {
     }
     const group = token === "}" ? open.pop() : undefined
     if (group === undefined || group.commas.length === 0) {
-      return
+      continue
     }
     found.set(group.at, "(?:").set(at, ")")
     for (const comma of group.commas) {
       found.set(comma, "|")
     }
-  })
+  }
   return found
 }
 
