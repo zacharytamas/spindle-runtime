@@ -1,7 +1,14 @@
 import type { AgentDefinition } from "@standardagents/spec"
 import { Effect } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import { learnFacts, learnValue, newSecrets, recording, variablesOf } from "#runtime/execution/env.ts"
+import {
+  learnFacts,
+  learnValue,
+  loadThreadSecrets,
+  newSecrets,
+  recording,
+  variablesOf,
+} from "#runtime/execution/env.ts"
 import type { Learned, Secrets } from "#runtime/execution/env.ts"
 import {
   declaredPromptTurn,
@@ -19,6 +26,7 @@ import {
 } from "#runtime/execution/turn.ts"
 import type { DeclaredAgent, DeclaredPrompt, Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
 // Design note rule 28: what registry-wide learning contributes, recorded once at startup. An exemption skips a group's
@@ -193,4 +201,14 @@ export const learnRegistrySecrets = (secrets: Secrets, exemptAgents?: ReadonlySe
         exemptAgents === undefined || (scope !== null && everyIndex(scope, (agent) => exemptAgents.has(agent)))
       learnFacts(secrets.values, learned, applies ? secrets.exempt : undefined)
     }
+  })
+
+// Server design note rule 13: a record the runtime returns is one function of the stored row and of the thread's
+// secret set when it is read. The set is the thread's classified rows, the registry's declared values, and what its
+// tree's admissions classified. A value no source classifies any more is not redacted from history that echoed it.
+export const currentSecrets = (threadId: string) =>
+  Effect.gen(function* () {
+    const known = newSecrets(new Set(yield* ThreadStore.use((store) => store.classified(threadId))))
+    yield* learnRegistrySecrets(known)
+    return (yield* loadThreadSecrets(threadId, known)).values
   })
