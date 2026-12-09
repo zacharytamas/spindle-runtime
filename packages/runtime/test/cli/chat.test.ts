@@ -653,7 +653,7 @@ describe("spindle chat", () => {
           ["user", odd.length],
           ["assistant", odd.length + 5],
         ])
-        expect(rows[0]?.content === long).toBe(true)
+        expect(rows[0]?.content).toBe(long)
         expect([rows[2]?.content, rows[3]?.content]).toStrictEqual([odd, `ack: ${odd}`])
         // oxlint-disable-next-line no-control-regex -- the test looks for the raw control bytes
         expect(session.out()).not.toMatch(/[\u001B\u0007]/u)

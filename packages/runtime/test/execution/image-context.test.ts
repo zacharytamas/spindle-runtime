@@ -294,7 +294,7 @@ describe("Images in requests", () => {
       for (const part of content.slice(1)) {
         expect.assert(part.type === "image")
         expect(part.mediaType).toBe("image/webp")
-        expect(part.data === expected, "chunk order and byte count").toBe(true)
+        expect(part.data, "chunk order and byte count").toBe(expected)
       }
     }).pipe(Effect.provide(live(setup(provider))))
   })
@@ -324,7 +324,7 @@ describe("Images in requests", () => {
           expect(content[0]).toStrictEqual(text(body))
           const [, part] = content
           expect.assert(part?.type === "image")
-          expect(part.data === Base64.encode(new Uint8Array(4 * MiB).fill(i)), `bytes for image ${i}`).toBe(true)
+          expect(part.data, `bytes for image ${i}`).toBe(Base64.encode(new Uint8Array(4 * MiB).fill(i)))
         }
       }
     }).pipe(Effect.provide(live(setup(provider))))
@@ -355,7 +355,7 @@ describe("Images in requests", () => {
         expect(content[0]).toStrictEqual(text(body))
         const [, part] = content
         expect.assert(part?.type === "image")
-        expect(part.data === expected, `bytes for image ${i}`).toBe(true)
+        expect(part.data, `bytes for image ${i}`).toBe(expected)
       }
     }).pipe(Effect.provide(live(setup(provider))))
   })
@@ -392,7 +392,7 @@ describe("Images in requests", () => {
           const [, part] = content
           expect.assert(part?.type === "image")
           const bytes = i === 5 ? small : new Uint8Array(5 * MiB).fill(i)
-          expect(part.data === Base64.encode(bytes), `bytes for image ${i}`).toBe(true)
+          expect(part.data, `bytes for image ${i}`).toBe(Base64.encode(bytes))
         }
       }).pipe(Effect.provide(live(setup(provider))))
     },
