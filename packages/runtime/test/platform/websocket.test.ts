@@ -49,22 +49,57 @@ const settles = (what: string, done: () => boolean) =>
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
   })
 
-// Whether the socket from local to remote on 127.0.0.1 has SO_KEEPALIVE. Linux arms its keepalive timer, which
-// /proc/net/tcp reports as timer 02, on an idle socket. macOS has no /proc, and its lsof prints the option.
-const keepAlive = Effect.fn(function* (local: number, remote: number) {
+// The socket from local to remote on 127.0.0.1 as its kernel holds it: whether it has SO_KEEPALIVE, and the bytes in its
+// send and receive queues. Linux arms its keepalive timer, which /proc/net/tcp reports as timer 02, on an idle socket.
+// macOS has no /proc, and its lsof prints the option and both queues.
+const tcp = Effect.fn(function* (local: number, remote: number) {
   const fs = yield* FileSystem.FileSystem
   const hex = (port: number) => `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`
   if (yield* fs.exists("/proc/net/tcp")) {
     const rows = (yield* fs.readFileString("/proc/net/tcp")).split("\n").map((row) => row.trim().split(/\s+/))
     const row = rows.find(([, from, to]) => from === hex(local) && to === hex(remote))
     expect.assert(row, `no row for ${local} to ${remote}`)
-    return row[5]?.startsWith("02:") === true
+    const [send = "", receive = ""] = (row[4] ?? "").split(":")
+    const keepAlive = row[5]?.startsWith("02:") === true
+    return { keepAlive, sendQueue: Number.parseInt(send, 16), receiveQueue: Number.parseInt(receive, 16) }
   }
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const lines = (yield* spawner.string(ChildProcess.make("lsof", ["-nP", `-iTCP:${local}`, "-T", "f"]))).split("\n")
+  const lines = (yield* spawner.string(ChildProcess.make("lsof", ["-nP", `-iTCP:${local}`, "-T", "fq"]))).split("\n")
   const line = lines.find((text) => text.includes(`127.0.0.1:${local}->127.0.0.1:${remote} `))
   expect.assert(line, `no socket for ${local} to ${remote} in ${lines.join("\n")}`)
-  return /\bKEEPALIVE\b/.test(line)
+  const queue = (name: string) => Number(new RegExp(`\\b${name}=(\\d+)`).exec(line)?.[1])
+  return { keepAlive: /\bKEEPALIVE\b/.test(line), sendQueue: queue("QS"), receiveQueue: queue("QR") }
+})
+
+// Every byte sent is in one of four places: read by the client, in the client's receive queue, in the server's send
+// queue, or still with the server's WebSocket. So the count must equal what the first three leave of the bytes sent.
+// It may never run under. Node's count may run over: writableLength holds a write until it completes, and libuv's one
+// write can carry every frame buffered behind it, so the part the kernel has taken still counts. That ran from 7 KB to
+// 245 KB on macOS, and Bun ran exact, so the test allows half the count over, which still fails a doubled count. macOS
+// grows both queues while the client sits paused, so the comparison waits for a count that holds still across a look at
+// both queues, and sends another frame each time it moves.
+const matchesKernel = Effect.fn(function* (options: {
+  readonly port: number
+  readonly peerPort: number
+  // The bytes the client has taken from the kernel since the frames began.
+  readonly read: Effect.Effect<number>
+  readonly counted: () => number
+  readonly send: Effect.Effect<void, Socket.SocketError>
+  readonly sent: () => number
+}) {
+  const { port, peerPort, read, counted, send, sent } = options
+  for (let tries = 0; tries < 64; tries++) {
+    const before = counted()
+    const taken = yield* read
+    const [server, client] = yield* Effect.all([tcp(port, peerPort), tcp(peerPort, port)], { concurrency: 2 })
+    if (counted() === before && before >= 1024 * 1024) {
+      const over = before - (sent() - taken - client.receiveQueue - server.sendQueue)
+      expect(over).toBeGreaterThanOrEqual(0)
+      return expect(over).toBeLessThan(before / 2)
+    }
+    yield* send
+  }
+  return yield* Effect.die(new Error("the count never held still"))
 })
 
 const echoes = (peer: Peer, text: string) =>
@@ -110,28 +145,48 @@ describe("a WebSocket served through HttpServerLive", () => {
     }),
   )
 
-  // Question 1. Bun fails it: its WebSocket writes beneath the node:http socket object, whose writableLength stays 0.
+  // Question 1. The count comes from the WebSocket that ws, or Bun's shim of it, hands the upgraded socket, so this
+  // test also pins that hook on each runtime.
   live(
     "counts the bytes the peer has not read, which grow with each frame and fall to 0 as it drains",
     Effect.gen(function* () {
       const { port, opened } = yield* serve()
       const peer = yield* upgrade(port)
       const { request, writer } = yield* opened
+      // A second connection that keeps reading keeps a count of its own.
+      const reading = yield* upgrade(port)
+      const other = yield* opened
       yield* peer.pause
+      // The client has read the handshake's response, which the bytes sent below leave out.
+      const handshakeBytes = yield* peer.count
       const frame = "x".repeat(64 * 1024)
+      // A server frame of 64 KiB has a 10-byte header: 2 bytes, then the payload length in 8.
+      const wire = frame.length + 10
       const counts: Array<number> = []
-      while (counts.length < 256 && (counts.at(-1) ?? 0) < 1024 * 1024) {
-        yield* writer.write(frame)
-        counts.push(outboundBytes(request))
-      }
+      const send = Effect.andThen(
+        writer.write(frame),
+        Effect.sync(() => counts.push(outboundBytes(request))),
+      )
+      while (counts.length < 256 && (counts.at(-1) ?? 0) < 1024 * 1024) yield* send
       const growing = counts.slice(counts.findIndex((count) => count > 0))
       expect(growing.at(-1)).toBeGreaterThanOrEqual(1024 * 1024)
-      expect(growing.filter((count, at) => at > 0 && count <= (growing[at - 1] ?? 0))).toEqual([])
+      // Bun's count can fall while its kernel still takes bytes, so only Node's must rise with every frame.
+      if (platformName === "node")
+        expect(growing.filter((count, at) => at > 0 && count <= (growing[at - 1] ?? 0))).toEqual([])
+      yield* matchesKernel({
+        port,
+        peerPort: peer.port,
+        read: Effect.map(peer.count, (bytes) => bytes - handshakeBytes),
+        counted: () => outboundBytes(request),
+        send,
+        sent: () => counts.length * wire,
+      })
+      expect(outboundBytes(other.request)).toBe(0)
+      yield* echoes(reading, "still reading")
       yield* peer.resume
       for (const _ of counts) expect(yield* peer.next()).toEqual({ op: "frame", opcode: 1, text: frame })
       yield* settles("the outbound count to reach 0", () => outboundBytes(request) === 0)
     }),
-    platformName === "bun",
   )
 
   // Question 2.
@@ -188,9 +243,9 @@ describe("a WebSocket served through HttpServerLive", () => {
     Effect.gen(function* () {
       const { port } = yield* serve()
       const peer = yield* upgrade(port)
-      expect(yield* keepAlive(port, peer.port)).toBe(true)
+      expect((yield* tcp(port, peer.port)).keepAlive).toBe(true)
       // The client's end of the same connection never asked for keepalive, so the probe can read false.
-      expect(yield* keepAlive(peer.port, port)).toBe(false)
+      expect((yield* tcp(peer.port, port)).keepAlive).toBe(false)
     }),
     platformName === "bun",
   )
