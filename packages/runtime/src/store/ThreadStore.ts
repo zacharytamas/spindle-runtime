@@ -202,12 +202,23 @@ export const makeThreadStore = (db: Database) => {
     ),
 
     // Client API design note rule 21: tags are replaced whole, on a terminated thread as on an open one. The answer is
-    // the row as written, so a handoff that changed it since it was read shows.
-    setTags: Effect.fn("ThreadStore.setTags")(function* (threadId: string, tags: ReadonlyArray<string>) {
-      const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
-        WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
-      return toThread(yield* requireThread(threadId, rows))
-    }, unyielding),
+    // the row as written, so a handoff that changed it since it was read shows. A failure of within, which reads that
+    // row in the transaction, rolls the tags back (rule 13).
+    setTags: Effect.fn("ThreadStore.setTags")(
+      function* <E = never, R = never>(
+        threadId: string,
+        tags: ReadonlyArray<string>,
+        within?: (thread: Thread) => Effect.Effect<void, E, R>,
+      ) {
+        const rows = yield* sql<ThreadRow>`UPDATE threads SET tags = ${JSON.stringify(tags)}
+          WHERE id = ${threadId} AND purged_at IS NULL RETURNING ${sql.literal(threadColumns)}`
+        const thread = toThread(yield* requireThread(threadId, rows))
+        if (within) yield* within(thread)
+        return thread
+      },
+      sql.withTransaction,
+      unyielding,
+    ),
 
     getThread: Effect.fn("ThreadStore.getThread")(function* (threadId: string) {
       return toThread(yield* requireThread(threadId, yield* threadRows<ThreadRow>(threadId, threadColumns)))

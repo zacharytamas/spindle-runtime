@@ -105,9 +105,17 @@ export const threadCreate = Effect.fnUntraced(function* (caller: KeyCaller, byte
 // answer is projected with the thread's current secret set.
 export const threadUpdate = Effect.fnUntraced(function* (threadId: string, bytes: Uint8Array) {
   const { tags } = yield* updateBody(bytes)
-  // The row the update wrote, never the one admission read: a handoff while the body arrived changes agent_id.
-  const thread = yield* ThreadStore.use((store) => store.setTags(threadId, tags))
-  const project = yield* publishable(thread)
+  // The row the update wrote, never the one admission read: a handoff while the body arrived changes agent_id. A row
+  // that cannot be published keeps its earlier tags.
+  let project: Projector | undefined
+  const thread = yield* ThreadStore.use((store) =>
+    store.setTags(threadId, tags, (row) =>
+      Effect.map(publishable(row), (projector) => {
+        project = projector
+      }),
+    ),
+  )
+  if (project === undefined) return yield* new Unpublishable()
   const body = {
     id: thread.id,
     agent_id: thread.agentId,

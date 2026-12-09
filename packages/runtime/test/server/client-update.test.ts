@@ -124,13 +124,16 @@ describe("client thread update", () => {
     }).pipe(Effect.provide(appLayer())),
   )
 
-  it.effect("refuses a response whose stable identifier would redact", () =>
+  it.effect("refuses a response whose stable identifier would redact and keeps the earlier tags", () =>
     Effect.gen(function* () {
       const { id, patch } = yield* updating
+      const sql = yield* SqlClient
+      yield* sql`UPDATE threads SET tags = '["before"]' WHERE id = ${id}`
       const state = yield* stateAtRest(id)
       yield* Effect.promise(() => state.setEnv("ID_PART", id.slice(0, 12), { type: "secret" }))
       const r = yield* patch(id, { tags: ["sample"] })
       expect([r.status, yield* json(r)]).toEqual([500, body("internal_error", "Internal server error.")])
+      expect(yield* sql`SELECT tags FROM threads WHERE id = ${id}`).toEqual([{ tags: '["before"]' }])
     }).pipe(Effect.provide(appLayer())),
   )
 
