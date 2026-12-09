@@ -22,30 +22,50 @@ export const stateAtRest = (threadId: string) =>
     return (yield* atRest(yield* store.getThread(threadId), supervisor.control(threadId), { learn: true })).state
   })
 
-// Hooks section 1.1: after_thread_created runs after the thread exists and before any message reaches it.
+export interface RootOptions {
+  readonly secrets?: Set<string> | undefined
+  readonly arguments?: Readonly<Record<string, unknown>>
+  // Client API design note rule 15 (B9): the caller read the startup fact, which accepted these arguments, so they are
+  // stored as given and never validated again.
+  readonly admitted?: boolean
+  readonly owner?: string | null | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly env?: Readonly<Record<string, string>> | undefined
+}
+
+// The agent a root is created for, after the checks every caller shares, with its arguments validated unless admitted.
+const rootAgent = Effect.fnUntraced(function* (agentId: string, args: Record<string, unknown>, admitted: boolean) {
+  const rawAgent = yield* lookupRaw("agent", agentId, undefined)
+  if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
+    return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
+  if (rawAgent && !isLoaded(rawAgent, "agent"))
+    return yield* new SetupError({ message: `Agent ${agentId} is not a valid agent definition` })
+  const agent = rawAgent
+  if (!admitted && agent?.value.sideA?.prompt) {
+    const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
+    if (prompt) yield* validatedArguments(prompt, args)
+  }
+  return agent
+})
+
+// Client API design note rule 14: the one root creation of the CLI and POST threads. Hooks section 1.1:
+// after_thread_created runs after the thread exists and before any message reaches it. No run of the root starts.
 export const createThread = (
   agentId: string,
-  options?: Set<string> | { readonly secrets?: Set<string>; readonly arguments?: Readonly<Record<string, unknown>> },
+  options: Set<string> | RootOptions = {},
   reportCreated?: (id: string) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    const secrets = options instanceof Set ? options : options?.secrets
-    const input = options instanceof Set || options?.arguments === undefined ? {} : options.arguments
-    const parsed = toPlainObject(input)
+    const root: RootOptions = options instanceof Set ? { secrets: options } : options
+    const parsed = toPlainObject(root.arguments ?? {})
     if (Result.isFailure(parsed))
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
     const args = parsed.success
-    const rawAgent = yield* lookupRaw("agent", agentId, undefined)
-    if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden")
-      return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
-    if (rawAgent && !isLoaded(rawAgent, "agent"))
-      return yield* new SetupError({ message: `Agent ${agentId} is not a valid agent definition` })
-    const agent = rawAgent
-    if (agent?.value.sideA?.prompt) {
-      const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
-      if (prompt) yield* validatedArguments(prompt, args)
-    }
+    const agent = yield* rootAgent(agentId, args, root.admitted === true)
+    // The request's env values are the creator's secrets, so every field and hook of the tree redacts them.
+    const env = Object.entries(root.env ?? {})
+    const secrets = env.length === 0 ? root.secrets : new Set([...(root.secrets ?? []), ...env.map(([, v]) => v)])
     // Rules 61 and 63: the immediate tree commits with the root, and starts after the root's own hook. Its fields redact
     // what the caller and the registry classify (review finding 6).
     const known = newSecrets(new Set(secrets))
@@ -58,7 +78,8 @@ export const createThread = (
             spawnImmediate(sql, {
               id,
               agent,
-              env: [],
+              // Rule 14: scoped transfers resolve the root's env rows, which the same transaction wrote.
+              env: env.map(([name, value]) => ({ name, value, type: "secret" as const, origin: id })),
               ancestors: [agent.qualifiedName],
               known: known.values,
               caller: new Set(secrets),
@@ -67,8 +88,9 @@ export const createThread = (
               spawned.push(...tree)
             },
           )
+    const { owner, tags } = root
     return yield* Effect.acquireUseRelease(
-      store.createThread({ agentId, arguments: args }, spawn),
+      store.createThread({ agentId, arguments: args, owner, tags, env: root.env }, spawn),
       (thread) =>
         Effect.gen(function* () {
           const control = (yield* ThreadSupervisor).control(thread.id)
