@@ -23,7 +23,7 @@ describe("server lease admission", () => {
       const winner = outcomes.find((r) => r.kind === "listening")
       const loser = outcomes.find((r) => r.kind === "exited")
       expect.assert(winner && loser)
-      refusedBy(loser.cli, loser.code, winner.cli.pid)
+      yield* refusedBy(loser.cli, loser.code, winner.cli.pid, f.db)
       const response = yield* Effect.promise(() => fetch(`${winner.url}/threads/${id}/public`))
       expect(response.status).toBe(200)
     }),
@@ -57,7 +57,7 @@ describe("server lease admission", () => {
       const code = yield* send.exit
       expect.soft(yield* query(f.db, "SELECT * FROM attempted_holders")).toEqual([])
       expect.soft(yield* stored(f.db, id)).toEqual(before)
-      refusedBy(send, code, server.cli.pid)
+      yield* refusedBy(send, code, server.cli.pid, f.db)
     }),
   )
 })
@@ -111,7 +111,7 @@ describe("command recovery", () => {
         const recover = yield* spindle(f.gate, ["recover", id, "--db", f.db, ...args])
         const code = yield* recover.exit
         expect.soft(yield* stored(f.db, id)).toEqual(before)
-        refusedBy(recover, code, server.cli.pid)
+        yield* refusedBy(recover, code, server.cli.pid, f.db)
       }),
     )
   }

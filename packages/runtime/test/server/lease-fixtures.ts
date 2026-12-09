@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, type Layer, type Scope } from "effect"
+import { DateTime, Effect, type Layer, type Scope } from "effect"
 import { PlatformLive } from "#platform"
 import { type Child, exists, query, setupWithPrefix, spindle, touch, until } from "#runtime/test/cli/processes.ts"
 import { fixture } from "#runtime/test/server/app.ts"
@@ -52,10 +52,12 @@ export const servingOrExited = Effect.fn(function* (cli: Child) {
   return url ? { kind: "listening" as const, cli, url } : { kind: "exited" as const, cli, code: yield* cli.exit }
 })
 
-export const refusedBy = (cli: Child, code: number, pid: number) => {
+// M5-2 fix round 1, note 5: the refusal names the winning lease's pid and the start time that lease stored.
+export const refusedBy = Effect.fn(function* (cli: Child, code: number, pid: number, db: string) {
   const refusal = cli.err.join("\n")
   expect(code, refusal).toBeGreaterThan(0)
   expect(refusal).toMatch(new RegExp(`\\b${pid}\\b`))
-  // Accept a calendar date, time of day, or numeric epoch timestamp in the operator's diagnostic.
-  expect(refusal.replace(String(pid), "")).toMatch(/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}:\d{2}|\d{10,})\b/)
-}
+  const [lease] = yield* query(db, "SELECT pid, started_at FROM server_lease")
+  expect(lease?.pid).toBe(pid)
+  expect(refusal).toContain(DateTime.formatIso(DateTime.makeUnsafe(Math.floor(Number(lease?.started_at) / 1000))))
+})

@@ -143,7 +143,7 @@ const refusedServer = () =>
         expect(before).toMatchObject([{ flow_id: null, attempts: 0, scheduled_at: 0 }])
         const contender = yield* servingOrExited(yield* spindle(f.gate, serveArgs(f.db)))
         expect.assert(contender.kind === "exited")
-        refusedBy(contender.cli, contender.code, server.cli.pid)
+        yield* refusedBy(contender.cli, contender.code, server.cli.pid, f.db)
         expect(yield* query(f.db, "SELECT * FROM effects WHERE id=?", [id])).toEqual(before)
         expect(yield* attempts(f)).toEqual([])
         return id
