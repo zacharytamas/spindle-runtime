@@ -505,10 +505,7 @@ describe("spindle chat and Ctrl-C", () => {
   // The two tests below need a pseudo-terminal. A key typed at a terminal reaches the command as a signal or as a
   // byte, which depends on the mode the command put the terminal in, and a pipe has no such mode.
   const visible = (session: Session) => screen(session.out())
-  const lastLine = (text: string) =>
-    linesOf(text)
-      .filter((line) => line.trim() !== "")
-      .at(-1)
+  const lastLine = (text: string) => linesOf(text).findLast((line) => line.trim() !== "")
 
   it.live(
     "in a terminal a typed line shows once, and Ctrl-C at the prompt prints the resume line and exits 0 (F05, F09)",

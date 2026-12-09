@@ -1287,9 +1287,9 @@ describe("Agent handoff tools (M2b-4)", () => {
       for (const value of [oldSecret, targetSecret, publicValue]) {
         expect(learned.has(value)).toBe(true)
       }
-      const errors = (yield* storedMessages(thread.id)).messages.filter((m) => m.tool_status === "error")
-      expect(errors[0]?.content).toContain("[redacted]")
-      expect(errors[0]?.content).not.toContain(targetSecret)
+      const error = (yield* storedMessages(thread.id)).messages.find((m) => m.tool_status === "error")
+      expect(error?.content).toContain("[redacted]")
+      expect(error?.content).not.toContain(targetSecret)
     }).pipe(
       Effect.provide(
         makeLayer({

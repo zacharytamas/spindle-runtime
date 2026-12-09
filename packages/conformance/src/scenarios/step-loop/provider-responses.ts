@@ -269,7 +269,7 @@ export const S10: Scenario = {
     for (const marker of ['"r1"', '"d2"', '"r3"', '"d3"', '"ro"', "foreign", "stale", "sealed"]) {
       expect(text).not.toContain(marker)
     }
-    expect(withheld.stored.filter((m) => m.role === "assistant")[0]?.reasoning_content).toBe("r1")
+    expect(withheld.stored.find((m) => m.role === "assistant")?.reasoning_content).toBe("r1")
     const excluded = await run({})
     expect(history(excluded.request).map(sideOf)).toEqual([["user", "q5"]])
     expect(JSON.stringify(excluded.request)).not.toContain("r1")
