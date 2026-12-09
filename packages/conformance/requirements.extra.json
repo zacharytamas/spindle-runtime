@@ -2267,6 +2267,12 @@
   },
   {
     "page": "specification:threads/client-api",
+    "section": "13. Deleting a Message",
+    "level": "MUST",
+    "text": "This section defines no stream frame for a deletion."
+  },
+  {
+    "page": "specification:threads/client-api",
     "section": "14. Reading a File",
     "level": "MUST",
     "text": "`{path}` is the file's path in the thread's [file system](/0.2.0/specification/threads/filesystem) without its leading `/`, with each path segment percent-encoded."
@@ -2288,5 +2294,11 @@
     "section": "15. Stopping Execution",
     "level": "MUST",
     "text": "The request has no body."
+  },
+  {
+    "page": "specification:threads/client-api",
+    "section": "16.2 Delivery",
+    "level": "MUST",
+    "text": "Delivery is at-most-once. The stream carries no history and no acknowledgements."
   }
 ]

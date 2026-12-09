@@ -29,6 +29,7 @@ export const streamTest = <E, A>(
 
 export const server = Effect.fn(function* (
   options: {
+    readonly project?: string
     readonly prefix?: string
     readonly flags?: string[]
     readonly clock?: Clock.Clock
@@ -60,7 +61,7 @@ export const server = Effect.fn(function* (
     "--prefix",
     mount,
     ...(options.flags ?? []),
-    fixture,
+    options.project ?? fixture,
   ]).pipe(
     Effect.catchTag("ShowHelp", ({ errors }) => Effect.die(new Error(errors.map((error) => error.message).join("\n")))),
     Effect.provideService(Clock.Clock, options.clock ?? (yield* Clock.Clock)),

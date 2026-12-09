@@ -9683,6 +9683,16 @@
 		"text": "| `depth` | `0` | Maximum message depth included |"
 	},
 	{
+		"id": "specification:threads/client-api:52ab7ec2",
+		"page": "specification:threads/client-api",
+		"line": 381,
+		"section": "13. Deleting a Message",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "This section defines no stream frame for a deletion."
+	},
+	{
 		"id": "specification:threads/client-api:92dd2157",
 		"page": "specification:threads/client-api",
 		"line": 389,
@@ -9721,5 +9731,15 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "The request has no body."
+	},
+	{
+		"id": "specification:threads/client-api:7452460e",
+		"page": "specification:threads/client-api",
+		"line": 455,
+		"section": "16.2 Delivery",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Delivery is at-most-once. The stream carries no history and no acknowledgements."
 	}
 ]

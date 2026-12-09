@@ -1241,9 +1241,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:39a42f3c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > projects the stored status into the first text frame of each connection",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers each committed run status in order with its classified reason redacted"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:07d79ad5": {
@@ -1259,9 +1262,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:af14c82f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/final-check.test.ts > Final assembly check and provider boundary (M2b-2) > rule 5, §6.1 #2: preserves canonical human and model messages in SQLite and raw tool arguments while redacting all replayed fields on subsequent requests",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > matches GET messages including decoded attachments, boolean silent and persisted reasoning on both subscriptions"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:e797a756": {
@@ -3792,9 +3798,13 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:f6c28f2c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId",
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > ends a failed_delivery draft with failed under the HTTP 202 messageId",
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > stores a send completed when a create hook returns it pending"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:421dad93": {
@@ -3920,15 +3930,21 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:d5f22ead": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > matches GET messages including decoded attachments, boolean silent and persisted reasoning on both subscriptions",
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers two edits of a child's message with the child's status at each edit"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a1216d28": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > matches GET messages including decoded attachments, boolean silent and persisted reasoning on both subscriptions"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:84e9d49d": {
@@ -3946,15 +3962,21 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:6fcdbb1d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers each committed run status in order with its classified reason redacted",
+			"packages/runtime/test/server/stream-opening.test.ts > stream opening boundary > folds a pre-boundary status into the snapshot exactly once and delivers the next status"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:7e381f67": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > emits the insert image even when deleted in the same transaction and emits no delete frame",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers two updates to one message with their distinct event-time contents in order"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:8907e008": {
@@ -3976,9 +3998,11 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:f46bce0b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-filters.test.ts > durable stream filters > applies inclusive depth and literal includeSilent per connection and always delivers thread status"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:a467d50b": {
@@ -3988,21 +4012,25 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:4f3c02b1": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M5",
 		"tests": [],
-		"reason": ""
+		"reason": "A client's duty. Spindle ships no Client API client. The runtime's part, ending every draft it sends with a record under the same id, is witnessed by the stream draft tests."
 	},
 	"specification:threads/client-api:51d6adb6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/final-check.test.ts > Final assembly check and provider boundary (M2b-2) > rule 5, §6.1 #2: preserves canonical human and model messages in SQLite and raw tool arguments while redacting all replayed fields on subsequent requests"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:619c19d7": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > matches GET messages including decoded attachments, boolean silent and persisted reasoning on both subscriptions"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:50378f53": {
@@ -4109,9 +4137,12 @@
 		"reason": ""
 	},
 	"specification:threads/client-api:1daf26ce": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/client-send-restart.test.ts > durable client sends > acknowledges a pending user send and drains it under the same id after server restart",
+			"packages/runtime/test/server/stream-drafts.test.ts > client send stream drafts > publishes pending then completed under the HTTP 202 messageId"
+		],
 		"reason": ""
 	},
 	"specification:threads/client-api:9d1546ba": {
@@ -4629,15 +4660,21 @@
 		"reason": ""
 	},
 	"specification:threads/execution-state:bc901e39": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > projects the stored status into the first text frame of each connection",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers each committed run status in order with its classified reason redacted"
+		],
 		"reason": ""
 	},
 	"specification:threads/execution-state:0b742b09": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M5",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/stream-frames.test.ts > stream frames > projects the stored status into the first text frame of each connection",
+			"packages/runtime/test/server/client-thread-read.test.ts > client thread read > returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds"
+		],
 		"reason": ""
 	},
 	"specification:threads/filesystem:d68feaee": {
@@ -7814,12 +7851,13 @@
 		"reason": ""
 	},
 	"specification:threads/execution-state:ff3ed10f": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M5",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > run status > R15 reads the run status at rest, inside a run, after success and failure, and from another session"
+			"packages/runtime/test/conformance.test.ts > run status > R15 reads the run status at rest, inside a run, after success and failure, and from another session",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > delivers each committed run status in order with its classified reason redacted"
 		],
-		"reason": "ThreadState exposes status at rest and during execution. M5 owes delivery of status changes to connected clients without polling."
+		"reason": ""
 	},
 	"specification:threads/execution-state:b9a39da8": {
 		"status": "covered",
@@ -8655,6 +8693,24 @@
 		"tests": [
 			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > rejects a nonempty stop body with 400",
 			"packages/runtime/test/server/client-stop.test.ts > POST thread stop > repeated empty stops on an idle thread write nothing"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:52ab7ec2": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > emits the insert image even when deleted in the same transaction and emits no delete frame"
+		],
+		"reason": ""
+	},
+	"specification:threads/client-api:7452460e": {
+		"status": "covered",
+		"milestone": "M5",
+		"tests": [
+			"packages/runtime/test/server/stream-opening.test.ts > stream opening boundary > folds a pre-boundary status into the snapshot exactly once and delivers the next status",
+			"packages/runtime/test/server/stream-capture.test.ts > durable stream capture > captures a watched write but no unwatched writes into temp.frames before drain",
+			"packages/runtime/test/server/stream-hub.test.ts > stream hub registration > delivers a frame captured before a registration to the held connection and never to the new one"
 		],
 		"reason": ""
 	}

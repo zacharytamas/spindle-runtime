@@ -107,6 +107,12 @@ const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTrans
 
 export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.open === true)
 
+// Client API design note rule 34: what wakes the stream hub after an outer store transaction on this client commits.
+const commitWakes = new WeakMap<SqlClient, () => void>()
+export const onCommit = (sql: SqlClient, wake: () => void) => {
+  commitWakes.set(sql, wake)
+}
+
 // The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
 export const marked = (sql: SqlClient): SqlClient => {
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -120,7 +126,7 @@ export const marked = (sql: SqlClient): SqlClient => {
         Effect.sync(() => {
           opened.open = false
         }),
-      )
+      ).pipe(Effect.tap(() => Effect.sync(() => commitWakes.get(sql)?.())))
     })
   return new Proxy(sql, {
     get: (target, key, receiver) => (key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver)),

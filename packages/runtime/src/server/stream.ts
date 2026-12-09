@@ -6,16 +6,17 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { heartbeat, outboundBytes } from "#platform"
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { callerOf } from "#runtime/server/auth.ts"
+import { queryCount } from "#runtime/server/body.ts"
 import type { Slot, Streams } from "#runtime/server/connections.ts"
-import { microseconds } from "#runtime/server/time.ts"
+import { statusFrame } from "#runtime/server/hub.ts"
+import type { Connection, Filter, Hub } from "#runtime/server/hub.ts"
 import { callerByHash } from "#runtime/store/keys.ts"
-import type { Thread } from "#runtime/store/model.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Client API section 16 and design note rules 28 to 32: GET {prefix}/threads/{id}/stream.
 
 class StreamRefused extends Data.TaggedError("StreamRefused")<{
-  readonly code: "invalid_upgrade" | "too_many_streams"
+  readonly code: "invalid_upgrade" | "invalid_query" | "too_many_streams"
 }> {}
 
 // Rule 32: a frame is written only while the pending output stays within 4 MiB, or when nothing is pending.
@@ -63,19 +64,35 @@ const upgradeable = (request: HttpServerRequest) => {
   )
 }
 
-// Section 16.1 item 2 and design note rule 13: the stored run status, projected with the thread's current secret set.
-// shortcut: the status is the one the handshake read, upgrade when M5-9's registration transaction reads it.
-const snapshot = Effect.fnUntraced(function* (thread: Thread) {
-  const project = yield* threadProjector(thread.id)
-  const { state, since, reason } = thread.status
-  const status = { state, since: microseconds(since), reason: typeof reason === "string" ? project.text(reason) : null }
-  return JSON.stringify({ type: "thread_status", status })
-})
+// Client API section 16's query: depth defaults to 0, includeSilent holds only for true, and reasoning holds for any value
+// but the empty string, 0, and false. A depth that is not a count answers 400, as a message read's does (rule 9).
+const filterOf = (query: URLSearchParams) => {
+  const reasoning = query.get("reasoning")
+  const depth = query.get("depth")
+  return Effect.map(depth === null ? Effect.succeed(0) : queryCount(depth), (count): Filter => ({
+    depth: count,
+    includeSilent: query.get("includeSilent") === "true",
+    reasoning: reasoning !== null && !["", "0", "false"].includes(reasoning),
+  })).pipe(Effect.mapError(() => new StreamRefused({ code: "invalid_query" })))
+}
+
+// Rule 30: after the handshake, the boundary decides the first frame. A deleting or missing thread closes with 1000.
+// A store failure there closes with 1011, since the upgrade has been accepted.
+const opening = (hub: Hub, connection: Connection, threadId: string) =>
+  Effect.gen(function* () {
+    const found = yield* hub.boundary(connection)
+    if (found === undefined || found.deleting) {
+      return 1000
+    }
+    return yield* statusFrame(threadId, found.status)
+  }).pipe(Effect.orElseSucceed(() => 1011))
 
 // Rules 29 to 32: the upgrade, the status frame, and the reader, until the socket closes. The reader answers the exact
 // text stream_ping and ignores every other frame, so nothing it reads runs work (section 16.3).
-const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
+const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hub) =>
   Effect.gen(function* () {
+    // Rule 30 (B6): capture starts before the upgrade is accepted, so nothing committed after the 101 is missed.
+    const connection = yield* Effect.acquireRelease(hub.register(slot.threadId, filter), hub.unregister)
     const socket = yield* request.upgrade
     const writer = yield* socket.writer
     const reader = yield* socket.reader
@@ -99,14 +116,19 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
         }
         const pending = outboundBytes(request)
         return pending === 0 || pending + utf8.encode(text).byteLength <= OUTPUT_LIMIT
-          ? writer.write(text)
+          ? writer.write(text).pipe(Effect.catch(() => close(1011)))
           : close(1013)
       })
     slot.close = close
     if (slot.revoked) {
       return yield* close(1008)
     }
-    yield* send(initial)
+    const first = yield* opening(hub, connection, slot.threadId)
+    if (typeof first === "number") {
+      return yield* close(first)
+    }
+    yield* send(first)
+    yield* hub.open(connection, send)
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.andThen(
@@ -131,17 +153,25 @@ const session = (request: HttpServerRequest, slot: Slot, initial: string) =>
     Effect.catchTag("SocketError", () => Effect.void),
   )
 
-// Rule 29: validate the handshake and prepare the projected first frame before accepting the upgrade, so any bad
-// header or store failure answers with Spindle's HTTP JSON error instead of upgrading and closing.
-export const prepareStream = Effect.fnUntraced(function* (request: HttpServerRequest, thread: Thread) {
+// Rule 29: validate the handshake and the query, and read the thread's secret set once, before accepting the upgrade, so
+// a bad header or query or a store that cannot project answers with Spindle's HTTP JSON error instead of upgrading and
+// closing. The snapshot itself is read at the boundary (rule 30).
+export const prepareStream = Effect.fnUntraced(function* (request: HttpServerRequest, url: URL, threadId: string) {
   if (!upgradeable(request)) {
     return yield* new StreamRefused({ code: "invalid_upgrade" })
   }
-  return yield* snapshot(thread)
+  const filter = yield* filterOf(url.searchParams)
+  yield* threadProjector(threadId)
+  return filter
 })
 
 // Rule 29: once the handshake is accepted, the HTTP request deadline ends and the response is never sent.
-export const runStream = Effect.fnUntraced(function* (request: HttpServerRequest, slot: Slot, initial: string) {
-  yield* session(request, slot, initial)
+export const runStream = Effect.fnUntraced(function* (
+  request: HttpServerRequest,
+  slot: Slot,
+  filter: Filter,
+  hub: Hub,
+) {
+  yield* session(request, slot, filter, hub)
   return HttpServerResponse.empty()
 })

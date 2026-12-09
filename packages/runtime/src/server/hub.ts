@@ -1,0 +1,237 @@
+import type { Message, ThreadStatus } from "@standardagents/spec"
+import { Duration, Effect, Latch, Semaphore } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { isHook } from "#runtime/execution/hooks.ts"
+import { threadProjector } from "#runtime/execution/projection.ts"
+import { Registry } from "#runtime/registry/service.ts"
+import { microseconds, milliseconds } from "#runtime/server/time.ts"
+import { childFrameColumns, childOf, setWatched } from "#runtime/store/capture.ts"
+import type { ChildFrame } from "#runtime/store/capture.ts"
+import { onCommit } from "#runtime/store/database.ts"
+import { messageColumns, runReasonColumn, toMessage, toStatus } from "#runtime/store/schema.ts"
+import type { MessageRow, ThreadRow } from "#runtime/store/schema.ts"
+import { subagentFields } from "#runtime/store/SubagentStore.ts"
+import { someIndex } from "#runtime/untrusted.ts"
+
+// Client API design note rules 30 and 33 to 36: one hub per server delivers captured changes and live frames to each
+// stream connection, through that connection's filter, in commit order.
+
+// Rule 34: the backstop for a commit that no store transaction announced.
+const BACKSTOP = Duration.millis(100)
+
+// Rule 36 (B14): a create hook is the only writer that can make a stored record silent, and a handoff or a queued agent
+// entry can give a thread any agent before its send drains. So a project that defines any before_create_message hook
+// could hide any client send's record, a definition fact read once.
+export const projectCreateHooked = Effect.gen(function* () {
+  const { definitions } = yield* Registry
+  return someIndex(
+    definitions,
+    (definition) =>
+      definition.kind === "hook" && isHook(definition.value) && definition.value.hook === "before_create_message",
+  )
+})
+
+// Client API section 16: what a connection's query asked for.
+export interface Filter {
+  readonly depth: number
+  readonly includeSilent: boolean
+  readonly reasoning: boolean
+}
+
+// A frame serialized once. A message frame keeps its record for the filters, and a draft is a client send's.
+interface Frame {
+  readonly kind: "status" | "message" | "draft" | "event"
+  readonly message?: Message
+  readonly text: string
+}
+
+// Rule 30: an opening connection buffers what arrives for it, and an open one writes it at once.
+export interface Connection {
+  readonly threadId: string
+  readonly filter: Filter
+  readonly buffer: Frame[]
+  send?: (text: string) => Effect.Effect<void>
+}
+
+type FrameRow = MessageRow & {
+  readonly kind: "status" | "message" | "draft"
+  readonly thread_id: string
+} & Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
+  ChildFrame
+
+type BoundaryRow = Pick<ThreadRow, "run_state" | "run_since" | "run_reason" | "deleting_at">
+
+// Rule 35 and Client API section 16.2 items 6 to 8. Rule 36 (B14): a draft that a create hook could make silent reaches
+// only a connection that set includeSilent.
+const admits = (filter: Filter, frame: Frame, createHooked: boolean) => {
+  const { message } = frame
+  if (message === undefined) {
+    return true
+  }
+  if ((message.depth ?? 0) > filter.depth) {
+    return false
+  }
+  return filter.includeSilent || !(message.silent || (frame.kind === "draft" && createHooked))
+}
+
+type Projector = Effect.Success<ReturnType<typeof threadProjector>>
+
+const statusText = (project: Projector, { state, since, reason }: ThreadStatus) => {
+  const status = { state, since: microseconds(since), reason: typeof reason === "string" ? project.text(reason) : null }
+  return JSON.stringify({ type: "thread_status", status })
+}
+
+// Client API section 16.1 item 2 and design note rule 13: a run status, projected with the thread's current secret set.
+export const statusFrame = (threadId: string, status: ThreadStatus) =>
+  Effect.map(threadProjector(threadId), (project) => statusText(project, status))
+
+// Rule 34 and section 16.1 items 3, 4 and 8: a message record built as a read builds it, with the child facts captured
+// at that change. A record whose id holds a classified value is refused, as a read refuses its page, so no frame
+// carries it.
+const messageFrame = (row: FrameRow, project: Projector): Frame | undefined => {
+  const child = childOf(row)
+  const data = project.message(child ? { ...toMessage(row), ...subagentFields(child) } : toMessage(row))
+  if (data === undefined) {
+    return undefined
+  }
+  const frame = { type: "message_data", message_id: data.id, depth: data.depth, data }
+  return { kind: row.kind, message: data, text: JSON.stringify(frame) }
+}
+
+// One drain projects each thread's frames with the secret set it read once. A frame that cannot be built is skipped and
+// the rest still go out (section 16.2 item 9).
+const framesOf = () => {
+  const projectors = new Map<string, Projector>()
+  const projectorOf = (threadId: string) => {
+    const known = projectors.get(threadId)
+    return known
+      ? Effect.succeed(known)
+      : Effect.tap(threadProjector(threadId), (project) => Effect.sync(() => projectors.set(threadId, project)))
+  }
+  return (row: FrameRow) =>
+    Effect.flatMap(projectorOf(row.thread_id), (project) =>
+      row.kind === "status"
+        ? Effect.succeed<Frame | undefined>({ kind: "status", text: statusText(project, toStatus(row)) })
+        : Effect.sync(() => messageFrame(row, project)),
+    ).pipe(
+      Effect.catch(() => Effect.as(Effect.logWarning("the stream hub could not build a frame"), undefined)),
+      Effect.catchDefect(() => Effect.as(Effect.logWarning("a stream frame held a classified identifier"), undefined)),
+    )
+}
+
+const readFrames = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    const rows = yield* sql<FrameRow>`SELECT kind, thread_id, ${sql.literal(messageColumns)}, run_state, run_since,
+      ${sql.literal(runReasonColumn)}, ${sql.literal(childFrameColumns)} FROM temp.frames ORDER BY seq`
+    if (rows.length > 0) {
+      yield* sql`DELETE FROM temp.frames`
+    }
+    return rows
+  })
+
+const readBoundary = (sql: SqlClient, threadId: string) =>
+  Effect.map(
+    sql<BoundaryRow>`SELECT run_state, run_since, ${sql.literal(runReasonColumn)}, deleting_at FROM threads
+      WHERE id = ${threadId}`,
+    ([row]) => row,
+  )
+
+export const makeHub = (createHooked: boolean) => {
+  const threads = new Map<string, Set<Connection>>()
+  const lock = Semaphore.makeUnsafe(1)
+  const wake = Latch.makeUnsafe(false)
+  const deliver = (threadId: string, frame: Frame) =>
+    Effect.forEach(
+      [...(threads.get(threadId) ?? [])].filter((connection) => admits(connection.filter, frame, createHooked)),
+      (connection) =>
+        connection.send ? connection.send(frame.text) : Effect.sync(() => connection.buffer.push(frame)),
+      { concurrency: 1, discard: true },
+    )
+  // Rule 30: one transaction drains temp.frames with `also`, an opening connection's boundary read or a registration's
+  // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9).
+  const drain = <A, E>(also: (sql: SqlClient) => Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const [rows, value] = yield* sql.withTransaction(Effect.all([readFrames(sql), also(sql)], { concurrency: 1 }))
+      const frameOf = framesOf()
+      for (const row of rows) {
+        const frame = yield* frameOf(row)
+        if (frame !== undefined) {
+          yield* deliver(row.thread_id, frame)
+        }
+      }
+      return value
+    })
+  // Rule 30 (B6): a connection registers, and its thread is watched, before its upgrade is accepted. Watching is set
+  // under the lock from the connections held then, so a close and an open of one thread cannot unwatch it.
+  const watch = (threadId: string) =>
+    lock.withPermits(1)(SqlClient.use((sql) => setWatched(sql, threadId, threads.has(threadId))))
+  // Rule 30 and section 16.2 item 9: the transaction that watches the thread is the connection's cutoff. Frames captured
+  // before it go to the connections held then, and the connection joins only after they go out (fix round 1, finding 1).
+  const register = (threadId: string, filter: Filter) =>
+    lock.withPermits(1)(
+      Effect.map(
+        drain((sql) => setWatched(sql, threadId, true)),
+        () => {
+          const connection: Connection = { threadId, filter, buffer: [] }
+          threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
+          return connection
+        },
+      ),
+    )
+  const unregister = (connection: Connection) =>
+    Effect.suspend(() => {
+      const held = threads.get(connection.threadId)
+      held?.delete(connection)
+      if (held?.size === 0) {
+        threads.delete(connection.threadId)
+      }
+      return Effect.ignore(watch(connection.threadId))
+    })
+  // Rule 30: the boundary, after the handshake. A status captured before it is in the snapshot, so it leaves the buffer,
+  // while a message captured since registration stays for after the snapshot. Undefined for a missing thread.
+  const boundary = (connection: Connection) =>
+    lock.withPermits(1)(
+      Effect.map(
+        drain((sql) => readBoundary(sql, connection.threadId)),
+        (row) => {
+          const kept = connection.buffer.filter((frame) => frame.kind !== "status")
+          connection.buffer.splice(0, connection.buffer.length, ...kept)
+          return row && { status: toStatus(row), deleting: row.deleting_at !== null }
+        },
+      ),
+    )
+  // Rule 30: the buffer goes out after the snapshot, then the connection receives every later frame directly.
+  const open = (connection: Connection, send: (text: string) => Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      let next = connection.buffer.shift()
+      while (next !== undefined) {
+        yield* send(next.text)
+        next = connection.buffer.shift()
+      }
+      connection.send = send
+    })
+  // B18: a live event reaches every connection of its thread, buffered while one opens. M5-11 wires state.emit to it.
+  const pushEvent = (threadId: string, eventType: string, data: unknown, timestamp: number) =>
+    deliver(threadId, {
+      kind: "event",
+      text: JSON.stringify({ type: "event", eventType, data, timestamp: milliseconds(timestamp) }),
+    })
+  // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.
+  const run = Effect.gen(function* () {
+    onCommit(yield* SqlClient, () => wake.openUnsafe())
+    return yield* Effect.forever(
+      Effect.gen(function* () {
+        yield* Effect.timeoutOption(wake.await, BACKSTOP)
+        wake.closeUnsafe()
+        if (threads.size > 0) {
+          yield* lock
+            .withPermits(1)(drain(() => Effect.undefined))
+            .pipe(Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")))
+        }
+      }),
+    )
+  })
+  return { register, unregister, boundary, open, pushEvent, run }
+}
+export type Hub = ReturnType<typeof makeHub>
