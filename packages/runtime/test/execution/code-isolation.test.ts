@@ -192,6 +192,18 @@ describe("runCode isolation", () => {
     }),
   )
 
+  it.effect("keeps parser line and column when an erased line has no source-map segment", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode("let N = 1;\nnamespace N { export const x = 1 }", {
+        filename: "unmapped.ts",
+      })
+      expect(result).toMatchObject({
+        status: "link_error",
+        error: { filename: "unmapped.ts", line: expect.any(Number), column: expect.any(Number) },
+      })
+    }),
+  )
+
   it.effect("counts synchronous admission in durationMs", () =>
     withCodeState(async (state) => {
       const options = {

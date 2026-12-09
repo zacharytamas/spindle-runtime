@@ -262,5 +262,9 @@ if (port === null) {
   throw new Error("code-worker.ts runs only as a Worker")
 }
 port.on("message", async (request: RunRequest) => {
-  port.postMessage(await execute(request))
+  try {
+    port.postMessage(await execute(request))
+  } catch (error) {
+    port.postMessage(failed(describeCause(error)))
+  }
 })

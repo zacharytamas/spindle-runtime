@@ -128,7 +128,7 @@ export const prepareSource = (
     const column = Predicate.isObject(loc) ? Reflect.get(loc, "column") : undefined
     const at = typeof line === "number" && typeof column === "number" ? { line, column } : undefined
     const message = describeCause(error, "Invalid JavaScript syntax").replace(ACORN_LOCATION, "")
-    const mapped = at && "source" in erased ? original(erased, at.line, at.column) : at
+    const mapped = at && "source" in erased ? (original(erased, at.line, at.column) ?? at) : at
     return syntaxError(message, filename, mapped)
   }
 }
