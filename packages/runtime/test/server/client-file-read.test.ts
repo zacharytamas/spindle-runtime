@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { FileStore } from "#runtime/store/FileStore.ts"
 import { appLayer, body, json, text } from "#runtime/test/server/app.ts"
 import { classify, client, terminate, writeFile } from "#runtime/test/server/message-file-fixtures.ts"
 
@@ -121,4 +122,31 @@ describe("client file read", () => {
         }
     }).pipe(Effect.provide(appLayer())),
   )
+
+  it.live("ends a download incomplete when a chunk read settles after the request deadline", () => {
+    const logs: Array<string> = []
+    return Effect.gen(function* () {
+      const { id, request } = yield* client({ endpointTimeoutMs: 100 })
+      yield* writeFile(id, "/slow", "slow bytes", "text/plain")
+      const r = yield* request("fs/slow")
+      expect(r.status).toBe(200)
+      const ended = yield* Effect.promise(() =>
+        r.text().then(
+          (received) => `done: ${received}`,
+          () => "incomplete",
+        ),
+      )
+      expect([ended, logs.some((line) => line.includes(`thread ${id} status 200 endpoint_timeout`))]).toEqual([
+        "incomplete",
+        true,
+      ])
+    }).pipe(
+      Effect.updateService(FileStore, (files) => ({
+        ...files,
+        readChunk: (...args: Parameters<typeof files.readChunk>) =>
+          Effect.delay(files.readChunk(...args), "300 millis"),
+      })),
+      Effect.provide(appLayer(logs)),
+    )
+  })
 })

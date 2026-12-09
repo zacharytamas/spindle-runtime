@@ -260,6 +260,7 @@ const runtime = (
   method: string,
   thread: Thread,
   bytes: Uint8Array,
+  deadline: bigint,
 ) => {
   switch (route.runtime) {
     case "thread":
@@ -271,7 +272,7 @@ const runtime = (
     case "message":
       return messageDelete(thread.id, params.messageId ?? "")
     case "file":
-      return fileRead(thread.id, params["*"] ?? "")
+      return fileRead(thread.id, params["*"] ?? "", deadline)
   }
 }
 
@@ -296,7 +297,8 @@ export const requestApp = (options: RequestOptions = {}) => {
     // past it, and an early platform alarm never refuses one that arrives in time.
     const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
     if (Option.isNone(bytes)) return yield* new Refused({ code: "body_timeout" })
-    if ("runtime" in found.route) return yield* runtime(found.route, found, request.method, thread, bytes.value)
+    if ("runtime" in found.route)
+      return yield* runtime(found.route, found, request.method, thread, bytes.value, deadline)
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes.value, own.signal)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
