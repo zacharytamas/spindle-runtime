@@ -1,6 +1,6 @@
 import { Data, Effect, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
-import { backingOf } from "#runtime/execution/definition-facts.ts"
+import { backingOf } from "#runtime/execution/creatable.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import { assignedAgent } from "#runtime/execution/turn.ts"

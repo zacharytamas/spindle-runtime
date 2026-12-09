@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook } from "@standardagents/spec"
+import { defineAgent, defineHandler, defineHook, definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { z } from "zod"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { body, json } from "#runtime/test/server/app.ts"
 import { creatingWith, creationClient } from "#runtime/test/server/client-write-fixtures.ts"
@@ -98,6 +99,65 @@ describe("client create guards", () => {
       expect([r.status, yield* json(r)]).toEqual([504, body("endpoint_timeout", "Endpoint timed out.")])
       expect(elapsed).toBeLessThan(550)
       expect(yield* Effect.promise(() => late.promise)).toBe("refused")
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("leaves out a root whose grandchild needs a variable its child never transfers", () => {
+    const human = { human: true } as const
+    const answer = "answer"
+    const layer = makeLayer({
+      provider: new ScriptedProvider([]),
+      side: { subagents: [{ agent: "middle", immediate: true }] },
+      agents: [
+        defineAgent({
+          name: "middle",
+          sideA: human,
+          sideB: { handler: answer, subagents: [{ agent: "leaf", immediate: true, scopedEnv: ["REVIEW_INPUT"] }] },
+        }),
+        defineAgent({ name: "leaf", sideA: human, sideB: { handler: answer } }),
+      ],
+      handlers: { answer: defineHandler({ description: "Answer", execute: async () => {} }) },
+    })
+    return Effect.gen(function* () {
+      const { headers, request, post, create } = yield* creationClient
+      const r = yield* request("agents", { headers })
+      expect(r.status).toBe(200)
+      const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
+      expect(agents.map((agent) => agent.id).sort()).toEqual(["leaf", "middle"])
+      for (const env of [{}, { REVIEW_INPUT: "review value" }]) {
+        const refused = yield* post({ agent_id: "assistant", env })
+        expect
+          .soft([refused.status, yield* json(refused)], JSON.stringify(env))
+          .toEqual([404, body("agent_not_found", "Agent not found.")])
+      }
+      // The root's own transfer may come from its create's env.
+      yield* create("middle", { env: { REVIEW_INPUT: "review value" } })
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("lets the first definition of a name decide, so a refused one hides a later duplicate", () => {
+    const layer = makeLayer({
+      provider: new ScriptedProvider([]),
+      agents: [
+        defineAgent({ name: "twin", sideA: { prompt: "topic" }, sideB: { human: true } }),
+        defineAgent({ name: "twin", sideA: { human: true }, sideB: { prompt: "assistant" } }),
+      ],
+      prompts: [
+        definePrompt({
+          name: "topic",
+          model: "scripted",
+          toolDescription: "Needs a topic",
+          prompt: "Choose a topic.",
+          requiredSchema: z.strictObject({ topic: z.string() }),
+        }),
+      ],
+    })
+    return Effect.gen(function* () {
+      const { headers, request, post } = yield* creationClient
+      const r = yield* request("agents", { headers })
+      const { agents } = (yield* json(r)) as { agents: ReadonlyArray<{ id: string }> }
+      expect(agents.map((agent) => agent.id)).toEqual(["assistant"])
+      expect((yield* post({ agent_id: "twin" })).status).toBe(404)
     }).pipe(Effect.provide(layer))
   })
 })

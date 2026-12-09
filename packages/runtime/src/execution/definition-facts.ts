@@ -1,7 +1,7 @@
 import type { AgentDefinition } from "@standardagents/spec"
-import { Effect, Exit, Predicate } from "effect"
-import { validatedArguments } from "#runtime/execution/assemble.ts"
+import { Effect, Predicate } from "effect"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
+import { creatableFacts } from "#runtime/execution/creatable.ts"
 import { type EnvRecord, type Learned, newSecrets, recording, type Secrets } from "#runtime/execution/env.ts"
 import { declaredSides, handoffEntryEnv, learnSideSecrets } from "#runtime/execution/prepare-sides.ts"
 import { type Contribution, registryContributions } from "#runtime/execution/registry-secrets.ts"
@@ -11,9 +11,7 @@ import {
   type DeclaredTurn,
   isDeclaredAgent,
   isDeclaredPrompt,
-  isLoaded,
   type Loaded,
-  lookup,
   lookupCallable,
   resolveAssignedRaw,
 } from "#runtime/execution/turn.ts"
@@ -100,34 +98,6 @@ const identityFacts = Effect.fnUntraced(function* () {
       facts.set(keyOf({ agentId: agent.qualifiedName, handoffEntry: null }), yield* declare(agent, undefined))
   for (const prompt of definitions) if (isDeclaredPrompt(prompt)) yield* Effect.ignoreCause(entryFacts(prompt, facts))
   return facts
-})
-
-// Agents section 1: a side's backing, or undefined for a side that names none, which validation reports.
-export const backingOf = (side: AgentDefinition["sideA"]) =>
-  side.human === true
-    ? "human"
-    : typeof side.prompt === "string"
-      ? "prompt"
-      : typeof side.handler === "string"
-        ? "handler"
-        : undefined
-
-const acceptsEmpty = Effect.fnUntraced(function* (agent: Loaded<AgentDefinition, "agent">) {
-  const name = agent.value.sideA.prompt
-  const prompt = typeof name === "string" ? yield* lookup("prompt", name, agent) : undefined
-  return prompt === undefined || Exit.isSuccess(yield* Effect.exit(validatedArguments(prompt, {})))
-})
-
-// Rule 15 (Client API section 5 item 6): every local agent and each packed package's entry agents whose side A accepts {}.
-const creatableFacts = Effect.fnUntraced(function* () {
-  const creatable = new Map<string, Loaded<AgentDefinition, "agent">>()
-  for (const agent of (yield* Registry).definitions) {
-    if (!isDeclaredAgent(agent) || !isLoaded(agent, "agent")) continue
-    if (backingOf(agent.value.sideA) === undefined || backingOf(agent.value.sideB) === undefined) continue
-    if (agent.package !== undefined && !agent.package.entryAgents.includes(agent.name)) continue
-    if (!creatable.has(agent.qualifiedName) && (yield* acceptsEmpty(agent))) creatable.set(agent.qualifiedName, agent)
-  }
-  return creatable
 })
 
 // Rules 27 and 28: the registry's configuration and facts, read once, outside SQLite, before any transaction. The facts
