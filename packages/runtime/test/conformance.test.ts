@@ -1,3 +1,4 @@
+/* oxlint-disable vitest/expect-expect -- Each conformance scenario runs its assertions inside scenario.run(spindleDriver). */
 import { describe, it, vi } from "vitest"
 import { directExecutionScenarios } from "#conformance/scenarios/direct-execution.ts"
 import { handlerScenarios } from "#conformance/scenarios/handlers.ts"

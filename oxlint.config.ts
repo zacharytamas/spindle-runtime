@@ -125,6 +125,8 @@ export default defineConfig({
         // Off: top-level tests are idiomatic here (the rule misses it.effect/it.live in 59 other test files anyway),
         // and keeping suites flat keeps conformance ledger test names shorter and stable.
         "vitest/require-top-level-describe": "off",
+        // Allow Vitest's expectTypeOf and local assertion helpers named assert* (such as assertLift).
+        "vitest/expect-expect": ["error", { assertFunctionNames: ["expect", "expectTypeOf", "assert*"] }],
       },
     },
     {
