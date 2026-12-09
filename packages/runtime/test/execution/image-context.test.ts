@@ -788,10 +788,10 @@ describe("Images in requests", () => {
     const emitted = new Set(rows.keys())
     const threshold = 3
     const slots = selectImages(counted, emitted, { supportsImages: true, recentImageThreshold: threshold })
-    expect([...slots.keys()].sort((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
+    expect([...slots.keys()].toSorted((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
     for (const selected of slots.values()) {
       expect(selected).toStrictEqual([{ path: ref.path, id: ref.id }])
     }
-    expect(reads.sort((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
+    expect(reads.toSorted((a, b) => a - b)).toStrictEqual([4998, 4999, 5000])
   })
 })

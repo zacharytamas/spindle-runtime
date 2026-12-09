@@ -73,7 +73,7 @@ it.effect("the control poll keeps its own holder row and the row of a live pid w
     // Process 1 belongs to the system, so a probe of it from a test gets a permission error or finds it alive.
     yield* SqlClient.use((sql) => sql`INSERT INTO holders (id, pid) VALUES ('reused', 1)`)
     yield* TestClock.adjust("250 millis")
-    expect(yield* holderRows).toStrictEqual([supervisor.holderId, "reused"].sort())
+    expect(yield* holderRows).toStrictEqual([supervisor.holderId, "reused"].toSorted())
   }).pipe(Effect.provide(withSupervisor)),
 )
 

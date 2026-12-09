@@ -522,7 +522,7 @@ const runNestedWriteDepthThroughTool = async (driver: RuntimeDriver) => {
       const bounced = (await session.messages(thread))
         .map((m) => m.content)
         .filter((c): c is string => typeof c === "string" && /^bounce [1-9]\d*$/u.test(c))
-      expect(bounced.sort()).toEqual([
+      expect(bounced.toSorted()).toEqual([
         "bounce 1",
         "bounce 2",
         "bounce 3",

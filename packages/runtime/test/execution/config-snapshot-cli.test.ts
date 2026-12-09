@@ -80,7 +80,7 @@ const immediateCreate = (names: Names, relationship: (typeof relationships)[keyo
         expect(transferred?.value).toBe(`startup ${names.transfer}`)
         expect(state.reads.toSorted((a, b) => a.name.localeCompare(b.name))).toStrictEqual(
           Object.values(names)
-            .sort()
+            .toSorted()
             .map((name) => ({ name, phase: "startup", held: false })),
         )
       })

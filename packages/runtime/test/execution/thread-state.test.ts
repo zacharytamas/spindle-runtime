@@ -147,7 +147,7 @@ const members = (value: object) => {
       }
     }
   }
-  return [...keys].map(String).sort()
+  return [...keys].map(String).toSorted()
 }
 
 describe("ThreadState", () => {
@@ -177,8 +177,8 @@ describe("ThreadState", () => {
     const provider = new ScriptedProvider([{ toolCalls: [{ name: "survey", arguments: {} }] }, { text: "done" }])
     await using(spindleDriver, { provider, tools: { survey } }, async (session, thread) => {
       const expected = {
-        state: [...fields, ...methods].sort(),
-        skills: [...skillMethods].sort(),
+        state: [...fields, ...methods].toSorted(),
+        skills: [...skillMethods].toSorted(),
         execution: null,
         nonFunctions: [],
       }
@@ -186,7 +186,7 @@ describe("ThreadState", () => {
       await session.send(thread, "go")
       expect(active).toStrictEqual({
         ...expected,
-        execution: [...executionMembers].sort(),
+        execution: [...executionMembers].toSorted(),
       })
     })
   })

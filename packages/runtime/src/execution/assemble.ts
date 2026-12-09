@@ -489,7 +489,7 @@ const requestOrder = (history: readonly RequestRow[], callsAt: (index: number) =
     order.push(index)
     const ids = callsAt(index).map((call) => call.id)
     const at = (result: number) => ids.indexOf(history[result]?.message.tool_call_id ?? "")
-    order.push(...(results.get(index) ?? []).sort((a, b) => at(a) - at(b)))
+    order.push(...(results.get(index) ?? []).toSorted((a, b) => at(a) - at(b)))
   })
   return order
 }

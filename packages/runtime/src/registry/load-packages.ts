@@ -178,7 +178,7 @@ export const packageDirs = Effect.fn(function* (root: string, source: Source) {
   const directories: string[] = []
   const entriesOf = (directory: string) =>
     fs.readDirectory(directory).pipe(
-      Effect.map((entries) => entries.sort()),
+      Effect.map((entries) => entries.toSorted()),
       Effect.catch((error) => {
         const file = path.relative(root, directory)
         issues.push(issue("package_invalid", file, "", `Spindle cannot read ${file} as a directory. ${error.message}`))

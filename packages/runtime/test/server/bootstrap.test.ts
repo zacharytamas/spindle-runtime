@@ -170,7 +170,7 @@ describe("bootstrap atomicity", () => {
       const child = made[0]
       expect.assert(child)
       const results = yield* Effect.forEach(replies, reply, { concurrency: 1 })
-      expect(results.sort((a, b) => Number(a[0]) - Number(b[0]))).toStrictEqual([
+      expect(results.toSorted((a, b) => Number(a[0]) - Number(b[0]))).toStrictEqual([
         [201, { reference: child.id }],
         [409, conflict],
       ])

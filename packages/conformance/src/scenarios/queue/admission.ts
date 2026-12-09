@@ -148,7 +148,7 @@ export const Q26: Scenario = {
       const queued = (await session.inspect(thread)).queue.length
       release.release()
       expect(await run).toMatchObject({ status: "idle" })
-      expect({ ran: [...ran].sort(), queued, reads, retried }).toEqual({
+      expect({ ran: [...ran].toSorted(), queued, reads, retried }).toEqual({
         ran: ["inner", "outer"],
         queued: 2,
         reads: 1,

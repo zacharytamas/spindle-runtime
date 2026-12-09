@@ -44,7 +44,7 @@ const table = (rows: readonly (readonly string[])[]) => {
 const formatText = ({ definitions, issues }: Validation, options: { readonly list: boolean }) => {
   const lines: string[] = []
   if (options.list) {
-    const sorted = [...definitions].sort(
+    const sorted = definitions.toSorted(
       (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.qualifiedName.localeCompare(b.qualifiedName),
     )
     lines.push(...table([["KIND", "QUALIFIED NAME", "PACKAGE", "NAME", "VISIBILITY"], ...sorted.map(listRow)]))

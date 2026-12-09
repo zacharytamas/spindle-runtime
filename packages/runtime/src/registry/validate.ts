@@ -27,7 +27,7 @@ const cyclesOf = (edges: Edges) => {
     }
     done.add(definition)
   }
-  for (const definition of [...edges.keys()].sort((a, b) => a.qualifiedName.localeCompare(b.qualifiedName))) {
+  for (const definition of [...edges.keys()].toSorted((a, b) => a.qualifiedName.localeCompare(b.qualifiedName))) {
     visit(definition, [])
   }
   return cycles

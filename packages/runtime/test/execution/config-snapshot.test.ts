@@ -33,7 +33,7 @@ const privateSettings = () => {
         }
         await expect(user.env("SPINDLE_ENCRYPTION_KEY_FILE_SUFFIX")).resolves.toBe("application setting")
       })
-      expect(settings.startup.slice(0, 2).sort()).toStrictEqual([
+      expect(settings.startup.slice(0, 2).toSorted()).toStrictEqual([
         "SPINDLE_ENCRYPTION_KEY",
         "SPINDLE_ENCRYPTION_KEY_FILE",
       ])

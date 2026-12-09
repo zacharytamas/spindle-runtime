@@ -108,7 +108,7 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
           fullSet: (sql) =>
             Effect.tap(fullSet(sql), (values) =>
               Effect.sync(() => {
-                classified = [...values].sort()
+                classified = [...values].toSorted()
               }),
             ),
         }),
@@ -128,7 +128,7 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
         "row-recipient-alone",
         "row-recipient-assistant",
         "row-recipient-other",
-      ].sort(),
+      ].toSorted(),
     )
   })
 

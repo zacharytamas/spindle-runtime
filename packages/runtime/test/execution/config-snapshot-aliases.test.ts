@@ -52,7 +52,7 @@ const receiptSet = (thread: Thread) =>
       authority,
       RunStore.use((runs) => runs.fullSet(originOf(authority))),
     )
-    return [...full].sort()
+    return [...full].toSorted()
   })
 
 // A handoff thread already stored with these spellings of its agent and its entry's prompt.

@@ -132,7 +132,7 @@ describe("spindle validate", () => {
         expect.objectContaining({ code: "prompt_tool_choice_invalid", severity: "error", path: "toolChoice" }),
       ])
       for (const issue of issues as Record<string, unknown>[]) {
-        expect(Object.keys(issue).sort()).toStrictEqual(["code", "file", "message", "path", "severity"])
+        expect(Object.keys(issue).toSorted()).toStrictEqual(["code", "file", "message", "path", "severity"])
       }
     }),
   )

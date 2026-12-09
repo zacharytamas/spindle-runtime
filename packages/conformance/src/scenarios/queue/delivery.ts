@@ -113,7 +113,7 @@ export const Q04: Scenario = {
       ])
       release.release()
       expect(await Promise.all(runs)).toMatchObject([{ status: "idle" }, { status: "idle" }])
-      expect(provider.requests.map((request) => history(request).map(sideOf)).sort()).toEqual([
+      expect(provider.requests.map((request) => history(request).map(sideOf)).toSorted()).toEqual([
         [["user", "one"]],
         [["user", "two"]],
       ])

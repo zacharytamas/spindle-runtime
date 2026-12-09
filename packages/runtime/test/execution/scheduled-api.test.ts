@@ -329,7 +329,7 @@ const writerNamespace = () => {
     yield* polls
     yield* settled(child.id)
     yield* settled(root.threadId)
-    expect(seen.sort()).toStrictEqual(["global down", "private up"])
+    expect(seen.toSorted()).toStrictEqual(["global down", "private up"])
   }).pipe(
     Effect.provide(
       worker(

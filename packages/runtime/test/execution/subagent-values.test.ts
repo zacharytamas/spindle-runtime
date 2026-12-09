@@ -1137,7 +1137,7 @@ it.effect("setEnv switches the scoped boundary when the child hands off to a new
       expect(handoff, handoff.error).toMatchObject({ status: "success" })
       expect((yield* (yield* ThreadStore).getThread(child)).agentId).toBe("declarer")
       yield* Effect.promise(() => parent.setEnv("WORK_ID", "second", { type: "text" }))
-      expect(before.map((r) => r.thread_id)).toStrictEqual([id, child, grand].sort())
+      expect(before.map((r) => r.thread_id)).toStrictEqual([id, child, grand].toSorted())
       expect(
         yield* plainSelectAt(filename, ["value"], (r) => [child, grand].includes(r.thread_id) && r.name === "WORK_ID"),
       ).toStrictEqual([{ value: "first" }, { value: "first" }])

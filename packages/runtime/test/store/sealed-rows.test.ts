@@ -192,7 +192,9 @@ describe("row-specific sealing", () => {
         for (const name of ["TOKEN", "ALIAS", "TOKEN"]) {
           yield* store.setEnv(id, name, fixture, "text", external, { declarers: [], problem: () => undefined })
           const written = (yield* raw(db, rawRows)).filter((r) => r.name === name)
-          expect(written.map((r) => r.thread_id).sort()).toStrictEqual([id, child.reference, grandchild.id].sort())
+          expect(written.map((r) => r.thread_id).toSorted()).toStrictEqual(
+            [id, child.reference, grandchild.id].toSorted(),
+          )
           snapshots.push(...written)
         }
         const decoded = yield* decodeRows(snapshots, key)

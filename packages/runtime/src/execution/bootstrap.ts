@@ -114,7 +114,7 @@ const enabledAt = (sql: SqlClient, prepared: Prepared, frame: CreateFrame) => {
 // Fix round 1, F1: a graph is the recorded one when it has the same edges, each with its path, side, target and names.
 const graphKey = (edges: readonly RequestEdge[]) =>
   JSON.stringify(
-    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].sort()])).sort(),
+    edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].toSorted()])).toSorted(),
   )
 
 // Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint

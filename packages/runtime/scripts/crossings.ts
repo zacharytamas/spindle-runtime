@@ -276,7 +276,7 @@ const filesUnder = (dir: string): string[] =>
       }
       return entry.name.endsWith(".ts") ? [full] : []
     })
-    .sort()
+    .toSorted()
 
 const format = (site: Site) =>
   `${site.file}:${site.line}  ${site.facts.join(",")}  ${site.name}  ${site.code.length > 110 ? `${site.code.slice(0, 107)}...` : site.code}`

@@ -30,7 +30,7 @@ const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] => {
       patterns.add(JSON.stringify(sanitized).slice(1, -1))
     }
   }
-  return [...patterns].sort((a, b) => b.length - a.length)
+  return [...patterns].toSorted((a, b) => b.length - a.length)
 }
 
 export const redactor = (secrets: ReadonlySet<string>) => (text: string) => {

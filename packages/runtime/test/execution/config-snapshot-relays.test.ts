@@ -98,7 +98,7 @@ const createChildren = (handle: ThreadState) =>
       yield* quiet(handle.threadId)
     }
     const rows = yield* SubagentStore.use((s) => s.list(handle.threadId))
-    expect(rows.map((r) => r.relationship).sort()).toStrictEqual(["notes", "responder"])
+    expect(rows.map((r) => r.relationship).toSorted()).toStrictEqual(["notes", "responder"])
     return rows.map((r) => r.reference)
   })
 

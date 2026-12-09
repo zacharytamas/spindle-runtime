@@ -455,7 +455,7 @@ const concurrentAdmissions = (id: string) =>
       [0, 1].map(() => ({ wake: 1, payload: { role: "user", metadata: { forwarded_from: id } } })),
     )
     const topics = entries.map((q) => q.payload.content)
-    expect([...topics].sort()).toStrictEqual(["first [redacted]", "second [redacted]"])
+    expect([...topics].toSorted()).toStrictEqual(["first [redacted]", "second [redacted]"])
     const initial = yield* row(child)
     expect(JSON.parse(String(initial?.creation_arguments))).toStrictEqual({ topic: topics[0] })
     expect(initial?.arguments).toBe(initial?.creation_arguments)

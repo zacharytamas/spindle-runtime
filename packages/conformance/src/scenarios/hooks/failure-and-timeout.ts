@@ -184,7 +184,7 @@ export const H15c: Scenario = {
       const nested = (await session.messages(thread)).flatMap((m) =>
         m.content?.startsWith("nested") ? [m.content] : [],
       )
-      expect(nested.sort()).toEqual([
+      expect(nested.toSorted()).toEqual([
         "nested 1",
         "nested 2",
         "nested 3",

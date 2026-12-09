@@ -268,7 +268,7 @@ describe("bootstrap graph", () => {
         .object({ required: z.array(z.string()), missing: z.array(z.string()) })
         .strict()
         .parse(yield* json(get))
-      expect([get.status, names.required.sort(), names.missing]).toStrictEqual([
+      expect([get.status, names.required.toSorted(), names.missing]).toStrictEqual([
         200,
         ["DEEP", "LOCAL", "REGION"],
         ["DEEP"],
@@ -660,7 +660,7 @@ describe("temporary bootstrap endpoint", () => {
         .object({ required: z.array(z.string()), missing: z.array(z.string()) })
         .strict()
         .parse(yield* json(get))
-      expect([get.status, fields.required.sort(), fields.missing]).toStrictEqual([
+      expect([get.status, fields.required.toSorted(), fields.missing]).toStrictEqual([
         200,
         ["BOOT_PIN", "REGION"],
         ["BOOT_PIN"],

@@ -81,7 +81,7 @@ describe("key file binding", () => {
             openDatabase(db, snapshot.settings).pipe(Layer.provideMerge(ConfigProvider.layer(provider.config))),
           ),
         )
-        expect(provider.startup.sort()).toStrictEqual([direct, fromFile].sort())
+        expect(provider.startup.toSorted()).toStrictEqual([direct, fromFile].toSorted())
         expect(provider.late).toStrictEqual([])
         const row = yield* ThreadStore.use((s) => s.getEnv(id, "TOKEN")).pipe(Effect.provide(opened(db, key)))
         expect(row?.value).toBe("sealed fixture")
@@ -116,8 +116,8 @@ describe("CLI startup settings", () => {
             "--db",
             db,
           ]).pipe(Effect.provide(ConfigProvider.layer(config.config)))
-          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).sort()).toStrictEqual(
-            [direct, fromFile].sort(),
+          expect(config.startup.filter((name) => [direct, fromFile].includes(name)).toSorted()).toStrictEqual(
+            [direct, fromFile].toSorted(),
           )
           const tables = yield* raw(db, (sql) => sql`SELECT name FROM sqlite_schema WHERE name='binding'`)
           expect(tables, "run must bind the file to its startup key").toEqual([{ name: "binding" }])

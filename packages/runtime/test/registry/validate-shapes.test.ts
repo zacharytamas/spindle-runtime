@@ -21,7 +21,7 @@ const validateFixture = (name: string) => fixture(name).pipe(Effect.flatMap(vali
 
 const location = (issue: Issue) => (issue.path === "" ? issue.file : `${issue.file}:${issue.path}`)
 
-const located = (issues: readonly Issue[]) => issues.map((issue) => `${location(issue)} ${issue.severity}`).sort()
+const located = (issues: readonly Issue[]) => issues.map((issue) => `${location(issue)} ${issue.severity}`).toSorted()
 
 const error = (at: string) => `${at} error`
 
@@ -142,7 +142,7 @@ describe("validate shapes", () => {
     it.effect(title, () =>
       Effect.gen(function* () {
         const { issues } = yield* validateFixture(`invalid/${name}`)
-        expect(located(issues)).toStrictEqual([...expected].sort())
+        expect(located(issues)).toStrictEqual([...expected].toSorted())
       }).pipe(Effect.provide(PlatformLive)),
     )
   }
@@ -173,7 +173,7 @@ describe("validate messages", () => {
           error("agents/agents/gate.ts:sideB"),
           error("agents/packed/standardagent-colon/index.js:tools.lookup"),
           error("agents/tools/flaky.ts"),
-        ].sort(),
+        ].toSorted(),
       )
       const message = (file: string) => issues.find((issue) => location(issue) === file)?.message
       expect(message("agents/tools/flaky.ts")).toContain("timeout: the upstream did not answer")

@@ -119,14 +119,14 @@ describe("database obligations", () => {
       const fullScans = walks.filter((name) => !indexes.has(name))
       expect(
         {
-          ids: [...ids].sort(),
+          ids: [...ids].toSorted(),
           queue: queueIndexes.some(used),
           children: childIndexes.some(used),
           fullScans,
         },
         details.join("\n"),
       ).toStrictEqual({
-        ids: [root.id, child.id].sort(),
+        ids: [root.id, child.id].toSorted(),
         queue: true,
         children: true,
         fullScans: [],

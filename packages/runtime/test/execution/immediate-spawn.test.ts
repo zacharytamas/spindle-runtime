@@ -197,7 +197,7 @@ const assertChildren = (filename: string, owner: string, tree: Tree) =>
       )
       expect(values).toStrictEqual(
         Object.entries(expected)
-          .sort(([a], [b]) => a.localeCompare(b))
+          .toSorted(([a], [b]) => a.localeCompare(b))
           .map(([name, value]) => ({
             name,
             value,
@@ -467,7 +467,7 @@ it.live(
     Effect.gen(function* () {
       const s = yield* crashProject
       const atCut = yield* killAt(s, "start", ["run", "hub", "-m", "go", ...s.flags("normal.json")])
-      expect(atCut.map((t) => t.relationship).sort()).toStrictEqual(["hub_branch", "hub_leaf", "sibling"])
+      expect(atCut.map((t) => t.relationship).toSorted()).toStrictEqual(["hub_branch", "hub_leaf", "sibling"])
       const rows = yield* recoveryState(s.db)
       expect(rows).toHaveLength(3)
       for (const row of rows) {

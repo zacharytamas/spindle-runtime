@@ -336,7 +336,7 @@ export const DE05: Scenario = {
         const bounced = (await session.messages(thread))
           .map((m) => m.content)
           .filter((c): c is string => typeof c === "string" && /^rest-bounce [1-9]\d*$/u.test(c))
-        expect(bounced.sort()).toEqual([
+        expect(bounced.toSorted()).toEqual([
           "rest-bounce 1",
           "rest-bounce 2",
           "rest-bounce 3",

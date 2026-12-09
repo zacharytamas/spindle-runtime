@@ -43,7 +43,7 @@ const migrateTo12 = Migrator.make({})({
 const schema = Effect.gen(function* () {
   const sql = yield* SqlClient
   const cols = (table: string) => sql.unsafe<{ name: string; dflt_value: string | null }>(`PRAGMA table_info(${table})`)
-  expect((yield* cols("subagents")).map((c) => c.name).sort()).toStrictEqual(
+  expect((yield* cols("subagents")).map((c) => c.name).toSorted()).toStrictEqual(
     [
       "reference",
       "side",
@@ -56,7 +56,7 @@ const schema = Effect.gen(function* () {
       "spawn_group_id",
       "parent_communication",
       "status_text",
-    ].sort(),
+    ].toSorted(),
   )
   expect((yield* cols("threads")).map((c) => c.name)).toStrictEqual(
     expect.arrayContaining([

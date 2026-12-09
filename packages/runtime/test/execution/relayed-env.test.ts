@@ -44,7 +44,7 @@ it.effect("C22: setEnv walks the child's live descendants and prunes scoped and 
     yield* Effect.promise(() => live.setEnv("COLOR", "blue", { type: "text" }))
     const rows = yield* plainSelect(sql, ["thread_id", "value", "type"], (r) => r.name === "COLOR")
     expect(rows).toStrictEqual(
-      [ref, branch.id, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue", type: "text" })),
+      [ref, branch.id, leaf.id].toSorted().map((thread_id) => ({ thread_id, value: "blue", type: "text" })),
     )
   }).pipe(Effect.provide(scoped("notes", "COLOR"))),
 )
@@ -163,7 +163,7 @@ it.effect("C22: an expired setEnv changes neither the child nor its descendants"
     expect(answers).toStrictEqual(["done", "HandleExpired"])
     const sql = yield* SqlClient
     expect(yield* plainSelect(sql, ["thread_id", "value"], (r) => r.name === "COLOR")).toStrictEqual(
-      [ref, leaf.id].sort().map((thread_id) => ({ thread_id, value: "blue" })),
+      [ref, leaf.id].toSorted().map((thread_id) => ({ thread_id, value: "blue" })),
     )
   }).pipe(Effect.provide(env.layer))
 })

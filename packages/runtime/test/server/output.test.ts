@@ -51,7 +51,9 @@ describe("packed controller effects", () => {
         relayed: { local: "scheduled", qualified: "scheduled" },
       })
       expect(new Set(targets.map((row) => row.target))).toStrictEqual(new Set(["replies/alarm"]))
-      expect(targets.map((row) => row.thread_id).sort()).toStrictEqual([app.id, app.id, child.id, child.id].sort())
+      expect(targets.map((row) => row.thread_id).toSorted()).toStrictEqual(
+        [app.id, app.id, child.id, child.id].toSorted(),
+      )
     }).pipe(Effect.provide(appLayer())),
   )
 })

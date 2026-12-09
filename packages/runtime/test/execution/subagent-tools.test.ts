@@ -204,7 +204,7 @@ it.effect(
       const { id } = yield* parent()
       yield* sendMessage(id, "go")
       const messages = yield* results(id)
-      expect(messages.map((m) => m.tool_status).sort()).toStrictEqual(["error", "success"])
+      expect(messages.map((m) => m.tool_status).toSorted()).toStrictEqual(["error", "success"])
       const created = messages.find((m) => m.tool_status === "success")
       expect.assert(created?.content)
       const ref = JSON.parse(created.content).reference

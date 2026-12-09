@@ -49,7 +49,7 @@ const extract = (specDir) => {
       .replace(/\.md$/u, "")
       .replace(/^(specification|infrastructure|distribution|getting-started)\//u, "$1:")
   const requirements = []
-  for (const file of walk(specDir).sort()) {
+  for (const file of walk(specDir).toSorted()) {
     const page = slug(file)
     let section = ""
     let fenced = false

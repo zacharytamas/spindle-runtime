@@ -70,7 +70,7 @@ const project = path.join(import.meta.dirname, "../../conformance/fixtures", fix
 const parentSeed = args.includes("--parent-seed") ? Number(option("--parent-seed", "0")) : undefined
 
 const median = (values: readonly number[]) => {
-  const sorted = [...values].sort((a, b) => a - b)
+  const sorted = [...values].toSorted((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }

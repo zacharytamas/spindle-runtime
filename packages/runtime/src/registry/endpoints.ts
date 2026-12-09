@@ -48,7 +48,7 @@ export const discoverEndpoints = Effect.fn("discoverEndpoints")(function* (root:
     issues.push(issue("definition_load_failed", file, "", `Spindle cannot read ${file}. ${entries.failure.message}`))
     return { endpoints, issues }
   }
-  for (const entry of entries.success.sort()) {
+  for (const entry of entries.success.toSorted()) {
     const extension = path.extname(entry)
     if (!EXTENSIONS.includes(extension) || /\.d\.m?ts$/u.test(entry) || path.basename(entry).startsWith(".")) {
       continue
