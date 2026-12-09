@@ -243,7 +243,13 @@ export const makeHub = (createHooked: boolean) => {
         connection.send
           ? write(connection, connection.send, frame, false).pipe(
               Effect.ignore,
-              Effect.catchDefect(() => Effect.void),
+              Effect.catchDefect(() =>
+                Effect.sync(() => {
+                  if (frame.message !== undefined && frame.channel !== undefined) {
+                    connection.held.delete(heldKey(frame.message, frame.channel))
+                  }
+                }),
+              ),
             )
           : Effect.sync(() => connection.buffer.push(frame)),
       { concurrency: 1, discard: true },
