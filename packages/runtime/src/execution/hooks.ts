@@ -526,6 +526,7 @@ const pipeline = <V, E = never>(
         position,
         depth: (options.depth ?? 0) + 1,
       })
+      const value = current
       const returned = yield* invoke(
         scope,
         hook,
@@ -540,9 +541,7 @@ const pipeline = <V, E = never>(
             args = prefix.map((arg) => structuredClone(arg))
           }
           if (transform) {
-            args.push(
-              current === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(current),
-            )
+            args.push(value === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(value))
           }
           return args
         },

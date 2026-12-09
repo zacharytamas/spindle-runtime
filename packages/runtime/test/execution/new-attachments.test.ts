@@ -334,7 +334,8 @@ describe("New file attachments", () => {
             expect(yield* sql`SELECT path, content_id FROM files WHERE thread_id = ${id} AND is_directory = 0`).toEqual(
               [{ path: selected, content_id: ref.id }],
             )
-            expect(yield* Effect.promise(() => state.readFile(selected))).toStrictEqual(
+            const path = selected
+            expect(yield* Effect.promise(() => state.readFile(path))).toStrictEqual(
               image ? Uint8Array.of(120).buffer : hello,
             )
             expect(

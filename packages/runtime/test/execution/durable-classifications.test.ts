@@ -105,8 +105,8 @@ const toolStored = (id: string) =>
 const callEcho: ScriptStep = { toolCalls: [{ name: "echo", arguments: {} }] }
 
 describe("M4-3b fix round 1, F2: every admission seals the set its transaction used", () => {
-  let current = ""
-  const echo = defineTool({ description: "Report the value", execute: async () => ok(`echo ${current}`) })
+  const echoOf = (value: string) =>
+    defineTool({ description: "Report the value", execute: async () => ok(`echo ${value}`) })
   const local = (admit: (state: ThreadState) => Promise<unknown>) => (value: string) =>
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
@@ -131,8 +131,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
     ["runAgent", [callEcho, { text: "done" }], local((s) => s.runAgent("assistant"))],
   ] as const) {
     it.live(`${kind} seals its live set, and the run that takes the entry redacts with it`, () => {
-      current = `${kind}-value-${crypto.randomUUID()}`
-      const value = current
+      const value = `${kind}-value-${crypto.randomUUID()}`
       return Effect.gen(function* () {
         const id = yield* admit(value)
         yield* toolStored(id)
@@ -142,15 +141,18 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
           tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
           leaked: JSON.stringify(stored).includes(value),
         }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
-      }).pipe(Effect.provide(treeSetup({ byModel: { lead: { responses: script } } }, { tools: { echo } }).layer))
+      }).pipe(
+        Effect.provide(
+          treeSetup({ byModel: { lead: { responses: script } } }, { tools: { echo: echoOf(value) } }).layer,
+        ),
+      )
     })
   }
 
   // A relayed handle's transaction reads the crossing's full set. A value the writer's tree classified after the
   // handle was taken is in that set and not in the handle's live set, and the child's run rebuilds neither.
   it.live("a relayed admission seals the full set its transaction read, and the child's run redacts with it", () => {
-    current = `relayed-value-${crypto.randomUUID()}`
-    const value = current
+    const value = `relayed-value-${crypto.randomUUID()}`
     const asker = { responses: [callEcho, { text: "done" }] }
     return Effect.gen(function* () {
       const { id, ref, live } = yield* family
@@ -164,7 +166,7 @@ describe("M4-3b fix round 1, F2: every admission seals the set its transaction u
         tool: stored.filter((m) => m.role === "tool").map((m) => m.content),
         leaked: JSON.stringify(stored).includes(value),
       }).toStrictEqual({ sealed: true, tool: [`echo [redacted]`], leaked: false })
-    }).pipe(Effect.provide(treeSetup({ byModel: { asker } }, { tools: { echo } }).layer))
+    }).pipe(Effect.provide(treeSetup({ byModel: { asker } }, { tools: { echo: echoOf(value) } }).layer))
   })
 })
 

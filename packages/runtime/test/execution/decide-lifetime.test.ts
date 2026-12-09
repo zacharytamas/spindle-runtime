@@ -380,14 +380,14 @@ const spentSignal = () => {
 // it after they all settled reaches none of the providers' abort callbacks.
 const reusedSignal = () => {
   const caller = new AbortController()
-  let fired = 0
+  const fired = { count: 0 }
   return Effect.gen(function* () {
     const state = yield* resting
     const signals: AbortSignal[] = []
     for (let call = 0; call < 32; call++) {
       const provider = new ScriptedDecisionProvider([
         ({ request }) => {
-          request.signal?.addEventListener("abort", () => fired++, { once: true })
+          request.signal?.addEventListener("abort", () => fired.count++, { once: true })
           if (request.signal) {
             signals.push(request.signal)
           }
@@ -396,12 +396,12 @@ const reusedSignal = () => {
       ])
       yield* Effect.promise(() => state.decide({ ...optionsFor(provider.factory), signal: caller.signal }))
     }
-    const before = fired
+    const before = fired.count
     caller.abort()
     expect({
       calls: signals.length,
       before,
-      after: fired,
+      after: fired.count,
       aborted: signals.filter((s) => s.aborted).length,
     }).toStrictEqual({
       calls: 32,

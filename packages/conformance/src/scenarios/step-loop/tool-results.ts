@@ -328,10 +328,10 @@ export const S14c: Scenario = {
         return { summary: "public detail" }
       }
     }
-    let reads = 0
+    const reads = { count: 0 }
     const shared = {
       get code() {
-        return ++reads
+        return ++reads.count
       },
     }
     Object.setPrototypeOf(shared, null)
@@ -373,7 +373,7 @@ export const S14c: Scenario = {
         },
       })
     for (const hooks of [[], [passThrough, branch("after_tool_call_success"), branch("after_tool_call_failure")]]) {
-      reads = 0
+      reads.count = 0
       const provider = new ScriptedProvider([
         {
           toolCalls: Object.keys(data).map((variant) => ({ id: variant, name: "diagnostic", arguments: { variant } })),
@@ -386,7 +386,7 @@ export const S14c: Scenario = {
         async (session, thread) => {
           await session.send(thread, "go")
           const results = toolResults(await session.messages(thread))
-          expect(reads).toBe(1)
+          expect(reads.count).toBe(1)
           expect(results[2]?.metadata).toEqual({
             error_code: "quota",
             error_data: { list: [{ code: 1 }, { code: 1 }, null, false, 0, ""], ["__proto__"]: "ordinary key" },
