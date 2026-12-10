@@ -1,15 +1,15 @@
 import { mapReasoningLevel, ProviderError } from "@standardagents/spec"
 import type {
   ContentPart,
-  FetchLike,
+  ErrorOrigin,
   LLMProviderInterface,
   ProviderAssistantMessage,
   ProviderConfigSlots,
-  ProviderErrorCode,
   ProviderFactoryConfig,
   ProviderFactoryWithOptions,
   ProviderFinishReason,
   ProviderMessage,
+  ProviderModelInfo,
   ProviderReasoningDetail,
   ProviderRequest,
   ProviderResponse,
@@ -19,42 +19,28 @@ import type {
   ProviderUsage,
 } from "@standardagents/spec"
 import { Function, Predicate } from "effect"
-import { isTimeout } from "#runtime/providers/errors.ts"
-import { describeCause } from "#runtime/untrusted.ts"
+import {
+  bodyOf,
+  dataUrl,
+  endpointOf,
+  filterModels,
+  getJson,
+  guardedStream,
+  inspection,
+  jsonDataEvents,
+  listOf,
+  modelsPage,
+  optional,
+  postJson,
+  readJson,
+  svgToDataUri,
+} from "#runtime/providers/http.ts"
+import type { Json } from "#runtime/providers/http.ts"
+
+export { parsedDataUrl } from "#runtime/providers/http.ts"
 
 const NAME = "openai_compatible"
 const ORIGIN = `provider:${NAME}` as const
-
-type Json = Record<string, unknown>
-
-// The scheme of a data URL is case-insensitive. Its header is the text before the first comma, or all of it when there
-// is no comma, and its payload is the text after that comma.
-const dataUrl = (text: string): { readonly header: string; readonly payload?: string } | undefined => {
-  if (!/^data:/iu.test(text)) {
-    return undefined
-  }
-  const comma = text.indexOf(",")
-  return comma === -1 ? { header: text } : { header: text.slice(0, comma), payload: text.slice(comma + 1) }
-}
-
-// A URL parser drops leading and trailing C0 controls and spaces and every tab, CR, and LF. A data URL's fragment
-// follows the first "#" and carries no data, so a comma inside it starts no payload.
-export const parsedDataUrl = (
-  text: string,
-): { readonly header: string; readonly payload?: string; readonly fragment?: string } | undefined => {
-  let start = 0
-  let end = text.length
-  while (start < end && (text.codePointAt(start) ?? 0x21) <= 0x20) {
-    start++
-  }
-  while (end > start && (text.codePointAt(end - 1) ?? 0x21) <= 0x20) {
-    end--
-  }
-  const url = text.slice(start, end).replaceAll(/[\t\n\r]/gu, "")
-  const hash = url.indexOf("#")
-  const parsed = dataUrl(hash === -1 ? url : url.slice(0, hash))
-  return parsed === undefined || hash === -1 ? parsed : { ...parsed, fragment: url.slice(hash + 1) }
-}
 
 const dataUri = (mediaType: string, data: string) =>
   dataUrl(data) === undefined ? `data:${mediaType};base64,${data}` : data
@@ -84,8 +70,6 @@ const toolResultText = (content: ProviderToolResultContent): string => {
   }
   return content.type === "text" ? content.text : content.error
 }
-
-const optional = (key: string, value: unknown) => (typeof value === "string" ? { [key]: value } : {})
 
 // Chat completions endpoints that return structured reasoning use the reasoning_details shape of OpenRouter, with
 // types reasoning.text, reasoning.summary, and reasoning.encrypted. A detail in the package's shape is read too.
@@ -171,7 +155,7 @@ const nativeMessage = (message: ProviderMessage): Json => {
   }
 }
 
-const reasoningEffort = (request: ProviderRequest): { readonly set: boolean; readonly value?: string } => {
+export const reasoningEffort = (request: ProviderRequest): { readonly set: boolean; readonly value?: string } => {
   const level = request.reasoning?.level
   if (level === undefined) {
     return { set: false }
@@ -237,85 +221,6 @@ export const requestBody = (request: ProviderRequest, stream: boolean): Json => 
   return body
 }
 
-const codeForStatus = (status: number): ProviderErrorCode => {
-  if (status === 408) {
-    return "timeout"
-  }
-  if (status === 429) {
-    return "rate_limit"
-  }
-  if (status === 401 || status === 403) {
-    return "auth_error"
-  }
-  if (status === 400 || status === 404 || status === 422) {
-    return "invalid_request"
-  }
-  if (status >= 500) {
-    return "server_error"
-  }
-  return "unknown"
-}
-
-const retryAfterSeconds = (response: Response): number | undefined => {
-  const header = response.headers.get("retry-after")
-  if (header === null || header.trim() === "") {
-    return undefined
-  }
-  const seconds = Number(header)
-  if (!Number.isNaN(seconds)) {
-    return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
-  }
-  // Date.parse accepts unrelated strings such as "wait 5" and treats an asctime date as local time.
-  const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u.test(header)
-  if (
-    !asctime &&
-    !/^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/iu.test(header)
-  ) {
-    return undefined
-  }
-  const date = Date.parse(asctime ? `${header} GMT` : header)
-  return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
-}
-
-const httpError = async (response: Response): Promise<ProviderError> => {
-  const text = await response.text()
-  let detail = text.slice(0, 500)
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (Predicate.isObject(parsed) && Predicate.isObject(parsed.error) && typeof parsed.error.message === "string") {
-      detail = parsed.error.message
-    }
-  } catch {
-    // Non-JSON error bodies keep the raw text slice as detail.
-  }
-  return new ProviderError(
-    `The endpoint answered ${response.status}${detail === "" ? "" : `: ${detail}`}`,
-    codeForStatus(response.status),
-    response.status,
-    retryAfterSeconds(response),
-    { origin: ORIGIN },
-  )
-}
-
-const transportError = (cause: unknown, timedOut: boolean): ProviderError => {
-  if (cause instanceof ProviderError) {
-    return cause
-  }
-  if (timedOut) {
-    return new ProviderError("The request to the endpoint timed out", "timeout", undefined, undefined, {
-      cause,
-      origin: ORIGIN,
-    })
-  }
-  return new ProviderError(
-    `The request to the endpoint failed: ${describeCause(cause)}`,
-    "unknown",
-    undefined,
-    undefined,
-    { cause, origin: ORIGIN },
-  )
-}
-
 const finishReason = (value: unknown): ProviderFinishReason => {
   switch (value) {
     case "length": {
@@ -339,7 +244,7 @@ const finishReason = (value: unknown): ProviderFinishReason => {
 
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0)
 
-const usageOf = (value: unknown): ProviderUsage => {
+export const usageOf = (value: unknown): ProviderUsage => {
   const usage = Predicate.isObject(value) ? value : {}
   const result: ProviderUsage = {
     promptTokens: count(usage.prompt_tokens),
@@ -412,70 +317,6 @@ const reasoningText = (delta: Json): string | undefined => {
     return delta.reasoning
   }
   return undefined
-}
-
-const eventLines = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const decoder = new TextDecoder()
-  let buffer = ""
-  for await (const bytes of body) {
-    buffer += decoder.decode(bytes, { stream: true })
-    let end = buffer.indexOf("\n")
-    while (end !== -1) {
-      const line = buffer.slice(0, end).replace(/\r$/u, "")
-      buffer = buffer.slice(end + 1)
-      yield line
-      end = buffer.indexOf("\n")
-    }
-  }
-  buffer += decoder.decode()
-  if (buffer !== "") {
-    yield buffer.replace(/\r$/u, "")
-  }
-}
-
-const isJson = (text: string) => {
-  try {
-    JSON.parse(text)
-    return true
-  } catch {
-    return false
-  }
-}
-
-// Data that is complete JSON is delivered at once, because some endpoints send no blank line between events and an
-// event must not wait for the one after it. Data that is not complete yet is joined to the next data line with a
-// newline, as the event-stream standard says, until it is complete or a blank line, the sentinel, or the end of
-// the stream delivers what there is.
-const serverSentEvents = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  let pending: string | undefined
-  for await (const line of eventLines(body)) {
-    if (line !== "" && !line.startsWith("data:")) {
-      continue
-    }
-    const data = line === "" ? undefined : line.slice(5).trimStart()
-    if (data === undefined || data === "[DONE]") {
-      if (pending !== undefined) {
-        yield pending
-      }
-      pending = undefined
-      if (data !== undefined) {
-        return
-      }
-      continue
-    }
-    // An empty field with nothing buffered would only start an event that holds no data.
-    if (pending === undefined && data === "") {
-      continue
-    }
-    pending = pending === undefined ? data : `${pending}\n${data}`
-    if (isJson(pending)) {
-      yield pending
-      pending = undefined
-    }
-  }
-  if (pending !== undefined) {
-    yield pending
-  }
 }
 
 interface WireCall {
@@ -566,21 +407,87 @@ const finalizeToolCalls = (calls: ReadonlyMap<number, WireCall>): ProviderStream
   return chunks
 }
 
+interface StreamState {
+  readonly calls: Map<number, WireCall>
+  readonly details: ProviderReasoningDetail[]
+  readonly indexed: Map<number, ProviderReasoningDetail>
+  finish: unknown
+  usage: Json
+  sawContent: boolean
+  sawReasoning: boolean
+}
+
+// Prompts section 6.3: with exclude, reasoning is used by the model but not returned.
+const choiceChunks = function* (choice: Json, state: StreamState, exclude: boolean): Generator<ProviderStreamChunk> {
+  const delta = Predicate.isObject(choice.delta) ? choice.delta : {}
+  if (!exclude) {
+    addDetails(state.details, state.indexed, delta.reasoning_details)
+    const reasoning = reasoningText(delta)
+    if (reasoning !== undefined && reasoning !== "") {
+      state.sawReasoning = true
+      yield { type: "reasoning-delta", delta: reasoning }
+    }
+  }
+  if (typeof delta.content === "string" && delta.content !== "") {
+    state.sawContent = true
+    yield { type: "content-delta", delta: delta.content }
+  }
+  yield* collectToolCallDeltas(state.calls, delta.tool_calls)
+  if (Predicate.isNotNullish(choice.finish_reason)) {
+    state.finish = choice.finish_reason
+  }
+}
+
 // A call whose argument text is not a JSON object gets no tool-call-done, so the runtime never runs it. A stream
 // that ends before a choice names its finish reason was cut off, so it ends in a retryable error, not a finish.
-// Prompts section 6.3: with exclude, reasoning is used by the model but not returned.
+const closingChunks = function* (
+  state: StreamState,
+  usage: ChatDialect["usage"],
+  origin: ErrorOrigin,
+): Generator<ProviderStreamChunk> {
+  if (state.finish === undefined) {
+    throw new ProviderError(
+      "The endpoint ended the stream without a finish reason",
+      "server_error",
+      undefined,
+      undefined,
+      {
+        origin,
+      },
+    )
+  }
+  if (state.sawReasoning) {
+    yield { type: "reasoning-done" }
+  }
+  if (state.sawContent) {
+    yield { type: "content-done" }
+  }
+  yield* finalizeToolCalls(state.calls)
+  yield {
+    type: "finish",
+    finishReason: finishReason(state.finish),
+    usage: usage(state.usage),
+    ...(state.details.length === 0 ? {} : { reasoningDetails: state.details }),
+  }
+}
+
+// The response ID is the first one an event's JSON or its SSE id field carries.
 const streamChunks = async function* (
   body: ReadableStream<Uint8Array>,
   exclude: boolean,
+  dialect: ChatDialect,
+  capture: (responseId: string) => void,
 ): AsyncGenerator<ProviderStreamChunk> {
-  const calls = new Map<number, WireCall>()
-  const details: ProviderReasoningDetail[] = []
-  const indexed = new Map<number, ProviderReasoningDetail>()
-  let finish: unknown
-  let usage: unknown
-  let sawContent = false
-  let sawReasoning = false
-  for await (const data of serverSentEvents(body)) {
+  const state: StreamState = {
+    calls: new Map(),
+    details: [],
+    indexed: new Map(),
+    finish: undefined,
+    usage: {},
+    sawContent: false,
+    sawReasoning: false,
+  }
+  for await (const { id, data } of jsonDataEvents(body)) {
     const parsed = parseEvent(data)
     if (parsed.kind === "error") {
       yield parsed.chunk
@@ -590,72 +497,25 @@ const streamChunks = async function* (
       continue
     }
     const { event } = parsed
+    const responseId = typeof event.id === "string" ? event.id : id
+    if (responseId !== undefined) {
+      capture(responseId)
+    }
     if (Predicate.isNotNullish(event.usage)) {
-      usage = event.usage
+      state.usage = event
     }
     const choice = firstChoice(event)
-    if (choice === undefined) {
-      continue
-    }
-    const delta = Predicate.isObject(choice.delta) ? choice.delta : {}
-    if (!exclude) {
-      addDetails(details, indexed, delta.reasoning_details)
-      const reasoning = reasoningText(delta)
-      if (reasoning !== undefined && reasoning !== "") {
-        sawReasoning = true
-        yield { type: "reasoning-delta", delta: reasoning }
-      }
-    }
-    if (typeof delta.content === "string" && delta.content !== "") {
-      sawContent = true
-      yield { type: "content-delta", delta: delta.content }
-    }
-    yield* collectToolCallDeltas(calls, delta.tool_calls)
-    if (Predicate.isNotNullish(choice.finish_reason)) {
-      finish = choice.finish_reason
+    if (choice !== undefined) {
+      yield* choiceChunks(choice, state, exclude)
     }
   }
-  if (finish === undefined) {
-    throw new ProviderError(
-      "The endpoint ended the stream without a finish reason",
-      "server_error",
-      undefined,
-      undefined,
-      {
-        origin: ORIGIN,
-      },
-    )
-  }
-  if (sawReasoning) {
-    yield { type: "reasoning-done" }
-  }
-  if (sawContent) {
-    yield { type: "content-done" }
-  }
-  yield* finalizeToolCalls(calls)
-  yield {
-    type: "finish",
-    finishReason: finishReason(finish),
-    usage: usageOf(usage),
-    ...(details.length === 0 ? {} : { reasoningDetails: details }),
-  }
+  yield* closingChunks(state, dialect.usage, dialect.origin)
 }
 
-const guarded = async function* (
-  chunks: AsyncIterable<ProviderStreamChunk>,
-  fail: (cause: unknown) => ProviderError,
-): AsyncGenerator<ProviderStreamChunk> {
-  try {
-    yield* chunks
-  } catch (error) {
-    throw fail(error)
-  }
-}
-
-const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
+const responseOf = (body: unknown, exclude: boolean, dialect: ChatDialect): ProviderResponse => {
   if (!Predicate.isObject(body) || !Array.isArray(body.choices) || !Predicate.isObject(body.choices[0])) {
     throw new ProviderError("The endpoint sent no completion choice", "unknown", undefined, undefined, {
-      origin: ORIGIN,
+      origin: dialect.origin,
     })
   }
   const [choice] = body.choices
@@ -673,7 +533,7 @@ const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
         "unknown",
         undefined,
         undefined,
-        { origin: ORIGIN },
+        { origin: dialect.origin },
       )
     }
     toolCalls.push({
@@ -694,67 +554,76 @@ const responseOf = (body: unknown, exclude: boolean): ProviderResponse => {
     ...(details.length === 0 ? {} : { reasoningDetails: details }),
     ...(toolCalls.length === 0 ? {} : { toolCalls }),
     finishReason: finishReason(choice.finish_reason),
-    usage: usageOf(body.usage),
+    usage: dialect.usage(body),
     ...(typeof body.id === "string" ? { metadata: { requestId: body.id } } : {}),
   }
 }
 
+// The parts of a chat completions endpoint that differ between the endpoints that speak it.
+export interface ChatDialect {
+  readonly name: string
+  readonly origin: ErrorOrigin
+  readonly defaultBaseUrl: string
+  readonly headers: (config: ProviderFactoryConfig) => Record<string, string>
+  readonly body: (request: ProviderRequest, stream: boolean) => Json
+  // Reads the usage of the response, or of the stream event that carried it.
+  readonly usage: (holder: Json) => ProviderUsage
+}
+
+export const bearerHeaders = (config: ProviderFactoryConfig): Record<string, string> => ({
+  ...config.defaultHeaders,
+  ...(config.apiKey === "" ? {} : { authorization: `Bearer ${config.apiKey}` }),
+})
+
+const listedModel = (item: unknown): ProviderModelInfo[] =>
+  Predicate.isObject(item) && typeof item.id === "string"
+    ? [{ id: item.id, name: typeof item.name === "string" ? item.name : item.id }]
+    : []
+
+const supportsModel = (modelId: string) => typeof modelId === "string" && modelId.trim() !== ""
+
+export const chatCompletions = (config: ProviderFactoryConfig, dialect: ChatDialect) => {
+  const endpoint = endpointOf(config, dialect.origin, dialect.defaultBaseUrl, dialect.headers(config))
+  const getModels = async (filter?: string) =>
+    filterModels(listOf(await getJson(endpoint, "/models")).flatMap(listedModel), filter)
+  return {
+    name: dialect.name,
+    specificationVersion: "1",
+    generate: async (request) => {
+      const sent = await postJson(endpoint, "/chat/completions", dialect.body(request, false), request.signal)
+      return responseOf(await readJson(sent), request.reasoning?.exclude === true, dialect)
+    },
+    stream: async (request) => {
+      const sent = await postJson(endpoint, "/chat/completions", dialect.body(request, true), request.signal)
+      const body = bodyOf(sent, dialect.origin)
+      const exclude = request.reasoning?.exclude === true
+      return guardedStream((capture) => streamChunks(body, exclude, dialect, capture), sent.fail)
+    },
+    supportsModel,
+    getModels,
+    getModelsPage: async (query) => modelsPage(getModels, query),
+    inspectRequest: async (request) => inspection(endpoint, "/chat/completions", dialect.body(request, false)),
+  } satisfies LLMProviderInterface
+}
+
+const OPENAI: ChatDialect = {
+  name: NAME,
+  origin: ORIGIN,
+  defaultBaseUrl: "https://api.openai.com/v1",
+  headers: bearerHeaders,
+  body: requestBody,
+  usage: (holder) => usageOf(holder.usage),
+}
+
+const ICON = svgToDataUri(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#10a37f" stroke-width="2"/><path d="M8 12h8M12 8v8" stroke="#10a37f" stroke-width="2"/></svg>',
+)
+
 export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
-  (config: ProviderFactoryConfig): LLMProviderInterface => {
-    const send: FetchLike = config.fetch ?? ((input, init) => fetch(input, init))
-    const baseUrl = (typeof config.baseUrl === "string" ? config.baseUrl : "https://api.openai.com/v1").replace(
-      /\/+$/u,
-      "",
-    )
-    // The timeout covers the body too, so a failure while reading it is classified like a failed send. A timeout
-    // that the transport raises counts too, and a cancelled request never does.
-    const post = async (request: ProviderRequest, stream: boolean) => {
-      const headers: Record<string, string> = { ...config.defaultHeaders, "content-type": "application/json" }
-      if (config.apiKey !== "") {
-        headers.authorization = `Bearer ${config.apiKey}`
-      }
-      const timeout = typeof config.timeout === "number" ? AbortSignal.timeout(config.timeout) : undefined
-      const signals = [request.signal, timeout].filter((signal) => signal !== undefined)
-      const signal = signals.length === 0 ? undefined : AbortSignal.any(signals)
-      const fail = (cause: unknown) =>
-        transportError(cause, request.signal?.aborted !== true && (timeout?.aborted === true || isTimeout(cause)))
-      let response: Response
-      try {
-        response = await send(`${baseUrl}/chat/completions`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(requestBody(request, stream)),
-          ...(signal === undefined ? {} : { signal }),
-        })
-        if (!response.ok) {
-          throw await httpError(response)
-        }
-      } catch (error) {
-        throw fail(error)
-      }
-      return { response, fail }
-    }
-    return {
-      name: NAME,
-      specificationVersion: "1",
-      generate: async (request) => {
-        const { response, fail } = await post(request, false)
-        const body: unknown = await response.json().catch((error: unknown) => {
-          throw fail(error)
-        })
-        return responseOf(body, request.reasoning?.exclude === true)
-      },
-      stream: async (request) => {
-        const { response, fail } = await post(request, true)
-        if (response.body === null) {
-          throw new ProviderError("The endpoint sent no response body", "server_error", response.status, undefined, {
-            origin: ORIGIN,
-          })
-        }
-        return guarded(streamChunks(response.body, request.reasoning?.exclude === true), fail)
-      },
-    }
-  },
+  (config: ProviderFactoryConfig): LLMProviderInterface => ({
+    ...chatCompletions(config, OPENAI),
+    getIcon: () => ICON,
+  }),
   {
     configSlots: {
       apiKey: {
