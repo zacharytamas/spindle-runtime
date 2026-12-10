@@ -227,6 +227,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
+                | import("#runtime/store/ModelCallStore.ts").ModelCallStore
               >,
             ) =>
               body.pipe(
@@ -396,6 +397,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/MessageStore.ts").MessageStore
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
+                | import("#runtime/store/ModelCallStore.ts").ModelCallStore
               >,
             ) =>
               body.pipe(

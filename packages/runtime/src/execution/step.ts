@@ -97,6 +97,8 @@ export interface ExecutionOptions {
   readonly turnCap?: number
   readonly stepCap?: number
   readonly provider?: LLMProviderInterface
+  readonly providerOptions?: Readonly<Record<string, unknown>>
+  readonly responseFormat?: ProviderRequest["responseFormat"]
   // The execution adds each secret value it resolves, so that a caller can redact what it prints.
   readonly secrets?: Set<string>
   readonly observe?: (event: ExecutionEvent) => Effect.Effect<void>

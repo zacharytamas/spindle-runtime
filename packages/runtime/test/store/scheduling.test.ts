@@ -8,6 +8,7 @@ import { FileStore } from "#runtime/store/FileStore.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
+import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -21,6 +22,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const runs = yield* RunStore
     const files = yield* FileStore
     const subagents = yield* SubagentStore
+    const modelCalls = yield* ModelCallStore
     const sql = yield* SqlClient
     const { id } = yield* threads.createThread({ agentId: "assistant" })
     const crossing: WriteOrigin = {
@@ -199,6 +201,22 @@ it.effect("every store operation prevents scheduler yields while using the conne
         describeRequest: subagents.describeRequest(id, "missing", undefined),
         bootRequest: subagents.bootRequest(id, "missing", undefined, undefined),
         expireRequests: subagents.expireRequests(),
+      },
+      "spindle/ModelCallStore": {
+        recordAttempt: modelCalls.recordAttempt({
+          id: "call-1",
+          threadId: id,
+          flowId: claim.flowId,
+          step: 1,
+          attempt: 1,
+          modelDefinition: "default",
+          providerName: "mock",
+          modelId: "mock-1",
+        }),
+        settleAttempt: modelCalls.settleAttempt("call-1", { status: "succeeded", finishReason: "stop" }),
+        updateMetadata: modelCalls.updateMetadata("call-1", { metadata: { generation_cost: 0.01 } }),
+        listByThread: modelCalls.listByThread(id),
+        listByFlow: modelCalls.listByFlow(claim.flowId),
       },
     } satisfies AllStoreOperations
 

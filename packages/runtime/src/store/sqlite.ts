@@ -38,6 +38,7 @@ import clientSend from "#runtime/store/migrations/0028_client_send.ts"
 import stop from "#runtime/store/migrations/0029_stop.ts"
 import deletion from "#runtime/store/migrations/0030_deletion.ts"
 import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
+import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -208,7 +209,7 @@ const walMode = (sql: SqlClient) =>
     )
   })
 
-export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
+export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore | ModelCallStore
 
 const stores = (db: Database) =>
   Context.make(ThreadStore, makeThreadStore(db)).pipe(
@@ -216,6 +217,7 @@ const stores = (db: Database) =>
     Context.add(RunStore, makeRunStore(db)),
     Context.add(FileStore, makeFileStore(db)),
     Context.add(SubagentStore, makeSubagentStore(db)),
+    Context.add(ModelCallStore, makeModelCallStore(db)),
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so
