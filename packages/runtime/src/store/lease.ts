@@ -1,4 +1,5 @@
 import { Context, Data, Effect } from "effect"
+import { BeginTransaction } from "effect/sql/SqlClient"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { processAlive, processId } from "#platform"
 import { nowMicros, unyielding } from "#runtime/store/database.ts"
@@ -106,9 +107,10 @@ export const refuseServe = (sql: SqlClient) => Effect.andThen(refuseLease(sql), 
 
 // M4-26: used both as the read-only preflight before opening a write lock (before WAL switch or migration) and as
 // the in-transaction refusal check inside admitAndMigrate's BEGIN IMMEDIATE transaction. A file from before 0003 or
-// 0024 lacks holders or server_lease, so only present tables are queried. When both exist, one UNION ALL query reads
-// server_lease and holders from the same SQLite snapshot so a concurrent serve commit never leaks DatabaseHeld before
-// ServerLeased.
+// 0024 lacks holders or server_lease, so only present tables are queried. Wrapping schema discovery and the selected
+// ownership check in a BEGIN read snapshot ensures a concurrent serve that migrates and writes server_lease mid-preflight
+// cannot expose its new holders row without server_lease; inside admitAndMigrate's BEGIN IMMEDIATE transaction, the
+// nested SAVEPOINT sees the committed lease and refuses with ServerLeased rather than DatabaseHeld.
 const refusePresentBoth = (sql: SqlClient) =>
   Effect.gen(function* () {
     const rows = yield* sql<{ kind: "lease" | "holder"; pid: number; started_at: number | null }>`
@@ -138,21 +140,25 @@ const refusePresentBoth = (sql: SqlClient) =>
   })
 
 export const refuseServeIfPresent = (sql: SqlClient) =>
-  Effect.gen(function* () {
-    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
-      AND name IN ('server_lease', 'holders')`
-    const names = new Set(tables.map((table) => table.name))
-    if (names.has("server_lease") && names.has("holders")) {
-      yield* refusePresentBoth(sql)
-      return
-    }
-    if (names.has("server_lease")) {
-      yield* refuseLease(sql)
-    }
-    if (names.has("holders")) {
-      yield* refuseHolders(sql)
-    }
-  })
+  sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
+          AND name IN ('server_lease', 'holders')`
+        const names = new Set(tables.map((table) => table.name))
+        if (names.has("server_lease") && names.has("holders")) {
+          yield* refusePresentBoth(sql)
+          return
+        }
+        if (names.has("server_lease")) {
+          yield* refuseLease(sql)
+        }
+        if (names.has("holders")) {
+          yield* refuseHolders(sql)
+        }
+      }),
+    )
+    .pipe(Effect.provideService(BeginTransaction, "BEGIN"), unyielding)
 
 // M5-2 fix round 2: the runs a server's holder still claims, read just before that holder's release. The server's live
 // lease keeps every other process from settling them, so each one found is a run whose settlement did not commit.

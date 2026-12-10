@@ -24,6 +24,29 @@ import { keyCommand, listen, seed, shutdown } from "#runtime/test/server/live.ts
 import { openPreLease } from "#runtime/test/store/pre-lease-fixture.ts"
 import { bytesOf, randomKey } from "#runtime/test/store/sealed-fixtures.ts"
 
+const wrapSql = (
+  db: string,
+  onStatement: (
+    text: string,
+    proceed: () => Effect.Effect<unknown, SqlError>,
+  ) => Effect.Effect<unknown, SqlError> | undefined,
+) =>
+  Layer.effect(
+    SqlClient,
+    Effect.map(
+      SqlClient,
+      (base) =>
+        new Proxy(base, {
+          apply(target, thisArg, argArray) {
+            const [first] = argArray
+            const text = Array.isArray(first) ? first.join("?").trim() : ""
+            const proceed = () => Reflect.apply(target, thisArg, argArray) as Effect.Effect<unknown, SqlError>
+            return onStatement(text, proceed) ?? proceed()
+          },
+        }),
+    ),
+  ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
+
 describe("server lease admission", () => {
   leaseTest("exactly one of two simultaneous servers listens and the loser names its pid", (f) =>
     Effect.gen(function* () {
@@ -258,32 +281,10 @@ describe("server lease admission", () => {
       yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
       yield* raw((sql) => sql`PRAGMA journal_mode = DELETE`)
 
-      const wrapSql = (
-        onStatement: (
-          text: string,
-          proceed: () => Effect.Effect<unknown, SqlError>,
-        ) => Effect.Effect<unknown, SqlError> | undefined,
-      ) =>
-        Layer.effect(
-          SqlClient,
-          Effect.map(
-            SqlClient,
-            (base) =>
-              new Proxy(base, {
-                apply(target, thisArg, argArray) {
-                  const [first] = argArray
-                  const text = Array.isArray(first) ? first.join("?").trim() : ""
-                  const proceed = () => Reflect.apply(target, thisArg, argArray) as Effect.Effect<unknown, SqlError>
-                  return onStatement(text, proceed) ?? proceed()
-                },
-              }),
-          ),
-        ).pipe(Layer.provide(SqliteLive({ filename: f.db, disableWAL: true })))
-
       // Part A: peer inserts a live holder right when walMode enters PRAGMA busy_timeout.
       const holder = { id: "srv-wal", pid: processId }
       let injected = false
-      const intercepted = wrapSql((text, proceed) => {
+      const intercepted = wrapSql(f.db, (text, proceed) => {
         if (!injected && text === "PRAGMA busy_timeout") {
           injected = true
           return Effect.gen(function* () {
@@ -345,7 +346,7 @@ describe("server lease admission", () => {
       yield* raw((sql) => sql`DELETE FROM holders WHERE id = 'late-holder'`)
       const failingHolder = { id: "srv-wal-fail", pid: processId }
       let failedAcquired = false
-      const failingWal = wrapSql((text) =>
+      const failingWal = wrapSql(f.db, (text) =>
         text === "PRAGMA journal_mode = WAL"
           ? Effect.fail(new SqlError({ reason: new UnknownError({ cause: "synthetic wal failure" }) }))
           : undefined,
@@ -366,6 +367,62 @@ describe("server lease admission", () => {
       expect(lease.localHolders.has(failingHolder.id)).toBe(false)
       expect(yield* raw((sql) => sql`SELECT holder_id FROM server_lease`)).toEqual([])
       expect(yield* raw((sql) => sql`SELECT id FROM holders ORDER BY id`)).toEqual([])
+    }),
+  )
+
+  // M4-26 (recheck 2): a contender paused after reading sqlite_schema during preflight (seeing only holders) must not
+  // read another serve's newly committed holders row without its server_lease row; the preflight BEGIN snapshot ignores
+  // the later commit and admitAndMigrate's BEGIN IMMEDIATE refuses with ServerLeased.
+  leaseTest("a concurrent serve migrating a migration-23 file during preflight still refuses with ServerLeased", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const scope = yield* Effect.scope
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`UPDATE binding SET scrubbed = 1`)
+      yield* raw((sql) => sql`PRAGMA journal_mode = WAL`)
+
+      let migratedDuringPreflight = false
+      const contenderDb = wrapSql(f.db, (text, proceed) => {
+        if (!migratedDuringPreflight && text.includes("sqlite_schema") && text.includes("server_lease")) {
+          migratedDuringPreflight = true
+          return Effect.gen(function* () {
+            const result = yield* proceed()
+            yield* Layer.buildWithScope(
+              Layer.provide(sealedLayer(bytesOf(key), "/project/a"), SqliteLive({ filename: f.db, disableWAL: true })),
+              scope,
+            ).pipe(
+              Effect.provideService(ServeAdmission, {
+                holder: { id: "winner-srv", pid: 1 },
+                onAcquired: () => {},
+              }),
+              Effect.orDie,
+            )
+            return result
+          })
+        }
+        return undefined
+      })
+
+      let contenderAcquired = false
+      const contenderHolder = { id: "contender-srv", pid: processId }
+      const error = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(Layer.provide(sealedLayer(bytesOf(key), "/project/a"), contenderDb)),
+          Effect.provideService(ServeAdmission, {
+            holder: contenderHolder,
+            onAcquired: () => {
+              contenderAcquired = true
+            },
+          }),
+        ),
+      )
+      const [winnerLease] = yield* raw((sql) => sql<{ started_at: number }>`SELECT started_at FROM server_lease`)
+      expect(migratedDuringPreflight).toBe(true)
+      expect(contenderAcquired).toBe(false)
+      expect(lease.localHolders.has(contenderHolder.id)).toBe(false)
+      expect(error).toMatchObject({ _tag: "ServerLeased", pid: 1, startedAt: winnerLease?.started_at })
     }),
   )
 
