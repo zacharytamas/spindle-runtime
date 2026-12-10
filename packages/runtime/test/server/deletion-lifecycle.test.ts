@@ -10,6 +10,14 @@ import { nextFrame } from "#runtime/test/server/durable-frame-fixtures.ts"
 import { deleteWithStreams, purgeServer, responseBody, seedNote, tree } from "#runtime/test/server/purge-fixtures.ts"
 import { openStream, path, streamTest, withTicket } from "#runtime/test/server/stream-fixtures.ts"
 
+// The fields of a live frame that a provider turn's assertions read.
+const turnFrame = z.looseObject({
+  type: z.string(),
+  message_id: z.string().optional(),
+  chunk: z.string().optional(),
+  data: z.looseObject({ role: z.string(), status: z.string().nullable() }).optional(),
+})
+
 describe("Client API deletion lifecycle", () => {
   streamTest(
     "serves every Client API thread route on a terminated thread and refuses only send",
@@ -141,6 +149,33 @@ describe("Client API deletion lifecycle", () => {
         total: 2,
       })
       yield* deleteWithStreams(s, [threadId], [peer], s.admin)
+    }),
+  )
+
+  // M5-5: an unheld provider turn streams its draft's chunks through spindle serve before the stored record.
+  streamTest(
+    "streams a provider message_chunk through spindle serve before the stored assistant record",
+    Effect.gen(function* () {
+      const s = yield* purgeServer()
+      const created = yield* responseBody(yield* s.request("threads", "POST", s.owner, { agent_id: "assistant" }), 200)
+      const { threadId } = z.object({ threadId: z.string() }).parse(created)
+      const peer = yield* openStream(s.port, path(threadId), s.owner)
+      yield* nextFrame(peer, "initial snapshot")
+      yield* receipt(yield* s.request(`threads/${threadId}/messages`, "POST", s.owner, { role: "user", content: "hi" }))
+      const frames: z.infer<typeof turnFrame>[] = []
+      let done = false
+      while (!done) {
+        const frame = turnFrame.parse(yield* nextFrame(peer, "the provider turn"))
+        frames.push(frame)
+        done = frame.type === "message_data" && frame.data?.role === "assistant" && frame.data.status === "completed"
+      }
+      const record = frames.at(-1)
+      const chunks = frames.filter((frame) => frame.type === "message_chunk")
+      expect({
+        text: chunks.map((frame) => frame.chunk).join(""),
+        ids: [...new Set(chunks.map((frame) => frame.message_id))],
+      }).toEqual({ text: "ack: hi", ids: [record?.message_id] })
+      yield* deleteWithStreams(s, [threadId], [peer], s.owner)
     }),
   )
 })
