@@ -299,6 +299,45 @@ describe("runCode modules", () => {
     }),
   )
 
+  for (const language of ["typescript", "javascript"] as const) {
+    it.effect(`reports a missing relative named export at the importing edge in ${language} mode`, () =>
+      withCodeState(async (state) => {
+        const head = language === "typescript" ? "enum E { A }\n" : "// head\n"
+        const modules = {
+          "./m.js": "export const present = 1; export * as all from './n.js'",
+          "./n.js": "export const n = 1",
+          "./s1.js": "export * from './s2.js'; export const one = 1",
+          "./s2.js": "export * from './s1.js'; export * from './m.js'; export const two = 2",
+          "./parent.js": `${head}export { missing as default } from "./m.js"`,
+        }
+        const direct = await state.runCode(`${head}import { absent } from "./m.js"\nexport default absent`, {
+          language,
+          filename: "main.js",
+          modules,
+        })
+        expect(direct).toMatchObject({
+          status: "link_error",
+          error: { filename: "main.js", line: 2, column: 24, specifier: "./m.js" },
+        })
+        const chained = await state.runCode('import value from "./parent.js"\nexport default value', {
+          language,
+          filename: "main.js",
+          modules,
+        })
+        expect(chained).toMatchObject({
+          status: "link_error",
+          error: { filename: "./parent.js", line: 2, column: 36, specifier: "./m.js" },
+        })
+        await expect(
+          state.runCode('import { present, all, one, two } from "./s1.js"\nexport default [present, all.n, one, two]', {
+            language,
+            modules,
+          }),
+        ).resolves.toMatchObject({ status: "success", result: [1, 1, 1, 2] })
+      }),
+    )
+  }
+
   it.effect("refuses an entry filename that names a module key once normalized", () =>
     withCodeState(async (state) => {
       expect(() =>

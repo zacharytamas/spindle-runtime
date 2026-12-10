@@ -1,8 +1,9 @@
 import type { CodeExecutionError } from "@standardagents/spec"
 import { parse } from "acorn"
-import type { AnyNode, Identifier, Literal, Program } from "acorn"
+import type { AnyNode, Program } from "acorn"
 import { transformSync } from "amaro"
 import { Predicate } from "effect"
+import { ownExports, staticEdges } from "#runtime/execution/code-exports.ts"
 import { segments } from "#runtime/execution/code-paths.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -200,45 +201,31 @@ export const resolveModule = (graph: ModuleGraph, base: string, specifier: strin
 
 type Place = (line: number, column: number) => { line: number; column: number }
 
-const nameOf = (node: Identifier | Literal) => (node.type === "Identifier" ? node.name : String(node.value))
+// One resolved static edge of a module. target is the module name the specifier resolves to.
+export interface Link {
+  readonly specifier: string
+  readonly target: string
+  readonly names: readonly string[]
+  readonly star: boolean
+  readonly at: { readonly line: number; readonly column: number } | undefined
+}
 
-// The static import and re-export edges of a module, with the names each one takes from its target.
-const staticEdges = (program: Program) =>
-  program.body.flatMap((node) => {
-    if (node.type === "ImportDeclaration") {
-      const names = node.specifiers.flatMap((specifier) => {
-        if (specifier.type === "ImportDefaultSpecifier") {
-          return ["default"]
-        }
-        return specifier.type === "ImportSpecifier" ? [nameOf(specifier.imported)] : []
-      })
-      return [{ source: node.source, names }]
-    }
-    if (node.type === "ExportNamedDeclaration" && node.source) {
-      return [{ source: node.source, names: node.specifiers.map((specifier) => nameOf(specifier.local)) }]
-    }
-    return node.type === "ExportAllDeclaration" ? [{ source: node.source, names: [] }] : []
-  })
-
-// Rules 11 and 12: a static edge to a module the graph lacks, or to a name an options.imports entry lacks, fails to link
-// at its opening quote. NUL and the internal prefix are refused before QuickJS reads the text, since its C strings end at
-// NUL and generated modules live under the prefix.
-const checkEdges = (graph: ModuleGraph, name: string, program: Program, place: Place) => {
-  for (const { source, names } of staticEdges(program)) {
+// Rules 11 and 12: a static edge to a module the graph lacks fails to link at its opening quote. NUL and the internal
+// prefix are refused before QuickJS reads the text, since its C strings end at NUL and generated modules live under the
+// prefix.
+const linksOf = (graph: ModuleGraph, name: string, program: Program, place: Place) => {
+  const links: Link[] = []
+  for (const { source, names, star } of staticEdges(program)) {
     const specifier = String(source.value)
-    const at = source.loc ? place(source.loc.start.line, source.loc.start.column) : {}
+    const at = source.loc ? place(source.loc.start.line, source.loc.start.column) : undefined
     const refused = specifier.includes("\0") || specifier.startsWith(INTERNAL)
-    if (refused || resolveModule(graph, name, specifier) === undefined) {
+    const target = refused ? undefined : resolveModule(graph, name, specifier)
+    if (target === undefined) {
       return { name: "Error", message: `Cannot find module '${specifier}'`, specifier, filename: name, ...at }
     }
-    const exports = RELATIVE.test(specifier) ? undefined : graph.imports[specifier]
-    const missing = exports && names.find((imported) => !Object.hasOwn(exports, imported))
-    if (missing !== undefined) {
-      const message = `The module '${specifier}' does not provide an export named '${missing}'`
-      return { name: "SyntaxError", message, specifier, filename: name, ...at }
-    }
+    links.push({ specifier, target, names, star, at })
   }
-  return undefined
+  return links
 }
 
 // meta replaces an import.meta, load replaces the import keyword of an import(), and importer goes inside its (.
@@ -344,6 +331,9 @@ const beforeEdits = (edits: readonly (Edit & { readonly text: string })[], offse
 
 export interface PreparedModule {
   readonly code: string
+  readonly links: readonly Link[]
+  // The names the module exports itself, without those an export * brings in.
+  readonly exports: readonly string[]
   // Rule 14: a 1-based line and 0-based UTF-16 column of code, mapped to the 1-based line and column the caller wrote.
   readonly locate: (line: number, column: number) => { line: number; column: number } | undefined
 }
@@ -360,7 +350,7 @@ const parseModule = (code: string, filename: string, place: Place) => {
   }
 }
 
-// Rules 10 to 12: erases TypeScript, parses one ES module, checks its static edges, and rewrites import.meta and
+// Rules 10 to 12: erases TypeScript, parses one ES module, resolves its static edges, and rewrites import.meta and
 // import(). A failure is a link error at the line and column of the source the caller passed.
 export const prepareModule = (
   graph: ModuleGraph,
@@ -379,9 +369,9 @@ export const prepareModule = (
   if (!("body" in program)) {
     return program
   }
-  const refused = checkEdges(graph, name, program, place)
-  if (refused) {
-    return refused
+  const links = linksOf(graph, name, program, place)
+  if (!Array.isArray(links)) {
+    return links
   }
   const found: Found = { code: erased.code, names: new Set(), edits: [] }
   scan(program, found)
@@ -397,7 +387,7 @@ export const prepareModule = (
     const index = before.findLastIndex((lineStart) => lineStart <= offset)
     return place(index + 1, offset - (before[index] ?? 0))
   }
-  return { code, locate }
+  return { code, links, exports: ownExports(program), locate }
 }
 
 const numberLiteral = (value: number) => {

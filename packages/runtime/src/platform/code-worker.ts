@@ -2,6 +2,7 @@ import { parentPort } from "node:worker_threads"
 import type { CodeExecutionError } from "@standardagents/spec"
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core"
 import type { JSPromiseState, QuickJSContext, QuickJSHandle, QuickJSRuntime } from "quickjs-emscripten-core"
+import { linkModules } from "#runtime/execution/code-links.ts"
 import { STACK_LIMIT_BYTES } from "#runtime/execution/code-protocol.ts"
 import type { RunExecute, RunReply, RunRequest } from "#runtime/execution/code-protocol.ts"
 import {
@@ -10,7 +11,6 @@ import {
   metaModule,
   metaName,
   moduleGraph,
-  prepareModule,
   resolveModule,
   runnerModule,
   runnerName,
@@ -311,13 +311,15 @@ const loadModule = (sandbox: Sandbox, name: string) => {
   if (source === undefined) {
     return { error: new Error(`Cannot find module '${name}'`) }
   }
-  const prepared = prepareModule(graph, name, source)
-  if ("code" in prepared) {
-    sandbox.modules.set(name, prepared)
-    return prepared.code
+  const linked = linkModules(graph, name, source, sandbox.modules)
+  if (!(linked instanceof Map)) {
+    sandbox.refused.push({ status: "link_error", error: linked })
+    return { error: new Error(linked.message) }
   }
-  sandbox.refused.push({ status: "link_error", error: prepared })
-  return { error: new Error(prepared.message) }
+  for (const [path, prepared] of linked) {
+    sandbox.modules.set(path, prepared)
+  }
+  return linked.get(name)?.code ?? { error: new Error(`Cannot find module '${name}'`) }
 }
 
 // Rule 12: the generated modules live under the run's prefix, and every other name is a module graph path.
@@ -444,9 +446,9 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
   const ctrl = new Int32Array(request.ctrl)
   const { filename, language, imports = {}, modules: sources = {}, execute: selected = DEFAULT_EXECUTE } = request
   const graph = moduleGraph({ filename, language, imports, modules: sources })
-  const entry = prepareModule(graph, request.filename, request.source)
-  if (!("code" in entry)) {
-    return { status: "link_error", error: entry }
+  const modules = linkModules(graph, request.filename, request.source, new Map())
+  if (!(modules instanceof Map)) {
+    return { status: "link_error", error: modules }
   }
   let disposed = false
   let rt: QuickJSRuntime | undefined
@@ -457,7 +459,6 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
     rt = engine.newRuntime()
     rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
     rt.setMaxStackSize(STACK_LIMIT_BYTES)
-    const modules = new Map([[request.filename, entry]])
     const limit = request.memoryLimitBytes
     sandbox = { ctx: rt.newContext(), rt, limit, ctrl, graph, modules, refused: [], tainted: false }
     rt.setMemoryLimit(request.memoryLimitBytes)
