@@ -887,15 +887,20 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:0b96b66a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > isolates globals and intrinsic prototypes from the host and the next call"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:6247b82f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > disables eval and locks every dynamic function constructor"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:7e1edb2b": {
@@ -905,9 +910,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:a9ebea0f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > isolates globals and intrinsic prototypes from the host and the next call"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:21fdd674": {
@@ -941,27 +948,39 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:4d0f7ec5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the requested heap limit in bytes on allocation failure",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the default heap limit in bytes on allocation failure",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the clamped heap limit in bytes on allocation failure"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a847c733": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a backtracking regular expression within 50 ms",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > honors termination before dispatch even when the first statement throws"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a2cceddd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-worker-faults.test.ts > runCode Worker faults > fences a Worker that ignores its interrupt at 25 ms and kills it at 250 ms"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:bd5bf2a9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > allows uninterrupted computation beyond two seconds"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:2f6d9aa3": {
@@ -995,9 +1014,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:576d49ca": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in typescript mode",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports the original syntax location for TypeScript passed as JavaScript"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:3495cc92": {
@@ -1025,9 +1048,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:24ef6b3c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > disables eval and locks every dynamic function constructor"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:d8957155": {
@@ -1037,15 +1063,23 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:b87bff5e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the requested heap limit in bytes on allocation failure",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the default heap limit in bytes on allocation failure",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the clamped heap limit in bytes on allocation failure"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:71c95571": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a backtracking regular expression within 50 ms",
+			"packages/runtime/test/execution/code-worker-faults.test.ts > runCode Worker faults > fences a Worker that ignores its interrupt at 25 ms and kills it at 250 ms"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:7bb2e9b6": {
@@ -1067,9 +1101,11 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:02abbde9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > isolates globals and intrinsic prototypes from the host and the next call"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:1f5aaa2b": {
@@ -8937,6 +8973,73 @@
 		"tests": [
 			"packages/runtime/test/server/live-events.test.ts > live thread events > publishes tool_call_started with progress then tool_call_done with the stored status without tool hooks",
 			"packages/runtime/test/server/live-events.test.ts > live thread events > plain emit sends null for undefined and screens buffered data with the thread's current secrets"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:d8836885": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a backtracking regular expression within 50 ms"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:4de75bd4": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in typescript mode",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:27ef9f0f": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > rejects malformed source and options synchronously before admission",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > throwing option getters cannot consume execution slots"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:09d75b38": {
+		"status": "partial",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > preserves an explicit undefined default export on success",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports a syntax error at its original TypeScript line and column",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports the original syntax location for TypeScript passed as JavaScript"
+		],
+		"reason": "M6-1 evaluates the default export and omits result on non-success outcomes. Selecting an export with options.execute, calling it with args, and resolving a returned thenable arrive in M6-2."
+	},
+	"specification:threads/code-execution:b7e38be4": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > preserves an explicit undefined default export on success",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports a syntax error at its original TypeScript line and column",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the requested heap limit in bytes on allocation failure"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:e771e176": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in typescript mode",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > allows uninterrupted computation beyond two seconds"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:b72300ee": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reads an advancing clock and varying random numbers"
 		],
 		"reason": ""
 	}

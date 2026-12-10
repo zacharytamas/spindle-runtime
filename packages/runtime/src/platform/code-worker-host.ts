@@ -1,0 +1,129 @@
+import { Worker } from "node:worker_threads"
+import {
+  MAX_ACTIVE_WORKERS,
+  QUARANTINE_HARD_KILL_MS,
+  SETTLE_FENCE_MS,
+  WARM_POOL_SIZE,
+} from "#runtime/execution/code-protocol.ts"
+import type { CodeWorkerPool, RunReply } from "#runtime/execution/code-protocol.ts"
+
+// Code execution design note rule 3: under the spindle-source condition this resolves to the TypeScript source, which a
+// Worker loads only with that condition. A built package resolves to dist, whose Worker needs no flags.
+const entry = new URL(import.meta.resolve("#runtime/platform/code-worker.ts"))
+const execArgvFor = (script: URL) => (script.pathname.endsWith(".ts") ? ["--conditions=spindle-source"] : [])
+
+const LOST: RunReply = { status: "error", error: { name: "Error", message: "Sandbox worker exited unexpectedly" } }
+const FENCED: RunReply = { status: "terminated", error: { name: "TerminatedError", message: "Execution terminated" } }
+
+interface Running {
+  // Cleared once the run has its reply, so a Worker that unwinds after its fence answers no one.
+  done: ((reply: RunReply) => void) | undefined
+  readonly ctrl: Int32Array
+  fence?: ReturnType<typeof setTimeout>
+  kill?: ReturnType<typeof setTimeout>
+}
+
+// Rules 3, 8, and 20: one supervisor's Workers. faults replaces the script of the first Workers spawned, a seam that
+// lets a test start a Worker that never cooperates or that crashes.
+export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
+  const scripts = [...faults]
+  const workers = new Set<Worker>()
+  const idle: Worker[] = []
+  const running = new Map<Worker, Running>()
+  let disposed = false
+
+  const answer = (run: Running, reply: RunReply) => {
+    const { done } = run
+    run.done = undefined
+    clearTimeout(run.fence)
+    done?.(reply)
+  }
+
+  const release = (worker: Worker) => {
+    running.delete(worker)
+    worker.unref()
+    if (disposed || idle.length >= WARM_POOL_SIZE) {
+      void worker.terminate()
+    } else {
+      idle.push(worker)
+    }
+  }
+
+  const spawn = () => {
+    const script = scripts.shift() ?? entry
+    const worker = new Worker(script, { execArgv: execArgvFor(script) })
+    workers.add(worker)
+    worker.on("message", (reply: RunReply) => {
+      const run = running.get(worker)
+      if (run) {
+        clearTimeout(run.kill)
+        release(worker)
+        answer(run, reply)
+      }
+    })
+    worker.on("error", () => {
+      const run = running.get(worker)
+      void worker.terminate()
+      if (run) {
+        answer(run, LOST)
+      }
+    })
+    // A Worker's slot frees only when its thread has exited.
+    worker.on("exit", () => {
+      const run = running.get(worker)
+      running.delete(worker)
+      workers.delete(worker)
+      const at = idle.indexOf(worker)
+      if (at !== -1) {
+        idle.splice(at, 1)
+      }
+      if (run) {
+        clearTimeout(run.kill)
+        answer(run, LOST)
+      }
+    })
+    return worker
+  }
+
+  const terminate = (worker: Worker, run: Running) => () => {
+    if (run.done === undefined || run.fence !== undefined) {
+      return
+    }
+    Atomics.store(run.ctrl, 0, 1)
+    Atomics.add(run.ctrl, 1, 1)
+    Atomics.notify(run.ctrl, 1)
+    // The run settles even if the Worker never reaches an interrupt check. The Worker is then quarantined: out of the
+    // pool, holding its slot, and killed unless it unwinds first.
+    run.fence = setTimeout(() => {
+      worker.unref()
+      answer(run, FENCED)
+    }, SETTLE_FENCE_MS).unref()
+    run.kill = setTimeout(() => {
+      void worker.terminate()
+    }, QUARANTINE_HARD_KILL_MS).unref()
+  }
+
+  return {
+    start: (request, done) => {
+      if (disposed || workers.size - idle.length >= MAX_ACTIVE_WORKERS) {
+        return undefined
+      }
+      const worker = idle.pop() ?? spawn()
+      const ctrl = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2)
+      const run: Running = { done, ctrl: new Int32Array(ctrl) }
+      running.set(worker, run)
+      // A run keeps the process alive until it replies, so a short command prints its result before it exits.
+      worker.ref()
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker port takes no target origin.
+      worker.postMessage({ ...request, ctrl })
+      return { terminate: terminate(worker, run) }
+    },
+    active: () => workers.size - idle.length,
+    dispose: () => {
+      disposed = true
+      for (const worker of workers) {
+        void worker.terminate()
+      }
+    },
+  }
+}

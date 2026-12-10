@@ -23,6 +23,7 @@ export class Callback {
   #expired = false
   #overdue: (() => boolean) | undefined
   #release: (() => void) | undefined
+  readonly #ends = new Set<() => void>()
 
   get finished() {
     return this.#finished
@@ -82,24 +83,50 @@ export class Callback {
     this.#expired = true
     this.#release?.()
     this.#release = undefined
+    this.#end()
+  }
+
+  // Code execution design note rule 19: runs listener once when the callback returns, throws, times out, or its signal
+  // aborts, so work its handle started without awaiting stops with it. The result unregisters the listener.
+  onEnd(listener: () => void) {
+    const { signal } = this
+    this.#ends.add(listener)
+    signal?.addEventListener("abort", listener, { once: true })
+    return () => {
+      this.#ends.delete(listener)
+      signal?.removeEventListener("abort", listener)
+    }
+  }
+
+  #finish() {
+    this.#finished = true
+    this.#end()
+  }
+
+  #end() {
+    const ends = [...this.#ends]
+    this.#ends.clear()
+    for (const end of ends) {
+      end()
+    }
   }
 
   invoke<A>(invoke: () => PromiseLike<A> | A, register?: () => () => void) {
     try {
       const value = invoke()
       if (!value || typeof (value as PromiseLike<A>).then !== "function") {
-        this.#finished = true
+        this.#finish()
         return Promise.resolve(value)
       }
       const result = Promise.resolve(value).finally(() => {
-        this.#finished = true
+        this.#finish()
         this.#release?.()
         this.#release = undefined
       })
       this.#release = register?.()
       return result
     } catch (error) {
-      this.#finished = true
+      this.#finish()
       throw error
     }
   }

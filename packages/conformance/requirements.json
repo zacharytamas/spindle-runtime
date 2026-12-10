@@ -9851,5 +9851,75 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
+	},
+	{
+		"id": "specification:threads/code-execution:d8836885",
+		"page": "specification:threads/code-execution",
+		"line": 52,
+		"section": "2.2 CodeExecution Handle",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`terminate(reason?)` stops the run. Subsequent calls are no-ops. When `reason` is provided, it surfaces in `result.error.message`."
+	},
+	{
+		"id": "specification:threads/code-execution:4de75bd4",
+		"page": "specification:threads/code-execution",
+		"line": 53,
+		"section": "2.2 CodeExecution Handle",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`running` flips to `false` once the handle settles."
+	},
+	{
+		"id": "specification:threads/code-execution:27ef9f0f",
+		"page": "specification:threads/code-execution",
+		"line": 121,
+		"section": "3. CodeExecutionOptions",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Unknown keys on `options` are rejected."
+	},
+	{
+		"id": "specification:threads/code-execution:09d75b38",
+		"page": "specification:threads/code-execution",
+		"line": 271,
+		"section": "4. CodeExecutionResult",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `result` | `unknown` | Resolved selected export, after optionally calling it with `execute.args` and awaiting top-level promises. Omitted on non-success outcomes. |"
+	},
+	{
+		"id": "specification:threads/code-execution:b7e38be4",
+		"page": "specification:threads/code-execution",
+		"line": 274,
+		"section": "4. CodeExecutionResult",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `error` | `CodeExecutionError` | Present iff `status` is not `'success'`. |"
+	},
+	{
+		"id": "specification:threads/code-execution:e771e176",
+		"page": "specification:threads/code-execution",
+		"line": 275,
+		"section": "4. CodeExecutionResult",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `durationMs` | `number` | Wall-clock execution time in milliseconds, from `runCode()` invocation to handle settlement. |"
+	},
+	{
+		"id": "specification:threads/code-execution:b72300ee",
+		"page": "specification:threads/code-execution",
+		"line": 425,
+		"section": "6.7 Nondeterministic Intrinsics Are Present",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`Date.now()` and `Math.random()` work inside the sandbox and are nondeterministic."
 	}
 ]

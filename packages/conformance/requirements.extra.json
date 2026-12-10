@@ -2366,5 +2366,47 @@
     "section": "5.1 Emitting Events",
     "level": "MUST",
     "text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "2.2 CodeExecution Handle",
+    "level": "MUST",
+    "text": "`terminate(reason?)` stops the run. Subsequent calls are no-ops. When `reason` is provided, it surfaces in `result.error.message`."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "2.2 CodeExecution Handle",
+    "level": "MUST",
+    "text": "`running` flips to `false` once the handle settles."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "3. CodeExecutionOptions",
+    "level": "MUST",
+    "text": "Unknown keys on `options` are rejected."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "4. CodeExecutionResult",
+    "level": "MUST",
+    "text": "| `result` | `unknown` | Resolved selected export, after optionally calling it with `execute.args` and awaiting top-level promises. Omitted on non-success outcomes. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "4. CodeExecutionResult",
+    "level": "MUST",
+    "text": "| `error` | `CodeExecutionError` | Present iff `status` is not `'success'`. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "4. CodeExecutionResult",
+    "level": "MUST",
+    "text": "| `durationMs` | `number` | Wall-clock execution time in milliseconds, from `runCode()` invocation to handle settlement. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "6.7 Nondeterministic Intrinsics Are Present",
+    "level": "MUST",
+    "text": "`Date.now()` and `Math.random()` work inside the sandbox and are nondeterministic."
   }
 ]
