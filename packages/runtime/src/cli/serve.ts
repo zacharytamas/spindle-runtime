@@ -30,7 +30,6 @@ import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
 import { leftBehind, Serving, unsettledRuns } from "#runtime/store/lease.ts"
 import type { Holder } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { ProjectBinding } from "#runtime/store/sqlite.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 const serveFlags = {
@@ -128,8 +127,8 @@ const checkingRelease = <R>(stores: Context.Context<R | RunStore | SqlClient>, u
     )
   return Context.add(stores, RunStore, {
     ...store,
-    acquireHolder: (holder: Holder) =>
-      Effect.tap(store.acquireHolder(holder), () => Effect.addFinalizer(() => check(holder.id))),
+    acquireHolder: (holder: Holder, bindRoot?: string) =>
+      Effect.tap(store.acquireHolder(holder, bindRoot), () => Effect.addFinalizer(() => check(holder.id))),
   })
 }
 
@@ -150,7 +149,11 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
           Effect.provideService(Serving, true),
         )
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
-        const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
+        const supervisor = supervisorLayer(defaults, {
+          scanScope: "database",
+          persistDefaultSettings: false,
+          bindProjectRoot: root,
+        })
         const unsettled: string[] = []
         // Client API design note rule 36: every run this server claims writes its live frames to the hub.
         const streams = makeStreams(args.maxStreams, yield* projectCreateHooked)
@@ -159,14 +162,12 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         )
         const holderId = yield* Effect.scoped(
           Effect.gen(function* () {
-            // Client API design note rules 1 and 4: the supervisor's holder takes the lease. The runs that dead holders
-            // left are settled next, before the listener answers.
+            // Client API design note rules 1 and 4: the supervisor's holder takes the lease (and binds project_root)
+            // before any control poll runs. The runs that dead holders left are settled next, before the listener answers.
             const checked = Layer.succeedContext(checkingRelease(stores, unsettled))
             const services = yield* Layer.build(Layer.provideMerge(supervisor, checked)).pipe(
               Effect.provideService(Serving, true),
             )
-            // M4-26: the project binds once the holder's transaction has refused every other live process.
-            yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(services))
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
             const listen = { port: args.port, host: args.host }
             const address = yield* serving(options, listen, streams).pipe(Effect.provideContext(services))

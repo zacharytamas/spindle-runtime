@@ -470,6 +470,7 @@ const backgroundIn =
 interface LayerOptions {
   readonly scanScope?: ScanScope
   readonly persistDefaultSettings?: boolean
+  readonly bindProjectRoot?: string
 }
 
 export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOptions = {}) =>
@@ -480,7 +481,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const threadStore = yield* ThreadStore
       let closing = false
       const holder = { id: crypto.randomUUID(), pid: processId }
-      yield* runStore.acquireHolder(holder)
+      yield* runStore.acquireHolder(holder, layerOptions.bindProjectRoot)
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
       // flow is in neither has no execution behind it.

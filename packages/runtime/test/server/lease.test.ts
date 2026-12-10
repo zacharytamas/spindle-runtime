@@ -1,7 +1,13 @@
 import { describe, expect } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { vi } from "vitest"
 import { processId, SqliteLive } from "#platform"
+import * as lease from "#runtime/store/lease.ts"
+import { Serving } from "#runtime/store/lease.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { keyed } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { exists, query, spindle, stored, touch, until, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   heldSend,
@@ -13,6 +19,8 @@ import {
   servingOrExited,
 } from "#runtime/test/server/lease-fixtures.ts"
 import { keyCommand, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { openPreLease } from "#runtime/test/store/pre-lease-fixture.ts"
+import { bytesOf, randomKey } from "#runtime/test/store/sealed-fixtures.ts"
 
 describe("server lease admission", () => {
   leaseTest("exactly one of two simultaneous servers listens and the loser names its pid", (f) =>
@@ -84,6 +92,81 @@ describe("server lease admission", () => {
         }),
     )
   }
+
+  // M4-26 (audit finding): a live holder that commits after preflight and before moveAndMigrate's BEGIN IMMEDIATE
+  // refuses before renaming spindle_migrations, migrating, switching WAL, or writing binding.project_root.
+  leaseTest("a live holder committed after preflight leaves a migration-23 file untouched on refused serve", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`PRAGMA journal_mode = DELETE`)
+      const snapshot = raw((sql) =>
+        Effect.all(
+          {
+            journal: sql`PRAGMA journal_mode`,
+            tables: sql`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
+            record: sql`SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id`,
+            binding: sql`SELECT project_root FROM binding`,
+          },
+          { concurrency: 1 },
+        ),
+      )
+      const before = yield* snapshot
+      expect([before.journal, before.record.length, before.binding]).toEqual([
+        [{ journal_mode: "delete" }],
+        23,
+        [{ project_root: null }],
+      ])
+      const realRefuse = lease.refuseServeIfPresent
+      const spy = vi.spyOn(lease, "refuseServeIfPresent").mockImplementationOnce((sql) =>
+        Effect.andThen(
+          realRefuse(sql),
+          raw((peer) => peer`INSERT INTO holders (id, pid) VALUES ('race-holder', 1)`),
+        ),
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+      const error = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(
+            Layer.provide(sealedLayer(bytesOf(key), "/project/a"), SqliteLive({ filename: f.db, disableWAL: true })),
+          ),
+          Effect.provideService(Serving, true),
+        ),
+      )
+      expect(error).toMatchObject({ _tag: "DatabaseHeld", pid: 1 })
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(yield* snapshot).toEqual(before)
+    }),
+  )
+
+  // M4-26 (supervisor startup): acquireHolder with bindRoot binds project_root in the lease transaction and rolls
+  // back holders and server_lease on ProjectMismatch before controlPoll can start.
+  leaseTest("acquireHolder binds project_root atomically with the lease and rolls back on ProjectMismatch", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const opened = Layer.fresh(sealedLayer(bytesOf(key)).pipe(Layer.provideMerge(SqliteLive({ filename: f.db }))))
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runs = yield* RunStore
+          const sql = yield* SqlClient
+          yield* runs
+            .acquireHolder({ id: "srv-1", pid: processId }, "/project/a")
+            .pipe(Effect.provideService(Serving, true))
+          expect(yield* sql`SELECT project_root FROM binding`).toEqual([{ project_root: "/project/a" }])
+          const mismatch = yield* Effect.flip(
+            runs
+              .acquireHolder({ id: "srv-2", pid: processId }, "/project/b")
+              .pipe(Effect.provideService(Serving, true)),
+          )
+          expect(mismatch).toMatchObject({ _tag: "ProjectMismatch", recorded: "/project/a" })
+          expect(yield* sql`SELECT id FROM holders ORDER BY id`).toEqual([{ id: "srv-1" }])
+          expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([{ holder_id: "srv-1" }])
+        }).pipe(Effect.provide(opened)),
+      )
+    }),
+  )
 
   leaseTest("send refuses before registering a holder or writing to the thread", (f) =>
     Effect.gen(function* () {

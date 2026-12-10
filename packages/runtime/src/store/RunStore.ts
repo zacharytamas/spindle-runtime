@@ -56,6 +56,7 @@ import {
   toThread,
 } from "#runtime/store/schema.ts"
 import type { MessageRow, QueueRow, ThreadRow } from "#runtime/store/schema.ts"
+import { bindProject } from "#runtime/store/sealed.ts"
 import { classifiedAt, projected } from "#runtime/store/SubagentStore.ts"
 import type { ChildSecrets } from "#runtime/store/SubagentStore.ts"
 import { cascade, claiming, claims, treeQueries } from "#runtime/store/trees.ts"
@@ -980,10 +981,10 @@ export const makeRunStore = (db: Database) => {
     }, unyielding),
 
     // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
-    // process. Under serve, that transaction also finds no live holder of another process and takes the lease, which
-    // goes with the holder row (item 5 of the M5-2 brief).
+    // process. Under serve, that transaction also finds no live holder of another process, takes the lease (item 5 of the
+    // M5-2 brief), and binds the project root atomically before controlPoll can run (M4-26).
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
-      (holder: Holder) =>
+      (holder: Holder, bindRoot?: string) =>
         Effect.flatMap(Serving, (serving) =>
           Effect.acquireRelease(
             Effect.gen(function* () {
@@ -993,6 +994,9 @@ export const makeRunStore = (db: Database) => {
                   yield* sql`INSERT INTO holders ${sql.insert({ ...holder })}`
                   if (serving) {
                     yield* writeLease(sql, holder)
+                  }
+                  if (bindRoot !== undefined) {
+                    yield* bindProject(sql, bindRoot)
                   }
                 }),
               )

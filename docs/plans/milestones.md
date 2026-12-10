@@ -105,21 +105,16 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 ### M3b
 
 - **M3b-3.** In `spindle chat`, a human on side A, or a question that another process revised, can get a prompt that does not show the question. The fix is to classify with the child's own definitions, check the content at admission, and pick the question by role (#66, operator option A).
-- **M3b-4.** Redaction for a repair after a lost process: option A from #66 is still a possible follow-up, and `DIVERGENCES.md` records the gap.
-- **M3b-7.** R5's error screen in `relayed-gate.ts` also checks the fixed `HandleExpired` text inside the store gate. If the target classifies that exact text, a relayed `setValue` that expires during remote recovery reports `SecretInValue` instead. The write is still refused (#78, recheck of fix round 2).
 
 ### M4
 
 - **M4-2.** The converted C41 receipt and singleton tests in `relayed-audit-fixes.test.ts` prove one call or admission, but their data do not tell the recipients' policies apart. A recipient-specific marker would test what their titles claim (#87, audit).
 - **M4-3.** `marked` in `store/database.ts` wraps only `withTransaction`. A top-level `sql.safe.withTransaction` would open an unmarked transaction, and an `afterCommit` callback still sees the mark. No store uses either route (#87, recheck 1).
 - **M4-5.** The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87, recheck 1).
-- **M4-8.** A pre-M4 CLI that initializes a new file between M4's record-table check and its creation of `spindle_migrations` leaves the file failing M4's migration 0001 on every later keyed open. Serializing the record check with the migrator's bootstrap would make the race retryable (#88, audit).
-- **M4-12.** Startup searches a prompt's handoff list again for each entry it just found, through a synthetic thread and `handoffEntryEnv`, so a prompt with n object-form handoffs costs about n²/2 entry checks (#87, quality review, finding 5).
 - **M4-14.** The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88, quality review, finding 3).
 - **M4-19.** A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried (M4-3b, build).
 - **M4-20.** A claim adds its tree's classifications to the set its run redacts with. When that set is the supervisor's default printing set, the values join it for the process's life. `serve` passes no default set, and a command's set ends with the command, but an embedder's long-lived supervisor with a default set would grow it, against server rule 24 (M4-3b, build).
 - **M4-23.** A refused bootstrap create's input, written and then removed in its own transaction, can stay in a free page of the database file until SQLite reuses the page or the file is vacuumed. The values are never in a live row (M4-6, fix round 2).
-- **M4-26.** A `serve` that refuses because a live command holds runs has already moved the migration record and applied migration 0024, because both happen when the database opens. The refusal writes no run, holder, or lease row (#105, audit).
 
 ### M5
 

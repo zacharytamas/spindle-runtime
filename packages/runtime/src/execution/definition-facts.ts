@@ -97,12 +97,16 @@ const entryFacts = Effect.fnUntraced(function* (
     }
     seen.add(entry.name)
     const agent = yield* lookupCallable(entry.name, prompt)
-    if (agent === undefined || !isDeclaredAgent(agent) || entry.env === undefined) {
+    if (agent === undefined || !isDeclaredAgent(agent)) {
+      continue
+    }
+    const { env } = entry
+    if (env === undefined) {
       continue
     }
     const identity = { agentId: agent.qualifiedName, handoffEntry: { prompt: prompt.qualifiedName, tool: entry.name } }
     if (!facts.has(keyOf(identity))) {
-      facts.set(keyOf(identity), yield* declare(agent, entry.env))
+      facts.set(keyOf(identity), yield* declare(agent, env))
     }
   }
 })

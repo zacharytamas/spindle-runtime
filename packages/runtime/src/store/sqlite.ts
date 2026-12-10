@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { database, marked } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
-import { refuseServeIfPresent, Serving } from "#runtime/store/lease.ts"
+import * as lease from "#runtime/store/lease.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
 import revisions from "#runtime/store/migrations/0002_revision.ts"
@@ -109,7 +109,11 @@ const moveRecord = (sql: SqlClient) =>
 // M4-8: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, and its migrations commit in one write
 // transaction, which both SQLite clients begin IMMEDIATE, so no other open runs between them and a failed migration
 // leaves the older record where it was. The migrator's own transaction nests as a savepoint.
-const moveAndMigrate = (sql: SqlClient) => sql.withTransaction(Effect.andThen(moveRecord(sql), migrate))
+// M4-26: when Serving is set, recheck lease/holders inside the same BEGIN IMMEDIATE transaction before migrating.
+const moveAndMigrate = (sql: SqlClient, serving: boolean) =>
+  sql.withTransaction(
+    Effect.andThen(serving ? lease.refuseServeIfPresent(sql) : Effect.void, Effect.andThen(moveRecord(sql), migrate)),
+  )
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
@@ -189,14 +193,16 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
-      // M4-26: a serve another process's work refuses writes nothing to the file.
-      if (yield* Serving) {
-        yield* refuseServeIfPresent(sql)
+      const serving = yield* lease.Serving
+      // M4-26: a serve another process's work refuses writes nothing to the file. Checking before walMode skips the WAL
+      // switch on an already-held DB, and rechecking inside moveAndMigrate's BEGIN IMMEDIATE closes the race before migrating.
+      if (serving) {
+        yield* lease.refuseServeIfPresent(sql)
       }
-      yield* walMode(sql)
-      yield* moveAndMigrate(sql)
+      yield* moveAndMigrate(sql, serving)
       yield* checkBinding(sql, "after")
       yield* checkProject(sql, projectRoot)
+      yield* walMode(sql)
       yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })
