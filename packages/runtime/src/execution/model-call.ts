@@ -397,7 +397,7 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
           provider,
           streaming: model.value.capabilities?.supportsStreaming !== false,
           attempts: durableAttempts(thread, model, index),
-          toolChoice: request.tools === undefined ? undefined : turn.prompt.value.toolChoice,
+          toolChoice: turn.prompt.value.toolChoice,
         },
         request,
       )
