@@ -8153,7 +8153,7 @@
 		"milestone": "M3a",
 		"tests": [
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
-			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: deprecated vision sends only descriptions and preserves the stored reference",
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: supportsImages false over deprecated vision sends only descriptions and preserves the stored reference",
 			"packages/runtime/test/conformance.test.ts > step loop > S24 keeps stored attachment references intact and describes them in the request"
 		],
 		"reason": ""
@@ -8811,7 +8811,7 @@
 		"milestone": "M3a",
 		"tests": [
 			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
-			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: deprecated vision sends only descriptions and preserves the stored reference"
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: supportsImages false over deprecated vision sends only descriptions and preserves the stored reference"
 		],
 		"reason": ""
 	},

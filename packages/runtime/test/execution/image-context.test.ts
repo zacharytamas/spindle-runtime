@@ -91,7 +91,7 @@ describe("Images in requests", () => {
 
   for (const [name, model] of [
     ["absent capabilities", {}],
-    ["deprecated vision", { capabilities: { vision: true } }],
+    ["supportsImages false over deprecated vision", { capabilities: { supportsImages: false, vision: true } }],
   ] as const) {
     it.effect(`rule 26: ${name} sends only descriptions and preserves the stored reference`, () => {
       const provider = new ScriptedProvider([done])

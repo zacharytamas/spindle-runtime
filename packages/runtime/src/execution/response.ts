@@ -110,6 +110,7 @@ export const draftMessage = (turn: PromptSideValue) =>
       calls: new Map(),
       images: new Set(),
       providerTools: 0,
+      providerToolResults: [],
       finish: undefined,
     },
     [],

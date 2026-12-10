@@ -53,7 +53,10 @@ export interface ToolScope<T extends AutomatedSide = AutomatedSide> {
 
 export interface SideScope extends ToolScope<PromptSideValue> {
   readonly view: HistoryView
-  readonly provider: CallContext["provider"]
+  // Rule 7: the primary model and its fallbacks in order, and the provider each one builds when it is tried.
+  readonly candidates: readonly PromptSideValue["model"][]
+  // The outer effect resolves the model's config, and the inner one yields the provider for each request.
+  readonly providerOf: (model: PromptSideValue["model"]) => Effect.Effect<CallContext["provider"], SetupError>
   readonly streamed: CallContext["streamed"]
 }
 

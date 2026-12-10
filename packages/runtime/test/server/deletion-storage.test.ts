@@ -109,6 +109,8 @@ describe("thread purge storage", () => {
       yield* sql`INSERT INTO env_requests(id,parent_id,owner_agent,side,relationship,target,scope_json,input_json,validated_json,status,created_at,expires_at)
       VALUES ('request','C','assistant','a','worker','assistant','{}','{}','{}','consumed',1,2)`
       yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,entry_seq,secret_names) VALUES ('wait','G','old-flow',1,'[]')`
+      yield* sql`INSERT INTO model_calls(id,thread_id,flow_id,step,attempt,model_definition,provider_name,model_id,status,created_at,updated_at)
+      VALUES ('call','G','old-flow',1,1,'model','provider','native','running',1,1)`
 
       // SQLite reports all columns, including a future second reference in an already-covered table.
       const references = yield* sql<{ name: string; column_name: string }>`SELECT t.name,f."from" AS column_name

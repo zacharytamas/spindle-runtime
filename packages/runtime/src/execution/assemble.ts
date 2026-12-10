@@ -34,6 +34,13 @@ import {
 import type { AssembledMessage, ErrorParts } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import {
+  carryReasoningSource,
+  imageCapable,
+  noteReasoningSource,
+  reasoningKeys,
+  recordProvenance,
+} from "#runtime/execution/request-provenance.ts"
 import { refreshTransferred, refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { assignedAgent, lookup, roleOf, SetupError } from "#runtime/execution/turn.ts"
@@ -404,7 +411,14 @@ const reasoningOf = (message: Message, view: HistoryView): Partial<ProviderAssis
       : parseJson(message.reasoning_details)
   return {
     ...(Predicate.isNullish(message.reasoning_content) ? {} : { reasoning: message.reasoning_content }),
-    ...(Array.isArray(details) ? { reasoningDetails: details.filter(isDetail).map((d) => projectDetail(d)) } : {}),
+    ...(Array.isArray(details)
+      ? {
+          reasoningDetails: noteReasoningSource(
+            details.filter(isDetail).map((d) => projectDetail(d)),
+            message,
+          ),
+        }
+      : {}),
   }
 }
 
@@ -576,18 +590,18 @@ const sentImages = (
 const requestImages = Effect.fnUntraced(function* (
   rows: readonly RequestRow[],
   emitted: Pick<ReadonlySet<number>, "has">,
-  { turn, write }: SideScope,
+  side: SideScope,
   { services, thread }: ThreadScope,
 ) {
   const selected = selectImages(rows, emitted, {
-    supportsImages: turn.model.value.capabilities?.supportsImages === true,
-    recentImageThreshold: turn.prompt.value.recentImageThreshold ?? 10,
+    supportsImages: someIndex(side.candidates, imageCapable),
+    recentImageThreshold: side.turn.prompt.value.recentImageThreshold ?? 10,
   })
   if (selected.size === 0) {
     return NO_IMAGES
   }
   const slots = [...selected.values()].flat()
-  return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, write.origin))
+  return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, side.write.origin))
 })
 
 interface Rendered {
@@ -976,10 +990,12 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   const sent = toProviderMessages(historyRows, view)
   const transformed = attachImages(sent, yield* requestImages(historyRows, sent.emitted, side, scope))
   yield* record("assemble", `transform, ${transformed.length} provider messages`)
-  const prefiltered =
-    countHooks(hooks, "prefilter_llm_history") > 0
-      ? (yield* transformHooks(hooks, "prefilter_llm_history", [], transformed.map(toLLMMessage))).map(fromLLMMessage)
-      : transformed
+  const sources = countHooks(hooks, "prefilter_llm_history") > 0 ? reasoningKeys(transformed) : undefined
+  const prefiltered = sources
+    ? (yield* transformHooks(hooks, "prefilter_llm_history", [], transformed.map(toLLMMessage))).map((message) =>
+        carryReasoningSource(sources, message, fromLLMMessage(message)),
+      )
+    : transformed
   // Messages section 1.3: a prompt that sets reasoning.include to false sends no reasoning, whatever a hook
   // put back.
   const lifted = liftToolImages(prefiltered)
@@ -991,12 +1007,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   }
   // Rule 9: the lifecycle tools are read after the last hook that can change the parent's flags, and a required tool
   // choice counts this same list.
+  // Rule 10: each candidate checks a required tool choice against its own request, provider tools included.
   const lifecycle = yield* lifecycleDefinitions(turn, secrets)
-  if (turn.prompt.value.toolChoice === "required" && turn.tools.size + lifecycle.length === 0) {
-    return yield* new SetupError({
-      message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but its request offers no tools`,
-    })
-  }
   const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) {
@@ -1004,9 +1016,11 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   }
   // Review finding 1 and Copilot T1: refresh transferred rows before the final check and recheck interpolated names.
   yield* refreshTransferred(thread.id, turn.prompt.qualifiedName, used, secrets)
+  const dispatched = request.messages
   if (secrets.values.size) {
     request.messages = redactMessages(request.messages, redactor(secrets.values))
   }
+  recordProvenance(dispatched, request.messages, new Set(prefiltered), someIndex(side.candidates, imageCapable))
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other
   // fields pass through as they are, because providerOptions may hold values that cannot be cloned.

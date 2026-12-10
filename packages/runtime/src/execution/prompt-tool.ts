@@ -1,8 +1,7 @@
-import type { AttachmentRef, Message, SubpromptConfig, ToolResult } from "@standardagents/spec"
-import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
+import type { AttachmentRef, Message, SubpromptConfig, ThreadState, ToolResult } from "@standardagents/spec"
+import { Cause, Context, Deferred, Duration, Effect, Exit, Option, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
-import { callModel } from "#runtime/execution/call.ts"
-import type { ModelResponse } from "#runtime/execution/call.ts"
+import type { CallContext, ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { attachmentRefs } from "#runtime/execution/handoff.ts"
@@ -11,13 +10,14 @@ import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
 import { openDraft } from "#runtime/execution/live.ts"
 import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
+import { callCandidates } from "#runtime/execution/model-call.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
+import { acceptsDetailsOf } from "#runtime/execution/request-provenance.ts"
 import {
   argumentsOf,
   draftMessage,
-  reasoningSource,
   responseCalls,
   responseMessage,
   sessionUpdates,
@@ -28,7 +28,7 @@ import { completeCall, doneEvent, hookCall, streamedHooks } from "#runtime/execu
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, resultOf, runToolCall, storedResult, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolCall, ToolContext } from "#runtime/execution/tools.ts"
-import { otherSide, roleOf, SetupError } from "#runtime/execution/turn.ts"
+import { isLoaded, modelChain, otherSide, roleOf, SetupError } from "#runtime/execution/turn.ts"
 import type { AutomatedSide, PromptSideValue } from "#runtime/execution/turn.ts"
 import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
@@ -257,12 +257,7 @@ export const promptRunner = (
     })
 }
 
-const historyView = (turn: PromptSideValue, turnStartSeq: number) => {
-  const source = reasoningSource(turn)
-  const acceptsDetails = (message: Message) => {
-    const stored = message.metadata?.reasoning_source as Partial<typeof source> | null | undefined
-    return stored?.definition === source.definition && stored?.model === source.model
-  }
+const historyView = (turn: PromptSideValue, turnStartSeq: number, candidates: SideScope["candidates"]) => {
   const prompt = turn.prompt.value
   return {
     side: turn.side,
@@ -270,9 +265,60 @@ const historyView = (turn: PromptSideValue, turnStartSeq: number) => {
     includeChat: prompt.includeChat === true,
     includePastTools: prompt.includePastTools === true,
     includeReasoning: prompt.reasoning?.include !== false,
-    acceptsDetails,
+    acceptsDetails: acceptsDetailsOf(candidates),
   }
 }
+
+// Rule 7: each candidate's provider is set up once per side, the first time it is needed, so a missing credential only
+// moves the step on to the next candidate.
+const candidateProviders = Effect.fnUntraced(function* (
+  promptState: ThreadState,
+  secrets: ThreadScope["secrets"],
+  options: ExecutionOptions,
+) {
+  const services = yield* Effect.context<Effect.Services<ReturnType<typeof providerFor>>>()
+  const injected = options.provider
+  const setups = new Map<PromptSideValue["model"], Exit.Exit<CallContext["provider"], SetupError>>()
+  const setup = (model: PromptSideValue["model"]) =>
+    providerFor(model, promptState, secrets).pipe(
+      Effect.map((configured) =>
+        configured.lifetime === "shared" ? Effect.succeed(configured.provider) : configured.build,
+      ),
+      Effect.provideContext(services),
+      Effect.exit,
+      Effect.tap((exit) => Effect.sync(() => setups.set(model, exit))),
+    )
+  return (model: PromptSideValue["model"]): ReturnType<SideScope["providerOf"]> => {
+    if (injected !== undefined) {
+      return Effect.succeed(Effect.succeed(injected))
+    }
+    return Effect.flatten(
+      Effect.suspend(() => {
+        const known = setups.get(model)
+        return known === undefined ? setup(model) : Effect.succeed(known)
+      }),
+    )
+  }
+})
+
+// A side whose every candidate fails setup fails as it did before fallbacks, before the drain takes its input. The
+// primary's refusal is the one reported.
+const firstViable = Effect.fnUntraced(function* (
+  candidates: SideScope["candidates"],
+  providerOf: SideScope["providerOf"],
+) {
+  let refusal: SetupError | undefined
+  for (const model of candidates) {
+    const exit = yield* Effect.exit(providerOf(model))
+    if (Exit.isSuccess(exit)) {
+      return
+    }
+    refusal ??= Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+  }
+  if (refusal !== undefined) {
+    return yield* refusal
+  }
+})
 
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
@@ -302,17 +348,18 @@ export const prepareSide = Effect.fnUntraced(function* (
     scope: promptScope(turn),
     from: turn.prompt,
   })
-  const configured =
-    options.provider === undefined
-      ? yield* providerFor(turn.model, promptState, secrets)
-      : { lifetime: "shared" as const, provider: options.provider }
-  const provider = configured.lifetime === "shared" ? Effect.succeed(configured.provider) : configured.build
+  const providerOf = yield* candidateProviders(promptState, secrets, options)
+  const candidates = yield* modelChain(turn.model, (definition): definition is PromptSideValue["model"] =>
+    isLoaded(definition, "model"),
+  )
+  yield* firstViable(candidates, providerOf)
   const scope = {
     turn,
     write,
     toolContext,
-    provider,
-    view: historyView(turn, thread.executionStartSeq),
+    candidates,
+    providerOf,
+    view: historyView(turn, thread.executionStartSeq, candidates),
     streamed: streamedHooks(write, turn, yield* Effect.context<ScreenServices>()),
   } satisfies SideScope
   return scope
@@ -472,7 +519,7 @@ export const promptStep = Effect.fnUntraced(function* (
   options: ExecutionOptions,
   initialize?: ReturnType<typeof initMessage>,
 ) {
-  const { turn, provider, streamed } = side
+  const { turn, streamed } = side
   const { run, counter, record } = thread
   // Concurrent direct calls share slots with the outer loop. A rejected request
   // releases its reservation, and an accepted response counts before its tools run.
@@ -491,39 +538,34 @@ export const promptStep = Effect.fnUntraced(function* (
     if (!request || side.toolContext.generation !== run.turns.generation) {
       return undefined
     }
-    const completed = yield* callModel(
-      {
-        provider,
-        retries: options.retries ?? 2,
-        calls: thread.modelCalls,
-        pending: thread.pending,
-        scope: side.toolContext.scope,
-        step: counter.step,
-        stopped: () =>
-          run.stopAtBoundary() !== undefined ||
-          thread.promptCallback?.pastDeadline === true ||
-          side.toolContext.generation !== run.turns.generation,
-        waitForStop: run.waitForStop,
-        record: (detail: string) => record("call", detail),
-        toolChoice: turn.prompt.value.toolChoice,
-        ...(streamed && { streamed }),
-        draft: Effect.flatMap(draftRecord(side.write, draftMessage(turn)), (draft) =>
-          openDraft(draft, side.write.secrets.values, side.write.threadId),
-        ),
-      },
-      request,
-    )
+    const chosen = yield* callCandidates(side, thread, options, request, {
+      retries: options.retries ?? 2,
+      calls: thread.modelCalls,
+      pending: thread.pending,
+      scope: side.toolContext.scope,
+      step: counter.step,
+      stopped: () =>
+        run.stopAtBoundary() !== undefined ||
+        thread.promptCallback?.pastDeadline === true ||
+        side.toolContext.generation !== run.turns.generation,
+      waitForStop: run.waitForStop,
+      record: (detail: string) => record("call", detail),
+      ...(streamed && { streamed }),
+      draft: Effect.flatMap(draftRecord(side.write, draftMessage(turn)), (draft) =>
+        openDraft(draft, side.write.secrets.values, side.write.threadId),
+      ),
+    })
     if (side.toolContext.generation !== run.turns.generation) {
-      if (completed && streamed) {
-        yield* streamed.abandoned(completed.calls.values())
+      if (chosen && streamed) {
+        yield* streamed.abandoned(chosen.response.calls.values())
       }
-      yield* completed?.draft?.fail ?? Effect.void
+      yield* chosen?.response.draft?.fail ?? Effect.void
       return undefined
     }
-    if (completed) {
+    if (chosen) {
       run.recordStep(turn.side)
     }
-    return completed
+    return chosen
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
@@ -534,7 +576,11 @@ export const promptStep = Effect.fnUntraced(function* (
   if (!response) {
     return undefined
   }
-  // Rule 36: a response that is never stored ends its draft failed. Once stored, the draft has ended.
-  const stored = yield* storeResponse(side, thread, response).pipe(Effect.ensuring(response.draft?.fail ?? Effect.void))
-  return { response, ...stored }
+  // Rule 36: a response that is never stored ends its draft failed. Once stored, the draft has ended. Rule 7: the
+  // winning candidate's model is the one the stored message names.
+  const winner = { ...side, turn: response.turn }
+  const stored = yield* storeResponse(winner, thread, response.response).pipe(
+    Effect.ensuring(response.response.draft?.fail ?? Effect.void),
+  )
+  return { response: response.response, ...stored }
 })

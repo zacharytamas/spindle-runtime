@@ -1,9 +1,11 @@
 import type {
   LLMProviderInterface,
   ProviderErrorCode,
+  ProviderExecutedToolResult,
   ProviderFinishReason,
   ProviderReasoningDetail,
   ProviderRequest,
+  ProviderResponse,
   ProviderStreamChunk,
   ProviderUsage,
   ResponseSummary,
@@ -70,6 +72,8 @@ export interface ModelResponse {
   readonly calls: Map<string, StreamedCall>
   readonly images: Set<number>
   providerTools: number
+  // Rule 10: what the provider ran server-side, logged and never run locally.
+  readonly providerToolResults: ProviderExecutedToolResult[]
   finish: Finish | undefined
   // Infrastructure Providers, response metadata: the ID this attempt's stream reported, for getResponseMetadata.
   responseId?: string | undefined
@@ -86,7 +90,12 @@ const callOf = (response: ModelResponse, id: string): StreamedCall => {
   return call
 }
 
-const recordProviderTool = (response: ModelResponse, providerToolIds: Set<string>, id: string | undefined) => {
+const recordProviderTool = (
+  response: ModelResponse,
+  providerToolIds: Set<string>,
+  result: ProviderExecutedToolResult,
+) => {
+  const { id } = result
   if (typeof id === "string" && id !== "") {
     if (providerToolIds.has(id)) {
       return
@@ -94,7 +103,16 @@ const recordProviderTool = (response: ModelResponse, providerToolIds: Set<string
     providerToolIds.add(id)
   }
   response.providerTools += 1
+  response.providerToolResults.push(result)
 }
+
+const webSearchResult = (result: Extract<ProviderStreamChunk, { type: "web-search-done" }>["result"]) =>
+  ({
+    name: "web_search",
+    id: result.id,
+    status: result.status === "searching" ? "in_progress" : result.status,
+    ...(result.actions === undefined ? {} : { result: { actions: result.actions } }),
+  }) satisfies ProviderExecutedToolResult
 
 // One chunk at a time, so that a hook can observe a call as it starts and as its arguments arrive.
 const applyChunk = (
@@ -140,11 +158,11 @@ const applyChunk = (
       return
     }
     case "provider-tool-done": {
-      recordProviderTool(response, providerToolIds, chunk.tool.id)
+      recordProviderTool(response, providerToolIds, chunk.tool)
       return
     }
     case "web-search-done": {
-      recordProviderTool(response, providerToolIds, chunk.result.id)
+      recordProviderTool(response, providerToolIds, webSearchResult(chunk.result))
       return
     }
     case "finish": {
@@ -380,6 +398,7 @@ const streamResponse = (
       calls: new Map(),
       images: new Set(),
       providerTools: 0,
+      providerToolResults: [],
       finish: undefined,
       responseId: undefined,
       draft,
@@ -419,6 +438,80 @@ const streamResponse = (
     return { ...response, finish }
   }).pipe(Effect.scoped)
 
+const generatedCalls = (response: ModelResponse, generated: ProviderResponse) => {
+  for (const call of generated.toolCalls ?? []) {
+    response.calls.set(call.id, {
+      id: call.id,
+      name: call.name,
+      argumentsText: JSON.stringify(call.arguments ?? {}),
+      arguments: Predicate.isObject(call.arguments) ? call.arguments : undefined,
+      extraContent: call.extraContent,
+    })
+  }
+}
+
+const responseIdOf = (metadata: ProviderResponse["metadata"]) => {
+  const id = metadata?.responseId ?? metadata?.requestId
+  return typeof id === "string" ? id : undefined
+}
+
+// Rule 8: a model that does not stream answers through generate. Its calls start, and its text reaches the draft, as
+// one chunk each once the response arrives.
+const generateResponse = (
+  provider: LLMProviderInterface,
+  request: ProviderRequest,
+  hooks: StreamedCalls | undefined,
+  started: StreamedCall[],
+  draft: AttemptDraft | undefined,
+) =>
+  Effect.gen(function* () {
+    const generated = yield* Effect.tryPromise({
+      try: (scoped) =>
+        provider.generate({
+          ...request,
+          signal: request.signal === undefined ? scoped : AbortSignal.any([request.signal, scoped]),
+        }),
+      catch: (cause) => failureOf(cause, provider),
+    })
+    const response: ModelResponse = {
+      content: generated.content ?? null,
+      reasoning: generated.reasoning ?? null,
+      reasoningDetails: generated.reasoningDetails,
+      calls: new Map(),
+      images: new Set((generated.images ?? []).map((_, index) => index)),
+      providerTools: 0,
+      providerToolResults: [],
+      finish: { finishReason: generated.finishReason, usage: generated.usage },
+      responseId: responseIdOf(generated.metadata),
+      draft,
+    }
+    const ids = new Set<string>()
+    for (const result of generated.providerTools ?? []) {
+      recordProviderTool(response, ids, result)
+    }
+    generatedCalls(response, generated)
+    if (generated.finishReason === "error") {
+      return yield* new ProviderFailure({
+        message: "The provider finished the response with an error",
+        code: "unknown",
+        origin: `provider:${provider.name}`,
+      })
+    }
+    if (draft !== undefined && response.reasoning) {
+      yield* draft.delta("reasoning_chunk", response.reasoning)
+    }
+    if (draft !== undefined && response.content) {
+      yield* draft.delta("message_chunk", response.content)
+    }
+    for (const call of response.calls.values()) {
+      started.push(call)
+      const argument = hooks?.progressArgument(call.name)
+      const progress = argument === undefined ? undefined : call.arguments?.[argument]
+      yield* hooks?.started(call, typeof progress === "string" ? progress : undefined) ?? Effect.void
+    }
+    return { ...response, finish: { finishReason: generated.finishReason, usage: generated.usage } }
+  })
+
 export interface ModelCall {
   readonly step: number
   readonly attempt: number
@@ -450,6 +543,9 @@ export interface CallContext<R = never> {
   readonly streamed?: StreamedCalls
   // Client API design note rule 36: opens one attempt's draft, undefined while no server serves the thread.
   readonly draft?: Effect.Effect<AttemptDraft | undefined, never, R>
+  // Rule 8: false sends the request through generate.
+  readonly streaming?: boolean
+  readonly attempts?: AttemptLog
 }
 
 const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"]) => {
@@ -467,7 +563,12 @@ const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"
 }
 
 // getResponseMetadata runs beside the loop. The execution joins the fiber before it settles.
-const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary, log: ModelCall) => {
+const fetchMetadata = (
+  provider: LLMProviderInterface,
+  summary: ResponseSummary,
+  log: ModelCall,
+  sink: AttemptSink | undefined,
+) => {
   const getResponseMetadata = provider.getResponseMetadata?.bind(provider)
   if (getResponseMetadata === undefined) {
     return Effect.void
@@ -489,24 +590,37 @@ const fetchMetadata = (provider: LLMProviderInterface, summary: ResponseSummary,
         }
       },
     }),
+    Effect.andThen(Effect.suspend(() => sink?.metadata(log) ?? Effect.void)),
   )
+}
+
+// Rule 11: what records one attempt durably. begin runs before the request is sent, and the first settle wins.
+export interface AttemptSink {
+  readonly settle: (log: ModelCall, response: ModelResponse | undefined) => Effect.Effect<void>
+  readonly metadata: (log: ModelCall) => Effect.Effect<void>
+}
+
+export interface AttemptLog {
+  readonly begin: (log: ModelCall, provider: LLMProviderInterface) => Effect.Effect<AttemptSink>
 }
 
 // One request to the provider, under its attempt's draft. An accepted response flushes the draft's redactors, so every
 // chunk precedes the stored record (rule 39).
 const attemptOnce = (
-  context: Pick<CallContext<never>, "streamed" | "scope" | "pending" | "toolChoice">,
+  context: Pick<CallContext<never>, "streamed" | "scope" | "pending" | "toolChoice" | "streaming">,
   provider: LLMProviderInterface,
   request: ProviderRequest,
   log: ModelCall,
   attempt: number,
   draft: AttemptDraft | undefined,
+  sink: AttemptSink | undefined,
 ) =>
   Effect.gen(function* () {
     const started: StreamedCall[] = []
     const abandon = () =>
       started.length === 0 || context.streamed === undefined ? Effect.void : context.streamed.abandoned(started)
-    const response = yield* streamResponse(provider, request, context.streamed, started, draft).pipe(
+    const respond = context.streaming === false ? generateResponse : streamResponse
+    const response = yield* respond(provider, request, context.streamed, started, draft).pipe(
       Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
         Effect.gen(function* () {
@@ -519,6 +633,7 @@ const attemptOnce = (
             ...(origin === undefined ? {} : { origin }),
             ...(upstream === undefined ? {} : { upstream }),
           }
+          yield* sink?.settle(log, undefined) ?? Effect.void
         }),
       ),
     )
@@ -541,17 +656,31 @@ const attemptOnce = (
         totalTokens: finish.usage.totalTokens,
       },
     }
-    const metadata = fetchMetadata(provider, summary, log)
+    const metadata = fetchMetadata(provider, summary, log, sink)
     context.pending.push(yield* context.scope ? Effect.forkIn(metadata, context.scope) : Effect.forkChild(metadata))
     const rejected = violation(response, context.toolChoice)
     if (rejected === undefined) {
       yield* draft?.flush ?? Effect.void
+      yield* sink?.settle(log, response) ?? Effect.void
       return response
     }
     log.rejected = rejected
+    yield* sink?.settle(log, response) ?? Effect.void
     yield* abandon()
     return yield* new ResponseRejected({ message: `${rejected} after ${attempt} requests` })
   })
+
+// An attempt cut off before it settled ends as an error, so its row never stays running.
+// The sink settles once, so this is a no-op after the attempt settled.
+const interrupted = (log: ModelCall, sink: AttemptSink | undefined) => {
+  if (sink === undefined) {
+    return Effect.void
+  }
+  if (log.error === undefined && log.rejected === undefined) {
+    log.error = { message: "The attempt was interrupted before it settled", code: "unknown" }
+  }
+  return sink.settle(log, undefined)
+}
 
 export const callModel = Effect.fn("callModel")(function* <R>(context: CallContext<R>, request: ProviderRequest) {
   const requestOnce = Effect.gen(function* () {
@@ -566,10 +695,13 @@ export const callModel = Effect.fn("callModel")(function* <R>(context: CallConte
     }
     const log: ModelCall = { step: context.step, attempt, model: request.model }
     context.calls.push(log)
+    // Rule 11: the attempt's row commits before the request goes out.
+    const sink = context.attempts && (yield* context.attempts.begin(log, provider))
     const draft = context.draft && (yield* context.draft)
     // Rule 36: a failed, rejected, or interrupted attempt ends its draft failed, and a retry opens its own.
-    return yield* attemptOnce(context, provider, request, log, attempt, draft).pipe(
+    return yield* attemptOnce(context, provider, request, log, attempt, draft, sink).pipe(
       Effect.onError(() => draft?.fail ?? Effect.void),
+      Effect.onInterrupt(() => interrupted(log, sink)),
     )
   })
   const policy = Schedule.exponential(500).pipe(
