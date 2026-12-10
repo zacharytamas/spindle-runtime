@@ -7,7 +7,13 @@ import {
   MAX_ACTIVE_WORKERS,
   MAX_MEMORY_LIMIT_BYTES,
 } from "#runtime/execution/code-protocol.ts"
-import type { CodeWorkerPool, CodeWorkerRun, RunReply, RunRequest } from "#runtime/execution/code-protocol.ts"
+import type {
+  CodeWorkerPool,
+  CodeWorkerRun,
+  RunExecute,
+  RunReply,
+  RunRequest,
+} from "#runtime/execution/code-protocol.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { InvalidArguments } from "#runtime/store/model.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
@@ -72,25 +78,61 @@ const moduleKey = (key: string) =>
   pathSafe(key) &&
   everyIndex(key.slice(2).split("/"), (part) => part !== "" && part !== "." && part !== "..")
 
-const checkImports = (value: unknown) => {
-  for (const [key, exports] of Object.entries(record(value, "imports"))) {
-    if (!bareSpecifier(key)) {
-      refuse(`imports key ${key} must be a bare module specifier`)
+// M6-2 carries plain data into the sandbox: primitives, arrays, and plain objects without a cycle. Each value is copied
+// once here, so a getter runs at admission and the Worker gets a snapshot.
+const plainData = (value: unknown, path: string, ancestors: Set<object>): unknown => {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+    return typeof value === "symbol" || typeof value === "bigint" ? refuse(`${path} must be plain data`) : value
+  }
+  if (ancestors.has(value)) {
+    return refuse(`${path} must be plain data without a cycle`)
+  }
+  if (typeof value === "function" || !isPlain(value)) {
+    return refuse(`${path} must be plain data`)
+  }
+  ancestors.add(value)
+  try {
+    if (!Array.isArray(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, member]) => [key, plainData(member, `${path}.${key}`, ancestors)]),
+      )
     }
-    record(exports, `imports.${key}`)
+    const copy: unknown[] = []
+    copy.length = value.length
+    for (const index of value.keys()) {
+      if (Object.hasOwn(value, index)) {
+        copy[index] = plainData(value[index], `${path}[${index}]`, ancestors)
+      }
+    }
+    return copy
+  } finally {
+    ancestors.delete(value)
   }
 }
 
+const checkImports = (value: unknown) =>
+  Object.fromEntries(
+    Object.entries(record(value, "imports")).map(([key, exports]) => {
+      if (!bareSpecifier(key)) {
+        refuse(`imports key ${key} must be a bare module specifier`)
+      }
+      return [key, plainData(record(exports, `imports.${key}`), `imports.${key}`, new Set()) as Record<string, unknown>]
+    }),
+  )
+
 const checkModules = (value: unknown, filename: string) => {
   const entry = `./${filename.replace(/^\.\//u, "")}`
+  const modules: Record<string, string> = {}
   for (const [key, source] of Object.entries(record(value, "modules"))) {
     if (!moduleKey(key) || key === entry) {
       refuse(`modules key ${key} must be a ./ path inside the module graph that is not the entry file`)
     }
     if (typeof source !== "string") {
-      refuse(`modules.${key} must be a string of source`)
+      return refuse(`modules.${key} must be a string of source`)
     }
+    modules[key] = source
   }
+  return modules
 }
 
 const checkGlobals = (value: unknown) => {
@@ -103,16 +145,19 @@ const checkGlobals = (value: unknown) => {
   return globals
 }
 
-const checkExecute = (value: unknown) => {
+const checkExecute = (value: unknown): RunExecute => {
+  if (value === undefined) {
+    return { fn: "default", args: [] }
+  }
   const execute = fields(record(value, "execute"), EXECUTE_KEYS, "execute")
-  const fn = execute.get("fn")
-  const args = execute.get("args")
-  if (fn !== undefined && (typeof fn !== "string" || fn === "")) {
-    refuse("execute.fn must be a non-empty string")
+  const { fn = "default", args = [] } = Object.fromEntries(execute)
+  if (typeof fn !== "string" || fn === "") {
+    return refuse("execute.fn must be a non-empty string")
   }
-  if (args !== undefined && !Array.isArray(args)) {
-    refuse("execute.args must be an array")
+  if (!Array.isArray(args)) {
+    return refuse("execute.args must be an array")
   }
+  return { fn, args: plainData(args, "execute.args", new Set()) as unknown[] }
 }
 
 const checkFilename = (value: unknown) => {
@@ -135,7 +180,14 @@ const checkMemory = (value: unknown) => {
 
 const checkOptions = (options: unknown): Omit<RunRequest, "source" | "ctrl"> => {
   if (options === undefined) {
-    return { language: "typescript", filename: "<runCode>", memoryLimitBytes: DEFAULT_MEMORY_LIMIT_BYTES }
+    return {
+      language: "typescript",
+      filename: "<runCode>",
+      memoryLimitBytes: DEFAULT_MEMORY_LIMIT_BYTES,
+      imports: {},
+      modules: {},
+      execute: checkExecute(undefined),
+    }
   }
   const read = fields(record(options, "options"), OPTION_KEYS, "options")
   const raw = read.get("language")
@@ -148,20 +200,14 @@ const checkOptions = (options: unknown): Omit<RunRequest, "source" | "ctrl"> => 
   if (report !== undefined && typeof report !== "function") {
     refuse("report must be a function")
   }
-  for (const [key, check] of [
-    ["imports", checkImports],
-    ["modules", (value: unknown) => checkModules(value, filename)],
-    ["execute", checkExecute],
-  ] as const) {
-    if (read.get(key) !== undefined) {
-      check(read.get(key))
-    }
-  }
+  const imports = read.get("imports") === undefined ? {} : checkImports(read.get("imports"))
+  const modules = read.get("modules") === undefined ? {} : checkModules(read.get("modules"), filename)
+  const execute = checkExecute(read.get("execute"))
   const globals = read.get("globals") === undefined ? undefined : checkGlobals(read.get("globals"))
   if (report !== undefined && globals !== undefined && Object.hasOwn(globals, "report")) {
     refuse("report and globals.report cannot both be given")
   }
-  return { language, filename, memoryLimitBytes: checkMemory(read.get("memoryLimitBytes")) }
+  return { language, filename, memoryLimitBytes: checkMemory(read.get("memoryLimitBytes")), imports, modules, execute }
 }
 
 // Code execution design note rule 6: checks the source and the options in the call, before a Worker or a listener is
