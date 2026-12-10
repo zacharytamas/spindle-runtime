@@ -59,9 +59,6 @@ export const refusingLease = <A, E, R>(sql: SqlClient, write: Effect.Effect<A, E
 export const leasedElsewhere = (sql: SqlClient, own: ReadonlySet<string>) =>
   Effect.map(liveLease(sql, own), (lease) => lease !== undefined)
 
-// Rule 1: serve finds no live lease and no live holder of another process before it writes its holder. A holder row
-// with this process's pid outlived its writer, as recovery reads it (thread ownership, M1c-4 decision 2), because serve
-// registers no holder before this check.
 const refuseHolders = (sql: SqlClient) =>
   Effect.gen(function* () {
     for (const { pid } of yield* sql<{ pid: number }>`SELECT DISTINCT pid FROM holders`) {
@@ -71,6 +68,9 @@ const refuseHolders = (sql: SqlClient) =>
     }
   })
 
+// Rule 1: serve finds no live lease and no live holder of another process before it writes its holder. A holder row
+// with this process's pid outlived its writer, as recovery reads it (thread ownership, M1c-4 decision 2), because serve
+// registers no holder before this check.
 export const refuseServe = (sql: SqlClient) => Effect.andThen(refuseLease(sql), refuseHolders(sql))
 
 // M4-26: serve reads the same refusal when it opens its file, before the open switches the journal mode, moves an older
