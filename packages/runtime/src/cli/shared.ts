@@ -303,7 +303,51 @@ export const deliveryFlags = {
     Flag.withDescription("Seconds one hook call may run before the run goes on without it. The default is 30."),
     Flag.optional,
   ),
+  providerOptions: Flag.String("provider-options").pipe(
+    Flag.withDescription("A JSON object of provider options for this send, over the model's and the prompt's"),
+    Flag.optional,
+  ),
+  providerOption: Flag.String("provider-option").pipe(
+    Flag.withDescription("One provider option as KEY=JSON, over --provider-options. Repeat for more keys."),
+    Flag.atLeast(0),
+  ),
 }
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value)
+
+const parsedJson = (text: string): { readonly value: unknown } | undefined => {
+  try {
+    return { value: JSON.parse(text) }
+  } catch {
+    return undefined
+  }
+}
+
+// Rule 9: the request tier of providerOptions. Each value is plain JSON, and the flag text is never echoed, because
+// it may hold a credential.
+export const requestProviderOptions = Effect.fnUntraced(function* (
+  json: Option.Option<string>,
+  pairs: readonly string[],
+) {
+  if (Option.isNone(json) && pairs.length === 0) {
+    return undefined
+  }
+  const base = Option.isSome(json) ? parsedJson(json.value) : { value: {} }
+  if (base === undefined || !isPlainObject(base.value)) {
+    return yield* fail("--provider-options must be a JSON object")
+  }
+  const options: Record<string, unknown> = { ...base.value }
+  for (const [index, pair] of pairs.entries()) {
+    const at = pair.indexOf("=")
+    const value = at > 0 ? parsedJson(pair.slice(at + 1)) : undefined
+    if (value === undefined) {
+      return yield* fail(`--provider-option ${index + 1} must be KEY=JSON`)
+    }
+    options[pair.slice(0, at)] = value.value
+  }
+  return options
+})
 
 const toolTimeoutFor = Effect.fnUntraced(function* (values: readonly string[], echo: boolean) {
   if (values.length === 0) {

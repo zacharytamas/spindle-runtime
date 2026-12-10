@@ -2,21 +2,35 @@ import type { LLMProviderInterface } from "@standardagents/spec"
 import { Console, Duration, Effect, Function, Logger } from "effect"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import type { RootFacts } from "#runtime/store/model.ts"
 
 // Server rule 23 and design note rules C2 and C3: a tree's execution settings live on its root, stored by the human send
 // that sets them, so they outlive the process that set them. Every claim reads them as it commits.
-const DURABLE = ["stepCap", "turnCap", "retries", "toolLimits", "hookLimit"] as const
+// M7 rule 9: a send's request options outlive it too, so a claim after a restart sends what the send asked for.
+const DURABLE = [
+  "stepCap",
+  "turnCap",
+  "retries",
+  "toolLimits",
+  "hookLimit",
+  "providerOptions",
+  "responseFormat",
+] as const
 type Durable = Pick<ExecutionOptions, (typeof DURABLE)[number]>
 
 // What a send stores: its settings that a process can read back, and the token of a local provider it installed. A
-// provider, callbacks, loggers, and secrets stay in the process that holds them.
+// provider, callbacks, loggers, and secrets stay in the process that holds them. A request option is stored as plain
+// JSON with every known secret value redacted.
 const storedSettings = (settings: ExecutionOptions, local: string | undefined) => {
   const stored: Record<string, unknown> = {}
+  const redact = settings.secrets?.size ? redactor(settings.secrets) : undefined
   for (const key of DURABLE) {
-    if (settings[key] !== undefined) {
-      stored[key] = settings[key]
+    const value = settings[key]
+    if (value !== undefined) {
+      stored[key] =
+        redact && (key === "providerOptions" || key === "responseFormat") ? mapStrings(value, redact, redact) : value
     }
   }
   return JSON.stringify(local === undefined ? stored : { ...stored, local })

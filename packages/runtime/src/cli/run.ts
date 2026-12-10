@@ -12,6 +12,7 @@ import {
   note,
   plural,
   printsEvent,
+  requestProviderOptions,
   requestText,
   toolCallLine,
   withOutput,
@@ -110,6 +111,8 @@ interface DeliveryArgs {
   readonly loadTimeout: number
   readonly toolTimeout: readonly string[]
   readonly hookTimeout: Option.Option<number>
+  readonly providerOptions: Option.Option<string>
+  readonly providerOption: readonly string[]
 }
 
 type Target = { readonly agent: string } | { readonly thread: string }
@@ -130,8 +133,10 @@ const deliverTo = (
     const supervisor = yield* ThreadSupervisor
     let named = "thread" in target ? target.thread : undefined
     let stopped = false
+    const providerOptions = yield* requestProviderOptions(args.providerOptions, args.providerOption)
     const send = (threadId: string) =>
       supervisor.send(threadId, args.message, {
+        ...(providerOptions && { providerOptions }),
         onWaiting: (holder) =>
           holder.kind === "remote"
             ? identify(`thread ${threadId} is running in process ${holder.pid}, so the message waits in its queue`)
