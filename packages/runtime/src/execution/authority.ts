@@ -1,6 +1,7 @@
 import type { NamespaceContext } from "@standardagents/spec"
 import { Effect } from "effect"
 import { classify } from "#runtime/execution/call-context.ts"
+import type { Callback } from "#runtime/execution/callback.ts"
 import type { HookCall } from "#runtime/execution/hooks.ts"
 import type { FunctionTool, Loaded } from "#runtime/execution/turn.ts"
 import { namespaceOf } from "#runtime/registry/definition.ts"
@@ -32,6 +33,8 @@ export interface CrossingSource {
   readonly deadlineNanos?: bigint | undefined
   // Rule C27: the source's write call.
   readonly writeCall?: WriteCall | undefined
+  // Code execution rule 19: callbacks whose lifetime bounds the crossing source's handles.
+  readonly callbacks?: readonly (Callback | undefined)[] | undefined
   // Rule C29: the execution the source's code runs in, which the source's link carries.
   readonly run?: LinkRun | undefined
 }
@@ -71,13 +74,18 @@ export class Authority {
   readonly #writeCall: WriteCall | undefined
   // Rule C19: the target's termination as cross read it.
   readonly #terminated: number | null
+  readonly #callbacks: readonly Callback[]
 
   private constructor(
     target: Thread,
     chain: Chain,
     secrets: Set<string>,
     writer: HandleWriter,
-    facts: { readonly deadline: bigint | undefined; readonly writeCall: WriteCall | undefined },
+    facts: {
+      readonly deadline: bigint | undefined
+      readonly writeCall: WriteCall | undefined
+      readonly callbacks: readonly Callback[]
+    },
   ) {
     this.#target = target
     this.#chain = chain
@@ -86,6 +94,7 @@ export class Authority {
     this.#deadline = facts.deadline
     this.#writeCall = facts.writeCall
     this.#terminated = target.terminated
+    this.#callbacks = facts.callbacks
   }
 
   get target() {
@@ -116,6 +125,10 @@ export class Authority {
     return this.#terminated
   }
 
+  get callbacks() {
+    return this.#callbacks
+  }
+
   // Rule C4, the one builder. The new chain is the source's chain followed by the source's own link. Rule C39: the
   // authority holds no fact that a call changes, so each call's gate reads the identities its checks classify with.
   static readonly cross = Effect.fnUntraced(function* (source: CrossingSource, target: Thread) {
@@ -140,10 +153,13 @@ export class Authority {
       tool: source.caller,
       names: source.names,
     }
-    // Rules C26 and C27: a handle of a handle keeps the deadline and the write call of the code that holds the first.
+    // Rules C26 and C27: a handle of a handle keeps the deadline, write call, and callbacks of the code that holds the first.
+    const callbacks = outer
+      ? outer.callbacks
+      : (source.callbacks ?? []).filter((callback): callback is Callback => callback !== undefined)
     const facts = outer
-      ? { deadline: outer.deadline, writeCall: outer.writeCall }
-      : { deadline: source.deadlineNanos, writeCall: source.writeCall }
+      ? { deadline: outer.deadline, writeCall: outer.writeCall, callbacks }
+      : { deadline: source.deadlineNanos, writeCall: source.writeCall, callbacks }
     return new Authority(target, chain, secrets, writer, facts)
   })
 }

@@ -54,7 +54,7 @@ export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
   flows: ReadonlyMap<string, Flow>,
-  codeRuns: Quiescing,
+  codeRuns: Quiescing & { readonly forget?: (threadIds: readonly string[]) => void },
 ) => {
   const locked = makeDeletionLocks()
   const bounded = <A, E, R, L>(effect: Effect.Effect<A, E, R>, deadline: Deadline<L> | undefined) =>
@@ -92,6 +92,10 @@ export const deleteTree = (
     markForDeletion: <L = never>(threadId: string, options: DeletionOptions<L>) =>
       run(threadId, options, Effect.succeed),
     deleteThread: <L = never>(threadId: string, options: DeletionOptions<L>) =>
-      run(threadId, options, (members) => threadStore.purgeDeletion(threadId, members, options.deadline)),
+      run(threadId, options, (members) =>
+        Effect.tap(threadStore.purgeDeletion(threadId, members, options.deadline), () =>
+          Effect.sync(() => codeRuns.forget?.(members)),
+        ),
+      ),
   }
 }

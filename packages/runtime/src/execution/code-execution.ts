@@ -249,7 +249,10 @@ export interface CodeRuns extends Quiescing {
   readonly closed: () => boolean
   // Whether a deletion has marked the thread, so a run it starts later stops before it starts.
   readonly deleting: (threadId: string) => boolean
-  readonly dispose: () => void
+  // Reads whether a thread is currently marked for deletion or already purged across restarts/untracked marks.
+  readonly isMarked: (threadId: string) => Promise<boolean>
+  readonly forget: (threadIds: readonly string[]) => void
+  readonly dispose: Effect.Effect<void>
 }
 
 interface Tracked {
@@ -258,14 +261,15 @@ interface Tracked {
 }
 
 // Rules 19 and 20: a supervisor's live runs and its Worker pool, which loads with the first run. Disposing ends every
-// run and every Worker. Quiescing a set of threads stops their runs and waits until each has settled and its Worker
-// has left its slot; the threads stay marked, so a deadline that ends the wait leaves a retry the same runs.
-export const makeCodeRuns = (): CodeRuns => {
+// run and every Worker and waits until their Workers leave their slots. Quiescing a set of threads stops their runs
+// and waits until each has settled and its Worker has left its slot; the threads stay marked until purge, so a deadline
+// that ends the wait leaves a retry the same runs.
+export const makeCodeRuns = (
+  isMarked: (threadId: string) => Promise<boolean> = () => Promise.resolve(false),
+): CodeRuns => {
   let pool: Promise<CodeWorkerPool> | undefined
   let closed = false
   const live = new Map<string, Set<Tracked>>()
-  // shortcut: a deleted thread's id stays here for the supervisor's life, a few bytes per deletion; prune it on purge
-  // if a long-lived server deletes millions of threads.
   const deleting = new Set<string>()
   const stopAll = (entries: Iterable<Tracked>, reason: string) => {
     for (const entry of [...entries]) {
@@ -298,11 +302,19 @@ export const makeCodeRuns = (): CodeRuns => {
     },
     closed: () => closed,
     deleting: (threadId) => deleting.has(threadId),
+    isMarked,
+    forget: (threadIds) => {
+      for (const threadId of threadIds) {
+        deleting.delete(threadId)
+      }
+    },
     quiesce: (threadIds) =>
       Effect.suspend(() => {
-        const waits: Effect.Effect<void>[] = []
         for (const threadId of threadIds) {
           deleting.add(threadId)
+        }
+        const waits: Effect.Effect<void>[] = []
+        for (const threadId of threadIds) {
           const entries = live.get(threadId)
           if (entries) {
             for (const entry of entries) {
@@ -313,13 +325,21 @@ export const makeCodeRuns = (): CodeRuns => {
         }
         return Effect.all(waits, { concurrency: "unbounded", discard: true })
       }),
-    dispose: () => {
+    dispose: Effect.suspend(() => {
       closed = true
+      const waits: Effect.Effect<void>[] = []
       for (const entries of [...live.values()]) {
+        for (const entry of entries) {
+          waits.push(entry.freed.await)
+        }
         stopAll(entries, "Spindle is shutting down")
       }
-      void pool?.then((ready) => ready.dispose(), Function.constVoid)
-    },
+      const current = pool
+      if (current) {
+        waits.push(Effect.promise(() => current.then((ready) => ready.dispose(), Function.constVoid)))
+      }
+      return Effect.all(waits, { concurrency: "unbounded", discard: true })
+    }),
   }
 }
 
@@ -328,6 +348,7 @@ export const makeCodeRuns = (): CodeRuns => {
 // reached through, and its thread's deletion.
 interface CodeOwner {
   readonly threadId: string
+  readonly deleting?: boolean | undefined
   readonly callbacks: readonly (Callback | undefined)[]
   readonly signal?: AbortSignal | undefined
   readonly chain?: Chain | undefined
@@ -355,8 +376,13 @@ const refusal = (runs: CodeRuns, owner: CodeOwner) => {
   if (runs.closed()) {
     return "Spindle is shutting down"
   }
-  if (runs.deleting(owner.threadId)) {
+  if (owner.deleting || runs.deleting(owner.threadId)) {
     return "The thread is being deleted"
+  }
+  for (const callback of owner.callbacks) {
+    if (callback && (callback.finished || callback.pastDeadline || callback.signal?.aborted)) {
+      return "The call that started this run ended"
+    }
   }
   if (owner.signal?.aborted) {
     return "The execution that started this run was aborted"
@@ -426,6 +452,13 @@ const startRun = (
       if (late !== undefined) {
         terminate(late)
       }
+      if (result === undefined && (await runs.isMarked(owner.threadId))) {
+        terminate("The thread is being deleted")
+      }
+      const after = refusal(runs, owner)
+      if (result === undefined && after !== undefined) {
+        terminate(after)
+      }
       if (result === undefined) {
         worker = pool.start(request, settle, host.receive)
         if (worker === undefined) {
@@ -438,7 +471,9 @@ const startRun = (
       settle({ status: "error", error: { name: "Error", message: describeCause(error) } })
     }
   }
-  void dispatch()
+  if (result === undefined) {
+    void dispatch()
+  }
   return {
     get running() {
       return result === undefined

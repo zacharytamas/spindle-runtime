@@ -95,11 +95,16 @@ export class Callback {
       listener()
       return Function.constVoid
     }
+    let active = true
     const unsubscribe = () => {
+      active = false
       this.#ends.delete(end)
       signal?.removeEventListener("abort", end)
     }
     const end = () => {
+      if (!active) {
+        return
+      }
       unsubscribe()
       listener()
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
 import type { CodeExecution, ThreadState } from "@standardagents/spec"
-import { Effect, ManagedRuntime } from "effect"
+import { Clock, Effect, ManagedRuntime } from "effect"
 import { vi } from "vitest"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
@@ -15,6 +15,7 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { freshState } from "#runtime/test/execution/code-fixtures.ts"
 import { childHandle, results, row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const runtime = () => ManagedRuntime.make(treeSetup().layer)
 const streams = { quiesce: () => Effect.void }
@@ -217,6 +218,97 @@ describe("runCode deletion", () => {
       await rt.dispose()
     }
   })
+
+  it.effect("blocks runCode after reopen on a durably marked thread", () =>
+    withDatabaseFile((filename) =>
+      Effect.promise(async () => {
+        const open = () => ManagedRuntime.make(makeLayer(treeSetup().setup, { filename }))
+        let rt = open()
+        let threadId = ""
+        try {
+          const state = await rt.runPromise(freshState)
+          threadId = state.threadId
+          const supervisor = await rt.runPromise(ThreadSupervisor)
+          await rt.runPromise(supervisor.markForDeletion(threadId, { streams }))
+        } finally {
+          await rt.dispose()
+        }
+        rt = open()
+        try {
+          const supervisor = await rt.runPromise(ThreadSupervisor)
+          const pool = await supervisor.control(threadId).code.pool()
+          const dispatch = vi.spyOn(pool, "start")
+          try {
+            const reopened = await rt.runPromise(stateAtRest(threadId))
+            const entered = vi.fn<() => void>()
+            await expect(startStatus(reopened, entered)).resolves.toBe("terminated")
+            expect(entered).not.toHaveBeenCalled()
+            expect(dispatch).not.toHaveBeenCalled()
+            await rt.runPromise(remove(threadId))
+          } finally {
+            dispatch.mockRestore()
+          }
+        } finally {
+          await rt.dispose()
+        }
+      }),
+    ),
+  )
+
+  it("blocks pre-existing handles after an interrupted mark and forgets purged ids", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      const store = await rt.runPromise(ThreadStore)
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      const { code } = supervisor.control(state.threadId)
+      const pool = await code.pool()
+      const { markDeletion } = store
+      const interrupt = vi
+        .spyOn(store, "markDeletion")
+        .mockImplementation((...args) => markDeletion(...args).pipe(Effect.andThen(Effect.interrupt)))
+      try {
+        await rt.runPromise(supervisor.deleteThread(state.threadId, { streams })).catch(() => undefined)
+      } finally {
+        interrupt.mockRestore()
+      }
+      expect(code.deleting(state.threadId)).toBe(false)
+      const entered = vi.fn<() => void>()
+      await expect(startStatus(state, entered)).resolves.toBe("terminated")
+      expect(entered).not.toHaveBeenCalled()
+      await rt.runPromise(remove(state.threadId))
+      expect(code.deleting(state.threadId)).toBe(false)
+      const dispatch = vi.spyOn(pool, "start")
+      try {
+        await expect(startStatus(state, entered)).resolves.toBe("terminated")
+        expect(dispatch).not.toHaveBeenCalled()
+      } finally {
+        dispatch.mockRestore()
+      }
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it("waits on disposal until active sandboxes settle and vacate their Worker slots", async () => {
+    const rt = runtime()
+    const state = await rt.runPromise(freshState)
+    const supervisor = await rt.runPromise(ThreadSupervisor)
+    const pool = await supervisor.control(state.threadId).code.pool()
+    const held = heldRun(state)
+    try {
+      await ready(held.entered)
+      expect(pool.active()).toBe(1)
+      await rt.dispose()
+      expect(held.run.running).toBe(false)
+      expect(pool.active()).toBe(0)
+      await expect(held.run).resolves.toMatchObject({ status: "terminated" })
+    } finally {
+      held.run.terminate()
+      held.release()
+      await rt.dispose()
+    }
+  })
 })
 
 describe("Callback.onEnd", () => {
@@ -274,6 +366,31 @@ describe("Callback.onEnd", () => {
     cb.expire()
     expect(listener).not.toHaveBeenCalled()
   })
+
+  it.each(["abort", "unsubscribe"] as const)(
+    "handles re-entrant sibling %s during completion without double-firing or leaking",
+    async (edge) => {
+      const controller = new AbortController()
+      const cb = new Callback(undefined, controller.signal)
+      const second = vi.fn<() => void>()
+      let unsubscribe: () => void = () => {}
+      cb.onEnd(() => {
+        if (edge === "abort") {
+          controller.abort()
+        } else {
+          unsubscribe()
+        }
+      })
+      unsubscribe = cb.onEnd(second)
+      try {
+        await cb.invoke(() => undefined)
+        controller.abort()
+        expect(second).toHaveBeenCalledTimes(edge === "abort" ? 1 : 0)
+      } finally {
+        unsubscribe()
+      }
+    },
+  )
 })
 
 const fromChain = (signal: AbortSignal) =>
@@ -343,6 +460,73 @@ describe("runCode ownership", () => {
       await flow
     } finally {
       release.release()
+      await rt.dispose()
+    }
+  })
+
+  it.each(["return", "expire", "abort"] as const)(
+    "stops a child handle's sandbox when the parent callback ends via %s",
+    async (edge) => {
+      const rt = runtime()
+      try {
+        const controller = new AbortController()
+        const cb = new Callback(undefined, controller.signal)
+        const parent = await rt.runPromise(createThread("assistant"))
+        const child = await rt.runPromise(seedChild(parent.id))
+        const supervisor = await rt.runPromise(ThreadSupervisor)
+        const { state } = await rt.runPromise(
+          atRest(parent, supervisor.control(parent.id), { learn: true, callback: cb }),
+        )
+        const relayed = await childHandle(state, child.id)
+        const held = heldRun(relayed)
+        try {
+          await ready(held.entered)
+          if (edge === "return") {
+            await cb.invoke(() => undefined)
+          } else if (edge === "expire") {
+            cb.expire()
+          } else {
+            controller.abort()
+          }
+          held.release()
+          await expect(held.run).resolves.toMatchObject({ status: "terminated" })
+        } finally {
+          held.run.terminate()
+          held.release()
+        }
+      } finally {
+        await rt.dispose()
+      }
+    },
+  )
+
+  it("stops before pool dispatch when a monotonic callback deadline passes across runs.pool()", async () => {
+    const rt = runtime()
+    try {
+      const clock = await rt.runPromise(Clock.Clock)
+      let now = 0n
+      const cb = new Callback(1n, undefined, { ...clock, monotonicTimeNanosUnsafe: () => now })
+      const thread = await rt.runPromise(createThread("assistant"))
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      const control = supervisor.control(thread.id)
+      const { state } = await rt.runPromise(atRest(thread, control, { learn: true, callback: cb }))
+      const pool = await control.code.pool()
+      const loadPool = vi.spyOn(control.code, "pool").mockImplementationOnce(async () => {
+        now = 1n
+        return pool
+      })
+      const dispatch = vi.spyOn(pool, "start")
+      const run = state.runCode("export default 1")
+      try {
+        await expect(run).resolves.toMatchObject({ status: "terminated" })
+        expect(cb.pastDeadline).toBe(true)
+        expect(dispatch).not.toHaveBeenCalled()
+      } finally {
+        run.terminate()
+        dispatch.mockRestore()
+        loadPool.mockRestore()
+      }
+    } finally {
       await rt.dispose()
     }
   })

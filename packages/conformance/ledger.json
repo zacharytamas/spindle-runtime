@@ -1079,9 +1079,10 @@
 		"tests": [
 			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
 			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox",
-			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > allows a fresh terminated-thread handle and refuses an expired handle synchronously"
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > allows a fresh terminated-thread handle and refuses an expired handle synchronously",
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode deletion > settles the at-rest Worker before purge and leaves the pool usable"
 		],
-		"reason": "state.runCode is a ThreadState method at rest and inside a served tool, and it returns a CodeExecution handle that settles with the run's result."
+		"reason": "state.runCode is a ThreadState method at rest and inside a served tool, and it returns a CodeExecution handle that tracks running, can be terminated, and settles with the run's result."
 	},
 	"infrastructure:runtime:c15410d8": {
 		"status": "covered",
@@ -1237,8 +1238,7 @@
 		"status": "covered",
 		"milestone": "M6",
 		"tests": [
-			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > terminates a tool's sandbox when its execution's abortSignal fires",
-			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox"
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > terminates a tool's sandbox when its execution's abortSignal fires"
 		],
 		"reason": "Aborting a live execution aborts state.execution.abortSignal, and the runtime terminates the tool's in-flight run, which settles terminated."
 	},

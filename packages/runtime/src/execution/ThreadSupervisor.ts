@@ -490,8 +490,16 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
       // Code execution design note rules 19 and 20: the supervisor's sandbox runs, which its closing ends.
-      const codeRuns = makeCodeRuns()
-      yield* Effect.addFinalizer(() => Effect.sync(codeRuns.dispose))
+      const runWith = Effect.runPromiseWith(stores)
+      const codeRuns = makeCodeRuns((threadId) =>
+        runWith(
+          threadStore.getThread(threadId).pipe(
+            Effect.map((thread) => thread.deletingAt !== null),
+            Effect.catchTag("ThreadNotFound", () => Effect.succeed(true)),
+          ),
+        ),
+      )
+      yield* Effect.addFinalizer(() => codeRuns.dispose)
       const selection = claimSelection(defaults, holder.id, layerOptions.persistDefaultSettings)
       const tree = treeMethods({
         runStore,
