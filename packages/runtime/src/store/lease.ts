@@ -1,7 +1,7 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { processAlive, processId } from "#platform"
-import { nowMicros } from "#runtime/store/database.ts"
+import { nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { Holder } from "#runtime/store/model.ts"
 
 // Client API design note rules 1 to 3: the serving process's lease on its database. Every check here runs inside its
@@ -10,6 +10,37 @@ import type { Holder } from "#runtime/store/model.ts"
 
 // Rule 1: set by serve while it builds its supervisor, so that supervisor's holder takes the lease.
 export const Serving = Context.Reference<boolean>("spindle/Serving", { defaultValue: () => false })
+
+interface ServeAdmissionRequest {
+  readonly holder: Holder
+  readonly onAcquired: (release: Effect.Effect<void>) => void
+}
+
+// M4-26: set by serve when opening its database so migration, key/project checks, holder/lease admission, and
+// project binding commit in one BEGIN IMMEDIATE transaction with no post-migration refusal window.
+export const ServeAdmission = Context.Reference<ServeAdmissionRequest | undefined>("spindle/ServeAdmission", {
+  defaultValue: () => undefined,
+})
+
+// All connections in this process can observe claims held by its supervisors.
+export const localHolders = new Set<string>()
+
+// Server rule 23: a tree whose local provider was installed by a holder that has ended is held.
+export const holdScripted = (sql: SqlClient, holderId: string | null) =>
+  sql`UPDATE threads SET work_held = 1 WHERE script_holder = ${holderId}`
+
+// A deletion that fails leaves the row for observers to find dead. serve reports it (M5-2 fix round 1).
+export const releaseHolder = (sql: SqlClient, holder: Holder) =>
+  Effect.gen(function* () {
+    yield* Effect.ignore(
+      sql.withTransaction(
+        Effect.andThen(holdScripted(sql, holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
+      ),
+    )
+    if (holder.pid === processId) {
+      localHolders.delete(holder.id)
+    }
+  }).pipe(unyielding)
 
 const startedText = (micros: number) => new Date(Math.floor(micros / 1000)).toISOString()
 
@@ -73,15 +104,48 @@ const refuseHolders = (sql: SqlClient) =>
 // registers no holder before this check.
 export const refuseServe = (sql: SqlClient) => Effect.andThen(refuseLease(sql), refuseHolders(sql))
 
-// M4-26: serve reads the same refusal when it opens its file, before the open switches the journal mode, moves an older
-// migration record, migrates, or binds the project, so a refused serve writes nothing. It only reads, outside any
-// transaction, and reads only the tables the file has: one from before 0003 or 0024 lacks holders or server_lease.
-// refuseServe in acquireHolder's write transaction stays the check that decides.
+// M4-26: used both as the read-only preflight before opening a write lock (before WAL switch or migration) and as
+// the in-transaction refusal check inside admitAndMigrate's BEGIN IMMEDIATE transaction. A file from before 0003 or
+// 0024 lacks holders or server_lease, so only present tables are queried. When both exist, one UNION ALL query reads
+// server_lease and holders from the same SQLite snapshot so a concurrent serve commit never leaks DatabaseHeld before
+// ServerLeased.
+const refusePresentBoth = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    const rows = yield* sql<{ kind: "lease" | "holder"; pid: number; started_at: number | null }>`
+      SELECT 'lease' AS kind, pid, started_at FROM server_lease
+      UNION ALL
+      SELECT 'holder' AS kind, pid, NULL AS started_at FROM holders`
+    for (const row of rows) {
+      if (
+        row.kind === "lease" &&
+        row.started_at !== null &&
+        row.pid > 0 &&
+        row.pid !== processId &&
+        (yield* processAlive(row.pid))
+      ) {
+        return yield* new ServerLeased({ pid: row.pid, startedAt: row.started_at })
+      }
+    }
+    const seen = new Set<number>()
+    for (const row of rows) {
+      if (row.kind === "holder" && row.pid > 0 && row.pid !== processId && !seen.has(row.pid)) {
+        seen.add(row.pid)
+        if (yield* processAlive(row.pid)) {
+          return yield* new DatabaseHeld({ pid: row.pid })
+        }
+      }
+    }
+  })
+
 export const refuseServeIfPresent = (sql: SqlClient) =>
   Effect.gen(function* () {
     const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
       AND name IN ('server_lease', 'holders')`
     const names = new Set(tables.map((table) => table.name))
+    if (names.has("server_lease") && names.has("holders")) {
+      yield* refusePresentBoth(sql)
+      return
+    }
     if (names.has("server_lease")) {
       yield* refuseLease(sql)
     }

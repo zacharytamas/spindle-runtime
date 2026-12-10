@@ -1,7 +1,8 @@
 import { Clock, Context, Data, Effect, Layer, Schedule } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { database, marked } from "#runtime/store/database.ts"
+import { processId } from "#platform"
+import { database, marked, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
 import * as lease from "#runtime/store/lease.ts"
@@ -106,14 +107,58 @@ const moveRecord = (sql: SqlClient) =>
     }
   })
 
-// M4-8: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, and its migrations commit in one write
-// transaction, which both SQLite clients begin IMMEDIATE, so no other open runs between them and a failed migration
-// leaves the older record where it was. The migrator's own transaction nests as a savepoint.
-// M4-26: when Serving is set, recheck lease/holders inside the same BEGIN IMMEDIATE transaction before migrating.
-const moveAndMigrate = (sql: SqlClient, serving: boolean) =>
-  sql.withTransaction(
-    Effect.andThen(serving ? lease.refuseServeIfPresent(sql) : Effect.void, Effect.andThen(moveRecord(sql), migrate)),
+type ServeAdmissionValue = ReturnType<typeof lease.ServeAdmission.defaultValue>
+
+// M4-8 & M4-26: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, its migrations, the post-migration
+// key/project checks, and (under ServeAdmission) holder/lease admission and project binding all commit in one BEGIN
+// IMMEDIATE write transaction, so no other open runs between them and any refusal or failed migration rolls back cleanly
+// before walMode or scrub runs. The migrator's own transaction nests as a savepoint.
+const admitAndMigrate = (
+  sql: SqlClient,
+  serving: boolean,
+  projectRoot: string | undefined,
+  serveAdmission: ServeAdmissionValue,
+) => {
+  const work = sql.withTransaction(
+    Effect.gen(function* () {
+      if (serving) {
+        yield* lease.refuseServeIfPresent(sql)
+      }
+      yield* moveRecord(sql)
+      yield* migrate
+      yield* checkBinding(sql, "after")
+      yield* checkProject(sql, projectRoot)
+      if (serveAdmission !== undefined) {
+        yield* sql`INSERT INTO holders ${sql.insert({ ...serveAdmission.holder })}`
+        yield* lease.writeLease(sql, serveAdmission.holder)
+        if (projectRoot !== undefined) {
+          yield* bindProject(sql, projectRoot)
+        }
+      }
+    }),
   )
+  if (serveAdmission === undefined) {
+    return work
+  }
+  let released = false
+  const release = Effect.suspend(() => {
+    if (released) {
+      return Effect.void
+    }
+    released = true
+    return lease.releaseHolder(sql, serveAdmission.holder)
+  })
+  return Effect.acquireRelease(
+    Effect.gen(function* () {
+      yield* work
+      if (serveAdmission.holder.pid === processId) {
+        lease.localHolders.add(serveAdmission.holder.id)
+      }
+      serveAdmission.onAcquired(release)
+    }).pipe(unyielding),
+    () => release,
+  )
+}
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
@@ -193,15 +238,15 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
-      const serving = yield* lease.Serving
-      // M4-26: a serve another process's work refuses writes nothing to the file. Checking before walMode skips the WAL
-      // switch on an already-held DB, and rechecking inside moveAndMigrate's BEGIN IMMEDIATE closes the race before migrating.
+      const serveAdmission = yield* lease.ServeAdmission
+      const serving = (yield* lease.Serving) || serveAdmission !== undefined
+      // M4-26: a serve another process's work refuses writes nothing to the file. Checking before admitAndMigrate
+      // skips acquiring a write lock on an already-held DB, and rechecking inside admitAndMigrate's BEGIN IMMEDIATE
+      // closes the race across migration, key/project checks, holder/lease admission, and project binding.
       if (serving) {
         yield* lease.refuseServeIfPresent(sql)
       }
-      yield* moveAndMigrate(sql, serving)
-      yield* checkBinding(sql, "after")
-      yield* checkProject(sql, projectRoot)
+      yield* admitAndMigrate(sql, serving, projectRoot, serveAdmission)
       yield* walMode(sql)
       yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)

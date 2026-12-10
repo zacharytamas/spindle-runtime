@@ -2,7 +2,7 @@ import { Context, Duration, Effect, Layer, Path, Queue } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { HttpServer } from "effect/http"
 import { SqlClient } from "effect/sql/SqlClient"
-import { HttpServerLive, Terminations } from "#platform"
+import { HttpServerLive, processId, Terminations } from "#platform"
 import {
   commandRegistry,
   definitionErrors,
@@ -27,7 +27,7 @@ import { ENDPOINT_TIMEOUT_MS, MAX_BODY, requestApp } from "#runtime/server/reque
 import type { RequestOptions } from "#runtime/server/request.ts"
 import { installCapture } from "#runtime/store/capture.ts"
 import { EnvRequestTtl } from "#runtime/store/env-requests.ts"
-import { leftBehind, Serving, unsettledRuns } from "#runtime/store/lease.ts"
+import { leftBehind, ServeAdmission, unsettledRuns } from "#runtime/store/lease.ts"
 import type { Holder } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -112,26 +112,6 @@ const serving = (options: RequestOptions, listen: { readonly port: number; reado
     return HttpServer.formatAddress(Context.get(server, HttpServer.HttpServer).address)
   })
 
-// M5-2 fix round 2: the supervisor acquires its holder first, so a finalizer added right after that acquire runs after all
-// of the supervisor's other finalizers and just before the holder's release. The live lease still keeps every other
-// process out then, so a run found there is one this server did not settle, whoever settles it after the release.
-const checkingRelease = <R>(stores: Context.Context<R | RunStore | SqlClient>, unsettled: string[]) => {
-  const store = Context.get(stores, RunStore)
-  const check = (holderId: string) =>
-    unsettledRuns(Context.get(stores, SqlClient), holderId).pipe(
-      Effect.orElseSucceed(() => ["its runs could not be read"]),
-      Effect.flatMap((found) => {
-        unsettled.push(...found)
-        return Effect.void
-      }),
-    )
-  return Context.add(stores, RunStore, {
-    ...store,
-    acquireHolder: (holder: Holder, bindRoot?: string) =>
-      Effect.tap(store.acquireHolder(holder, bindRoot), () => Effect.addFinalizer(() => check(holder.id))),
-  })
-}
-
 export const serveCommand = Command.make("serve", serveFlags, (args) =>
   withOutput(({ secrets, identify }) =>
     Effect.gen(function* () {
@@ -144,17 +124,34 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         // The server's own output redacts what the registry declares. Each run it claims redacts with its own set.
         yield* learnRegistrySecrets(newSecrets(secrets))
         yield* definitionErrors(root)
-        // M4-26: the open refuses a database another process serves or runs work on before it writes anything.
+        const holder: Holder = { id: crypto.randomUUID(), pid: processId }
+        let releaseLease: Effect.Effect<void> = Effect.void
+        // M4-26: the open refuses a database another process serves or runs work on before it writes anything, and
+        // otherwise commits migration, key/project checks, holder/lease admission, and project binding in one transaction.
         const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase)).pipe(
-          Effect.provideService(Serving, true),
+          Effect.provideService(ServeAdmission, {
+            holder,
+            onAcquired: (release) => {
+              releaseLease = release
+            },
+          }),
         )
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, {
           scanScope: "database",
           persistDefaultSettings: false,
-          bindProjectRoot: root,
+          admittedHolder: holder,
         })
         const unsettled: string[] = []
+        // M5-2 fix round 2: run before releasing the server lease (LIFO order in the inner scope below). While the
+        // live lease keeps other processes from settling runs, anything still running on holder.id did not settle.
+        const checkUnsettled = unsettledRuns(Context.get(stores, SqlClient), holder.id).pipe(
+          Effect.orElseSucceed(() => ["its runs could not be read"]),
+          Effect.flatMap((found) => {
+            unsettled.push(...found)
+            return Effect.void
+          }),
+        )
         // Client API design note rule 36: every run this server claims writes its live frames to the hub.
         const streams = makeStreams(args.maxStreams, yield* projectCreateHooked)
         const live = streams.hub.sink(
@@ -162,12 +159,11 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         )
         const holderId = yield* Effect.scoped(
           Effect.gen(function* () {
-            // Client API design note rules 1 and 4: the supervisor's holder takes the lease (and binds project_root)
-            // before any control poll runs. The runs that dead holders left are settled next, before the listener answers.
-            const checked = Layer.succeedContext(checkingRelease(stores, unsettled))
-            const services = yield* Layer.build(Layer.provideMerge(supervisor, checked)).pipe(
-              Effect.provideService(Serving, true),
-            )
+            // Register releaseLease first and checkUnsettled second so LIFO finalizers run checkUnsettled after all
+            // supervisor settlements complete and just before releaseLease drops the holder and server_lease.
+            yield* Effect.addFinalizer(() => releaseLease)
+            yield* Effect.addFinalizer(() => checkUnsettled)
+            const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
             const listen = { port: args.port, host: args.host }
             const address = yield* serving(options, listen, streams).pipe(Effect.provideContext(services))
