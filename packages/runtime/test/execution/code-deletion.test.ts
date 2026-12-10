@@ -309,6 +309,44 @@ describe("runCode ownership", () => {
     }
   })
 
+  it("terminates a tool's sandbox when its execution's abortSignal fires", async () => {
+    const entered = gate()
+    const release = gate()
+    const seen = Promise.withResolvers<{ status: string; aborted: boolean }>()
+    const sandbox = defineTool({
+      description: "Hold a sandbox until the execution aborts",
+      execute: async (state: ThreadState) => {
+        const reply = await state.runCode('await hold(); export default "released"', {
+          globals: {
+            hold: () => {
+              entered.release()
+              return release.opened
+            },
+          },
+        })
+        seen.resolve({ status: reply.status, aborted: state.execution?.abortSignal.aborted === true })
+        return ok(reply.status)
+      },
+    })
+    const { layer } = treeSetup(
+      { byModel: { lead: { responses: [{ toolCalls: [{ name: "sandbox", arguments: {} }] }, { text: "done" }] } } },
+      { tools: { sandbox } },
+    )
+    const rt = ManagedRuntime.make(layer)
+    try {
+      const state = await rt.runPromise(freshState)
+      const flow = rt.runPromise(sendMessage(state.threadId, "start")).catch(() => undefined)
+      await ready(entered.opened)
+      // abortAll aborts each live execution, as a second Ctrl-C does.
+      await rt.runPromise(ThreadSupervisor.use((s) => s.abortAll(false)))
+      await expect(ready(seen.promise)).resolves.toEqual({ status: "terminated", aborted: true })
+      await flow
+    } finally {
+      release.release()
+      await rt.dispose()
+    }
+  })
+
   it("prevents a Worker from starting on an already-aborted ancestor chain", async () => {
     const rt = runtime()
     try {
