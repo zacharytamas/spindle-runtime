@@ -345,6 +345,29 @@ describe("runCode modules", () => {
       ).toThrow(expect.objectContaining({ _tag: "InvalidArguments" }))
     }),
   )
+
+  it.effect("settles an uncaught dynamic import of a broken module with that module's diagnostic", () =>
+    withCodeState(async (state) => {
+      for (const [broken, at] of [
+        ["// broken\nconst = 1\nexport default 1", { line: 2, column: 7 }],
+        ['// broken\nimport "./absent.js"\nexport default 1', { line: 2, column: 8, specifier: "./absent.js" }],
+      ] as const) {
+        const modules = { "./broken.ts": broken }
+        const result = await state.runCode('await import("./broken.ts")\nexport default 1', { modules })
+        expect(result, broken).toMatchObject({ status: "error", error: { filename: "./broken.ts", ...at } })
+        expect(diagnosticText(result.error)).not.toMatch(internalDetail)
+        const caught = await state.runCode('try { await import("./broken.ts") } catch {}\nthrow new Error("after")', {
+          modules,
+          filename: "main.ts",
+        })
+        expect(caught, broken).toMatchObject({
+          status: "error",
+          error: { message: "after", filename: "main.ts", line: 2, column: "throw new ".length + 1 },
+        })
+        expect(caught.error).not.toHaveProperty("specifier")
+      }
+    }),
+  )
 })
 
 const prelude = {

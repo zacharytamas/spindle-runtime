@@ -163,13 +163,16 @@ interface Sandbox {
   readonly limit: number
   readonly ctrl: Int32Array
   readonly graph: ModuleGraph
-  // The modules loaded so far by name, the entry's included, and the link error of each module that failed to prepare.
+  // The modules linked so far by name, the entry's included.
   readonly modules: Map<string, PreparedModule>
-  readonly refused: RunReply[]
+  // The error each refused dynamic import threw into the isolate, with the diagnostic of the module that failed to link.
+  readonly refused: { readonly thrown: QuickJSHandle; readonly error: CodeExecutionError }[]
   // The lockdown's check for a heap exhaustion. It is absent while the lockdown itself runs.
   exhausted?: QuickJSHandle
   // The export resolution EXPORTS returns.
   exports?: QuickJSHandle
+  // The isolate's own Object.is, read before any user code: this QuickJS variant exposes no handle equality.
+  same?: QuickJSHandle
   // Set when freeing the runtime could corrupt the engine's heap, so the engine is dropped whole instead.
   tainted: boolean
 }
@@ -236,10 +239,36 @@ const outOfMemory = (sandbox: Sandbox, handle: QuickJSHandle, dumped: unknown) =
   }
 }
 
+// Rule 12: a module that failed to link carries its own diagnostic, wherever the error its import threw ends up.
+const isSame = (sandbox: Sandbox, left: QuickJSHandle, right: QuickJSHandle) => {
+  const { ctx, same } = sandbox
+  if (same === undefined) {
+    return false
+  }
+  const compared = ctx.callFunction(same, ctx.undefined, left, right)
+  if (compared.error) {
+    compared.error.dispose()
+    return false
+  }
+  try {
+    return ctx.dump(compared.value) === true
+  } finally {
+    compared.value.dispose()
+  }
+}
+
+const refusedImport = (sandbox: Sandbox, handle: QuickJSHandle) =>
+  sandbox.refused.find(({ thrown }) => isSame(sandbox, thrown, handle))?.error
+
 // Rule 7: the limit is raised a little before the error is read, so reading it never fails for want of heap.
 const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
   const { ctx, rt, limit } = sandbox
   rt.setMemoryLimit(limit + INSPECTION_HEADROOM_BYTES)
+  const refused = refusedImport(sandbox, handle)
+  if (refused) {
+    handle.dispose()
+    return { status: "error", error: refused }
+  }
   let dumped: unknown
   let memory = false
   try {
@@ -285,14 +314,8 @@ const awaitTermination = (sandbox: Sandbox): RunReply => {
 
 const IN_MODULE = /in module '(?<specifier>[^']*)'/u
 
-// Rule 12: a module that failed to prepare carries its own diagnostic. Anything else QuickJS refused while linking,
-// such as a name a module graph module does not export, names the module in its message.
+// Rule 12: anything QuickJS refused while linking, such as an ambiguous export *, names the module in its message.
 const linkFailure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
-  const [refused] = sandbox.refused
-  if (refused) {
-    handle.dispose()
-    return refused
-  }
   const reply = failure(sandbox, handle)
   if (reply.status !== "error") {
     return reply
@@ -313,8 +336,9 @@ const loadModule = (sandbox: Sandbox, name: string) => {
   }
   const linked = linkModules(graph, name, source, sandbox.modules)
   if (!(linked instanceof Map)) {
-    sandbox.refused.push({ status: "link_error", error: linked })
-    return { error: new Error(linked.message) }
+    const thrown = sandbox.ctx.newError({ name: linked.name, message: linked.message })
+    sandbox.refused.push({ thrown, error: linked })
+    return { error: thrown.dup() }
   }
   for (const [path, prepared] of linked) {
     sandbox.modules.set(path, prepared)
@@ -428,6 +452,11 @@ const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
     return failure(sandbox, exported.error)
   }
   sandbox.exports = exported.value
+  const same = ctx.evalCode("Object.is", "<lockdown>")
+  if (same.error) {
+    return failure(sandbox, same.error)
+  }
+  sandbox.same = same.value
   const carrier = `${sandbox.graph.prefix}evaluating`
   installLoader(sandbox, carrier)
   ctx.setProp(ctx.global, carrier, ctx.true)
@@ -436,6 +465,17 @@ const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
     return started(sandbox, carrier) ? failure(sandbox, evaluated.error) : linkFailure(sandbox, evaluated.error)
   }
   return settleModule(sandbox, evaluated.value, execute)
+}
+
+// The handles the host kept, then the context and the runtime.
+const free = (rt: QuickJSRuntime | undefined, sandbox: Sandbox | undefined) => {
+  rt?.setMemoryLimit(-1)
+  const kept = [...(sandbox?.refused.map(({ thrown }) => thrown) ?? []), sandbox?.same, sandbox?.exports]
+  for (const handle of [...kept, sandbox?.exhausted]) {
+    handle?.dispose()
+  }
+  sandbox?.ctx.dispose()
+  rt?.dispose()
 }
 
 // Rule 2: a fresh runtime and context for each call, both disposed when it ends. A tainted run, a WebAssembly trap, or a
@@ -474,11 +514,7 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
     return reply
   }
   try {
-    rt?.setMemoryLimit(-1)
-    sandbox?.exports?.dispose()
-    sandbox?.exhausted?.dispose()
-    sandbox?.ctx.dispose()
-    rt?.dispose()
+    free(rt, sandbox)
   } catch {
     engine = await load()
   }
