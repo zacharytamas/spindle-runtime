@@ -37,7 +37,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
     typedOffset: getter(typed, "byteOffset"), typedLength: getter(typed, "byteLength"),
     viewBuffer: getter(DataView.prototype, "buffer"), viewOffset: getter(DataView.prototype, "byteOffset"),
     viewLength: getter(DataView.prototype, "byteLength"), bytesSet: Uint8Array.prototype.set,
-    resolve: Promise.resolve, then: Promise.prototype.then,
+    resolve: Promise.resolve, then: Promise.prototype.then, charCode: String.prototype.charCodeAt,
   }
   const kinds = create(null)
   for (const [View, size] of [[Int8Array, 1], [Uint8Array, 1], [Uint8ClampedArray, 1], [Int16Array, 2],
@@ -79,6 +79,20 @@ export const SANDBOX_CODEC = String.raw`(() => {
     const out = new NativeBuffer(length)
     call(intrinsics.bytesSet, new Bytes(out), new Bytes(buffer, start, length))
     return out
+  }
+  // The bytes TextEncoder writes for text: a lone surrogate becomes U+FFFD, three bytes.
+  const utf8 = (text) => {
+    let bytes = 0
+    for (let i = 0; i < text.length; i++) {
+      const unit = call(intrinsics.charCode, text, i)
+      if (unit < 0x80) bytes += 1
+      else if (unit < 0x800) bytes += 2
+      else if (unit >= 0xd800 && unit < 0xdc00 && i + 1 < text.length && (call(intrinsics.charCode, text, i + 1) & 0xfc00) === 0xdc00) {
+        bytes += 4
+        i++
+      } else bytes += 3
+    }
+    return bytes
   }
   const isIndex = (key, length) => {
     const index = +key
@@ -245,8 +259,11 @@ export const SANDBOX_CODEC = String.raw`(() => {
     state.payload[0] = encodeValue(state, value, 1)
     linkViews(state)
     const json = stringify(state.payload)
-    let total = typeof json === "string" ? json.length : 0
+    let total = 0
     for (let i = 0; i < state.buffers.length; i++) total += call(intrinsics.bufferLength, state.buffers[i])
+    // Each UTF-16 code unit is one to three UTF-8 bytes, so only text that could be too large is counted exactly.
+    const units = typeof json === "string" ? json.length : 0
+    if (total + units * 3 > MAX_BYTES) total += units > MAX_BYTES ? units : utf8(json)
     if (total > MAX_BYTES) refuse("A value larger than " + MAX_BYTES + " bytes")
     return [json, state.buffers, state.fns]
   }

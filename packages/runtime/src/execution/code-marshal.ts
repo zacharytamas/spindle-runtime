@@ -74,8 +74,32 @@ interface Encoder {
   readonly promises: number[]
   readonly views: ViewEntry[]
   readonly bridges: Bridges | undefined
-  // An estimate that never exceeds the encoded size: one per slot, plus string lengths and buffer bytes.
+  // An estimate that never exceeds the encoded size: one per slot, plus strings' UTF-8 bytes and buffer bytes.
   bytes: number
+}
+
+const ONE_BYTE = 0x80
+const TWO_BYTES = 0x8_00
+const THREE_BYTES = 0x1_00_00
+
+// The bytes TextEncoder writes for text, without allocating. A lone surrogate is its own code point here and becomes
+// U+FFFD there, three bytes either way.
+const utf8Length = (text: string) => {
+  let bytes = 0
+  for (let at = 0; at < text.length; at++) {
+    const point = text.codePointAt(at) ?? 0
+    if (point < ONE_BYTE) {
+      bytes += 1
+    } else if (point < TWO_BYTES) {
+      bytes += 2
+    } else if (point < THREE_BYTES) {
+      bytes += 3
+    } else {
+      bytes += 4
+      at++
+    }
+  }
+  return bytes
 }
 
 const count = (e: Encoder, bytes: number) => {
@@ -103,7 +127,7 @@ const encodeValue = (e: Encoder, value: unknown, depth: number): unknown => {
   count(e, 1)
   switch (typeof value) {
     case "string": {
-      count(e, value.length)
+      count(e, utf8Length(value))
       return value
     }
     case "number": {
@@ -147,7 +171,7 @@ const encodeRecord = (e: Encoder, value: object, depth: number) => {
   const node: unknown[] = ["o", Object.getPrototypeOf(value) === null ? 1 : 0]
   const index = add(e, value, node)
   for (const key of Object.keys(value)) {
-    count(e, key.length)
+    count(e, utf8Length(key))
     node.push(key, encodeValue(e, Reflect.get(value, key), depth + 1))
   }
   return index
@@ -295,9 +319,9 @@ export const encode = (value: unknown, bridges?: Bridges): Transfer => {
   return transfer
 }
 
-// The size a transfer counts against a budget: its JSON text, one byte per UTF-16 code unit, and its buffers' bytes.
+// The size a transfer counts against a budget: the UTF-8 bytes of its JSON text and its buffers' bytes.
 export const transferBytes = (transfer: Transfer) =>
-  transfer.buffers.reduce((total, buffer) => total + buffer.byteLength, transfer.json.length)
+  transfer.buffers.reduce((total, buffer) => total + buffer.byteLength, utf8Length(transfer.json))
 
 const isId = (value: unknown, length: number): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value < length

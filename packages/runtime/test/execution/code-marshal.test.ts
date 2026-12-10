@@ -409,6 +409,8 @@ describe("runCode marshaling", () => {
     ["depth", deep, `(${deep.toString()})()`],
     ["nodes", () => Array.from({ length: 100_001 }, () => ({})), "Array.from({length:100001}, () => ({}))"],
     ["bytes", () => "x".repeat(16_777_217), "'x'.repeat(16777217)"],
+    // 5,600,000 code units of three UTF-8 bytes each: under 16 MiB as UTF-16, over it as UTF-8.
+    ["UTF-8 bytes", () => "中".repeat(5_600_000), "'中'.repeat(5600000)"],
   ] as const) {
     it.effect(`enforces the ${limit} budget on admission and final results`, () =>
       withCodeState(async (state) => {

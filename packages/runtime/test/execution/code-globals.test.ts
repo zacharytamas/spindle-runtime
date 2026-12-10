@@ -224,6 +224,24 @@ describe("runCode report", () => {
       }),
     30_000,
   )
+
+  it.effect("counts report bytes as UTF-8", () =>
+    withCodeState(async (state) => {
+      // Each report is 8.7 MB as UTF-8 and 5.8 MB as UTF-16.
+      const run = state.runCode(
+        `
+        const text = "中".repeat(2900000)
+        report(text)
+        let overflow
+        try { report(text) } catch (e) { overflow = e.name }
+        export default overflow`,
+        { memoryLimitBytes: 268_435_456, report: () => {} },
+      )
+      const result = await run
+      expect([result.status, result.result]).toEqual(["success", "RangeError"])
+      expect(result.reports.map((v) => (v as string).length)).toEqual([2_900_000])
+    }),
+  )
 })
 
 describe("runCode console", () => {
@@ -283,6 +301,20 @@ describe("runCode console", () => {
         ])
       }),
     30_000,
+  )
+
+  it.effect("counts console bytes as UTF-8", () =>
+    withCodeState(async (state) => {
+      // Each log is 2.4 MB as UTF-8 and 1.6 MB as UTF-16.
+      const result = await state.runCode(
+        `const text = "中".repeat(800000)
+        console.log(text); console.log(text)
+        export default "done"`,
+        { memoryLimitBytes: 268_435_456 },
+      )
+      expect(result).toMatchObject({ status: "success", result: "done" })
+      expect(result.logs.map(({ args }) => (args[0] as string).length)).toEqual([800_000])
+    }),
   )
 
   it.effect("yields capture to an own console binding including undefined", () =>
