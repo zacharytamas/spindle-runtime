@@ -9,6 +9,7 @@ import type { MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
+import { classifiedOf } from "#runtime/store/classified.ts"
 import {
   authorize,
   crossingThreads,
@@ -29,7 +30,16 @@ import { effectRows, releaseEffects } from "#runtime/store/effects.ts"
 import { endSettled } from "#runtime/store/env-requests.ts"
 import { pendingFiles } from "#runtime/store/FileStore.ts"
 import type { PendingFile } from "#runtime/store/FileStore.ts"
-import { leasedElsewhere, refuseLease, refuseServe, Serving, writeLease } from "#runtime/store/lease.ts"
+import {
+  holdScripted,
+  leasedElsewhere,
+  localHolders,
+  refuseLease,
+  refuseServe,
+  releaseHolder,
+  Serving,
+  writeLease,
+} from "#runtime/store/lease.ts"
 import { external, FileRefused, FlowEnded, HandleExpired, originFlow, QueueEntryGone } from "#runtime/store/model.ts"
 import type {
   Claim,
@@ -70,9 +80,6 @@ type Recovery =
   | { readonly kind: "atRest"; readonly thread: Thread }
   | { readonly kind: "missingHolder"; readonly thread: Thread }
   | { readonly kind: "alive" | "recovered"; readonly thread: Thread; readonly pid: number }
-
-// All connections in this process can observe claims held by its supervisors.
-const localHolders = new Set<string>()
 
 // Client API section 15 item 2: the outcome of a run that a stop names.
 const STOPPED = { type: "settle", state: "idle", reason: "aborted_by_user" } as const
@@ -462,6 +469,10 @@ export const makeRunStore = (db: Database) => {
         return repair
       }
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
+      // M3b-4: what the tree's admissions sealed, a value rotated away since included, as effects.ts's knownAt reads it.
+      for (const value of yield* classifiedOf(sql, threadId)) {
+        secrets.add(value).add(stored(value))
+      }
       const redact = redactor(secrets)
       const message: RepairedResult = {
         role: "tool",
@@ -592,13 +603,10 @@ export const makeRunStore = (db: Database) => {
       ? Effect.succeed(true)
       : Effect.map(processAlive(pid), (alive) => !alive)
 
-  // Server rule 23: a tree whose local provider was installed by a holder that has ended is held.
-  const holdScripted = (holderId: string | null) =>
-    sql`UPDATE threads SET work_held = 1 WHERE script_holder = ${holderId}`
   const unclaimed = sql`NOT EXISTS (SELECT 1 FROM threads WHERE ${running} AND holder_id = holders.id)`
   const removeUnclaimed = (row: HolderRow) =>
     Effect.andThen(
-      holdScripted(row.holder_id),
+      holdScripted(sql, row.holder_id),
       sql`DELETE FROM holders WHERE id = ${row.holder_id} AND pid = ${row.pid} AND ${unclaimed}`,
     ).pipe(
       // A constraint can keep the row. Recovery must still release the thread, and the poll can retry deletion.
@@ -975,8 +983,7 @@ export const makeRunStore = (db: Database) => {
     }, unyielding),
 
     // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
-    // process. Under serve, that transaction also finds no live holder of another process and takes the lease, which
-    // goes with the holder row (item 5 of the M5-2 brief).
+    // process. Under serve with Serving, that transaction also finds no live holder of another process and takes the lease.
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
       (holder: Holder) =>
         Effect.flatMap(Serving, (serving) =>
@@ -995,18 +1002,7 @@ export const makeRunStore = (db: Database) => {
                 localHolders.add(holder.id)
               }
             }),
-            () =>
-              Effect.gen(function* () {
-                // A deletion that fails leaves the row for observers to find dead. serve reports it (M5-2 fix round 1).
-                yield* Effect.ignore(
-                  sql.withTransaction(
-                    Effect.andThen(holdScripted(holder.id), sql`DELETE FROM holders WHERE id = ${holder.id}`),
-                  ),
-                )
-                if (holder.pid === processId) {
-                  localHolders.delete(holder.id)
-                }
-              }),
+            () => releaseHolder(sql, holder),
           ),
         ),
       unyielding,

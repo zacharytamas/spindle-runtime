@@ -1,9 +1,11 @@
 import { Clock, Context, Data, Effect, Layer, Schedule } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
-import { database, marked } from "#runtime/store/database.ts"
+import { processId } from "#platform"
+import { database, marked, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
+import * as lease from "#runtime/store/lease.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
 import revisions from "#runtime/store/migrations/0002_revision.ts"
@@ -90,22 +92,73 @@ const migrate = Effect.suspend(() => {
   })
 })
 
-// Rule 34: before migrating, one transaction moves the record of a database an older CLI migrated. M5-2 fix round 1,
-// finding 1: it moves again from spindle_migrations, so a CLI from before the server lease cannot open a file this one
-// opened, and cannot run, serve, or recover beside a server. A record that an older CLI left empty after failing on a
-// moved database stays where it is. Of two older records, spindle_migrations is the newer one.
+// Rule 34: before migrating, the record of a database an older CLI migrated moves. M5-2 fix round 1, finding 1: it moves
+// again from spindle_migrations, so a CLI from before the server lease cannot open a file this one opened, and cannot
+// run, serve, or recover beside a server. A record that an older CLI left empty after failing on a moved database stays
+// where it is. Of two older records, spindle_migrations is the newer one.
 const moveRecord = (sql: SqlClient) =>
-  sql.withTransaction(
+  Effect.gen(function* () {
+    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
+      AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
+    const names = new Set(tables.map((table) => table.name))
+    const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
+    if (older && !names.has("spindle_schema_migrations")) {
+      yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
+    }
+  })
+
+type ServeAdmissionValue = ReturnType<typeof lease.ServeAdmission.defaultValue>
+
+// M4-8 & M4-26: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, its migrations, the post-migration
+// key/project checks, and (under ServeAdmission) holder/lease admission and project binding all commit in one BEGIN
+// IMMEDIATE write transaction, so no other open runs between them and any refusal or failed migration rolls back cleanly
+// before walMode or scrub runs. The migrator's own transaction nests as a savepoint.
+const admitAndMigrate = (
+  sql: SqlClient,
+  serving: boolean,
+  projectRoot: string | undefined,
+  serveAdmission: ServeAdmissionValue,
+) => {
+  const work = sql.withTransaction(
     Effect.gen(function* () {
-      const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
-        AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
-      const names = new Set(tables.map((table) => table.name))
-      const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
-      if (older && !names.has("spindle_schema_migrations")) {
-        yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
+      if (serving) {
+        yield* lease.refuseServeIfPresent(sql)
+      }
+      yield* moveRecord(sql)
+      yield* migrate
+      yield* checkBinding(sql, "after")
+      yield* checkProject(sql, projectRoot)
+      if (serveAdmission !== undefined) {
+        yield* sql`INSERT INTO holders ${sql.insert({ ...serveAdmission.holder })}`
+        yield* lease.writeLease(sql, serveAdmission.holder)
+        if (projectRoot !== undefined) {
+          yield* bindProject(sql, projectRoot)
+        }
       }
     }),
   )
+  if (serveAdmission === undefined) {
+    return work
+  }
+  let released = false
+  const release = Effect.suspend(() => {
+    if (released) {
+      return Effect.void
+    }
+    released = true
+    return lease.releaseHolder(sql, serveAdmission.holder)
+  })
+  return Effect.acquireRelease(
+    Effect.gen(function* () {
+      yield* work
+      if (serveAdmission.holder.pid === processId) {
+        lease.localHolders.add(serveAdmission.holder.id)
+      }
+      serveAdmission.onAcquired(release)
+    }).pipe(unyielding),
+    () => release,
+  )
+}
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
@@ -185,11 +238,16 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
+      const serveAdmission = yield* lease.ServeAdmission
+      const serving = (yield* lease.Serving) || serveAdmission !== undefined
+      // M4-26: a serve another process's work refuses writes nothing to the file. Checking before admitAndMigrate
+      // skips acquiring a write lock on an already-held DB, and rechecking inside admitAndMigrate's BEGIN IMMEDIATE
+      // closes the race across migration, key/project checks, holder/lease admission, and project binding.
+      if (serving) {
+        yield* lease.refuseServeIfPresent(sql)
+      }
+      yield* admitAndMigrate(sql, serving, projectRoot, serveAdmission)
       yield* walMode(sql)
-      yield* moveRecord(sql)
-      yield* migrate
-      yield* checkBinding(sql, "after")
-      yield* checkProject(sql, projectRoot)
       yield* scrub(sql)
       const bind = projectRoot === undefined ? Effect.void : bindProject(sql, projectRoot)
       return Context.add(stores(database(keyed(marked(sql), key))), ProjectBinding, { bind })

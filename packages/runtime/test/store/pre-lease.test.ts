@@ -78,4 +78,29 @@ describe("server lease format boundary", () => {
       }),
     ),
   )
+
+  // M4-8: the move and the migrations commit together, so a migration that fails leaves the older record where it was
+  // and creates no empty record under the new name.
+  for (const older of ["spindle_migrations", "effect_sql_migrations"]) {
+    it.effect(`M4-8 a failed migration leaves ${older} unmoved and creates no new record`, () =>
+      withDatabaseFile((db) =>
+        Effect.gen(function* () {
+          yield* raw(db, (sql) =>
+            Effect.andThen(
+              sql`CREATE TABLE ${sql(older)} (migration_id integer PRIMARY KEY NOT NULL,
+                created_at datetime NOT NULL DEFAULT current_timestamp, name VARCHAR(255) NOT NULL)`,
+              sql`CREATE TABLE threads (blocking INTEGER)`,
+            ),
+          )
+          const error = yield* Effect.flip(open(db, randomKey()))
+          expect(error.message).toBe('Migration "1_threads" failed')
+          const names = yield* raw(
+            db,
+            (sql) => sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
+          )
+          expect(names.map(({ name }) => name)).toStrictEqual([older, "threads"])
+        }),
+      ),
+    )
+  }
 })

@@ -1,5 +1,15 @@
 import { describe, expect } from "@effect/vitest"
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { SqlError, UnknownError } from "effect/sql/SqlError"
+import { vi } from "vitest"
+import { processId, SqliteLive } from "#platform"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import * as lease from "#runtime/store/lease.ts"
+import { ServeAdmission } from "#runtime/store/lease.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { keyed } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { exists, query, spindle, stored, touch, until, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   heldSend,
@@ -11,6 +21,31 @@ import {
   servingOrExited,
 } from "#runtime/test/server/lease-fixtures.ts"
 import { keyCommand, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { openPreLease } from "#runtime/test/store/pre-lease-fixture.ts"
+import { bytesOf, randomKey } from "#runtime/test/store/sealed-fixtures.ts"
+
+const wrapSql = (
+  db: string,
+  onStatement: (
+    text: string,
+    proceed: () => Effect.Effect<unknown, SqlError>,
+  ) => Effect.Effect<unknown, SqlError> | undefined,
+) =>
+  Layer.effect(
+    SqlClient,
+    Effect.map(
+      SqlClient,
+      (base) =>
+        new Proxy(base, {
+          apply(target, thisArg, argArray) {
+            const [first] = argArray
+            const text = Array.isArray(first) ? first.join("?").trim() : ""
+            const proceed = () => Reflect.apply(target, thisArg, argArray) as Effect.Effect<unknown, SqlError>
+            return onStatement(text, proceed) ?? proceed()
+          },
+        }),
+    ),
+  ).pipe(Layer.provide(SqliteLive({ filename: db, disableWAL: true })))
 
 describe("server lease admission", () => {
   leaseTest("exactly one of two simultaneous servers listens and the loser names its pid", (f) =>
@@ -40,6 +75,354 @@ describe("server lease admission", () => {
       expect(yield* stored(f.db, id)).toEqual(before)
       yield* touch(f.at("release-model"))
       expect(yield* sender.exit).toBe(0)
+    }),
+  )
+
+  // M4-26: the refusal is read before the open writes, so a file that looks as an older CLI left it stays as it was. A
+  // record one migration behind would migrate, and a full one would reach the project binding.
+  for (const behind of [false, true]) {
+    leaseTest(
+      `a refused serve leaves an older file${behind ? " one migration behind" : ""} as it was, its project unbound`,
+      (f) =>
+        Effect.gen(function* () {
+          yield* seed(f)
+          const raw = (statement: string) =>
+            SqlClient.use((sql) => sql.unsafe(statement)).pipe(
+              Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))),
+            )
+          yield* raw("PRAGMA journal_mode = DELETE")
+          yield* raw("ALTER TABLE spindle_schema_migrations RENAME TO spindle_migrations")
+          if (behind) {
+            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 31")
+          }
+          yield* raw("UPDATE binding SET project_root = NULL")
+          // The test process is alive, so its holder row is another live process's work.
+          yield* raw(`INSERT INTO holders (id, pid) VALUES ('live-holder', ${processId})`)
+          const snapshot = Effect.all(
+            {
+              journal: raw("PRAGMA journal_mode"),
+              tables: raw("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"),
+              record: raw("SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id"),
+              binding: raw("SELECT project_root FROM binding"),
+            },
+            { concurrency: 1 },
+          )
+          const before = yield* snapshot
+          expect([before.journal, before.binding]).toEqual([[{ journal_mode: "delete" }], [{ project_root: null }]])
+          const serve = yield* spindle(f.gate, serveArgs(f.db))
+          const code = yield* serve.exit
+          expect(code, serve.err.join("\n")).toBeGreaterThan(0)
+          expect(serve.err.join("\n")).toContain(`process ${processId} runs work on this database`)
+          expect(yield* snapshot).toEqual(before)
+        }),
+    )
+  }
+
+  // M4-26 (audit finding): a live holder that commits after preflight and before moveAndMigrate's BEGIN IMMEDIATE
+  // refuses before renaming spindle_migrations, migrating, switching WAL, or writing binding.project_root.
+  leaseTest("a live holder committed after preflight leaves a migration-23 file untouched on refused serve", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`PRAGMA journal_mode = DELETE`)
+      const snapshot = raw((sql) =>
+        Effect.all(
+          {
+            journal: sql`PRAGMA journal_mode`,
+            tables: sql`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
+            record: sql`SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id`,
+            binding: sql`SELECT project_root FROM binding`,
+          },
+          { concurrency: 1 },
+        ),
+      )
+      const before = yield* snapshot
+      expect([before.journal, before.record.length, before.binding]).toEqual([
+        [{ journal_mode: "delete" }],
+        23,
+        [{ project_root: null }],
+      ])
+      const realRefuse = lease.refuseServeIfPresent
+      const spy = vi
+        .spyOn(lease, "refuseServeIfPresent")
+        .mockImplementationOnce((sql) =>
+          Effect.andThen(
+            realRefuse(sql),
+            Effect.asVoid(raw((peer) => peer`INSERT INTO holders (id, pid) VALUES ('race-holder', 1)`)),
+          ),
+        )
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+      let acquired = false
+      const refusedHolder = { id: "refused-srv", pid: processId }
+      const error = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(
+            Layer.provide(sealedLayer(bytesOf(key), "/project/a"), SqliteLive({ filename: f.db, disableWAL: true })),
+          ),
+          Effect.provideService(ServeAdmission, {
+            holder: refusedHolder,
+            onAcquired: () => {
+              acquired = true
+            },
+          }),
+        ),
+      )
+      expect(error).toMatchObject({ _tag: "DatabaseHeld", pid: 1 })
+      expect(acquired).toBe(false)
+      expect(lease.localHolders.has(refusedHolder.id)).toBe(false)
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(yield* snapshot).toEqual(before)
+    }),
+  )
+
+  // M4-26: ServeAdmission migrates, acquires the lease, and binds project_root inside one BEGIN IMMEDIATE transaction,
+  // rolling back migration, record rename, holders, and lease together if project_root collides after preflight.
+  leaseTest("ServeAdmission migrates, acquires the lease, and binds project_root atomically", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`PRAGMA journal_mode = DELETE`)
+      const snapshot = raw((sql) =>
+        Effect.all(
+          {
+            journal: sql`PRAGMA journal_mode`,
+            tables: sql`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
+            record: sql`SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id`,
+            binding: sql`SELECT project_root FROM binding`,
+          },
+          { concurrency: 1 },
+        ),
+      )
+      const before = yield* snapshot
+
+      // Post-preflight ProjectMismatch rolls back moveRecord and migrate and writes no holder or lease.
+      const realRefuse = lease.refuseServeIfPresent
+      const mismatchSpy = vi
+        .spyOn(lease, "refuseServeIfPresent")
+        .mockImplementationOnce((sql) =>
+          Effect.andThen(
+            realRefuse(sql),
+            Effect.asVoid(raw((peer) => peer`UPDATE binding SET project_root = '/project/a'`)),
+          ),
+        )
+      yield* Effect.addFinalizer(() => Effect.sync(() => mismatchSpy.mockRestore()))
+      let mismatchAcquired = false
+      const mismatchHolder = { id: "srv-mismatch", pid: processId }
+      const mismatch = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(
+            Layer.provide(sealedLayer(bytesOf(key), "/project/b"), SqliteLive({ filename: f.db, disableWAL: true })),
+          ),
+          Effect.provideService(ServeAdmission, {
+            holder: mismatchHolder,
+            onAcquired: () => {
+              mismatchAcquired = true
+            },
+          }),
+        ),
+      )
+      mismatchSpy.mockRestore()
+      expect(mismatch).toMatchObject({ _tag: "ProjectMismatch", recorded: "/project/a" })
+      expect(mismatchAcquired).toBe(false)
+      expect(lease.localHolders.has(mismatchHolder.id)).toBe(false)
+      expect(yield* snapshot).toEqual({
+        ...before,
+        binding: [{ project_root: "/project/a" }],
+      })
+
+      // Reset project_root to NULL and verify atomic admission + idempotent release.
+      yield* raw((sql) => sql`UPDATE binding SET project_root = NULL`)
+      const holder = { id: "srv-1", pid: processId }
+      let releaseLease: Effect.Effect<void> | undefined
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const stores = yield* Layer.build(
+            Layer.provideMerge(
+              sealedLayer(bytesOf(key), "/project/a"),
+              SqliteLive({ filename: f.db, disableWAL: true }),
+            ),
+          ).pipe(
+            Effect.provideService(ServeAdmission, {
+              holder,
+              onAcquired: (release) => {
+                releaseLease = release
+              },
+            }),
+          )
+          const sql = Context.get(stores, SqlClient)
+          expect(yield* sql`SELECT project_root FROM binding`).toEqual([{ project_root: "/project/a" }])
+          expect(yield* sql`SELECT id FROM holders ORDER BY id`).toEqual([{ id: "srv-1" }])
+          expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([{ holder_id: "srv-1" }])
+          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 31 }])
+          expect(lease.localHolders.has("srv-1")).toBe(true)
+          expect.assert(releaseLease)
+          yield* releaseLease
+          expect(yield* sql`SELECT id FROM holders`).toEqual([])
+          expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([])
+          expect(lease.localHolders.has("srv-1")).toBe(false)
+          // Second invocation (such as outer fallback finalizer) is an idempotent no-op.
+          yield* releaseLease
+        }),
+      )
+    }),
+  )
+
+  // M4-26: after admitAndMigrate commits, the server already holds its lease and project_root, so a holder arriving
+  // at PRAGMA busy_timeout cannot make serve refuse; and a walMode failure releases the newly acquired lease.
+  leaseTest("a holder arriving at walMode cannot cause serve to refuse, and walMode failure releases the lease", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`PRAGMA journal_mode = DELETE`)
+
+      // Part A: peer inserts a live holder right when walMode enters PRAGMA busy_timeout.
+      const holder = { id: "srv-wal", pid: processId }
+      let injected = false
+      const intercepted = wrapSql(f.db, (text, proceed) => {
+        if (!injected && text === "PRAGMA busy_timeout") {
+          injected = true
+          return Effect.gen(function* () {
+            const state = yield* raw((peer) =>
+              Effect.all(
+                {
+                  migrations: peer<{ count: number }>`SELECT COUNT(*) AS count FROM spindle_schema_migrations`,
+                  holders: peer<{ id: string }>`SELECT id FROM holders ORDER BY id`,
+                  leases: peer<{ holder_id: string }>`SELECT holder_id FROM server_lease`,
+                  binding: peer<{ project_root: string | null }>`SELECT project_root FROM binding`,
+                },
+                { concurrency: 1 },
+              ),
+            )
+            expect(state).toEqual({
+              migrations: [{ count: 31 }],
+              holders: [{ id: "srv-wal" }],
+              leases: [{ holder_id: "srv-wal" }],
+              binding: [{ project_root: "/project/a" }],
+            })
+            yield* raw((peer) => peer`INSERT INTO holders (id, pid) VALUES ('late-holder', 1)`)
+            return yield* proceed()
+          })
+        }
+        return undefined
+      })
+      let releaseLease: Effect.Effect<void> | undefined
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const stores = yield* Layer.build(
+            Layer.provideMerge(sealedLayer(bytesOf(key), "/project/a"), intercepted),
+          ).pipe(
+            Effect.provideService(ServeAdmission, {
+              holder,
+              onAcquired: (release) => {
+                releaseLease = release
+              },
+            }),
+          )
+          const supervisor = supervisorLayer(
+            {},
+            {
+              scanScope: "database",
+              persistDefaultSettings: false,
+              admittedHolder: holder,
+            },
+          )
+          const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
+          expect(Context.get(services, ThreadSupervisor).holderId).toBe(holder.id)
+          expect(injected).toBe(true)
+        }),
+      )
+      expect(releaseLease).toBeDefined()
+      expect(lease.localHolders.has(holder.id)).toBe(false)
+      expect(yield* raw((sql) => sql`SELECT holder_id FROM server_lease`)).toEqual([])
+      expect(yield* raw((sql) => sql`SELECT id FROM holders ORDER BY id`)).toEqual([{ id: "late-holder" }])
+
+      // Part B: failure during walMode triggers ServeAdmission's outer finalizer so holder and lease are released.
+      yield* raw((sql) => sql`DELETE FROM holders WHERE id = 'late-holder'`)
+      const failingHolder = { id: "srv-wal-fail", pid: processId }
+      let failedAcquired = false
+      const failingWal = wrapSql(f.db, (text) =>
+        text === "PRAGMA journal_mode = WAL"
+          ? Effect.fail(new SqlError({ reason: new UnknownError({ cause: "synthetic wal failure" }) }))
+          : undefined,
+      )
+      const walFailure = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(Layer.provide(sealedLayer(bytesOf(key), "/project/a"), failingWal)),
+          Effect.provideService(ServeAdmission, {
+            holder: failingHolder,
+            onAcquired: () => {
+              failedAcquired = true
+            },
+          }),
+        ),
+      )
+      expect(walFailure).toBeInstanceOf(SqlError)
+      expect(failedAcquired).toBe(true)
+      expect(lease.localHolders.has(failingHolder.id)).toBe(false)
+      expect(yield* raw((sql) => sql`SELECT holder_id FROM server_lease`)).toEqual([])
+      expect(yield* raw((sql) => sql`SELECT id FROM holders ORDER BY id`)).toEqual([])
+    }),
+  )
+
+  // M4-26 (recheck 2): a contender paused after reading sqlite_schema during preflight (seeing only holders) must not
+  // read another serve's newly committed holders row without its server_lease row; the preflight BEGIN snapshot ignores
+  // the later commit and admitAndMigrate's BEGIN IMMEDIATE refuses with ServerLeased.
+  leaseTest("a concurrent serve migrating a migration-23 file during preflight still refuses with ServerLeased", (f) =>
+    Effect.gen(function* () {
+      const key = randomKey()
+      const scope = yield* Effect.scope
+      const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
+        SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
+      yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
+      yield* raw((sql) => sql`UPDATE binding SET scrubbed = 1`)
+      yield* raw((sql) => sql`PRAGMA journal_mode = WAL`)
+
+      let migratedDuringPreflight = false
+      const contenderDb = wrapSql(f.db, (text, proceed) => {
+        if (!migratedDuringPreflight && text.includes("sqlite_schema") && text.includes("server_lease")) {
+          migratedDuringPreflight = true
+          return Effect.gen(function* () {
+            const result = yield* proceed()
+            yield* Layer.buildWithScope(
+              Layer.provide(sealedLayer(bytesOf(key), "/project/a"), SqliteLive({ filename: f.db, disableWAL: true })),
+              scope,
+            ).pipe(
+              Effect.provideService(ServeAdmission, {
+                holder: { id: "winner-srv", pid: 1 },
+                onAcquired: () => {},
+              }),
+              Effect.orDie,
+            )
+            return result
+          })
+        }
+        return undefined
+      })
+
+      let contenderAcquired = false
+      const contenderHolder = { id: "contender-srv", pid: processId }
+      const error = yield* Effect.flip(
+        RunStore.pipe(
+          Effect.provide(Layer.provide(sealedLayer(bytesOf(key), "/project/a"), contenderDb)),
+          Effect.provideService(ServeAdmission, {
+            holder: contenderHolder,
+            onAcquired: () => {
+              contenderAcquired = true
+            },
+          }),
+        ),
+      )
+      const [winnerLease] = yield* raw((sql) => sql<{ started_at: number }>`SELECT started_at FROM server_lease`)
+      expect(migratedDuringPreflight).toBe(true)
+      expect(contenderAcquired).toBe(false)
+      expect(lease.localHolders.has(contenderHolder.id)).toBe(false)
+      expect(error).toMatchObject({ _tag: "ServerLeased", pid: 1, startedAt: winnerLease?.started_at })
     }),
   )
 

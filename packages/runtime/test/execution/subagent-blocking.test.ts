@@ -13,6 +13,7 @@ import { HookTimeout } from "#runtime/execution/hooks.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { classify } from "#runtime/store/classified.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { external, ValueNotJson } from "#runtime/store/model.ts"
 import type { Claim } from "#runtime/store/model.ts"
@@ -1440,6 +1441,38 @@ for (const cut of ["inserted", "recovered", "terminated"] as const) {
       yield* Fiber.join(run)
       expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
     }).pipe(Effect.provide(setup([], { setup: { prompt: { variables: [declaredCatalog] } } }, true))),
+  )
+}
+
+// M3b-4: a value only the tree's admissions sealed, as one rotated away since, is redacted from a repaired answer, which
+// recovery writes from the store alone, as spindle recover does with no registry.
+for (const cut of ["recovered", "terminated"] as const) {
+  it.effect(`M3b-4 a ${cut} parent's stored answer redacts a value only its tree's admissions sealed`, () =>
+    Effect.gen(function* () {
+      const token = "sealed-admission-canary"
+      const { id } = yield* createThread("assistant")
+      const sql = yield* SqlClient
+      yield* sql.withTransaction(classify(sql, id, new Set([token])))
+      const run = yield* Effect.forkScoped(Effect.exit(sendMessage(id, "go")))
+      yield* during(
+        run,
+        Effect.map(childRefs(id), (rows) => rows.length === 1),
+      )
+      const [ref] = yield* childRefs(id)
+      expect.assert(ref)
+      const c = yield* begin(ref.id)
+      yield* take(ref.id, c)
+      const runs = yield* RunStore
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* close(ref.id, c, `answer ${token}`)
+          yield* cut === "recovered" ? runs.recoverThread(id, true) : runs.terminate(id, external)
+        }),
+      )
+      yield* advance
+      yield* Fiber.join(run)
+      expect((yield* results(id))[0]).toMatchObject({ tool_status: "success", content: "answer [redacted]" })
+    }).pipe(Effect.provide(setup([], {}, true))),
   )
 }
 

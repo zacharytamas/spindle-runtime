@@ -404,7 +404,8 @@ const receive = <E, R>(authority: Authority, work: Effect.Effect<ToolResult, E, 
       return redactedResult(exit.value, full)
     }
     const error = Cause.findErrorOption(exit.cause)
-    if (Option.isSome(error)) {
+    // M3b-7: HandleExpired carries only the runtime's own text, so it is not screened.
+    if (Option.isSome(error) && !(error.value instanceof HandleExpired)) {
       const fields = Predicate.isObject(error.value) ? { ...error.value } : undefined
       yield* read(runs.refuseHeld(origin, describeCause(error.value), fields))
       if (ended()) {

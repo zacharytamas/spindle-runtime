@@ -44,7 +44,7 @@ import { Registry } from "#runtime/registry/service.ts"
 import { ThreadDeleting } from "#runtime/store/database.ts"
 import type { Deadline } from "#runtime/store/database.ts"
 import { external, originFlow, ThreadTerminated, tookThread } from "#runtime/store/model.ts"
-import type { Claim, Claimed, Refusal, RootFacts, ThreadNotFound, WriteOrigin } from "#runtime/store/model.ts"
+import type { Claim, Claimed, Holder, Refusal, RootFacts, ThreadNotFound, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Admitted } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -470,6 +470,7 @@ const backgroundIn =
 interface LayerOptions {
   readonly scanScope?: ScanScope
   readonly persistDefaultSettings?: boolean
+  readonly admittedHolder?: Holder
 }
 
 export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOptions = {}) =>
@@ -479,8 +480,10 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const runStore = yield* RunStore
       const threadStore = yield* ThreadStore
       let closing = false
-      const holder = { id: crypto.randomUUID(), pid: processId }
-      yield* runStore.acquireHolder(holder)
+      const holder = layerOptions.admittedHolder ?? { id: crypto.randomUUID(), pid: processId }
+      if (layerOptions.admittedHolder === undefined) {
+        yield* runStore.acquireHolder(holder)
+      }
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
       // flow is in neither has no execution behind it.
