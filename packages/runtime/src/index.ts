@@ -1,2 +1,6 @@
 export { publicMessages } from "#runtime/execution/projection.ts"
+export { anthropic } from "#runtime/providers/anthropic.ts"
+export { inspectModelRequest, providerIdentity, queryProviderCatalog } from "#runtime/providers/catalog.ts"
+export type { ProviderCatalogClient } from "#runtime/providers/catalog.ts"
 export { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
+export { openrouter } from "#runtime/providers/openrouter.ts"
