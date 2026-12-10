@@ -1,6 +1,6 @@
 # Code execution (M6) plan
 
-**Not started.** Revised on 2026-12-09 after GPT-6.2 Astra's pre-code adversarial review of `115dded7` (`B1`–`B7`, `N1`–`N4`). `docs/design/code-execution.md` holds the rules, and "rule N" below means its rule N. `docs/plans/milestones.md` records the engine decision (QuickJS-NG WASM approved on 2026-12-09) and where the milestone stands.
+**Closed on 2026-12-10** (#126, #127, #129, #130). Revised on 2026-12-09 after GPT-6.2 Astra's pre-code adversarial review of `115dded7` (`B1`–`B7`, `N1`–`N4`). `docs/design/code-execution.md` holds the rules, and "rule N" below means its rule N. `docs/plans/milestones.md` records the engine decision (QuickJS-NG WASM approved on 2026-12-09) and where the milestone stands.
 
 M6 splits into four pull requests carrying zero SQLite migrations. Each has one cohesive vertical boundary and is estimated around 900–1,200 changed lines (staying below M4's ~1,500-line split threshold). They merge in table order from `main`, with at most three open pull requests at a time under `docs/plans/milestones.md` rule 3. Each pull request tests through real `ThreadState.runCode` so `fallow` sees every module reachable in production and test builds alike.
 
@@ -75,4 +75,4 @@ Each entry added to `packages/conformance/requirements.extra.json` (regenerating
 
 ## Closing M6
 
-A cleanup pull request takes any follow-up items accumulated during M6 reviews if needed, verifies zero M6 ledger entries remain `planned`, and updates `docs/plans/milestones.md` and `docs/plans/history.md`.
+M6 closed on 2026-12-10 with #130 (M6-4), verifying zero M6 ledger entries remain `planned` and updating `docs/plans/milestones.md` and `docs/plans/history.md` with zero M6 follow-up notes.

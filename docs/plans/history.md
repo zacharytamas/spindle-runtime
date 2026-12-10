@@ -111,7 +111,7 @@ M5 was planned as its design note and plan (#103) and thirteen feature pull requ
 
 ## What M6 cost
 
-M6 was planned as its design note and plan (#125) and four feature pull requests, and it took four: #126 (M6-1), #127 (M6-2), #129 (M6-3), and M6-4, which closes the milestone. #125, #126 and #127 merged on 2026-12-09; M6-3 and M6-4 were built stacked on them, M6-4 on 2026-12-10.
+M6 was planned as its design note and plan (#125) and four feature pull requests, and it took four: #126 (M6-1), #127 (M6-2), #129 (M6-3), and #130 (M6-4), which closes the milestone. #125, #126 and #127 merged on 2026-12-09; M6-3 and M6-4 were built stacked on them, M6-4 on 2026-12-10.
 
 - Tests went from 2615 (in 237 files) to 2803 (in 248 files) on Node and Bun. The ledger grew from 1052 to 1070 statements (18 curated statements without RFC 2119 keywords added across M6, the last Code Execution section 9: the sandbox does not receive `state` implicitly), and covered statements went from 830 to 893. M6 tags 63 statements covered and 7 not testable, with 0 partial and 0 planned.
 - The seven not-testable statements are advice to callers and tool authors: wrap untrusted code in a caller deadline, treat the platform cap as the CPU-bound worst case, validate and rate-limit bridged arguments, expose nothing a bridge was not meant to return, set `memoryLimitBytes`, and prefer `state.runCode` over `eval`. Each entry names the runtime test that shows the mechanism the advice relies on.
