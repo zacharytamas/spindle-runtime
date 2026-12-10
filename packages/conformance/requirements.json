@@ -9971,5 +9971,55 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "When `language` is `'javascript'`, the source is parsed as standard ECMAScript modules with no transformation."
+	},
+	{
+		"id": "specification:threads/code-execution:0f95e5d5",
+		"page": "specification:threads/code-execution",
+		"line": 246,
+		"section": "3.5 Bridged Value Marshaling",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `Promise` | `Promise` | Resolves/rejects asynchronously inside sandbox. |"
+	},
+	{
+		"id": "specification:threads/code-execution:1a4c1497",
+		"page": "specification:threads/code-execution",
+		"line": 247,
+		"section": "3.5 Bridged Value Marshaling",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `ArrayBuffer` / `Uint8Array` | Same binary view | Cloned. |"
+	},
+	{
+		"id": "specification:threads/code-execution:b66f57c0",
+		"page": "specification:threads/code-execution",
+		"line": 273,
+		"section": "4. CodeExecutionResult",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `logs` | `CodeExecutionLog[]` | Captured `console.*` calls when the runtime installs a capturing `console`. Empty when the caller supplies its own. |"
+	},
+	{
+		"id": "specification:threads/code-execution:44302d3b",
+		"page": "specification:threads/code-execution",
+		"line": 306,
+		"section": "4.2 CodeExecutionError",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Errors raised by bridged functions are reflected into the sandbox as a regular thrown error."
+	},
+	{
+		"id": "specification:threads/code-execution:56234276",
+		"page": "specification:threads/code-execution",
+		"line": 377,
+		"section": "5.2 Bridge Reports",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `options.report` is supplied, the runtime installs a built-in `report` global that forwards values to it, and pushes each reported value into `CodeExecutionResult.reports` in call order."
 	}
 ]
