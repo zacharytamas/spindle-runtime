@@ -1,9 +1,10 @@
 import type { CodeExecutionError } from "@standardagents/spec"
 import { parse } from "acorn"
-import type { AnyNode, Program } from "acorn"
+import type { AnyNode } from "acorn"
 import { transformSync } from "amaro"
 import { Predicate } from "effect"
-import { ownExports, staticEdges } from "#runtime/execution/code-exports.ts"
+import { moduleBindings } from "#runtime/execution/code-exports.ts"
+import type { ModuleEdge, ModuleExport } from "#runtime/execution/code-exports.ts"
 import { segments } from "#runtime/execution/code-paths.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -213,9 +214,9 @@ export interface Link {
 // Rules 11 and 12: a static edge to a module the graph lacks fails to link at its opening quote. NUL and the internal
 // prefix are refused before QuickJS reads the text, since its C strings end at NUL and generated modules live under the
 // prefix.
-const linksOf = (graph: ModuleGraph, name: string, program: Program, place: Place) => {
+const linksOf = (graph: ModuleGraph, name: string, edges: readonly ModuleEdge[], place: Place) => {
   const links: Link[] = []
-  for (const { source, names, star } of staticEdges(program)) {
+  for (const { source, names, star } of edges) {
     const specifier = String(source.value)
     const at = source.loc ? place(source.loc.start.line, source.loc.start.column) : undefined
     const refused = specifier.includes("\0") || specifier.startsWith(INTERNAL)
@@ -332,8 +333,8 @@ const beforeEdits = (edits: readonly (Edit & { readonly text: string })[], offse
 export interface PreparedModule {
   readonly code: string
   readonly links: readonly Link[]
-  // The names the module exports itself, without those an export * brings in.
-  readonly exports: readonly string[]
+  // Each own or re-exported binding of the module, keyed by its exported name.
+  readonly exports: ReadonlyMap<string, ModuleExport>
   // Rule 14: a 1-based line and 0-based UTF-16 column of code, mapped to the 1-based line and column the caller wrote.
   readonly locate: (line: number, column: number) => { line: number; column: number } | undefined
 }
@@ -369,7 +370,8 @@ export const prepareModule = (
   if (!("body" in program)) {
     return program
   }
-  const links = linksOf(graph, name, program, place)
+  const { edges, exports } = moduleBindings(program)
+  const links = linksOf(graph, name, edges, place)
   if (!Array.isArray(links)) {
     return links
   }
@@ -387,7 +389,7 @@ export const prepareModule = (
     const index = before.findLastIndex((lineStart) => lineStart <= offset)
     return place(index + 1, offset - (before[index] ?? 0))
   }
-  return { code, links, exports: ownExports(program), locate }
+  return { code, links, exports, locate }
 }
 
 const numberLiteral = (value: number) => {

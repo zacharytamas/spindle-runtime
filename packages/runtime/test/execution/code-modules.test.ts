@@ -336,6 +336,61 @@ describe("runCode modules", () => {
         ).resolves.toMatchObject({ status: "success", result: [1, 1, 1, 2] })
       }),
     )
+
+    it.effect(
+      `reports an ambiguous chained re-export at the requesting edge while resolving diamond star exports in ${language} mode`,
+      () =>
+        withCodeState(async (state) => {
+          const head = language === "typescript" ? "enum E { A }\n" : "// head\n"
+          const parentLine = 'export { color as chosen } from "./names.js"'
+          const directLine = 'import { color } from "./names.js"'
+          const modules = {
+            "./a.js": 'export const color = "red"; export const onlyA = 1',
+            "./b.js": 'export const color = "blue"',
+            "./names.js": 'export * from "./a.js"; export * from "./b.js"',
+            "./parent.js": `${head}${parentLine}`,
+            "./shared.js": 'export const tone = "green"',
+            "./via-export.js": 'export { tone } from "./shared.js"',
+            "./via-star.js": 'export * from "./shared.js"',
+            "./diamond.js": 'export * from "./via-export.js"; export * from "./via-star.js"',
+            "./shadow.js": 'export const color = "local"; export * from "./names.js"',
+          }
+          const chained = await state.runCode('import { chosen } from "./parent.js"\nexport default chosen', {
+            language,
+            filename: "main.js",
+            modules,
+          })
+          expect(chained).toMatchObject({
+            status: "link_error",
+            error: {
+              filename: "./parent.js",
+              line: 2,
+              column: parentLine.indexOf('"./names.js"') + 1,
+              specifier: "./names.js",
+            },
+          })
+          const direct = await state.runCode(`${head}${directLine}\nexport default color`, {
+            language,
+            filename: "main.js",
+            modules,
+          })
+          expect(direct).toMatchObject({
+            status: "link_error",
+            error: {
+              filename: "main.js",
+              line: 2,
+              column: directLine.indexOf('"./names.js"') + 1,
+              specifier: "./names.js",
+            },
+          })
+          await expect(
+            state.runCode(
+              'import { tone } from "./diamond.js"; import { color } from "./shadow.js"; import * as ns from "./names.js"\nexport default [tone, color, ns.onlyA, "color" in ns]',
+              { language, modules },
+            ),
+          ).resolves.toMatchObject({ status: "success", result: ["green", "local", 1, false] })
+        }),
+    )
   }
 
   it.effect("refuses an entry filename that names a module key once normalized", () =>
