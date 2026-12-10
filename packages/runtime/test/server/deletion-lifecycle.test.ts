@@ -171,10 +171,11 @@ describe("Client API deletion lifecycle", () => {
       }
       const record = frames.at(-1)
       const chunks = frames.filter((frame) => frame.type === "message_chunk")
+      expect.assert(typeof record?.message_id === "string" && record.message_id.length > 0)
       expect({
         text: chunks.map((frame) => frame.chunk).join(""),
         ids: [...new Set(chunks.map((frame) => frame.message_id))],
-      }).toEqual({ text: "ack: hi", ids: [record?.message_id] })
+      }).toEqual({ text: "ack: hi", ids: [record.message_id] })
       yield* deleteWithStreams(s, [threadId], [peer], s.owner)
     }),
   )

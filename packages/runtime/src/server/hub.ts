@@ -236,9 +236,9 @@ export const makeHub = (createHooked: boolean) => {
   }
   // An opening connection buffers every frame, so a message's end reaches it even when its filter withholds the record.
   // One connection's send failure never aborts delivery to other connections or drops subsequent drained rows.
-  const deliver = (threadId: string, frame: Frame) =>
+  const deliver = (threadId: string, frame: Frame, only?: ReadonlySet<Connection>) =>
     Effect.forEach(
-      [...(threads.get(threadId) ?? [])],
+      [...(threads.get(threadId) ?? [])].filter((connection) => only === undefined || only.has(connection)),
       (connection) =>
         connection.send
           ? write(connection, connection.send, frame, false).pipe(
@@ -275,9 +275,9 @@ export const makeHub = (createHooked: boolean) => {
         timestamp: milliseconds(event.timestamp),
       })
     }).pipe(skipped("the stream hub could not screen an event"))
-  const deliverEvent = (threadId: string, event: LiveEvent) =>
+  const deliverEvent = (threadId: string, event: LiveEvent, only?: ReadonlySet<Connection>) =>
     Effect.flatMap(eventText(event), (text) =>
-      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }),
+      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }, only),
     )
   const flushPending = (threadId: string) =>
     Effect.suspend(() => {
@@ -313,31 +313,45 @@ export const makeHub = (createHooked: boolean) => {
   const drainQuiet = drain(() => Effect.undefined).pipe(
     Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
   )
-  const registering = new Map<string, number>()
+  interface Registration {
+    state: "pending" | "failed" | { readonly joined: Connection }
+  }
+  interface QueuedEvent {
+    readonly threadId: string
+    readonly event: LiveEvent
+    readonly targets: Set<Connection>
+    readonly waiters: Set<Registration>
+  }
+  const registering = new Map<string, Set<Registration>>()
   // Rule 38: what state.emit enqueued, for the hub fiber to deliver in order.
-  const events: { readonly threadId: string; readonly event: LiveEvent }[] = []
-  const leave = (threadId: string) =>
-    Effect.sync(() => {
-      const left = (registering.get(threadId) ?? 1) - 1
-      if (left > 0) {
-        registering.set(threadId, left)
-      } else {
-        registering.delete(threadId)
-      }
-    })
+  const events: QueuedEvent[] = []
+  const dropRegistration = (threadId: string, reg: Registration) => {
+    const held = registering.get(threadId)
+    held?.delete(reg)
+    if (held?.size === 0) {
+      registering.delete(threadId)
+    }
+  }
   // Rule 30 and section 16.2 item 9: the transaction that watches the thread is the connection's cutoff. Frames captured
   // before it go to the connections held then, and the connection joins only after they go out (fix round 1, finding 1).
-  // M5-2: a thread counts as watched from the moment a registration starts, so state.emit does not drop its events.
+  // M5-2: each registration carries its own identity so queued events track exactly which opening subscribers owe it,
+  // and retire failed registrations without leaking events to a later connection.
   const register = (threadId: string, filter: Filter) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => registering.set(threadId, (registering.get(threadId) ?? 0) + 1)),
-      () =>
+      Effect.sync(() => {
+        const reg: Registration = { state: "pending" }
+        registering.set(threadId, (registering.get(threadId) ?? new Set()).add(reg))
+        return reg
+      }),
+      (reg) =>
         locked(
           Effect.map(
             drain((sql) => setWatched(sql, threadId, true)),
             () => {
               const connection: Connection = { threadId, filter, buffer: [], held: new Map() }
               threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
+              reg.state = { joined: connection }
+              dropRegistration(threadId, reg)
               if (events.length > 0) {
                 wake.openUnsafe()
               }
@@ -345,7 +359,16 @@ export const makeHub = (createHooked: boolean) => {
             },
           ),
         ),
-      () => leave(threadId),
+      (reg) =>
+        Effect.sync(() => {
+          if (reg.state === "pending") {
+            reg.state = "failed"
+            dropRegistration(threadId, reg)
+            if (events.length > 0) {
+              wake.openUnsafe()
+            }
+          }
+        }),
     )
   // Rule 30 (B6): watching is set under the lock from the connections held then, so a close and an open of one thread
   // cannot unwatch it.
@@ -370,7 +393,10 @@ export const makeHub = (createHooked: boolean) => {
         drain((sql) => readBoundary(sql, connection.threadId)),
         (row) => {
           const kept = connection.buffer.filter((frame) => frame.kind !== "status")
-          connection.buffer.splice(0, connection.buffer.length, ...kept)
+          connection.buffer.length = 0
+          for (const frame of kept) {
+            connection.buffer.push(frame)
+          }
           return row && { status: toStatus(row), deleting: row.deleting_at !== null }
         },
       ),
@@ -392,28 +418,63 @@ export const makeHub = (createHooked: boolean) => {
     )
   const pushEvent = (threadId: string, eventType: string, data: unknown, timestamp: number) =>
     locked(deliverEvent(threadId, { eventType, data, timestamp, screen: Effect.succeed(new Set()) }))
-  // Rule 38: state.emit enqueues synchronously. An event for a thread whose first connection is still registering waits
-  // in the queue until that connection joins (M5-2).
+  // Rule 38: state.emit enqueues synchronously, snapshotting current subscribers and pending registrations so an open
+  // connection receives immediately, an opening one gets it once registered, and a failed registration retires (M5-2).
   const enqueue = (threadId: string, event: LiveEvent) => {
-    if (threads.has(threadId) || registering.has(threadId)) {
-      events.push({ threadId, event })
-      wake.openUnsafe()
+    const targets = new Set(threads.get(threadId))
+    const waiters = new Set(registering.get(threadId))
+    if (targets.size === 0 && waiters.size === 0) {
+      return
     }
+    events.push({ threadId, event, targets, waiters })
+    wake.openUnsafe()
   }
   const deliverEvents = locked(
-    Effect.suspend(() => {
-      const ready: typeof events = []
-      for (const item of events.splice(0)) {
-        if (threads.has(item.threadId) || !registering.has(item.threadId)) {
-          ready.push(item)
-        } else {
+    Effect.gen(function* () {
+      const batch = events.splice(0)
+      const kept: QueuedEvent[] = []
+      for (const item of batch) {
+        for (const reg of item.waiters) {
+          if (reg.state === "failed") {
+            item.waiters.delete(reg)
+          } else if (reg.state !== "pending") {
+            item.targets.add(reg.state.joined)
+            item.waiters.delete(reg)
+          }
+        }
+        if (item.targets.size > 0) {
+          const current = new Set(item.targets)
+          item.targets.clear()
+          yield* deliverEvent(item.threadId, item.event, current)
+        }
+        if (item.waiters.size > 0) {
+          let settled = false
+          for (const reg of item.waiters) {
+            if (reg.state !== "pending") {
+              if (reg.state !== "failed") {
+                item.targets.add(reg.state.joined)
+              }
+              item.waiters.delete(reg)
+              settled = true
+            }
+          }
+          if (item.targets.size > 0 || item.waiters.size > 0) {
+            kept.push(item)
+            if (settled) {
+              wake.openUnsafe()
+            }
+          }
+        }
+      }
+      if (kept.length > 0) {
+        const newer = events.splice(0)
+        for (const item of kept) {
+          events.push(item)
+        }
+        for (const item of newer) {
           events.push(item)
         }
       }
-      return Effect.forEach(ready, ({ threadId, event }) => deliverEvent(threadId, event), {
-        concurrency: 1,
-        discard: true,
-      })
     }),
   )
   // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was

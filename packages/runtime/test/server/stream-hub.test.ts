@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { Message } from "@standardagents/spec"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Data, Deferred, Effect, Exit, Fiber, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { vi } from "vitest"
 import type { threadProjector } from "#runtime/execution/projection.ts"
 import { makeHub } from "#runtime/server/hub.ts"
 import type { Filter } from "#runtime/server/hub.ts"
@@ -9,6 +10,8 @@ import { installCapture } from "#runtime/store/capture.ts"
 import { insertMessage } from "#runtime/test/server/durable-frame-fixtures.ts"
 import { registryLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+
+class WatchFailed extends Data.TaggedError("WatchFailed") {}
 
 const filter: Filter = { depth: 0, includeSilent: false, reasoning: false }
 
@@ -67,8 +70,14 @@ const duringRegistration = <A, E, R>(
       ),
     )
     yield* Deferred.await(holding)
+    const entered = Latch.makeUnsafe()
+    const { withTransaction } = sql
+    const spy = vi.spyOn(sql, "withTransaction").mockImplementationOnce((eff) => {
+      entered.openUnsafe()
+      return withTransaction.call(sql, eff)
+    })
     const registration = yield* Effect.forkChild(hub.register("mine", filter))
-    yield* Effect.sleep("20 millis")
+    yield* entered.await.pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())))
     const value = yield* meanwhile
     yield* Deferred.succeed(commit, undefined)
     yield* Fiber.join(held)
@@ -124,9 +133,126 @@ describe("stream hub registration", () => {
       )
       expect(yield* hub.boundary(connection)).toMatchObject({ deleting: false })
       const received = ["snapshot"]
-      yield* hub.open(connection, labels(received))
-      yield* Effect.sleep("150 millis")
+      const delivered = Latch.makeUnsafe()
+      yield* hub.open(connection, (text) =>
+        labels(received)(text).pipe(Effect.andThen(Effect.sync(() => delivered.openUnsafe()))),
+      )
+      yield* delivered.await.pipe(Effect.timeout("2 seconds"))
       expect(received).toEqual(["snapshot", "event:progress"])
+    }).pipe(Effect.provide(hubLayer)),
+  )
+
+  // M5-2 (audit finding 3): when connection 2 registers while connection 1 is open and deliverEvents wins the hub
+  // lock first, connection 1 gets the event once and connection 2 still gets it buffered for after its snapshot.
+  it.live("delivers an event emitted during a second connection's registration once to each connection", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      const first: string[] = []
+      const second: string[] = []
+      const firstGotRace = Latch.makeUnsafe()
+      const conn1 = yield* hub.register("mine", filter)
+      yield* hub.boundary(conn1)
+      const blockingEntered = Latch.makeUnsafe()
+      const blockingRelease = Latch.makeUnsafe()
+      yield* hub.open(conn1, (text) =>
+        Effect.gen(function* () {
+          const parsed = JSON.parse(text)
+          if (parsed.eventType === "blocker") {
+            blockingEntered.openUnsafe()
+            yield* blockingRelease.await
+            return
+          }
+          yield* labels(first)(text)
+          if (parsed.eventType === "race") {
+            firstGotRace.openUnsafe()
+          }
+        }),
+      )
+      yield* sql`INSERT INTO threads (id, agent_id, arguments, created_at) VALUES ('other', 'sample/labeled', '{}', 1)`
+      const wakeOther = yield* hub.register("other", filter)
+      yield* Effect.forkScoped(hub.run)
+      const heldPush = yield* Effect.forkChild(hub.pushEvent("mine", "blocker", {}, 1))
+      yield* blockingEntered.await.pipe(Effect.timeout("2 seconds"))
+      // While heldPush holds hub.lock, wake hub.run so deliverEvents queues #1 on hub.lock ahead of reg2.
+      const wakeRan = Latch.makeUnsafe()
+      sink.event("other", {
+        eventType: "wake",
+        data: {},
+        timestamp: 1,
+        screen: Effect.sync(() => {
+          wakeRan.openUnsafe()
+          return new Set()
+        }),
+      })
+      for (let i = 0; i < 10; i++) {
+        yield* Effect.yieldNow
+      }
+      const reg2 = yield* Effect.forkChild(hub.register("mine", filter))
+      yield* Effect.yieldNow
+      let screens = 0
+      const secondDelivered = Latch.makeUnsafe()
+      sink.event("mine", {
+        eventType: "race",
+        data: {},
+        timestamp: 2,
+        screen: Effect.sync(() => {
+          screens += 1
+          if (screens === 2) {
+            secondDelivered.openUnsafe()
+          }
+          return new Set()
+        }),
+      })
+      blockingRelease.openUnsafe()
+      yield* Fiber.join(heldPush)
+      yield* wakeRan.await.pipe(Effect.timeout("2 seconds"))
+      yield* firstGotRace.await.pipe(Effect.timeout("2 seconds"))
+      const conn2 = yield* Fiber.join(reg2)
+      yield* secondDelivered.await.pipe(Effect.timeout("2 seconds"))
+      yield* hub.boundary(conn2)
+      yield* hub.open(conn2, labels(second))
+      yield* hub.unregister(wakeOther)
+      expect(first).toEqual(["event:race"])
+      expect(second).toEqual(["event:race"])
+    }).pipe(Effect.provide(hubLayer)),
+  )
+
+  // M5-2 (audit finding 4): a queued event waiting on a failing registration retires with that registration and is
+  // never delivered to a later subscriber on the same thread.
+  it.live("retires a queued event when the registration that was pending fails before joining", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      yield* Effect.forkScoped(hub.run)
+      const entered = Latch.makeUnsafe()
+      const release = Latch.makeUnsafe()
+      const { withTransaction } = sql
+      const spy = vi.spyOn(sql, "withTransaction").mockImplementationOnce(() => {
+        entered.openUnsafe()
+        return release.await.pipe(Effect.andThen(Effect.fail(new WatchFailed()))) as ReturnType<typeof withTransaction>
+      })
+      const firstReg = yield* Effect.forkChild(Effect.exit(hub.register("mine", filter)))
+      yield* entered.await.pipe(Effect.timeout("2 seconds"))
+      sink.event("mine", { eventType: "old", data: {}, timestamp: 1, screen: Effect.succeed(new Set()) })
+      release.openUnsafe()
+      const firstExit = yield* Fiber.join(firstReg)
+      spy.mockRestore()
+      expect(Exit.isFailure(firstExit)).toBe(true)
+      const second = yield* hub.register("mine", filter)
+      yield* hub.boundary(second)
+      const received: string[] = []
+      const gotFresh = Latch.makeUnsafe()
+      yield* hub.open(second, (text) =>
+        labels(received)(text).pipe(
+          Effect.andThen(Effect.sync(() => received.includes("event:fresh") && gotFresh.openUnsafe())),
+        ),
+      )
+      sink.event("mine", { eventType: "fresh", data: {}, timestamp: 2, screen: Effect.succeed(new Set()) })
+      yield* gotFresh.await.pipe(Effect.timeout("2 seconds"))
+      expect(received).toEqual(["event:fresh"])
     }).pipe(Effect.provide(hubLayer)),
   )
 

@@ -118,17 +118,12 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 - **M4-14.** The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88, quality review, finding 3).
 - **M4-19.** A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried (M4-3b, build).
 - **M4-20.** A claim adds its tree's classifications to the set its run redacts with. When that set is the supervisor's default printing set, the values join it for the process's life. `serve` passes no default set, and a command's set ends with the command, but an embedder's long-lived supervisor with a default set would grow it, against server rule 24 (M4-3b, build).
-- **M4-22.** A request's scope aborts `req.signal` whenever it closes, after a response that completed normally too, not only on a disconnect, the deadline or shutdown (M4-3b, build).
 - **M4-23.** A refused bootstrap create's input, written and then removed in its own transaction, can stay in a free page of the database file until SQLite reuses the page or the file is vacuumed. The values are never in a live row (M4-6, fix round 2).
 - **M4-26.** A `serve` that refuses because a live command holds runs has already moved the migration record and applied migration 0024, because both happen when the database opens. The refusal writes no run, holder, or lease row (#105, audit).
 
 ### M5
 
 - **M5-1.** In `server/hub.ts`, synchronous `state.emit` flushes from the event queue before the hub fiber drains `temp.frames`, so a row committed just before a synchronous `emit` can still arrive after that event. Ordering them requires sequence watermarks on captured rows (#122, fix round 1 / Bugbot).
-- **M5-2.** In `server/hub.ts`, live chunks, failed drafts, and queued events deliver without taking the hub lock, so a live frame emitted while a new connection is inside `register` before it joins `threads` is not buffered for that opening connection (#122, Bugbot).
-- **M5-3.** In `server/stream.ts`, a lingering deletion close can fall through into the 30 s heartbeat timer if the peer stalls on the close handshake for longer than a heartbeat interval, or race with `opening()` setting `slot.fenced` before `slot.close` runs (#120, Bugbot).
-- **M5-4.** In `test/execution/deletion-mark.test.ts`, the `expireOnCommit` transformer in the post-commit deadline regression test never observes `COMMIT` directly; Astra's independent `sql.afterCommit` probe and 500-request stress run verified the behavior (#121, recheck 1).
-- **M5-5.** In `test/server/deletion-lifecycle.test.ts`, the end-to-end live lane asserts the client-send draft and stored record; adding a provider `message_chunk` assertion now that M5-11 has landed would widen live-lane coverage (#121, build).
 
 ## Rules for the next milestones
 
