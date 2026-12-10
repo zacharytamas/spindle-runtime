@@ -1,11 +1,13 @@
-import { Worker } from "node:worker_threads"
+import { MessageChannel, Worker } from "node:worker_threads"
+import type { MessagePort } from "node:worker_threads"
+import { decodeReply } from "#runtime/execution/code-marshal.ts"
 import {
   MAX_ACTIVE_WORKERS,
   QUARANTINE_HARD_KILL_MS,
   SETTLE_FENCE_MS,
   WARM_POOL_SIZE,
 } from "#runtime/execution/code-protocol.ts"
-import type { CodeWorkerPool, RunReply } from "#runtime/execution/code-protocol.ts"
+import type { CodeWorkerPool, HostMessage, RunReply, WorkerMessage } from "#runtime/execution/code-protocol.ts"
 
 // Code execution design note rule 3: under the spindle-source condition this resolves to the TypeScript source, which a
 // Worker loads only with that condition. A built package resolves to dist, whose Worker needs no flags.
@@ -18,7 +20,10 @@ const FENCED: RunReply = { status: "terminated", error: { name: "TerminatedError
 interface Running {
   // Cleared once the run has its reply, so a Worker that unwinds after its fence answers no one.
   done: ((reply: RunReply) => void) | undefined
+  readonly receive: ((message: WorkerMessage) => void) | undefined
   readonly ctrl: Int32Array
+  // Rule 16: the run's own channel, closed once its Worker is released or gone.
+  readonly port: MessagePort
   fence?: ReturnType<typeof setTimeout>
   kill?: ReturnType<typeof setTimeout>
 }
@@ -40,6 +45,7 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
   }
 
   const release = (worker: Worker) => {
+    running.get(worker)?.port.close()
     running.delete(worker)
     worker.unref()
     if (disposed || idle.length >= WARM_POOL_SIZE) {
@@ -53,14 +59,6 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
     const script = scripts.shift() ?? entry
     const worker = new Worker(script, { execArgv: execArgvFor(script) })
     workers.add(worker)
-    worker.on("message", (reply: RunReply) => {
-      const run = running.get(worker)
-      if (run) {
-        clearTimeout(run.kill)
-        release(worker)
-        answer(run, reply)
-      }
-    })
     worker.on("error", () => {
       const run = running.get(worker)
       void worker.terminate()
@@ -71,6 +69,7 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
     // A Worker's slot frees only when its thread has exited.
     worker.on("exit", () => {
       const run = running.get(worker)
+      run?.port.close()
       running.delete(worker)
       workers.delete(worker)
       const at = idle.indexOf(worker)
@@ -103,20 +102,47 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
     }, QUARANTINE_HARD_KILL_MS).unref()
   }
 
+  // Rule 16: every message the run sends arrives on its port in order, the reply last. A Worker that unwinds after its
+  // fence still returns to the pool.
+  const listen = (worker: Worker, run: Running) => (message: WorkerMessage) => {
+    if (running.get(worker) !== run) {
+      return
+    }
+    if (message.type === "done") {
+      clearTimeout(run.kill)
+      release(worker)
+      answer(run, decodeReply(message.reply))
+    } else if (run.done) {
+      run.receive?.(message)
+    }
+  }
+
+  // Rule 16: the uniform wake. The message is queued before the sequence moves, so a Worker that wakes finds it.
+  const wake = (run: Running) => (message: HostMessage) => {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort takes no target origin.
+    run.port.postMessage(message)
+    Atomics.add(run.ctrl, 1, 1)
+    Atomics.notify(run.ctrl, 1)
+  }
+
   return {
-    start: (request, done) => {
+    start: (request, done, receive) => {
       if (disposed || workers.size - idle.length >= MAX_ACTIVE_WORKERS) {
         return undefined
       }
       const worker = idle.pop() ?? spawn()
       const ctrl = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2)
-      const run: Running = { done, ctrl: new Int32Array(ctrl) }
+      const { port1, port2 } = new MessageChannel()
+      const run: Running = { done, receive, ctrl: new Int32Array(ctrl), port: port1 }
       running.set(worker, run)
+      port1.on("message", listen(worker, run))
+      // The Worker's ref keeps the process alive while the run is active; the port alone must not.
+      port1.unref()
       // A run keeps the process alive until it replies, so a short command prints its result before it exits.
       worker.ref()
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker port takes no target origin.
-      worker.postMessage({ ...request, ctrl })
-      return { terminate: terminate(worker, run) }
+      worker.postMessage({ ...request, ctrl, port: port2 }, [port2])
+      return { terminate: terminate(worker, run), post: wake(run) }
     },
     active: () => workers.size - idle.length,
     dispose: () => {

@@ -1,0 +1,317 @@
+import type { CodeExecutionResult } from "@standardagents/spec"
+import { Function } from "effect"
+import { decode, encode, transferBytes } from "#runtime/execution/code-marshal.ts"
+import type { Bridged, Bridges } from "#runtime/execution/code-marshal.ts"
+import {
+  MAX_LOG_BYTES,
+  MAX_LOGS,
+  MAX_PENDING_BRIDGES,
+  MAX_REPORT_BYTES,
+  MAX_REPORTS,
+} from "#runtime/execution/code-protocol.ts"
+import type {
+  BridgeError,
+  CodeWorkerRun,
+  HostMessage,
+  Transfer,
+  WorkerMessage,
+} from "#runtime/execution/code-protocol.ts"
+import { HandleExpired, SerializationError } from "#runtime/store/model.ts"
+import { describeCause } from "#runtime/untrusted.ts"
+
+type Log = CodeExecutionResult["logs"][number]
+type Message<T extends WorkerMessage["type"]> = Extract<WorkerMessage, { type: T }>
+
+// Code execution design note rule 16: the host half of one run's bridge.
+export interface HostBridge {
+  // Gives the host functions and promises in an admitted value their ids.
+  readonly bridges: Bridges
+  readonly reports: readonly unknown[]
+  readonly logs: readonly Log[]
+  // Starts watching the promises admission found, with the run's report sink.
+  readonly start: (sink: ((value: unknown) => unknown) | undefined) => void
+  // Sends what was queued before the Worker took the run, then sends directly.
+  readonly attach: (run: CodeWorkerRun) => void
+  readonly receive: (message: WorkerMessage) => void
+  // Rule 8: fences the run. Nothing more is sent, and each pending callback rejects with HandleExpired.
+  readonly close: () => void
+}
+
+const errorName = (error: unknown) => {
+  try {
+    const name: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "name") : undefined
+    return typeof name === "string" ? name : "Error"
+  } catch {
+    return "Error"
+  }
+}
+
+// Rule 16: a thrown host value crosses as its name and message, without a stack.
+const bridgeError = (error: unknown): BridgeError => ({ name: errorName(error), message: describeCause(error) })
+
+const hostError = ({ name, message }: BridgeError) => {
+  if (name === "SerializationError") {
+    return new SerializationError({ message })
+  }
+  const error = new Error(message)
+  error.name = name
+  return error
+}
+
+const thenable = (value: unknown): value is PromiseLike<unknown> =>
+  (typeof value === "object" || typeof value === "function") &&
+  value !== null &&
+  typeof Reflect.get(value, "then") === "function"
+
+const overflow = () => new RangeError(`More than ${MAX_PENDING_BRIDGES} bridge calls are pending`)
+
+const refuseBridge = (): never => {
+  throw new SerializationError({ message: "A promise cannot be transferred here" })
+}
+
+export const openHostBridge = (): HostBridge => {
+  const fns: unknown[] = []
+  const fnIds = new Map<unknown, number>()
+  const promiseIds = new Map<unknown, number>()
+  const unwatched: [Promise<unknown>, number][] = []
+  const reports: unknown[] = []
+  const logs: Log[] = []
+  const callbacks = new Map<number, (...args: unknown[]) => Promise<unknown>>()
+  const calls = new Map<number, ReturnType<typeof Promise.withResolvers<unknown>>>()
+  const outbox: HostMessage[] = []
+  let sink: ((value: unknown) => unknown) | undefined
+  let run: CodeWorkerRun | undefined
+  let closed = false
+  let started = false
+  let pending = 0
+  let promises = 0
+  let invocations = 0
+  let reportBytes = 0
+  let logBytes = 0
+
+  const post = (message: HostMessage) => {
+    if (closed) {
+      return
+    }
+    if (run === undefined) {
+      outbox.push(message)
+    } else {
+      run.post(message)
+    }
+  }
+
+  const bridges: Bridges = {
+    fn: (value) => {
+      const known = fnIds.get(value)
+      if (known !== undefined) {
+        return known
+      }
+      fnIds.set(value, fns.length)
+      return fns.push(value) - 1
+    },
+    promise: (value) => {
+      const known = promiseIds.get(value)
+      if (known !== undefined) {
+        return known
+      }
+      const id = promises++
+      promiseIds.set(value, id)
+      unwatched.push([value, id])
+      return id
+    },
+  }
+
+  // Rule 16: a host promise settles in the sandbox through async_settled. Once the run settled, nothing is sent.
+  const watch = async (promise: PromiseLike<unknown>, id: number, counted: boolean) => {
+    let outcome: { readonly value: Transfer } | { readonly error: BridgeError } | undefined
+    try {
+      const value = await promise
+      outcome = closed ? undefined : send(value)
+    } catch (error) {
+      outcome = { error: bridgeError(error) }
+    }
+    if (counted) {
+      pending--
+    }
+    if (outcome !== undefined) {
+      post({ type: "async_settled", promise: id, ...outcome })
+    }
+  }
+
+  const watchNew = () => {
+    if (started) {
+      for (const [promise, id] of unwatched.splice(0)) {
+        void watch(promise, id, false)
+      }
+    }
+  }
+
+  // Encodes a host value for the sandbox, its functions and promises bridged.
+  const send = (value: unknown): { readonly value: Transfer } | { readonly error: BridgeError } => {
+    try {
+      const transfer = encode(value, bridges)
+      watchNew()
+      return { value: transfer }
+    } catch (error) {
+      unwatched.length = 0
+      return { error: bridgeError(error) }
+    }
+  }
+
+  const callback = (id: number) => {
+    const known = callbacks.get(id)
+    if (known !== undefined) {
+      return known
+    }
+    // Rule 16: a sandbox function always answers the host with a promise.
+    const invoke = async (...args: unknown[]): Promise<unknown> => {
+      if (closed) {
+        throw new HandleExpired()
+      }
+      if (pending >= MAX_PENDING_BRIDGES) {
+        throw overflow()
+      }
+      const sent = send(args)
+      if ("error" in sent) {
+        throw hostError(sent.error)
+      }
+      const cbCallId = invocations++
+      const call = Promise.withResolvers<unknown>()
+      calls.set(cbCallId, call)
+      pending++
+      post({ type: "invoke_sandbox_fn", cbCallId, fn: id, args: sent.value })
+      return call.promise
+    }
+    callbacks.set(id, invoke)
+    return invoke
+  }
+
+  const sandboxValues: Bridged = { fn: callback, promise: refuseBridge }
+
+  const reply = (callId: number, value: unknown) => {
+    if (thenable(value)) {
+      if (pending >= MAX_PENDING_BRIDGES) {
+        void Promise.resolve(value).then(Function.constVoid, Function.constVoid)
+        post({ type: "sync_err", callId, error: bridgeError(overflow()) })
+        return
+      }
+      pending++
+      const id = promises++
+      post({ type: "async_pending", callId, promise: id })
+      void watch(value, id, true)
+      return
+    }
+    const sent = send(value)
+    post("error" in sent ? { type: "sync_err", callId, ...sent } : { type: "sync_ok", callId, value: sent.value })
+  }
+
+  // Rule 16: calls a host function with this undefined and the decoded arguments.
+  const onCall = ({ callId, fn, args }: Message<"call_host">) => {
+    let value: unknown
+    try {
+      const target = fns[fn]
+      const list = decode(args, sandboxValues)
+      if (typeof target !== "function" || !Array.isArray(list)) {
+        throw new TypeError("The sandbox called something that is not a host function")
+      }
+      value = Reflect.apply(target, undefined, list)
+      reply(callId, value)
+    } catch (error) {
+      post({ type: "sync_err", callId, error: bridgeError(error) })
+    }
+  }
+
+  // Rule 18: snapshot #1 is retained before the sink sees snapshot #2, so nothing the sink does reaches the record.
+  const onReport = ({ callId, value }: Message<"report">) => {
+    const size = transferBytes(value)
+    if (reports.length >= MAX_REPORTS || reportBytes + size > MAX_REPORT_BYTES) {
+      const limit = new RangeError(`A run retains at most ${MAX_REPORTS} reports and ${MAX_REPORT_BYTES} bytes of them`)
+      post({ type: "sync_err", callId, error: bridgeError(limit) })
+      return
+    }
+    try {
+      const snapshot = decode(value)
+      const delivered = decode(value)
+      reports.push(snapshot)
+      reportBytes += size
+      const returned = sink?.(delivered)
+      if (thenable(returned)) {
+        void Promise.resolve(returned).then(Function.constVoid, Function.constVoid)
+      }
+      post({ type: "sync_ok", callId, value: encode(undefined) })
+    } catch (error) {
+      post({ type: "sync_err", callId, error: bridgeError(error) })
+    }
+  }
+
+  // Rule 18: a log past either limit is dropped without a word to the sandbox.
+  const onConsole = ({ level, args, timestamp }: Message<"console">) => {
+    const size = args.reduce((total, arg) => total + transferBytes(arg), 0)
+    if (logs.length >= MAX_LOGS || logBytes + size > MAX_LOG_BYTES) {
+      return
+    }
+    try {
+      logs.push({ level, args: args.map((arg) => decode(arg)), timestamp })
+      logBytes += size
+    } catch {
+      // A log the host cannot decode is dropped as one past the limits is.
+    }
+  }
+
+  const onSettled = (message: Message<"cb_settled">) => {
+    const call = calls.get(message.cbCallId)
+    if (call === undefined) {
+      return
+    }
+    calls.delete(message.cbCallId)
+    pending--
+    if ("error" in message) {
+      call.reject(hostError(message.error))
+      return
+    }
+    try {
+      call.resolve(decode(message.value, sandboxValues))
+    } catch (error) {
+      call.reject(error)
+    }
+  }
+
+  return {
+    bridges,
+    reports,
+    logs,
+    start: (reportSink) => {
+      sink = reportSink
+      started = true
+      watchNew()
+    },
+    attach: (worker) => {
+      run = worker
+      for (const message of outbox.splice(0)) {
+        post(message)
+      }
+    },
+    receive: (message) => {
+      if (closed) {
+        return
+      }
+      if (message.type === "call_host") {
+        onCall(message)
+      } else if (message.type === "report") {
+        onReport(message)
+      } else if (message.type === "console") {
+        onConsole(message)
+      } else if (message.type === "cb_settled") {
+        onSettled(message)
+      }
+    },
+    close: () => {
+      closed = true
+      outbox.length = 0
+      for (const call of calls.values()) {
+        call.reject(new HandleExpired())
+      }
+      calls.clear()
+    },
+  }
+}
