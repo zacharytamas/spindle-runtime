@@ -348,9 +348,35 @@ export interface PreparedModule {
   readonly locate: (line: number, column: number) => { line: number; column: number } | undefined
 }
 
-const parseModule = (code: string, filename: string, place: Place) => {
+const UNDEFINED_EXPORT = /^Export '(?<name>.+)' is not defined/u
+
+// Rule 17: a module may export a global it does not declare. Acorn refuses an export with no local binding, so each
+// global it names is imported on a line after the code, which leaves every original location in place, and that import
+// is dropped from the program the rest of preparation reads.
+const parseWithGlobals = (code: string, globals: readonly string[]) => {
+  const needed: string[] = []
+  for (;;) {
+    const text = needed.length === 0 ? code : `${code}\nimport { ${needed.join(", ")} } from ""\n`
+    try {
+      const program = parse(text, { ecmaVersion: "latest", sourceType: "module", locations: true })
+      if (needed.length > 0) {
+        program.body.pop()
+      }
+      return program
+    } catch (error) {
+      const message = field(error, "message")
+      const name = typeof message === "string" ? UNDEFINED_EXPORT.exec(message)?.groups?.name : undefined
+      if (name === undefined || !globals.includes(name) || needed.includes(name)) {
+        throw error
+      }
+      needed.push(name)
+    }
+  }
+}
+
+const parseModule = (code: string, filename: string, place: Place, globals: readonly string[]) => {
   try {
-    return parse(code, { ecmaVersion: "latest", sourceType: "module", locations: true })
+    return parseWithGlobals(code, globals)
   } catch (error) {
     const loc: unknown = Predicate.isObject(error) ? Reflect.get(error, "loc") : undefined
     const line = Predicate.isObject(loc) ? Reflect.get(loc, "line") : undefined
@@ -375,7 +401,7 @@ export const prepareModule = (
     const at = ("mappings" in erased ? original(erased, line, column) : undefined) ?? { line, column }
     return { line: at.line, column: at.column + 1 }
   }
-  const program = parseModule(erased.code, name, place)
+  const program = parseModule(erased.code, name, place, graph.globals)
   if (!("body" in program)) {
     return program
   }

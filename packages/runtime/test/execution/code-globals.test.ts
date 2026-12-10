@@ -52,6 +52,26 @@ describe("runCode module globals", () => {
     }),
   )
 
+  it.effect("exports injected globals directly while undefined exports still fail where written", () =>
+    withCodeState(async (state) => {
+      const globals = { x: "outer" }
+      const entry = await state.runCode("export { x as default }", { globals })
+      const dependency = await state.runCode('import dep from "./dep.js"; export default dep', {
+        globals,
+        modules: { "./dep.js": "export { x as default }" },
+      })
+      const missing = await state.runCode("const y = 1\nexport { x, missing }", { globals, language: "javascript" })
+      expect([entry, dependency]).toMatchObject([
+        { status: "success", result: "outer" },
+        { status: "success", result: "outer" },
+      ])
+      expect(missing).toMatchObject({
+        status: "link_error",
+        error: { name: "SyntaxError", message: "Export 'missing' is not defined", line: 2, column: 13 },
+      })
+    }),
+  )
+
   it.effect("maps TypeScript diagnostics after resolving an injected global", () =>
     withCodeState(async (state) => {
       const line = "if (answer === Shade.Light) { missingBinding }"
