@@ -150,7 +150,7 @@ const routerUsage = (holder: Json): ProviderUsage => {
   const pricing = pricingOf(Predicate.isObject(holder.usage) ? holder.usage.pricing : undefined)
   return {
     ...usage,
-    ...(typeof holder.provider === "string" ? { provider: holder.provider } : {}),
+    ...(typeof holder.provider === "string" && holder.provider !== "" ? { provider: holder.provider } : {}),
     ...(pricing === undefined ? {} : { pricing }),
   }
 }

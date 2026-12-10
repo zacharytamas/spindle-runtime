@@ -464,7 +464,7 @@ const streamChunks = async function* (
       capture(endId)
     }
   }
-  for await (const { id, data } of jsonDataEvents(body, onEndId)) {
+  for await (const { data } of jsonDataEvents(body, onEndId)) {
     const parsed = parseEvent(data)
     if (parsed.kind === "error") {
       yield parsed.chunk
@@ -474,9 +474,8 @@ const streamChunks = async function* (
       continue
     }
     const { event } = parsed
-    const responseId = typeof event.id === "string" && event.id !== "" ? event.id : id
-    if (responseId !== undefined && responseId !== "") {
-      capture(responseId)
+    if (typeof event.id === "string" && event.id !== "") {
+      capture(event.id)
     }
     if (typeof event.provider === "string" && event.provider !== "") {
       state.provider = event.provider
@@ -494,10 +493,9 @@ const streamChunks = async function* (
   if (state.finish === undefined) {
     throw incompleteStream(dialect.origin)
   }
+  const hasUsageProvider = typeof state.usage.provider === "string" && state.usage.provider !== ""
   const usageHolder =
-    state.provider !== undefined && typeof state.usage.provider !== "string"
-      ? { ...state.usage, provider: state.provider }
-      : state.usage
+    state.provider !== undefined && !hasUsageProvider ? { ...state.usage, provider: state.provider } : state.usage
   yield* closingChunks(state, finalizeToolCalls(state.calls), {
     type: "finish",
     finishReason: finishReason(state.finish),

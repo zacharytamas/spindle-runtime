@@ -313,6 +313,21 @@ describe("OpenRouter", () => {
     )
     const models = await listed.provider.getModels?.()
     expect(models?.[0]).toMatchObject({ inputPrice: 0.1234567, outputPrice: 1e-7 })
+
+    const emptyTrailingProviderBody = [
+      'data: {"choices":[{"delta":{"content":"hi"}}],"provider":"lab-A"}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"provider":"","usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}',
+      "data: [DONE]",
+      "",
+    ].join("\n")
+    const emptyTrailingProvider = backend(
+      () => new Response(emptyTrailingProviderBody, { headers: { "content-type": "text/event-stream" } }),
+    )
+    const emptyTrailingChunks = await Array.fromAsync(await emptyTrailingProvider.provider.stream(request))
+    expect(emptyTrailingChunks.at(-1)).toMatchObject({
+      type: "finish",
+      usage: { provider: "lab-A" },
+    })
   })
 
   it("omits non-positive reasoning.maxTokens and treats empty responseId as absent metadata", async () => {

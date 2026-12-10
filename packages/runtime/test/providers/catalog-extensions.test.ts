@@ -802,12 +802,36 @@ describe("stream response IDs at the call boundary", () => {
           "data: [DONE]",
           "",
         ].join("\n"),
+        [
+          "id: g-stale",
+          'data: {"choices":[{"delta":{"content":"overridden"},"finish_reason":"stop"}]}',
+          "id: g-7",
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
+        [
+          "id: g-stale",
+          'data: {"choices":[{"delta":{"content":"cleared"},"finish_reason":"stop"}]}',
+          "id:",
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
       ]
       let index = 0
       const extension = defineProvider({
         name: "sse_id_check",
         baseProvider: factory,
         overrides: {
+          stream: async (_ctx, streamBase) => {
+            const upstream = await streamBase()
+            return (async function* () {
+              for await (const chunk of upstream) {
+                yield { ...chunk }
+              }
+            })()
+          },
           getResponseMetadata: ({ summary }) => ({ id: summary.responseId ?? null }),
         },
       })
@@ -815,10 +839,15 @@ describe("stream response IDs at the call boundary", () => {
         apiKey: "key",
         fetch: async () => new Response(bodies[index++], { headers: { "content-type": "text/event-stream" } }),
       })
-      const first = await Effect.runPromise(runCall(Effect.succeed(provider), model, { retries: 0 }))
-      const second = await Effect.runPromise(runCall(Effect.succeed(provider), model, { retries: 0 }))
-      expect(first.calls[0]?.metadata).toEqual({ id: "g-7" })
-      expect(second.calls[0]?.metadata).toEqual({ id: null })
+      const results = await Effect.runPromise(
+        Effect.forEach(bodies, () => runCall(Effect.succeed(provider), model, { retries: 0 }), { concurrency: 1 }),
+      )
+      expect(results.map((r) => r.calls[0]?.metadata)).toEqual([
+        { id: "g-7" },
+        { id: null },
+        { id: "g-7" },
+        { id: null },
+      ])
     },
   )
 
