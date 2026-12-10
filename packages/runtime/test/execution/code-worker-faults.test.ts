@@ -122,4 +122,101 @@ describe("runCode Worker faults", () => {
       }).pipe(Effect.timeout("8 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
     10_000,
   )
+
+  it.live(
+    "replaces the WASM engine when inspection or disposal traps while preserving non-success replies",
+    () =>
+      Effect.gen(function* () {
+        const script = `
+          import { Worker } from "node:worker_threads"
+          const probe = (mode) => new Promise((resolve, reject) => {
+            const code = [
+              'import { parentPort } from "node:worker_threads"',
+              'import { QuickJSContext, QuickJSRuntime, QuickJSWASMModule } from "quickjs-emscripten-core"',
+              'const mode = ' + JSON.stringify(mode),
+              'const engines = new Set()',
+              'let disposals = 0',
+              'let trapDump = mode === "dump"',
+              'let trapDispose = mode.startsWith("dispose-")',
+              'const newRuntime = QuickJSWASMModule.prototype.newRuntime',
+              'QuickJSWASMModule.prototype.newRuntime = function (...args) {',
+              '  engines.add(this)',
+              '  return newRuntime.apply(this, args)',
+              '}',
+              'const dispose = QuickJSRuntime.prototype.dispose',
+              'QuickJSRuntime.prototype.dispose = function (...args) {',
+              '  if (trapDispose) { trapDispose = false; throw new WebAssembly.RuntimeError("synthetic disposal trap") }',
+              '  disposals++',
+              '  return dispose.apply(this, args)',
+              '}',
+              'const dump = QuickJSContext.prototype.dump',
+              'QuickJSContext.prototype.dump = function (...args) {',
+              '  if (trapDump) { trapDump = false; throw new WebAssembly.RuntimeError("synthetic dump trap") }',
+              '  return dump.apply(this, args)',
+              '}',
+              'await import("#runtime/platform/code-worker.ts")',
+              'const origPost = parentPort.postMessage.bind(parentPort)',
+              'parentPort.postMessage = (reply) => origPost({ reply, engines: engines.size, disposals })',
+              'origPost({ ready: true })',
+            ].join("\\n")
+            const firstSource =
+              mode === "dump"
+                ? 'throw new Error("boom")'
+                : mode === "dispose-success"
+                  ? "export default 7"
+                  : 'throw new RangeError("original")'
+            const req = (source) => ({
+              source,
+              language: "javascript",
+              filename: "<runCode>",
+              memoryLimitBytes: 8388608,
+              ctrl: new SharedArrayBuffer(8),
+            })
+            const worker = new Worker(code, { eval: true, execArgv: ["--conditions=spindle-source"] })
+            const replies = []
+            worker.on("message", (msg) => {
+              if (msg.ready) {
+                worker.postMessage(req(firstSource))
+                return
+              }
+              replies.push(msg)
+              if (replies.length === 1) {
+                worker.postMessage(req("export default 42"))
+                return
+              }
+              void worker.terminate().then(() => resolve(replies))
+            })
+            worker.on("error", reject)
+          })
+          const results = []
+          for (const mode of ["dump", "dispose-success", "dispose-error"]) {
+            results.push(await probe(mode))
+          }
+          console.log(JSON.stringify(results))
+        `
+        const child = yield* spawn("", "--input-type=module", ["-e", script], {
+          cwd: new URL("../..", import.meta.url).pathname,
+        })
+        expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        expect(JSON.parse(child.out.join(""))).toMatchObject([
+          [
+            { reply: { status: "error", error: { message: "synthetic dump trap" } }, engines: 1, disposals: 0 },
+            { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
+          ],
+          [
+            { reply: { status: "error", error: { message: "synthetic disposal trap" } }, engines: 1, disposals: 0 },
+            { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
+          ],
+          [
+            {
+              reply: { status: "error", error: { name: "RangeError", message: "original" } },
+              engines: 1,
+              disposals: 0,
+            },
+            { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
+          ],
+        ])
+      }).pipe(Effect.timeout("10 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
+  )
 })

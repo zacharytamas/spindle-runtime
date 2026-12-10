@@ -222,6 +222,25 @@ const engineOutOfMemory = (dumped: unknown) =>
     Reflect.get(dumped, "name") === "InternalError" &&
     Reflect.get(dumped, "message") === "out of memory")
 
+// Runs body on handle, marking the sandbox tainted on a WebAssembly trap and disposing handle only while untainted.
+const withHandle = <A>(sandbox: Sandbox, handle: QuickJSHandle, body: (handle: QuickJSHandle) => A): A => {
+  let result: A
+  try {
+    result = body(handle)
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) {
+      sandbox.tainted = true
+    } else if (!sandbox.tainted) {
+      handle.dispose()
+    }
+    throw error
+  }
+  if (!sandbox.tainted) {
+    handle.dispose()
+  }
+  return result
+}
+
 const outOfMemory = (sandbox: Sandbox, handle: QuickJSHandle, dumped: unknown) => {
   const { ctx, exhausted } = sandbox
   if (exhausted === undefined) {
@@ -229,14 +248,9 @@ const outOfMemory = (sandbox: Sandbox, handle: QuickJSHandle, dumped: unknown) =
   }
   const checked = ctx.callFunction(exhausted, ctx.undefined, handle)
   if (checked.error) {
-    checked.error.dispose()
-    return false
+    return withHandle(sandbox, checked.error, () => false)
   }
-  try {
-    return ctx.dump(checked.value) === true
-  } finally {
-    checked.value.dispose()
-  }
+  return withHandle(sandbox, checked.value, (value) => ctx.dump(value) === true)
 }
 
 // Rule 12: a module that failed to link carries its own diagnostic, wherever the error its import threw ends up.
@@ -247,52 +261,48 @@ const isSame = (sandbox: Sandbox, left: QuickJSHandle, right: QuickJSHandle) => 
   }
   const compared = ctx.callFunction(same, ctx.undefined, left, right)
   if (compared.error) {
-    compared.error.dispose()
-    return false
+    return withHandle(sandbox, compared.error, () => false)
   }
-  try {
-    return ctx.dump(compared.value) === true
-  } finally {
-    compared.value.dispose()
-  }
+  return withHandle(sandbox, compared.value, (value) => ctx.dump(value) === true)
 }
 
 const refusedImport = (sandbox: Sandbox, handle: QuickJSHandle) =>
   sandbox.refused.find(({ thrown }) => isSame(sandbox, thrown, handle))?.error
 
 // Rule 7: the limit is raised a little before the error is read, so reading it never fails for want of heap.
-const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
-  const { ctx, rt, limit } = sandbox
-  rt.setMemoryLimit(limit + INSPECTION_HEADROOM_BYTES)
-  const refused = refusedImport(sandbox, handle)
-  if (refused) {
-    handle.dispose()
-    return { status: "error", error: refused }
-  }
-  let dumped: unknown
-  let memory = false
-  try {
-    dumped = ctx.dump(handle)
-    memory = outOfMemory(sandbox, handle, dumped)
-  } catch (error) {
-    dumped = { name: "Error", message: describeCause(error) }
-  } finally {
-    handle.dispose()
-  }
-  if (memory) {
-    return memoryLimit(limit)
-  }
-  const read = (key: string): unknown =>
-    typeof dumped === "object" && dumped !== null ? Reflect.get(dumped, key) : undefined
-  const name = read("name")
-  const stack = read("stack")
-  const error: CodeExecutionError = {
-    name: typeof name === "string" ? name : "Error",
-    message: describeCause(dumped),
-    ...(typeof stack === "string" && trace(sandbox, stack)),
-  }
-  return { status: "error", error }
-}
+const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply =>
+  withHandle(sandbox, handle, () => {
+    const { ctx, rt, limit } = sandbox
+    rt.setMemoryLimit(limit + INSPECTION_HEADROOM_BYTES)
+    const refused = refusedImport(sandbox, handle)
+    if (refused) {
+      return { status: "error", error: refused }
+    }
+    let dumped: unknown
+    let memory = false
+    try {
+      dumped = ctx.dump(handle)
+      memory = outOfMemory(sandbox, handle, dumped)
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) {
+        throw error
+      }
+      dumped = { name: "Error", message: describeCause(error) }
+    }
+    if (memory) {
+      return memoryLimit(limit)
+    }
+    const read = (key: string): unknown =>
+      typeof dumped === "object" && dumped !== null ? Reflect.get(dumped, key) : undefined
+    const name = read("name")
+    const stack = read("stack")
+    const error: CodeExecutionError = {
+      name: typeof name === "string" ? name : "Error",
+      message: describeCause(dumped),
+      ...(typeof stack === "string" && trace(sandbox, stack)),
+    }
+    return { status: "error", error }
+  })
 
 // Runs every job the isolate has queued, then reads the promise.
 const settled = (sandbox: Sandbox, promise: QuickJSHandle): JSPromiseState => {
@@ -366,14 +376,12 @@ const installLoader = (sandbox: Sandbox, carrier: string) => {
 }
 
 // The meta module deletes the carrier when it runs, before any module the caller wrote.
-const started = (sandbox: Sandbox, carrier: string) => {
-  const flag = sandbox.ctx.getProp(sandbox.ctx.global, carrier)
-  try {
-    return sandbox.ctx.typeof(flag) === "undefined"
-  } finally {
-    flag.dispose()
-  }
-}
+const started = (sandbox: Sandbox, carrier: string) =>
+  withHandle(
+    sandbox,
+    sandbox.ctx.getProp(sandbox.ctx.global, carrier),
+    (flag) => sandbox.ctx.typeof(flag) === "undefined",
+  )
 
 const missingExport = (sandbox: Sandbox, name: string): RunReply => ({
   status: "link_error",
@@ -391,55 +399,46 @@ const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunE
   if (args.error) {
     return failure(sandbox, args.error)
   }
-  const fn = ctx.newString(execute.fn)
-  const called = ctx.callFunction(sandbox.exports ?? ctx.undefined, ctx.undefined, namespace, fn, args.value)
-  fn.dispose()
-  args.value.dispose()
+  const called = withHandle(sandbox, args.value, (argList) =>
+    withHandle(sandbox, ctx.newString(execute.fn), (fn) =>
+      ctx.callFunction(sandbox.exports ?? ctx.undefined, ctx.undefined, namespace, fn, argList),
+    ),
+  )
   if (called.error) {
     return failure(sandbox, called.error)
   }
-  if (ctx.typeof(called.value) === "boolean") {
-    called.value.dispose()
-    return missingExport(sandbox, execute.fn)
-  }
-  const state = settled(sandbox, called.value)
-  called.value.dispose()
-  if (state.type === "rejected") {
-    return failure(sandbox, state.error)
-  }
-  if (state.type === "pending") {
-    return awaitTermination(sandbox)
-  }
-  try {
-    return { status: "success", result: ctx.dump(state.value) }
-  } finally {
-    state.value.dispose()
-  }
+  return withHandle(sandbox, called.value, (promise) => {
+    if (ctx.typeof(promise) === "boolean") {
+      return missingExport(sandbox, execute.fn)
+    }
+    const state = settled(sandbox, promise)
+    if (state.type === "rejected") {
+      return failure(sandbox, state.error)
+    }
+    if (state.type === "pending") {
+      return awaitTermination(sandbox)
+    }
+    const readResult = (value: QuickJSHandle): RunReply => ({ status: "success", result: ctx.dump(value) })
+    return state.notAPromise ? readResult(state.value) : withHandle(sandbox, state.value, readResult)
+  })
 }
 
 // Rule 13: the entry module's namespace, read from the runner's once its graph, top-level await included, has evaluated.
-const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunExecute): RunReply => {
-  const state = settled(sandbox, evaluated)
-  try {
+const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunExecute): RunReply =>
+  withHandle(sandbox, evaluated, () => {
+    const state = settled(sandbox, evaluated)
     if (state.type === "pending") {
       return awaitTermination(sandbox)
     }
     if (state.type === "rejected") {
       return failure(sandbox, state.error)
     }
-    const namespace = sandbox.ctx.getProp(state.value, "namespace")
-    if (!state.notAPromise) {
-      state.value.dispose()
-    }
-    try {
-      return resolveExport(sandbox, namespace, execute)
-    } finally {
-      namespace.dispose()
-    }
-  } finally {
-    evaluated.dispose()
-  }
-}
+    const readNamespace = (fulfilled: QuickJSHandle) =>
+      withHandle(sandbox, sandbox.ctx.getProp(fulfilled, "namespace"), (namespace) =>
+        resolveExport(sandbox, namespace, execute),
+      )
+    return state.notAPromise ? readNamespace(state.value) : withHandle(sandbox, state.value, readNamespace)
+  })
 
 const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
   const { ctx } = sandbox
@@ -516,8 +515,12 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
   }
   try {
     free(rt, sandbox)
-  } catch {
+  } catch (error) {
     engine = await load()
+    // Dispose can only invalidate a run that had succeeded; an existing error/memory/link_error/terminated reply stays intact.
+    if (reply.status === "success") {
+      return failed(describeCause(error))
+    }
   }
   return reply
 }
