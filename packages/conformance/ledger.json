@@ -1167,7 +1167,14 @@
 		"tests": [
 			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through execute.args and the final result",
 			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > returns a guest-created cyclic graph with native host brands and identities",
-			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > settles unsupported guest results with SerializationError"
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > settles unsupported guest results with SerializationError",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > reports missing default and named exports before applying arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > rejects nonempty arguments for a static export before awaiting it",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > calls the default function with positional arguments and undefined this",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits static and returned thenables including callable thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > settles throws and rejections from the selected export as errors"
 		],
 		"reason": ""
 	},
