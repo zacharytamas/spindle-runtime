@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M5 closed on 2026-12-09. The ledger has 1052 statements: 830 covered, 24 partial, 108 planned, 58 deferred, and 32 not testable. Over M5's thirteen feature pull requests covered statements went from 655 to 830: the Thread Client API over HTTP and WebSocket (server lease, owners and scoped keys, agents listing, thread creation/update/listing/read/delete, message reads/delete/send, file reads, stop, ticketed streams, durable capture, live drafts and chunks, online redaction, synchronous `emit`, and tool lifecycle events). M5 moved three partial statements to `none` because Spindle ships no composition UI (`specification:agents:33001fe2`) or Client API client (`specification:threads/execution-state:1a0354bc`, `7029c151`). `docs/plans/history.md` records what M5 cost. 2615 tests in 237 files run on Node and on Bun, and all pass.
+M6 closed on 2026-12-10. The ledger has 1070 statements: 893 covered, 24 partial, 56 planned, 58 deferred, and 39 not testable. Over M6's four feature pull requests covered statements went from 830 to 893: `ThreadState.runCode` in a QuickJS-NG sandbox on a per-supervisor Worker pool (isolation and lockdown, TypeScript erasure, memory and stack caps, termination), the virtual module graph with export resolution and diagnostics, value marshaling with the host bridge, `globals`, `report`, and `console`, and run lifecycle: deletion quiescence, relayed chain aborts, and a live lane over `spindle serve`. M6 tags 63 statements covered and 7 not testable; the seven are caller and tool-author advice the runtime cannot observe. M6 added no SQLite migration. `docs/plans/history.md` records what M6 cost. 2789 tests in 248 files run on Node and on Bun, and all pass.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -31,7 +31,7 @@ M5 closed on 2026-12-09. The ledger has 1052 statements: 830 covered, 24 partial
 | M3b, subagents | Closed on 2026-12-05 | 113 | none |
 | M4, a server | Closed on 2026-12-08, ending version 1 | 56 | none |
 | M5, the client API | Closed on 2026-12-09 | 175 | none |
-| M6, code execution | | 0 | 52 planned |
+| M6, code execution | Closed on 2026-12-10 | 63 | none |
 | M7, models and the rest | | 0 | 9 partial, 56 planned |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
 | No milestone | See "Owed by no milestone" | 0 | 13 partial |
@@ -42,8 +42,8 @@ Not-testable entries are left out of the last column.
 
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
-- **The order held.** M1c, M2a, M2b, M3a, M3b, M4 and M5 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
-- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, and 1052 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
+- **The order held.** M1c, M2a, M2b, M3a, M3b, M4, M5 and M6 closed in the accepted order. No milestone was dropped, reordered or added after 2026-11-27.
+- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, 1052 when M5 closed, and 1070 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
   - Provider hardening moved from M7 to M1c. The operator decided it on 2026-11-27, and M1c built it.
@@ -54,11 +54,6 @@ This section checks the work against the list the operator accepted on 2026-11-2
 - **Two things Spindle did less of than the spec, on purpose, had no milestone.** These were the items that could drift without anyone noticing. On 2026-12-04 the operator gave both a milestone. M3b-6 widens relayed handles, and M4 adds encryption at rest. The operator's rule is to match the spec as closely as possible. "Owed by no milestone" now lists only what the spec or its package keeps Spindle from doing.
 
 ## What is left
-
-### M6, code execution
-
-- **Scope.** The Code Execution page and Runtime section 14. 52 statements are planned.
-- **First step.** The engine comparison prototype reported across Node 22.22.3, Node 24.10.0, and Bun 1.4.5, and the operator approved QuickJS-NG WASM on 2026-12-09. GPT-6.2 Astra's single pre-code adversarial review of `115dded7` found seven blocking issues (`B1`–`B7`) and four notes (`N1`–`N4`), all settled in `docs/design/code-execution.md` and `docs/plans/m6-code-execution.md`; ready for M6-1 tests once the docs PR lands.
 
 ### M7, models and the rest
 

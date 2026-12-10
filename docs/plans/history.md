@@ -109,6 +109,16 @@ M5 was planned as its design note and plan (#103) and thirteen feature pull requ
 - Rule 3 held throughout: at most two feature pull requests were open at once, with migration-bearing PRs serialized on `main` while migration-free PRs (M5-4, M5-8, M5-9, M5-11) ran in parallel.
 - The closing pull request promoted `c147b37c` (idle stop sends no stream frame) and `79171656` (silent messages hidden from ordinary stream lists) from partial to covered, moved three client/UI-only partials (`33001fe2`, `1a0354bc`, `7029c151`) to `none`, and folded in two small `hub.ts` follow-ups (buffered provider draft re-projection and defect isolation on subscriber delivery).
 
+## What M6 cost
+
+M6 was planned as its design note and plan (#125) and four feature pull requests, and it took four: #126 (M6-1), #127 (M6-2), M6-3, and M6-4, which closes the milestone. #125, #126 and #127 merged on 2026-12-09; M6-3 and M6-4 were built stacked on them, M6-4 on 2026-12-10.
+
+- Tests went from 2615 (in 237 files) to 2789 (in 248 files) on Node and Bun. The ledger grew from 1052 to 1070 statements (18 curated statements without RFC 2119 keywords added across M6, the last Code Execution section 9: the sandbox does not receive `state` implicitly), and covered statements went from 830 to 893. M6 tags 63 statements covered and 7 not testable, with 0 partial and 0 planned.
+- The seven not-testable statements are advice to callers and tool authors: wrap untrusted code in a caller deadline, treat the platform cap as the CPU-bound worst case, validate and rate-limit bridged arguments, expose nothing a bridge was not meant to return, set `memoryLimitBytes`, and prefer `state.runCode` over `eval`. Each entry names the runtime test that shows the mechanism the advice relies on.
+- No SQLite migration landed. The operator chose the QuickJS-NG WASM engine on 2026-12-09 after a prototype compared Node 22, Node 24 and Bun, and GPT-6.2 Astra's pre-code review of the design note found seven blocking issues, all settled before M6-1's tests.
+- GPT-6.2 Astra wrote each slice's tests first, and Claude Opus 5.5 built each slice.
+- M6-4 joined runs to the thread lifecycle without touching `assemble.ts` and with two lines in `thread-state.ts`. Deleting a thread now stops its runs and waits until each Worker has left its slot before the purge, a run started after a deletion's mark stops before it starts, and an abort anywhere on a relayed handle's chain stops its runs. `Callback.onEnd` now delivers once when a callback's end and its signal's abort race.
+
 ## The list as revised on 2026-11-27
 
 This is the table the operator accepted on 2026-11-27. Its statement counts were estimates. `docs/plans/milestones.md` has the current counts.
