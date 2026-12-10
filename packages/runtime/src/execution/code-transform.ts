@@ -96,6 +96,36 @@ interface Erased {
   readonly mappings: string
 }
 
+const field = (error: unknown, key: string): unknown =>
+  Predicate.isObject(error) ? Reflect.get(error, key) : undefined
+
+// Anything but printable ASCII and a carriage return.
+const WIDE = /[^ -~\r]/u
+const WIDE_ALL = /[^ -~\r]/gu
+
+// amaro counts a syntax error's column in display cells. A line with a tab or a wider character is narrowed to ASCII of
+// the same UTF-16 length and erased again, and the column of the same error there is the UTF-16 one.
+const utf16SyntaxColumn = (
+  source: string,
+  filename: string,
+  error: { line: number; column: number; message: unknown },
+) => {
+  const lines = source.split("\n")
+  const text = lines[error.line - 1]
+  if (text === undefined || !WIDE.test(text)) {
+    return error.column
+  }
+  lines[error.line - 1] = text.replaceAll(WIDE_ALL, (char) => (BLANK.test(char) ? " " : "a".repeat(char.length)))
+  try {
+    transformSync(lines.join("\n"), { mode: "transform", filename })
+  } catch (error_) {
+    const column = field(error_, "startColumn")
+    const same = field(error_, "startLine") === error.line && field(error_, "message") === error.message
+    return same && typeof column === "number" ? column : error.column
+  }
+  return error.column
+}
+
 // amaro throws a plain object with the location of a TypeScript syntax error, its column 0-based.
 const erase = (source: string, filename: string): Erased | CodeExecutionError => {
   try {
@@ -104,15 +134,14 @@ const erase = (source: string, filename: string): Erased | CodeExecutionError =>
     const mappings = Predicate.isObject(parsed) ? Reflect.get(parsed, "mappings") : undefined
     return { code, source, mappings: typeof mappings === "string" ? mappings : "" }
   } catch (error) {
-    const read = (key: string): unknown => (Predicate.isObject(error) ? Reflect.get(error, key) : undefined)
-    const line = read("startLine")
-    const column = read("startColumn")
-    const message = read("message")
-    return syntaxError(
-      typeof message === "string" ? message : "Invalid TypeScript syntax",
-      filename,
-      typeof line === "number" && typeof column === "number" ? { line, column: column + 1 } : undefined,
-    )
+    const line = field(error, "startLine")
+    const column = field(error, "startColumn")
+    const message = field(error, "message")
+    const at =
+      typeof line === "number" && typeof column === "number"
+        ? { line, column: utf16SyntaxColumn(source, filename, { line, column, message }) + 1 }
+        : undefined
+    return syntaxError(typeof message === "string" ? message : "Invalid TypeScript syntax", filename, at)
   }
 }
 

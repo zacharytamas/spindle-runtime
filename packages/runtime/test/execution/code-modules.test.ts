@@ -367,6 +367,22 @@ describe("runCode diagnostics", () => {
     }
   }
 
+  for (const language of ["typescript", "javascript"] as const) {
+    it.effect(`reports UTF-16 syntax columns past wide characters and tabs in ${language} mode`, () =>
+      withCodeState(async (state) => {
+        const lines = prelude[language]
+        for (const [source, line, column] of [
+          ['void "🍏é中"; const = 4', 1, 20],
+          [[...lines, 'void "🍏é中"; const = 4'].join("\n"), lines.length + 1, 20],
+          ["a\t; const = 4", 1, 11],
+        ] as const) {
+          const result = await state.runCode(source, { language, filename: "wide.ts" })
+          expect(result, source).toMatchObject({ status: "link_error", error: { filename: "wide.ts", line, column } })
+        }
+      }),
+    )
+  }
+
   it.effect("removes private paths and helper names from caller-visible error fields", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(
