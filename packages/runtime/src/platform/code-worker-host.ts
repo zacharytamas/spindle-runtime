@@ -24,6 +24,7 @@ interface Running {
   readonly ctrl: Int32Array
   // Rule 16: the run's own channel, closed once its Worker is released or gone.
   readonly port: MessagePort
+  readonly freed: () => void
   fence?: ReturnType<typeof setTimeout>
   kill?: ReturnType<typeof setTimeout>
 }
@@ -35,6 +36,10 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
   const workers = new Set<Worker>()
   const idle: Worker[] = []
   const running = new Map<Worker, Running>()
+  // A released Worker on its way out, and what its last run waits on.
+  const exiting = new Map<Worker, (() => void) | undefined>()
+  // Every live Worker's exit resolver, so pool.dispose() resolves only once all Workers have exited.
+  const exits = new Map<Worker, { readonly promise: Promise<void>; readonly resolve: () => void }>()
   let disposed = false
 
   const answer = (run: Running, reply: RunReply) => {
@@ -45,19 +50,25 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
   }
 
   const release = (worker: Worker) => {
-    running.get(worker)?.port.close()
+    const run = running.get(worker)
+    run?.port.close()
     running.delete(worker)
     worker.unref()
     if (disposed || idle.length >= WARM_POOL_SIZE) {
+      // The exit listener frees the slot once the thread is gone.
+      exiting.set(worker, run?.freed)
       void worker.terminate()
     } else {
       idle.push(worker)
+      run?.freed()
     }
   }
 
   const spawn = () => {
     const script = scripts.shift() ?? entry
     const worker = new Worker(script, { execArgv: execArgvFor(script) })
+    const exit = Promise.withResolvers<undefined>()
+    exits.set(worker, { promise: exit.promise, resolve: () => exit.resolve(undefined) })
     workers.add(worker)
     worker.on("error", () => {
       const run = running.get(worker)
@@ -76,10 +87,15 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
       if (at !== -1) {
         idle.splice(at, 1)
       }
+      exiting.get(worker)?.()
+      exiting.delete(worker)
       if (run) {
         clearTimeout(run.kill)
         answer(run, LOST)
+        run.freed()
       }
+      exits.get(worker)?.resolve()
+      exits.delete(worker)
     })
     return worker
   }
@@ -133,7 +149,14 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
       const worker = idle.pop() ?? spawn()
       const ctrl = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2)
       const { port1, port2 } = new MessageChannel()
-      const run: Running = { done, receive, ctrl: new Int32Array(ctrl), port: port1 }
+      const freed = Promise.withResolvers<undefined>()
+      const run: Running = {
+        done,
+        receive,
+        ctrl: new Int32Array(ctrl),
+        port: port1,
+        freed: () => freed.resolve(undefined),
+      }
       running.set(worker, run)
       port1.on("message", listen(worker, run))
       // The Worker's ref keeps the process alive while the run is active; the port alone must not.
@@ -142,14 +165,21 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
       worker.ref()
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker port takes no target origin.
       worker.postMessage({ ...request, ctrl, port: port2 }, [port2])
-      return { terminate: terminate(worker, run), post: wake(run) }
+      return { terminate: terminate(worker, run), post: wake(run), freed: freed.promise }
     },
     active: () => workers.size - idle.length,
-    dispose: () => {
+    size: () => workers.size,
+    dispose: async () => {
       disposed = true
-      for (const worker of workers) {
+      const pending: Promise<void>[] = []
+      for (const worker of [...workers]) {
+        const exit = exits.get(worker)
+        if (exit) {
+          pending.push(exit.promise)
+        }
         void worker.terminate()
       }
+      await Promise.allSettled(pending)
     },
   }
 }

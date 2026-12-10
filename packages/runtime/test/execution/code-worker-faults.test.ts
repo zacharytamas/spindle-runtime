@@ -51,7 +51,7 @@ describe("runCode Worker faults", () => {
         expect(freed).toBeLessThan(1000)
         await healthy(pool)
       } finally {
-        pool.dispose()
+        await pool.dispose()
       }
     }),
   )
@@ -72,7 +72,7 @@ describe("runCode Worker faults", () => {
           expect(pool.active()).toBe(0)
           await healthy(pool)
         } finally {
-          pool.dispose()
+          await pool.dispose()
         }
       }),
     )

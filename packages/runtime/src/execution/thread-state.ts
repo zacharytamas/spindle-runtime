@@ -945,6 +945,7 @@ const crossingSource = (state: StateContext, bridge: Bridge): CrossingSource => 
     return (state.call ?? state.callback ?? state.promptCallback)?.deadlineNanos
   },
   writeCall: state.call ?? state.writeCall,
+  callbacks: [state.call, state.callback, state.promptCallback],
   run: state.execution?.run,
 })
 
@@ -1121,7 +1122,10 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
     runCode: codeRunner(state.control.code, check, {
-      callbacks: [state.call, state.callback, state.promptCallback],
+      threadId: state.thread.id,
+      deleting: state.thread.deletingAt !== null,
+      chain: state.authority?.chain ?? state.chain,
+      callbacks: [state.call, state.callback, state.promptCallback, ...(state.authority?.callbacks ?? [])],
       signal: state.execution?.run.signal,
     }),
     ...effectMethods(state, bridge),

@@ -2468,5 +2468,11 @@
     "section": "5.2 Bridge Reports",
     "level": "MUST",
     "text": "When `options.report` is supplied, the runtime installs a built-in `report` global that forwards values to it, and pushes each reported value into `CodeExecutionResult.reports` in call order."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "9. Interaction With Thread State",
+    "level": "MUST",
+    "text": "`runCode` is a method on `ThreadState`. It runs on behalf of a thread, but the sandbox does not receive `state` implicitly."
   }
 ]

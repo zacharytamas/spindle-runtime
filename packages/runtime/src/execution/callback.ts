@@ -87,15 +87,30 @@ export class Callback {
   }
 
   // Code execution design note rule 19: runs listener once when the callback returns, throws, times out, or its signal
-  // aborts, so work its handle started without awaiting stops with it. The result unregisters the listener.
+  // aborts, so work its handle started without awaiting stops with it. The result unregisters the listener. A callback
+  // that already ended calls listener at once, and the end and the abort together call it once.
   onEnd(listener: () => void) {
     const { signal } = this
-    this.#ends.add(listener)
-    signal?.addEventListener("abort", listener, { once: true })
-    return () => {
-      this.#ends.delete(listener)
-      signal?.removeEventListener("abort", listener)
+    if (this.#finished || this.pastDeadline || signal?.aborted) {
+      listener()
+      return Function.constVoid
     }
+    let active = true
+    const unsubscribe = () => {
+      active = false
+      this.#ends.delete(end)
+      signal?.removeEventListener("abort", end)
+    }
+    const end = () => {
+      if (!active) {
+        return
+      }
+      unsubscribe()
+      listener()
+    }
+    this.#ends.add(end)
+    signal?.addEventListener("abort", end, { once: true })
+    return unsubscribe
   }
 
   #finish() {

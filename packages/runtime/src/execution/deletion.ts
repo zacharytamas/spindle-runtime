@@ -47,13 +47,17 @@ export type Deletion<E> = <L = never>(
   options: DeletionOptions<L>,
 ) => Effect.Effect<readonly string[], E | L>
 
-// Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. Rule 27: a
-// deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, both waits, and the
-// purge, and the marks stay when it passes (§10 item 8).
+// Rule 26: under the root's lock, the mark commits, then the set's local runs and code runs settle and its streams
+// close. Rule 27: a deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, the
+// waits, and the purge, and the marks stay when it passes (§10 item 8).
 export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
   flows: ReadonlyMap<string, Flow>,
+  codeRuns: Quiescing & {
+    readonly fence?: (threadIds: ReadonlySet<string> | readonly string[]) => void
+    readonly forget?: (threadIds: readonly string[]) => void
+  },
 ) => {
   const locked = makeDeletionLocks()
   const bounded = <A, E, R, L>(effect: Effect.Effect<A, E, R>, deadline: Deadline<L> | undefined) =>
@@ -68,16 +72,25 @@ export const deleteTree = (
     const work = Effect.gen(function* () {
       const ended = new Map<string, number>()
       const terminate = runStore.terminate(threadId, external, undefined, (id, at) => ended.set(id, at))
-      const members = yield* threadStore.markDeletion(threadId, terminate, deadline)
-      for (const [id, at] of ended) {
-        announceTerminated(runStore, id, at)
-      }
+      // Keep durable mark and in-memory fencing/stop signals atomic so an interrupt right after commit cannot leave
+      // active sandboxes running on marked threads.
+      const members = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const marked = yield* threadStore.markDeletion(threadId, terminate, deadline)
+          for (const [id, at] of ended) {
+            announceTerminated(runStore, id, at)
+          }
+          codeRuns.fence?.(marked)
+          return marked
+        }),
+      )
       // Server rule 20: quiescence waits that end at or after the deadline answer late, keeping marks intact.
       // The final purge enforces the deadline inside its transaction before commit so a committed deletion never
       // turns into a timeout response (Client API §10 items 8-9).
+      const set = new Set(members)
       yield* bounded(
-        Effect.all([settleSet(flows, members), streams.quiesce(new Set(members))], {
-          concurrency: 2,
+        Effect.all([settleSet(flows, members), codeRuns.quiesce(set), streams.quiesce(set)], {
+          concurrency: 3,
           discard: true,
         }),
         deadline,
@@ -90,6 +103,12 @@ export const deleteTree = (
     markForDeletion: <L = never>(threadId: string, options: DeletionOptions<L>) =>
       run(threadId, options, Effect.succeed),
     deleteThread: <L = never>(threadId: string, options: DeletionOptions<L>) =>
-      run(threadId, options, (members) => threadStore.purgeDeletion(threadId, members, options.deadline)),
+      run(threadId, options, (members) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.tap(restore(threadStore.purgeDeletion(threadId, members, options.deadline)), () =>
+            Effect.sync(() => codeRuns.forget?.(members)),
+          ),
+        ),
+      ),
   }
 }

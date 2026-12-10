@@ -490,8 +490,16 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const stores = yield* Effect.context<Stores>()
       const poll = yield* Semaphore.make(1)
       // Code execution design note rules 19 and 20: the supervisor's sandbox runs, which its closing ends.
-      const codeRuns = makeCodeRuns()
-      yield* Effect.addFinalizer(() => Effect.sync(codeRuns.dispose))
+      const runWith = Effect.runPromiseWith(stores)
+      const codeRuns = makeCodeRuns((threadId) =>
+        runWith(
+          threadStore.getThread(threadId).pipe(
+            Effect.map((thread) => thread.deletingAt !== null),
+            Effect.catchTag("ThreadNotFound", () => Effect.succeed(true)),
+          ),
+        ),
+      )
+      yield* Effect.addFinalizer(() => codeRuns.dispose)
       const selection = claimSelection(defaults, holder.id, layerOptions.persistDefaultSettings)
       const tree = treeMethods({
         runStore,
@@ -680,7 +688,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         })
 
       const terminate = terminateTree(runStore, live)
-      const { markForDeletion, deleteThread } = deleteTree(runStore, threadStore, flows)
+      const { markForDeletion, deleteThread } = deleteTree(runStore, threadStore, flows, codeRuns)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
@@ -760,7 +768,14 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
       })
-      yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), Effect.ignoreCause(tick))))
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.andThen(
+            Effect.sleep(CONTROL_POLL),
+            Effect.andThen(Effect.ignoreCause(tick), Effect.ignoreCause(codeRuns.recheck)),
+          ),
+        ),
+      )
 
       const notifyWaiting = Effect.fnUntraced(function* (
         threadId: string,

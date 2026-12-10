@@ -32,7 +32,13 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 
 - **In-process code is trusted, bug-tolerant.** Definitions, tools, hooks, and handlers run in the runtime process. Handle crashes, timeouts, bad return shapes, expired handles, and normal-path secret redaction, but do not add defensive cloning or hostile-JS armor for throwing getters, proxies, or prototype tricks. Adversarial hardening belongs at external boundaries (HTTP/WS in M4–M5, `runCode` in M6). See `docs/design/user-code-at-the-edge.md`.
 - **Keep hotspots from growing.** Do not add new responsibilities to `packages/runtime/src/execution/thread-state.ts` or `packages/runtime/src/execution/assemble.ts`; place new feature logic in dedicated modules under `packages/runtime/src/execution/` and keep wiring thin.
-- **Follow Rule 4 on reviews and bots.** Batch automated bot comments (Codex, Copilot) into Fix Round 1 or Fix Round 2. After two fix rounds, hand the pull request to the operator instead of chasing sequential bot commits unless a finding is a normal-path secret leak or data loss.
+- **Follow Rule 4 on reviews and bots.** Before opening a pull request, run local Audit 1, complete Fix Round 1, and self-audit every diff written during Fix Round 1 so automated bots review clean code. After a PR is open, batch automated bot comments (Codex, Copilot, Cursor Bugbot) into Fix Round 1 or Fix Round 2, self-auditing every fix commit before push. After two fix rounds, hand the pull request to the operator instead of chasing sequential bot commits unless a finding is a normal-path secret leak or data loss.
+- **Check five invariant classes on every build and fix round.** Before declaring an implementation or fix round ready, audit changed code against the five patterns behind late review findings:
+  1. *State, counter, timer, and lock conservation*: keep allocations, slots, locks, and timers balanced across errors, timeouts, interruption, and retries (never consume capacity on a dropped operation or cancel a hard-kill timer during a soft settle).
+  2. *Await, yield, and dual-channel ordering*: inspect interleavings across `await`, `yield*`, locks, and concurrent signal/callback listeners; never trust pre-yield state after resuming or assume termination-channel arrival order.
+  3. *Edge JS/TS encodings and fallback diagnostics*: check `__proto__` own-property preservation, UTF-16/astral offsets, byte-offset vs. whole-buffer `TypedArray` views, source-map gaps, and native-vs-synthetic error classification.
+  4. *At-budget scale behavior*: ensure valid inputs near configured caps avoid spread stack overflows (`fn(...arr)`), repeated `.shift()` O(N^2) loops, or quadratic accumulators.
+  5. *Secondary boundaries and failure propagation*: check dynamic imports, re-export aliases, disposal/inspection traps, and late-registered listeners so secondary paths preserve diagnostics and surface failures.
 
 ## Keep the ledger true
 

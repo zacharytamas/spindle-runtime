@@ -10021,5 +10021,15 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "When `options.report` is supplied, the runtime installs a built-in `report` global that forwards values to it, and pushes each reported value into `CodeExecutionResult.reports` in call order."
+	},
+	{
+		"id": "specification:threads/code-execution:19a54f77",
+		"page": "specification:threads/code-execution",
+		"line": 452,
+		"section": "9. Interaction With Thread State",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`runCode` is a method on `ThreadState`. It runs on behalf of a thread, but the sandbox does not receive `state` implicitly."
 	}
 ]
