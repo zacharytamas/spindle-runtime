@@ -15,8 +15,7 @@ import type {
 } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { failureOf } from "#runtime/execution/call.ts"
-import type { ProviderFailure } from "#runtime/execution/call.ts"
+import { failureOf, ProviderFailure } from "#runtime/execution/call.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
 import { mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -70,6 +69,28 @@ const redactInspection = (inspected: InspectedRequest, secrets: ReadonlySet<stri
   return mapStrings(stripped, redact, redact)
 }
 
+// Inspection and catalog errors cross a public boundary, so known credentials are removed from their messages too.
+const redactFailure = (failure: ProviderFailure, secrets: Secrets): ProviderFailure => {
+  if (secrets.values.size === 0) {
+    return failure
+  }
+  const redact = redactor(secrets.values)
+  const message = redact(failure.message)
+  const origin = failure.origin === undefined ? undefined : redact(failure.origin)
+  const upstream = failure.upstream === undefined ? undefined : redact(failure.upstream)
+  if (message === failure.message && origin === failure.origin && upstream === failure.upstream) {
+    return failure
+  }
+  return new ProviderFailure({
+    message,
+    code: failure.code,
+    ...(failure.statusCode === undefined ? {} : { statusCode: failure.statusCode }),
+    ...(failure.retryAfter === undefined ? {} : { retryAfter: failure.retryAfter }),
+    ...(origin === undefined ? {} : { origin }),
+    ...(upstream === undefined ? {} : { upstream }),
+  })
+}
+
 // Infrastructure Providers, request-scoped overrides: inspection runs on an instance built for the executing thread.
 export const inspectModelRequest = (
   model: Loaded<ModelDefinition>,
@@ -87,25 +108,57 @@ export const inspectModelRequest = (
       })
     }
     const inspected = yield* Effect.tryPromise({
-      try: () => inspect(request),
-      catch: (cause) => failureOf(cause, provider),
+      try: async () => inspect(request),
+      catch: (cause) => redactFailure(failureOf(cause, provider), secrets),
     })
     return redactInspection(inspected, secrets.values)
   })
 
-const catalogOf = (identity: string, provider: LLMProviderInterface): ProviderCatalogClient => {
+// An extension that overrides getModels without overriding getModelsPage inherits the base getModelsPage closure,
+// which still queries the base listing. Page through the instance's getModels instead.
+const pagesThroughGetModels = (factory: ProviderFactoryWithOptions): boolean => {
+  const seen = new Set<object>()
+  let current: ProviderFactoryWithOptions | undefined = factory
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current)
+    const definition: ProviderFactoryWithOptions["providerDefinition"] = current.providerDefinition
+    if (definition === undefined) {
+      return false
+    }
+    if (definition.overrides?.getModelsPage !== undefined) {
+      return false
+    }
+    if (definition.overrides?.getModels !== undefined) {
+      return true
+    }
+    current = definition.baseProvider
+  }
+  return false
+}
+
+const catalogOf = (
+  identity: string,
+  provider: LLMProviderInterface,
+  useGetModelsForPage: boolean,
+  secrets: Secrets,
+): ProviderCatalogClient => {
   const call = <A>(run: () => A | Promise<A>) =>
-    Effect.tryPromise({ try: async () => run(), catch: (cause) => failureOf(cause, provider) })
+    Effect.tryPromise({
+      try: async () => run(),
+      catch: (cause) => redactFailure(failureOf(cause, provider), secrets),
+    })
   const getModels = async (filter?: string) => (await provider.getModels?.(filter)) ?? []
   return {
     identity,
     supportsModel: (modelId) => provider.supportsModel?.(modelId) ?? true,
     getIcon: (modelId) => provider.getIcon?.(modelId),
     getModels: (filter) => call(async () => getModels(filter)),
-    // A provider that only lists its models is paged here, after it filters them.
+    // A provider that only lists its models (or an extension that overrides only getModels) is paged after filtering.
     getModelsPage: (query) =>
       call(async () =>
-        provider.getModelsPage === undefined ? modelsPage(getModels, query) : provider.getModelsPage(query),
+        useGetModelsForPage || provider.getModelsPage === undefined
+          ? modelsPage(getModels, query)
+          : provider.getModelsPage(query),
       ),
     getModelCapabilities: (modelId) => call(async () => (await provider.getModelCapabilities?.(modelId)) ?? null),
     getTools: (modelId) => call(async () => (await provider.getTools?.(modelId)) ?? {}),
@@ -118,10 +171,13 @@ export const queryProviderCatalog = (
   secrets: Secrets = newSecrets(),
 ): Effect.Effect<ProviderCatalogClient, SetupError, Registry> =>
   Effect.gen(function* () {
-    const identity = providerIdentity(factory)
-    const label = `provider ${identity}`
+    const initial = providerIdentity(factory)
+    const label = `provider ${initial}`
     const config = yield* completeConfig(label, yield* resolveFactoryConfig(factory, secrets))
     const transport = yield* FetchHttpClient.Fetch
-    const provider = yield* instantiate(factory, config, transport, undefined, label)
-    return catalogOf(identity, provider)
+    const provider = yield* instantiate(factory, config, transport, undefined, label, secrets)
+    const identity =
+      factory.providerDefinition?.name ??
+      (typeof provider.name === "string" && provider.name !== "" ? provider.name : initial)
+    return catalogOf(identity, provider, pagesThroughGetModels(factory), secrets)
   })

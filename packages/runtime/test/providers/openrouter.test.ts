@@ -282,4 +282,57 @@ describe("OpenRouter", () => {
     expect(JSON.stringify(inspection)).not.toContain(data)
     expect(sent).toHaveLength(0)
   })
+
+  it("preserves provider attribution across stream events and scales small prices without 6-decimal rounding", async () => {
+    const streamBody = [
+      'data: {"choices":[{"delta":{"content":"hi"}}],"provider":"lab-A"}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6,"pricing":{"prompt":"0.0000001234567","completion":"1e-13"}}}',
+      "data: [DONE]",
+      "",
+    ].join("\n")
+    const streamed = backend(() => new Response(streamBody, { headers: { "content-type": "text/event-stream" } }))
+    const chunks = await Array.fromAsync(await streamed.provider.stream(request))
+    expect(chunks.at(-1)).toMatchObject({
+      type: "finish",
+      usage: {
+        provider: "lab-A",
+        pricing: { inputPerMillion: 0.1234567, outputPerMillion: 1e-7 },
+      },
+    })
+
+    const listed = backend(() =>
+      Response.json({
+        data: [
+          {
+            id: "openai/micro",
+            name: "Micro",
+            pricing: { prompt: "0.0000001234567", completion: "1e-13" },
+          },
+        ],
+      }),
+    )
+    const models = await listed.provider.getModels?.()
+    expect(models?.[0]).toMatchObject({ inputPrice: 0.1234567, outputPrice: 1e-7 })
+  })
+
+  it("omits non-positive reasoning.maxTokens and treats empty responseId as absent metadata", async () => {
+    const { provider, sent } = backend(() => Response.json(generated))
+    await provider.generate({ ...request, reasoning: { maxTokens: 0 } })
+    await provider.generate({ ...request, reasoning: { level: 75, levels: { 75: "low" }, maxTokens: -5 } })
+    const [zeroBody, negativeBody] = await Promise.all(sent.map((r) => r.json()))
+    expect(zeroBody).not.toHaveProperty("reasoning")
+    expect(negativeBody).toMatchObject({ reasoning: { effort: "low" } })
+    expect(negativeBody).not.toHaveProperty("reasoning.max_tokens")
+
+    const summary: ResponseSummary = {
+      model: request.model,
+      usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      finishReason: "stop",
+      responseId: "",
+    }
+    const meta = backend(() => Response.json({ data: { total_cost: 0.5 } }))
+    await expect(meta.provider.getResponseMetadata?.(summary)).resolves.toBeNull()
+    await expect(meta.provider.getResponseMetadata?.({ ...summary, responseId: "   " })).resolves.toBeNull()
+    expect(meta.sent).toHaveLength(0)
+  })
 })

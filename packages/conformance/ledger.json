@@ -310,12 +310,13 @@
 		"reason": ""
 	},
 	"infrastructure:providers:02a0961f": {
-		"status": "covered",
-		"milestone": "M7",
+		"status": "partial",
+		"milestone": "none",
 		"tests": [
-			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted"
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > suppresses base results when an async override resolves to null without calling next"
 		],
-		"reason": ""
+		"reason": "Composition through next(), non-nullish replacement, and async overrides resolving to null all work as specified. Because @standardagents/spec 0.45.13 dispatches every override via override(context, next) ?? next(), a synchronous override returning undefined or null falls through to next() instead of replacing the base. Completing that case waits on the package (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"infrastructure:providers:9f6f4255": {
 		"status": "covered",
@@ -2769,7 +2770,8 @@
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider",
-			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cerebras example as a separately named compatible provider"
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cerebras example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > rejects defineProvider calls that omit baseProvider"
 		],
 		"reason": ""
 	},
@@ -2790,12 +2792,13 @@
 		"reason": ""
 	},
 	"specification:providers:1932c6dc": {
-		"status": "covered",
-		"milestone": "M7",
+		"status": "partial",
+		"milestone": "none",
 		"tests": [
-			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted"
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > suppresses base results when an async override resolves to null without calling next"
 		],
-		"reason": ""
+		"reason": "Composition through next(), non-nullish replacement, and async overrides resolving to null all work as specified. Because @standardagents/spec 0.45.13 dispatches every override via override(context, next) ?? next(), a synchronous override returning undefined or null falls through to next() instead of replacing the base. Completing that case waits on the package (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"specification:providers:654558e2": {
 		"status": "covered",
@@ -7122,8 +7125,8 @@
 		"reason": ""
 	},
 	"specification:models:294a7410": {
-		"status": "covered",
-		"milestone": "M7",
+		"status": "partial",
+		"milestone": "none",
 		"tests": [
 			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects provider options that fail the provider's schema",
 			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > validates routing options when the model is defined",
@@ -7131,7 +7134,7 @@
 			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > rejects the bypassed falsy options null during registry validation",
 			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > rejects the bypassed falsy options false during registry validation"
 		],
-		"reason": ""
+		"reason": "Truthy invalid providerOptions fail immediately at defineModel() call time, and falsy invalid values (false, 0, \"\", null) fail at registry load in checkModelProviderOptions. Rejecting those falsy inputs at defineModel() call time waits on @standardagents/spec 0.45.13 (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"specification:handlers:cdfccc99": {
 		"status": "covered",

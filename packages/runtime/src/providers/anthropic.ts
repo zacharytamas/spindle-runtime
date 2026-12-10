@@ -34,6 +34,7 @@ import {
   guardedStream,
   inspection,
   listOf,
+  mergeHeaders,
   modelsPage,
   parsedDataUrl,
   postJson,
@@ -190,25 +191,43 @@ const toolChoice = (request: ProviderRequest): Json | undefined => {
   return choice === "none" ? { type: "none" } : { type: choice === "required" ? "any" : "auto", ...disable }
 }
 
+// Ensure any enabled thinking configuration (canonical or native) meets the API minimum budget and leaves room above
+// it for output tokens while preserving extra fields such as display.
+const enforceThinkingCeiling = (body: Json) => {
+  if (!Predicate.isObject(body.thinking) || body.thinking.type !== "enabled") {
+    return
+  }
+  const raw =
+    typeof body.thinking.budget_tokens === "number" && Number.isFinite(body.thinking.budget_tokens)
+      ? body.thinking.budget_tokens
+      : MIN_THINKING_BUDGET
+  const budget = Math.max(MIN_THINKING_BUDGET, Math.trunc(raw))
+  body.thinking = { ...body.thinking, type: "enabled", budget_tokens: budget }
+  body.max_tokens = Math.max(typeof body.max_tokens === "number" ? body.max_tokens : DEFAULT_MAX_TOKENS, budget + 1)
+}
+
 // Prompts section 6.3: maxTokens is the thinking budget, raised to the API minimum, and the output ceiling must stay
 // above the budget. A level that maps to null or "disabled" turns thinking off.
 const applyThinking = (body: Json, request: ProviderRequest) => {
   const { reasoning } = request
-  if (reasoning === undefined) {
-    return
+  if (reasoning !== undefined) {
+    const effort = reasoningEffort(request)
+    if (effort.set && (effort.value === undefined || effort.value === "disabled")) {
+      delete body.thinking
+      return
+    }
+    const existing = Predicate.isObject(body.thinking) ? body.thinking : {}
+    const asked = typeof reasoning.maxTokens === "number" && reasoning.maxTokens > 0 ? reasoning.maxTokens : undefined
+    if (asked !== undefined || effort.value !== undefined) {
+      const existingBudget =
+        typeof existing.budget_tokens === "number" && Number.isFinite(existing.budget_tokens)
+          ? existing.budget_tokens
+          : MIN_THINKING_BUDGET
+      const budget = Math.max(MIN_THINKING_BUDGET, Math.trunc(asked ?? existingBudget))
+      body.thinking = { ...existing, type: "enabled", budget_tokens: budget }
+    }
   }
-  const effort = reasoningEffort(request)
-  if (effort.set && (effort.value === undefined || effort.value === "disabled")) {
-    delete body.thinking
-    return
-  }
-  const asked = typeof reasoning.maxTokens === "number" && reasoning.maxTokens > 0 ? reasoning.maxTokens : undefined
-  if (asked === undefined && effort.value === undefined) {
-    return
-  }
-  const budget = Math.max(MIN_THINKING_BUDGET, Math.trunc(asked ?? MIN_THINKING_BUDGET))
-  body.thinking = { type: "enabled", budget_tokens: budget }
-  body.max_tokens = Math.max(typeof body.max_tokens === "number" ? body.max_tokens : DEFAULT_MAX_TOKENS, budget + 1)
+  enforceThinkingCeiling(body)
 }
 
 const requestBody = (request: ProviderRequest, stream: boolean): Json => {
@@ -245,12 +264,14 @@ const requestBody = (request: ProviderRequest, stream: boolean): Json => {
 
 const headersOf = (config: ProviderFactoryConfig, request?: ProviderRequest): Record<string, string> => {
   const betas = request?.providerOptions?.betas
-  return {
-    "x-api-key": config.apiKey,
-    "anthropic-version": API_VERSION,
-    ...(Array.isArray(betas) && betas.length > 0 ? { "anthropic-beta": betas.join(",") } : {}),
-    ...config.defaultHeaders,
-  }
+  return mergeHeaders(
+    {
+      ...(config.apiKey === "" ? {} : { "x-api-key": config.apiKey }),
+      "anthropic-version": API_VERSION,
+      ...(Array.isArray(betas) && betas.length > 0 ? { "anthropic-beta": betas.join(",") } : {}),
+    },
+    config.defaultHeaders,
+  )
 }
 
 const FINISH_REASONS: Readonly<Record<string, ProviderFinishReason>> = {
@@ -431,7 +452,18 @@ const parsedInput = (open: OpenBlock): Json | undefined => {
 }
 
 const blockStarted = function* (state: StreamState, block: Json): Generator<ProviderStreamChunk> {
-  if (block.type === "tool_use") {
+  if (block.type === "text" && typeof block.text === "string" && block.text !== "") {
+    state.sawContent = true
+    yield { type: "content-delta", delta: block.text }
+  } else if (
+    block.type === "thinking" &&
+    typeof block.thinking === "string" &&
+    block.thinking !== "" &&
+    !state.exclude
+  ) {
+    state.sawReasoning = true
+    yield { type: "reasoning-delta", delta: block.thinking }
+  } else if (block.type === "tool_use") {
     yield { type: "tool-call-start", id: String(block.id), name: String(block.name) }
   } else if (typeof block.type === "string" && block.type.endsWith("_tool_result")) {
     const { search, tool } = serverResult(resultUse(state.uses, block), block)
@@ -485,8 +517,14 @@ const indexOf = (event: Json) => (typeof event.index === "number" ? event.index 
 
 const eventChunks = function* (state: StreamState, event: Json): Generator<ProviderStreamChunk> {
   if (event.type === "content_block_start" && Predicate.isObject(event.content_block)) {
-    state.blocks.set(indexOf(event), { start: event.content_block, text: "", signature: "", json: "" })
-    yield* blockStarted(state, event.content_block)
+    const block = event.content_block
+    state.blocks.set(indexOf(event), {
+      start: block,
+      text: block.type === "thinking" && typeof block.thinking === "string" ? block.thinking : "",
+      signature: block.type === "thinking" && typeof block.signature === "string" ? block.signature : "",
+      json: "",
+    })
+    yield* blockStarted(state, block)
     return
   }
   const open = state.blocks.get(indexOf(event))
@@ -516,7 +554,7 @@ type Frame =
   | { readonly kind: "error"; readonly chunk: ProviderStreamChunk }
 
 // An event that is not JSON, or an error event, ends the stream with an error chunk.
-const frameOf = (data: string): Frame => {
+const frameOf = (data: string, sseEvent: string): Frame => {
   const event = parseData(data)
   if (event === undefined) {
     return {
@@ -524,7 +562,10 @@ const frameOf = (data: string): Frame => {
       chunk: { type: "error", error: `The endpoint sent an event that is not JSON: ${data.slice(0, 200)}` },
     }
   }
-  return event.type === "error" ? { kind: "error", chunk: errorChunk(event.error) } : { kind: "event", event }
+  if (event.type === "error" || sseEvent === "error") {
+    return { kind: "error", chunk: errorChunk(Predicate.isObject(event.error) ? event.error : event) }
+  }
+  return { kind: "event", event }
 }
 
 // The response ID is the message ID that message_start carries, or the SSE id field when the message has none.
@@ -538,7 +579,7 @@ const messageStarted = (
   if (message !== undefined) {
     state.usage = Predicate.isObject(message.usage) ? message.usage : {}
   }
-  const responseId = typeof message?.id === "string" ? message.id : frameId
+  const responseId = typeof message?.id === "string" && message.id !== "" ? message.id : frameId
   if (responseId !== undefined) {
     capture(responseId)
   }
@@ -559,8 +600,8 @@ const streamChunks = async function* (
     sawReasoning: false,
     exclude,
   }
-  for await (const { id, data } of sseEvents(body)) {
-    const frame = frameOf(data)
+  for await (const { event, id, data } of sseEvents(body)) {
+    const frame = frameOf(data, event)
     if (frame.kind === "error") {
       yield frame.chunk
       return
@@ -593,16 +634,47 @@ const webSearch = defineTool({
   },
 })
 
-// The model list is paged. Each page names the last model on it, after which the next page starts.
-const listModels = async (endpoint: Endpoint, after?: string): Promise<unknown[]> => {
+const MAX_MODEL_PAGES = 1000
+
+// The model list is paged. Each page names the last model on it, after which the next page starts. Guard against
+// repeated cursors or cycles so malformed pagination always terminates cleanly.
+const listModels = async (
+  endpoint: Endpoint,
+  after?: string,
+  seenCursors = new Set<string>(),
+  seenIds = new Set<string>(),
+): Promise<unknown[]> => {
+  if (seenCursors.size >= MAX_MODEL_PAGES) {
+    return []
+  }
   const body = await getJson(
     endpoint,
     after === undefined ? "/models" : `/models?after_id=${encodeURIComponent(after)}`,
   )
-  const items = listOf(body)
+  const items: unknown[] = []
+  for (const item of listOf(body)) {
+    const id = Predicate.isObject(item) && typeof item.id === "string" ? item.id : undefined
+    if (id === undefined || !seenIds.has(id)) {
+      if (id !== undefined) {
+        seenIds.add(id)
+      }
+      items.push(item)
+    }
+  }
   const next =
     Predicate.isObject(body) && body.has_more === true && typeof body.last_id === "string" ? body.last_id : undefined
-  return next === undefined || next === after ? items : [...items, ...(await listModels(endpoint, next))]
+  if (next === undefined || next === after || seenCursors.has(next)) {
+    return items
+  }
+  seenCursors.add(next)
+  if (after !== undefined) {
+    seenCursors.add(after)
+  }
+  const rest = await listModels(endpoint, next, seenCursors, seenIds)
+  for (const item of rest) {
+    items.push(item)
+  }
+  return items
 }
 
 const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface => {
@@ -623,7 +695,7 @@ const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface 
       const sent = await postJson(endpoint(request), "/messages", requestBody(request, true), request.signal)
       const body = bodyOf(sent, ORIGIN)
       const exclude = request.reasoning?.exclude === true
-      return guardedStream((capture) => streamChunks(body, exclude, capture), sent.fail)
+      return guardedStream((capture) => streamChunks(body, exclude, capture), sent.fail, request)
     },
     supportsModel: (modelId) => typeof modelId === "string" && /^claude-/iu.test(modelId),
     getIcon: () => ICON,

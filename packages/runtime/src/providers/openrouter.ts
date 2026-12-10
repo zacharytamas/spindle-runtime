@@ -20,6 +20,7 @@ import {
   filterModels,
   getJson,
   listOf,
+  mergeHeaders,
   modelsPage,
   optional,
   svgToDataUri,
@@ -91,7 +92,9 @@ const routerBody = (request: ProviderRequest, stream: boolean): Json => {
   const native: Json = {
     ...(Predicate.isObject(body.reasoning) ? body.reasoning : {}),
     ...optional("effort", effort.value),
-    ...(typeof reasoning.maxTokens === "number" ? { max_tokens: reasoning.maxTokens } : {}),
+    ...(typeof reasoning.maxTokens === "number" && Number.isFinite(reasoning.maxTokens) && reasoning.maxTokens > 0
+      ? { max_tokens: reasoning.maxTokens }
+      : {}),
     ...(typeof reasoning.exclude === "boolean" ? { exclude: reasoning.exclude } : {}),
   }
   if (Object.keys(native).length > 0) {
@@ -100,12 +103,23 @@ const routerBody = (request: ProviderRequest, stream: boolean): Json => {
   return body
 }
 
-// OpenRouter states unit prices in USD per token, as decimal strings. Rounding drops the binary noise of the scaling.
+const DECIMAL = /^[+]?(?<mantissa>\d+(?:\.\d*)?|\.\d+)(?:[eE](?<exp>[+-]?\d+))?$/u
+
+// OpenRouter states unit prices in USD per token, often as decimal strings. Scaling by shifting the base-10 exponent
+// avoids binary multiplication noise and preserves arbitrarily small positive prices.
 const perMillion = (value: unknown): number | undefined => {
-  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value
-  return typeof number === "number" && Number.isFinite(number) && number >= 0
-    ? Math.round(number * 1e12) / 1e6
-    : undefined
+  let text = ""
+  if (typeof value === "string") {
+    text = value.trim()
+  } else if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    text = String(value)
+  }
+  const match = DECIMAL.exec(text)
+  if (match?.groups === undefined) {
+    return undefined
+  }
+  const scaled = Number(`${match.groups.mantissa}e${Number(match.groups.exp ?? "0") + 6}`)
+  return Number.isFinite(scaled) && scaled >= 0 ? scaled : undefined
 }
 
 const direct = (value: unknown) =>
@@ -218,11 +232,11 @@ const ROUTER: ChatDialect = {
   name: NAME,
   origin: ORIGIN,
   defaultBaseUrl: DEFAULT_BASE_URL,
-  headers: (config) => ({
-    ...optional("HTTP-Referer", config.httpReferer),
-    ...optional("X-Title", config.appTitle),
-    ...bearerHeaders(config),
-  }),
+  headers: (config) =>
+    mergeHeaders(
+      { ...optional("HTTP-Referer", config.httpReferer), ...optional("X-Title", config.appTitle) },
+      bearerHeaders(config),
+    ),
   body: routerBody,
   usage: routerUsage,
 }
@@ -232,7 +246,7 @@ const ROUTER: ChatDialect = {
 const generationLookup =
   (endpoint: Endpoint) =>
   async (summary: ResponseSummary, signal?: AbortSignal): Promise<Record<string, unknown> | null> => {
-    if (summary.responseId === undefined) {
+    if (summary.responseId === undefined || summary.responseId.trim() === "") {
       return null
     }
     let body: unknown

@@ -12,6 +12,7 @@ import { FetchHttpClient } from "effect/http"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
 import { learnValue } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
 import type { Registry } from "#runtime/registry/service.ts"
@@ -165,6 +166,7 @@ export const instantiate = (
   transport: FetchLike,
   state: ThreadState | undefined,
   label: string,
+  secrets: Secrets,
 ) =>
   Effect.try({
     try: () => {
@@ -189,7 +191,7 @@ export const instantiate = (
     },
     catch: (cause) =>
       new SetupError({
-        message: `The provider factory of ${label} failed: ${describeCause(cause)}`,
+        message: redactor(secrets.values)(`The provider factory of ${label} failed: ${describeCause(cause)}`),
       }),
   })
 
@@ -202,7 +204,7 @@ export const providerFor = Effect.fn("providerFor")(function* (
   const factory = model.value.provider as ProviderFactoryWithOptions
   const config = yield* providerConfig(model, secrets)
   const transport = yield* FetchHttpClient.Fetch
-  const build = instantiate(factory, config, transport, state, `model ${model.qualifiedName}`)
+  const build = instantiate(factory, config, transport, state, `model ${model.qualifiedName}`, secrets)
   return factory.providerDefinition?.createFetch === undefined
     ? { lifetime: "shared" as const, provider: yield* build }
     : { lifetime: "perRequest" as const, build }

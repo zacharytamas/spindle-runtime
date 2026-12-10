@@ -12,7 +12,6 @@ import type {
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { Sse } from "effect/encoding"
-import { mapStrings } from "#runtime/execution/redact.ts"
 import { isTimeout } from "#runtime/providers/errors.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -169,6 +168,19 @@ export interface Sent {
   readonly fail: (cause: unknown) => ProviderError
 }
 
+export const mergeHeaders = (...layers: readonly (Record<string, string> | undefined)[]): Record<string, string> => {
+  const entries = new Map<string, readonly [string, string]>()
+  for (const layer of layers) {
+    if (layer === undefined) {
+      continue
+    }
+    for (const [name, value] of Object.entries(layer)) {
+      entries.set(name.toLowerCase(), [name, value])
+    }
+  }
+  return Object.fromEntries(entries.values())
+}
+
 // The timeout covers the body too, so a failure while reading it is classified like a failed send. A timeout that
 // the transport raises counts too, and a cancelled request never does.
 const send = async (
@@ -183,7 +195,7 @@ const send = async (
   const fail = (cause: unknown) =>
     transportError(cause, signal?.aborted !== true && (timeout?.aborted === true || isTimeout(cause)), endpoint.origin)
   const headers =
-    init.body === undefined ? endpoint.headers : { ...endpoint.headers, "content-type": "application/json" }
+    init.body === undefined ? endpoint.headers : mergeHeaders(endpoint.headers, { "content-type": "application/json" })
   try {
     const response = await endpoint.fetch(`${endpoint.baseUrl}${path}`, {
       method: init.method,
@@ -234,16 +246,25 @@ const attachStreamResponseId = (target: object, responseId: string) => {
 export const readStreamResponseId = (target: object): string | undefined => responseIds.get(target)
 
 // Runs a provider's chunk generator, rethrows its failures as provider errors, and records the first response ID the
-// generator reports on the returned iterable and on its finish chunk.
+// generator reports on the returned iterable, its finish chunk, and any per-attempt request/signal carrier.
 export const guardedStream = (
   produce: (capture: (responseId: string) => void) => AsyncIterable<ProviderStreamChunk>,
   fail: (cause: unknown) => ProviderError,
+  carrier?: object,
 ): AsyncIterable<ProviderStreamChunk> => {
   let responseId: string | undefined
+  const signal =
+    carrier !== undefined && "signal" in carrier && Predicate.isObject(carrier.signal) ? carrier.signal : undefined
   const capture = (id: string) => {
     if (responseId === undefined && id !== "") {
       responseId = id
       attachStreamResponseId(iterable, id)
+      if (carrier !== undefined) {
+        attachStreamResponseId(carrier, id)
+      }
+      if (signal !== undefined) {
+        attachStreamResponseId(signal, id)
+      }
     }
   }
   const iterable = (async function* () {
@@ -327,19 +348,32 @@ const dataLines = async function* (
       yield { id, data: line.slice(5).trimStart() }
     }
   }
+  yield { id, data: undefined }
 }
 
-export const jsonDataEvents = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<DataEvent> {
+export const jsonDataEvents = async function* (
+  body: ReadableStream<Uint8Array>,
+  onEndId?: (id: string | undefined) => void,
+): AsyncGenerator<DataEvent> {
   let pending: string | undefined
   let id: string | undefined
+  let sawEventData = false
+  const finishEvent = (eventId: string | undefined) => {
+    if (sawEventData) {
+      onEndId?.(eventId)
+      sawEventData = false
+    }
+  }
   for await (const line of dataLines(body)) {
     const { data } = line
     id = line.id
     if (data === undefined || data === "[DONE]") {
       if (pending !== undefined) {
         yield withId(id, pending)
+        sawEventData = true
       }
       pending = undefined
+      finishEvent(id)
       if (data === "[DONE]") {
         return
       }
@@ -349,10 +383,69 @@ export const jsonDataEvents = async function* (body: ReadableStream<Uint8Array>)
     if (pending !== undefined && isJson(pending)) {
       yield withId(id, pending)
       pending = undefined
+      sawEventData = true
     }
   }
   if (pending !== undefined) {
     yield withId(id, pending)
+    sawEventData = true
+  }
+  finishEvent(id)
+}
+
+const DEFAULT_MAX_SSE_EVENT_SIZE = 10 * 1024 * 1024
+const UTF8_BOM = "\uFEFF"
+
+const sseSizeError = (maxEventSize: number) =>
+  new ProviderError(
+    `The endpoint sent an unreadable event stream: SSE event exceeded the maximum size of ${maxEventSize}`,
+    "server_error",
+  )
+
+// Sse.makeParser enforces maxEventSize only on pending text at the end of feed(), so a chunk containing a full
+// oversized event bypasses it. Tracking wire characters across chunks enforces the same cap regardless of chunking.
+const sseEventSizeGuard = (maxEventSize: number) => {
+  let firstChunk = true
+  let eventSize = 0
+  let lineLength = 0
+  let discardTrailingLf = false
+
+  return (raw: string) => {
+    const text = firstChunk && raw.startsWith(UTF8_BOM) ? raw.slice(UTF8_BOM.length) : raw
+    if (text.length === 0) {
+      return
+    }
+    firstChunk = false
+    let pos = 0
+    while (pos < text.length) {
+      if (discardTrailingLf) {
+        discardTrailingLf = false
+        if (text.codePointAt(pos) === 10) {
+          pos += 1
+          continue
+        }
+      }
+      let end = pos
+      while (end < text.length && text.codePointAt(end) !== 10 && text.codePointAt(end) !== 13) {
+        end += 1
+      }
+      const segment = end - pos
+      lineLength += segment
+      eventSize += segment
+      if (eventSize > maxEventSize) {
+        throw sseSizeError(maxEventSize)
+      }
+      if (end === text.length) {
+        break
+      }
+      if (lineLength === 0) {
+        eventSize = 0
+      } else {
+        lineLength = 0
+      }
+      discardTrailingLf = text.codePointAt(end) === 13
+      pos = end + 1
+    }
   }
 }
 
@@ -360,18 +453,20 @@ export const jsonDataEvents = async function* (body: ReadableStream<Uint8Array>)
 // had followed it, so an error frame that closes the stream is not lost. An event over the size cap is retryable.
 export const sseEvents = async function* (
   body: ReadableStream<Uint8Array>,
-  maxEventSize?: number,
+  maxEventSize = DEFAULT_MAX_SSE_EVENT_SIZE,
 ): AsyncGenerator<Sse.Event> {
   const queue: Sse.Event[] = []
+  const guardSize = sseEventSizeGuard(maxEventSize)
   const parser = Sse.makeParser(
     (event) => {
       if (event._tag === "Event") {
         queue.push(event)
       }
     },
-    maxEventSize === undefined ? undefined : { maxEventSize },
+    { maxEventSize },
   )
   const take = (text: string) => {
+    guardSize(text)
     const error = parser.feed(text)
     if (error !== undefined) {
       throw new ProviderError(`The endpoint sent an unreadable event stream: ${error.message}`, "server_error")
@@ -385,36 +480,63 @@ export const sseEvents = async function* (
   yield* take(`${decoder.decode()}\n\n`)
 }
 
-const AUTH_HEADERS = new Set(["authorization", "proxy-authorization", "x-api-key", "api-key"])
+const AUTH_HEADER =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)$|(?:^|[-_])(?:api[-_]?key|auth|authorization|token|secret|cookie|session|credential|password|bearer)(?:$|[-_])/iu
 
 export const stripAuthHeaders = (headers: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(headers).filter(([name]) => !AUTH_HEADERS.has(name.toLowerCase())))
+  Object.fromEntries(Object.entries(headers).filter(([name]) => !AUTH_HEADER.test(name)))
 
 const INSPECT_KEEP = 48
-const LONG_TEXT = 256
-const BASE64 = /^[\w+/=-]+$/u
 
 const abbreviate = (payload: string) => `${payload.slice(0, INSPECT_KEEP)}...[${payload.length} characters]`
 
-// Request inspection shows the shape of inline data, not the data: a long base64 payload, inside a data URL or bare,
-// keeps only its start and its length.
-const truncateBase64ForInspect = <A>(value: A): A =>
-  mapStrings(value, (text) => {
-    const url = dataUrl(text)
-    if (url?.payload !== undefined) {
-      return url.payload.length > INSPECT_KEEP && /;base64$/iu.test(url.header)
-        ? `${url.header},${abbreviate(url.payload)}`
-        : text
+const abbreviateDataUrl = (text: string): string => {
+  const url = dataUrl(text)
+  if (url?.payload === undefined) {
+    return text
+  }
+  return url.payload.length > INSPECT_KEEP && /;base64$/iu.test(url.header)
+    ? `${url.header},${abbreviate(url.payload)}`
+    : text
+}
+
+// Request inspection shows the shape of inline data, not the data: a base64 data URL or a base64 media source object
+// keeps only its start and its length, while plain text messages stay intact.
+const truncateBase64ForInspect = <A>(value: A): A => {
+  const walk = (item: unknown, ancestors: Set<object>): unknown => {
+    if (typeof item === "string") {
+      return abbreviateDataUrl(item)
     }
-    return text.length > LONG_TEXT && BASE64.test(text) ? abbreviate(text) : text
-  })
+    if (typeof item !== "object" || item === null || ancestors.has(item)) {
+      return item
+    }
+    ancestors.add(item)
+    if (Array.isArray(item)) {
+      const next = item.map((member) => walk(member, ancestors))
+      ancestors.delete(item)
+      return next
+    }
+    const base64Source = Predicate.isObject(item) && item.type === "base64" && typeof item.data === "string"
+    const copy = Object.fromEntries(
+      Object.entries(item).map(([key, member]) => [
+        key,
+        base64Source && key === "data" && typeof member === "string" && member.length > INSPECT_KEEP
+          ? abbreviate(member)
+          : walk(member, ancestors),
+      ]),
+    )
+    ancestors.delete(item)
+    return copy
+  }
+  return walk(value, new Set()) as A
+}
 
 export const inspection = (endpoint: Endpoint, path: string, body: Json) => ({
   body: truncateBase64ForInspect(body),
   messagesPath: "messages",
   metadata: {
     endpoint: `${endpoint.baseUrl}${path}`,
-    headers: stripAuthHeaders({ ...endpoint.headers, "content-type": "application/json" }),
+    headers: stripAuthHeaders(mergeHeaders(endpoint.headers, { "content-type": "application/json" })),
   },
 })
 

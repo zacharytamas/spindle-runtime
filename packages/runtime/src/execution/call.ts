@@ -86,8 +86,22 @@ const callOf = (response: ModelResponse, id: string): StreamedCall => {
   return call
 }
 
+const recordProviderTool = (response: ModelResponse, providerToolIds: Set<string>, id: string | undefined) => {
+  if (typeof id === "string" && id !== "") {
+    if (providerToolIds.has(id)) {
+      return
+    }
+    providerToolIds.add(id)
+  }
+  response.providerTools += 1
+}
+
 // One chunk at a time, so that a hook can observe a call as it starts and as its arguments arrive.
-const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): ProviderFailure | undefined => {
+const applyChunk = (
+  response: ModelResponse,
+  chunk: ProviderStreamChunk,
+  providerToolIds: Set<string>,
+): ProviderFailure | undefined => {
   switch (chunk.type) {
     case "content-delta": {
       response.content = (response.content ?? "") + chunk.delta
@@ -125,9 +139,12 @@ const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): Provid
       response.images.add(chunk.index)
       return
     }
-    case "provider-tool-done":
+    case "provider-tool-done": {
+      recordProviderTool(response, providerToolIds, chunk.tool.id)
+      return
+    }
     case "web-search-done": {
-      response.providerTools += 1
+      recordProviderTool(response, providerToolIds, chunk.result.id)
       return
     }
     case "finish": {
@@ -354,7 +371,8 @@ const streamResponse = (
     const scoped = attempt.signal
     const signal = request.signal === undefined ? scoped : AbortSignal.any([request.signal, scoped])
     const onError = (cause: unknown) => failureOf(cause, provider)
-    const iterable = yield* Effect.tryPromise({ try: () => provider.stream({ ...request, signal }), catch: onError })
+    const attemptRequest: ProviderRequest = { ...request, signal }
+    const iterable = yield* Effect.tryPromise({ try: () => provider.stream(attemptRequest), catch: onError })
     const response: ModelResponse = {
       content: null,
       reasoning: null,
@@ -366,10 +384,11 @@ const streamResponse = (
       responseId: undefined,
       draft,
     }
+    const providerToolIds = new Set<string>()
     const watchers = new Map<string, (delta: string) => { readonly value: unknown } | undefined>()
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
     yield* Stream.runForEach(Stream.fromPull(Scope.provide(pull, cleanup)), (chunk) => {
-      const failure = applyChunk(response, chunk)
+      const failure = applyChunk(response, chunk, providerToolIds)
       if (chunk.type === "finish") {
         response.responseId = readStreamResponseId(chunk) ?? response.responseId
       }
@@ -379,7 +398,8 @@ const streamResponse = (
       const calls = hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
       return Effect.andThen(sendDelta(draft, chunk), calls)
     })
-    response.responseId ??= readStreamResponseId(iterable)
+    response.responseId ??=
+      readStreamResponseId(iterable) ?? readStreamResponseId(attemptRequest) ?? readStreamResponseId(signal)
     const { finish } = response
     // A stream cut off before its finish chunk is an incomplete response, retried like a server error.
     if (finish === undefined) {
@@ -433,13 +453,14 @@ export interface CallContext<R = never> {
 }
 
 const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"]) => {
-  if (toolChoice === "required" && response.calls.size === 0) {
+  const tools = response.calls.size + response.providerTools
+  if (toolChoice === "required" && tools === 0) {
     return "The prompt requires a tool call and the model returned none"
   }
-  if (toolChoice === "none" && response.calls.size > 0) {
+  if (toolChoice === "none" && tools > 0) {
     return "The prompt sets toolChoice to none and the model called a tool"
   }
-  if (response.calls.size === 0 && response.images.size === 0 && (response.content ?? "").trim() === "") {
+  if (tools === 0 && response.images.size === 0 && (response.content ?? "").trim() === "") {
     return "The model returned nothing, with no text and no tool call,"
   }
   return undefined

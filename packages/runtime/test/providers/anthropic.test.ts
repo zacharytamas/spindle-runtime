@@ -1,8 +1,11 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { defineModel } from "@standardagents/spec"
+import { defineModel, ProviderError } from "@standardagents/spec"
 import type { FetchLike, ProviderFactoryConfig, ProviderReasoningDetail, ProviderRequest } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
+import { callModel } from "#runtime/execution/call.ts"
+import type { CallContext } from "#runtime/execution/call.ts"
 import { anthropic } from "#runtime/index.ts"
+import { sseEvents } from "#runtime/providers/http.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 
@@ -390,5 +393,223 @@ describe("Anthropic Messages", () => {
     expect(headers.get("anthropic-version")).toBe("2023-06-01")
     expect(JSON.stringify(result)).not.toContain(data)
     expect(sent).toHaveLength(0)
+  })
+
+  it("counts one server tool execution once and satisfies toolChoice required", async () => {
+    const use = { type: "server_tool_use", id: "srv_one", name: "web_search", input: { query: "weather" } }
+    const result = {
+      type: "web_search_tool_result",
+      tool_use_id: use.id,
+      content: [{ type: "web_search_result", title: "Forecast", url: "https://weather.test" }],
+    }
+    const useTwo = { type: "server_tool_use", id: "srv_two", name: "web_search", input: { query: "alerts" } }
+    const resultTwo = {
+      type: "web_search_tool_result",
+      tool_use_id: useTwo.id,
+      content: [{ type: "web_search_result", title: "Alerts", url: "https://alerts.test" }],
+    }
+    const callWith = (toolChoice: CallContext["toolChoice"], sseBody: string) => {
+      const { provider, sent } = backend(() => sse(sseBody))
+      const calls: CallContext["calls"] = []
+      const context: CallContext = {
+        provider: Effect.succeed(provider),
+        step: 1,
+        calls,
+        pending: [],
+        record: () => Effect.void,
+        stopped: () => false,
+        waitForStop: Effect.never,
+        toolChoice,
+        retries: 0,
+      }
+      const effect = callModel(context, request)
+      return { effect, calls, sent }
+    }
+    const requiredRun = callWith(
+      "required",
+      start + block(0, use) + block(1, result) + block(2, textBlock) + end("end_turn"),
+    )
+    const accepted = await Effect.runPromise(requiredRun.effect)
+    expect(accepted?.content).toBe("answer")
+    expect(accepted?.providerTools).toBe(1)
+    expect(requiredRun.calls[0]?.providerTools).toBe(1)
+    expect(requiredRun.calls[0]?.rejected).toBeUndefined()
+
+    const noneRun = callWith("none", start + block(0, use) + block(1, result) + block(2, textBlock) + end("end_turn"))
+    const exit = await Effect.runPromiseExit(noneRun.effect)
+    assert(Exit.isFailure(exit))
+    expect(noneRun.calls[0]?.rejected).toContain("none")
+
+    const twoSearches = callWith(
+      "required",
+      start + block(0, use) + block(1, result) + block(2, useTwo) + block(3, resultTwo) + end("end_turn"),
+    )
+    const twoResult = await Effect.runPromise(twoSearches.effect)
+    expect(twoResult?.providerTools).toBe(2)
+    expect(twoSearches.calls[0]?.providerTools).toBe(2)
+  })
+
+  it("enforces sseEvents maxEventSize consistently regardless of transport chunking", async () => {
+    const payload = `data: ${"x".repeat(32)}\n\n`
+    const streamOf = (chunks: readonly string[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder()
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(chunk))
+          }
+          controller.close()
+        },
+      })
+    const drain = async (chunks: readonly string[]) => {
+      const out: unknown[] = []
+      for await (const ev of sseEvents(streamOf(chunks), 16)) {
+        out.push(ev)
+      }
+      return out
+    }
+    const oneChunk = drain([payload])
+    await expect(oneChunk).rejects.toBeInstanceOf(ProviderError)
+    await expect(oneChunk).rejects.toMatchObject({
+      code: "server_error",
+      isRetryable: true,
+    })
+    const twoChunks = drain([payload.slice(0, 20), payload.slice(20)])
+    await expect(twoChunks).rejects.toBeInstanceOf(ProviderError)
+    await expect(twoChunks).rejects.toMatchObject({
+      code: "server_error",
+      isRetryable: true,
+    })
+    await expect(drain(["data: ok\n\n"])).resolves.toHaveLength(1)
+  })
+
+  it("replaces Anthropic headers case-insensitively without comma-joining values", async () => {
+    const { provider, sent } = backend(undefined, {
+      defaultHeaders: { "X-Api-Key": "override-key", "Anthropic-Version": "2024-01-01" },
+    })
+    await provider.generate(request)
+    expect(sent[0]?.headers.get("x-api-key")).toBe("override-key")
+    expect(sent[0]?.headers.get("anthropic-version")).toBe("2024-01-01")
+
+    const empty = backend(undefined, {
+      apiKey: "",
+      defaultHeaders: { "X-Api-Key": "relay-only", "Anthropic-Version": "2024-01-01" },
+    })
+    await empty.provider.generate(request)
+    expect(empty.sent[0]?.headers.get("x-api-key")).toBe("relay-only")
+    expect(empty.sent[0]?.headers.get("anthropic-version")).toBe("2024-01-01")
+  })
+
+  it("raises max_tokens for validated native thinking options and preserves extra thinking fields", async () => {
+    const { provider, sent } = backend()
+    await provider.generate({
+      ...request,
+      providerOptions: { thinking: { type: "enabled", budget_tokens: 5000 } },
+    })
+    await provider.generate({
+      ...request,
+      providerOptions: { thinking: { type: "enabled", budget_tokens: 2000, display: "omitted" } },
+      reasoning: { level: 100, levels: { 100: "enabled" } },
+    })
+    const [nativeOnly, merged] = await Promise.all(sent.map((post) => post.json()))
+    expect(nativeOnly).toMatchObject({
+      thinking: { type: "enabled", budget_tokens: 5000 },
+      max_tokens: 5001,
+    })
+    expect(merged).toMatchObject({
+      thinking: { type: "enabled", budget_tokens: 2000, display: "omitted" },
+      max_tokens: 4096,
+    })
+  })
+
+  it("terminates model pagination on repeated cursors and cycles without duplicate models", async () => {
+    const makeModel = (id: string) => ({ id, display_name: id.toUpperCase(), type: "model" })
+    const pages: Record<string, { data: unknown[]; has_more: boolean; last_id?: string }> = {
+      first: { data: [makeModel("claude-a")], has_more: true, last_id: "claude-a" },
+      repeat: { data: [makeModel("claude-a")], has_more: true, last_id: "claude-a" },
+      cycleB: { data: [makeModel("claude-b")], has_more: true, last_id: "claude-b" },
+    }
+    const { provider } = backend(() => Response.json(pages.repeat))
+    const repeatFetch = anthropic({
+      apiKey: "anthropic-token",
+      baseUrl,
+      fetch: async (input) => {
+        const after = new URL(String(input)).searchParams.get("after_id")
+        return Response.json(after === null ? pages.first : pages.repeat)
+      },
+    })
+    await expect(repeatFetch.getModels?.()).resolves.toEqual([{ id: "claude-a", name: "CLAUDE-A" }])
+    expect(provider.name).toBe("anthropic")
+
+    const cycleFetch = anthropic({
+      apiKey: "anthropic-token",
+      baseUrl,
+      fetch: async (input) => {
+        const after = new URL(String(input)).searchParams.get("after_id")
+        if (after === null) {
+          return Response.json(pages.first)
+        }
+        return Response.json(after === "claude-a" ? pages.cycleB : pages.first)
+      },
+    })
+    await expect(cycleFetch.getModels?.()).resolves.toEqual([
+      { id: "claude-a", name: "CLAUDE-A" },
+      { id: "claude-b", name: "CLAUDE-B" },
+    ])
+  })
+
+  it("handles error SSE events without redundant type and preserves initial thinking block content", async () => {
+    const initialStart =
+      start +
+      block(
+        0,
+        { type: "thinking", thinking: "seed ", signature: "sig-" },
+        { type: "thinking_delta", thinking: "tail" },
+        { type: "signature_delta", signature: "end" },
+      ) +
+      block(1, { type: "text", text: "ok" }) +
+      end("end_turn")
+    const streamOk = backend(() => sse(initialStart))
+    const chunks = await Array.fromAsync(await streamOk.provider.stream(request))
+    expect(chunks.flatMap((c) => (c.type === "reasoning-delta" ? [c.delta] : [])).join("")).toBe("seed tail")
+    expect(chunks.flatMap((c) => (c.type === "content-delta" ? [c.delta] : [])).join("")).toBe("ok")
+    expect(chunks.find((c) => c.type === "finish")).toMatchObject({
+      reasoningDetails: [{ type: "text", text: "seed tail", data: "sig-end", format: "anthropic-claude-v1" }],
+    })
+
+    const noTypeError = `${start}event: error\ndata: {"error":{"type":"api_error","message":"upstream reset"}}\n\n`
+    const streamErr = backend(() => sse(noTypeError))
+    const errChunks = await Array.fromAsync(await streamErr.provider.stream(request))
+    expect(errChunks.at(-1)).toMatchObject({
+      type: "error",
+      code: "server_error",
+      error: expect.stringContaining("upstream reset"),
+    })
+    expect(errChunks.find((c) => c.type === "finish")).toBeUndefined()
+  })
+
+  it("abbreviates short native base64 image sources while keeping 300-digit text messages", async () => {
+    const shortBase64 = "QUJD".repeat(20)
+    const numericText = "9876543210".repeat(30)
+    const { provider } = backend()
+    const inspected = await provider.inspectRequest?.({
+      ...request,
+      messages: [
+        { role: "user", content: [{ type: "image", data: shortBase64, mediaType: "image/png" }] },
+        { role: "user", content: numericText },
+      ],
+    })
+    expect(JSON.stringify(inspected)).not.toContain(shortBase64)
+    expect(inspected?.body).toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", data: expect.stringContaining("[80 characters]") } },
+            { type: "text", text: numericText },
+          ],
+        },
+      ],
+    })
   })
 })

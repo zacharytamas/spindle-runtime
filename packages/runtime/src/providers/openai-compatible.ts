@@ -31,6 +31,7 @@ import {
   inspection,
   jsonDataEvents,
   listOf,
+  mergeHeaders,
   modelsPage,
   optional,
   postJson,
@@ -415,6 +416,7 @@ interface StreamState {
   readonly indexed: Map<number, ProviderReasoningDetail>
   finish: unknown
   usage: Json
+  provider: string | undefined
   sawContent: boolean
   sawReasoning: boolean
 }
@@ -453,10 +455,16 @@ const streamChunks = async function* (
     indexed: new Map(),
     finish: undefined,
     usage: {},
+    provider: undefined,
     sawContent: false,
     sawReasoning: false,
   }
-  for await (const { id, data } of jsonDataEvents(body)) {
+  const onEndId = (endId: string | undefined) => {
+    if (endId !== undefined && endId !== "") {
+      capture(endId)
+    }
+  }
+  for await (const { id, data } of jsonDataEvents(body, onEndId)) {
     const parsed = parseEvent(data)
     if (parsed.kind === "error") {
       yield parsed.chunk
@@ -466,9 +474,12 @@ const streamChunks = async function* (
       continue
     }
     const { event } = parsed
-    const responseId = typeof event.id === "string" ? event.id : id
-    if (responseId !== undefined) {
+    const responseId = typeof event.id === "string" && event.id !== "" ? event.id : id
+    if (responseId !== undefined && responseId !== "") {
       capture(responseId)
+    }
+    if (typeof event.provider === "string" && event.provider !== "") {
+      state.provider = event.provider
     }
     if (Predicate.isNotNullish(event.usage)) {
       state.usage = event
@@ -483,10 +494,14 @@ const streamChunks = async function* (
   if (state.finish === undefined) {
     throw incompleteStream(dialect.origin)
   }
+  const usageHolder =
+    state.provider !== undefined && typeof state.usage.provider !== "string"
+      ? { ...state.usage, provider: state.provider }
+      : state.usage
   yield* closingChunks(state, finalizeToolCalls(state.calls), {
     type: "finish",
     finishReason: finishReason(state.finish),
-    usage: dialect.usage(state.usage),
+    usage: dialect.usage(usageHolder),
     ...(state.details.length === 0 ? {} : { reasoningDetails: state.details }),
   })
 }
@@ -549,10 +564,8 @@ export interface ChatDialect {
   readonly usage: (holder: Json) => ProviderUsage
 }
 
-export const bearerHeaders = (config: ProviderFactoryConfig): Record<string, string> => ({
-  ...config.defaultHeaders,
-  ...(config.apiKey === "" ? {} : { authorization: `Bearer ${config.apiKey}` }),
-})
+export const bearerHeaders = (config: ProviderFactoryConfig): Record<string, string> =>
+  mergeHeaders(config.defaultHeaders, config.apiKey === "" ? undefined : { authorization: `Bearer ${config.apiKey}` })
 
 const supportsModel = (modelId: string) => typeof modelId === "string" && modelId.trim() !== ""
 
@@ -571,7 +584,7 @@ export const chatCompletions = (config: ProviderFactoryConfig, dialect: ChatDial
       const sent = await postJson(endpoint, "/chat/completions", dialect.body(request, true), request.signal)
       const body = bodyOf(sent, dialect.origin)
       const exclude = request.reasoning?.exclude === true
-      return guardedStream((capture) => streamChunks(body, exclude, dialect, capture), sent.fail)
+      return guardedStream((capture) => streamChunks(body, exclude, dialect, capture), sent.fail, request)
     },
     supportsModel,
     getModels,

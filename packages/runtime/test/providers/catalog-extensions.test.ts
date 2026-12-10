@@ -7,7 +7,7 @@ import type {
   ProviderOverrideContext,
   ProviderRequest,
 } from "@standardagents/spec"
-import { ConfigProvider, Effect, Fiber, Layer } from "effect"
+import { ConfigProvider, Effect, Exit, Fiber, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { callModel } from "#runtime/execution/call.ts"
@@ -422,6 +422,172 @@ describe("provider discovery and extensions", () => {
       hasNextPage: false,
     })
   })
+
+  it("rejects defineProvider calls that omit baseProvider", () => {
+    expect(() => defineProvider({ name: "missing_base" } as never)).toThrow(/baseProvider/iu)
+  })
+
+  it("suppresses base results when an async override resolves to null without calling next", async () => {
+    let baseCalled = 0
+    const base = new ScriptedProvider([], {
+      getResponseMetadata: async () => {
+        baseCalled += 1
+        return { source: "base" }
+      },
+    })
+    const factory = defineProvider({
+      name: "async_null_override",
+      baseProvider: base.factory,
+      overrides: {
+        getResponseMetadata: async () => null,
+      },
+    })
+    const result = await factory({ apiKey: "" }).getResponseMetadata?.({
+      model: request.model,
+      finishReason: "stop",
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+    })
+    expect(result).toBeNull()
+    expect(baseCalled).toBe(0)
+  })
+
+  it("strips Cookie and vendor API key headers while preserving large text in direct inspection", async () => {
+    const longNumericText = "12345678".repeat(40)
+    const provider = openaiCompatible({
+      apiKey: "direct-token",
+      baseUrl,
+      defaultHeaders: {
+        Cookie: "session=secret-cookie",
+        "X-Goog-Api-Key": "goog-secret-key",
+        "X-Auth-Token": "auth-token",
+        "X-Client": "spindle",
+      },
+      fetch: async () => Response.error(),
+    })
+    const inspected = await provider.inspectRequest?.({
+      ...request,
+      messages: [{ role: "user", content: longNumericText }],
+    })
+    const headers = new Headers(inspected?.metadata?.headers)
+    expect(headers.has("authorization")).toBe(false)
+    expect(headers.has("cookie")).toBe(false)
+    expect(headers.has("x-goog-api-key")).toBe(false)
+    expect(headers.has("x-auth-token")).toBe(false)
+    expect(headers.get("x-client")).toBe("spindle")
+    expect(inspected?.body).toMatchObject({
+      messages: [{ role: "user", content: longNumericText }],
+    })
+  })
+
+  it("redacts secrets from inspection failures and createFetch errors", async () => {
+    const secret = "inspect-secret-token-value"
+    const failingInspect = defineProvider({
+      name: "failing_inspect",
+      baseProvider: openaiCompatible,
+      config: { apiKey: providerEnv("SECRET_KEY", { valueType: "secret" }) },
+      overrides: {
+        inspectRequest: () => {
+          throw new Error(`upstream rejected ${secret}`)
+        },
+      },
+    })
+    const failingFetch = defineProvider({
+      name: "failing_fetch",
+      baseProvider: openaiCompatible,
+      config: { apiKey: providerEnv("SECRET_KEY", { valueType: "secret" }) },
+      createFetch: () => {
+        throw new Error(`cannot initialize transport for ${secret}`)
+      },
+    })
+    for (const factory of [failingInspect, failingFetch]) {
+      const exit = await Effect.runPromiseExit(
+        inspectModelRequest(loaded(factory), request, state as never, newSecrets()).pipe(
+          Effect.provide(registry({ SECRET_KEY: secret }, factory)),
+        ),
+      )
+      assert(Exit.isFailure(exit))
+      expect(String(exit.cause)).not.toContain(secret)
+      expect(String(exit.cause)).toContain("[redacted]")
+    }
+  })
+
+  it("redacts secrets from upstream catalog errors and throwing factories", async () => {
+    const secret = "catalog-secret-token-value"
+    const httpUnauthorized = defineProvider({
+      name: "unauthorized_catalog",
+      baseProvider: openaiCompatible,
+      config: { apiKey: providerEnv("CATALOG_KEY", { valueType: "secret", required: true }), baseUrl },
+    })
+    const fetch: FetchLike = async () => Response.json({ error: { message: `invalid key ${secret}` } }, { status: 401 })
+    const client = await Effect.runPromise(
+      queryProviderCatalog(httpUnauthorized).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
+        Effect.provide(registry({ CATALOG_KEY: secret }, httpUnauthorized)),
+      ),
+    )
+    const modelsExit = await Effect.runPromiseExit(client.getModels())
+    assert(Exit.isFailure(modelsExit))
+    expect(String(modelsExit.cause)).not.toContain(secret)
+    expect(String(modelsExit.cause)).toContain("[redacted]")
+
+    const throwingFactory: ProviderFactoryWithOptions = Object.assign(
+      () => {
+        throw new Error(`boom with ${secret}`)
+      },
+      { configSlots: openaiCompatible.configSlots ?? {} },
+    )
+    const setupExit = await Effect.runPromiseExit(
+      queryProviderCatalog(throwingFactory).pipe(Effect.provide(registry({ OPENAI_API_KEY: secret }))),
+    )
+    assert(Exit.isFailure(setupExit))
+    expect(String(setupExit.cause)).not.toContain(secret)
+    expect(String(setupExit.cause)).toContain("[redacted]")
+  })
+
+  it("pages through the extension getModels override when getModelsPage is omitted", async () => {
+    const extension = defineProvider({
+      name: "models_only_override",
+      baseProvider: openaiCompatible,
+      config: { baseUrl },
+      overrides: {
+        getModels: async () => [{ id: "chosen", name: "Chosen Model" }],
+      },
+    })
+    const fetch: FetchLike = async () => Response.json({ data: [{ id: "upstream", name: "Upstream Model" }] })
+    const client = await Effect.runPromise(
+      queryProviderCatalog(extension).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
+        Effect.provide(registry()),
+      ),
+    )
+    await expect(Effect.runPromise(client.getModels())).resolves.toEqual([{ id: "chosen", name: "Chosen Model" }])
+    await expect(Effect.runPromise(client.getModelsPage({ page: 1, perPage: 10 }))).resolves.toEqual({
+      models: [{ id: "chosen", name: "Chosen Model" }],
+      hasNextPage: false,
+    })
+  })
+
+  it("uses the instantiated provider name when empty-key probing fails", async () => {
+    const base = new ScriptedProvider([])
+    const makeClient: ProviderFactoryWithOptions = Object.assign(
+      (config: { apiKey: string }) => {
+        if (config.apiKey === "") {
+          throw new Error("apiKey is required")
+        }
+        return {
+          name: "custom-reporter",
+          specificationVersion: "1" as const,
+          generate: base.generate.bind(base),
+          stream: base.stream.bind(base),
+        }
+      },
+      { configSlots: openaiCompatible.configSlots ?? {} },
+    )
+    const client = await Effect.runPromise(
+      queryProviderCatalog(makeClient).pipe(Effect.provide(registry({ OPENAI_API_KEY: "valid-key" }))),
+    )
+    expect(client.identity).toBe("custom-reporter")
+  })
 })
 
 const event = (type: string, fields: Record<string, unknown>) =>
@@ -613,4 +779,74 @@ describe("stream response IDs at the call boundary", () => {
     expect(result.calls[0]?.metadata).toEqual({ source: "third-party" })
     expect(ids).toStrictEqual([undefined])
   })
+
+  it.each([
+    { name: "openai_compatible", factory: openaiCompatible, model: "gpt-4o" },
+    { name: "openrouter", factory: openrouter, model: "anthropic/claude-sonnet" },
+  ] as const)(
+    "captures a trailing SSE id after complete JSON data and honors empty id resets for $name",
+    async ({ factory, model }) => {
+      const bodies = [
+        [
+          'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}',
+          "id: g-7",
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
+        [
+          "id: g-stale",
+          "id:",
+          'data: {"choices":[{"delta":{"content":"reset"},"finish_reason":"stop"}]}',
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
+      ]
+      let index = 0
+      const extension = defineProvider({
+        name: "sse_id_check",
+        baseProvider: factory,
+        overrides: {
+          getResponseMetadata: ({ summary }) => ({ id: summary.responseId ?? null }),
+        },
+      })
+      const provider = extension({
+        apiKey: "key",
+        fetch: async () => new Response(bodies[index++], { headers: { "content-type": "text/event-stream" } }),
+      })
+      const first = await Effect.runPromise(runCall(Effect.succeed(provider), model, { retries: 0 }))
+      const second = await Effect.runPromise(runCall(Effect.succeed(provider), model, { retries: 0 }))
+      expect(first.calls[0]?.metadata).toEqual({ id: "g-7" })
+      expect(second.calls[0]?.metadata).toEqual({ id: null })
+    },
+  )
+
+  it.each(builtins)(
+    "preserves stream response IDs across defineProvider overrides that copy chunks for $name",
+    async ({ factory, model }) => {
+      const extension = defineProvider({
+        name: "copying_stream_override",
+        baseProvider: factory,
+        overrides: {
+          stream: async (_ctx, streamBase) => {
+            const upstream = await streamBase()
+            return (async function* () {
+              for await (const chunk of upstream) {
+                yield { ...chunk }
+              }
+            })()
+          },
+          getResponseMetadata: ({ summary }) => ({ id: summary.responseId ?? null }),
+        },
+      })
+      const provider = extension({
+        apiKey: "key",
+        fetch: async () => streamReply(factory, "g-77", "copied"),
+      })
+      const result = await Effect.runPromise(runCall(Effect.succeed(provider), model, { retries: 0 }))
+      expect(result.text).toBe("copied")
+      expect(result.calls[0]?.metadata).toEqual({ id: "g-77" })
+    },
+  )
 })
