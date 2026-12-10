@@ -57,13 +57,15 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### M7, models and the rest
 
-- **Scope.** Model fallbacks and pricing, provider tools and `getTools`, the type registry, agent skills, and runtime streams. 55 statements are planned.
-- **Partial statements to finish (5):**
+- **Scope.** Built-in clean-room providers (`openrouter`, `anthropic`) and provider catalogs, model fallbacks and pricing, provider tools and `getTools`, the type registry, agent skills, short transferred `scopedEnv` redaction, and optional pluggable runtime streams (`docs/design/models-and-the-rest.md`, `docs/plans/m7-models-and-the-rest.md`). 56 statements are planned.
+- **Partial statements to finish (9):**
   - Model capabilities beyond `reasoningLevels` and `supportsImages`: `specification:models:57723af5`.
   - `providerOptions` through `defineModel`: `specification:models:294a7410`.
   - Durable provider log records: `specification:providers:6eb61992`.
   - `inspectRequest` and model catalogs: `infrastructure:providers:e356062e`.
   - A reasoning token budget: `specification:prompts:132940db`.
+  - Missing skills returning empty results (`null`/`[]`/`false`): `specification:threads:a22d57c1`.
+  - Short transferred `scopedEnv` redaction without shredding prose: `infrastructure:runtime:021cec7c`, `specification:subagents:149f2374`, `specification:subagents:bf140dbe`.
 
 ### Later, users
 
@@ -192,3 +194,9 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 ### M6 code execution engine, decided by the operator on 2026-12-09
 
 - **QuickJS-NG WASM** (`quickjs-emscripten-core@0.32.0` + `@jitl/quickjs-ng-wasmfile-release-sync@0.32.0`) inside a pooled Worker with `amaro@1.3.0` TypeScript erasure, chosen over `psychoscript`, `node:vm`, `isolated-vm`, and `ses`. Only QuickJS-NG satisfies fresh isolate creation, byte-level `memoryLimitBytes`, multi-file ES modules, `import.meta.url`, TLA, full structured clone + proxies, and `libregexp` interruption identically across Node 22, Node 24, and Bun 1.4.5. `docs/design/code-execution.md` section 8 records this decision and its two-way-door details.
+
+### M7 design decisions, decided by the operator on 2026-12-10
+
+- **Built-in clean-room providers.** Enhance `openaiCompatible` and ship clean-room `openrouter` and `anthropic` providers in `#runtime`, implemented exclusively from the spec text and `@standardagents/spec` without installing or reading any proprietary provider packages.
+- **Short transferred `scopedEnv` redaction.** Use hybrid exact whole-string/leaf (`1–7` code points), `NAME`-anchored structured (`1–7` code points), and Unicode token-boundary (`2–7` code points) redaction to close `infrastructure:runtime:021cec7c`, `specification:subagents:149f2374`, and `specification:subagents:bf140dbe` without shredding ordinary prose.
+- **Optional pluggable `RuntimeStreams`.** Expose `RuntimeStreamHost` via `ThreadSupervisor` `LayerOptions` and leave `ThreadState.runtimeStreams` omitted (`undefined`) by default when unconfigured. `docs/design/models-and-the-rest.md` section 7 records all three decisions and their two-way-door details.
