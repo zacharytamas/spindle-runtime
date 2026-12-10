@@ -1,7 +1,7 @@
 import { receiveMessageOnPort } from "node:worker_threads"
 import type { MessagePort } from "node:worker_threads"
 import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle } from "quickjs-emscripten-core"
-import { SANDBOX_CODEC } from "#runtime/execution/code-marshal.ts"
+import { SANDBOX_CODEC } from "#runtime/execution/code-codec-guest.ts"
 import { MAX_TRANSFER_NODES } from "#runtime/execution/code-protocol.ts"
 import type {
   BridgeError,
