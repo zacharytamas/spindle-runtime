@@ -904,9 +904,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:7e1edb2b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-globals.test.ts > runCode module globals > exposes Unicode globals, report and console in entry and dependency lexical scopes",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode module globals > honors module declarations and block-hoisted var while preserving unshadowed globals",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode module globals > maps TypeScript diagnostics after resolving an injected global"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a9ebea0f": {
@@ -950,15 +954,28 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:e64ada3a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > refuses unsupported host values synchronously without consuming run slots",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > settles unsupported guest results with SerializationError",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > reflects unmarshalable call data as catchable guest errors",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > rejects non-transferable arguments and returns on callback promises",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the depth budget on admission and final results",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the nodes budget on admission and final results",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the bytes budget on admission and final results"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:5c46f75f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > returns and throws synchronously with an undefined host receiver",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > re-enters sync and async host functions from sandbox callbacks",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > expires pending and retained callbacks at ordinary settlement",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > rejects the 1025th pending callback on the host"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:4d0f7ec5": {
@@ -1025,9 +1042,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:befa1891": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > returns a guest-created cyclic graph with native host brands and identities",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > settles unsupported guest results with SerializationError",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the depth budget on admission and final results",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the nodes budget on admission and final results",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > enforces the bytes budget on admission and final results"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:41113299": {
@@ -1077,9 +1100,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:bda84728": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-globals.test.ts > runCode module globals > exposes Unicode globals, report and console in entry and dependency lexical scopes",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode module globals > honors module declarations and block-hoisted var while preserving unshadowed globals"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:24ef6b3c": {
@@ -1123,15 +1149,33 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:7bb2e9b6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through globals and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through imports and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through execute.args and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs independently for call arguments and synchronous returns",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves the brands and bytes of every portable binary type",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves only the authorized view intervals in each direction"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:5f7d550e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through execute.args and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > returns a guest-created cyclic graph with native host brands and identities",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > settles unsupported guest results with SerializationError",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > reports missing default and named exports before applying arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > rejects nonempty arguments for a static export before awaiting it",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > calls the default function with positional arguments and undefined this",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits static and returned thenables including callable thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > settles throws and rejections from the selected export as errors"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:d6754022": {
@@ -1149,9 +1193,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:1f5aaa2b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > captures five levels in call order with timestamps and cloned arguments",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > formats individual non-transferable console arguments safely",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > drops excess console calls at 1000 retained entries",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > drops excess console calls at 4 MiB of aggregate bytes",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > yields capture to an own console binding including undefined"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:ce4e09ef": {
@@ -6002,21 +6052,40 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:c6e2208e": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through globals and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through imports and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through execute.args and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > returns a guest-created cyclic graph with native host brands and identities"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:66f327d6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through globals and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through imports and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs through execute.args and the final result",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > returns a guest-created cyclic graph with native host brands and identities",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves the brands and bytes of every portable binary type",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves only the authorized view intervals in each direction"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:93c019a9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > returns and throws synchronously with an undefined host receiver",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > routes concurrent host replies in reverse completion order",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > delivers immediately settled host promises on the guest microtask queue",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > re-enters sync and async host functions from sandbox callbacks",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > copies graphs independently for call arguments and synchronous returns",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > allows 1024 pending host calls and reports overflow to the guest"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:5ca4defd": {
@@ -9172,6 +9241,61 @@
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > parses dependency source as raw JavaScript in JavaScript mode"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:0f95e5d5": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > delivers pre-settled and live promises through globals",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > delivers pre-settled and live promises through imports",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > delivers pre-settled and live promises through execute.args",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > ignores late resolutions and rejections after ordinary settlement",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > delivers immediately settled host promises on the guest microtask queue",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > routes concurrent host replies in reverse completion order"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:1a4c1497": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves the brands and bytes of every portable binary type",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves only the authorized view intervals in each direction"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:b66f57c0": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > captures five levels in call order with timestamps and cloned arguments",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > formats individual non-transferable console arguments safely",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode console > yields capture to an own console binding including undefined"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:44302d3b": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > returns and throws synchronously with an undefined host receiver",
+			"packages/runtime/test/execution/code-bridge.test.ts > runCode bridge > reflects unmarshalable call data as catchable guest errors",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > publishes each snapshot before its sink runs and reflects synchronous sink errors"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:56234276": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > publishes each snapshot before its sink runs and reflects synchronous sink errors",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > completes with an unsettled sink and absorbs asynchronous sink rejections",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > rejects conflicting report options and only records transferable reports",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > refuses the 10001st report before recording or forwarding it",
+			"packages/runtime/test/execution/code-globals.test.ts > runCode report > refuses reports beyond 16 MiB of aggregate retained bytes",
+			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves guest graphs in reports, sink deliveries and console arguments"
 		],
 		"reason": ""
 	}

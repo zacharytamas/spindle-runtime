@@ -2438,5 +2438,35 @@
     "section": "7. TypeScript Support",
     "level": "MUST",
     "text": "When `language` is `'javascript'`, the source is parsed as standard ECMAScript modules with no transformation."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "3.5 Bridged Value Marshaling",
+    "level": "MUST",
+    "text": "| `Promise` | `Promise` | Resolves/rejects asynchronously inside sandbox. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "3.5 Bridged Value Marshaling",
+    "level": "MUST",
+    "text": "| `ArrayBuffer` / `Uint8Array` | Same binary view | Cloned. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "4. CodeExecutionResult",
+    "level": "MUST",
+    "text": "| `logs` | `CodeExecutionLog[]` | Captured `console.*` calls when the runtime installs a capturing `console`. Empty when the caller supplies its own. |"
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "4.2 CodeExecutionError",
+    "level": "MUST",
+    "text": "Errors raised by bridged functions are reflected into the sandbox as a regular thrown error."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "5.2 Bridge Reports",
+    "level": "MUST",
+    "text": "When `options.report` is supplied, the runtime installs a built-in `report` global that forwards values to it, and pushes each reported value into `CodeExecutionResult.reports` in call order."
   }
 ]

@@ -1,13 +1,16 @@
 import { parentPort } from "node:worker_threads"
+import type { MessagePort } from "node:worker_threads"
 import type { CodeExecutionError } from "@standardagents/spec"
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core"
 import type { JSPromiseState, QuickJSContext, QuickJSHandle, QuickJSRuntime } from "quickjs-emscripten-core"
 import { linkModules } from "#runtime/execution/code-links.ts"
+import { decodeReply } from "#runtime/execution/code-marshal.ts"
 import { STACK_LIMIT_BYTES } from "#runtime/execution/code-protocol.ts"
-import type { RunExecute, RunReply, RunRequest } from "#runtime/execution/code-protocol.ts"
+import type { RunExecute, RunRequest, WireReply } from "#runtime/execution/code-protocol.ts"
 import {
+  globalsModule,
+  globalsName,
   importModule,
-  literal,
   metaModule,
   metaName,
   moduleGraph,
@@ -17,6 +20,8 @@ import {
   sanitizeError,
 } from "#runtime/execution/code-transform.ts"
 import type { ModuleGraph, PreparedModule } from "#runtime/execution/code-transform.ts"
+import { openBridge } from "#runtime/platform/code-worker-bridge.ts"
+import type { Bridge } from "#runtime/platform/code-worker-bridge.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // Reading a failed run's error may need a little heap, so the limit is raised this much once the user code has stopped.
@@ -145,14 +150,14 @@ const EXPORTS = String.raw`(() => {
 const load = () => newQuickJSWASMModuleFromVariant(import("@jitl/quickjs-ng-wasmfile-release-sync"))
 let engine = await load()
 
-const failed = (message: string): RunReply => ({ status: "error", error: { name: "Error", message } })
+const failed = (message: string): WireReply => ({ status: "error", error: { name: "Error", message } })
 
-const TERMINATED: RunReply = {
+const TERMINATED: WireReply = {
   status: "terminated",
   error: { name: "TerminatedError", message: "Execution terminated" },
 }
 
-const memoryLimit = (limit: number): RunReply => ({
+const memoryLimit = (limit: number): WireReply => ({
   status: "memory",
   error: { name: "MemoryLimitError", message: `The sandbox heap exceeded its memory limit of ${limit} bytes` },
 })
@@ -162,6 +167,7 @@ interface Sandbox {
   readonly rt: QuickJSRuntime
   readonly limit: number
   readonly ctrl: Int32Array
+  readonly port: MessagePort | undefined
   readonly graph: ModuleGraph
   // The modules linked so far by name, the entry's included.
   readonly modules: Map<string, PreparedModule>
@@ -173,6 +179,10 @@ interface Sandbox {
   exports?: QuickJSHandle
   // The isolate's own Object.is, read before any user code: this QuickJS variant exposes no handle equality.
   same?: QuickJSHandle
+  // Rule 16: the run's half of the host bridge, opened before any user code.
+  bridge?: Bridge
+  // True once the run is interrupted or ended.
+  readonly stopped: () => boolean
   // Set when freeing the runtime could corrupt the engine's heap, so the engine is dropped whole instead.
   tainted: boolean
 }
@@ -270,7 +280,7 @@ const refusedImport = (sandbox: Sandbox, handle: QuickJSHandle) =>
   sandbox.refused.find(({ thrown }) => isSame(sandbox, thrown, handle))?.error
 
 // Rule 7: the limit is raised a little before the error is read, so reading it never fails for want of heap.
-const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply =>
+const failure = (sandbox: Sandbox, handle: QuickJSHandle): WireReply =>
   withHandle(sandbox, handle, () => {
     const { ctx, rt, limit } = sandbox
     rt.setMemoryLimit(limit + INSPECTION_HEADROOM_BYTES)
@@ -304,28 +314,32 @@ const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply =>
     return { status: "error", error }
   })
 
-// Runs every job the isolate has queued, then reads the promise.
-const settled = (sandbox: Sandbox, promise: QuickJSHandle): JSPromiseState => {
-  const jobs = sandbox.rt.executePendingJobs()
-  return jobs.error ? { type: "rejected", error: jobs.error } : sandbox.ctx.getPromiseState(promise)
-}
-
-// Runtime sections 14.5 and 14.7: nothing outside the isolate queues a job in M6-2, so a promise still pending once every
-// job ran holds the run until its caller terminates it. QuickJS-NG can corrupt its heap freeing a runtime that holds an
-// unsettled async module graph, so the run taints the engine.
-const awaitTermination = (sandbox: Sandbox): RunReply => {
-  const { ctrl } = sandbox
-  for (let seq = Atomics.load(ctrl, 1); Atomics.load(ctrl, 0) === 0; seq = Atomics.load(ctrl, 1)) {
-    Atomics.wait(ctrl, 1, seq)
+// Runtime sections 14.5 and 14.7: runs every job the isolate has queued and reads the promise. While it is pending the
+// run waits for the host to settle a promise it gave or to call into the sandbox, until its caller terminates it.
+// QuickJS-NG can corrupt its heap freeing a runtime that holds an unsettled async module graph, so a run terminated while
+// waiting taints the engine and settles as undefined.
+const settled = (sandbox: Sandbox, promise: QuickJSHandle): JSPromiseState | undefined => {
+  for (;;) {
+    const jobs = sandbox.rt.executePendingJobs()
+    if (jobs.error) {
+      return { type: "rejected", error: jobs.error }
+    }
+    const state = sandbox.ctx.getPromiseState(promise)
+    if (state.type !== "pending") {
+      return state
+    }
+    if (sandbox.stopped() || sandbox.bridge === undefined) {
+      sandbox.tainted = true
+      return undefined
+    }
+    sandbox.bridge.wait()
   }
-  sandbox.tainted = true
-  return TERMINATED
 }
 
 const IN_MODULE = /in module '(?<specifier>[^']*)'/u
 
 // Rule 12: anything QuickJS refused while linking, such as an ambiguous export *, names the module in its message.
-const linkFailure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
+const linkFailure = (sandbox: Sandbox, handle: QuickJSHandle): WireReply => {
   const reply = failure(sandbox, handle)
   if (reply.status !== "error") {
     return reply
@@ -366,6 +380,9 @@ const installLoader = (sandbox: Sandbox, carrier: string) => {
       if (name === metaName(graph)) {
         return metaModule(graph, carrier)
       }
+      if (name === globalsName(graph)) {
+        return globalsModule(graph)
+      }
       return name.startsWith(imports)
         ? importModule(graph, Number(name.slice(imports.length)))
         : loadModule(sandbox, name)
@@ -383,7 +400,7 @@ const started = (sandbox: Sandbox, carrier: string) =>
     (flag) => sandbox.ctx.typeof(flag) === "undefined",
   )
 
-const missingExport = (sandbox: Sandbox, name: string): RunReply => ({
+const missingExport = (sandbox: Sandbox, name: string): WireReply => ({
   status: "link_error",
   error: {
     name: "SyntaxError",
@@ -392,10 +409,20 @@ const missingExport = (sandbox: Sandbox, name: string): RunReply => ({
   },
 })
 
+// Rule 15: the final value, encoded without functions or promises since the isolate goes with the run.
+const readResult = (sandbox: Sandbox, value: QuickJSHandle): WireReply => {
+  const encoded = sandbox.bridge?.encode(value)
+  if (encoded === undefined) {
+    return failed("The run has no bridge")
+  }
+  return "thrown" in encoded ? failure(sandbox, encoded.thrown) : { status: "success", result: encoded }
+}
+
 // Runtime section 14.5 through EXPORTS, then the settled value as the result.
-const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunExecute): RunReply => {
-  const { ctx } = sandbox
-  const args = ctx.evalCode(literal(execute.args), "<lockdown>")
+const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunExecute): WireReply => {
+  const { ctx, bridge } = sandbox
+  const args =
+    execute.args === undefined || bridge === undefined ? { value: ctx.newArray() } : bridge.decode(execute.args)
   if (args.error) {
     return failure(sandbox, args.error)
   }
@@ -412,26 +439,32 @@ const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunE
       return missingExport(sandbox, execute.fn)
     }
     const state = settled(sandbox, promise)
+    if (state === undefined) {
+      return TERMINATED
+    }
     if (state.type === "rejected") {
       return failure(sandbox, state.error)
     }
     if (state.type === "pending") {
-      return awaitTermination(sandbox)
+      return TERMINATED
     }
-    const readResult = (value: QuickJSHandle): RunReply => ({ status: "success", result: ctx.dump(value) })
-    return state.notAPromise ? readResult(state.value) : withHandle(sandbox, state.value, readResult)
+    const read = (value: QuickJSHandle) => readResult(sandbox, value)
+    return state.notAPromise ? read(state.value) : withHandle(sandbox, state.value, read)
   })
 }
 
 // Rule 13: the entry module's namespace, read from the runner's once its graph, top-level await included, has evaluated.
-const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunExecute): RunReply =>
+const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunExecute): WireReply =>
   withHandle(sandbox, evaluated, () => {
     const state = settled(sandbox, evaluated)
-    if (state.type === "pending") {
-      return awaitTermination(sandbox)
+    if (state === undefined) {
+      return TERMINATED
     }
     if (state.type === "rejected") {
       return failure(sandbox, state.error)
+    }
+    if (state.type === "pending") {
+      return TERMINATED
     }
     const readNamespace = (fulfilled: QuickJSHandle) =>
       withHandle(sandbox, sandbox.ctx.getProp(fulfilled, "namespace"), (namespace) =>
@@ -440,7 +473,9 @@ const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunEx
     return state.notAPromise ? readNamespace(state.value) : withHandle(sandbox, state.value, readNamespace)
   })
 
-const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
+// Rules 4, 16, and 17: the lockdown, the export resolution, and the bridge, then the carrier of the run's globals and
+// imports, which the meta module reads and deletes before any module the caller wrote runs.
+const prepare = (sandbox: Sandbox, request: RunRequest): QuickJSHandle | WireReply => {
   const { ctx } = sandbox
   const locked = ctx.evalCode(LOCKDOWN, "<lockdown>")
   if (locked.error) {
@@ -457,14 +492,29 @@ const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
     return failure(sandbox, same.error)
   }
   sandbox.same = same.value
+  const bridge = openBridge({ ctx, ctrl: sandbox.ctrl, port: sandbox.port, stopped: sandbox.stopped })
+  if ("error" in bridge) {
+    return failure(sandbox, bridge.error)
+  }
+  sandbox.bridge = bridge
+  const carried = bridge.carrier(request)
+  return carried.error ? failure(sandbox, carried.error) : carried.value
+}
+
+const evaluate = (sandbox: Sandbox, request: RunRequest): WireReply => {
+  const { ctx } = sandbox
+  const prepared = prepare(sandbox, request)
+  if ("status" in prepared) {
+    return prepared
+  }
   const carrier = `${sandbox.graph.prefix}evaluating`
   installLoader(sandbox, carrier)
-  ctx.setProp(ctx.global, carrier, ctx.true)
+  withHandle(sandbox, prepared, (carried) => ctx.setProp(ctx.global, carrier, carried))
   const evaluated = ctx.evalCode(runnerModule(sandbox.graph), runnerName(sandbox.graph), { type: "module" })
   if (evaluated.error) {
     return started(sandbox, carrier) ? failure(sandbox, evaluated.error) : linkFailure(sandbox, evaluated.error)
   }
-  return settleModule(sandbox, evaluated.value, execute)
+  return settleModule(sandbox, evaluated.value, request.execute ?? DEFAULT_EXECUTE)
 }
 
 // The handles the host kept, then the context and the runtime.
@@ -474,18 +524,35 @@ const free = (rt: QuickJSRuntime | undefined, sandbox: Sandbox | undefined) => {
   for (const handle of [...kept, sandbox?.exhausted]) {
     handle?.dispose()
   }
+  sandbox?.bridge?.dispose()
   sandbox?.ctx.dispose()
   rt?.dispose()
 }
 
+const DEFAULT_EXECUTE: RunExecute = { fn: "default" }
+
+// Rules 12 and 17: the request's module graph. Linking reads only each import's export names.
+const graphOf = (request: RunRequest) => {
+  const { filename, language, modules = {} } = request
+  const imports = Object.fromEntries(
+    Object.entries(request.imports?.names ?? {}).map(([specifier, names]) => [
+      specifier,
+      Object.fromEntries(names.map((name) => [name, true])),
+    ]),
+  )
+  const globals = [
+    ...(request.globals?.names ?? []),
+    ...(request.report ? ["report"] : []),
+    ...(request.console ? ["console"] : []),
+  ]
+  return moduleGraph({ filename, language, imports, modules, globals })
+}
+
 // Rule 2: a fresh runtime and context for each call, both disposed when it ends. A tainted run, a WebAssembly trap, or a
 // disposal that throws replaces the whole engine before the run replies, and a tainted runtime is dropped unfreed.
-const DEFAULT_EXECUTE: RunExecute = { fn: "default", args: [] }
-
-const execute = async (request: RunRequest): Promise<RunReply> => {
+const execute = async (request: RunRequest): Promise<WireReply> => {
   const ctrl = new Int32Array(request.ctrl)
-  const { filename, language, imports = {}, modules: sources = {}, execute: selected = DEFAULT_EXECUTE } = request
-  const graph = moduleGraph({ filename, language, imports, modules: sources })
+  const graph = graphOf(request)
   const modules = linkModules(graph, request.filename, request.source, new Map())
   if (!(modules instanceof Map)) {
     return { status: "link_error", error: modules }
@@ -493,16 +560,18 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
   let disposed = false
   let rt: QuickJSRuntime | undefined
   let sandbox: Sandbox | undefined
-  let reply: RunReply
+  let reply: WireReply
   let trapped = false
   try {
     rt = engine.newRuntime()
     rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
     rt.setMaxStackSize(STACK_LIMIT_BYTES)
     const limit = request.memoryLimitBytes
-    sandbox = { ctx: rt.newContext(), rt, limit, ctrl, graph, modules, refused: [], tainted: false }
+    const port = request.port as MessagePort | undefined
+    const stopped = () => disposed || Atomics.load(ctrl, 0) !== 0
+    sandbox = { ctx: rt.newContext(), rt, limit, ctrl, port, graph, modules, refused: [], tainted: false, stopped }
     rt.setMemoryLimit(request.memoryLimitBytes)
-    reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, selected) : failed("Terminated before start")
+    reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, request) : failed("Terminated before start")
   } catch (error) {
     // Heap exhaustion settles through the lockdown's check, so a trap is an engine fault, not a memory limit.
     trapped = error instanceof WebAssembly.RuntimeError
@@ -526,17 +595,31 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
 }
 
 // Rule 14: no reply carries a generated name or a host path.
-const sanitized = (reply: RunReply): RunReply =>
+const sanitized = (reply: WireReply): WireReply =>
   reply.status === "success" ? reply : { status: reply.status, error: sanitizeError(reply.error) }
 
-const port = parentPort
-if (port === null) {
+const replying = async (request: RunRequest) => {
+  try {
+    return sanitized(await execute(request))
+  } catch (error) {
+    return sanitized(failed(describeCause(error)))
+  }
+}
+
+// Rule 16: the reply follows the run's other messages on its port. A request without a port, as a test sends, gets the
+// decoded reply on the Worker's own.
+const own = parentPort
+if (own === null) {
   throw new Error("code-worker.ts runs only as a Worker")
 }
-port.on("message", async (request: RunRequest) => {
-  try {
-    port.postMessage(sanitized(await execute(request)))
-  } catch (error) {
-    port.postMessage(sanitized(failed(describeCause(error))))
+own.on("message", async (request: RunRequest) => {
+  const reply = await replying(request)
+  const channel = request.port as MessagePort | undefined
+  if (channel === undefined) {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker port takes no target origin.
+    own.postMessage(decodeReply(reply))
+  } else {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort takes no target origin.
+    channel.postMessage({ type: "done", reply })
   }
 })

@@ -246,6 +246,9 @@ export class InvalidArguments extends Data.TaggedError("InvalidArguments")<{ rea
 
 export const invalid = (message: string): Promise<never> => Promise.reject(new InvalidArguments({ message }))
 
+// A value that cannot cross into or out of a runCode sandbox: Code Execution section 3.5 and design note rule 15.
+export class SerializationError extends Data.TaggedError("SerializationError")<{ readonly message: string }> {}
+
 // A file operation that the thread's file tree refuses. The reason completes a sentence about the path.
 export class FileRefused extends Data.TaggedError("FileRefused")<{ readonly path: string; readonly reason: string }> {
   override get message() {

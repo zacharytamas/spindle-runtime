@@ -6,6 +6,7 @@ import { Predicate } from "effect"
 import { moduleBindings } from "#runtime/execution/code-exports.ts"
 import type { ModuleEdge, ModuleExport } from "#runtime/execution/code-exports.ts"
 import { segments } from "#runtime/execution/code-paths.ts"
+import { moduleScope } from "#runtime/execution/code-scope.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -158,12 +159,15 @@ const RELATIVE = /^\.\.?\//u
 const randomHex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("")
 
+// imports maps each options.imports specifier to an object with one own key per export name; linking reads only the
+// keys, and the values reach the isolate through the carrier. globals names each module-scope global.
 export interface ModuleGraph {
   readonly prefix: string
   readonly filename: string
   readonly language: "typescript" | "javascript"
   readonly modules: Readonly<Record<string, string>>
   readonly imports: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  readonly globals: readonly string[]
 }
 
 export const moduleGraph = (request: Omit<ModuleGraph, "prefix">): ModuleGraph => ({
@@ -172,9 +176,11 @@ export const moduleGraph = (request: Omit<ModuleGraph, "prefix">): ModuleGraph =
   language: request.language,
   modules: request.modules,
   imports: request.imports,
+  globals: request.globals,
 })
 
 export const metaName = (graph: ModuleGraph) => `${graph.prefix}meta`
+export const globalsName = (graph: ModuleGraph) => `${graph.prefix}globals`
 const entryName = (graph: ModuleGraph) => `${graph.prefix}entry`
 export const runnerName = (graph: ModuleGraph) => `${graph.prefix}run`
 
@@ -285,8 +291,9 @@ const fresh = (kind: string, taken: ReadonlySet<string>) => {
 
 // Rule 11: each import.meta becomes one identifier bound to the module's frozen meta object, and each import(x) becomes
 // load((v) => import(v), x), keeping any parentheses and comments around x, so the specifier is checked once coerced while import still resolves from this module.
-// The bindings come from one import line appended after the code, which leaves every original line where it was.
-const rewrite = (graph: ModuleGraph, name: string, code: string, found: Found) => {
+// The bindings come from import lines appended after the code, which leaves every original line where it was. Rule 17:
+// every global the module does not declare at its top level comes from the globals module.
+const rewrite = (graph: ModuleGraph, name: string, code: string, found: Found, declared: ReadonlySet<string>) => {
   const meta = fresh("meta", found.names)
   const load = fresh("load", found.names)
   const edits = found.edits
@@ -299,9 +306,11 @@ const rewrite = (graph: ModuleGraph, name: string, code: string, found: Found) =
     at = edit.end
   }
   const index = [graph.filename, ...Object.keys(graph.modules)].indexOf(name)
+  const globals = graph.globals.filter((global) => !declared.has(global))
   parts.push(
     code.slice(at),
     `\nimport { m${index} as ${meta}, load as ${load} } from ${JSON.stringify(metaName(graph))}\n`,
+    globals.length > 0 ? `import { ${globals.join(", ")} } from ${JSON.stringify(globalsName(graph))}\n` : "",
   )
   return { code: parts.join(""), edits }
 }
@@ -339,9 +348,35 @@ export interface PreparedModule {
   readonly locate: (line: number, column: number) => { line: number; column: number } | undefined
 }
 
-const parseModule = (code: string, filename: string, place: Place) => {
+const UNDEFINED_EXPORT = /^Export '(?<name>.+)' is not defined/u
+
+// Rule 17: a module may export a global it does not declare. Acorn refuses an export with no local binding, so each
+// global it names is imported on a line after the code, which leaves every original location in place, and that import
+// is dropped from the program the rest of preparation reads.
+const parseWithGlobals = (code: string, globals: readonly string[]) => {
+  const needed: string[] = []
+  for (;;) {
+    const text = needed.length === 0 ? code : `${code}\nimport { ${needed.join(", ")} } from ""\n`
+    try {
+      const program = parse(text, { ecmaVersion: "latest", sourceType: "module", locations: true })
+      if (needed.length > 0) {
+        program.body.pop()
+      }
+      return program
+    } catch (error) {
+      const message = field(error, "message")
+      const name = typeof message === "string" ? UNDEFINED_EXPORT.exec(message)?.groups?.name : undefined
+      if (name === undefined || !globals.includes(name) || needed.includes(name)) {
+        throw error
+      }
+      needed.push(name)
+    }
+  }
+}
+
+const parseModule = (code: string, filename: string, place: Place, globals: readonly string[]) => {
   try {
-    return parse(code, { ecmaVersion: "latest", sourceType: "module", locations: true })
+    return parseWithGlobals(code, globals)
   } catch (error) {
     const loc: unknown = Predicate.isObject(error) ? Reflect.get(error, "loc") : undefined
     const line = Predicate.isObject(loc) ? Reflect.get(loc, "line") : undefined
@@ -366,7 +401,7 @@ export const prepareModule = (
     const at = ("mappings" in erased ? original(erased, line, column) : undefined) ?? { line, column }
     return { line: at.line, column: at.column + 1 }
   }
-  const program = parseModule(erased.code, name, place)
+  const program = parseModule(erased.code, name, place, graph.globals)
   if (!("body" in program)) {
     return program
   }
@@ -377,7 +412,7 @@ export const prepareModule = (
   }
   const found: Found = { code: erased.code, names: new Set(), edits: [] }
   scan(program, found)
-  const { code, edits } = rewrite(graph, name, erased.code, found)
+  const { code, edits } = rewrite(graph, name, erased.code, found, moduleScope(program))
   const after = lineStarts(code)
   const before = lineStarts(erased.code)
   const locate = (line: number, column: number) => {
@@ -392,53 +427,31 @@ export const prepareModule = (
   return { code, links, exports, locate }
 }
 
-const numberLiteral = (value: number) => {
-  if (Object.is(value, -0)) {
-    return "-0"
-  }
-  if (Number.isNaN(value)) {
-    return "NaN"
-  }
-  if (!Number.isFinite(value)) {
-    return value > 0 ? "Infinity" : "-Infinity"
-  }
-  return String(value)
-}
-
-// Plain data as a JavaScript expression that builds a fresh copy. Computed keys keep "__proto__" an own property, and
-// an empty slot keeps an array's hole.
-export const literal = (value: unknown): string => {
-  if (value === undefined) {
-    return "void 0"
-  }
-  if (typeof value === "number") {
-    return numberLiteral(value)
-  }
-  if (Array.isArray(value)) {
-    const items = Array.from(value.keys(), (index) => (Object.hasOwn(value, index) ? literal(value[index]) : ""))
-    return `[${items.join(",")}${items.at(-1) === "" ? "," : ""}]`
-  }
-  if (Predicate.isObject(value)) {
-    const entries = Object.entries(value).map(([key, member]) => `[${JSON.stringify(key)}]: ${literal(member)}`)
-    return `({${entries.join(",")}})`
-  }
-  return JSON.stringify(value)
-}
-
 // Rule 11: the meta module runs before any module the caller wrote, since each of them imports it, so it keeps the
-// isolate's own intrinsics. It freezes each module's import.meta and each options.imports value, and its load checks a
-// dynamic specifier once coerced: NUL would cut QuickJS's C string short, and the internal prefix is reserved.
-const META_PRELUDE = String.raw`const { freeze, isFrozen } = Object
+// isolate's own intrinsics. It freezes each module's import.meta and each options.imports value, with every object it
+// reaches through properties and Map and Set entries, a typed array or DataView's object aside since freezing one with
+// elements throws. Its load checks a dynamic specifier once coerced: NUL would cut QuickJS's C string short, and the
+// internal prefix is reserved.
+const META_PRELUDE = String.raw`const { freeze, getPrototypeOf } = Object
 const { apply, deleteProperty, ownKeys } = Reflect
 const { includes, startsWith } = String.prototype
 const toText = String
+const { isView } = ArrayBuffer
 const reject = Promise.reject.bind(Promise)
 const Refused = TypeError
+const MapProto = Map.prototype, SetProto = Set.prototype
+const { forEach: mapEach } = MapProto, { forEach: setEach, add: setAdd, has: setHas } = SetProto
+const seen = new Set()
 const deep = (value) => {
-  if (typeof value === "object" && value !== null && !isFrozen(value)) {
-    freeze(value)
-    for (const key of ownKeys(value)) deep(value[key])
-  }
+  if ((typeof value !== "object" && typeof value !== "function") || value === null || isView(value) ||
+    apply(setHas, seen, [value])) return value
+  apply(setAdd, seen, [value])
+  freeze(value)
+  const keys = ownKeys(value)
+  for (let i = 0; i < keys.length; i++) deep(value[keys[i]])
+  const prototype = getPrototypeOf(value)
+  if (prototype === MapProto) apply(mapEach, value, [(entry, key) => { deep(key); deep(entry) }])
+  if (prototype === SetProto) apply(setEach, value, [(entry) => { deep(entry) }])
   return value
 }
 export const load = (importer, specifier) => {
@@ -455,16 +468,27 @@ export const load = (importer, specifier) => {
   return importer(text)
 }`
 
-// carrier names the global the host sets before evaluation. The meta module deletes it, so an error that leaves it set
-// came before any module ran: a link error.
+// carrier names the global the host sets before evaluation to the decoded globals and imports. The meta module reads
+// and deletes it, so an error that leaves it set came before any module ran: a link error.
 export const metaModule = (graph: ModuleGraph, carrier: string) =>
   [
     META_PRELUDE,
+    `const carried = globalThis[${JSON.stringify(carrier)}]`,
     `deleteProperty(globalThis, ${JSON.stringify(carrier)})`,
+    "export const g = carried.globals",
     ...[graph.filename, ...Object.keys(graph.modules)].map(
       (name, index) => `export const m${index} = freeze({ url: ${JSON.stringify(`sandbox:${name}`)} })`,
     ),
-    ...Object.values(graph.imports).map((value, index) => `export const i${index} = deep(${literal(value)})`),
+    ...Object.keys(graph.imports).map(
+      (specifier, index) => `export const i${index} = deep(carried.imports[${JSON.stringify(specifier)}])`,
+    ),
+  ].join("\n")
+
+// Rule 17: each global as a binding of its own. Every global is an identifier that does not start with __spindle_.
+export const globalsModule = (graph: ModuleGraph) =>
+  [
+    `import { g as ${INTERNAL}g } from ${JSON.stringify(metaName(graph))}`,
+    ...graph.globals.map((global) => `export const ${global} = ${INTERNAL}g[${JSON.stringify(global)}]`),
   ].join("\n")
 
 // Rule 12: an options.imports entry as an ES module that exports each own enumerable key of its frozen value.
@@ -489,7 +513,10 @@ const SCRUBBED: readonly (readonly [RegExp, string])[] = [
   [/[a-z]:\\[^\s"'`)]*/giu, "[path]"],
   [/(?<![\w.~-])[/\\](?:Users|home|private|tmp|var|opt)[/\\][^\s"'`)]*/giu, "[path]"],
   [/[^\s"'`(]*node_modules[/\\][^\s"'`)]*/giu, "[path]"],
-  [/[\w./-]*code-(?:worker(?:-host)?|transform)\.[cm]?[jt]s(?::\d+)*/giu, "[internal]"],
+  [
+    /[\w./-]*code-(?:host|execution|links|exports|paths|codec-guest|transform|marshal|scope|worker(?:-host|-bridge)?)\.[cm]?[jt]s(?::\d+)*/giu,
+    "[internal]",
+  ],
   [/wasm-function\[[^\]]*\]?/giu, "[internal]"],
 ]
 
