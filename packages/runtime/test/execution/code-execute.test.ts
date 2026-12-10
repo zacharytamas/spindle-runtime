@@ -1,0 +1,141 @@
+import { describe, expect, it } from "@effect/vitest"
+import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+describe("runCode export resolution", () => {
+  it.effect("uses default or named static exports with omitted or empty arguments", () =>
+    withCodeState(async (state) => {
+      const source = "export default 'default value'; export const named = 'named value'"
+      for (const args of [undefined, []]) {
+        const execute = args === undefined ? {} : { args }
+        for (const fn of [undefined, "named"]) {
+          const result = await state.runCode(source, { execute: fn === undefined ? execute : { ...execute, fn } })
+          expect(result).toMatchObject({
+            status: "success",
+            result: fn === undefined ? "default value" : "named value",
+          })
+        }
+      }
+    }),
+  )
+
+  it.effect("rejects nonempty arguments for a static export before awaiting it", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        export const item = { get then() { throw new Error("then was read") } }
+        export default 1`,
+        { execute: { fn: "item", args: [null] } },
+      )
+      expect(result).toMatchObject({ status: "error", error: { message: expect.any(String) } })
+      expect(result.error?.message).not.toContain("then was read")
+      expect(result).not.toHaveProperty("result")
+    }),
+  )
+
+  it.effect("reports missing default and named exports before applying arguments", () =>
+    withCodeState(async (state) => {
+      const source = "export const other = 5"
+      for (const execute of [{}, { fn: "missing", args: [1] }, { fn: "toString" }]) {
+        const result = await state.runCode(source, { execute })
+        expect(result, JSON.stringify(execute)).toMatchObject({ status: "link_error" })
+        expect(result).not.toHaveProperty("result")
+      }
+    }),
+  )
+
+  it.effect("calls the default function with positional arguments and undefined this", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        export default function (record, items, enabled) {
+          return [this === undefined, record.name, items[1], enabled, arguments.length]
+        }`,
+        { execute: { args: [{ name: "Ada" }, [0, 8], false] } },
+      )
+      expect(result).toMatchObject({ status: "success", result: [true, "Ada", 8, false, 3] })
+    }),
+  )
+
+  it.effect("awaits the selected async function and its nested thenables", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        export default "unselected"
+        export async function compute(value) {
+          const thisWasUndefined = this === undefined
+          await Promise.resolve()
+          return { then(resolve) { resolve({ then(done) { queueMicrotask(() => done([thisWasUndefined, value + 1])) } }) } }
+        }`,
+        { execute: { fn: "compute", args: [8] } },
+      )
+      expect(result).toMatchObject({ status: "success", result: [true, 9] })
+    }),
+  )
+
+  it.effect("awaits static and returned thenables including callable thenables", () =>
+    withCodeState(async (state) => {
+      const source = `
+        const callable = () => { throw new Error("candidate called twice") }
+        callable.then = function (resolve) { resolve({ then: finish => finish(this === callable ? 7 : 0) }) }
+        export const staticValue = { then(resolve) { resolve(callable) } }
+        export function getValue() { return callable }`
+      for (const fn of ["staticValue", "getValue"]) {
+        const result = await state.runCode(source, { execute: { fn } })
+        expect(result, fn).toMatchObject({ status: "success", result: 7 })
+      }
+    }),
+  )
+
+  it.effect("settles throws and rejections from the selected export as errors", () =>
+    withCodeState(async (state) => {
+      for (const body of [
+        'throw new Error("guest failure")',
+        'return Promise.reject(new Error("guest failure"))',
+        'return { then(resolve, reject) { reject(new Error("guest failure")) } }',
+        'return { get then() { throw new Error("guest failure") } }',
+      ]) {
+        const result = await state.runCode(`export function run() { ${body} }; export default 0`, {
+          execute: { fn: "run" },
+        })
+        expect(result, body).toMatchObject({ status: "error", error: { message: "guest failure" } })
+        expect(result).not.toHaveProperty("result")
+      }
+    }),
+  )
+
+  it.effect("distinguishes a selected undefined value from an absent export", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode("export const empty = undefined; export default 42", {
+        execute: { fn: "empty" },
+      })
+      expect(result.status).toBe("success")
+      expect(Object.hasOwn(result, "result")).toBe(true)
+      expect(result.result).toBeUndefined()
+    }),
+  )
+
+  it.effect("finishes dependency and entry top-level await before calling the export", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        import { events } from './events.ts'
+        events.push('entry')
+        await new Promise(resolve => queueMicrotask(() => { events.push('entry job'); resolve() }))
+        export function read() { return [...events, 'selected'] }`,
+        {
+          execute: { fn: "read" },
+          modules: {
+            "./events.ts": `
+          export const events = ['dependency']
+          await Promise.resolve().then(() => events.push('promise'))
+          await new Promise(resolve => queueMicrotask(() => { events.push('dependency job'); resolve() }))`,
+          },
+        },
+      )
+      expect(result).toMatchObject({
+        status: "success",
+        result: ["dependency", "promise", "dependency job", "entry", "entry job", "selected"],
+      })
+    }),
+  )
+})
