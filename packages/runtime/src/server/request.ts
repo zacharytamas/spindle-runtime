@@ -8,6 +8,7 @@ import { agentList } from "#runtime/server/api/agents.ts"
 import { threadDelete } from "#runtime/server/api/delete.ts"
 import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
+import { modelCallHistory } from "#runtime/server/api/model-calls.ts"
 import { sendMessage } from "#runtime/server/api/send.ts"
 import { threadStop } from "#runtime/server/api/stop.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
@@ -21,7 +22,7 @@ import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
 import type { ClientRoute, DeleteRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
-import { clientRoute, dispatch } from "#runtime/server/routes.ts"
+import { adminRoute, clientRoute, dispatch } from "#runtime/server/routes.ts"
 import { prepareStream, runStream, streamCaller } from "#runtime/server/stream.ts"
 import { issueTicket } from "#runtime/server/tickets.ts"
 import type { KeyCaller } from "#runtime/store/keys.ts"
@@ -102,6 +103,10 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
     }
     const path = threadPath(url.pathname, prefix, request.originalUrl, request.method)
     if (path.kind === "outside") {
+      const admin = adminRoute(request.method, url.pathname, prefix)
+      if (admin !== undefined) {
+        return { url, admin }
+      }
       const client = clientRoute(request.method, url.pathname, prefix)
       if (client === undefined) {
         return yield* new Refused({ code: "route_not_found" })
@@ -466,6 +471,20 @@ const outside = Effect.fnUntraced(function* (
   return created
 })
 
+// M7 rule 13: billed cost is for an administrator alone. The caller is checked before any thread is read, and every
+// other key gets the same 403 whether the thread exists or not.
+const adminHistory = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest, threadId: string) {
+  const caller = yield* callerOf(request.headers.authorization)
+  if (caller === null) {
+    return yield* new Refused({ code: "unauthenticated" })
+  }
+  if (caller.scope !== "admin") {
+    return yield* new Refused({ code: "forbidden" })
+  }
+  yield* liveThread(threadId)
+  return yield* modelCallHistory(threadId)
+})
+
 const answered = (code: Code, missing?: readonly string[]) => Effect.succeed(refusal(code, missing))
 
 // A failure of the runtime itself, which the log reports with fixed text alone.
@@ -483,6 +502,9 @@ export const requestApp = (options: RequestOptions = {}) => {
     // Rule 20: one monotonic deadline from the request's arrival covers the intake, the handler and the response body.
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
+    if ("admin" in found) {
+      return yield* adminHistory(request, found.admin.threadId)
+    }
     if (found.client !== undefined) {
       return yield* outside(request, found.url, found.client, maxBody, deadline, streams, prefix)
     }

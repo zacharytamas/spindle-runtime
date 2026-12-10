@@ -1,5 +1,5 @@
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
-import { bestRoute } from "#runtime/server/match.ts"
+import { bestRoute, decoded } from "#runtime/server/match.ts"
 import type { Route, Segment } from "#runtime/server/match.ts"
 
 // Client API design note rules 5 and 6, server rule 2: the runtime's routes below {prefix}/threads/{threadId}. Every one
@@ -85,6 +85,18 @@ export const clientRoute = (method: string, pathname: string, prefix: string): C
   }
   const key = `${method} ${pathname.slice(prefix.length + 1)}`
   return Object.hasOwn(CLIENT, key) ? CLIENT[key as keyof typeof CLIENT] : undefined
+}
+
+// M7 rule 13: the admin cost history, GET {prefix}/admin/threads/{threadId}/model-calls. It lies outside the Client API's
+// thread paths, so section 2's reservation and every thread route stay as they are. It answers the decoded thread id.
+export const adminRoute = (method: string, pathname: string, prefix: string) => {
+  const base = `${prefix}/admin/threads/`
+  if (method !== "GET" || !pathname.startsWith(base)) {
+    return undefined
+  }
+  const [id = "", leaf, ...rest] = pathname.slice(base.length).split("/")
+  const threadId = leaf === "model-calls" && rest.length === 0 ? decoded(id) : undefined
+  return threadId === undefined || threadId === "" ? undefined : { threadId }
 }
 
 const isStatic = (segment: Segment | undefined, texts: readonly string[]) =>

@@ -64,7 +64,7 @@ const decodedOnce = (segment: string) => {
 }
 
 // Each segment is decoded once. One that does not decode, or that decodes to a separator, is refused.
-const decoded = (segment: string, separator = /[/\\]/u) => {
+export const decoded = (segment: string, separator = /[/\\]/u) => {
   const text = decodedOnce(segment)
   return text === undefined || separator.test(text) ? undefined : text
 }
