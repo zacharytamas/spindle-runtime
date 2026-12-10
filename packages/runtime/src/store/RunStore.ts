@@ -9,6 +9,7 @@ import type { MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
+import { classifiedOf } from "#runtime/store/classified.ts"
 import {
   authorize,
   crossingThreads,
@@ -462,6 +463,10 @@ export const makeRunStore = (db: Database) => {
         return repair
       }
       const secrets = yield* classifiedAt(sql, threadId, { values: new Set(), names: repair.secretNames })
+      // M3b-4: what the tree's admissions sealed, a value rotated away since included, as effects.ts's knownAt reads it.
+      for (const value of yield* classifiedOf(sql, threadId)) {
+        secrets.add(value).add(stored(value))
+      }
       const redact = redactor(secrets)
       const message: RepairedResult = {
         role: "tool",
