@@ -12,13 +12,14 @@ import { redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import type { CostSource, SettleModelCallAttempt, UpdateModelCallMetadata } from "#runtime/store/ModelCallStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export interface ComputedCost {
@@ -421,14 +422,22 @@ const durableAttempts = (thread: ThreadScope, model: Model, candidateIndex: numb
         }
         let settled = false
         return {
+          settled: () => settled,
           settle: (attempt, response) =>
             Effect.suspend(() => {
               if (settled) {
                 return Effect.void
               }
-              settled = true
               const update = { ...settlement(attempt, response, model), threadId, secrets }
-              return reported("settlement")(store.settleAttempt(id, update))
+              return reported("settlement")(
+                store.settleAttempt(id, update).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      settled = true
+                    }),
+                  ),
+                ),
+              )
             }),
           metadata: (attempt) =>
             reported("metadata")(store.updateMetadata(id, { ...metadataUpdate(attempt, model), threadId, secrets })),
@@ -451,8 +460,22 @@ const prepareCandidate = Effect.fnUntraced(function* (
   if (precheck !== undefined) {
     return yield* refuse(precheck)
   }
-  const provider = yield* side.providerOf(turn.model)
-  const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
+  const before = new Set(thread.secrets.values)
+  const persistNewSecrets = Effect.suspend(() => {
+    const added = new Set<string>()
+    for (const value of thread.secrets.values) {
+      if (!before.has(value)) {
+        added.add(value)
+      }
+    }
+    return added.size === 0 ? Effect.void : Context.get(thread.services, ThreadStore).classify(thread.thread.id, added)
+  })
+  const { provider, tools } = yield* Effect.gen(function* () {
+    const provider = yield* side.providerOf(turn.model)
+    const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
+    return { provider, tools }
+  }).pipe(Effect.tapError(() => persistNewSecrets))
+  yield* persistNewSecrets
   const request = yield* projectRequest(turn, options, canonical, turn.model, tools)
   if (thread.secrets.values.size > 0) {
     const redact = redactor(thread.secrets.values)
@@ -469,6 +492,46 @@ const prepareCandidate = Effect.fnUntraced(function* (
   }
   return { provider, request }
 })
+
+const safeClone = <A>(value: A, seen = new WeakMap<object, unknown>()): A => {
+  if (typeof value !== "object" || value === null) {
+    return value
+  }
+  if (seen.has(value)) {
+    return seen.get(value) as A
+  }
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    seen.set(value, copy)
+    for (const [index, item] of value.entries()) {
+      copy[index] = safeClone(item, seen)
+    }
+    return copy as A
+  }
+  if (isPlain(value)) {
+    const copy: Record<string, unknown> = {}
+    seen.set(value, copy)
+    for (const key of Object.keys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key)
+      if (desc !== undefined) {
+        Object.defineProperty(copy, key, {
+          value: safeClone(desc.value, seen),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
+    }
+    return copy as A
+  }
+  try {
+    const cloned = structuredClone(value)
+    seen.set(value, cloned)
+    return cloned
+  } catch {
+    return value
+  }
+}
 
 const candidateTurn = (turn: PromptSideValue, model: Model): PromptSideValue =>
   model === turn.model ? turn : { ...turn, model }
@@ -503,7 +566,18 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
       if (context.stopped()) {
         return undefined
       }
-      yield* thread.observe({ type: "request", request: { ...request, messages: structuredClone(request.messages) } })
+      yield* thread.observe({
+        type: "request",
+        request: {
+          ...request,
+          messages: structuredClone(request.messages),
+          ...(request.tools !== undefined && { tools: safeClone(request.tools) }),
+          ...(request.toolChoice !== undefined && { toolChoice: safeClone(request.toolChoice) }),
+          ...(request.reasoning !== undefined && { reasoning: safeClone(request.reasoning) }),
+          ...(request.providerOptions !== undefined && { providerOptions: safeClone(request.providerOptions) }),
+          ...(request.responseFormat !== undefined && { responseFormat: safeClone(request.responseFormat) }),
+        },
+      })
       return yield* callModel(
         {
           ...context,

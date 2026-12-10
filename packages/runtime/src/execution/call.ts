@@ -585,6 +585,7 @@ const fetchMetadata = (
 
 // Rule 11: what records one attempt durably. begin runs before the request is sent, and the first settle wins.
 export interface AttemptSink {
+  readonly settled: () => boolean
   readonly settle: (log: ModelCall, response: ModelResponse | undefined) => Effect.Effect<void>
   readonly metadata: (log: ModelCall) => Effect.Effect<void>
 }
@@ -674,7 +675,7 @@ const attemptOnce = (
 // An attempt cut off before it settled ends as an error, so its row never stays running.
 // The sink settles once, so this is a no-op after the attempt settled.
 const interrupted = (log: ModelCall, sink: AttemptSink | undefined) => {
-  if (sink === undefined) {
+  if (sink === undefined || sink.settled()) {
     return Effect.void
   }
   if (log.error === undefined && log.rejected === undefined) {
@@ -714,14 +715,24 @@ export const callModel = Effect.fn("callModel")(function* <R>(context: CallConte
         const sink = ticket.kind === "recorded" ? ticket.sink : undefined
         return Effect.gen(function* () {
           const draft = context.draft && (yield* context.draft)
+          if (context.stopped()) {
+            yield* draft?.fail ?? Effect.void
+            return undefined
+          }
           // Rule 36: a failed, rejected, or interrupted attempt ends its draft failed, and a retry opens its own.
           return yield* attemptOnce(context, provider, request, log, attempt, draft, sink).pipe(
             Effect.onError(() => draft?.fail ?? Effect.void),
           )
         })
       },
-      (ticket, exit) =>
-        ticket.kind === "recorded" && Exit.isFailure(exit) ? interrupted(log, ticket.sink) : Effect.void,
+      (ticket, exit) => {
+        if (ticket.kind !== "recorded" || ticket.sink.settled()) {
+          return Effect.void
+        }
+        return Exit.isSuccess(exit) && exit.value !== undefined
+          ? ticket.sink.settle(log, exit.value)
+          : interrupted(log, ticket.sink)
+      },
     )
   })
   const policy = Schedule.exponential(500).pipe(

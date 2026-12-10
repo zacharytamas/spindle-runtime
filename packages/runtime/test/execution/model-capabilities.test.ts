@@ -14,8 +14,10 @@ import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
+import { external } from "#runtime/store/model.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
 import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
@@ -518,4 +520,84 @@ describe("request provider options", () => {
       expect(provider.requests).toHaveLength(0)
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
+
+  it.effect(
+    "redacts text thread_env rows under active secret declarations and post-admission provider-tool secrets in settings_json",
+    () => {
+      const declaredSecret = "declared-name-secret-9"
+      const discoveredSecret = "discovered-tool-secret-9"
+      const declaredProvider = new ScriptedProvider([reply])
+      const discoveredTool = defineTool({
+        description: "Search",
+        variables: [{ name: "DISCOVERED_TOKEN", required: true, type: "secret", description: "Dynamic secret" }],
+        executionMode: "provider",
+        execute: async () => ok("unused"),
+      })
+      const discoveredProvider = Object.assign(new ScriptedProvider([reply]), {
+        getTools: () => ({ search: discoveredTool }),
+      })
+      return Effect.gen(function* () {
+        // (a) Thread env row stored as 'text' under a prompt-declared secret name is redacted in settings_json at admission.
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const sql = yield* SqlClient
+          yield* (yield* ThreadStore).setEnv(id, "DECLARED_SECRET", declaredSecret, "text", external)
+          const { outcome } = yield* sendMessage(id, "go", {
+            retries: 0,
+            providerOptions: { note: declaredSecret },
+            responseFormat: { type: "json", schema: { type: "object", description: declaredSecret } },
+          })
+          expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+          const [row] = yield* sql<{ settings_json: string | null }>`SELECT settings_json FROM threads WHERE id = ${id}`
+          expect.assert(row?.settings_json)
+          expect(row.settings_json).not.toContain(declaredSecret)
+          expect(JSON.parse(row.settings_json)).toMatchObject({
+            providerOptions: { note: "[redacted]" },
+            responseFormat: { type: "json", schema: { description: "[redacted]" } },
+          })
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: declaredProvider,
+              model: { capabilities: { supportsJsonMode: true } },
+              prompt: {
+                variables: [
+                  { name: "DECLARED_SECRET", type: "secret", required: false, description: "Declared secret" },
+                ],
+              },
+            }),
+          ),
+        )
+
+        // (b) Secret learned only post-admission via provider tool discovery scrubs persisted settings_json.
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const { outcome } = yield* sendMessage(id, "go", {
+            retries: 0,
+            providerOptions: { note: discoveredSecret },
+            responseFormat: { type: "json", schema: { type: "object", description: discoveredSecret } },
+          })
+          expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+          const sql = yield* SqlClient
+          const [row] = yield* sql<{ settings_json: string | null }>`SELECT settings_json FROM threads WHERE id = ${id}`
+          expect.assert(row?.settings_json)
+          expect(row.settings_json).not.toContain(discoveredSecret)
+          expect(JSON.parse(row.settings_json)).toMatchObject({
+            providerOptions: { note: "[redacted]" },
+            responseFormat: { type: "json", schema: { description: "[redacted]" } },
+          })
+        }).pipe(
+          Effect.provide(
+            makeLayer(
+              {
+                provider: discoveredProvider,
+                model: { providerTools: ["search"], capabilities: { supportsJsonMode: true } },
+              },
+              { instanceEnv: { DISCOVERED_TOKEN: discoveredSecret } },
+            ),
+          ),
+        )
+      })
+    },
+  )
 })

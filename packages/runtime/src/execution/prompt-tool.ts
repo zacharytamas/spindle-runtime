@@ -1,4 +1,11 @@
-import type { AttachmentRef, Message, SubpromptConfig, ThreadState, ToolResult } from "@standardagents/spec"
+import type {
+  AttachmentRef,
+  LLMProviderInterface,
+  Message,
+  SubpromptConfig,
+  ThreadState,
+  ToolResult,
+} from "@standardagents/spec"
 import { Cause, Context, Deferred, Duration, Effect, Exit, Option, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelResponse } from "#runtime/execution/call.ts"
@@ -34,6 +41,7 @@ import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { HistoryRow } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -281,9 +289,22 @@ const candidateProviders = Effect.fnUntraced(function* (
   const ready = new Map<PromptSideValue["model"], CallContext["provider"]>()
   const setup = (model: PromptSideValue["model"]) =>
     providerFor(model, promptState, secrets).pipe(
-      Effect.map((configured) =>
-        configured.lifetime === "shared" ? Effect.succeed(configured.provider) : configured.build,
-      ),
+      Effect.flatMap((configured) => {
+        if (configured.lifetime === "shared") {
+          return Effect.succeed<CallContext["provider"]>(Effect.succeed(configured.provider))
+        }
+        return Effect.map(configured.build, (initial): CallContext["provider"] => {
+          let prefetched: LLMProviderInterface | undefined = initial
+          return Effect.suspend(() => {
+            if (prefetched !== undefined) {
+              const current = prefetched
+              prefetched = undefined
+              return Effect.succeed(current)
+            }
+            return configured.build
+          })
+        })
+      }),
       Effect.provideContext(services),
       Effect.tap((provider) => Effect.sync(() => ready.set(model, provider))),
     )
@@ -314,7 +335,9 @@ const firstViable = Effect.fnUntraced(function* (
   let refusal: SetupError | undefined
   let checked = false
   for (const model of candidates) {
-    if (staticCapabilityProblem(turn, model, options.responseFormat) !== undefined) {
+    const problem = staticCapabilityProblem(turn, model, options.responseFormat)
+    if (problem !== undefined) {
+      refusal = new SetupError({ message: problem })
       continue
     }
     checked = true
@@ -367,7 +390,20 @@ export const prepareSide = Effect.fnUntraced(function* (
   const candidates = yield* modelChain(turn.model, (definition): definition is PromptSideValue["model"] =>
     isLoaded(definition, "model"),
   )
-  yield* firstViable(turn, candidates, providerOf, options, initialFailures)
+  const before = new Set(secrets.values)
+  const persistNewSecrets = Effect.suspend(() => {
+    const added = new Set<string>()
+    for (const value of secrets.values) {
+      if (!before.has(value)) {
+        added.add(value)
+      }
+    }
+    return added.size === 0 ? Effect.void : Context.get(thread.services, ThreadStore).classify(thread.thread.id, added)
+  })
+  yield* firstViable(turn, candidates, providerOf, options, initialFailures).pipe(
+    Effect.tapError(() => persistNewSecrets),
+  )
+  yield* persistNewSecrets
   const scope = {
     turn,
     write,

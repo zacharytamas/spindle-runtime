@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineModel } from "@standardagents/spec"
 import type { ProviderUsage } from "@standardagents/spec"
-import { Clock, Effect, Fiber, Option } from "effect"
+import { Clock, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { CurrentTransformer } from "effect/sql/Statement"
 import type { Transformer } from "effect/sql/Statement"
@@ -543,5 +543,82 @@ describe("model call store", () => {
         cleanup.release()
       }
     }).pipe(Effect.provide(makeLayer({ provider })))
+  })
+
+  it.effect("never leaves a running row when aborted while settlement is waiting to write", () => {
+    const enteredSettle = gate()
+    const provider = new ScriptedProvider([{ text: "done" }])
+    let blockedOnce = false
+    const stores = Layer.provideMerge(
+      Layer.effect(
+        ModelCallStore,
+        ModelCallStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            settleAttempt: (callId, update) =>
+              Effect.gen(function* () {
+                if (!blockedOnce) {
+                  blockedOnce = true
+                  enteredSettle.release()
+                  return yield* Effect.never
+                }
+                return yield* store.settleAttempt(callId, update)
+              }),
+          }),
+        ),
+      ),
+      inMemory,
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0 }))
+      yield* Effect.raceFirst(
+        Effect.promise(() => enteredSettle.opened),
+        Fiber.join(run),
+      )
+      yield* (yield* ThreadSupervisor).abort(id)
+      yield* Fiber.join(run)
+      const rows = yield* (yield* SqlClient)<{
+        status: string
+      }>`SELECT status FROM model_calls WHERE thread_id = ${id}`
+      expect(rows).toEqual([{ status: "error" }])
+    }).pipe(Effect.provide(makeLayer({ provider }, { stores })))
+  })
+
+  it.effect("does not dispatch and settles row as error after graceful stop during live draft opening", () => {
+    const draftOpening = gate()
+    const releaseDraft = gate()
+    const provider = new ScriptedProvider([{ text: "never sent" }])
+    const sink: LiveSink = {
+      live: true,
+      publish: (_threadId, frame) =>
+        frame.kind === "draft" && frame.message.status !== "failed"
+          ? Effect.andThen(
+              Effect.sync(draftOpening.release),
+              Effect.promise(() => releaseDraft.opened),
+            )
+          : Effect.void,
+      event: () => undefined,
+      announce: () => Effect.void,
+      flush: () => Effect.void,
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0 }))
+      try {
+        yield* Effect.raceFirst(
+          Effect.promise(() => draftOpening.opened),
+          Fiber.join(run),
+        )
+        expect(yield* (yield* ThreadSupervisor).stop(id)).toBe(true)
+      } finally {
+        releaseDraft.release()
+      }
+      const { outcome } = yield* Fiber.join(run)
+      expect(outcome?.steps).toBe(0)
+      expect(provider.requests).toHaveLength(0)
+      const rows = yield* (yield* SqlClient)<{ status: string }>`SELECT status FROM model_calls WHERE thread_id = ${id}`
+      expect(rows).toEqual([{ status: "error" }])
+    }).pipe(Effect.provide(makeLayer({ provider })), Effect.provideService(LiveFrames, sink))
   })
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineModel, defineTool, ProviderError } from "@standardagents/spec"
+import { defineHook, defineModel, defineProvider, defineTool, ProviderError } from "@standardagents/spec"
+import type { LLMProviderInterface, ProviderRequest } from "@standardagents/spec"
 import { Effect, Fiber, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { z } from "zod"
@@ -9,6 +10,7 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
@@ -583,5 +585,311 @@ describe("model fallbacks", () => {
           ),
         )
       }),
+  )
+
+  it.effect("omits mixed or deep-cloned ambiguous reasoning details after prefilter_llm_history", () =>
+    Effect.gen(function* () {
+      const primaryDetail = { type: "text" as const, data: "primary-sig" }
+      const backupDetail = { type: "text" as const, data: "backup-sig" }
+      const sharedDetail = { type: "text" as const, data: "identical-sig" }
+      for (const mutate of [false, true]) {
+        const mixHook = defineHook({
+          id: `mix_${mutate}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            const assistants = rows.filter((r) => r.role === "assistant")
+            const [first, second] = assistants
+            if (first && second && Array.isArray(first.reasoning_details) && Array.isArray(second.reasoning_details)) {
+              const [extra] = second.reasoning_details
+              if (extra !== undefined) {
+                if (mutate) {
+                  first.reasoning_details.push(extra)
+                } else {
+                  first.reasoning_details = [...first.reasoning_details, extra]
+                }
+              }
+            }
+            return rows
+          },
+        })
+        const provider = new ScriptedProvider([winner])
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          yield* appendMessages(id, [
+            {
+              role: "assistant",
+              content: "primary turn",
+              reasoning_details: JSON.stringify([primaryDetail]),
+              metadata: { reasoning_source: { definition: "scripted", model: "primary-id" } },
+            },
+            {
+              role: "assistant",
+              content: "backup turn",
+              reasoning_details: JSON.stringify([backupDetail]),
+              metadata: { reasoning_source: { definition: "backup", model: "backup-id" } },
+            },
+          ])
+          yield* sendMessage(id, "go", { retries: 0 })
+          const [req] = provider.requests
+          expect.assert(req)
+          const firstAssistant = req.messages.find((m) => m.role === "assistant")
+          expect.assert(firstAssistant)
+          expect(firstAssistant).not.toHaveProperty("reasoningDetails")
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              model: { model: "primary-id", fallbacks: ["backup"] },
+              models: [defineModel({ name: "backup", model: "backup-id", provider: new ScriptedProvider([]).factory })],
+              hooks: [mixHook],
+              prompt: { hooks: [mixHook.id], includeChat: true },
+            }),
+          ),
+        )
+      }
+
+      const swapHook = defineHook({
+        id: "clone_swap",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          const cloned = structuredClone(rows)
+          const assistantIndices = cloned
+            .map((row, index) => (row.role === "assistant" ? index : -1))
+            .filter((index) => index >= 0)
+          const [a, b] = assistantIndices
+          if (a !== undefined && b !== undefined) {
+            const first = cloned[a]
+            const second = cloned[b]
+            if (first && second) {
+              cloned[a] = second
+              cloned[b] = first
+            }
+          }
+          return cloned
+        },
+      })
+      const primary = new ScriptedProvider([{ reject: new ProviderError("primary refused", "auth_error") }])
+      const backup = new ScriptedProvider([winner])
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* appendMessages(id, [
+          {
+            role: "assistant",
+            content: "first reply",
+            reasoning_details: JSON.stringify([sharedDetail]),
+            metadata: { reasoning_source: { definition: "scripted", model: "primary-id" } },
+          },
+          {
+            role: "assistant",
+            content: "second reply",
+            reasoning_details: JSON.stringify([sharedDetail]),
+            metadata: { reasoning_source: { definition: "backup", model: "backup-id" } },
+          },
+        ])
+        yield* sendMessage(id, "go", { retries: 0 })
+        const [firstReq] = primary.requests
+        const [secondReq] = backup.requests
+        expect.assert(firstReq && secondReq)
+        for (const req of [firstReq, secondReq]) {
+          for (const msg of req.messages.filter((m) => m.role === "assistant")) {
+            expect(msg).not.toHaveProperty("reasoningDetails")
+          }
+        }
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: primary,
+            model: { model: "primary-id", fallbacks: ["backup"] },
+            models: [defineModel({ name: "backup", model: "backup-id", provider: backup.factory })],
+            hooks: [swapHook],
+            prompt: { hooks: [swapHook.id], includeChat: true },
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.effect("keeps send queued when createFetch throws pre-drain and reports final incompatible refusal", () =>
+    Effect.gen(function* () {
+      // (a) Single compatible candidate whose createFetch throws stays queued with 0 dispatches.
+      const failingFetch = defineProvider({
+        name: "failing_fetch",
+        baseProvider: openaiCompatible,
+        config: { apiKey: "test-key-1234" },
+        createFetch: () => {
+          throw new Error("fetch init failed")
+        },
+      })
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const delivery = yield* sendMessage(id, "queued fetch failure", { retries: 0 })
+        expect(delivery).toMatchObject({
+          stillQueued: true,
+          outcome: { status: "failed", steps: 0, error: { message: expect.stringContaining("fetch init failed") } },
+        })
+        expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(1)
+      }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]), model: { provider: failingFetch } })))
+
+      // (b) Compatible factory failure followed by a statically JSON-incompatible final candidate reports the final refusal.
+      const failPrimary = () => {
+        throw new Error("primary factory failed")
+      }
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const delivery = yield* sendMessage(id, "json", {
+          retries: 0,
+          responseFormat: { type: "json", schema: { type: "object" } },
+        })
+        expect(delivery).toMatchObject({
+          stillQueued: true,
+          outcome: {
+            status: "failed",
+            steps: 0,
+            error: { message: expect.stringContaining("does not support JSON mode") },
+          },
+        })
+        expect(delivery.outcome?.error?.message).not.toContain("primary factory failed")
+        expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(1)
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: new ScriptedProvider([]),
+            model: { provider: failPrimary, fallbacks: ["final_no_json"], capabilities: { supportsJsonMode: true } },
+            models: [
+              defineModel({
+                name: "final_no_json",
+                model: "final_no_json",
+                provider: new ScriptedProvider([]).factory,
+                capabilities: { supportsJsonMode: false },
+              }),
+            ],
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.effect("strips cloned stored attachments on blind models identically with or without a vision fallback", () => {
+    const hookImage = "Q0xPTkVEX0hPT0tfSU1BR0U="
+    const cloneAndAddHook = defineHook({
+      id: "clone_and_add_image",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) => [
+        ...structuredClone(rows),
+        {
+          role: "user" as const,
+          content: [
+            { type: "text" as const, text: "from cloned hook" },
+            { type: "image" as const, mediaType: "image/png", data: hookImage },
+          ],
+        },
+      ],
+    })
+    const seenFor = (withFallback: boolean) =>
+      Effect.gen(function* () {
+        const provider = new ScriptedProvider([winner])
+        const models = withFallback
+          ? [
+              defineModel({
+                name: "vision",
+                model: "vision",
+                provider: provider.factory,
+                capabilities: { supportsImages: true },
+              }),
+            ]
+          : []
+        return yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const state = yield* stateAtRest(id)
+          yield* Effect.promise(() =>
+            state.writeFile(
+              "/photo.png",
+              Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+              png.mimeType,
+            ),
+          )
+          const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+          yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+          yield* sendMessage(id, "inspect", { retries: 0 })
+          return provider.requests[0]
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+              models,
+              hooks: [cloneAndAddHook],
+              prompt: { hooks: [cloneAndAddHook.id], includeChat: true },
+            }),
+          ),
+        )
+      })
+    return Effect.gen(function* () {
+      const solo = yield* seenFor(false)
+      const paired = yield* seenFor(true)
+      expect.assert(solo && paired)
+      expect(JSON.stringify(solo.messages)).not.toContain(png.data)
+      expect(JSON.stringify(solo.messages)).toContain(hookImage)
+      expect(paired.messages).toEqual(solo.messages)
+    })
+  })
+
+  it.effect(
+    "isolates dispatched routing and schema from observe mutations while preserving non-cloneable options",
+    () => {
+      const customFn = () => "ok"
+      const captured: ProviderRequest[] = []
+      const customProvider: LLMProviderInterface = {
+        name: "custom",
+        specificationVersion: "1",
+        async generate() {
+          throw new Error("unused")
+        },
+        async stream(req) {
+          captured.push(req)
+          return (async function* () {
+            yield { type: "content-delta" as const, delta: "ok" }
+            yield {
+              type: "finish" as const,
+              finishReason: "stop" as const,
+              usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+            }
+          })()
+        },
+      }
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, "go", {
+          retries: 0,
+          responseFormat: { type: "json", schema: { type: "object" } },
+          observe: (event) =>
+            Effect.sync(() => {
+              if (event.type === "request") {
+                const opts = event.request.providerOptions as { provider?: { only?: string[] } } | undefined
+                opts?.provider?.only?.push("mutated")
+                const fmt = event.request.responseFormat as { schema?: { type?: string } } | undefined
+                if (fmt?.schema) {
+                  fmt.schema.type = "mutated"
+                }
+              }
+            }),
+        })
+        expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+        expect(captured).toHaveLength(1)
+        expect(captured[0]?.providerOptions).toEqual({ provider: { only: ["orig"] }, customFn })
+        expect(captured[0]?.responseFormat).toEqual({ type: "json", schema: { type: "object" } })
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: new ScriptedProvider([]),
+            model: {
+              provider: () => customProvider,
+              capabilities: { supportsJsonMode: true },
+              providerOptions: { provider: { only: ["orig"] }, customFn },
+            },
+          }),
+        ),
+      )
+    },
   )
 })

@@ -20,19 +20,55 @@ export const acceptsDetailsOf = (candidates: readonly Model[]) => (message: Mess
 
 // Rule 7: WeakMap/WeakSet provenance carried across hook clones and redaction without relying on content hashes.
 const AMBIGUOUS = Symbol("ambiguous reasoning source")
+const UNTRACKED = Symbol("untracked reasoning source")
 const detailSources = new WeakMap<object, unknown>()
 const attachmentParts = new WeakSet<object>()
 const liftedUserMessages = new WeakSet<object>()
 const liftedLabels = new WeakSet<object>()
 
+const setReasoningElements = (details: object, source: unknown) => {
+  if (!Array.isArray(details)) {
+    detailSources.set(details, source)
+    return
+  }
+  if (details.length === 0) {
+    detailSources.set(details, source)
+    return
+  }
+  for (const item of details) {
+    if (Predicate.isObject(item)) {
+      detailSources.set(item, source)
+    }
+  }
+}
+
 export const noteReasoningSource = <A extends object>(details: A, message: Message): A => {
-  detailSources.set(details, message.metadata?.reasoning_source)
+  const source = message.metadata?.reasoning_source
+  if (source !== undefined) {
+    setReasoningElements(details, source)
+  }
   return details
 }
 
 export const carryDetailSource = <A extends object>(from: object | undefined, to: A): A => {
-  if (from !== undefined && detailSources.has(from)) {
+  if (from === undefined) {
+    return to
+  }
+  if (!Array.isArray(from) || !Array.isArray(to)) {
+    if (detailSources.has(from)) {
+      detailSources.set(to, detailSources.get(from))
+    }
+    return to
+  }
+  if (from.length === 0 && to.length === 0 && detailSources.has(from)) {
     detailSources.set(to, detailSources.get(from))
+    return to
+  }
+  for (const [index, item] of from.entries()) {
+    const target = to[index]
+    if (Predicate.isObject(item) && Predicate.isObject(target) && detailSources.has(item)) {
+      detailSources.set(target, detailSources.get(item))
+    }
   }
   return to
 }
@@ -77,6 +113,9 @@ const sourceKey = (source: unknown) => {
   if (source === AMBIGUOUS) {
     return "__AMBIGUOUS__"
   }
+  if (source === UNTRACKED) {
+    return "__UNTRACKED__"
+  }
   try {
     return JSON.stringify(source) ?? ""
   } catch {
@@ -84,57 +123,42 @@ const sourceKey = (source: unknown) => {
   }
 }
 
-const setReasoningSource = (target: object, details: unknown, source: unknown) => {
-  detailSources.set(target, source)
-  if (!Array.isArray(details)) {
-    return
-  }
-  detailSources.set(details, source)
-  for (const item of details) {
-    if (Predicate.isObject(item)) {
-      detailSources.set(item, source)
-    }
-  }
-}
-
-const sourceOfDetails = (holder: object, details: unknown): unknown => {
-  if (Array.isArray(details) && detailSources.has(details)) {
-    return detailSources.get(details)
-  }
-  if (detailSources.has(holder)) {
-    return detailSources.get(holder)
-  }
-  if (!Array.isArray(details)) {
+const combineElementSources = (sources: readonly unknown[]): unknown => {
+  if (sources.length === 0) {
     return undefined
   }
-  let found: unknown
-  let hasFound = false
-  for (const item of details) {
-    if (!Predicate.isObject(item) || !detailSources.has(item)) {
-      return undefined
+  let chosen: unknown
+  let hasChosen = false
+  let sawUntracked = false
+  for (const source of sources) {
+    if (source === AMBIGUOUS) {
+      return AMBIGUOUS
     }
-    const itemSource = detailSources.get(item)
-    if (!hasFound) {
-      found = itemSource
-      hasFound = true
-    } else if (sourceKey(found) !== sourceKey(itemSource)) {
+    if (source === undefined || source === UNTRACKED) {
+      sawUntracked = true
+      continue
+    }
+    if (!hasChosen) {
+      chosen = source
+      hasChosen = true
+    } else if (sourceKey(chosen) !== sourceKey(source)) {
       return AMBIGUOUS
     }
   }
-  return hasFound ? found : undefined
-}
-
-const attachmentIndices = (content: unknown): ReadonlySet<number> | undefined => {
-  if (!Array.isArray(content)) {
+  if (!hasChosen) {
     return undefined
   }
-  const indices = new Set<number>()
-  for (const [index, part] of content.entries()) {
-    if (Predicate.isObject(part) && attachmentParts.has(part)) {
-      indices.add(index)
-    }
+  return sawUntracked ? AMBIGUOUS : chosen
+}
+
+const sourceOfDetails = (details: unknown): unknown => {
+  if (typeof details !== "object" || details === null) {
+    return undefined
   }
-  return indices.size > 0 ? indices : undefined
+  if (!Array.isArray(details) || details.length === 0) {
+    return detailSources.get(details)
+  }
+  return combineElementSources(details.map((item) => (Predicate.isObject(item) ? detailSources.get(item) : undefined)))
 }
 
 const detailsSignature = (details: unknown) => {
@@ -145,12 +169,27 @@ const detailsSignature = (details: unknown) => {
   }
 }
 
+const imageKey = (part: unknown): string | undefined => {
+  if (!Predicate.isObject(part)) {
+    return undefined
+  }
+  if (part.type === "image" && typeof part.mediaType === "string" && typeof part.data === "string") {
+    return `image:${part.mediaType}:${part.data}`
+  }
+  if (part.type === "image_url" && Predicate.isObject(part.image_url) && typeof part.image_url.url === "string") {
+    return `image_url:${part.image_url.url}`
+  }
+  return undefined
+}
+
 export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): RequestMessage => {
-  if (from.role === "assistant" && to.role === "assistant" && from.reasoningDetails !== undefined) {
-    const source = detailSources.get(from.reasoningDetails)
-    if (source !== undefined) {
-      setReasoningSource(to, to.reasoning_details, source)
-    }
+  if (
+    from.role === "assistant" &&
+    to.role === "assistant" &&
+    from.reasoningDetails !== undefined &&
+    to.reasoning_details !== undefined
+  ) {
+    carryDetailSource(from.reasoningDetails, to.reasoning_details)
   }
   if (Array.isArray(to.content)) {
     let originParts: readonly unknown[] | undefined
@@ -178,11 +217,13 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
     if (target === undefined) {
       continue
     }
-    if (source.role === "assistant" && target.role === "assistant") {
-      const origin = sourceOfDetails(source, source.reasoning_details)
-      if (origin !== undefined) {
-        setReasoningSource(target, target.reasoning_details, origin)
-      }
+    if (
+      source.role === "assistant" &&
+      target.role === "assistant" &&
+      source.reasoning_details !== undefined &&
+      target.reasoning_details !== undefined
+    ) {
+      carryDetailSource(source.reasoning_details, target.reasoning_details)
     }
     if (
       (source.role === "user" || source.role === "tool") &&
@@ -201,72 +242,161 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
 }
 
 const currentDetailsIndex = (current: readonly RequestMessage[]) => {
-  const bySignature = new Map<string, unknown>()
+  const byElement = new Map<string, unknown>()
   for (const message of current) {
     if (message.role !== "assistant" || !Array.isArray(message.reasoning_details)) {
       continue
     }
-    const source = sourceOfDetails(message, message.reasoning_details)
-    const signature = detailsSignature(message.reasoning_details)
-    if (source === undefined || signature === undefined) {
-      continue
-    }
-    const existing = bySignature.get(signature)
-    if (!bySignature.has(signature)) {
-      bySignature.set(signature, source)
-    } else if (sourceKey(existing) !== sourceKey(source)) {
-      bySignature.set(signature, AMBIGUOUS)
+    for (const item of message.reasoning_details) {
+      if (!Predicate.isObject(item)) {
+        continue
+      }
+      const signature = detailsSignature(item)
+      if (signature === undefined) {
+        continue
+      }
+      const source = detailSources.has(item) ? detailSources.get(item) : UNTRACKED
+      if (!byElement.has(signature)) {
+        byElement.set(signature, source)
+      } else if (sourceKey(byElement.get(signature)) !== sourceKey(source)) {
+        byElement.set(signature, AMBIGUOUS)
+      }
     }
   }
-  return bySignature
+  return byElement
 }
 
-export const captureHistoryProvenance = (returned: unknown, current: readonly RequestMessage[]) => {
+const attachmentCounts = (current: readonly RequestMessage[]) => {
+  const remaining = new Map<string, number>()
+  for (const message of current) {
+    if ((message.role !== "user" && message.role !== "tool") || !Array.isArray(message.content)) {
+      continue
+    }
+    for (const part of message.content) {
+      if (!Predicate.isObject(part) || !attachmentParts.has(part)) {
+        continue
+      }
+      const key = imageKey(part)
+      if (key !== undefined) {
+        remaining.set(key, (remaining.get(key) ?? 0) + 1)
+      }
+    }
+  }
+  return remaining
+}
+
+export interface CapturedProvenance {
+  readonly elementSources: readonly unknown[] | undefined
+  readonly arraySource: unknown
+  readonly attachments: ReadonlySet<number> | undefined
+}
+
+const forEachAttachmentCandidate = (
+  returned: readonly unknown[],
+  visit: (msgIndex: number, partIndex: number, part: unknown) => void,
+) => {
+  for (const [msgIndex, item] of returned.entries()) {
+    if (!Predicate.isObject(item) || (item.role !== "user" && item.role !== "tool") || !Array.isArray(item.content)) {
+      continue
+    }
+    for (const [partIndex, part] of item.content.entries()) {
+      visit(msgIndex, partIndex, part)
+    }
+  }
+}
+
+const capturedAttachments = (returned: readonly unknown[], current: readonly RequestMessage[]) => {
+  const remaining = attachmentCounts(current)
+  const attachmentsByMsg: (Set<number> | undefined)[] = returned.map(() => undefined)
+  const record = (msgIndex: number, partIndex: number, key: string | undefined) => {
+    const existing = attachmentsByMsg[msgIndex]
+    if (existing === undefined) {
+      attachmentsByMsg[msgIndex] = new Set([partIndex])
+    } else {
+      existing.add(partIndex)
+    }
+    if (key !== undefined) {
+      const count = remaining.get(key) ?? 0
+      if (count > 0) {
+        remaining.set(key, count - 1)
+      }
+    }
+  }
+  // Pass 1: preserve direct object identity on surviving stored attachments.
+  forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
+    if (Predicate.isObject(part) && attachmentParts.has(part)) {
+      record(msgIndex, partIndex, imageKey(part))
+    }
+  })
+  // Pass 2: match copied attachment parts by image payload up to the remaining stored multiset count.
+  forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
+    if (attachmentsByMsg[msgIndex]?.has(partIndex)) {
+      return
+    }
+    const key = imageKey(part)
+    if (key !== undefined && (remaining.get(key) ?? 0) > 0) {
+      record(msgIndex, partIndex, key)
+    }
+  })
+  return attachmentsByMsg
+}
+
+const capturedReasoning = (item: unknown, byElement: ReadonlyMap<string, unknown>) => {
+  if (!Predicate.isObject(item) || item.role !== "assistant" || !Array.isArray(item.reasoning_details)) {
+    return { elementSources: undefined, arraySource: undefined }
+  }
+  if (item.reasoning_details.length === 0) {
+    return { elementSources: undefined, arraySource: detailSources.get(item.reasoning_details) }
+  }
+  const elementSources = item.reasoning_details.map((el) => {
+    if (!Predicate.isObject(el)) {
+      return undefined
+    }
+    if (detailSources.has(el)) {
+      return detailSources.get(el)
+    }
+    const signature = detailsSignature(el)
+    const bySig = signature === undefined ? undefined : byElement.get(signature)
+    return bySig === UNTRACKED ? undefined : bySig
+  })
+  return { elementSources, arraySource: undefined }
+}
+
+export const captureHistoryProvenance = (
+  returned: unknown,
+  current: readonly RequestMessage[],
+): CapturedProvenance[] | undefined => {
   if (!Array.isArray(returned)) {
     return undefined
   }
-  const bySignature = currentDetailsIndex(current)
-  return returned.map((item, index) => {
-    if (!Predicate.isObject(item)) {
-      return { source: undefined, attachments: undefined }
-    }
-    const attachments = attachmentIndices(item.content)
-    if (item.role !== "assistant" || !Array.isArray(item.reasoning_details)) {
-      return { source: undefined, attachments }
-    }
-    let source = sourceOfDetails(item, item.reasoning_details)
-    if (source === undefined) {
-      const signature = detailsSignature(item.reasoning_details)
-      if (signature !== undefined && bySignature.has(signature)) {
-        const known = bySignature.get(signature)
-        if (known === AMBIGUOUS) {
-          const sameIndex = current[index]
-          source =
-            sameIndex?.role === "assistant" &&
-            Array.isArray(sameIndex.reasoning_details) &&
-            detailsSignature(sameIndex.reasoning_details) === signature
-              ? sourceOfDetails(sameIndex, sameIndex.reasoning_details)
-              : AMBIGUOUS
-        } else {
-          source = known
-        }
-      }
-    }
-    return { source, attachments }
-  })
+  const byElement = currentDetailsIndex(current)
+  const attachmentsByMsg = capturedAttachments(returned, current)
+  return returned.map((item, index): CapturedProvenance => ({
+    ...capturedReasoning(item, byElement),
+    attachments: attachmentsByMsg[index],
+  }))
 }
 
 export const restoreHistoryProvenance = (
   cloned: RequestMessage[],
-  provenance: readonly { readonly source: unknown; readonly attachments: ReadonlySet<number> | undefined }[],
+  provenance: readonly CapturedProvenance[],
 ): RequestMessage[] => {
   for (const [index, message] of cloned.entries()) {
     const entry = provenance[index]
     if (entry === undefined) {
       continue
     }
-    if (message.role === "assistant" && entry.source !== undefined) {
-      setReasoningSource(message, message.reasoning_details, entry.source)
+    if (message.role === "assistant" && Array.isArray(message.reasoning_details)) {
+      if (message.reasoning_details.length === 0 && entry.arraySource !== undefined) {
+        detailSources.set(message.reasoning_details, entry.arraySource)
+      } else if (entry.elementSources !== undefined) {
+        for (const [elIndex, el] of message.reasoning_details.entries()) {
+          const source = entry.elementSources[elIndex]
+          if (source !== undefined && Predicate.isObject(el)) {
+            detailSources.set(el, source)
+          }
+        }
+      }
     }
     if (
       (message.role === "user" || message.role === "tool") &&
@@ -285,11 +415,13 @@ export const restoreHistoryProvenance = (
 }
 
 export const carryFromLLM = (from: RequestMessage, to: AssembledMessage): AssembledMessage => {
-  if (from.role === "assistant" && to.role === "assistant" && to.reasoningDetails !== undefined) {
-    const source = sourceOfDetails(from, from.reasoning_details)
-    if (source !== undefined) {
-      detailSources.set(to.reasoningDetails, source)
-    }
+  if (
+    from.role === "assistant" &&
+    to.role === "assistant" &&
+    from.reasoning_details !== undefined &&
+    to.reasoningDetails !== undefined
+  ) {
+    carryDetailSource(from.reasoning_details, to.reasoningDetails)
   }
   return to
 }
@@ -343,7 +475,7 @@ export const projectMessages = (messages: readonly ProviderMessage[], model: Mod
   const keepImages = imageCapable(model)
   return messages.flatMap((message): ProviderMessage[] => {
     if (message.role === "assistant") {
-      const source = message.reasoningDetails ? detailSources.get(message.reasoningDetails) : undefined
+      const source = message.reasoningDetails ? sourceOfDetails(message.reasoningDetails) : undefined
       if (source !== undefined && !sameSource(source, model)) {
         const { reasoningDetails: _, ...rest } = message
         return [rest]

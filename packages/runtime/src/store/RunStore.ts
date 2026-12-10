@@ -368,8 +368,21 @@ const admissions = (db: Database) => {
         for (const value of yield* classifiedOf(sql, threadId)) {
           secrets.add(value)
         }
-        for (const value of yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() })) {
-          secrets.add(value)
+        const [rootRow] = yield* sql<{ root_id: string }>`SELECT root_id FROM threads WHERE id = ${threadId}`
+        const ids = rootRow && rootRow.root_id !== threadId ? [threadId, rootRow.root_id] : [threadId]
+        const identities = human.declared ? yield* identitiesAt(sql, ids) : undefined
+        for (const id of ids) {
+          const identity = identities?.get(id)
+          const declared = identity && human.declared ? human.declared(identity) : undefined
+          for (const value of declared?.values ?? []) {
+            secrets.add(value)
+          }
+          for (const value of yield* classifiedAt(sql, id, {
+            values: new Set(),
+            names: declared?.names ?? new Set(),
+          })) {
+            secrets.add(value)
+          }
         }
         settings = human.settings(secrets)
       } else {

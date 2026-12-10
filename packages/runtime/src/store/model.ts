@@ -228,6 +228,10 @@ export type HumanSend =
       readonly settings: string | ((secrets: ReadonlySet<string>) => string)
       readonly scriptHolder: string | null
       readonly secrets?: ReadonlySet<string>
+      readonly declared?: (identity: Pick<Thread, "agentId" | "handoffEntry">) => {
+        readonly names: ReadonlySet<string>
+        readonly values: ReadonlySet<string>
+      }
     }
   | "clearHold"
 

@@ -6,7 +6,7 @@ import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { toPlainObject } from "#runtime/store/json.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
-import type { RootFacts } from "#runtime/store/model.ts"
+import type { HumanSend, RootFacts } from "#runtime/store/model.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
 // Server rule 23 and design note rules C2 and C3: a tree's execution settings live on its root, stored by the human send
@@ -208,7 +208,11 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string, per
   const providers = localProviders()
   const printing = printingSets()
   return {
-    send: (options: ExecutionOptions, admissionSecrets?: ReadonlySet<string>) => {
+    send: (
+      options: ExecutionOptions,
+      admissionSecrets?: ReadonlySet<string>,
+      declared?: NonNullable<Exclude<HumanSend, "clearHold">["declared"]>,
+    ) => {
       const settings = { ...defaults, ...options }
       const local = settings.provider && providers.token(settings.provider)
       const persisted = persistDefaults ? settings : options
@@ -222,6 +226,7 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string, per
             : storedSettings(persisted, local?.token, baseSecrets),
           scriptHolder: local ? holderId : null,
           ...(needsClassified && { secrets: baseSecrets }),
+          ...(needsClassified && declared ? { declared } : {}),
         },
         admitted: local?.install ?? noRelease,
       }

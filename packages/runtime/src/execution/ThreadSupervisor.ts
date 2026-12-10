@@ -11,6 +11,7 @@ import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.t
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { makeCodeRuns } from "#runtime/execution/code-execution.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
+import { declarationsOf } from "#runtime/execution/definition-facts.ts"
 import { deleteTree } from "#runtime/execution/deletion.ts"
 import type { Deletion, DeletionError } from "#runtime/execution/deletion.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
@@ -659,7 +660,12 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
             const normalizedSend: SendOptions = { ...send, ...validated }
             const admissionSecrets = new Set(secrets)
             yield* learnRegistrySecrets(newSecrets(admissionSecrets))
-            sent = selection.send(normalizedSend, admissionSecrets)
+            const facts = yield* Registry.useSync((registry) => registry.facts)
+            sent = selection.send(
+              normalizedSend,
+              admissionSecrets,
+              (identity) => declarationsOf(facts, identity).secrets,
+            )
           }
           const fallbackHuman = detached ? ("clearHold" as const) : undefined
           const human = sent?.human ?? fallbackHuman
