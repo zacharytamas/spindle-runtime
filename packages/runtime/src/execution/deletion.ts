@@ -48,8 +48,8 @@ export type Deletion<E> = <L = never>(
 ) => Effect.Effect<readonly string[], E | L>
 
 // Rule 26: under the root's lock, the mark commits, then the set's local runs and code runs settle and its streams
-// close. Rule 27: a deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, the waits, and the
-// purge, and the marks stay when it passes (§10 item 8).
+// close. Rule 27: a deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, the
+// waits, and the purge, and the marks stay when it passes (§10 item 8).
 export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
