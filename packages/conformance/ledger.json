@@ -923,7 +923,9 @@
 		"tests": [
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves dynamic bare and relative imports from the importing module",
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles literal imports against the virtual module graph",
-			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier"
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > disables eval and locks every dynamic function constructor"
 		],
 		"reason": ""
 	},
@@ -933,7 +935,8 @@
 		"tests": [
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > reports the bare specifier for missing imports and missing exports",
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > rejects forbidden static imports and re-exports with a public specifier",
-			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > imports the default and named values as immutable guest data"
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > imports the default and named values as immutable guest data",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency"
 		],
 		"reason": ""
 	},
@@ -1093,7 +1096,9 @@
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles literal imports against the virtual module graph",
-			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier"
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > disables eval and locks every dynamic function constructor"
 		],
 		"reason": ""
 	},
@@ -4455,7 +4460,9 @@
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency",
-			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > keeps ordinary relative filenames containing scheme or reserved text addressable"
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > keeps ordinary relative filenames containing scheme or reserved text addressable",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > rejects malformed source and options synchronously before admission",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > refuses an entry filename that names a module key once normalized"
 		],
 		"reason": ""
 	},
