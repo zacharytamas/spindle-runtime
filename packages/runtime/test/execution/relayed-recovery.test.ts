@@ -97,6 +97,51 @@ it.effect(
   15_000,
 )
 
+// M3b-7: HandleExpired's text is the runtime's own, so a write that another process expires while it waits at the gate
+// rejects with HandleExpired even when the source classifies part of that text.
+it.effect(
+  "M3b-7 a remotely expired relayed write rejects with HandleExpired when the source classifies part of its text",
+  () =>
+    withDatabaseFile((filename) => {
+      const entered = gate()
+      const release = gate()
+      let handle: ThreadState | undefined
+      const hold = defineTool({
+        description: "Keep the parent callback live",
+        execute: async (s: ThreadState) => {
+          const [entry] = s.children
+          expect.assert(entry)
+          handle = await childHandle(s, entry.reference)
+          entered.release()
+          await release.opened
+          return ok("done")
+        },
+      })
+      return Effect.gen(function* () {
+        const { id, root } = yield* family
+        yield* Effect.promise(() => root.setEnv("SOURCE_TOKEN", "handle has expired", { type: "secret" }))
+        const run = yield* Effect.forkScoped(invoke(id, "hold"))
+        yield* Effect.promise(() => entered.opened)
+        expect.assert(handle)
+        const child = handle
+        try {
+          const { setValue } = yield* holdingConnection(
+            Effect.gen(function* () {
+              const pending = { setValue: attempt(() => child.setValue("after", 2)) }
+              yield* recover(filename, id)
+              return pending
+            }),
+          )
+          expect(yield* Effect.promise(() => setValue)).toBe("HandleExpired")
+        } finally {
+          release.release()
+        }
+        yield* Fiber.await(run)
+      }).pipe(Effect.provide(makeLayer(treeSetup({}, { tools: { hold } }).setup, { filename })))
+    }),
+  15_000,
+)
+
 // Fix round 1, S1: a return belongs to its producing flow. A producer that another process displaced publishes nothing,
 // copies no file, and its caller gets the lost-run outcome, with or without attachments.
 for (const files of [false, true]) {

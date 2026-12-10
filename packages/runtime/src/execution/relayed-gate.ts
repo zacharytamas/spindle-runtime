@@ -5,6 +5,7 @@ import type { Authority } from "#runtime/execution/authority.ts"
 import { freshly } from "#runtime/execution/call-context.ts"
 import { untilAborted } from "#runtime/execution/decide.ts"
 import type { Registry } from "#runtime/registry/service.ts"
+import { HandleExpired } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -103,6 +104,11 @@ const told =
     try {
       return await call()
     } catch (error) {
+      // M3b-7: HandleExpired's text is the runtime's own and carries no data, so a value classified as part of it
+      // cannot turn the expiry into SecretInValue.
+      if (error instanceof HandleExpired) {
+        throw error
+      }
       const fields = Predicate.isObject(error) ? { ...error } : undefined
       const screen = RunStore.use((store) => store.refuseHeld(origin, describeCause(error), fields))
       await runPromise(authority ? freshly(authority, screen) : screen)
