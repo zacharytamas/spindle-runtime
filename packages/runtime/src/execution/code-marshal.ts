@@ -531,8 +531,12 @@ const decodeChecked = (transfer: Transfer, bridged: Bridged | undefined) => {
     }
   }
   const root = read(d, payload[0], 1)
-  for (let queued = d.queue.shift(); queued !== undefined; queued = d.queue.shift()) {
-    fill(d, ...queued)
+  let at = 0
+  while (at < d.queue.length) {
+    const queued = d.queue[at++]
+    if (queued !== undefined) {
+      fill(d, queued[0], queued[1])
+    }
   }
   return root
 }

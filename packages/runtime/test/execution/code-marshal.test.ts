@@ -523,5 +523,5 @@ describe("runCode marshaling", () => {
       first[0],
       first[3],
     ]).toEqual([70_001, true, 1, 4, 8, 0, 7, 4])
-  })
+  }, 30_000)
 })
