@@ -10,7 +10,7 @@ import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
 import { openDraft } from "#runtime/execution/live.ts"
 import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
-import { callCandidates } from "#runtime/execution/model-call.ts"
+import { callCandidates, staticCapabilityProblem } from "#runtime/execution/model-call.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
@@ -269,53 +269,67 @@ const historyView = (turn: PromptSideValue, turnStartSeq: number, candidates: Si
   }
 }
 
-// Rule 7: each candidate's provider is set up once per side, the first time it is needed, so a missing credential only
-// moves the step on to the next candidate.
+// Rule 7: each candidate's provider is set up the first time it succeeds and retried if a prior setup failed.
 const candidateProviders = Effect.fnUntraced(function* (
   promptState: ThreadState,
   secrets: ThreadScope["secrets"],
   options: ExecutionOptions,
+  initialFailures: Map<PromptSideValue["model"], SetupError>,
 ) {
   const services = yield* Effect.context<Effect.Services<ReturnType<typeof providerFor>>>()
   const injected = options.provider
-  const setups = new Map<PromptSideValue["model"], Exit.Exit<CallContext["provider"], SetupError>>()
+  const ready = new Map<PromptSideValue["model"], CallContext["provider"]>()
   const setup = (model: PromptSideValue["model"]) =>
     providerFor(model, promptState, secrets).pipe(
       Effect.map((configured) =>
         configured.lifetime === "shared" ? Effect.succeed(configured.provider) : configured.build,
       ),
       Effect.provideContext(services),
-      Effect.exit,
-      Effect.tap((exit) => Effect.sync(() => setups.set(model, exit))),
+      Effect.tap((provider) => Effect.sync(() => ready.set(model, provider))),
     )
   return (model: PromptSideValue["model"]): ReturnType<SideScope["providerOf"]> => {
     if (injected !== undefined) {
       return Effect.succeed(Effect.succeed(injected))
     }
-    return Effect.flatten(
-      Effect.suspend(() => {
-        const known = setups.get(model)
-        return known === undefined ? setup(model) : Effect.succeed(known)
-      }),
-    )
+    return Effect.suspend(() => {
+      const initial = initialFailures.get(model)
+      if (initial !== undefined) {
+        initialFailures.delete(model)
+        return Effect.fail(initial)
+      }
+      const known = ready.get(model)
+      return known === undefined ? setup(model) : Effect.succeed(known)
+    })
   }
 })
 
-// A side whose every candidate fails setup fails as it did before fallbacks, before the drain takes its input. The
-// primary's refusal is the one reported.
+// A side whose every compatible candidate fails setup fails before the drain takes its input, reporting the final refusal.
 const firstViable = Effect.fnUntraced(function* (
+  turn: PromptSideValue,
   candidates: SideScope["candidates"],
   providerOf: SideScope["providerOf"],
+  options: ExecutionOptions,
+  initialFailures: Map<PromptSideValue["model"], SetupError>,
 ) {
   let refusal: SetupError | undefined
+  let checked = false
   for (const model of candidates) {
+    if (staticCapabilityProblem(turn, model, options.responseFormat) !== undefined) {
+      continue
+    }
+    checked = true
     const exit = yield* Effect.exit(providerOf(model))
     if (Exit.isSuccess(exit)) {
       return
     }
-    refusal ??= Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+    const found = Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+    if (found === undefined) {
+      return yield* Effect.failCause(exit.cause)
+    }
+    refusal = found
+    initialFailures.set(model, found)
   }
-  if (refusal !== undefined) {
+  if (checked && refusal !== undefined) {
     return yield* refusal
   }
 })
@@ -348,11 +362,12 @@ export const prepareSide = Effect.fnUntraced(function* (
     scope: promptScope(turn),
     from: turn.prompt,
   })
-  const providerOf = yield* candidateProviders(promptState, secrets, options)
+  const initialFailures = new Map<PromptSideValue["model"], SetupError>()
+  const providerOf = yield* candidateProviders(promptState, secrets, options, initialFailures)
   const candidates = yield* modelChain(turn.model, (definition): definition is PromptSideValue["model"] =>
     isLoaded(definition, "model"),
   )
-  yield* firstViable(candidates, providerOf)
+  yield* firstViable(turn, candidates, providerOf, options, initialFailures)
   const scope = {
     turn,
     write,

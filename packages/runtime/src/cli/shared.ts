@@ -337,7 +337,15 @@ export const requestProviderOptions = Effect.fnUntraced(function* (
   if (base === undefined || !isPlainObject(base.value)) {
     return yield* fail("--provider-options must be a JSON object")
   }
-  const options: Record<string, unknown> = { ...base.value }
+  const options: Record<string, unknown> = {}
+  for (const key of Object.keys(base.value)) {
+    Object.defineProperty(options, key, {
+      value: base.value[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
   for (const [index, pair] of pairs.entries()) {
     const at = pair.indexOf("=")
     const value = at > 0 ? parsedJson(pair.slice(at + 1)) : undefined

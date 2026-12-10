@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook, defineModel, defineTool } from "@standardagents/spec"
 import type { FetchLike, ProviderRequest } from "@standardagents/spec"
-import { Effect, Fiber, FileSystem } from "effect"
+import { Effect, Fiber, FileSystem, Result } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
@@ -19,7 +20,7 @@ import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test
 import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const send = (options: ExecutionOptions = {}) =>
   Effect.gen(function* () {
@@ -398,4 +399,123 @@ describe("request provider options", () => {
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
   )
+
+  it.effect(
+    "preserves a lower providerOptions output cap and clamps a higher one over HTTP without mutating definitions",
+    () => {
+      const bodies: Record<string, unknown>[] = []
+      const transport = vi.fn<FetchLike>(async (_url, init) => {
+        bodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+        return Response.json({
+          id: "gen-cap",
+          choices: [{ message: { content: "done" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        })
+      })
+      const httpModel = () =>
+        openaiCompatible({ apiKey: "test-key-1234", baseUrl: "https://provider.test/v1", fetch: transport })
+      const callLow = { max_tokens: 12 }
+      const callHigh = { max_tokens: 200 }
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "low", { retries: 0, providerOptions: callLow })
+        yield* sendMessage(id, "high", { retries: 0, providerOptions: callHigh })
+        expect(bodies.map((b) => b.max_tokens)).toEqual([12, 73])
+        expect(callHigh).toEqual({ max_tokens: 200 })
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: new ScriptedProvider([]),
+            model: { provider: httpModel, capabilities: { supportsStreaming: false, maxOutputTokens: 73 } },
+          }),
+        ),
+      )
+    },
+  )
+
+  it.effect("preserves the highest explicit provider.only when a higher tier sets another provider field", () => {
+    const promptProvider = new ScriptedProvider([reply])
+    const modelProvider = new ScriptedProvider([reply])
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "with prompt only", { retries: 0, providerOptions: { provider: { sort: "price" } } })
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: promptProvider,
+            prompt: { providerOptions: { provider: { only: ["chosen"] } } },
+            model: { includedProviders: ["included"] },
+          }),
+        ),
+      )
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "with model included", { retries: 0, providerOptions: { provider: { sort: "price" } } })
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: modelProvider,
+            model: { includedProviders: ["included"] },
+          }),
+        ),
+      )
+      expect(promptProvider.requests.map((r) => r.providerOptions)).toEqual([
+        { provider: { sort: "price", only: ["chosen"] } },
+      ])
+      expect(modelProvider.requests.map((r) => r.providerOptions)).toEqual([
+        { provider: { sort: "price", only: ["included"] } },
+      ])
+    })
+  })
+
+  it.effect("redacts secret provider config slots in persisted thread settings at admission", () => {
+    const secret = "slot-secret-value-9"
+    const provider = new ScriptedProvider([reply])
+    const factory = Object.assign(provider.factory, {
+      configSlots: { apiKey: { type: "secret", required: true, defaultEnv: "PROVIDER_SLOT_SECRET" } },
+    } as const)
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "save options", {
+        retries: 0,
+        providerOptions: { note: secret },
+      })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      const sql = yield* SqlClient
+      const [row] = yield* sql<{ settings_json: string | null }>`SELECT settings_json FROM threads WHERE id = ${id}`
+      expect.assert(row?.settings_json)
+      expect(row.settings_json).toContain("[redacted]")
+      expect(row.settings_json).not.toContain(secret)
+    }).pipe(
+      Effect.provide(
+        makeLayer({ provider, model: { provider: factory } }, { instanceEnv: { PROVIDER_SLOT_SECRET: secret } }),
+      ),
+    )
+  })
+
+  it.effect("rejects non-JSON providerOptions and invalid responseFormat shapes before admission", () => {
+    const provider = new ScriptedProvider([])
+    const invalidInputs = [
+      { providerOptions: { n: Number.NaN } },
+      { providerOptions: { d: new Date() as unknown as Record<string, unknown> } },
+      { providerOptions: { a: undefined } },
+      { responseFormat: { type: "other" } as unknown as ExecutionOptions["responseFormat"] },
+      { responseFormat: { type: "text", extra: 1 } as unknown as ExecutionOptions["responseFormat"] },
+      { responseFormat: { type: "json", schema: { bad: Number.NaN } } },
+    ] satisfies ExecutionOptions[]
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      for (const bad of invalidInputs) {
+        const res = yield* Effect.result(sendMessage(id, "rejected", bad))
+        expect(Result.isFailure(res)).toBe(true)
+        if (Result.isFailure(res)) {
+          expect(res.failure._tag).toBe("InvalidOption")
+        }
+      }
+      expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(0)
+      expect((yield* storedMessages(id)).messages).toEqual([])
+      expect(provider.requests).toHaveLength(0)
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

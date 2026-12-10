@@ -250,4 +250,63 @@ describe("provider tool discovery", () => {
       Effect.provide(makeLayer({ provider, model: { providerTools: ["search"] }, prompt: { toolChoice: "none" } })),
     )
   })
+
+  it.effect("resolves prompt-entry env variables for provider tools and classifies secret values", () => {
+    const secret = "prompt-entry-secret-9"
+    const definition = tool(async () => ok("local handler was called"))
+    const provider = Object.assign(new ScriptedProvider([{ text: "done" }]), {
+      getTools: () => ({ search: definition }),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, `find ${secret}`, { retries: 0, stepCap: 1 })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      expect(JSON.stringify(provider.requests[0]?.messages)).toContain("find [redacted]")
+      expect(JSON.stringify(provider.requests[0]?.messages)).not.toContain(secret)
+      expect(provider.requests[0]?.tools).toMatchObject([{ function: { name: "search" }, executionMode: "provider" }])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          prompt: { tools: [{ name: "search", env: { CATALOG_TOKEN: secret } }] },
+        }),
+      ),
+    )
+  })
+
+  it.effect("treats authoritative getTools discovery as binding over model.providerTools", () => {
+    const execute = vi.fn<() => Promise<ReturnType<typeof ok>>>(async () => ok("local handler was called"))
+    const definition = defineTool({ description: "search", executionMode: "provider", execute })
+    const getTools = vi.fn<(id: string) => Record<string, typeof definition>>((id) =>
+      id === "second" ? { search: definition } : {},
+    )
+    const provider = Object.assign(new ScriptedProvider([{ text: "found" }]), { getTools })
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+        expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+        expect(getTools.mock.calls).toEqual([["first"], ["second"]])
+        expect(provider.requests.map((r) => r.model)).toEqual(["second"])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            model: { model: "first", providerTools: ["search"], fallbacks: ["backup"] },
+            models: [
+              defineModel({ name: "backup", model: "second", provider: provider.factory, providerTools: ["search"] }),
+            ],
+          }),
+        ),
+      )
+
+      const unoffered = Object.assign(new ScriptedProvider([]), { getTools: () => ({}) })
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+        expect(outcome).toMatchObject({ status: "failed", steps: 0 })
+        expect(unoffered.requests).toHaveLength(0)
+      }).pipe(Effect.provide(makeLayer({ provider: unoffered, model: { model: "first", providerTools: ["search"] } })))
+    })
+  })
 })

@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Effect, Function, Layer, Option, Predicate, Scope, Semaphore } from "effect"
+import { Context, Data, Effect, Function, Layer, Option, Predicate, Result, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
@@ -15,9 +15,11 @@ import { deleteTree } from "#runtime/execution/deletion.ts"
 import type { Deletion, DeletionError } from "#runtime/execution/deletion.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
 import type { ExecutionWork } from "#runtime/execution/Execution.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import {
   crossedLabel,
   crossingCall,
@@ -34,6 +36,7 @@ import {
   commandLogging,
   runSecrets,
   runSettings,
+  validateRequestOptions,
   withRunContext,
 } from "#runtime/execution/tree-settings.ts"
 import { claimedClassifications, dropFlow, settleOrphan, treeMethods } from "#runtime/execution/tree-work.ts"
@@ -146,7 +149,8 @@ const checkOptions = (options: ExecutionOptions) => {
   if (options.stepCap !== undefined && !(isCount(options.stepCap) && options.stepCap > 0)) {
     return new InvalidOption({ message: `stepCap must be a whole number above 0, got ${options.stepCap}` })
   }
-  return undefined
+  const validated = validateRequestOptions(options)
+  return Result.isFailure(validated) ? new InvalidOption({ message: validated.failure }) : validated.success
 }
 
 const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting", "admitIf"] as const
@@ -644,13 +648,19 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         Effect.gen(function* () {
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
-          const invalid = checkOptions({ ...defaults, ...send })
-          if (invalid) {
-            return yield* invalid
+          const validated = checkOptions({ ...defaults, ...send })
+          if (validated instanceof InvalidOption) {
+            return yield* validated
           }
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
           const waits = send !== undefined && !detached
-          const sent = waits ? selection.send(send) : undefined
+          let sent: ReturnType<typeof selection.send> | undefined
+          if (waits) {
+            const normalizedSend: SendOptions = { ...send, ...validated }
+            const admissionSecrets = new Set(secrets)
+            yield* learnRegistrySecrets(newSecrets(admissionSecrets))
+            sent = selection.send(normalizedSend, admissionSecrets)
+          }
           const fallbackHuman = detached ? ("clearHold" as const) : undefined
           const human = sent?.human ?? fallbackHuman
           let seq = 0

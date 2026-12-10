@@ -100,6 +100,11 @@ interface SideIdentity {
   readonly role: ReturnType<typeof roleOf>
 }
 
+export interface ProviderToolEntry {
+  readonly name: string
+  readonly entry?: PromptToolConfig | undefined
+}
+
 export interface PromptSideValue extends SideIdentity {
   readonly kind: "prompt"
   readonly agent: Loaded<AgentDefinition>
@@ -108,8 +113,8 @@ export interface PromptSideValue extends SideIdentity {
   readonly prompt: Loaded<PromptDefinition>
   readonly model: Loaded<ModelDefinition>
   readonly tools: ReadonlyMap<string, ExposedTool>
-  // Rule 10: the listed names no local definition answers, which a candidate's provider tools must.
-  readonly providerToolNames?: readonly string[]
+  // Rule 10: the listed entries no local definition answers, which a candidate's provider tools must.
+  readonly providerToolEntries?: readonly ProviderToolEntry[]
   // Brief section 9: the side a nested prompt runs on. A side's own prompt has none.
   readonly owner?: AutomatedSide
 }
@@ -375,7 +380,7 @@ export const undefinedToolMessage = (prompt: Definition, name: string) =>
 const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
   agent: Loaded<AgentDefinition>,
-  providerNames: string[],
+  providerEntries: ProviderToolEntry[],
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
@@ -383,7 +388,7 @@ const exposedTools = Effect.fn("exposedTools")(function* (
     const tool = yield* lookupCallable(name, prompt)
     if (!tool) {
       // Rule 10: a candidate's provider answers it, or that candidate fails before its request.
-      providerNames.push(name)
+      providerEntries.push(typeof entry === "string" ? { name } : { name, entry: entry as PromptToolConfig })
       continue
     }
     if (tools.has(tool.name)) {
@@ -462,7 +467,7 @@ export const requiredToolsProblem = (turn: PromptSideValue) =>
   turn.prompt.value.toolChoice === "required" &&
   turn.tools.size === 0 &&
   relationshipsOf(turn.config).length === 0 &&
-  !turn.providerToolNames?.length &&
+  !turn.providerToolEntries?.length &&
   !turn.model.value.providerTools?.length &&
   !turn.model.value.fallbacks?.length
     ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
@@ -561,8 +566,8 @@ export const preparePrompt = Effect.fnUntraced(function* (
     })
   }
   const model = rawModel
-  const providerToolNames: string[] = []
-  const tools = yield* exposedTools(prompt, agent, providerToolNames)
+  const providerToolEntries: ProviderToolEntry[] = []
+  const tools = yield* exposedTools(prompt, agent, providerToolEntries)
   return {
     agent,
     side,
@@ -573,6 +578,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
     prompt,
     model,
     tools,
-    ...(providerToolNames.length > 0 && { providerToolNames }),
+    ...(providerToolEntries.length > 0 && { providerToolEntries }),
   } satisfies PromptSideValue
 })

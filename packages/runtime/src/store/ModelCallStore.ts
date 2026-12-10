@@ -154,13 +154,31 @@ const recordOf = (row: Row): ModelCallRecord => ({
   updatedAt: row.updated_at,
 })
 
+const normalizedJson = (value: unknown): unknown => {
+  const serialized = toJson(value)
+  if (serialized === undefined) {
+    return undefined
+  }
+  try {
+    return JSON.parse(serialized) as unknown
+  } catch {
+    return undefined
+  }
+}
+
 // Design note section 2: every text and JSON column is redacted with the run's secrets before SQLite sees it.
 const redacting = (secrets: ReadonlySet<string> | undefined) => {
   const redact = secrets === undefined || secrets.size === 0 ? (text: string) => text : redactor(secrets)
   return {
+    textRequired: redact,
     text: (value: string | null | undefined) => (value === undefined || value === null ? null : redact(value)),
-    json: (value: unknown) =>
-      value === undefined || value === null ? null : (toJson(mapStrings(value, redact, redact)) ?? null),
+    json: (value: unknown) => {
+      if (value === undefined || value === null) {
+        return null
+      }
+      const normalized = normalizedJson(value)
+      return normalized === undefined ? null : (toJson(mapStrings(normalized, redact, redact)) ?? null)
+    },
   }
 }
 
@@ -191,11 +209,13 @@ export const makeModelCallStore = ({ sql }: Database) => {
     recordAttempt: (entry: RecordModelCallAttempt): Effect.Effect<boolean, SqlError> =>
       unyielding(
         Effect.gen(function* () {
+          const redact = redacting(entry.secrets)
           const now = yield* nowMicros
           const rows = yield* sql`INSERT INTO model_calls (id, thread_id, flow_id, step, attempt, candidate_index,
               model_definition, provider_name, model_id, status, created_at, updated_at)
             SELECT ${entry.id}, ${entry.threadId}, ${entry.flowId}, ${entry.step}, ${entry.attempt},
-              ${entry.candidateIndex ?? 0}, ${entry.modelDefinition}, ${entry.providerName}, ${entry.modelId},
+              ${entry.candidateIndex ?? 0}, ${redact.textRequired(entry.modelDefinition)},
+              ${redact.textRequired(entry.providerName)}, ${redact.textRequired(entry.modelId)},
               'running', ${now}, ${now}
             WHERE ${live(sql`${entry.threadId}`)} RETURNING id`
           return rows.length > 0

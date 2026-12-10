@@ -1,14 +1,17 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineModel } from "@standardagents/spec"
 import type { ProviderUsage } from "@standardagents/spec"
-import { Effect, Fiber, Option } from "effect"
+import { Clock, Effect, Fiber, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { CurrentTransformer } from "effect/sql/Statement"
 import type { Transformer } from "effect/sql/Statement"
 import { gate } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { LiveFrames } from "#runtime/execution/live.ts"
+import type { LiveSink } from "#runtime/execution/live.ts"
 import { computeModelCallCost } from "#runtime/execution/model-call.ts"
 import type { ModelPriceRates } from "#runtime/execution/model-call.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import type { CostSource } from "#runtime/store/ModelCallStore.ts"
@@ -388,4 +391,157 @@ describe("model call store", () => {
         })
       }),
   )
+
+  it.effect("redacts providerName and toJSON metadata objects in SQLite model_calls", () => {
+    const secret = "metadata-url-secret-9"
+    const provider = new ScriptedProvider([{ text: "done" }], {
+      name: `prov-${secret}`,
+      getResponseMetadata: async () => ({ link: new URL(`https://example.test/?k=${secret}`) as unknown }),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant", { env: { THREAD_SECRET: secret } })
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      const [row] = yield* (yield* SqlClient)<{
+        provider_name: string
+        metadata_json: string | null
+      }>`SELECT provider_name, metadata_json FROM model_calls WHERE thread_id = ${id}`
+      expect.assert(row)
+      expect(row.provider_name).toBe("prov-[redacted]")
+      expect(row.metadata_json).toContain("[redacted]")
+      expect(row.provider_name).not.toContain(secret)
+      expect(row.metadata_json).not.toContain(secret)
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
+
+  it.effect("propagates SQLite insert errors without dispatching or falling back", () => {
+    const provider = new ScriptedProvider([{ text: "never reached" }])
+    const backup = new ScriptedProvider([{ text: "never reached" }])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const sql = yield* SqlClient
+      yield* sql`CREATE TRIGGER block_model_calls BEFORE INSERT ON model_calls
+        BEGIN SELECT RAISE(ABORT, 'blocked'); END`
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "failed", steps: 0 })
+      expect(provider.requests).toHaveLength(0)
+      expect(backup.requests).toHaveLength(0)
+      expect(yield* sql`SELECT id FROM model_calls WHERE thread_id = ${id}`).toEqual([])
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          model: { fallbacks: ["backup"] },
+          models: [defineModel({ name: "backup", model: "backup", provider: backup.factory })],
+        }),
+      ),
+    )
+  })
+
+  it.effect("settles a model_calls row as error when interrupted while opening the live draft", () => {
+    const entered = gate()
+    const provider = new ScriptedProvider([])
+    const sink: LiveSink = {
+      live: true,
+      publish: (_threadId, frame) =>
+        frame.kind === "draft" && frame.message.status !== "failed"
+          ? Effect.andThen(Effect.sync(entered.release), Effect.never)
+          : Effect.void,
+      event: () => undefined,
+      announce: () => Effect.void,
+      flush: () => Effect.void,
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0 }))
+      yield* Effect.raceFirst(
+        Effect.promise(() => entered.opened),
+        Fiber.join(run),
+      )
+      const sql = yield* SqlClient
+      expect(yield* sql`SELECT status FROM model_calls WHERE thread_id = ${id}`).toEqual([{ status: "running" }])
+      yield* (yield* ThreadSupervisor).abort(id)
+      const { outcome } = yield* Fiber.join(run)
+      expect(outcome?.steps).toBe(0)
+      expect(provider.requests).toHaveLength(0)
+      expect(yield* sql`SELECT status FROM model_calls WHERE thread_id = ${id}`).toEqual([{ status: "error" }])
+    }).pipe(Effect.provide(makeLayer({ provider })), Effect.provideService(LiveFrames, sink))
+  })
+
+  for (const supportsStreaming of [true, false] as const) {
+    it.effect(`records finishReason error usage, billing and metadata for streaming=${supportsStreaming}`, () => {
+      const provider = new ScriptedProvider(
+        [
+          {
+            text: "partial",
+            finishReason: "error",
+            usage: { promptTokens: 11, completionTokens: 4, totalTokens: 15, cost: 0.25 },
+          },
+        ],
+        { getResponseMetadata: async () => ({ receipt: "err-receipt" }) },
+      )
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+        expect(outcome).toMatchObject({ status: "failed", steps: 0 })
+        expect(yield* (yield* ModelCallStore).listByThread(id)).toMatchObject([
+          {
+            status: "error",
+            finishReason: "error",
+            promptTokens: 11,
+            completionTokens: 4,
+            totalTokens: 15,
+            costUsd: 0.25,
+            costSource: "provider_cost",
+            metadata: { receipt: "err-receipt" },
+          },
+        ])
+      }).pipe(Effect.provide(makeLayer({ provider, model: { capabilities: { supportsStreaming } } })))
+    })
+  }
+
+  it.live("completes deletion promptly after aborting pending response metadata", () => {
+    const fetching = gate()
+    const cleanup = gate()
+    let aborted = false
+    const provider = new ScriptedProvider([{ text: "done" }], {
+      getResponseMetadata: (_summary, signal) =>
+        new Promise((resolve) => {
+          fetching.release()
+          const finish = () => resolve({ late: true })
+          if (signal?.aborted) {
+            aborted = true
+            finish()
+            return
+          }
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted = true
+              finish()
+            },
+            { once: true },
+          )
+          void cleanup.opened.then(finish)
+        }),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0 }))
+      try {
+        yield* Effect.raceFirst(
+          Effect.promise(() => fetching.opened),
+          Fiber.join(run),
+        )
+        const startedAt = yield* Clock.currentTimeMillis
+        yield* (yield* ThreadSupervisor).deleteThread(id, { streams: { quiesce: () => Effect.void } })
+        expect((yield* Clock.currentTimeMillis) - startedAt).toBeLessThan(1500)
+        yield* Fiber.join(run)
+        expect(aborted).toBe(true)
+        expect(yield* (yield* SqlClient)`SELECT id FROM model_calls WHERE thread_id = ${id}`).toEqual([])
+      } finally {
+        cleanup.release()
+      }
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

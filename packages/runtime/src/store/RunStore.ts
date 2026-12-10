@@ -362,7 +362,20 @@ const admissions = (db: Database) => {
         WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
     }
     if (human) {
-      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+      let settings: string
+      if (typeof human.settings === "function") {
+        const secrets = new Set(human.secrets)
+        for (const value of yield* classifiedOf(sql, threadId)) {
+          secrets.add(value)
+        }
+        for (const value of yield* classifiedAt(sql, threadId, { values: new Set(), names: new Set() })) {
+          secrets.add(value)
+        }
+        settings = human.settings(secrets)
+      } else {
+        settings = human.settings
+      }
+      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${settings},
         settings_seq = ${seq}, script_holder = ${human.scriptHolder}
         WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
     }

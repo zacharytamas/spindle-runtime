@@ -12,7 +12,7 @@ import { redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
@@ -146,11 +146,29 @@ export const estimateRequestTokens = (request: Pick<ProviderRequest, "messages" 
 
 type Model = Loaded<ModelDefinition>
 
-const setsOnly = (options: unknown) =>
-  Predicate.isObject(options) && Predicate.isObject(options.provider) && options.provider.only !== undefined
+const assignOwn = (target: Record<string, unknown>, source: Readonly<Record<string, unknown>>) => {
+  for (const key of Object.keys(source)) {
+    const value = source[key]
+    if (value !== undefined) {
+      Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+    }
+  }
+}
+
+const isRecordObject = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value)
+
+const explicitOnly = (options: unknown) =>
+  isRecordObject(options) &&
+  Object.hasOwn(options, "provider") &&
+  isRecordObject(options.provider) &&
+  Object.hasOwn(options.provider, "only") &&
+  options.provider.only !== undefined
+    ? options.provider.only
+    : undefined
 
 // Rule 9: model, then prompt, then the request's own options, without touching a definition. includedProviders fills
-// provider.only unless a higher tier set it.
+// provider.only unless the prompt or request tier set it; higher provider fields keep the highest explicit only.
 const mergeProviderOptions = (
   model: Model,
   prompt: PromptSideValue["prompt"]["value"],
@@ -165,10 +183,32 @@ const mergeProviderOptions = (
   ) {
     return undefined
   }
-  const merged: Record<string, unknown> = { ...model.value.providerOptions, ...prompt.providerOptions, ...call }
-  if (included.length > 0 && !setsOnly(prompt.providerOptions) && !setsOnly(call)) {
-    const existing = Predicate.isObject(merged.provider) ? merged.provider : {}
-    merged.provider = { ...existing, only: [...included] }
+  const merged: Record<string, unknown> = {}
+  for (const tier of [model.value.providerOptions, prompt.providerOptions, call]) {
+    if (tier !== undefined) {
+      assignOwn(merged, tier)
+    }
+  }
+  const chosenOnly =
+    explicitOnly(call) ??
+    explicitOnly(prompt.providerOptions) ??
+    (included.length > 0 ? [...included] : explicitOnly(model.value.providerOptions))
+  if (chosenOnly !== undefined) {
+    const current = Object.hasOwn(merged, "provider") && isRecordObject(merged.provider) ? merged.provider : {}
+    const provider: Record<string, unknown> = {}
+    assignOwn(provider, current as Readonly<Record<string, unknown>>)
+    Object.defineProperty(provider, "only", {
+      value: Array.isArray(chosenOnly) ? [...chosenOnly] : chosenOnly,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+    Object.defineProperty(merged, "provider", {
+      value: provider,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return merged
 }
@@ -186,6 +226,21 @@ const toolsOf = (model: Model) => {
   return (caps?.supportsToolCalls ?? caps?.functionCalling) !== false
 }
 
+export const staticCapabilityProblem = (
+  turn: PromptSideValue,
+  model: Model,
+  responseFormat: ProviderRequest["responseFormat"] | undefined,
+) => {
+  const caps = model.value.capabilities
+  if (turn.prompt.value.toolChoice === "required" && !toolsOf(model)) {
+    return `Model ${model.qualifiedName} cannot call tools, and prompt ${turn.prompt.qualifiedName} requires one`
+  }
+  if (responseFormat?.type === "json" && (caps?.supportsJsonMode ?? caps?.structuredOutputs) !== true) {
+    return `Model ${model.qualifiedName} does not support JSON mode`
+  }
+  return undefined
+}
+
 // Rule 8: the refusals a candidate's capabilities make before anything is sent.
 const capabilityProblem = (
   turn: PromptSideValue,
@@ -193,16 +248,12 @@ const capabilityProblem = (
   tools: readonly ProviderTool[],
   responseFormat: ProviderRequest["responseFormat"],
 ) => {
-  const caps = model.value.capabilities
-  const { toolChoice } = turn.prompt.value
-  if (toolChoice === "required" && !toolsOf(model)) {
-    return `Model ${model.qualifiedName} cannot call tools, and prompt ${turn.prompt.qualifiedName} requires one`
+  const staticProblem = staticCapabilityProblem(turn, model, responseFormat)
+  if (staticProblem !== undefined) {
+    return staticProblem
   }
-  if (toolChoice === "required" && tools.length === 0) {
+  if (turn.prompt.value.toolChoice === "required" && tools.length === 0) {
     return `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but its request offers no tools`
-  }
-  if (responseFormat?.type === "json" && (caps?.supportsJsonMode ?? caps?.structuredOutputs) !== true) {
-    return `Model ${model.qualifiedName} does not support JSON mode`
   }
   return undefined
 }
@@ -222,9 +273,40 @@ const overflow = (request: ProviderRequest, model: Model) => {
     : undefined
 }
 
-const outputLimit = (requested: number | undefined, model: Model) => {
-  const ceiling = model.value.capabilities?.maxOutputTokens
-  return ceiling === undefined ? requested : Math.min(requested ?? ceiling, ceiling)
+const OUTPUT_OPTION_KEYS = ["max_tokens", "max_output_tokens", "max_completion_tokens", "maxOutputTokens"] as const
+const positiveLimit = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
+
+// Rule 8: enforce the model output ceiling without raising any lower configured provider limit.
+const applyOutputCeiling = (
+  requested: number | undefined,
+  providerOptions: Record<string, unknown> | undefined,
+  model: Model,
+): { readonly maxOutputTokens: number | undefined; readonly providerOptions: Record<string, unknown> | undefined } => {
+  const ceiling = positiveLimit(model.value.capabilities?.maxOutputTokens)
+  if (ceiling === undefined) {
+    return { maxOutputTokens: requested, providerOptions }
+  }
+  const current = positiveLimit(requested)
+  let effective = current === undefined ? ceiling : Math.min(current, ceiling)
+  let clamped = providerOptions
+  if (providerOptions !== undefined) {
+    for (const key of OUTPUT_OPTION_KEYS) {
+      const option = positiveLimit(Object.hasOwn(providerOptions, key) ? providerOptions[key] : undefined)
+      if (option === undefined) {
+        continue
+      }
+      effective = Math.min(effective, option)
+      if (option > ceiling) {
+        if (clamped === providerOptions) {
+          clamped = {}
+          assignOwn(clamped, providerOptions)
+        }
+        Object.defineProperty(clamped, key, { value: ceiling, enumerable: true, writable: true, configurable: true })
+      }
+    }
+  }
+  return { maxOutputTokens: effective, providerOptions: clamped }
 }
 
 // Rule 8: the candidate's capabilities shape its request, or refuse it before anything is sent.
@@ -244,8 +326,12 @@ const projectRequest = (
   if (problem !== undefined) {
     return refuse(problem)
   }
-  const output = outputLimit(canonical.maxOutputTokens, model)
-  const providerOptions = mergeProviderOptions(model, prompt, options.providerOptions)
+  const mergedOptions = mergeProviderOptions(model, prompt, options.providerOptions)
+  const { maxOutputTokens: output, providerOptions } = applyOutputCeiling(
+    canonical.maxOutputTokens,
+    mergedOptions,
+    model,
+  )
   const request: ProviderRequest = {
     ...rest,
     model: model.value.model,
@@ -318,16 +404,21 @@ const durableAttempts = (thread: ThreadScope, model: Model, candidateIndex: numb
     begin: (log, provider) =>
       Effect.gen(function* () {
         const id = crypto.randomUUID()
-        const entry = { id, threadId, flowId: thread.run.flowId, step: log.step, attempt: log.attempt, secrets }
-        yield* reported("attempt")(
-          store.recordAttempt({
-            ...entry,
-            candidateIndex,
-            modelDefinition: model.qualifiedName,
-            providerName: provider.name,
-            modelId: log.model,
-          }),
-        )
+        const inserted = yield* store.recordAttempt({
+          id,
+          threadId,
+          flowId: thread.run.flowId,
+          step: log.step,
+          attempt: log.attempt,
+          candidateIndex,
+          modelDefinition: model.qualifiedName,
+          providerName: provider.name,
+          modelId: log.model,
+          secrets,
+        })
+        if (!inserted) {
+          return undefined
+        }
         let settled = false
         return {
           settle: (attempt, response) =>
@@ -356,19 +447,36 @@ const prepareCandidate = Effect.fnUntraced(function* (
   canonical: ProviderRequest,
   turn: PromptSideValue,
 ) {
+  const precheck = staticCapabilityProblem(turn, turn.model, options.responseFormat ?? canonical.responseFormat)
+  if (precheck !== undefined) {
+    return yield* refuse(precheck)
+  }
   const provider = yield* side.providerOf(turn.model)
-  const known = thread.secrets.values.size
   const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
   const request = yield* projectRequest(turn, options, canonical, turn.model, tools)
-  // A provider tool's variables can add secret values after assembly redacted the messages.
-  if (thread.secrets.values.size > known) {
-    request.messages = redactMessages(request.messages, redactor(thread.secrets.values))
+  if (thread.secrets.values.size > 0) {
+    const redact = redactor(thread.secrets.values)
+    request.messages = redactMessages(request.messages, redact)
+    if (request.providerOptions !== undefined) {
+      request.providerOptions = mapStrings(request.providerOptions, redact, redact)
+    }
+    if (request.responseFormat?.type === "json" && request.responseFormat.schema !== undefined) {
+      request.responseFormat = {
+        type: "json",
+        schema: mapStrings(request.responseFormat.schema, redact, redact),
+      }
+    }
   }
   return { provider, request }
 })
 
 const candidateTurn = (turn: PromptSideValue, model: Model): PromptSideValue =>
   model === turn.model ? turn : { ...turn, model }
+
+type CandidateFailure =
+  | SetupError
+  | ProviderFailure
+  | Extract<Effect.Error<ReturnType<typeof callModel>>, { readonly _tag: "ResponseRejected" }>
 
 // Rule 7: the candidates in order, each with its own retry budget. A stop ends the chain at once. The last failure is
 // the step's when every candidate fails.
@@ -379,8 +487,9 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
   canonical: ProviderRequest,
   context: CandidateContext<R>,
 ) {
-  let failure: Effect.Error<ReturnType<typeof prepareCandidate>> | Effect.Error<ReturnType<typeof callModel>> =
-    new SetupError({ message: `Prompt ${side.turn.prompt.qualifiedName} has no model to call` })
+  let failure: CandidateFailure = new SetupError({
+    message: `Prompt ${side.turn.prompt.qualifiedName} has no model to call`,
+  })
   for (const [index, model] of side.candidates.entries()) {
     if (context.stopped()) {
       return undefined
@@ -391,6 +500,10 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
     const turn = candidateTurn(side.turn, model)
     const attempt = Effect.gen(function* () {
       const { provider, request } = yield* prepareCandidate(side, thread, options, canonical, turn)
+      if (context.stopped()) {
+        return undefined
+      }
+      yield* thread.observe({ type: "request", request: { ...request, messages: structuredClone(request.messages) } })
       return yield* callModel(
         {
           ...context,
@@ -406,10 +519,14 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
     if (result._tag === "Success") {
       return result.success && { response: result.success, turn }
     }
+    const err = result.failure
+    if (err._tag !== "SetupError" && err._tag !== "ProviderFailure" && err._tag !== "ResponseRejected") {
+      return yield* err
+    }
     if (context.stopped()) {
       return undefined
     }
-    failure = result.failure
+    failure = err
   }
   return yield* failure
 })

@@ -12,6 +12,11 @@ import type { Execution } from "#runtime/execution/Execution.ts"
 import { isRequestHistory } from "#runtime/execution/llm-history.ts"
 import type { RequestMessage } from "#runtime/execution/llm-history.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import {
+  captureHistoryProvenance,
+  cloneHistoryWithProvenance,
+  restoreHistoryProvenance,
+} from "#runtime/execution/request-provenance.ts"
 import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { lookup, SetupError } from "#runtime/execution/turn.ts"
 import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
@@ -64,6 +69,7 @@ const INVALID = Symbol("invalid")
 
 interface Transform<V> {
   readonly where: string
+  readonly clone?: (value: V) => V
   readonly accept: (returned: unknown, current: V) => V | typeof INVALID
   readonly expects: string
   readonly kept: string
@@ -249,9 +255,14 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
   },
   prefilter_llm_history: {
     where: "after the history becomes provider messages, before the request",
-    accept: (returned) => {
+    clone: cloneHistoryWithProvenance,
+    accept: (returned, current) => {
+      const provenance = captureHistoryProvenance(returned, current)
+      if (provenance === undefined) {
+        return INVALID
+      }
       const value: unknown = structuredClone(returned)
-      return isRequestHistory(value) ? value : INVALID
+      return isRequestHistory(value) ? restoreHistoryProvenance(value, provenance) : INVALID
     },
     expects: "an array of messages that provider messages can hold",
     kept: "kept the provider messages the hook was given",
@@ -543,7 +554,8 @@ const pipeline = <V, E = never>(
             args = prefix.map((arg) => structuredClone(arg))
           }
           if (transform) {
-            args.push(value === initial && options.copyInitial ? options.copyInitial(initial) : structuredClone(value))
+            const copy = transform.clone ?? ((item: V) => structuredClone(item))
+            args.push(value === initial && options.copyInitial ? options.copyInitial(initial) : copy(value))
           }
           return args
         },

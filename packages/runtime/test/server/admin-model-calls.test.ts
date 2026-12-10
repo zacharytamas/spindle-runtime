@@ -58,24 +58,32 @@ describe("admin model call history", () => {
         const sql = yield* SqlClient
         yield* sql`UPDATE threads SET owner='key:alice' WHERE id=${id}`
         yield* sql`INSERT INTO threads(id,agent_id,arguments,created_at,purged_at) VALUES ('purged','assistant','{}',1,2)`
+        yield* sql`INSERT INTO threads(id,agent_id,arguments,created_at,deleting_at) VALUES ('deleting','assistant','{}',1,2)`
+        const rawGet = (url: string, key?: string) =>
+          Effect.promise(() => {
+            const request = new Request("http://test/placeholder", key ? { headers: bearer(key) } : {})
+            const field = (name: string | symbol) => {
+              const value: unknown = Reflect.get(request, name, request)
+              return typeof value === "function" ? value.bind(request) : value
+            }
+            return handle(new Proxy(request, { get: (_, name) => (name === "url" ? url : field(name)) }))
+          })
         const get = (thread: string, key?: string) =>
-          Effect.promise(() =>
-            handle(
-              new Request(
-                `http://test${mount}/admin/threads/${thread}/model-calls`,
-                key ? { headers: bearer(key) } : {},
-              ),
-            ),
-          )
+          rawGet(`http://test${mount}/admin/threads/${thread}/model-calls`, key)
         reads.length = 0
         expect(yield* responseBody(yield* get(id), 401)).toMatchObject({ error: { code: "unauthenticated" } })
         const denied = yield* responseBody(yield* get(id, owner), 403)
         expect(denied).toMatchObject({ error: { code: "forbidden" } })
         expect(yield* responseBody(yield* get("missing", owner), 403)).toEqual(denied)
         expect(reads.join("\n")).not.toMatch(/\b(?:threads|model_calls)\b/iu)
-        for (const absent of ["purged", "missing"]) {
+        for (const absent of ["deleting", "purged", "missing"]) {
           expect(yield* responseBody(yield* get(absent, admin), 404)).toMatchObject({
             error: { code: "thread_not_found" },
+          })
+        }
+        for (const malformed of ["a%2Fb", "%ZZ", ".."]) {
+          expect(yield* responseBody(yield* get(malformed, admin), 400)).toMatchObject({
+            error: { code: "invalid_path" },
           })
         }
         expect(yield* responseBody(yield* get(id, admin), 200)).toEqual({ calls: [] })

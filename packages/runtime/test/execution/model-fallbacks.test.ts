@@ -1,16 +1,19 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineModel, ProviderError } from "@standardagents/spec"
+import { defineHook, defineModel, defineTool, ProviderError } from "@standardagents/spec"
 import { Effect, Fiber, Result } from "effect"
 import { Base64 } from "effect/encoding"
+import { z } from "zod"
 import { png } from "#conformance/fixtures/files/png.ts"
-import { gate } from "#conformance/scenarios/harness.ts"
+import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { parseFilePath } from "#runtime/store/file-path.ts"
 import { FileStore } from "#runtime/store/FileStore.ts"
 import { external } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
@@ -284,4 +287,301 @@ describe("model fallbacks", () => {
       ),
     )
   })
+
+  it.effect(
+    "redacts provider-tool secrets from fallback requests, providerOptions, schemas and observed requests",
+    () => {
+      const secret = "provider-tool-secret-9"
+      const secretTool = defineTool({
+        description: "Search",
+        args: z.object({ q: z.string() }),
+        variables: [{ name: "SEARCH_SECRET", required: true, type: "secret", description: "Search secret" }],
+        executionMode: "provider",
+        execute: async () => ok("unused"),
+      })
+      const primary = Object.assign(
+        new ScriptedProvider([{ reject: new ProviderError("primary unavailable", "auth_error") }]),
+        { getTools: () => ({ search: secretTool }) },
+      )
+      const backup = new ScriptedProvider([winner])
+      const observed: ExecutionEvent[] = []
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, `lookup ${secret}`, {
+          retries: 0,
+          providerOptions: { note: secret },
+          responseFormat: { type: "json", schema: { type: "object", description: secret } },
+          observe: (event) =>
+            Effect.sync(() => {
+              observed.push(event)
+            }),
+        })
+        expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+        expect(backup.requests).toHaveLength(1)
+        const [fallbackReq] = backup.requests
+        expect.assert(fallbackReq)
+        expect(JSON.stringify(fallbackReq)).not.toContain(secret)
+        expect(fallbackReq.providerOptions).toEqual({ note: "[redacted]" })
+        expect(fallbackReq.responseFormat).toEqual({
+          type: "json",
+          schema: { type: "object", description: "[redacted]" },
+        })
+        const requests = observed.filter((e) => e.type === "request")
+        expect(requests).toHaveLength(2)
+        expect(JSON.stringify(requests)).not.toContain(secret)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: primary,
+              model: { providerTools: ["search"], fallbacks: ["backup"], capabilities: { supportsJsonMode: true } },
+              models: [
+                defineModel({
+                  name: "backup",
+                  model: "backup",
+                  provider: backup.factory,
+                  capabilities: { supportsJsonMode: true },
+                }),
+              ],
+            },
+            { instanceEnv: { SEARCH_SECRET: secret } },
+          ),
+        ),
+      )
+    },
+  )
+
+  it.effect("keeps reasoning details by message identity across prefilter edits and duplicate assistant text", () => {
+    const details = [{ type: "text" as const, data: "opaque signature" }]
+    const hook = defineHook({
+      id: "edit_text",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) =>
+          row.role === "assistant" && typeof row.content === "string"
+            ? { ...row, content: `${row.content} (edited)` }
+            : row,
+        ),
+    })
+    const primary = new ScriptedProvider([
+      { text: "same reply", toolCalls: [{ name: "ping", arguments: {} }], reasoningDetails: details },
+      { reject: new ProviderError("step2 primary down", "auth_error") },
+    ])
+    const backup = new ScriptedProvider([winner])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* appendMessages(id, [
+        {
+          role: "assistant",
+          content: "same reply",
+          reasoning_details: JSON.stringify(details),
+          metadata: { reasoning_source: { definition: "scripted", model: "primary-id" } },
+        },
+        {
+          role: "assistant",
+          content: "same reply",
+          reasoning_details: JSON.stringify(details),
+          metadata: { reasoning_source: { definition: "backup", model: "backup-id" } },
+        },
+      ])
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "idle", steps: 2 })
+      // Step 2 primary and backup requests see 3 edited assistant messages:
+      // [0] stored primary, [1] stored backup, [2] Step 1 primary.
+      const [, step2Primary] = primary.requests
+      const [step2Backup] = backup.requests
+      expect.assert(step2Primary && step2Backup)
+      const primaryAssistants = step2Primary.messages.filter((m) => m.role === "assistant")
+      const backupAssistants = step2Backup.messages.filter((m) => m.role === "assistant")
+      expect(primaryAssistants).toHaveLength(3)
+      expect(backupAssistants).toHaveLength(3)
+      for (const msg of [...primaryAssistants, ...backupAssistants]) {
+        expect(msg.content).toBe("same reply (edited)")
+      }
+      expect(primaryAssistants[0]).toMatchObject({ reasoningDetails: details })
+      expect(primaryAssistants[1]).not.toHaveProperty("reasoningDetails")
+      expect(primaryAssistants[2]).toMatchObject({ reasoningDetails: details })
+      expect(backupAssistants[0]).not.toHaveProperty("reasoningDetails")
+      expect(backupAssistants[1]).toMatchObject({ reasoningDetails: details })
+      expect(backupAssistants[2]).not.toHaveProperty("reasoningDetails")
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider: primary,
+          model: { model: "primary-id", fallbacks: ["backup"] },
+          models: [defineModel({ name: "backup", model: "backup-id", provider: backup.factory })],
+          tools: { ping: stubTool("ping", "pong") },
+          hooks: [hook],
+          prompt: { hooks: [hook.id], includeChat: true },
+        }),
+      ),
+    )
+  })
+
+  it.effect(
+    "strips stored attachment images on blind models while preserving hook-added images equally with or without a fallback",
+    () => {
+      const hookImage = "SE9PS19JTUFHRQ=="
+      const hook = defineHook({
+        id: "inject_image",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => [
+          ...rows,
+          {
+            role: "user" as const,
+            content: [
+              { type: "text" as const, text: "from hook" },
+              { type: "image" as const, mediaType: "image/png", data: hookImage },
+            ],
+          },
+        ],
+      })
+      const seenFor = (withFallback: boolean) =>
+        Effect.gen(function* () {
+          const provider = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: provider.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          return yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+            return provider.requests[0]
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks: [hook],
+                prompt: { hooks: [hook.id], includeChat: true },
+              }),
+            ),
+          )
+        })
+      return Effect.gen(function* () {
+        const solo = yield* seenFor(false)
+        const paired = yield* seenFor(true)
+        expect.assert(solo && paired)
+        expect(JSON.stringify(solo.messages)).not.toContain(png.data)
+        expect(JSON.stringify(solo.messages)).toContain(hookImage)
+        expect(paired.messages).toEqual(solo.messages)
+      })
+    },
+  )
+
+  it.effect(
+    "skips statically incompatible candidate factories, retries failed setup on later steps, and reports the final candidate refusal",
+    () =>
+      Effect.gen(function* () {
+        // (a) Statically incompatible primary (no JSON mode) never invokes its provider factory when fallback supports JSON.
+        let incompatibleCalls = 0
+        const incompatibleProvider = new ScriptedProvider([])
+        const incompatibleFactory = (cfg: Parameters<typeof incompatibleProvider.factory>[0]) => {
+          incompatibleCalls++
+          return incompatibleProvider.factory(cfg)
+        }
+        const compatible = new ScriptedProvider([{ text: "{}" }])
+        yield* Effect.gen(function* () {
+          const { outcome } = yield* sendMessage((yield* createThread("assistant")).id, "json", {
+            retries: 0,
+            responseFormat: { type: "json", schema: { type: "object" } },
+          })
+          expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+          expect(incompatibleCalls).toBe(0)
+          expect(compatible.requests).toHaveLength(1)
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: incompatibleProvider,
+              model: {
+                provider: incompatibleFactory,
+                fallbacks: ["json_ok"],
+                capabilities: { supportsJsonMode: false },
+              },
+              models: [
+                defineModel({
+                  name: "json_ok",
+                  model: "json_ok",
+                  provider: compatible.factory,
+                  capabilities: { supportsJsonMode: true },
+                }),
+              ],
+            }),
+          ),
+        )
+
+        // (b) Setup failure on Step 1 is consume-once so Step 2 retries the primary factory and succeeds on primary.
+        let primarySetupCalls = 0
+        const flakyPrimary = new ScriptedProvider([{ text: "step 2 on primary" }])
+        const flakyFactory = (cfg: Parameters<typeof flakyPrimary.factory>[0]) => {
+          primarySetupCalls++
+          if (primarySetupCalls === 1) {
+            throw new Error("primary setup down")
+          }
+          return flakyPrimary.factory(cfg)
+        }
+        const stepBackup = new ScriptedProvider([{ toolCalls: [{ name: "ping", arguments: {} }] }])
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const { outcome } = yield* sendMessage(id, "two steps", { retries: 0 })
+          expect(outcome).toMatchObject({ status: "idle", steps: 2 })
+          expect(primarySetupCalls).toBe(2)
+          expect(stepBackup.requests.map((r) => r.model)).toEqual(["backup"])
+          expect(flakyPrimary.requests.map((r) => r.model)).toEqual(["primary"])
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: flakyPrimary,
+              model: { model: "primary", provider: flakyFactory, fallbacks: ["backup"] },
+              models: [defineModel({ name: "backup", model: "backup", provider: stepBackup.factory })],
+              tools: { ping: stubTool("ping", "pong") },
+            }),
+          ),
+        )
+
+        // (c) All candidates failing setup stays queued and reports the final candidate's refusal.
+        const deadProvider = new ScriptedProvider([])
+        const failPrimary = () => {
+          throw new Error("primary refusal")
+        }
+        const failBackup = () => {
+          throw new Error("backup refusal")
+        }
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const delivery = yield* sendMessage(id, "queued", { retries: 0 })
+          expect(delivery).toMatchObject({
+            stillQueued: true,
+            outcome: { status: "failed", steps: 0, error: { message: expect.stringContaining("backup refusal") } },
+          })
+          expect(delivery.outcome?.error?.message).not.toContain("primary refusal")
+          expect(yield* RunStore.use((store) => store.queueLength(id))).toBe(1)
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: deadProvider,
+              model: { provider: failPrimary, fallbacks: ["backup"] },
+              models: [defineModel({ name: "backup", model: "backup", provider: failBackup })],
+            }),
+          ),
+        )
+      }),
+  )
 })

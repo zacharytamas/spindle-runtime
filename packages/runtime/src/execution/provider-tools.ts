@@ -1,8 +1,8 @@
-import type { LLMProviderInterface, ProviderTool, VariableDefinition } from "@standardagents/spec"
+import type { LLMProviderInterface, PromptToolConfig, ProviderTool, VariableDefinition } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
-import { promptScope } from "#runtime/execution/assemble.ts"
-import { learnVariable, lookupEnv, registerVariables, variablesOf } from "#runtime/execution/env.ts"
+import { learnDefaults, learnVariable, lookupEnv, registerVariables, variablesOf } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
+import { scopeFor } from "#runtime/execution/tools.ts"
 import { SetupError, undefinedToolMessage } from "#runtime/execution/turn.ts"
 import type { PromptSideValue } from "#runtime/execution/turn.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -29,15 +29,17 @@ const requirementsOf = (definition: Record<string, unknown>): Requirement[] => [
   ...tenvRequirements(definition.tenvs),
 ]
 
-// Rule 10: a provider tool's variables resolve like a prompt's, and its secret values join the run's set.
+// Rule 10: a provider tool's variables resolve against the agent, prompt tool entry, prompt, and thread scopes.
 const resolveToolEnv = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   name: string,
+  entry: PromptToolConfig | undefined,
   definition: Record<string, unknown>,
   secrets: Secrets,
 ) {
   registerVariables(secrets, variablesOf(definition.variables) as VariableDefinition[])
-  const scope = promptScope(turn)
+  const scope = scopeFor(turn, entry)
+  learnDefaults(secrets, scope)
   const requirements = yield* Effect.try({
     try: () => requirementsOf(definition),
     catch: (cause) =>
@@ -90,10 +92,13 @@ const providerTool = Effect.fnUntraced(function* (
 const catalogOf = (turn: PromptSideValue, provider: LLMProviderInterface) => {
   const getTools = provider.getTools?.bind(provider)
   if (getTools === undefined) {
-    return Effect.succeed({})
+    return Effect.succeed({ hasDiscovery: false as const, catalog: {} as Record<string, unknown> })
   }
   return Effect.tryPromise({
-    try: async (): Promise<unknown> => await getTools(turn.model.value.model),
+    try: async (): Promise<{ readonly hasDiscovery: true; readonly catalog: unknown }> => ({
+      hasDiscovery: true,
+      catalog: await getTools(turn.model.value.model),
+    }),
     catch: (cause) =>
       new SetupError({
         message: `Provider ${provider.name} could not list the tools of model ${turn.model.qualifiedName}: ${describeCause(cause)}`,
@@ -101,29 +106,39 @@ const catalogOf = (turn: PromptSideValue, provider: LLMProviderInterface) => {
   })
 }
 
-// Rule 10: the model's declared provider tools and the prompt's nonlocal names, read from the candidate's provider by
-// native model id. A nonlocal prompt name the provider does not offer refuses the candidate.
+// Rule 10: the model's declared provider tools and the prompt's nonlocal entries, read from the candidate's provider by
+// native model id. A provider with discovery must explicitly offer every requested tool.
 export const resolveProviderTools = Effect.fnUntraced(function* (
   turn: PromptSideValue,
   build: Effect.Effect<LLMProviderInterface, SetupError>,
   secrets: Secrets,
 ) {
   const declared = turn.model.value.providerTools ?? []
-  const names = [...new Set([...declared, ...(turn.providerToolNames ?? [])])]
+  const promptEntries = new Map<string, PromptToolConfig | undefined>()
+  for (const item of turn.providerToolEntries ?? []) {
+    if (!promptEntries.has(item.name)) {
+      promptEntries.set(item.name, item.entry)
+    }
+  }
+  const names = [...new Set([...declared, ...promptEntries.keys()])]
   if (names.length === 0) {
     return []
   }
   const provider = yield* build
-  const catalog = yield* catalogOf(turn, provider)
+  const { hasDiscovery, catalog } = yield* catalogOf(turn, provider)
   const tools: ProviderTool[] = []
   for (const name of names) {
     const found = Predicate.isObject(catalog) && Object.hasOwn(catalog, name) ? catalog[name] : undefined
     const definition = Predicate.isObject(found) ? found : undefined
-    if (definition === undefined && !declared.includes(name)) {
-      return yield* new SetupError({ message: undefinedToolMessage(turn.prompt, name) })
+    if (definition === undefined && (hasDiscovery || !declared.includes(name))) {
+      return yield* new SetupError({
+        message: promptEntries.has(name)
+          ? undefinedToolMessage(turn.prompt, name)
+          : `Provider ${provider.name} does not offer tool ${name} for model ${turn.model.qualifiedName}`,
+      })
     }
     if (definition !== undefined) {
-      yield* resolveToolEnv(turn, name, definition, secrets)
+      yield* resolveToolEnv(turn, name, promptEntries.get(name), definition, secrets)
     }
     tools.push(yield* providerTool(name, definition, provider))
   }

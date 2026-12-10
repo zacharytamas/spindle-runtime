@@ -12,6 +12,7 @@ import type {
 } from "@standardagents/spec"
 import { Data, Effect, Exit, Predicate, Schedule, Scope, Stream } from "effect"
 import type { Fiber } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
 import type { AttemptDraft } from "#runtime/execution/live.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
@@ -428,13 +429,6 @@ const streamResponse = (
         origin: `provider:${provider.name}`,
       })
     }
-    if (finish.finishReason === "error") {
-      return yield* new ProviderFailure({
-        message: "The provider finished the response with an error",
-        code: "unknown",
-        origin: `provider:${provider.name}`,
-      })
-    }
     return { ...response, finish }
   }).pipe(Effect.scoped)
 
@@ -490,24 +484,19 @@ const generateResponse = (
       recordProviderTool(response, ids, result)
     }
     generatedCalls(response, generated)
-    if (generated.finishReason === "error") {
-      return yield* new ProviderFailure({
-        message: "The provider finished the response with an error",
-        code: "unknown",
-        origin: `provider:${provider.name}`,
-      })
-    }
-    if (draft !== undefined && response.reasoning) {
-      yield* draft.delta("reasoning_chunk", response.reasoning)
-    }
-    if (draft !== undefined && response.content) {
-      yield* draft.delta("message_chunk", response.content)
-    }
-    for (const call of response.calls.values()) {
-      started.push(call)
-      const argument = hooks?.progressArgument(call.name)
-      const progress = argument === undefined ? undefined : call.arguments?.[argument]
-      yield* hooks?.started(call, typeof progress === "string" ? progress : undefined) ?? Effect.void
+    if (generated.finishReason !== "error") {
+      if (draft !== undefined && response.reasoning) {
+        yield* draft.delta("reasoning_chunk", response.reasoning)
+      }
+      if (draft !== undefined && response.content) {
+        yield* draft.delta("message_chunk", response.content)
+      }
+      for (const call of response.calls.values()) {
+        started.push(call)
+        const argument = hooks?.progressArgument(call.name)
+        const progress = argument === undefined ? undefined : call.arguments?.[argument]
+        yield* hooks?.started(call, typeof progress === "string" ? progress : undefined) ?? Effect.void
+      }
     }
     return { ...response, finish: { finishReason: generated.finishReason, usage: generated.usage } }
   })
@@ -601,7 +590,7 @@ export interface AttemptSink {
 }
 
 export interface AttemptLog {
-  readonly begin: (log: ModelCall, provider: LLMProviderInterface) => Effect.Effect<AttemptSink>
+  readonly begin: (log: ModelCall, provider: LLMProviderInterface) => Effect.Effect<AttemptSink | undefined, SqlError>
 }
 
 // One request to the provider, under its attempt's draft. An accepted response flushes the draft's redactors, so every
@@ -658,6 +647,18 @@ const attemptOnce = (
     }
     const metadata = fetchMetadata(provider, summary, log, sink)
     context.pending.push(yield* context.scope ? Effect.forkIn(metadata, context.scope) : Effect.forkChild(metadata))
+    if (finish.finishReason === "error") {
+      const origin = `provider:${provider.name}`
+      const failure = new ProviderFailure({
+        message: "The provider finished the response with an error",
+        code: "unknown",
+        origin,
+      })
+      log.error = { message: failure.message, code: failure.code, origin }
+      yield* sink?.settle(log, response) ?? Effect.void
+      yield* abandon()
+      return yield* failure
+    }
     const rejected = violation(response, context.toolChoice)
     if (rejected === undefined) {
       yield* draft?.flush ?? Effect.void
@@ -694,14 +695,33 @@ export const callModel = Effect.fn("callModel")(function* <R>(context: CallConte
       return undefined
     }
     const log: ModelCall = { step: context.step, attempt, model: request.model }
-    context.calls.push(log)
-    // Rule 11: the attempt's row commits before the request goes out.
-    const sink = context.attempts && (yield* context.attempts.begin(log, provider))
-    const draft = context.draft && (yield* context.draft)
-    // Rule 36: a failed, rejected, or interrupted attempt ends its draft failed, and a retry opens its own.
-    return yield* attemptOnce(context, provider, request, log, attempt, draft, sink).pipe(
-      Effect.onError(() => draft?.fail ?? Effect.void),
-      Effect.onInterrupt(() => interrupted(log, sink)),
+    type Ticket =
+      | { readonly kind: "untracked" }
+      | { readonly kind: "refused" }
+      | { readonly kind: "recorded"; readonly sink: AttemptSink }
+    const acquire: Effect.Effect<Ticket, SqlError> = context.attempts
+      ? Effect.map(context.attempts.begin(log, provider), (sink): Ticket =>
+          sink === undefined ? { kind: "refused" } : { kind: "recorded", sink },
+        )
+      : Effect.succeed({ kind: "untracked" })
+    return yield* Effect.acquireUseRelease(
+      acquire,
+      (ticket) => {
+        if (ticket.kind === "refused") {
+          return Effect.undefined
+        }
+        context.calls.push(log)
+        const sink = ticket.kind === "recorded" ? ticket.sink : undefined
+        return Effect.gen(function* () {
+          const draft = context.draft && (yield* context.draft)
+          // Rule 36: a failed, rejected, or interrupted attempt ends its draft failed, and a retry opens its own.
+          return yield* attemptOnce(context, provider, request, log, attempt, draft, sink).pipe(
+            Effect.onError(() => draft?.fail ?? Effect.void),
+          )
+        })
+      },
+      (ticket, exit) =>
+        ticket.kind === "recorded" && Exit.isFailure(exit) ? interrupted(log, ticket.sink) : Effect.void,
     )
   })
   const policy = Schedule.exponential(500).pipe(
@@ -723,7 +743,7 @@ export const callModel = Effect.fn("callModel")(function* <R>(context: CallConte
   return yield* requestOnce.pipe(
     Effect.retry(policy),
     Effect.catchIf(
-      (error) => error._tag !== "SetupError" && context.stopped(),
+      (error) => (error instanceof ResponseRejected || error instanceof ProviderFailure) && context.stopped(),
       () => Effect.undefined,
     ),
   )

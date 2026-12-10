@@ -1,5 +1,5 @@
 import type { Endpoint } from "#runtime/registry/endpoints.ts"
-import { bestRoute, decoded } from "#runtime/server/match.ts"
+import { bestRoute, decoded, rawPath } from "#runtime/server/match.ts"
 import type { Route, Segment } from "#runtime/server/match.ts"
 
 // Client API design note rules 5 and 6, server rule 2: the runtime's routes below {prefix}/threads/{threadId}. Every one
@@ -89,14 +89,40 @@ export const clientRoute = (method: string, pathname: string, prefix: string): C
 
 // M7 rule 13: the admin cost history, GET {prefix}/admin/threads/{threadId}/model-calls. It lies outside the Client API's
 // thread paths, so section 2's reservation and every thread route stay as they are. It answers the decoded thread id.
-export const adminRoute = (method: string, pathname: string, prefix: string) => {
+export type AdminRoute = { readonly kind: "invalid" } | { readonly kind: "model_calls"; readonly threadId: string }
+
+export const adminRoute = (
+  method: string,
+  pathname: string,
+  prefix: string,
+  target = pathname,
+): AdminRoute | undefined => {
   const base = `${prefix}/admin/threads/`
-  if (method !== "GET" || !pathname.startsWith(base)) {
+  const raw = rawPath(target)
+  const inspect = (path: string) => {
+    const [id = "", leaf, ...rest] = path.slice(base.length).split("/")
+    if (leaf !== "model-calls" || rest.length !== 0) {
+      return undefined
+    }
+    const threadId = decoded(id)
+    if (threadId === undefined || threadId === "" || threadId === "." || threadId === "..") {
+      return { kind: "invalid" } as const
+    }
+    return { kind: "model_calls", threadId } as const
+  }
+  let matched: AdminRoute | undefined
+  if (raw.startsWith(base)) {
+    matched = inspect(raw)
+  } else if (pathname.startsWith(base)) {
+    matched = inspect(pathname)
+  }
+  if (matched === undefined) {
     return undefined
   }
-  const [id = "", leaf, ...rest] = pathname.slice(base.length).split("/")
-  const threadId = leaf === "model-calls" && rest.length === 0 ? decoded(id) : undefined
-  return threadId === undefined || threadId === "" ? undefined : { threadId }
+  if (matched.kind === "invalid" || !pathname.startsWith(base)) {
+    return { kind: "invalid" }
+  }
+  return method === "GET" ? matched : undefined
 }
 
 const isStatic = (segment: Segment | undefined, texts: readonly string[]) =>

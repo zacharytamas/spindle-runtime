@@ -103,8 +103,11 @@ const locate = (request: HttpServerRequest.HttpServerRequest, prefix: string) =>
     }
     const path = threadPath(url.pathname, prefix, request.originalUrl, request.method)
     if (path.kind === "outside") {
-      const admin = adminRoute(request.method, url.pathname, prefix)
+      const admin = adminRoute(request.method, url.pathname, prefix, request.originalUrl)
       if (admin !== undefined) {
+        if (admin.kind === "invalid") {
+          return yield* new Refused({ code: "invalid_path" })
+        }
         return { url, admin }
       }
       const client = clientRoute(request.method, url.pathname, prefix)
@@ -481,7 +484,10 @@ const adminHistory = Effect.fnUntraced(function* (request: HttpServerRequest.Htt
   if (caller.scope !== "admin") {
     return yield* new Refused({ code: "forbidden" })
   }
-  yield* liveThread(threadId)
+  const thread = yield* liveThread(threadId)
+  if (thread.deletingAt !== null) {
+    return yield* new Refused({ code: "thread_not_found" })
+  }
   return yield* modelCallHistory(threadId)
 })
 
