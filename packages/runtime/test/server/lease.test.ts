@@ -1,5 +1,7 @@
 import { describe, expect } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { processId, SqliteLive } from "#platform"
 import { exists, query, spindle, stored, touch, until, whileFrozen } from "#runtime/test/cli/processes.ts"
 import {
   heldSend,
@@ -42,6 +44,46 @@ describe("server lease admission", () => {
       expect(yield* sender.exit).toBe(0)
     }),
   )
+
+  // M4-26: the refusal is read before the open writes, so a file that looks as an older CLI left it stays as it was. A
+  // record one migration behind would migrate, and a full one would reach the project binding.
+  for (const behind of [false, true]) {
+    leaseTest(
+      `a refused serve leaves an older file${behind ? " one migration behind" : ""} as it was, its project unbound`,
+      (f) =>
+        Effect.gen(function* () {
+          yield* seed(f)
+          const raw = (statement: string) =>
+            SqlClient.use((sql) => sql.unsafe(statement)).pipe(
+              Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))),
+            )
+          yield* raw("PRAGMA journal_mode = DELETE")
+          yield* raw("ALTER TABLE spindle_schema_migrations RENAME TO spindle_migrations")
+          if (behind) {
+            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 31")
+          }
+          yield* raw("UPDATE binding SET project_root = NULL")
+          // The test process is alive, so its holder row is another live process's work.
+          yield* raw(`INSERT INTO holders (id, pid) VALUES ('live-holder', ${processId})`)
+          const snapshot = Effect.all(
+            {
+              journal: raw("PRAGMA journal_mode"),
+              tables: raw("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"),
+              record: raw("SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id"),
+              binding: raw("SELECT project_root FROM binding"),
+            },
+            { concurrency: 1 },
+          )
+          const before = yield* snapshot
+          expect([before.journal, before.binding]).toEqual([[{ journal_mode: "delete" }], [{ project_root: null }]])
+          const serve = yield* spindle(f.gate, serveArgs(f.db))
+          const code = yield* serve.exit
+          expect(code, serve.err.join("\n")).toBeGreaterThan(0)
+          expect(serve.err.join("\n")).toContain(`process ${processId} runs work on this database`)
+          expect(yield* snapshot).toEqual(before)
+        }),
+    )
+  }
 
   leaseTest("send refuses before registering a holder or writing to the thread", (f) =>
     Effect.gen(function* () {

@@ -62,13 +62,31 @@ export const leasedElsewhere = (sql: SqlClient, own: ReadonlySet<string>) =>
 // Rule 1: serve finds no live lease and no live holder of another process before it writes its holder. A holder row
 // with this process's pid outlived its writer, as recovery reads it (thread ownership, M1c-4 decision 2), because serve
 // registers no holder before this check.
-export const refuseServe = (sql: SqlClient) =>
+const refuseHolders = (sql: SqlClient) =>
   Effect.gen(function* () {
-    yield* refuseLease(sql)
     for (const { pid } of yield* sql<{ pid: number }>`SELECT DISTINCT pid FROM holders`) {
       if (pid > 0 && pid !== processId && (yield* processAlive(pid))) {
         return yield* new DatabaseHeld({ pid })
       }
+    }
+  })
+
+export const refuseServe = (sql: SqlClient) => Effect.andThen(refuseLease(sql), refuseHolders(sql))
+
+// M4-26: serve reads the same refusal when it opens its file, before the open switches the journal mode, moves an older
+// migration record, migrates, or binds the project, so a refused serve writes nothing. It only reads, outside any
+// transaction, and reads only the tables the file has: one from before 0003 or 0024 lacks holders or server_lease.
+// refuseServe in acquireHolder's write transaction stays the check that decides.
+export const refuseServeIfPresent = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
+      AND name IN ('server_lease', 'holders')`
+    const names = new Set(tables.map((table) => table.name))
+    if (names.has("server_lease")) {
+      yield* refuseLease(sql)
+    }
+    if (names.has("holders")) {
+      yield* refuseHolders(sql)
     }
   })
 

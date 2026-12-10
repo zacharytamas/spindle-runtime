@@ -145,8 +145,10 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         // The server's own output redacts what the registry declares. Each run it claims redacts with its own set.
         yield* learnRegistrySecrets(newSecrets(secrets))
         yield* definitionErrors(root)
-        const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase))
-        yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(stores))
+        // M4-26: the open refuses a database another process serves or runs work on before it writes anything.
+        const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase)).pipe(
+          Effect.provideService(Serving, true),
+        )
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
         const supervisor = supervisorLayer(defaults, { scanScope: "database", persistDefaultSettings: false })
         const unsettled: string[] = []
@@ -163,6 +165,8 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
             const services = yield* Layer.build(Layer.provideMerge(supervisor, checked)).pipe(
               Effect.provideService(Serving, true),
             )
+            // M4-26: the project binds once the holder's transaction has refused every other live process.
+            yield* Effect.flatMap(ProjectBinding, (binding) => binding.bind).pipe(Effect.provideContext(services))
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))
             const listen = { port: args.port, host: args.host }
             const address = yield* serving(options, listen, streams).pipe(Effect.provideContext(services))

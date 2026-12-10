@@ -4,6 +4,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { database, marked } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
+import { refuseServeIfPresent, Serving } from "#runtime/store/lease.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
 import revisions from "#runtime/store/migrations/0002_revision.ts"
@@ -188,6 +189,10 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* sql`PRAGMA synchronous = FULL`
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
+      // M4-26: a serve another process's work refuses writes nothing to the file.
+      if (yield* Serving) {
+        yield* refuseServeIfPresent(sql)
+      }
       yield* walMode(sql)
       yield* moveAndMigrate(sql)
       yield* checkBinding(sql, "after")
