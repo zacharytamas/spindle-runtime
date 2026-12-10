@@ -90,22 +90,25 @@ const migrate = Effect.suspend(() => {
   })
 })
 
-// Rule 34: before migrating, one transaction moves the record of a database an older CLI migrated. M5-2 fix round 1,
-// finding 1: it moves again from spindle_migrations, so a CLI from before the server lease cannot open a file this one
-// opened, and cannot run, serve, or recover beside a server. A record that an older CLI left empty after failing on a
-// moved database stays where it is. Of two older records, spindle_migrations is the newer one.
+// Rule 34: before migrating, the record of a database an older CLI migrated moves. M5-2 fix round 1, finding 1: it moves
+// again from spindle_migrations, so a CLI from before the server lease cannot open a file this one opened, and cannot
+// run, serve, or recover beside a server. A record that an older CLI left empty after failing on a moved database stays
+// where it is. Of two older records, spindle_migrations is the newer one.
 const moveRecord = (sql: SqlClient) =>
-  sql.withTransaction(
-    Effect.gen(function* () {
-      const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
-        AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
-      const names = new Set(tables.map((table) => table.name))
-      const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
-      if (older && !names.has("spindle_schema_migrations")) {
-        yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
-      }
-    }),
-  )
+  Effect.gen(function* () {
+    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
+      AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
+    const names = new Set(tables.map((table) => table.name))
+    const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
+    if (older && !names.has("spindle_schema_migrations")) {
+      yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
+    }
+  })
+
+// M4-8: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, and its migrations commit in one write
+// transaction, which both SQLite clients begin IMMEDIATE, so no other open runs between them and a failed migration
+// leaves the older record where it was. The migrator's own transaction nests as a savepoint.
+const moveAndMigrate = (sql: SqlClient) => sql.withTransaction(Effect.andThen(moveRecord(sql), migrate))
 
 // Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
@@ -186,8 +189,7 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
       yield* checkBinding(sql, "before")
       yield* checkProject(sql, projectRoot)
       yield* walMode(sql)
-      yield* moveRecord(sql)
-      yield* migrate
+      yield* moveAndMigrate(sql)
       yield* checkBinding(sql, "after")
       yield* checkProject(sql, projectRoot)
       yield* scrub(sql)
