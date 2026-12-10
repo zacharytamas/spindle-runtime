@@ -612,4 +612,42 @@ describe("Anthropic Messages", () => {
       ],
     })
   })
+
+  it("percent-decodes and base64-encodes non-base64 data URLs across image, image_url, and file parts", async () => {
+    const { provider, sent } = backend()
+    await provider.generate({
+      ...request,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: "data:image/svg+xml,%3Csvg%2F%3E" } },
+            {
+              type: "image",
+              mediaType: "image/png",
+              data: "data:image/png;charset=utf-8;base64,YWJj",
+            },
+            {
+              type: "file",
+              mediaType: "application/pdf",
+              data: "data:application/pdf,%25PDF-1.4%0A%FF%FE",
+              filename: "doc.pdf",
+            },
+          ],
+        },
+      ],
+    })
+    await expect(sent[0]?.json()).resolves.toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/svg+xml", data: "PHN2Zy8+" } },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "YWJj" } },
+            { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQK//4=" } },
+          ],
+        },
+      ],
+    })
+  })
 })

@@ -818,6 +818,22 @@ describe("stream response IDs at the call boundary", () => {
           "data: [DONE]",
           "",
         ].join("\n"),
+        [
+          "id: gen-1",
+          'data: {"choices":[{"delta":{"content":"a"}}]}',
+          'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}',
+          "id:",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
+        [
+          "id: gen-2",
+          'data: {"choices":[{"delta":{"content":"a"}}]}',
+          "id:",
+          'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}',
+          "data: [DONE]",
+          "",
+        ].join("\n"),
       ]
       let index = 0
       const extension = defineProvider({
@@ -847,6 +863,8 @@ describe("stream response IDs at the call boundary", () => {
         { id: null },
         { id: "g-7" },
         { id: null },
+        { id: "gen-1" },
+        { id: "gen-2" },
       ])
     },
   )

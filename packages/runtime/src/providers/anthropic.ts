@@ -20,6 +20,7 @@ import type {
   ProviderWebSearchResult,
 } from "@standardagents/spec"
 import { Predicate } from "effect"
+import { Base64 } from "effect/encoding"
 import { z } from "zod"
 import {
   bodyOf,
@@ -72,16 +73,44 @@ const options = z
   })
   .loose()
 
+const UTF8_ENCODER = new TextEncoder()
+const HEX_PAIR = /^[0-9a-fA-F]{2}$/u
+
+// Flush plain UTF-8 segments intact so surrogate pairs stay whole while decoding raw %XX octets directly into bytes.
+const percentDecodeBytes = (payload: string): Uint8Array => {
+  const bytes: number[] = []
+  let plainStart = 0
+  const flushPlain = (end: number) => {
+    if (end > plainStart) {
+      for (const byte of UTF8_ENCODER.encode(payload.slice(plainStart, end))) {
+        bytes.push(byte)
+      }
+    }
+  }
+  for (let index = 0; index < payload.length; index += 1) {
+    if (payload.codePointAt(index) === 37 && HEX_PAIR.test(payload.slice(index + 1, index + 3))) {
+      flushPlain(index)
+      bytes.push(Number.parseInt(payload.slice(index + 1, index + 3), 16))
+      index += 2
+      plainStart = index + 1
+    }
+  }
+  flushPlain(payload.length)
+  return Uint8Array.from(bytes)
+}
+
 const base64Source = (mediaType: string, data: string): Json => {
   const url = parsedDataUrl(data)
-  if (url?.payload === undefined || !/;base64$/iu.test(url.header)) {
+  if (url?.payload === undefined) {
     return { type: "base64", media_type: mediaType, data }
   }
-  const [declared] = url.header.slice(5).split(";")
+  const declared = (url.header.slice(5).split(";")[0] ?? "").trim()
+  const resolvedType = declared === "" ? mediaType : declared
+  const resolvedData = /;base64$/iu.test(url.header) ? url.payload : Base64.encode(percentDecodeBytes(url.payload))
   return {
     type: "base64",
-    media_type: declared === undefined || declared === "" ? mediaType : declared,
-    data: url.payload,
+    media_type: resolvedType,
+    data: resolvedData,
   }
 }
 
@@ -95,7 +124,7 @@ const contentBlock = (part: ContentPart): Json => {
     }
     case "image_url": {
       const { url } = part.image_url
-      return parsedDataUrl(url) === undefined
+      return parsedDataUrl(url)?.payload === undefined
         ? { type: "image", source: { type: "url", url } }
         : { type: "image", source: base64Source("image/png", url) }
     }

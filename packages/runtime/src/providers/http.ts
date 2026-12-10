@@ -365,6 +365,7 @@ export const jsonDataEvents = async function* (
     }
   }
   for await (const line of dataLines(body)) {
+    const previousId = id
     const { data } = line
     id = line.id
     if (data === undefined || data === "[DONE]") {
@@ -378,6 +379,11 @@ export const jsonDataEvents = async function* (
         return
       }
       continue
+    }
+    // Complete JSON events without blank-line separators end when the next JSON data line begins, so commit the
+    // previous event's ID before advancing into the next event.
+    if (pending === undefined && sawEventData) {
+      finishEvent(previousId)
     }
     pending = joined(pending, data)
     if (pending !== undefined && isJson(pending)) {
