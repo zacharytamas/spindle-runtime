@@ -13,6 +13,7 @@ import type { Fiber } from "effect"
 import type { AttemptDraft } from "#runtime/execution/live.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
+import { readStreamResponseId } from "#runtime/providers/http.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export class ProviderFailure extends Data.TaggedError("ProviderFailure")<{
@@ -32,7 +33,7 @@ class ResponseRejected extends Data.TaggedError("ResponseRejected")<{ readonly m
 
 // Providers SHOULD attribute their errors, and the runtime MAY attribute the request boundary when they do not.
 // An error with no code, or with the code unknown, that a timeout caused is the timeout of Providers section 7.1.
-const failureOf = (cause: unknown, provider: LLMProviderInterface): ProviderFailure => {
+export const failureOf = (cause: unknown, provider: LLMProviderInterface): ProviderFailure => {
   const fields = Predicate.isObject(cause) ? cause : {}
   const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
   const statusCode = number(fields.statusCode)
@@ -70,6 +71,8 @@ export interface ModelResponse {
   readonly images: Set<number>
   providerTools: number
   finish: Finish | undefined
+  // Infrastructure Providers, response metadata: the ID this attempt's stream reported, for getResponseMetadata.
+  responseId?: string | undefined
   // Client API design note rule 36: the accepted attempt's draft, which storing the response ends.
   draft?: AttemptDraft | undefined
 }
@@ -360,18 +363,23 @@ const streamResponse = (
       images: new Set(),
       providerTools: 0,
       finish: undefined,
+      responseId: undefined,
       draft,
     }
     const watchers = new Map<string, (delta: string) => { readonly value: unknown } | undefined>()
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
     yield* Stream.runForEach(Stream.fromPull(Scope.provide(pull, cleanup)), (chunk) => {
       const failure = applyChunk(response, chunk)
+      if (chunk.type === "finish") {
+        response.responseId = readStreamResponseId(chunk) ?? response.responseId
+      }
       if (failure !== undefined) {
         return Effect.fail(failure)
       }
       const calls = hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
       return Effect.andThen(sendDelta(draft, chunk), calls)
     })
+    response.responseId ??= readStreamResponseId(iterable)
     const { finish } = response
     // A stream cut off before its finish chunk is an incomplete response, retried like a server error.
     if (finish === undefined) {
@@ -503,6 +511,7 @@ const attemptOnce = (
       log.providerTools = response.providerTools
     }
     const summary: ResponseSummary = {
+      ...(response.responseId === undefined ? {} : { responseId: response.responseId }),
       model: request.model,
       finishReason: finish.finishReason,
       usage: {
