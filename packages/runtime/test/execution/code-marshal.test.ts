@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { CodeExecution } from "@standardagents/spec"
+import { decode, encode } from "#runtime/execution/code-marshal.ts"
 import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
 
 const binary = () => ({
@@ -496,4 +497,28 @@ describe("runCode marshaling", () => {
       }),
     )
   }
+
+  it("aligns large overlapping view clusters without spreading arguments", () => {
+    const buffer = new ArrayBuffer(16)
+    const bytes = new Uint8Array(buffer)
+    bytes[0] = 0xee
+    bytes[1] = 7
+    bytes[8] = 0xee
+    const views = [...Array.from({ length: 70_000 }, () => new Uint8Array(buffer, 1, 7)), new Uint32Array(buffer, 4, 1)]
+    const decoded = decode(encode(views)) as unknown[]
+    const first = decoded[0] as Uint8Array
+    const word = decoded[70_000] as Uint32Array
+    word[0] = 0x01_02_03_04
+    const copy = new Uint8Array(first.buffer)
+    expect([
+      decoded.length,
+      first.buffer === word.buffer,
+      first.byteOffset,
+      word.byteOffset,
+      copy.length,
+      copy[0],
+      first[0],
+      first[3],
+    ]).toEqual([70_001, true, 1, 4, 8, 0, 7, 4])
+  })
 })

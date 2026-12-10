@@ -16,7 +16,17 @@ import { describeCause } from "#runtime/untrusted.ts"
 type Settlement = { readonly value: Transfer } | { readonly error: BridgeError }
 type Outcome = { readonly value: QuickJSHandle; readonly error?: undefined } | { readonly error: QuickJSHandle }
 
-const CODEC_KEYS = ["encode", "decode", "error", "hostFunction", "report", "console", "invoke", "carrier"] as const
+const CODEC_KEYS = [
+  "encode",
+  "decode",
+  "error",
+  "watchPromises",
+  "hostFunction",
+  "report",
+  "console",
+  "invoke",
+  "carrier",
+] as const
 type Codec = Record<(typeof CODEC_KEYS)[number], QuickJSHandle>
 
 const LEVELS = new Set<string>(["log", "info", "warn", "error", "debug"])
@@ -124,8 +134,8 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     })
   }
 
-  // An encoded [json, buffers, functions, promise ids] list as a transfer. Each function becomes a callback the host may
-  // invoke, and each promise id names a sandbox promise the codec watches.
+  // An encoded [json, buffers, functions, promises] list as a transfer. Functions and promises are registered only
+  // once reading the entire transfer succeeds, so a failed transfer never strands a promise or leaks a callback.
   const readTransfer = (triple: QuickJSHandle): Transfer => {
     const json = prop(triple, 0, (item) => (ctx.typeof(item) === "string" ? ctx.getString(item) : undefined))
     if (json === undefined) {
@@ -141,21 +151,44 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
         }
       }),
     )
-    const fns = prop(triple, 2, (list) =>
-      items(list, (item) => {
-        const id = nextCallback++
-        callbacks.set(id, item.dup())
-        return id
-      }),
-    )
-    const promises = prop(triple, 3, (list) =>
-      items(list, (item) => {
-        if (ctx.typeof(item) !== "number") {
-          throw new TypeError("The codec returned a malformed promise id")
+    const fnHandles = prop(triple, 2, (list) => items(list, (item) => item.dup()))
+    let promises: number[]
+    try {
+      promises = prop(triple, 3, (list) => {
+        const length = prop(list, "length", (item) => (ctx.typeof(item) === "number" ? ctx.getNumber(item) : 0))
+        if (length > MAX_TRANSFER_NODES + 1) {
+          throw new RangeError("The codec returned too many items")
         }
-        return ctx.getNumber(item)
-      }),
-    )
+        if (length === 0) {
+          return []
+        }
+        const watched = ctx.callFunction(codec.watchPromises, ctx.undefined, list, native.promised)
+        if (watched.error) {
+          watched.error.dispose()
+          throw new Error("The codec failed to watch transferred promises")
+        }
+        try {
+          return items(watched.value, (item) => {
+            if (ctx.typeof(item) !== "number") {
+              throw new TypeError("The codec returned a malformed promise id")
+            }
+            return ctx.getNumber(item)
+          })
+        } finally {
+          watched.value.dispose()
+        }
+      })
+    } catch (error) {
+      for (const handle of fnHandles) {
+        handle.dispose()
+      }
+      throw error
+    }
+    const fns = fnHandles.map((handle) => {
+      const id = nextCallback++
+      callbacks.set(id, handle)
+      return id
+    })
     return { json, buffers, fns, promises }
   }
 
@@ -187,9 +220,7 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
       return known
     }
     const number = ctx.newNumber(id)
-    const made = scoped([number], () =>
-      ctx.callFunction(codec.hostFunction, ctx.undefined, native.call, number, native.promised),
-    )
+    const made = scoped([number], () => ctx.callFunction(codec.hostFunction, ctx.undefined, native.call, number))
     if (made.error) {
       made.error.dispose()
       return ctx.undefined
@@ -254,7 +285,7 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     const called = scoped([decoded.value, id], () =>
       target === undefined
         ? { error: errorHandle({ name: "HandleExpired", message: "The sandbox function is gone" }) }
-        : ctx.callFunction(codec.invoke, ctx.undefined, native.settled, id, target, decoded.value, native.promised),
+        : ctx.callFunction(codec.invoke, ctx.undefined, native.settled, id, target, decoded.value),
     )
     if (called.error === undefined) {
       called.value.dispose()

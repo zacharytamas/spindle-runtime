@@ -265,19 +265,33 @@ interface Cluster {
   readonly members: ViewEntry[]
 }
 
+const maxAlign = (members: readonly ViewEntry[]) => {
+  let align = 1
+  for (const view of members) {
+    if (view.align > align) {
+      align = view.align
+    }
+  }
+  return align
+}
+
 // Views over a buffer that is not itself in the value: each run of overlapping views gets a copy of only its bytes.
 // The copy starts with zeros up to the run's start modulo its widest element, so every view's offset stays aligned.
 const clusters = (views: readonly ViewEntry[]) => {
   const out: Cluster[] = []
+  let last: Cluster | undefined
   for (const view of views.toSorted((a, b) => a.offset - b.offset)) {
     const start = view.offset
     const end = start + view.length
-    const last = view.length === 0 ? undefined : out.findLast((cluster) => cluster.end > cluster.start)
-    if (last !== undefined && start < last.end && last.start < end) {
+    if (view.length > 0 && last !== undefined && start < last.end && last.start < end) {
       last.end = Math.max(last.end, end)
       last.members.push(view)
     } else {
-      out.push({ start, end, members: [view] })
+      const cluster = { start, end, members: [view] }
+      out.push(cluster)
+      if (view.length > 0) {
+        last = cluster
+      }
     }
   }
   return out
@@ -286,13 +300,18 @@ const clusters = (views: readonly ViewEntry[]) => {
 const linkViews = (e: Encoder) => {
   const groups = new Map<ArrayBuffer, ViewEntry[]>()
   for (const view of e.views) {
-    groups.set(view.buffer, [...(groups.get(view.buffer) ?? []), view])
+    let entries = groups.get(view.buffer)
+    if (entries === undefined) {
+      entries = []
+      groups.set(view.buffer, entries)
+    }
+    entries.push(view)
   }
   for (const [buffer, views] of groups) {
     const whole = e.seen.get(buffer)
     const runs = whole === undefined ? clusters(views) : [{ start: 0, end: buffer.byteLength, members: views }]
     for (const { start, end, members } of runs) {
-      const pad = whole === undefined ? start % Math.max(...members.map((view) => view.align)) : 0
+      const pad = whole === undefined ? start % maxAlign(members) : 0
       let node = whole
       if (node === undefined) {
         const copy = new ArrayBuffer(pad + end - start)

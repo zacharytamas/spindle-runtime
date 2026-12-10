@@ -1,4 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
+import { SANDBOX_CODEC } from "#runtime/execution/code-codec-guest.ts"
+import { openHostBridge } from "#runtime/execution/code-host.ts"
+import { encode } from "#runtime/execution/code-marshal.ts"
+import type { HostMessage } from "#runtime/execution/code-protocol.ts"
 import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
 
 type SandboxCallback = (value: unknown) => Promise<unknown>
@@ -451,5 +455,172 @@ describe("runCode bridge", () => {
         )
       }),
     30_000,
+  )
+
+  it.effect(
+    "caps a callback together with its argument promises at 1024",
+    () =>
+      withCodeState(async (state) => {
+        const gate = Promise.withResolvers<number>()
+        const done = Promise.withResolvers<unknown>()
+        try {
+          const result = await state.runCode(
+            `
+            const donePromise = finish()
+            register(async (list) => {
+              let inside = "admitted"
+              try { await hold() } catch (e) { inside = e.name }
+              if (list.length > 0) release()
+              return [inside, list.length, list.length > 0 ? await list[0] : "none"]
+            })
+            export default await donePromise`,
+            {
+              globals: {
+                hold: async () => 9,
+                release: () => gate.resolve(4),
+                finish: () => done.promise,
+                register: (fn: SandboxCallback) => {
+                  queueMicrotask(() => {
+                    const drive = async () => {
+                      const over = await fn(Array.from({ length: 1023 }, () => gate.promise.then((n) => n))).then(
+                        () => "resolved",
+                        errorName,
+                      )
+                      const exact = await fn(Array.from({ length: 1022 }, () => gate.promise.then((n) => n))).then(
+                        (v) => v,
+                        errorName,
+                      )
+                      const after = await fn([])
+                      return [over, exact, after]
+                    }
+                    void drive().then(done.resolve, done.reject)
+                  })
+                },
+              },
+            },
+          )
+          expect(result.status, `${result.error?.name}: ${result.error?.message}`).toBe("success")
+          expect(result.result).toEqual(["RangeError", ["RangeError", 1022, 4], ["admitted", 0, "none"]])
+        } finally {
+          gate.resolve(4)
+          done.resolve(undefined)
+        }
+      }),
+    30_000,
+  )
+
+  it.effect(
+    "releases a settled host promise slot before encoding its return value",
+    () =>
+      withCodeState(async (state) => {
+        const heldGate = Promise.withResolvers<number>()
+        const swapGate = Promise.withResolvers<undefined>()
+        const nextGate = Promise.withResolvers<number>()
+        try {
+          const result = await state.runCode(
+            `
+            const held = many(1023)
+            const swapped = swap()
+            releaseSwap()
+            const { next } = await swapped
+            releaseAll()
+            const resolved = await Promise.all([...held, next])
+            export default [resolved[1022], resolved[1023]]`,
+            {
+              globals: {
+                many: (n: number) => Array.from({ length: n }, () => heldGate.promise),
+                swap: async () => {
+                  await swapGate.promise
+                  return { next: nextGate.promise }
+                },
+                releaseSwap: () => swapGate.resolve(undefined),
+                releaseAll: () => {
+                  heldGate.resolve(11)
+                  nextGate.resolve(77)
+                },
+              },
+            },
+          )
+          expect(result).toMatchObject({ status: "success", result: [11, 77] })
+        } finally {
+          swapGate.resolve(undefined)
+          heldGate.resolve(11)
+          nextGate.resolve(77)
+        }
+      }),
+    30_000,
+  )
+
+  it("releases pending callback and promise slots when the host expires a run", async () => {
+    const messages: HostMessage[] = []
+    const host = openHostBridge()
+    const asyncGate = Promise.withResolvers<number>()
+    let cbHandle: ((...args: unknown[]) => Promise<unknown>) | undefined
+    const accept = (cb: (...args: unknown[]) => Promise<unknown>) => {
+      cbHandle = cb
+    }
+    const asyncHost = () => asyncGate.promise
+    const acceptId = host.bridges.fn(accept)
+    const asyncId = host.bridges.fn(asyncHost)
+    host.start(undefined)
+    host.attach({ post: (message) => messages.push(message), terminate: () => {} })
+
+    const argWithCallback = encode([() => {}], { fn: () => 0, promise: () => 0 })
+    host.receive({ type: "call_host", callId: 0, fn: acceptId, args: argWithCallback })
+
+    const calls: Promise<unknown>[] = []
+    for (let i = 0; i < 1024; i++) {
+      const promise = cbHandle?.(i).then(() => "resolved", errorName)
+      if (promise) {
+        calls.push(promise)
+      }
+    }
+    const overflowCb = await cbHandle?.(1024).then(() => "resolved", errorName)
+    host.receive({ type: "call_host", callId: 1, fn: asyncId, args: encode([]) })
+
+    host.expire()
+    const expired = await Promise.all(calls)
+    expect(expired).toEqual(Array.from({ length: 1024 }, () => "HandleExpired"))
+
+    host.receive({ type: "call_host", callId: 2, fn: asyncId, args: encode([]) })
+    const call1 = messages.find((message) => "callId" in message && message.callId === 1)
+    const call2 = messages.find((message) => "callId" in message && message.callId === 2)
+    expect([overflowCb, call1?.type, call2?.type]).toEqual(["RangeError", "sync_err", "async_pending"])
+
+    asyncGate.resolve(1)
+    host.close()
+  })
+
+  it.effect("registers and watches guest promises only after transfer reading succeeds", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        const codec = ${SANDBOX_CODEC}
+        const events = []
+        const promised = (id, ok, payload) => events.push([id, ok, codec.decode(payload[0], payload[1], [], [])])
+        const p = Promise.resolve(31)
+        const encoded = codec.encode({ p }, true)
+        await Promise.resolve()
+        const beforeWatch = events.length
+        const idsFirst = codec.watchPromises(encoded[3], promised)
+        await Promise.resolve()
+        const idsSecond = codec.watchPromises([p], promised)
+        await Promise.resolve()
+
+        let failed
+        try { await check(true, { p, bad: Symbol("x") }) } catch (e) { failed = e.name }
+        const retried = await check(false, { p })
+        export default [beforeWatch, idsFirst, idsSecond, events, failed, retried]`,
+        {
+          globals: {
+            check: async (_bad: boolean, box: { p: Promise<unknown> }) => await box.p,
+          },
+        },
+      )
+      expect(result).toMatchObject({
+        status: "success",
+        result: [0, [0], [0], [[0, true, 31]], "SerializationError", 31],
+      })
+    }),
   )
 })

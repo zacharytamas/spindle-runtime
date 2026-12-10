@@ -1,4 +1,5 @@
 import {
+  MAX_LOG_BYTES,
   MAX_LOGS,
   MAX_TRANSFER_BYTES,
   MAX_TRANSFER_DEPTH,
@@ -14,8 +15,9 @@ import {
 export const SANDBOX_CODEC = String.raw`(() => {
   "use strict"
   const MAX_DEPTH = ${MAX_TRANSFER_DEPTH}, MAX_NODES = ${MAX_TRANSFER_NODES}, MAX_BYTES = ${MAX_TRANSFER_BYTES}
-  const MAX_LOGS = ${MAX_LOGS}
+  const MAX_LOGS = ${MAX_LOGS}, MAX_LOG_BYTES = ${MAX_LOG_BYTES}
   const { create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, is, keys } = Object
+  const TOO_LARGE = create(null)
   const { apply } = Reflect
   const { isArray } = Array
   const { parse, stringify } = JSON
@@ -83,7 +85,10 @@ export const SANDBOX_CODEC = String.raw`(() => {
   const refuse = (what) => { throw makeError("SerializationError", what + " cannot be transferred") }
   const count = (state, bytes) => {
     state.bytes += bytes
-    if (state.bytes > MAX_BYTES) refuse("A value larger than " + MAX_BYTES + " bytes")
+    if (state.bytes > state.limit) {
+      if (state.tooLarge !== undefined) throw state.tooLarge
+      refuse("A value larger than " + state.limit + " bytes")
+    }
   }
   const add = (state, value, node) => {
     const index = state.payload.length
@@ -282,14 +287,14 @@ export const SANDBOX_CODEC = String.raw`(() => {
     }
     call(intrinsics.mapEach, groups, (list, buffer) => link(state, list, buffer))
   }
-  // Rule 16: a sandbox promise keeps one id for the run. It is watched only once a value holding it has encoded, and its
-  // settlement goes to promised, the native the bridges argument names.
+  // Rule 16: a sandbox promise keeps one id for the run. It is watched only once a value transfer succeeds, and its
+  // settlement goes to promised, the native bridge callback passed to watchPromises.
   const promiseIds = new NativeMap()
   let nextPromise = 0
-  const answer = (native, id, promised) => [
+  const answer = (native, id) => [
     (value) => {
       let encoded
-      try { encoded = encode(value, promised) } catch (error) { native(id, false, describe(error)); return }
+      try { encoded = encode(value, true) } catch (error) { native(id, false, describe(error)); return }
       native(id, true, encoded)
     },
     (error) => { native(id, false, describe(error)) },
@@ -301,15 +306,18 @@ export const SANDBOX_CODEC = String.raw`(() => {
       if (id === undefined) {
         id = nextPromise++
         call(intrinsics.mapSet, promiseIds, promises[i], id)
-        const [succeed, fail] = answer(promised, id, promised)
+        const [succeed, fail] = answer(promised, id)
         call(intrinsics.then, promises[i], succeed, fail)
       }
       push(ids, id)
     }
     return ids
   }
-  const encode = (value, bridges) => {
-    const state = { payload: [0], seen: new NativeMap(), buffers: [], fns: [], promises: [], views: [], bridges, bytes: 0 }
+  const encodeWith = (value, bridges, limit, tooLarge) => {
+    const state = {
+      payload: [0], seen: new NativeMap(), buffers: [], fns: [], promises: [], views: [], bridges, bytes: 0,
+      limit, tooLarge,
+    }
     state.payload[0] = encodeValue(state, value, 1)
     linkViews(state)
     const json = stringify(state.payload)
@@ -317,10 +325,14 @@ export const SANDBOX_CODEC = String.raw`(() => {
     for (let i = 0; i < state.buffers.length; i++) total += call(intrinsics.bufferLength, state.buffers[i])
     // Each UTF-16 code unit is one to three UTF-8 bytes, so only text that could be too large is counted exactly.
     const units = typeof json === "string" ? json.length : 0
-    if (total + units * 3 > MAX_BYTES) total += units > MAX_BYTES ? units : utf8(json)
-    if (total > MAX_BYTES) refuse("A value larger than " + MAX_BYTES + " bytes")
-    return [json, state.buffers, state.fns, promiseIdsOf(state.promises, bridges)]
+    if (total + units * 3 > limit) total += units > limit ? units : utf8(json)
+    if (total > limit) {
+      if (tooLarge !== undefined) throw tooLarge
+      refuse("A value larger than " + limit + " bytes")
+    }
+    return [json, state.buffers, state.fns, state.promises]
   }
+  const encode = (value, bridges) => encodeWith(value, bridges, MAX_BYTES, undefined)
 
   const read = (slot, values) => {
     if (slot === null || typeof slot !== "object") return slot
@@ -379,30 +391,40 @@ export const SANDBOX_CODEC = String.raw`(() => {
   const format = (value) => { try { return toText(value) } catch { return "[unprintable]" } }
   // Each encoded log part is a list of consecutive arguments: all of them, so shared references survive, or one.
   const encodeLogged = (value) => {
-    try { return encode([value], false) } catch {}
-    try { return encode([format(value)], false) } catch { return encode(["[unprintable]"], false) }
+    try { return encodeWith([value], false, MAX_LOG_BYTES, TOO_LARGE) } catch (error) {
+      if (error === TOO_LARGE) return undefined
+    }
+    try { return encodeWith([format(value)], false, MAX_LOG_BYTES, TOO_LARGE) } catch { return undefined }
   }
   return freeze({
-    encode, decode, error: makeError,
-    hostFunction: (native, id, promised) => (...args) => native(id, encode(args, promised)),
+    encode, decode, error: makeError, watchPromises: promiseIdsOf,
+    hostFunction: (native, id) => (...args) => native(id, encode(args, true)),
     report: (native) => (value) => { native(encode(value, false)) },
     console: (native) => {
       let logged = 0
       const method = (level) => (...args) => {
         if (logged >= MAX_LOGS) return
-        logged++
         const encoded = []
         let whole
-        try { whole = encode(args, false) } catch {}
+        try { whole = encodeWith(args, false, MAX_LOG_BYTES, TOO_LARGE) } catch (error) {
+          if (error === TOO_LARGE) return
+        }
         if (whole !== undefined) push(encoded, whole)
-        else for (let i = 0; i < args.length; i++) push(encoded, encodeLogged(args[i]))
+        else {
+          for (let i = 0; i < args.length; i++) {
+            const part = encodeLogged(args[i])
+            if (part === undefined) return
+            push(encoded, part)
+          }
+        }
+        logged++
         native(level, encoded)
       }
       return freeze({ log: method("log"), info: method("info"), warn: method("warn"), error: method("error"),
         debug: method("debug") })
     },
-    invoke: (native, id, fn, args, promised) => {
-      const [succeed, fail] = answer(native, id, promised)
+    invoke: (native, id, fn, args) => {
+      const [succeed, fail] = answer(native, id)
       try {
         call(intrinsics.then, call(intrinsics.resolve, NativePromise, apply(fn, undefined, args)), succeed, fail)
       } catch (error) { fail(error) }

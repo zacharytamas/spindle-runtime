@@ -376,4 +376,23 @@ describe("runCode console", () => {
       expect(calls).toEqual(["caller"])
     }),
   )
+
+  it.effect(
+    "drops console calls past the byte limit instead of logging [unprintable]",
+    () =>
+      withCodeState(async (state) => {
+        const result = await state.runCode(
+          `
+          console.log("中".repeat(6_000_000))
+          console.log(Symbol("x"), "中".repeat(6_000_000))
+          console.log({ toString() { return "中".repeat(2_000_000) }, fn: () => 1 })
+          console.log("kept")
+          export default 0`,
+          { memoryLimitBytes: 268_435_456 },
+        )
+        expect(result.status, result.error?.message).toBe("success")
+        expect(result.logs.map((log) => log.args)).toEqual([["kept"]])
+      }),
+    30_000,
+  )
 })

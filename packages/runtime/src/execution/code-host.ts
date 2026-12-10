@@ -133,27 +133,27 @@ export const openHostBridge = (): HostBridge => {
   }
 
   // Rule 16: a host promise settles in the sandbox through async_settled. Once the run settled, nothing is sent.
-  const watch = async (promise: PromiseLike<unknown>, id: number, counted: boolean) => {
-    let outcome: { readonly value: Transfer } | { readonly error: BridgeError } | undefined
+  const watch = async (promise: PromiseLike<unknown>, id: number) => {
+    let settled: { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: unknown }
     try {
-      const value = await promise
-      outcome = closed ? undefined : send(value)
+      settled = { ok: true, value: await promise }
     } catch (error) {
-      outcome = { error: bridgeError(error) }
-    }
-    if (counted) {
+      settled = { ok: false, error }
+    } finally {
       pending--
     }
-    if (outcome !== undefined) {
-      post({ type: "async_settled", promise: id, ...outcome })
+    if (closed) {
+      return
     }
+    const outcome = settled.ok ? send(settled.value) : { error: bridgeError(settled.error) }
+    post({ type: "async_settled", promise: id, ...outcome })
   }
 
   const watchNew = () => {
     if (started) {
       for (const [promise, id] of unwatched.splice(0)) {
         pending++
-        void watch(promise, id, true)
+        void watch(promise, id)
       }
     }
   }
@@ -191,14 +191,19 @@ export const openHostBridge = (): HostBridge => {
       if (pending >= MAX_PENDING_BRIDGES) {
         throw overflow()
       }
+      pending++
       const sent = send(args)
       if ("error" in sent) {
+        pending--
         throw hostError(sent.error)
+      }
+      if (expired) {
+        pending--
+        throw new HandleExpired()
       }
       const cbCallId = invocations++
       const call = Promise.withResolvers<unknown>()
       calls.set(cbCallId, call)
-      pending++
       post({ type: "invoke_sandbox_fn", cbCallId, fn: id, args: sent.value })
       return call.promise
     }
@@ -251,7 +256,7 @@ export const openHostBridge = (): HostBridge => {
       pending++
       const id = promises++
       post({ type: "async_pending", callId, promise: id })
-      void watch(value, id, true)
+      void watch(value, id)
       return
     }
     const sent = send(value)
@@ -337,11 +342,13 @@ export const openHostBridge = (): HostBridge => {
 
   const expire = () => {
     expired = true
-    for (const deferred of [...calls.values(), ...unsettled.values()]) {
-      deferred.reject(new HandleExpired())
-    }
+    const pendingResolvers = [...calls.values(), ...unsettled.values()]
+    pending -= pendingResolvers.length
     calls.clear()
     unsettled.clear()
+    for (const deferred of pendingResolvers) {
+      deferred.reject(new HandleExpired())
+    }
   }
 
   return {
@@ -379,6 +386,14 @@ export const openHostBridge = (): HostBridge => {
     close: () => {
       closed = true
       outbox.length = 0
+      unwatched.length = 0
+      fns.length = 0
+      fnIds.clear()
+      promiseIds.clear()
+      callbacks.clear()
+      sandboxPromises.clear()
+      sink = undefined
+      run = undefined
       expire()
     },
   }
