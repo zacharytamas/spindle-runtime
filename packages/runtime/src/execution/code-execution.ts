@@ -2,6 +2,7 @@ import type { CodeExecution, CodeExecutionResult, ThreadState } from "@standarda
 import { Function, Predicate } from "effect"
 import { lazyCodeWorker } from "#platform"
 import type { Callback } from "#runtime/execution/callback.ts"
+import { canonicalEntry } from "#runtime/execution/code-paths.ts"
 import {
   DEFAULT_MEMORY_LIMIT_BYTES,
   MAX_ACTIVE_WORKERS,
@@ -121,7 +122,7 @@ const checkImports = (value: unknown) =>
   )
 
 const checkModules = (value: unknown, filename: string) => {
-  const entry = `./${filename.replace(/^\.\//u, "")}`
+  const entry = canonicalEntry(filename)
   const modules: Record<string, string> = {}
   for (const [key, source] of Object.entries(record(value, "modules"))) {
     if (!moduleKey(key) || key === entry) {

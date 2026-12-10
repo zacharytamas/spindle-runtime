@@ -298,6 +298,14 @@ describe("runCode modules", () => {
       })
     }),
   )
+
+  it.effect("refuses an entry filename that names a module key once normalized", () =>
+    withCodeState(async (state) => {
+      expect(() =>
+        state.runCode("export default 1", { filename: "src/../a.js", modules: { "./a.js": "export default 1" } }),
+      ).toThrow(expect.objectContaining({ _tag: "InvalidArguments" }))
+    }),
+  )
 })
 
 const prelude = {

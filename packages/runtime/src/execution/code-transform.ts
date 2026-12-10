@@ -3,6 +3,7 @@ import { parse } from "acorn"
 import type { AnyNode, Identifier, Literal, Program } from "acorn"
 import { transformSync } from "amaro"
 import { Predicate } from "effect"
+import { segments } from "#runtime/execution/code-paths.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -180,22 +181,6 @@ export const runnerName = (graph: ModuleGraph) => `${graph.prefix}run`
 export const runnerModule = (graph: ModuleGraph) =>
   `import * as ns from ${JSON.stringify(entryName(graph))}\nexport const namespace = ns`
 const importName = (graph: ModuleGraph, index: number) => `${graph.prefix}import/${index}`
-
-// The POSIX segments of a path joined onto from, or undefined when .. climbs above the graph root.
-const segments = (path: string, from: readonly string[] = []) => {
-  const out = [...from]
-  for (const part of path.split("/")) {
-    if (part === "..") {
-      if (out.length === 0) {
-        return undefined
-      }
-      out.pop()
-    } else if (part !== "" && part !== ".") {
-      out.push(part)
-    }
-  }
-  return out
-}
 
 // Rule 12: the module a specifier names from the module base, or undefined when the graph has none. A bare specifier
 // names an options.imports entry, and a relative one an options.modules path inside the graph root, resolved from the
