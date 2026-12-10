@@ -1,4 +1,5 @@
 import type {
+  FetchLike,
   LLMProviderInterface,
   ModelDefinition,
   ProviderConfigSlot,
@@ -112,12 +113,12 @@ const fromSource = (
 const isProvider = (value: unknown): value is LLMProviderInterface =>
   Predicate.isObject(value) && typeof value.stream === "function" && typeof value.generate === "function"
 
-export const resolveConfig = Effect.fn("resolveConfig")(function* (
-  model: Loaded<DeclaredModel>,
+// Resolves a provider factory's config slots and its extension's value sources, recording missing required values.
+export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* (
+  factory: ProviderFactoryWithOptions,
   secrets: Secrets,
   readEnv = instanceEnv,
 ) {
-  const factory = model.value.provider as ProviderFactoryWithOptions
   const slots = factory.configSlots ?? {}
   const sources: Record<string, unknown> = factory.providerDefinition?.config ?? {}
   const found: Resolution = { missing: [], secrets, readEnv }
@@ -137,15 +138,60 @@ export const resolveConfig = Effect.fn("resolveConfig")(function* (
   return { config, missing: found.missing }
 })
 
+export const resolveConfig = (model: Loaded<DeclaredModel>, secrets: Secrets, readEnv = instanceEnv) =>
+  resolveFactoryConfig(model.value.provider as ProviderFactoryWithOptions, secrets, readEnv)
+
+export const completeConfig = (
+  label: string,
+  { config, missing }: { readonly config: Record<string, unknown>; readonly missing: readonly string[] },
+) =>
+  missing.length > 0
+    ? Effect.fail(
+        new SetupError({
+          message: `The provider of ${label} needs ${missing.join(", ")}, which ${missing.length === 1 ? "has" : "have"} no value`,
+        }),
+      )
+    : Effect.succeed(config)
+
 export const providerConfig = Effect.fnUntraced(function* (model: Loaded<ModelDefinition>, secrets: Secrets) {
-  const { config, missing } = yield* resolveConfig(model, secrets)
-  if (missing.length > 0) {
-    return yield* new SetupError({
-      message: `The provider of model ${model.qualifiedName} needs ${missing.join(", ")}, which ${missing.length === 1 ? "has" : "have"} no value`,
-    })
-  }
-  return config
+  return yield* completeConfig(`model ${model.qualifiedName}`, yield* resolveConfig(model, secrets))
 })
+
+// Builds one provider instance. A request-scoped build hands the factory the executing thread's state, and a catalog
+// build hands it no context at all. A createFetch extension gets a transport made for this instance.
+export const instantiate = (
+  factory: ProviderFactoryWithOptions,
+  config: Record<string, unknown>,
+  transport: FetchLike,
+  state: ThreadState | undefined,
+  label: string,
+) =>
+  Effect.try({
+    try: () => {
+      const definition = factory.providerDefinition
+      const resolved: ProviderFactoryConfig = {
+        ...config,
+        apiKey: typeof config.apiKey === "string" ? config.apiKey : "",
+      }
+      const fetch =
+        definition?.createFetch === undefined
+          ? transport
+          : definition.createFetch({
+              providerName: definition.name,
+              config: resolved,
+              ...(state === undefined ? {} : { state }),
+            })
+      const instance: unknown = factory({ ...resolved, fetch }, state === undefined ? undefined : { state })
+      if (!isProvider(instance)) {
+        throw new Error("it did not return an object with generate and stream methods")
+      }
+      return instance
+    },
+    catch: (cause) =>
+      new SetupError({
+        message: `The provider factory of ${label} failed: ${describeCause(cause)}`,
+      }),
+  })
 
 // Shared providers are built during setup. A createFetch extension gets a fresh transport for each request.
 export const providerFor = Effect.fn("providerFor")(function* (
@@ -154,32 +200,10 @@ export const providerFor = Effect.fn("providerFor")(function* (
   secrets: Secrets,
 ) {
   const factory = model.value.provider as ProviderFactoryWithOptions
-  const definition = factory.providerDefinition
-  const name = model.qualifiedName
   const config = yield* providerConfig(model, secrets)
   const transport = yield* FetchHttpClient.Fetch
-  const resolved: ProviderFactoryConfig = {
-    ...config,
-    apiKey: typeof config.apiKey === "string" ? config.apiKey : "",
-  }
-  const build = Effect.try({
-    try: () => {
-      const fetch =
-        definition?.createFetch === undefined
-          ? transport
-          : definition.createFetch({ providerName: definition.name, config: resolved, state })
-      const instance: unknown = factory({ ...resolved, fetch }, { state })
-      if (!isProvider(instance)) {
-        throw new Error("it did not return an object with generate and stream methods")
-      }
-      return instance
-    },
-    catch: (cause) =>
-      new SetupError({
-        message: `The provider factory of model ${name} failed: ${describeCause(cause)}`,
-      }),
-  })
-  return definition?.createFetch === undefined
+  const build = instantiate(factory, config, transport, state, `model ${model.qualifiedName}`)
+  return factory.providerDefinition?.createFetch === undefined
     ? { lifetime: "shared" as const, provider: yield* build }
     : { lifetime: "perRequest" as const, build }
 })

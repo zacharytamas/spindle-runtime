@@ -1,5 +1,6 @@
 import type {
   InspectedRequest,
+  LLMProviderInterface,
   ModelCapabilities,
   ModelDefinition,
   ProviderFactoryWithOptions,
@@ -12,10 +13,17 @@ import type {
   ToolDefinition,
   ToolTenvs,
 } from "@standardagents/spec"
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { failureOf } from "#runtime/execution/call.ts"
 import type { ProviderFailure } from "#runtime/execution/call.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
-import type { Loaded, SetupError } from "#runtime/execution/turn.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { SetupError } from "#runtime/execution/turn.ts"
+import type { Loaded } from "#runtime/execution/turn.ts"
+import { completeConfig, instantiate, providerFor, resolveFactoryConfig } from "#runtime/providers/config.ts"
+import { modelsPage, stripAuthHeaders } from "#runtime/providers/http.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 
 export interface ProviderCatalogClient {
@@ -30,20 +38,90 @@ export interface ProviderCatalogClient {
   ) => Effect.Effect<Record<string, ToolDefinition<unknown, ToolArgs | null, ToolTenvs | null>>, ProviderFailure>
 }
 
-export const providerIdentity = (_factory: ProviderFactoryWithOptions): string => {
-  throw new Error("providerIdentity is not implemented yet (M7-1)")
+// Infrastructure Providers: an extension is its own provider, never its base. A factory that is no extension names
+// itself through the instances it builds.
+export const providerIdentity = (factory: ProviderFactoryWithOptions): string => {
+  const declared = factory.providerDefinition?.name
+  if (declared !== undefined) {
+    return declared
+  }
+  try {
+    const instance: unknown = factory({ apiKey: "" })
+    if (Predicate.isObject(instance) && typeof instance.name === "string") {
+      return instance.name
+    }
+  } catch {
+    // A factory that cannot build without credentials is named by its function.
+  }
+  return factory.name
 }
 
-export const inspectModelRequest = (
-  _model: Loaded<ModelDefinition>,
-  _request: ProviderRequest,
-  _state: ThreadState,
-  _secrets: Secrets,
-): Effect.Effect<InspectedRequest, SetupError | ProviderFailure, Registry> =>
-  Effect.die("inspectModelRequest is not implemented yet (M7-1)")
+// Inspection output is shown to people, so no credential header survives it and no known secret value either.
+const redactInspection = (inspected: InspectedRequest, secrets: ReadonlySet<string>): InspectedRequest => {
+  const headers = inspected.metadata?.headers
+  const stripped =
+    inspected.metadata === undefined
+      ? inspected
+      : {
+          ...inspected,
+          metadata: { ...inspected.metadata, ...(headers === undefined ? {} : { headers: stripAuthHeaders(headers) }) },
+        }
+  const redact = redactor(secrets)
+  return mapStrings(stripped, redact, redact)
+}
 
+// Infrastructure Providers, request-scoped overrides: inspection runs on an instance built for the executing thread.
+export const inspectModelRequest = (
+  model: Loaded<ModelDefinition>,
+  request: ProviderRequest,
+  state: ThreadState,
+  secrets: Secrets,
+): Effect.Effect<InspectedRequest, SetupError | ProviderFailure, Registry> =>
+  Effect.gen(function* () {
+    const setup = yield* providerFor(model, state, secrets)
+    const provider = setup.lifetime === "shared" ? setup.provider : yield* setup.build
+    const inspect = provider.inspectRequest?.bind(provider)
+    if (inspect === undefined) {
+      return yield* new SetupError({
+        message: `The provider of model ${model.qualifiedName} does not support request inspection`,
+      })
+    }
+    const inspected = yield* Effect.tryPromise({
+      try: () => inspect(request),
+      catch: (cause) => failureOf(cause, provider),
+    })
+    return redactInspection(inspected, secrets.values)
+  })
+
+const catalogOf = (identity: string, provider: LLMProviderInterface): ProviderCatalogClient => {
+  const call = <A>(run: () => A | Promise<A>) =>
+    Effect.tryPromise({ try: async () => run(), catch: (cause) => failureOf(cause, provider) })
+  const getModels = async (filter?: string) => (await provider.getModels?.(filter)) ?? []
+  return {
+    identity,
+    supportsModel: (modelId) => provider.supportsModel?.(modelId) ?? true,
+    getIcon: (modelId) => provider.getIcon?.(modelId),
+    getModels: (filter) => call(async () => getModels(filter)),
+    // A provider that only lists its models is paged here, after it filters them.
+    getModelsPage: (query) =>
+      call(async () =>
+        provider.getModelsPage === undefined ? modelsPage(getModels, query) : provider.getModelsPage(query),
+      ),
+    getModelCapabilities: (modelId) => call(async () => (await provider.getModelCapabilities?.(modelId)) ?? null),
+    getTools: (modelId) => call(async () => (await provider.getTools?.(modelId)) ?? {}),
+  }
+}
+
+// Specification Providers: catalog methods run without a thread, so the factory gets no context and no state.
 export const queryProviderCatalog = (
-  _factory: ProviderFactoryWithOptions,
-  _secrets?: Secrets,
+  factory: ProviderFactoryWithOptions,
+  secrets: Secrets = newSecrets(),
 ): Effect.Effect<ProviderCatalogClient, SetupError, Registry> =>
-  Effect.die("queryProviderCatalog is not implemented yet (M7-1)")
+  Effect.gen(function* () {
+    const identity = providerIdentity(factory)
+    const label = `provider ${identity}`
+    const config = yield* completeConfig(label, yield* resolveFactoryConfig(factory, secrets))
+    const transport = yield* FetchHttpClient.Fetch
+    const provider = yield* instantiate(factory, config, transport, undefined, label)
+    return catalogOf(identity, provider)
+  })
