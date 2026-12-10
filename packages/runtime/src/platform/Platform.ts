@@ -64,6 +64,8 @@ export interface Platform {
   // Client API rule 31: pings the request's WebSocket, or cuts it off when the last ping got no pong, and says whether it
   // is still taken for alive. Bun sets no TCP keepalive, so this finds a vanished peer on both runtimes.
   readonly heartbeat: (request: HttpServerRequest) => boolean
+  // Client API rule 26 (M5-3): cuts off the request's WebSocket at once, for a peer that never answers a Close frame.
+  readonly terminate: (request: HttpServerRequest) => void
   // Code execution design note rule 3: a supervisor's sandbox Workers. The pool's module and the WebAssembly its Workers
   // load stay unloaded until a command runs code. A test passes faults to start misbehaving Workers first.
   readonly lazyCodeWorker: (faults?: readonly URL[]) => Promise<CodeWorkerPool>
