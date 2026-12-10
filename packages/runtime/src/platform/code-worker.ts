@@ -336,8 +336,9 @@ const loadModule = (sandbox: Sandbox, name: string) => {
   }
   const linked = linkModules(graph, name, source, sandbox.modules)
   if (!(linked instanceof Map)) {
-    const thrown = sandbox.ctx.newError({ name: linked.name, message: linked.message })
-    sandbox.refused.push({ thrown, error: linked })
+    const clean = sanitizeError(linked)
+    const thrown = sandbox.ctx.newError({ name: clean.name, message: clean.message })
+    sandbox.refused.push({ thrown, error: clean })
     return { error: thrown.dup() }
   }
   for (const [path, prepared] of linked) {
