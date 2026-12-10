@@ -1074,10 +1074,14 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:3495cc92": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox",
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > allows a fresh terminated-thread handle and refuses an expired handle synchronously"
+		],
+		"reason": "state.runCode is a ThreadState method at rest and inside a served tool, and it returns a CodeExecution handle that settles with the run's result."
 	},
 	"infrastructure:runtime:c15410d8": {
 		"status": "covered",
@@ -1179,10 +1183,16 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:d6754022": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > settles throws and rejections from the selected export as errors",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > settles a limit too small for the sandbox's own setup as memory and keeps the Worker",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry linker failure",
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms"
+		],
+		"reason": "Each test settles a handle with one of the five spec status values: success, error, memory, link_error, and terminated."
 	},
 	"infrastructure:runtime:02abbde9": {
 		"status": "covered",
@@ -1224,10 +1234,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:8e291e08": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > terminates a tool's sandbox when its execution's abortSignal fires",
+			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox"
+		],
+		"reason": "Aborting a live execution aborts state.execution.abortSignal, and the runtime terminates the tool's in-flight run, which settles terminated."
 	},
 	"infrastructure:runtime:d0bf2dee": {
 		"status": "covered",
@@ -1510,10 +1523,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:0ddeb438": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
-		"reason": ""
+		"tests": [
+			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox",
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > settles nested sandboxes after deleteTree",
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode deletion > settles the at-rest Worker before purge and leaves the pool usable",
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode tool redaction > redacts a bridged host throw in the stored tool message and next model request"
+		],
+		"reason": "Over spindle serve and in process, runCode runs, settles, terminates, and quiesces on thread deletion as the Code Execution runtime contract requires."
 	},
 	"infrastructure:runtime:5e2f73a8": {
 		"status": "covered",
@@ -4525,40 +4543,40 @@
 		"reason": ""
 	},
 	"specification:threads/code-execution:8fd2f274": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement tells a caller to wrap untrusted code with its own setTimeout and handle.terminate(). The runtime cannot observe whether a caller does. Witness that terminate() works for such a timer: packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms."
 	},
 	"specification:threads/code-execution:41b5c0e4": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement tells a caller how to reason about a CPU-bound run's worst case. The runtime has no caller signal to check. Witness that the platform cap holds for a CPU-bound loop: packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms."
 	},
 	"specification:threads/code-execution:6de9e914": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement constrains how a caller writes bridged functions: argument schemas and call-rate budgets live in the caller's closure, which the runtime cannot inspect. Witness that bridged errors reach the sandbox and the stored tool result: packages/runtime/test/execution/code-deletion.test.ts > runCode tool redaction > redacts a bridged host throw in the stored tool message and next model request."
 	},
 	"specification:threads/code-execution:b2b8f858": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement constrains what a caller's bridged closures return. The runtime cannot tell a deliberate exposure from an accidental one. Witness that the runtime still redacts secrets a bridge returns on the normal path: packages/runtime/test/execution/code-deletion.test.ts > runCode tool redaction > redacts a bridged host return in the stored tool message and next model request."
 	},
 	"specification:threads/code-execution:2bf0e39c": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement tells a caller evaluating untrusted code to enforce its own deadline. The runtime cannot observe whether a caller does. Witness that handle.terminate() settles a CPU-bound loop: packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms."
 	},
 	"specification:threads/code-execution:d5dbd0e2": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement advises a caller to pass memoryLimitBytes. Whether a caller sets it is the caller's choice, not runtime behavior. Witness that a requested limit is enforced: packages/runtime/test/execution/code-limits.test.ts > runCode limits > reports the requested heap limit in bytes on allocation failure."
 	},
 	"specification:threads/decisions:19102d02": {
 		"status": "covered",
@@ -5270,10 +5288,10 @@
 		"reason": ""
 	},
 	"specification:tools:3a5a790d": {
-		"status": "planned",
+		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": ""
+		"reason": "The statement tells a tool author to prefer state.runCode over eval or new Function. The runtime cannot see how a tool evaluates code. Witness that state.runCode is available to function tools: packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox."
 	},
 	"specification:tools:dc9a10a7": {
 		"status": "covered",
@@ -9298,5 +9316,14 @@
 			"packages/runtime/test/execution/code-marshal.test.ts > runCode marshaling > preserves guest graphs in reports, sink deliveries and console arguments"
 		],
 		"reason": ""
+	},
+	"specification:threads/code-execution:19a54f77": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > allows a fresh terminated-thread handle and refuses an expired handle synchronously",
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities"
+		],
+		"reason": "Sandboxed code sees typeof state as undefined, and only the values the caller bridges reach it."
 	}
 }
