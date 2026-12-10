@@ -918,21 +918,32 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:21fdd674": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves dynamic bare and relative imports from the importing module",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles literal imports against the virtual module graph",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:37675589": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > reports the bare specifier for missing imports and missing exports",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > rejects forbidden static imports and re-exports with a public specifier",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > imports the default and named values as immutable guest data"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:15c880a1": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > gives each module stable frozen import.meta with its own logical URL",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > removes private paths and helper names from caller-visible error fields"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:e64ada3a": {
@@ -984,21 +995,30 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:2f6d9aa3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > reports missing default and named exports before applying arguments"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:f1ebba0a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > calls the default function with positional arguments and undefined this",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:0a02fc48": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits static and returned thenables including callable thenables"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:befa1891": {
@@ -1008,9 +1028,13 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:41113299": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > reports missing default and named exports before applying arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > rejects nonempty arguments for a static export before awaiting it",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > settles throws and rejections from the selected export as errors"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:576d49ca": {
@@ -1030,15 +1054,23 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:c15410d8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > erases dependency types and enums in default mode",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > erases dependency types and enums in typescript mode"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:a7ee273b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > imports the default and named values as immutable guest data",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > reports the bare specifier for missing imports and missing exports",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > rejects forbidden static imports and re-exports with a public specifier"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:bda84728": {
@@ -1057,9 +1089,12 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:d8957155": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles literal imports against the virtual module graph",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > settles computed imports as promises after coercing the specifier"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:b87bff5e": {
@@ -1115,9 +1150,22 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:ce4e09ef": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency runtime failure"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:8e291e08": {
@@ -4394,21 +4442,29 @@
 		"reason": ""
 	},
 	"specification:threads/code-execution:d9cd8ba5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > rejects nonempty arguments for a static export before awaiting it"
+		],
 		"reason": ""
 	},
 	"specification:threads/code-execution:c7c7ea94": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > keeps ordinary relative filenames containing scheme or reserved text addressable"
+		],
 		"reason": ""
 	},
 	"specification:threads/code-execution:3078901f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency"
+		],
 		"reason": ""
 	},
 	"specification:threads/code-execution:8fd2f274": {
@@ -5921,15 +5977,21 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:432ac56a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > imports the default and named values as immutable guest data"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:357abc64": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > links cycles once and preserves live bindings across the cycle",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > keeps ordinary relative filenames containing scheme or reserved text addressable"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:c6e2208e": {
@@ -5951,15 +6013,20 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:5ca4defd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > finishes dependency and entry top-level await before calling the export"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:571a34a2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M6",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > finishes dependency and entry top-level await before calling the export"
+		],
 		"reason": ""
 	},
 	"specification:hooks:3d8dede1": {
@@ -9005,15 +9072,19 @@
 		"reason": ""
 	},
 	"specification:threads/code-execution:09d75b38": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > erases types and transforms TypeScript without type checking in default mode",
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > preserves an explicit undefined default export on success",
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports a syntax error at its original TypeScript line and column",
-			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports the original syntax location for TypeScript passed as JavaScript"
+			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reports the original syntax location for TypeScript passed as JavaScript",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > calls the default function with positional arguments and undefined this",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > awaits the selected async function and its nested thenables",
+			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > distinguishes a selected undefined value from an absent export"
 		],
-		"reason": "M6-1 evaluates the default export and omits result on non-success outcomes. Selecting an export with options.execute, calling it with args, and resolving a returned thenable arrive in M6-2."
+		"reason": ""
 	},
 	"specification:threads/code-execution:b7e38be4": {
 		"status": "covered",
@@ -9040,6 +9111,60 @@
 		"milestone": "M6",
 		"tests": [
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > reads an advancing clock and varying random numbers"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:29e5d37d": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > reports the bare specifier for missing imports and missing exports"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:6a41b462": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > resolves sibling and parent imports from the entry and each dependency",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > gives each module stable frozen import.meta with its own logical URL"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:2cbf46aa": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > removes private paths and helper names from caller-visible error fields",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript entry runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a typescript dependency runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript entry runtime failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency syntax failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency linker failure",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode diagnostics > maps and sanitizes a javascript dependency runtime failure"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:e48717f9": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > erases dependency types and enums in default mode",
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > erases dependency types and enums in typescript mode"
+		],
+		"reason": ""
+	},
+	"specification:threads/code-execution:cac9e740": {
+		"status": "covered",
+		"milestone": "M6",
+		"tests": [
+			"packages/runtime/test/execution/code-modules.test.ts > runCode modules > parses dependency source as raw JavaScript in JavaScript mode"
 		],
 		"reason": ""
 	}
