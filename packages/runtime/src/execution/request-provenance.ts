@@ -109,6 +109,43 @@ export const carryLiftedLabel = <A extends object>(from: object, to: A): A => {
   return to
 }
 
+const canonicalArray = (items: readonly unknown[], seen: WeakSet<object>): string =>
+  `[${items.map((item) => canonicalJson(item, seen) ?? "null").join(",")}]`
+
+const canonicalObject = (record: Record<string, unknown>, seen: WeakSet<object>): string => {
+  const parts: string[] = []
+  for (const key of Object.keys(record).toSorted()) {
+    const desc = Object.getOwnPropertyDescriptor(record, key)
+    if (desc === undefined) {
+      continue
+    }
+    const encoded = canonicalJson(desc.value, seen)
+    if (encoded !== undefined) {
+      parts.push(`${JSON.stringify(key)}:${encoded}`)
+    }
+  }
+  return `{${parts.join(",")}}`
+}
+
+const canonicalJson = (value: unknown, seen = new WeakSet<object>()): string | undefined => {
+  const target =
+    Predicate.isObjectOrArray(value) && Predicate.isFunction((value as { toJSON?: unknown }).toJSON)
+      ? (value as { toJSON: () => unknown }).toJSON()
+      : value
+  if (!Predicate.isObjectOrArray(target)) {
+    return JSON.stringify(target)
+  }
+  if (seen.has(target)) {
+    throw new TypeError("Converting circular structure to JSON")
+  }
+  seen.add(target)
+  try {
+    return Array.isArray(target) ? canonicalArray(target, seen) : canonicalObject(target, seen)
+  } finally {
+    seen.delete(target)
+  }
+}
+
 const sourceKey = (source: unknown) => {
   if (source === AMBIGUOUS) {
     return "__AMBIGUOUS__"
@@ -117,7 +154,7 @@ const sourceKey = (source: unknown) => {
     return "__UNTRACKED__"
   }
   try {
-    return JSON.stringify(source) ?? ""
+    return canonicalJson(source) ?? ""
   } catch {
     return ""
   }
@@ -163,7 +200,7 @@ const sourceOfDetails = (details: unknown): unknown => {
 
 const detailsSignature = (details: unknown) => {
   try {
-    return JSON.stringify(details)
+    return canonicalJson(details)
   } catch {
     return undefined
   }
@@ -266,23 +303,162 @@ const currentDetailsIndex = (current: readonly RequestMessage[]) => {
   return byElement
 }
 
-const attachmentCounts = (current: readonly RequestMessage[]) => {
+interface AttachmentBucket {
+  readonly contextKey: string
+  readonly counts: Map<string, number>
+  total: number
+}
+
+interface AttachmentState {
+  readonly remaining: Map<string, number>
+  readonly buckets: readonly AttachmentBucket[]
+  readonly partBucket: WeakMap<object, AttachmentBucket>
+  readonly messageBucket: WeakMap<object, AttachmentBucket>
+}
+
+const decrement = (counts: Map<string, number>, key: string | undefined) => {
+  if (key === undefined) {
+    return
+  }
+  const count = counts.get(key) ?? 0
+  if (count > 0) {
+    counts.set(key, count - 1)
+  }
+}
+
+const messageContextKey = (item: Record<string, unknown>): string => {
+  if (!Array.isArray(item.content)) {
+    return ""
+  }
+  const summary: Record<string, unknown> = {
+    role: item.role,
+    nonImageParts: item.content.filter((part) => imageKey(part) === undefined),
+    ...(item.role === "tool"
+      ? {
+          tool_call_id: item.tool_call_id ?? null,
+          name: item.name ?? null,
+          tool_status: item.tool_status ?? null,
+        }
+      : {}),
+  }
+  try {
+    return canonicalJson(summary) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentState => {
   const remaining = new Map<string, number>()
+  const buckets: AttachmentBucket[] = []
+  const partBucket = new WeakMap<object, AttachmentBucket>()
+  const messageBucket = new WeakMap<object, AttachmentBucket>()
   for (const message of current) {
     if ((message.role !== "user" && message.role !== "tool") || !Array.isArray(message.content)) {
       continue
     }
+    const counts = new Map<string, number>()
+    let total = 0
+    const bucket: AttachmentBucket = { contextKey: messageContextKey(message), counts, total: 0 }
     for (const part of message.content) {
       if (!Predicate.isObject(part) || !attachmentParts.has(part)) {
         continue
       }
+      partBucket.set(part, bucket)
       const key = imageKey(part)
       if (key !== undefined) {
+        counts.set(key, (counts.get(key) ?? 0) + 1)
         remaining.set(key, (remaining.get(key) ?? 0) + 1)
+        total += 1
       }
     }
+    if (total > 0) {
+      bucket.total = total
+      buckets.push(bucket)
+      messageBucket.set(message, bucket)
+    }
   }
-  return remaining
+  return { remaining, buckets, partBucket, messageBucket }
+}
+
+const matchesBucket = (
+  content: readonly unknown[],
+  bucket: AttachmentBucket,
+  msgIndex: number,
+  isMarked: (msgIndex: number, partIndex: number) => boolean,
+) => {
+  for (const [partIndex, part] of content.entries()) {
+    if (isMarked(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
+      return true
+    }
+  }
+  return false
+}
+
+const consumeBucket = (
+  msgIndex: number,
+  content: readonly unknown[],
+  bucket: AttachmentBucket,
+  isMarked: (msgIndex: number, partIndex: number) => boolean,
+  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+) => {
+  for (const [partIndex, part] of content.entries()) {
+    if (isMarked(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
+      mark(msgIndex, partIndex, key, bucket)
+    }
+  }
+}
+
+const matchByMessageIdentity = (
+  returned: readonly unknown[],
+  messageBucket: WeakMap<object, AttachmentBucket>,
+  isMarked: (msgIndex: number, partIndex: number) => boolean,
+  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+) => {
+  for (const [msgIndex, item] of returned.entries()) {
+    if (!Predicate.isObject(item) || !Array.isArray(item.content)) {
+      continue
+    }
+    const bucket = messageBucket.get(item)
+    if (bucket !== undefined && bucket.total > 0) {
+      consumeBucket(msgIndex, item.content, bucket, isMarked, mark)
+    }
+  }
+}
+
+const matchByMessageContext = (
+  returned: readonly unknown[],
+  state: AttachmentState,
+  isMarked: (msgIndex: number, partIndex: number) => boolean,
+  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+) => {
+  for (const [msgIndex, item] of returned.entries()) {
+    if (!Predicate.isObject(item) || (item.role !== "user" && item.role !== "tool") || !Array.isArray(item.content)) {
+      continue
+    }
+    if (state.messageBucket.has(item)) {
+      continue
+    }
+    const { content } = item
+    const contextKey = messageContextKey(item)
+    const bucket = state.buckets.find(
+      (candidate) =>
+        candidate.total > 0 &&
+        candidate.contextKey === contextKey &&
+        matchesBucket(content, candidate, msgIndex, isMarked),
+    )
+    if (bucket !== undefined) {
+      consumeBucket(msgIndex, content, bucket, isMarked, mark)
+    }
+  }
 }
 
 export interface CapturedProvenance {
@@ -306,36 +482,40 @@ const forEachAttachmentCandidate = (
 }
 
 const capturedAttachments = (returned: readonly unknown[], current: readonly RequestMessage[]) => {
-  const remaining = attachmentCounts(current)
+  const state = buildAttachmentState(current)
   const attachmentsByMsg: (Set<number> | undefined)[] = returned.map(() => undefined)
-  const record = (msgIndex: number, partIndex: number, key: string | undefined) => {
+  const isMarked = (msgIndex: number, partIndex: number) => attachmentsByMsg[msgIndex]?.has(partIndex) ?? false
+  const mark = (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => {
     const existing = attachmentsByMsg[msgIndex]
     if (existing === undefined) {
       attachmentsByMsg[msgIndex] = new Set([partIndex])
     } else {
       existing.add(partIndex)
     }
-    if (key !== undefined) {
-      const count = remaining.get(key) ?? 0
-      if (count > 0) {
-        remaining.set(key, count - 1)
-      }
+    decrement(state.remaining, key)
+    if (bucket !== undefined && key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
+      decrement(bucket.counts, key)
+      bucket.total -= 1
     }
   }
   // Pass 1: preserve direct object identity on surviving stored attachments.
   forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
     if (Predicate.isObject(part) && attachmentParts.has(part)) {
-      record(msgIndex, partIndex, imageKey(part))
+      mark(msgIndex, partIndex, imageKey(part), state.partBucket.get(part))
     }
   })
+  // Pass 1.25: match surviving message objects before falling back to cloned context.
+  matchByMessageIdentity(returned, state.messageBucket, isMarked, mark)
+  // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
+  matchByMessageContext(returned, state, isMarked, mark)
   // Pass 2: match copied attachment parts by image payload up to the remaining stored multiset count.
   forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
-    if (attachmentsByMsg[msgIndex]?.has(partIndex)) {
+    if (isMarked(msgIndex, partIndex)) {
       return
     }
     const key = imageKey(part)
-    if (key !== undefined && (remaining.get(key) ?? 0) > 0) {
-      record(msgIndex, partIndex, key)
+    if (key !== undefined && (state.remaining.get(key) ?? 0) > 0) {
+      mark(msgIndex, partIndex, key)
     }
   })
   return attachmentsByMsg

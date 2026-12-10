@@ -892,4 +892,189 @@ describe("model fallbacks", () => {
       )
     },
   )
+
+  it.effect("preserves key-reordered reasoning_details provenance across primary stripping and backup fallback", () => {
+    const backupDetail = { type: "text" as const, data: "backup-key-order-sig" }
+    const reorderHook = defineHook({
+      id: "reorder_reasoning_keys",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) =>
+          row.role === "assistant" && Array.isArray(row.reasoning_details)
+            ? {
+                ...row,
+                reasoning_details: row.reasoning_details.map((item) => ({
+                  data: item.data,
+                  type: item.type,
+                  ...(item.id === undefined ? {} : { id: item.id }),
+                  ...(item.text === undefined ? {} : { text: item.text }),
+                  ...(item.format === undefined ? {} : { format: item.format }),
+                })),
+              }
+            : structuredClone(row),
+        ),
+    })
+    const primary = new ScriptedProvider([{ reject: new ProviderError("primary failed", "auth_error") }])
+    const backup = new ScriptedProvider([winner])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* appendMessages(id, [
+        {
+          role: "assistant",
+          content: "backup turn",
+          reasoning_details: JSON.stringify([backupDetail]),
+          metadata: { reasoning_source: { definition: "backup", model: "backup-id" } },
+        },
+      ])
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      const [primaryReq] = primary.requests
+      const [backupReq] = backup.requests
+      expect.assert(primaryReq && backupReq)
+      const primaryAssistant = primaryReq.messages.find((m) => m.role === "assistant")
+      const backupAssistant = backupReq.messages.find((m) => m.role === "assistant")
+      expect.assert(primaryAssistant && backupAssistant)
+      expect(primaryAssistant).not.toHaveProperty("reasoningDetails")
+      expect(backupAssistant).toMatchObject({ reasoningDetails: [backupDetail] })
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider: primary,
+          model: { model: "primary-id", fallbacks: ["backup"] },
+          models: [defineModel({ name: "backup", model: "backup-id", provider: backup.factory })],
+          hooks: [reorderHook],
+          prompt: { hooks: [reorderHook.id], includeChat: true },
+        }),
+      ),
+    )
+  })
+
+  it.effect("keeps hook image prepended with identical bytes to a cloned stored attachment on blind models", () => {
+    const prependedAndClonedHook = defineHook({
+      id: "prepend_identical_image_and_clone",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) => [
+        {
+          role: "user" as const,
+          content: [
+            { type: "text" as const, text: "hook injected identical bytes" },
+            { type: "image" as const, mediaType: png.mimeType, data: png.data },
+          ],
+        },
+        ...structuredClone(rows),
+      ],
+    })
+    const seenFor = (withFallback: boolean) =>
+      Effect.gen(function* () {
+        const provider = new ScriptedProvider([winner])
+        const models = withFallback
+          ? [
+              defineModel({
+                name: "vision",
+                model: "vision",
+                provider: provider.factory,
+                capabilities: { supportsImages: true },
+              }),
+            ]
+          : []
+        return yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const state = yield* stateAtRest(id)
+          yield* Effect.promise(() =>
+            state.writeFile(
+              "/photo.png",
+              Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+              png.mimeType,
+            ),
+          )
+          const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+          yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+          yield* sendMessage(id, "inspect", { retries: 0 })
+          return provider.requests[0]
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider,
+              model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+              models,
+              hooks: [prependedAndClonedHook],
+              prompt: { hooks: [prependedAndClonedHook.id], includeChat: true },
+            }),
+          ),
+        )
+      })
+    return Effect.gen(function* () {
+      const solo = yield* seenFor(false)
+      const paired = yield* seenFor(true)
+      expect.assert(solo && paired)
+      expect(paired.messages).toEqual(solo.messages)
+      const userMessages = solo.messages.filter((m) => m.role === "user")
+      // Index 0 is the hook's prepended message (image kept), index 1 is the cloned stored attachment (image stripped).
+      expect(userMessages[0]?.content).toEqual([
+        { type: "text", text: "hook injected identical bytes" },
+        { type: "image", mediaType: png.mimeType, data: png.data },
+      ])
+      expect(userMessages[1]?.content).toBe("stored photo\n[Attachment photo.png (image/png) at /photo.png]")
+    })
+  })
+
+  it.effect("isolates Map and Set providerOptions containing non-cloneable leaves from observe mutations", () => {
+    const customFn = () => "ok"
+    const captured: ProviderRequest[] = []
+    const customProvider: LLMProviderInterface = {
+      name: "custom",
+      specificationVersion: "1",
+      async generate() {
+        throw new Error("unused")
+      },
+      async stream(req) {
+        captured.push(req)
+        return (async function* () {
+          yield { type: "content-delta" as const, delta: "ok" }
+          yield {
+            type: "finish" as const,
+            finishReason: "stop" as const,
+            usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+          }
+        })()
+      },
+    }
+    const adapters = new Map<string, () => string>([["adapter", customFn]])
+    const transforms = new Set<() => string>([customFn])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", {
+        retries: 0,
+        observe: (event) =>
+          Effect.sync(() => {
+            if (event.type === "request") {
+              const opts = event.request.providerOptions as
+                | { adapters?: Map<string, () => string>; transforms?: Set<() => string> }
+                | undefined
+              opts?.adapters?.clear()
+              opts?.transforms?.clear()
+            }
+          }),
+      })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      expect(captured).toHaveLength(1)
+      const dispatched = captured[0]?.providerOptions as
+        | { adapters?: Map<string, () => string>; transforms?: Set<() => string> }
+        | undefined
+      expect(dispatched?.adapters).toBeInstanceOf(Map)
+      expect(dispatched?.adapters?.get("adapter")).toBe(customFn)
+      expect(dispatched?.transforms).toBeInstanceOf(Set)
+      expect(dispatched?.transforms?.has(customFn)).toBe(true)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider: new ScriptedProvider([]),
+          model: {
+            provider: () => customProvider,
+            providerOptions: { adapters, transforms },
+          },
+        }),
+      ),
+    )
+  })
 })

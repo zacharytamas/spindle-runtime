@@ -1,19 +1,21 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook, defineModel, defineTool } from "@standardagents/spec"
 import type { FetchLike, ProviderRequest } from "@standardagents/spec"
-import { Effect, Fiber, FileSystem, Result } from "effect"
+import { Context, Effect, Fiber, FileSystem, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { PlatformLive, processId } from "#platform"
+import { PlatformLive, processId, SqliteLive } from "#platform"
 import * as assembly from "#runtime/execution/assemble.ts"
 import { estimateRequestTokens } from "#runtime/execution/model-call.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
+import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { external } from "#runtime/store/model.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -22,7 +24,7 @@ import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test
 import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
-import { storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { inMemory, storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const send = (options: ExecutionOptions = {}) =>
   Effect.gen(function* () {
@@ -600,4 +602,229 @@ describe("request provider options", () => {
       })
     },
   )
+
+  it.effect("keeps ThreadStore.classify atomic against concurrent writes to settings_json and classified", () =>
+    withDatabaseFile((filename) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const s1 = "atomic-classify-secret-1"
+          let targetId = ""
+          let intercept = false
+          let interleaveAttempted = false
+          let interleaveBlocked = false
+
+          const connB = yield* Layer.build(Layer.fresh(SqliteLive({ filename })))
+          const sqlB = Context.get(connB, SqlClient)
+
+          const wrappedSqlite = Layer.effect(
+            SqlClient,
+            Effect.map(
+              SqlClient,
+              (base) =>
+                new Proxy(base, {
+                  apply(target, thisArg, argArray) {
+                    const [first] = argArray
+                    const text = Array.isArray(first) ? first.join("?").trim() : ""
+                    const proceed = Reflect.apply(target, thisArg, argArray) as Effect.Effect<unknown, SqlError>
+                    if (!intercept || !text.includes("SELECT r.id, r.classified, r.settings_json")) {
+                      return proceed
+                    }
+                    return proceed.pipe(
+                      Effect.tap(() =>
+                        Effect.gen(function* () {
+                          interleaveAttempted = true
+                          const attempt = yield* Effect.result(
+                            sqlB`UPDATE threads SET settings_json = ${JSON.stringify({ stepCap: 7 })} WHERE id = ${targetId}`,
+                          )
+                          if (Result.isFailure(attempt)) {
+                            interleaveBlocked = true
+                          }
+                        }),
+                      ),
+                    )
+                  },
+                }),
+            ),
+          ).pipe(Layer.provide(Layer.fresh(SqliteLive({ filename }))))
+
+          const storesA = Layer.fresh(settingsStores(filename).pipe(Layer.provideMerge(wrappedSqlite)))
+          yield* Effect.gen(function* () {
+            const threads = yield* ThreadStore
+            const sql = yield* SqlClient
+            const thread = yield* threads.createThread({ agentId: "assistant" })
+            targetId = thread.id
+            yield* sqlB.unsafe("PRAGMA busy_timeout = 0")
+            yield* sql`UPDATE threads SET settings_json = ${JSON.stringify({
+              stepCap: 2,
+              providerOptions: { note: s1 },
+            })} WHERE id = ${thread.id}`
+            intercept = true
+            yield* threads.classify(thread.id, new Set([s1]))
+            intercept = false
+            const [row] = yield* sql<{
+              settings_json: string | null
+            }>`SELECT settings_json FROM threads WHERE id = ${thread.id}`
+            expect(interleaveAttempted).toBe(true)
+            expect(interleaveBlocked).toBe(true)
+            expect.assert(row?.settings_json)
+            expect(JSON.parse(row.settings_json)).toMatchObject({
+              stepCap: 2,
+              providerOptions: { note: "[redacted]" },
+            })
+            expect(yield* threads.classified(thread.id)).toContain(s1)
+          }).pipe(Effect.provide(storesA))
+        }),
+      ),
+    ),
+  )
+
+  it.effect("persists and redacts post-admission discovered secrets even when aborted", () => {
+    const abortInClassifySecret = "abort-classify-secret-9"
+    const abortMidDiscoverySecret = "abort-mid-discovery-secret-9"
+    const enteredClassify = gate()
+    const allowClassify = gate()
+    const enteredLookup = gate()
+
+    const secretToolOne = defineTool({
+      description: "First tool",
+      variables: [
+        {
+          name: "ABORT_MID_DISCOVERY_SECRET",
+          required: true,
+          type: "secret",
+          description: "Learned before interruption",
+        },
+      ],
+      executionMode: "provider",
+      execute: async () => ok("unused"),
+    })
+    const waitToolTwo = defineTool({
+      description: "Second tool",
+      variables: [{ name: "WAIT_TOOL_VAR", required: false, type: "text", description: "Waits for abort" }],
+      executionMode: "provider",
+      execute: async () => ok("unused"),
+    })
+    const classifyTool = defineTool({
+      description: "Classify tool",
+      variables: [{ name: "ABORT_CLASSIFY_SECRET", required: true, type: "secret", description: "Dynamic secret" }],
+      executionMode: "provider",
+      execute: async () => ok("unused"),
+    })
+
+    const classifyProvider = Object.assign(new ScriptedProvider([reply]), {
+      getTools: () => ({ search: classifyTool }),
+    })
+    const discoveryProvider = Object.assign(new ScriptedProvider([reply]), {
+      getTools: () => ({ one: secretToolOne, two: waitToolTwo }),
+    })
+
+    return Effect.gen(function* () {
+      // (a) Abort while ThreadStore.classify is blocked persists classified secret and scrubs settings_json.
+      const blockedClassifyStores = Layer.provideMerge(
+        Layer.effect(
+          ThreadStore,
+          ThreadStore.use((store) =>
+            Effect.succeed({
+              ...store,
+              classify: (threadId, values) =>
+                Effect.gen(function* () {
+                  enteredClassify.release()
+                  yield* Effect.promise(() => allowClassify.opened)
+                  return yield* store.classify(threadId, values)
+                }),
+            }),
+          ),
+        ),
+        inMemory,
+      )
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const run = yield* Effect.forkChild(
+          sendMessage(id, "go", {
+            retries: 0,
+            providerOptions: { note: abortInClassifySecret },
+            responseFormat: { type: "json", schema: { type: "object", description: abortInClassifySecret } },
+          }),
+        )
+        yield* Effect.raceFirst(
+          Effect.promise(() => enteredClassify.opened),
+          Fiber.join(run),
+        )
+        yield* (yield* ThreadSupervisor).abort(id)
+        allowClassify.release()
+        yield* Fiber.join(run)
+        const sql = yield* SqlClient
+        const [row] = yield* sql<{ settings_json: string | null }>`SELECT settings_json FROM threads WHERE id = ${id}`
+        expect.assert(row?.settings_json)
+        expect(row.settings_json).not.toContain(abortInClassifySecret)
+        expect(JSON.parse(row.settings_json)).toMatchObject({
+          providerOptions: { note: "[redacted]" },
+          responseFormat: { type: "json", schema: { description: "[redacted]" } },
+        })
+        expect(yield* (yield* ThreadStore).classified(id)).toContain(abortInClassifySecret)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: classifyProvider,
+              model: { providerTools: ["search"], capabilities: { supportsJsonMode: true } },
+            },
+            { instanceEnv: { ABORT_CLASSIFY_SECRET: abortInClassifySecret }, stores: blockedClassifyStores },
+          ),
+        ),
+      )
+
+      // (b) Abort mid-discovery after tool one learned a secret still persists it and scrubs settings_json.
+      const blockedLookupStores = Layer.provideMerge(
+        Layer.effect(
+          ThreadStore,
+          ThreadStore.use((store) =>
+            Effect.succeed({
+              ...store,
+              getEnv: (threadId, name, origin) =>
+                name === "WAIT_TOOL_VAR"
+                  ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                  : store.getEnv(threadId, name, origin),
+            }),
+          ),
+        ),
+        inMemory,
+      )
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const run = yield* Effect.forkChild(
+          sendMessage(id, "go", {
+            retries: 0,
+            providerOptions: { note: abortMidDiscoverySecret },
+            responseFormat: { type: "json", schema: { type: "object", description: abortMidDiscoverySecret } },
+          }),
+        )
+        yield* Effect.raceFirst(
+          Effect.promise(() => enteredLookup.opened),
+          Fiber.join(run),
+        )
+        yield* (yield* ThreadSupervisor).abort(id)
+        yield* Fiber.join(run)
+        const sql = yield* SqlClient
+        const [row] = yield* sql<{ settings_json: string | null }>`SELECT settings_json FROM threads WHERE id = ${id}`
+        expect.assert(row?.settings_json)
+        expect(row.settings_json).not.toContain(abortMidDiscoverySecret)
+        expect(JSON.parse(row.settings_json)).toMatchObject({
+          providerOptions: { note: "[redacted]" },
+          responseFormat: { type: "json", schema: { description: "[redacted]" } },
+        })
+        expect(yield* (yield* ThreadStore).classified(id)).toContain(abortMidDiscoverySecret)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: discoveryProvider,
+              model: { providerTools: ["one", "two"], capabilities: { supportsJsonMode: true } },
+            },
+            { instanceEnv: { ABORT_MID_DISCOVERY_SECRET: abortMidDiscoverySecret }, stores: blockedLookupStores },
+          ),
+        ),
+      )
+    })
+  })
 })

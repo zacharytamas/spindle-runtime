@@ -6,7 +6,7 @@ import type {
   ProviderTool,
   ProviderUsage,
 } from "@standardagents/spec"
-import { Context, Effect, Predicate } from "effect"
+import { Cause, Context, Effect, Exit, Option, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure } from "#runtime/execution/call.ts"
@@ -421,6 +421,7 @@ const durableAttempts = (thread: ThreadScope, model: Model, candidateIndex: numb
           return undefined
         }
         let settled = false
+        let settledResponse: ModelResponse | undefined
         return {
           settled: () => settled,
           settle: (attempt, response) =>
@@ -428,7 +429,10 @@ const durableAttempts = (thread: ThreadScope, model: Model, candidateIndex: numb
               if (settled) {
                 return Effect.void
               }
-              const update = { ...settlement(attempt, response, model), threadId, secrets }
+              if (response !== undefined) {
+                settledResponse = response
+              }
+              const update = { ...settlement(attempt, response ?? settledResponse, model), threadId, secrets }
               return reported("settlement")(
                 store.settleAttempt(id, update).pipe(
                   Effect.tap(() =>
@@ -448,6 +452,40 @@ const durableAttempts = (thread: ThreadScope, model: Model, candidateIndex: numb
 
 export type CandidateContext<R> = Omit<CallContext<R>, "provider" | "streaming" | "attempts" | "toolChoice">
 
+// Persists secrets added to thread.secrets during setup even if a soft failure or interrupt unwinds the region.
+export const persistDiscoveredSecrets = <A, E, R>(
+  thread: ThreadScope,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R> =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const before = new Set(thread.secrets.values)
+      const exit = yield* Effect.exit(restore(effect))
+      const added = new Set<string>()
+      for (const value of thread.secrets.values) {
+        if (!before.has(value)) {
+          added.add(value)
+        }
+      }
+      if (added.size > 0) {
+        const classifyExit = yield* Effect.exit(
+          Context.get(thread.services, ThreadStore).classify(thread.thread.id, added),
+        )
+        if (Exit.isFailure(classifyExit)) {
+          if (Exit.isSuccess(exit)) {
+            return yield* Effect.failCause(classifyExit.cause)
+          }
+          const error = Option.getOrUndefined(Cause.findErrorOption(classifyExit.cause))
+          if (error !== undefined && !Cause.hasInterrupts(exit.cause)) {
+            return yield* error
+          }
+          yield* Effect.logWarning(`Persisting newly classified secrets failed: ${describeCause(classifyExit.cause)}`)
+        }
+      }
+      return Exit.isSuccess(exit) ? exit.value : yield* Effect.failCause(exit.cause)
+    }),
+  )
+
 // One candidate's provider, provider tools, and request. Any refusal here moves on to the next candidate.
 const prepareCandidate = Effect.fnUntraced(function* (
   side: SideScope,
@@ -460,22 +498,14 @@ const prepareCandidate = Effect.fnUntraced(function* (
   if (precheck !== undefined) {
     return yield* refuse(precheck)
   }
-  const before = new Set(thread.secrets.values)
-  const persistNewSecrets = Effect.suspend(() => {
-    const added = new Set<string>()
-    for (const value of thread.secrets.values) {
-      if (!before.has(value)) {
-        added.add(value)
-      }
-    }
-    return added.size === 0 ? Effect.void : Context.get(thread.services, ThreadStore).classify(thread.thread.id, added)
-  })
-  const { provider, tools } = yield* Effect.gen(function* () {
-    const provider = yield* side.providerOf(turn.model)
-    const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
-    return { provider, tools }
-  }).pipe(Effect.tapError(() => persistNewSecrets))
-  yield* persistNewSecrets
+  const { provider, tools } = yield* persistDiscoveredSecrets(
+    thread,
+    Effect.gen(function* () {
+      const provider = yield* side.providerOf(turn.model)
+      const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
+      return { provider, tools }
+    }),
+  )
   const request = yield* projectRequest(turn, options, canonical, turn.model, tools)
   if (thread.secrets.values.size > 0) {
     const redact = redactor(thread.secrets.values)
@@ -493,6 +523,43 @@ const prepareCandidate = Effect.fnUntraced(function* (
   return { provider, request }
 })
 
+const clonePlain = <A extends object>(value: A, seen: WeakMap<object, unknown>): A => {
+  const copy: Record<string, unknown> = Object.getPrototypeOf(value) === null ? Object.create(null) : {}
+  seen.set(value, copy)
+  for (const key of Object.keys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key)
+    if (desc !== undefined) {
+      Object.defineProperty(copy, key, {
+        value: safeClone(desc.value, seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return copy as A
+}
+
+const cloneCollection = <A extends object>(value: A, seen: WeakMap<object, unknown>): A | undefined => {
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>()
+    seen.set(value, copy)
+    for (const [key, entry] of value.entries()) {
+      copy.set(safeClone(key, seen), safeClone(entry, seen))
+    }
+    return copy as A
+  }
+  if (value instanceof Set) {
+    const copy = new Set<unknown>()
+    seen.set(value, copy)
+    for (const entry of value.values()) {
+      copy.add(safeClone(entry, seen))
+    }
+    return copy as A
+  }
+  return undefined
+}
+
 const safeClone = <A>(value: A, seen = new WeakMap<object, unknown>()): A => {
   if (typeof value !== "object" || value === null) {
     return value
@@ -508,21 +575,12 @@ const safeClone = <A>(value: A, seen = new WeakMap<object, unknown>()): A => {
     }
     return copy as A
   }
+  const collection = cloneCollection(value, seen)
+  if (collection !== undefined) {
+    return collection
+  }
   if (isPlain(value)) {
-    const copy: Record<string, unknown> = {}
-    seen.set(value, copy)
-    for (const key of Object.keys(value)) {
-      const desc = Object.getOwnPropertyDescriptor(value, key)
-      if (desc !== undefined) {
-        Object.defineProperty(copy, key, {
-          value: safeClone(desc.value, seen),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
-      }
-    }
-    return copy as A
+    return clonePlain(value, seen)
   }
   try {
     const cloned = structuredClone(value)

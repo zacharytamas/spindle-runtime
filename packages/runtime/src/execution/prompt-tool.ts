@@ -17,7 +17,7 @@ import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
 import { openDraft } from "#runtime/execution/live.ts"
 import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
-import { callCandidates, staticCapabilityProblem } from "#runtime/execution/model-call.ts"
+import { callCandidates, persistDiscoveredSecrets, staticCapabilityProblem } from "#runtime/execution/model-call.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
@@ -41,7 +41,6 @@ import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { HistoryRow } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
-import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 export const MaxPromptDepth = Context.Reference<number>("spindle/MaxPromptDepth", { defaultValue: () => 8 })
 
@@ -218,7 +217,10 @@ export const promptRunner = (
       }
       const callback = new Callback(inherited)
       const work = Effect.gen(function* () {
-        const { turn, secrets } = yield* preparePromptTool(owner, prompt, outer.secrets, entry?.env)
+        const { turn, secrets } = yield* persistDiscoveredSecrets(
+          outer,
+          preparePromptTool(owner, prompt, outer.secrets, entry?.env),
+        )
         const parsed = yield* validatedArguments(prompt, args)
         const attachments = yield* attachmentRefs(outer.thread.id, outer.delivery.origin, entry, parsed ?? args)
         const { rows } = yield* outer.history.read
@@ -390,20 +392,7 @@ export const prepareSide = Effect.fnUntraced(function* (
   const candidates = yield* modelChain(turn.model, (definition): definition is PromptSideValue["model"] =>
     isLoaded(definition, "model"),
   )
-  const before = new Set(secrets.values)
-  const persistNewSecrets = Effect.suspend(() => {
-    const added = new Set<string>()
-    for (const value of secrets.values) {
-      if (!before.has(value)) {
-        added.add(value)
-      }
-    }
-    return added.size === 0 ? Effect.void : Context.get(thread.services, ThreadStore).classify(thread.thread.id, added)
-  })
-  yield* firstViable(turn, candidates, providerOf, options, initialFailures).pipe(
-    Effect.tapError(() => persistNewSecrets),
-  )
-  yield* persistNewSecrets
+  yield* persistDiscoveredSecrets(thread, firstViable(turn, candidates, providerOf, options, initialFailures))
   const scope = {
     turn,
     write,

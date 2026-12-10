@@ -3,6 +3,7 @@ import { defineModel } from "@standardagents/spec"
 import type { ProviderUsage } from "@standardagents/spec"
 import { Clock, Effect, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
+import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { CurrentTransformer } from "effect/sql/Statement"
 import type { Transformer } from "effect/sql/Statement"
 import { gate } from "#conformance/scenarios/harness.ts"
@@ -620,5 +621,50 @@ describe("model call store", () => {
       const rows = yield* (yield* SqlClient)<{ status: string }>`SELECT status FROM model_calls WHERE thread_id = ${id}`
       expect(rows).toEqual([{ status: "error" }])
     }).pipe(Effect.provide(makeLayer({ provider })), Effect.provideService(LiveFrames, sink))
+  })
+
+  it.effect("retains providerTools across settlement retry when the first settleAttempt fails", () => {
+    const remoteTool = { name: "web_search", id: "remote-retry-1", status: "completed" as const }
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "provider-tool-done", tool: remoteTool },
+          { type: "finish", finishReason: "error", usage: { promptTokens: 5, completionTokens: 2, totalTokens: 7 } },
+        ],
+      },
+    ])
+    let failedOnce = false
+    const stores = Layer.provideMerge(
+      Layer.effect(
+        ModelCallStore,
+        ModelCallStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            settleAttempt: (callId, update) => {
+              if (!failedOnce) {
+                failedOnce = true
+                return Effect.fail(new SqlError({ reason: new UnknownError({ cause: "transient settle failure" }) }))
+              }
+              return store.settleAttempt(callId, update)
+            },
+          }),
+        ),
+      ),
+      inMemory,
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "failed", steps: 0 })
+      expect(failedOnce).toBe(true)
+      expect(yield* (yield* ModelCallStore).listByThread(id)).toMatchObject([
+        {
+          status: "error",
+          finishReason: "error",
+          providerToolsCount: 1,
+          providerTools: [remoteTool],
+        },
+      ])
+    }).pipe(Effect.provide(makeLayer({ provider }, { stores })))
   })
 })
