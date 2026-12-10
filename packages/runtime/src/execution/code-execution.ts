@@ -1,6 +1,7 @@
 import type { CodeExecution, CodeExecutionResult, ThreadState } from "@standardagents/spec"
-import { Function, Predicate } from "effect"
+import { Effect, Function, Latch, Predicate } from "effect"
 import { lazyCodeWorker } from "#platform"
+import { onChainAbort } from "#runtime/execution/abort-link.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import { openHostBridge } from "#runtime/execution/code-host.ts"
 import type { HostBridge } from "#runtime/execution/code-host.ts"
@@ -19,8 +20,10 @@ import type {
   RunReply,
   RunRequest,
 } from "#runtime/execution/code-protocol.ts"
+import type { Quiescing } from "#runtime/execution/deletion.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { InvalidArguments, SerializationError } from "#runtime/store/model.ts"
+import type { Chain } from "#runtime/store/model.ts"
 import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 const OPTION_KEYS = new Set([
@@ -238,34 +241,80 @@ const terminated = (message: string): RunReply => ({
   error: { name: "TerminatedError", message },
 })
 
-export interface CodeRuns {
+export interface CodeRuns extends Quiescing {
   readonly pool: () => Promise<CodeWorkerPool>
-  // Registers a live run's terminate until the run settles.
-  readonly track: (stop: (reason: string) => void) => () => void
+  // Registers a live run's terminate under its thread. The result, called once as the run settles, keeps the run in
+  // its thread's quiescence until freed, its Worker's slot, resolves.
+  readonly track: (threadId: string, stop: (reason: string) => void) => (freed?: Promise<void>) => void
   readonly closed: () => boolean
+  // Whether a deletion has marked the thread, so a run it starts later stops before it starts.
+  readonly deleting: (threadId: string) => boolean
   readonly dispose: () => void
 }
 
+interface Tracked {
+  readonly stop: (reason: string) => void
+  readonly freed: Latch.Latch
+}
+
 // Rules 19 and 20: a supervisor's live runs and its Worker pool, which loads with the first run. Disposing ends every
-// run and every Worker.
+// run and every Worker. Quiescing a set of threads stops their runs and waits until each has settled and its Worker
+// has left its slot; the threads stay marked, so a deadline that ends the wait leaves a retry the same runs.
 export const makeCodeRuns = (): CodeRuns => {
   let pool: Promise<CodeWorkerPool> | undefined
   let closed = false
-  const live = new Set<(reason: string) => void>()
+  const live = new Map<string, Set<Tracked>>()
+  // shortcut: a deleted thread's id stays here for the supervisor's life, a few bytes per deletion; prune it on purge
+  // if a long-lived server deletes millions of threads.
+  const deleting = new Set<string>()
+  const stopAll = (entries: Iterable<Tracked>, reason: string) => {
+    for (const entry of [...entries]) {
+      entry.stop(reason)
+    }
+  }
   return {
     pool: () => {
       pool ??= lazyCodeWorker()
       return pool
     },
-    track: (stop) => {
-      live.add(stop)
-      return () => live.delete(stop)
+    track: (threadId, stop) => {
+      const entry: Tracked = { stop, freed: Latch.makeUnsafe() }
+      const entries = live.get(threadId) ?? new Set()
+      live.set(threadId, entries.add(entry))
+      const release = () => {
+        entries.delete(entry)
+        if (entries.size === 0 && live.get(threadId) === entries) {
+          live.delete(threadId)
+        }
+        entry.freed.openUnsafe()
+      }
+      return (freed) => {
+        if (freed === undefined) {
+          release()
+        } else {
+          void freed.then(release)
+        }
+      }
     },
     closed: () => closed,
+    deleting: (threadId) => deleting.has(threadId),
+    quiesce: (threadIds) =>
+      Effect.suspend(() => {
+        const waits: Effect.Effect<void>[] = []
+        for (const threadId of threadIds) {
+          deleting.add(threadId)
+          const entries = live.get(threadId)
+          if (entries) {
+            waits.push(...[...entries].map((entry) => entry.freed.await))
+            stopAll(entries, "The thread is being deleted")
+          }
+        }
+        return Effect.all(waits, { concurrency: "unbounded", discard: true })
+      }),
     dispose: () => {
       closed = true
-      for (const stop of [...live]) {
-        stop("Spindle is shutting down")
+      for (const entries of [...live.values()]) {
+        stopAll(entries, "Spindle is shutting down")
       }
       void pool?.then((ready) => ready.dispose(), Function.constVoid)
     },
@@ -273,26 +322,44 @@ export const makeCodeRuns = (): CodeRuns => {
 }
 
 // What ends a run that its caller did not stop: each callback whose lifetime bounds the handle that started it (a hook
-// call, the endpoint or tool callback around it, and a nested prompt's), and the execution it belongs to.
+// call, the endpoint or tool callback around it, and a nested prompt's), the execution it belongs to, the chain it was
+// reached through, and its thread's deletion.
 interface CodeOwner {
+  readonly threadId: string
   readonly callbacks: readonly (Callback | undefined)[]
   readonly signal?: AbortSignal | undefined
+  readonly chain?: Chain | undefined
 }
 
-const linkOwner = (owner: CodeOwner, stop: (reason: string) => void) => {
-  const unlinks: (() => void)[] = []
+const linkOwner = (owner: CodeOwner, stop: (reason: string) => void, link: (unlink: () => void) => void) => {
   for (const callback of owner.callbacks) {
     if (callback) {
-      unlinks.push(callback.onEnd(() => stop("The call that started this run ended")))
+      link(callback.onEnd(() => stop("The call that started this run ended")))
     }
+  }
+  if (owner.chain) {
+    link(onChainAbort(owner.chain, () => stop("A run this call was reached through was aborted")))
   }
   const { signal } = owner
   if (signal) {
     const abort = () => stop("The execution that started this run was aborted")
     signal.addEventListener("abort", abort, { once: true })
-    unlinks.push(() => signal.removeEventListener("abort", abort))
+    link(() => signal.removeEventListener("abort", abort))
   }
-  return unlinks
+}
+
+// Why a run must not start: checked before the pool's await and again after it.
+const refusal = (runs: CodeRuns, owner: CodeOwner) => {
+  if (runs.closed()) {
+    return "Spindle is shutting down"
+  }
+  if (runs.deleting(owner.threadId)) {
+    return "The thread is being deleted"
+  }
+  if (owner.signal?.aborted) {
+    return "The execution that started this run was aborted"
+  }
+  return undefined
 }
 
 // Rule 8: one settlement per run. A termination asked for before it wins over whatever the Worker replies.
@@ -308,6 +375,8 @@ const startRun = (
   let stopping: string | undefined
   let worker: CodeWorkerRun | undefined
   const unlinks: (() => void)[] = []
+  // Bound after terminate below, before anything can settle the run.
+  let untrack: (freed?: Promise<void>) => void = Function.constVoid
   const settle = (reply: RunReply) => {
     if (result !== undefined) {
       return
@@ -315,9 +384,10 @@ const startRun = (
     const final = stopping === undefined ? reply : terminated(stopping)
     host.close()
     result = { ...final, reports: [...host.reports], logs: [...host.logs], durationMs: performance.now() - started }
-    for (const unlink of unlinks) {
+    for (const unlink of unlinks.splice(0)) {
       unlink()
     }
+    untrack(worker?.freed)
     settled.resolve(result)
   }
   const terminate = (reason?: string) => {
@@ -332,14 +402,28 @@ const startRun = (
       worker.terminate()
     }
   }
-  unlinks.push(runs.track(terminate), ...linkOwner(owner, terminate))
-  if (runs.closed()) {
-    terminate("Spindle is shutting down")
+  // A listener that ends the run while it is linked settles it, so a later link is undone at once.
+  const addUnlink = (unlink: () => void) => {
+    if (result === undefined) {
+      unlinks.push(unlink)
+    } else {
+      unlink()
+    }
+  }
+  untrack = runs.track(owner.threadId, terminate)
+  linkOwner(owner, terminate, addUnlink)
+  const refused = refusal(runs, owner)
+  if (refused !== undefined) {
+    terminate(refused)
   }
   // The run starts after a pool's await, so a terminate in the same task stops it before any user code runs.
   const dispatch = async () => {
     try {
       const pool = await runs.pool()
+      const late = refusal(runs, owner)
+      if (late !== undefined) {
+        terminate(late)
+      }
       if (result === undefined) {
         worker = pool.start(request, settle, host.receive)
         if (worker === undefined) {

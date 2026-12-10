@@ -1121,6 +1121,8 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
     runCode: codeRunner(state.control.code, check, {
+      threadId: state.thread.id,
+      chain: state.authority?.chain ?? state.chain,
       callbacks: [state.call, state.callback, state.promptCallback],
       signal: state.execution?.run.signal,
     }),

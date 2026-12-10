@@ -47,13 +47,14 @@ export type Deletion<E> = <L = never>(
   options: DeletionOptions<L>,
 ) => Effect.Effect<readonly string[], E | L>
 
-// Rule 26: under the root's lock, the mark commits, then the set's local runs settle and its streams close. Rule 27: a
+// Rule 26: under the root's lock, the mark commits, then the set's local runs and code runs settle and its streams close. Rule 27: a
 // deletion then purges the set under the same lock. One deadline bounds the lock wait, the mark, both waits, and the
 // purge, and the marks stay when it passes (§10 item 8).
 export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
   flows: ReadonlyMap<string, Flow>,
+  codeRuns: Quiescing,
 ) => {
   const locked = makeDeletionLocks()
   const bounded = <A, E, R, L>(effect: Effect.Effect<A, E, R>, deadline: Deadline<L> | undefined) =>
@@ -75,9 +76,10 @@ export const deleteTree = (
       // Server rule 20: quiescence waits that end at or after the deadline answer late, keeping marks intact.
       // The final purge enforces the deadline inside its transaction before commit so a committed deletion never
       // turns into a timeout response (Client API §10 items 8-9).
+      const set = new Set(members)
       yield* bounded(
-        Effect.all([settleSet(flows, members), streams.quiesce(new Set(members))], {
-          concurrency: 2,
+        Effect.all([settleSet(flows, members), codeRuns.quiesce(set), streams.quiesce(set)], {
+          concurrency: 3,
           discard: true,
         }),
         deadline,

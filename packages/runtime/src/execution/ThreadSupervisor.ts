@@ -680,7 +680,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         })
 
       const terminate = terminateTree(runStore, live)
-      const { markForDeletion, deleteThread } = deleteTree(runStore, threadStore, flows)
+      const { markForDeletion, deleteThread } = deleteTree(runStore, threadStore, flows, codeRuns)
 
       const control = (threadId: string): ThreadControl => {
         tree.open(threadId)
