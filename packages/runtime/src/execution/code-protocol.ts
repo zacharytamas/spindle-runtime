@@ -100,6 +100,7 @@ export type WorkerMessage =
   | {
       readonly type: "console"
       readonly level: LogLevel
+      // Each transfer is a list of consecutive arguments: all of them in one, or one argument in each.
       readonly args: readonly Transfer[]
       readonly timestamp: number
     }

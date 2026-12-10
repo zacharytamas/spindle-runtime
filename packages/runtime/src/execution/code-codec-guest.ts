@@ -328,9 +328,10 @@ export const SANDBOX_CODEC = String.raw`(() => {
     return [name, message]
   }
   const format = (value) => { try { return toText(value) } catch { return "[unprintable]" } }
+  // Each encoded log part is a list of consecutive arguments: all of them, so shared references survive, or one.
   const encodeLogged = (value) => {
-    try { return encode(value, false) } catch {}
-    try { return encode(format(value), false) } catch { return encode("[unprintable]", false) }
+    try { return encode([value], false) } catch {}
+    try { return encode([format(value)], false) } catch { return encode(["[unprintable]"], false) }
   }
   return freeze({
     encode, decode, error: makeError,
@@ -342,7 +343,10 @@ export const SANDBOX_CODEC = String.raw`(() => {
         if (logged >= MAX_LOGS) return
         logged++
         const encoded = []
-        for (let i = 0; i < args.length; i++) push(encoded, encodeLogged(args[i]))
+        let whole
+        try { whole = encode(args, false) } catch {}
+        if (whole !== undefined) push(encoded, whole)
+        else for (let i = 0; i < args.length; i++) push(encoded, encodeLogged(args[i]))
         native(level, encoded)
       }
       return freeze({ log: method("log"), info: method("info"), warn: method("warn"), error: method("error"),

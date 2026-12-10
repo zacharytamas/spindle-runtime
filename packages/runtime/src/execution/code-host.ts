@@ -17,7 +17,7 @@ import type {
   WorkerMessage,
 } from "#runtime/execution/code-protocol.ts"
 import { HandleExpired, SerializationError } from "#runtime/store/model.ts"
-import { describeCause } from "#runtime/untrusted.ts"
+import { describeCause, everyIndex } from "#runtime/untrusted.ts"
 
 type Log = CodeExecutionResult["logs"][number]
 type Message<T extends WorkerMessage["type"]> = Extract<WorkerMessage, { type: T }>
@@ -261,14 +261,18 @@ export const openHostBridge = (): HostBridge => {
     }
   }
 
-  // Rule 18: a log past either limit is dropped without a word to the sandbox.
+  // Rule 18: a log past either limit is dropped without a word to the sandbox. Each part holds consecutive arguments.
   const onConsole = ({ level, args, timestamp }: Message<"console">) => {
     const size = args.reduce((total, arg) => total + transferBytes(arg), 0)
     if (logs.length >= MAX_LOGS || logBytes + size > MAX_LOG_BYTES) {
       return
     }
     try {
-      logs.push({ level, args: args.map((arg) => decode(arg)), timestamp })
+      const parts = args.map((arg) => decode(arg))
+      if (!everyIndex(parts, Array.isArray)) {
+        return
+      }
+      logs.push({ level, args: parts.flat(), timestamp })
       logBytes += size
     } catch {
       // A log the host cannot decode is dropped as one past the limits is.

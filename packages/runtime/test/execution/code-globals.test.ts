@@ -323,6 +323,20 @@ describe("runCode console", () => {
     30_000,
   )
 
+  it.effect("keeps shared references within one console call", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(`
+        const shared = { n: 1 }
+        console.log(shared, shared); console.log(shared, shared, Symbol("x"))
+        export default 0`)
+      expect(result.status, result.error?.message).toBe("success")
+      const [whole, fallback] = result.logs.map((log) => log.args)
+      expect(whole?.[0]).toStrictEqual({ n: 1 })
+      expect(whole?.[0]).toBe(whole?.[1])
+      expect(fallback).toEqual([{ n: 1 }, { n: 1 }, expect.any(String)])
+    }),
+  )
+
   it.effect("counts console bytes as UTF-8", () =>
     withCodeState(async (state) => {
       // Each log is 2.4 MB as UTF-8 and 1.6 MB as UTF-16.
