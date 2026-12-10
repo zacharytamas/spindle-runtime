@@ -1958,6 +1958,27 @@
     "text": "`supportsImages`: Defaults to `false`"
   },
   {
+    "page": "specification:models",
+    "section": "5.3 Default Capabilities",
+    "level": "MUST",
+    "lead": "When `capabilities` is not specified or a property is omitted:",
+    "text": "`supportsToolCalls`: Defaults to `true`"
+  },
+  {
+    "page": "specification:models",
+    "section": "5.3 Default Capabilities",
+    "level": "MUST",
+    "lead": "When `capabilities` is not specified or a property is omitted:",
+    "text": "`supportsStreaming`: Defaults to `true`"
+  },
+  {
+    "page": "specification:models",
+    "section": "5.3 Default Capabilities",
+    "level": "MUST",
+    "lead": "When `capabilities` is not specified or a property is omitted:",
+    "text": "`supportsJsonMode`: Defaults to `false`"
+  },
+  {
     "page": "specification:subagents",
     "section": "2.3 Aliases",
     "level": "MUST",

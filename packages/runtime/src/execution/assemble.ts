@@ -268,7 +268,7 @@ const toolGroupDefect = (messages: readonly ProviderMessage[]) => {
   return answered.size === ids.size ? undefined : "missing tool result at end of history"
 }
 
-const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
+export const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
   const part = (value: ContentPart) => projectPart(value, redact)
   const redactMessage = (message: ProviderMessage): ProviderMessage => {
     switch (message.role) {

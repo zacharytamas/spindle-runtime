@@ -210,6 +210,25 @@ describe("provider tool discovery", () => {
     })
   }
 
+  it.effect("redacts a secret that a provider tool's variable adds from the request it sends", () => {
+    const definition = tool(async () => ok("local handler was called"))
+    const provider = Object.assign(new ScriptedProvider([{ text: "done" }]), {
+      getTools: () => ({ search: definition }),
+    })
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* sendMessage(id, "token catalog-secret-123", { retries: 0 })
+      expect(JSON.stringify(provider.requests[0]?.messages)).toContain("token [redacted]")
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          { provider, model: { providerTools: ["search"] } },
+          { instanceEnv: { CATALOG_TOKEN: "catalog-secret-123" } },
+        ),
+      ),
+    )
+  })
+
   it.effect("rejects a server-executed result when the prompt forbids tools", () => {
     const execute = vi.fn<() => Promise<ReturnType<typeof ok>>>(async () => ok("local handler was called"))
     const provider = Object.assign(

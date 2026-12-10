@@ -2309,44 +2309,64 @@
 		"reason": ""
 	},
 	"specification:models:3e6f8c47": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > exhausts each candidate's retry budget on rate_limit in declaration order",
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > visits repeated and cyclic fallback references once while reaching a transitive winner"
+		],
 		"reason": ""
 	},
 	"specification:models:66258b26": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
-		"reason": "No test shows yet that a model definition with includedProviders loads. Spindle passes the preference to no provider, and routing across providers arrives with model fallbacks in M7."
+		"tests": [
+			"packages/runtime/test/execution/model-capabilities.test.ts > request provider options > merges three tiers and restores definition defaults with prompt provider.only false",
+			"packages/runtime/test/execution/model-capabilities.test.ts > request provider options > merges three tiers and restores definition defaults with prompt provider.only true"
+		],
+		"reason": ""
 	},
 	"specification:models:9e204221": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > uses static input rate when no cached rate exists",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > refuses a partial bill without an uncached input rate"
+		],
 		"reason": ""
 	},
 	"specification:models:31f8b939": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > uses static input rate when no cached rate exists",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > refuses a partial bill without a usable output rate"
+		],
 		"reason": ""
 	},
 	"specification:models:568a917b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > uses static cached and input rates with provider output",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > clamps cached tokens to the prompt count"
+		],
 		"reason": ""
 	},
 	"specification:models:57723af5": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
 			"packages/runtime/test/registry/validate-shapes.test.ts > validate shapes > rejects a model capability of the wrong type and accepts every capability with a legal value",
-			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference"
+			"packages/runtime/test/execution/image-context.test.ts > Images in requests > rule 26: absent capabilities sends only descriptions and preserves the stored reference",
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > uses generate, announces local tools before execution and records returned tools and images",
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > omits every tool field when supportsToolCalls is false",
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > refuses JSON by default and forwards its schema to a supportsJsonMode fallback",
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > dispatches a request at the exact context limit and falls back one token above it",
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > clamps a preexisting request limit without raising a smaller one"
 		],
-		"reason": "Spindle reads reasoningLevels and supportsImages. M7 handles the remaining model capabilities."
+		"reason": ""
 	},
 	"specification:models:d7549987": {
 		"status": "covered",
@@ -2357,27 +2377,40 @@
 		"reason": ""
 	},
 	"specification:models:53ae9744": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
-		"reason": "A prompt that lists a provider tool fails before its first request in milestone 1, and no test cites this row yet. Provider-executed tools arrive in M7."
+		"tests": [
+			"packages/runtime/test/execution/provider-tools.test.ts > provider tool discovery > discovers a model declaration by native model id, honors required and stores a redacted server result",
+			"packages/runtime/test/execution/provider-tools.test.ts > provider tool discovery > validates primary and transitive catalog declarations offline and still reports an unknown tool"
+		],
+		"reason": ""
 	},
 	"specification:models:5ff5f282": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > exhausts each candidate's retry budget on server_error in declaration order",
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > stops an in-flight primary without starting a fallback"
+		],
 		"reason": ""
 	},
 	"specification:models:d628ffe5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > exhausts each candidate's retry budget on timeout in declaration order",
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > advances immediately on auth_error and reports the final error without completing a step",
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > moves past missing primary credentials before issuing a request"
+		],
 		"reason": ""
 	},
 	"specification:models:76c78fc5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > exhausts each candidate's retry budget on rejected in declaration order",
+			"packages/runtime/test/execution/model-fallbacks.test.ts > model fallbacks > advances immediately on invalid_request and reports the final error without completing a step"
+		],
 		"reason": ""
 	},
 	"specification:models:6608e845": {
@@ -2390,21 +2423,32 @@
 		"reason": ""
 	},
 	"specification:models:6c863b89": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > accepts a zero provider bill before metadata and unit rates",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > uses distinct provider rates for uncached, cached and output tokens",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > uses provider input rate for cached tokens before static cached price"
+		],
 		"reason": ""
 	},
 	"specification:models:774f9601": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > ignores nonfinite and negative expensive-channel data",
+			"packages/runtime/test/store/model-calls.test.ts > per-call USD pricing > ignores a provider rate for an unused component"
+		],
 		"reason": ""
 	},
 	"specification:models:b6ce7a54": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/server/admin-model-calls.test.ts > admin model call history > authenticates before thread lookup at /admin",
+			"packages/runtime/test/server/admin-model-calls.test.ts > admin model call history > keeps actual bills out of ThreadState while exposing the trusted static model",
+			"packages/runtime/test/server/admin-model-calls.test.ts > admin model call history > keeps bills out of client list, detail, messages and raw WebSocket frames"
+		],
 		"reason": ""
 	},
 	"specification:models:debf8c4d": {
@@ -2829,10 +2873,13 @@
 		"reason": ""
 	},
 	"specification:providers:8b317fb8": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
-		"reason": "Spindle never calls getTools, because no prompt can offer a provider tool before M7, which owes this row."
+		"tests": [
+			"packages/runtime/test/execution/provider-tools.test.ts > provider tool discovery > discovers a nonlocal prompt declaration by native model id, honors required and stores a redacted server result",
+			"packages/runtime/test/execution/provider-tools.test.ts > provider tool discovery > refuses the candidate with a missing required variables value before dispatch"
+		],
+		"reason": ""
 	},
 	"specification:subagents:fe1c0e17": {
 		"status": "covered",
@@ -7439,12 +7486,14 @@
 		"reason": ""
 	},
 	"specification:providers:6eb61992": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S11 fetches response metadata beside the loop and waits for it only before the run settles"
+			"packages/runtime/test/conformance.test.ts > step loop > S11 fetches response metadata beside the loop and waits for it only before the run settles",
+			"packages/runtime/test/store/model-calls.test.ts > model call store > commits the running attempt before dispatch, joins both metadata lookups and survives a supervisor restart",
+			"packages/runtime/test/store/model-calls.test.ts > model call store > merges provider_cost with metadata arriving first"
 		],
-		"reason": "Provider metadata reaches the in-memory model call log. M7 owes durable provider log records."
+		"reason": ""
 	},
 	"specification:providers:a0076042": {
 		"status": "covered",
@@ -7463,10 +7512,14 @@
 		"reason": ""
 	},
 	"specification:providers:da82bb5b": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
-		"reason": "Spindle has no source of a runtime request option. S06a covers the model and prompt tiers. The Client API's send has no per-request options field, so the request tier waits for M7's model configuration (Client API design note decision 5)."
+		"tests": [
+			"packages/runtime/test/execution/model-capabilities.test.ts > request provider options > merges three tiers and restores definition defaults with prompt provider.only false",
+			"packages/runtime/test/execution/model-capabilities.test.ts > request provider options > restores request options and JSON schema on the next supervisor's queued claim",
+			"packages/runtime/test/execution/model-capabilities.test.ts > request provider options > reads JSON and repeatable provider options from both run and send"
+		],
+		"reason": ""
 	},
 	"specification:providers:8fd04a52": {
 		"status": "covered",
@@ -9401,5 +9454,29 @@
 			"packages/runtime/test/execution/code-isolation.test.ts > runCode isolation > provides sandbox intrinsics and omits ambient host capabilities"
 		],
 		"reason": "Sandboxed code sees typeof state as undefined, and only the values the caller bridges reach it."
+	},
+	"specification:models:dbb5f7ee": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > refuses a tool-incapable candidate before dispatch when a tool is required"
+		],
+		"reason": ""
+	},
+	"specification:models:b98d5841": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > streams when the capabilities omit supportsStreaming"
+		],
+		"reason": ""
+	},
+	"specification:models:e1c3f921": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > refuses JSON by default and forwards its schema to a structuredOutputs fallback"
+		],
+		"reason": ""
 	}
 }

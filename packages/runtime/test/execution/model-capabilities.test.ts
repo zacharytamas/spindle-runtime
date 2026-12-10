@@ -88,6 +88,16 @@ describe("candidate capabilities", () => {
     }),
   )
 
+  it.effect("streams when the capabilities omit supportsStreaming", () => {
+    const provider = new ScriptedProvider([reply])
+    const generated = vi.spyOn(provider, "generate")
+    return Effect.gen(function* () {
+      yield* send()
+      expect(provider.completedStreams).toBe(1)
+      expect(generated).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
+
   streamTest(
     "settles the nonstreaming assistant draft to its committed message",
     Effect.gen(function* () {

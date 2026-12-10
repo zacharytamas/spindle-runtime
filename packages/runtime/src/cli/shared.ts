@@ -344,7 +344,13 @@ export const requestProviderOptions = Effect.fnUntraced(function* (
     if (value === undefined) {
       return yield* fail(`--provider-option ${index + 1} must be KEY=JSON`)
     }
-    options[pair.slice(0, at)] = value.value
+    // A key such as __proto__ stays an own property, as JSON.parse would make it.
+    Object.defineProperty(options, pair.slice(0, at), {
+      value: value.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return options
 })

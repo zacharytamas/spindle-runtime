@@ -38,7 +38,12 @@ const resolveToolEnv = Effect.fnUntraced(function* (
 ) {
   registerVariables(secrets, variablesOf(definition.variables) as VariableDefinition[])
   const scope = promptScope(turn)
-  for (const requirement of requirementsOf(definition)) {
+  const requirements = yield* Effect.try({
+    try: () => requirementsOf(definition),
+    catch: (cause) =>
+      new SetupError({ message: `The variables of provider tool ${name} cannot be read: ${describeCause(cause)}` }),
+  })
+  for (const requirement of requirements) {
     yield* learnVariable(scope, requirement.name, secrets)
     if (requirement.required && (yield* lookupEnv(scope, requirement.name, secrets)) === undefined) {
       return yield* new SetupError({

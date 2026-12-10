@@ -58,7 +58,7 @@ export const responseCalls = (response: ModelResponse): ToolCall[] =>
 
 // Messages section 1.3: reasoning details go back only to the model that produced them, so the message records
 // which model definition and native model that was. A later model under the same prompt name gets none.
-export const reasoningSource = (turn: PromptSideValue) => ({
+const reasoningSource = (turn: PromptSideValue) => ({
   definition: turn.model.qualifiedName,
   model: turn.model.value.model,
 })

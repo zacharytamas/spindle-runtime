@@ -8,9 +8,11 @@ import type {
 } from "@standardagents/spec"
 import { Context, Effect, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
@@ -149,7 +151,7 @@ const setsOnly = (options: unknown) =>
 
 // Rule 9: model, then prompt, then the request's own options, without touching a definition. includedProviders fills
 // provider.only unless a higher tier set it.
-export const mergeProviderOptions = (
+const mergeProviderOptions = (
   model: Model,
   prompt: PromptSideValue["prompt"]["value"],
   call: ExecutionOptions["providerOptions"],
@@ -355,8 +357,13 @@ const prepareCandidate = Effect.fnUntraced(function* (
   turn: PromptSideValue,
 ) {
   const provider = yield* side.providerOf(turn.model)
+  const known = thread.secrets.values.size
   const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
   const request = yield* projectRequest(turn, options, canonical, turn.model, tools)
+  // A provider tool's variables can add secret values after assembly redacted the messages.
+  if (thread.secrets.values.size > known) {
+    request.messages = redactMessages(request.messages, redactor(thread.secrets.values))
+  }
   return { provider, request }
 })
 

@@ -549,12 +549,40 @@ Spindle follows the spec text. An agent can omit the limit, and an explicit null
 - **Disagreement.** None between the two. Neither says whether the API's owner and the state's user are the same value.
 - **Spindle.** A thread's owner is the `ThreadUser` id (`key:{name}`) of the API key that created its root, and null for a tree a CLI command created. A child takes its parent's owner on every insert path, and nothing changes it. The API's `user_id` is that owner. `state.userId` stays null, because Spindle has no users until the Users page leaves Draft (Client API design note rule 8). `packages/runtime/test/server/client-thread-read.test.ts > client thread read > reads an owned terminated child with its parent, tags, raw handoff reason, and microsecond times`, `> returns the exact ownerless ThreadRead with whole-second created_at and state.status() in microseconds`, and `packages/runtime/test/server/client-owners.test.ts > client key scope > a raw child insert inherits the immediate parent's owner` show it.
 
-## The request tier of `providerOptions` waits for M7
+## The request tier of `providerOptions` comes from execution options and the CLI
 
 - **Spec.** Providers section 2.1 merges `model.providerOptions`, then `prompt.providerOptions`, then `request.providerOptions`, which it calls "Runtime overrides" (`specification:providers:da82bb5b`). The Client API's send (section 12) has no options field.
 - **Package.** `ProviderRequest.providerOptions` in `@standardagents/spec` 0.45.13 is a record, and no Client API request type carries one.
 - **Disagreement.** None between the two. Neither names a source of a runtime override.
-- **Spindle.** It merges the model's and the prompt's tiers and has no request tier. The Client API gives a caller no way to set one, so the ledger moves the statement to M7, with model configuration (Client API design note decision 5). That would change if the Client API gained a per-request options field. `S06a merges provider options from the model and then the prompt, later keys winning` shows the two tiers.
+- **Spindle.** The request tier is `ExecutionOptions.providerOptions`, which `spindle run` and `spindle send` set from `--provider-options <json>` and repeatable `--provider-option KEY=JSON`. Each candidate model's request merges its model's options, then the prompt's, then the request tier, without changing a definition, and a send stores the tier and `responseFormat` on its tree's root, redacted, so a claim after a restart sends them. A non-empty `includedProviders` fills `provider.only` unless the prompt or request tier set it. The HTTP Client API send still defines no options field, so an HTTP send has no request tier. `packages/runtime/test/execution/model-capabilities.test.ts > request provider options > merges three tiers and restores definition defaults with prompt provider.only false`, `> restores request options and JSON schema on the next supervisor's queued claim`, and `> reads JSON and repeatable provider options from both run and send` show it.
+
+## `maxContextTokens` is checked against an estimate
+
+- **Spec.** Models section 5.3 lists `maxContextTokens` among a model's capabilities (`specification:models:57723af5`) without saying how a runtime counts a request.
+- **Package.** `ModelCapabilities.maxContextTokens` in `@standardagents/spec` 0.45.13 is a number, and no tokenizer ships with it.
+- **Disagreement.** None between the two. Neither defines a token count.
+- **Spindle.** Before it sends a candidate's request, Spindle estimates it once over `messages`, which hold the system text, and `tools`: a token for each four UTF-16 units of text or JSON, rounded up per string, and a fixed 1024 for each image part whatever its base64 length. A request over the candidate's limit fails that candidate with `invalid_request` before any HTTP send, and the next fallback runs, as it does after a provider's own context-length refusal. The estimate is a heuristic, so a request under the limit can still be refused upstream. `packages/runtime/test/execution/model-capabilities.test.ts > candidate capabilities > counts system text and tool schema once, in UTF-16 units, independently of image payload length` and `> dispatches a request at the exact context limit and falls back one token above it` show it.
+
+## Provider tools found only at run time
+
+- **Spec.** Providers section 5 says implementations SHOULD use `getTools(modelId)` to learn which tools a model offers (`specification:providers:8b317fb8`), and Models lists `providerTools` on a model (`specification:models:53ae9744`).
+- **Package.** `getTools` in `@standardagents/spec` 0.45.13 is an optional provider method that may be asynchronous.
+- **Disagreement.** None between the two. A tool that only `getTools` names cannot be known without building the provider.
+- **Spindle.** `spindle validate` builds no provider and calls no network, so it accepts a nonlocal prompt tool only when the primary model or a fallback it reaches lists it in `providerTools`. A prompt tool that only a provider's `getTools` returns is checked when a candidate runs: the candidate whose provider does not offer it fails before its request, and the next fallback is tried. `packages/runtime/test/execution/provider-tools.test.ts > provider tool discovery > validates primary and transitive catalog declarations offline and still reports an unknown tool` and `> discovers a nonlocal prompt declaration by native model id, honors required and stores a redacted server result` show it.
+
+## Billed cost is admin-only, and static prices stay in the definition
+
+- **Spec.** Models section 7 says implementations MUST restrict cost information to authorized users (`specification:models:b6ce7a54`), and Execution State lets in-process code load a model definition.
+- **Package.** `ThreadState.loadModel` in `@standardagents/spec` 0.45.13 returns the whole `ModelDefinition`, prices included.
+- **Disagreement.** A definition's static prices reach any in-process code that loads the model.
+- **Spindle.** Definitions, tools, hooks, and handlers are trusted in-process code, so `loadModel` still returns the definition's static prices. Billed per-call cost, provider-reported pricing, and metadata receipts are stored in `model_calls` and served only to an admin key at `GET {prefix}/admin/threads/{threadId}/model-calls`. No Client API route, stream frame, or `ThreadState` method carries them. `packages/runtime/test/server/admin-model-calls.test.ts > admin model call history > keeps actual bills out of ThreadState while exposing the trusted static model` and `> keeps bills out of client list, detail, messages and raw WebSocket frames` show it.
+
+## The admin cost path lies outside the Client API's thread paths
+
+- **Spec.** Client API section 2 reserves the paths below `{prefix}/threads/{threadId}` for its routes and for package endpoints, and names no admin route.
+- **Package.** `@standardagents/spec` 0.45.13 declares no admin route.
+- **Disagreement.** None between the two. The spec has no place for an admin-only cost route.
+- **Spindle.** The cost history is served at `{prefix}/admin/threads/{threadId}/model-calls`, outside the thread paths, so the reservation and every package route stay as they are. It checks the caller before it reads any thread: 401 without a key, the same 403 for any non-admin key whether or not the thread exists, 404 for a missing or purged thread, and the records oldest first for an admin. `packages/runtime/test/server/admin-model-calls.test.ts > admin model call history > authenticates before thread lookup at /admin` and `> authenticates before thread lookup at /v1/admin` show it.
 
 ## A directory under `fs/` answers 404
 
