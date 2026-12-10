@@ -241,6 +241,23 @@ describe("runCode marshaling", () => {
     )
   }
 
+  it.effect("freezes plain objects inside imported Map keys, Map values and Set members in every module", () =>
+    withCodeState(async (state) => {
+      const pkg = { map: new Map([[{ key: 1 }, { value: 2 }]]), set: new Set([{ member: 3 }]) }
+      const observe = `import { map, set } from "pkg"
+        const attempt = (o) => { try { o.n = 1; return "mutated" } catch (e) { return e.name } }
+        const [[key, value]] = map
+        const [member] = set
+        export const outcomes = [attempt(key), attempt(value), attempt(member)]`
+      const result = await state.runCode(
+        `${observe}\nimport { outcomes as dep } from "./dep.js"\nexport default [outcomes, dep]`,
+        { imports: { pkg }, modules: { "./dep.js": observe }, language: "javascript" },
+      )
+      const frozen = ["TypeError", "TypeError", "TypeError"]
+      expect(result).toMatchObject({ status: "success", result: [frozen, frozen] })
+    }),
+  )
+
   it.effect("returns a guest-created cyclic graph with native host brands and identities", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(`export default (${graph.toString()})((${binary.toString()})())`, {

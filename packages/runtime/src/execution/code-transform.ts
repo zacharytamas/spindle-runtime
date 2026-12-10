@@ -428,23 +428,30 @@ export const prepareModule = (
 }
 
 // Rule 11: the meta module runs before any module the caller wrote, since each of them imports it, so it keeps the
-// isolate's own intrinsics. It freezes each module's import.meta and each options.imports value, a typed array or
-// DataView's object aside since freezing one with elements throws, and its load checks a dynamic specifier once
-// coerced: NUL would cut QuickJS's C string short, and the internal prefix is reserved.
-const META_PRELUDE = String.raw`const { freeze, isFrozen } = Object
+// isolate's own intrinsics. It freezes each module's import.meta and each options.imports value, with every object it
+// reaches through properties and Map and Set entries, a typed array or DataView's object aside since freezing one with
+// elements throws. Its load checks a dynamic specifier once coerced: NUL would cut QuickJS's C string short, and the
+// internal prefix is reserved.
+const META_PRELUDE = String.raw`const { freeze, getPrototypeOf } = Object
 const { apply, deleteProperty, ownKeys } = Reflect
 const { includes, startsWith } = String.prototype
 const toText = String
 const { isView } = ArrayBuffer
 const reject = Promise.reject.bind(Promise)
 const Refused = TypeError
+const MapProto = Map.prototype, SetProto = Set.prototype
+const { forEach: mapEach } = MapProto, { forEach: setEach, add: setAdd, has: setHas } = SetProto
+const seen = new Set()
 const deep = (value) => {
-  if ((typeof value === "object" || typeof value === "function") && value !== null && !isFrozen(value) &&
-    !isView(value)) {
-    freeze(value)
-    const keys = ownKeys(value)
-    for (let i = 0; i < keys.length; i++) deep(value[keys[i]])
-  }
+  if ((typeof value !== "object" && typeof value !== "function") || value === null || isView(value) ||
+    apply(setHas, seen, [value])) return value
+  apply(setAdd, seen, [value])
+  freeze(value)
+  const keys = ownKeys(value)
+  for (let i = 0; i < keys.length; i++) deep(value[keys[i]])
+  const prototype = getPrototypeOf(value)
+  if (prototype === MapProto) apply(mapEach, value, [(entry, key) => { deep(key); deep(entry) }])
+  if (prototype === SetProto) apply(setEach, value, [(entry) => { deep(entry) }])
   return value
 }
 export const load = (importer, specifier) => {
