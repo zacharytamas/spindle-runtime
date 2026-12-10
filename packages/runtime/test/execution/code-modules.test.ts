@@ -271,6 +271,33 @@ describe("runCode modules", () => {
       })
     }),
   )
+
+  it.effect("keeps parentheses and comments around dynamic import arguments", () =>
+    withCodeState(async (state) => {
+      const options = {
+        language: "javascript",
+        imports: { pkg: { x: 6 } },
+        modules: { "./m.js": "export default 5", "./name.js": "export default 0" },
+      } as const
+      for (const [source, expected] of [
+        ['export default (await import(("./m.js"))).default', 5],
+        ['export default (await import((0, "pkg"))).x', 6],
+        ['export default (await import(import("./name.js") && "./m.js")).default', 5],
+        ['export default (await import /* ( */\n// (\n  ("./m.js")).default', 5],
+      ] as const) {
+        await expect(state.runCode(source, options), source).resolves.toMatchObject({
+          status: "success",
+          result: expected,
+        })
+      }
+      const failing = 'const m = await import(("./m.js")); missingBinding'
+      const result = await state.runCode(failing, { ...options, filename: "main.js" })
+      expect(result).toMatchObject({
+        status: "error",
+        error: { filename: "main.js", line: 1, column: failing.indexOf("missingBinding") + 1 },
+      })
+    }),
+  )
 })
 
 const prelude = {

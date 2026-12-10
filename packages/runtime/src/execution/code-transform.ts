@@ -227,13 +227,15 @@ const checkEdges = (graph: ModuleGraph, name: string, program: Program, place: P
   return undefined
 }
 
+// meta replaces an import.meta, load replaces the import keyword of an import(), and importer goes inside its (.
 interface Edit {
   readonly start: number
   readonly end: number
-  readonly meta: boolean
+  readonly kind: "meta" | "load" | "importer"
 }
 
 interface Found {
+  readonly code: string
   readonly names: Set<string>
   readonly edits: Edit[]
 }
@@ -241,8 +243,12 @@ interface Found {
 const isNode = (value: unknown): value is AnyNode =>
   Predicate.isObject(value) && typeof Reflect.get(value, "type") === "string"
 
-// Collects every identifier name, each import.meta, and the head of each import() call: the text from import to the
-// start of its specifier expression.
+// The blanks and comments between import and the ( of an import() call. Acorn's node.source leaves out any parentheses
+// around the specifier, so the ( is found in the text between the keyword and the specifier.
+const IMPORT_HEAD = /^(?:\s|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\/)*\(/u
+const IMPORT_KEYWORD = "import".length
+
+// Collects every identifier name, each import.meta, and each import() call's keyword and opening parenthesis.
 const scan = (node: unknown, found: Found): void => {
   if (Array.isArray(node)) {
     for (const item of node) {
@@ -256,9 +262,11 @@ const scan = (node: unknown, found: Found): void => {
   if (node.type === "Identifier") {
     found.names.add(node.name)
   } else if (node.type === "MetaProperty" && node.meta.name === "import") {
-    found.edits.push({ start: node.start, end: node.end, meta: true })
+    found.edits.push({ start: node.start, end: node.end, kind: "meta" })
   } else if (node.type === "ImportExpression") {
-    found.edits.push({ start: node.start, end: node.source.start, meta: false })
+    const head = node.start + IMPORT_KEYWORD
+    const inside = head + (IMPORT_HEAD.exec(found.code.slice(head, node.source.start))?.[0].length ?? 1)
+    found.edits.push({ start: node.start, end: head, kind: "load" }, { start: inside, end: inside, kind: "importer" })
   }
   for (const value of Object.values(node)) {
     scan(value, found)
@@ -274,14 +282,14 @@ const fresh = (kind: string, taken: ReadonlySet<string>) => {
 }
 
 // Rule 11: each import.meta becomes one identifier bound to the module's frozen meta object, and each import(x) becomes
-// load((v) => import(v), x), so the specifier is checked once coerced while import still resolves from this module.
+// load((v) => import(v), x), keeping any parentheses and comments around x, so the specifier is checked once coerced while import still resolves from this module.
 // The bindings come from one import line appended after the code, which leaves every original line where it was.
 const rewrite = (graph: ModuleGraph, name: string, code: string, found: Found) => {
   const meta = fresh("meta", found.names)
   const load = fresh("load", found.names)
   const edits = found.edits
     .toSorted((a, b) => a.start - b.start)
-    .map((edit) => ({ ...edit, text: edit.meta ? meta : `${load}((v) => import(v), ` }))
+    .map((edit) => ({ ...edit, text: { meta, load, importer: "(v) => import(v), " }[edit.kind] }))
   const parts: string[] = []
   let at = 0
   for (const edit of edits) {
@@ -361,7 +369,7 @@ export const prepareModule = (
   if (refused) {
     return refused
   }
-  const found: Found = { names: new Set(), edits: [] }
+  const found: Found = { code: erased.code, names: new Set(), edits: [] }
   scan(program, found)
   const { code, edits } = rewrite(graph, name, erased.code, found)
   const after = lineStarts(code)
