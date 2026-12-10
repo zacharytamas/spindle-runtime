@@ -162,7 +162,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
   const viewKind = (value) => {
     const name = call(intrinsics.typedName, value)
     if (name !== undefined) return kinds[name] ? name : refuse("A " + name)
-    return getPrototypeOf(value) === intrinsics.dataView && brand(intrinsics.viewLength, value) ? "DataView" : undefined
+    return getPrototypeOf(value) === intrinsics.dataView && brand(intrinsics.viewBuffer, value) ? "DataView" : undefined
   }
   const encodeView = (state, value, kind) => {
     const dataView = kind === "DataView"
@@ -172,7 +172,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
     const offset = call(dataView ? intrinsics.viewOffset : intrinsics.typedOffset, value)
     const length = call(dataView ? intrinsics.viewLength : intrinsics.typedLength, value)
     const node = ["v", kind, 0, 0, length]
-    push(state.views, { node, buffer, offset, length })
+    push(state.views, { node, buffer, offset, length, align: kinds[kind].size })
     return add(state, value, node)
   }
   const encodeBuiltIn = (state, value, prototype, depth) => {
@@ -209,16 +209,21 @@ export const SANDBOX_CODEC = String.raw`(() => {
     return encodeBuiltIn(state, value, prototype, depth)
   }
 
+  // A run's copy starts with zeros up to its start modulo its widest element, so every view's offset stays aligned.
   const flush = (state, buffer, cluster) => {
     if (cluster === undefined) return
-    const length = cluster.end - cluster.start
-    count(state, length)
-    push(state.buffers, copyBytes(buffer, cluster.start, length))
+    const { start, members } = cluster, length = cluster.end - start
+    let align = 1
+    for (let i = 0; i < members.length; i++) if (members[i].align > align) align = members[i].align
+    const pad = start % align
+    count(state, pad + length)
+    const copy = new NativeBuffer(pad + length)
+    call(intrinsics.bytesSet, new Bytes(copy), new Bytes(buffer, start, length), pad)
+    push(state.buffers, copy)
     const node = add(state, undefined, ["b", state.buffers.length - 1])
-    for (let i = 0; i < cluster.members.length; i++) {
-      const member = cluster.members[i]
-      member.node[2] = node
-      member.node[3] = member.offset - cluster.start
+    for (let i = 0; i < members.length; i++) {
+      members[i].node[2] = node
+      members[i].node[3] = members[i].offset - start + pad
     }
   }
   const link = (state, list, buffer) => {

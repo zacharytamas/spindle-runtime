@@ -64,6 +64,8 @@ interface ViewEntry {
   readonly buffer: ArrayBuffer
   readonly offset: number
   readonly length: number
+  // The view's element size, which its byteOffset must be a multiple of.
+  readonly align: number
 }
 
 interface Encoder {
@@ -188,18 +190,21 @@ const encodeBuffer = (e: Encoder, value: ArrayBuffer) => {
 
 const encodeView = (e: Encoder, value: ArrayBufferView) => {
   const kind = value instanceof DataView ? "DataView" : typedArrayName?.call(value)
-  if (typeof kind !== "string" || !VIEWS.has(kind)) {
+  const entry = typeof kind === "string" ? VIEWS.get(kind) : undefined
+  if (entry === undefined) {
     return refuse(`A ${typeof kind === "string" ? kind : "view"} cannot be transferred`)
   }
-  const { buffer, byteOffset, byteLength } = value
+  // A detached DataView throws on byteOffset, so its buffer is checked first.
+  const { buffer } = value
   if (Object.getPrototypeOf(buffer) !== ArrayBuffer.prototype) {
     return refuse("A view of a SharedArrayBuffer cannot be transferred")
   }
   if (Reflect.get(buffer, "detached") === true) {
     return refuse("A view of a detached ArrayBuffer cannot be transferred")
   }
+  const { byteOffset, byteLength } = value
   const node: unknown[] = ["v", kind, 0, 0, byteLength]
-  e.views.push({ node, buffer: buffer as ArrayBuffer, offset: byteOffset, length: byteLength })
+  e.views.push({ node, buffer: buffer as ArrayBuffer, offset: byteOffset, length: byteLength, align: entry[1] })
   return add(e, value, node)
 }
 
@@ -261,6 +266,7 @@ interface Cluster {
 }
 
 // Views over a buffer that is not itself in the value: each run of overlapping views gets a copy of only its bytes.
+// The copy starts with zeros up to the run's start modulo its widest element, so every view's offset stays aligned.
 const clusters = (views: readonly ViewEntry[]) => {
   const out: Cluster[] = []
   for (const view of views.toSorted((a, b) => a.offset - b.offset)) {
@@ -286,13 +292,17 @@ const linkViews = (e: Encoder) => {
     const whole = e.seen.get(buffer)
     const runs = whole === undefined ? clusters(views) : [{ start: 0, end: buffer.byteLength, members: views }]
     for (const { start, end, members } of runs) {
-      const node = whole ?? add(e, undefined, ["b", e.buffers.push(buffer.slice(start, end)) - 1])
-      if (whole === undefined) {
-        count(e, end - start)
+      const pad = whole === undefined ? start % Math.max(...members.map((view) => view.align)) : 0
+      let node = whole
+      if (node === undefined) {
+        const copy = new ArrayBuffer(pad + end - start)
+        new Uint8Array(copy, pad).set(new Uint8Array(buffer, start, end - start))
+        count(e, copy.byteLength)
+        node = add(e, undefined, ["b", e.buffers.push(copy) - 1])
       }
       for (const view of members) {
         view.node[2] = node
-        view.node[3] = view.offset - start
+        view.node[3] = view.offset - start + pad
       }
     }
   }

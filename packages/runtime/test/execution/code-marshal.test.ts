@@ -164,6 +164,24 @@ const expectedViews = {
   explicit: [true, 7, 2, 24, 77],
 }
 
+// Two overlapping views over bytes 1 to 8 of a buffer whose bytes 0 and 8, outside both views, hold 0xee.
+const makeAligned = () => {
+  const buffer = new ArrayBuffer(12)
+  const bytes = new Uint8Array(buffer)
+  bytes[0] = 0xee
+  bytes[1] = 7
+  bytes[8] = 0xee
+  return { bytes: new Uint8Array(buffer, 1, 7), word: new Uint32Array(buffer, 4, 1) }
+}
+
+const inspectAligned = ({ bytes, word }: ReturnType<typeof makeAligned>) => {
+  word[0] = 0x01_02_03_04
+  const copy = new Uint8Array(bytes.buffer)
+  return [bytes.buffer === word.buffer, bytes.byteOffset, word.byteOffset, copy.length, copy[0], bytes[0], bytes[3]]
+}
+
+const expectedAligned = [true, 1, 4, 8, 0, 7, 4]
+
 const detached = () => {
   const buffer = new ArrayBuffer(2)
   structuredClone(buffer, { transfer: [buffer] })
@@ -320,6 +338,38 @@ describe("runCode marshaling", () => {
       expect(copy.inbound).toStrictEqual(expectedViews)
       expect(inspectViews(copy.outbound)).toStrictEqual(expectedViews)
       expect(views.words[0]).toBe(0)
+    }),
+  )
+
+  it.effect("keeps partially copied views aligned in each direction without other bytes", () =>
+    withCodeState(async (state) => {
+      const views = makeAligned()
+      const result = await state.runCode(
+        `export default { inbound: (${inspectAligned.toString()})(views), outbound: (${makeAligned.toString()})() }`,
+        { globals: { views }, language: "javascript" },
+      )
+      expect(result.status, result.error?.message).toBe("success")
+      const copy = result.result as { inbound: unknown; outbound: ReturnType<typeof makeAligned> }
+      expect(copy.inbound).toStrictEqual(expectedAligned)
+      expect(inspectAligned(copy.outbound)).toStrictEqual(expectedAligned)
+      expect(views.word[0]).toBe(0)
+    }),
+  )
+
+  it.effect("refuses a detached DataView with SerializationError in each direction", () =>
+    withCodeState(async (state) => {
+      const buffer = new ArrayBuffer(2)
+      const view = new DataView(buffer)
+      structuredClone(buffer, { transfer: [buffer] })
+      const admission = admissionOutcome(() => state.runCode("export default 1", { globals: { view } }))
+      const result = await state.runCode(
+        "const b = new ArrayBuffer(2); const v = new DataView(b); b.transfer(); export default () => v",
+      )
+      expect([admission, result.status, result.error?.name]).toEqual([
+        "SerializationError",
+        "error",
+        "SerializationError",
+      ])
     }),
   )
 
