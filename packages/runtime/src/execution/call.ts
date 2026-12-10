@@ -512,6 +512,7 @@ export interface ModelCall {
   rejected?: string
   images?: number
   providerTools?: number
+  providerToolResults?: readonly ProviderExecutedToolResult[]
   metadata?: Record<string, unknown> | null
   metadataError?: string
 }
@@ -635,6 +636,7 @@ const attemptOnce = (
     }
     if (response.providerTools > 0) {
       log.providerTools = response.providerTools
+      log.providerToolResults = response.providerToolResults
     }
     const summary: ResponseSummary = {
       ...(response.responseId === undefined ? {} : { responseId: response.responseId }),

@@ -9,7 +9,7 @@ import type { MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
-import { classifiedOf } from "#runtime/store/classified.ts"
+import { classify, classifiedOf } from "#runtime/store/classified.ts"
 import {
   authorize,
   crossingThreads,
@@ -865,8 +865,12 @@ export const makeRunStore = (db: Database) => {
           readonly settleOnly?: boolean
           readonly atCap?: boolean
           readonly closing: string
+          readonly classified?: ReadonlySet<string> | undefined
         } & SessionFacts,
       ) {
+        if (options.classified !== undefined && options.classified.size > 0) {
+          yield* classify(sql, threadId, options.classified)
+        }
         const [row] = yield* runRows(threadId)
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
           return yield* endedAs(threadId, origin.flowId, Predicate.isNotNullish(row?.terminated_at))

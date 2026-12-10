@@ -727,11 +727,13 @@ describe("request provider options", () => {
             Effect.succeed({
               ...store,
               classify: (threadId, values) =>
-                Effect.gen(function* () {
-                  enteredClassify.release()
-                  yield* Effect.promise(() => allowClassify.opened)
-                  return yield* store.classify(threadId, values)
-                }),
+                values.has(abortInClassifySecret)
+                  ? Effect.gen(function* () {
+                      enteredClassify.release()
+                      yield* Effect.promise(() => allowClassify.opened)
+                      return yield* store.classify(threadId, values)
+                    })
+                  : store.classify(threadId, values),
             }),
           ),
         ),
@@ -750,7 +752,7 @@ describe("request provider options", () => {
           Effect.promise(() => enteredClassify.opened),
           Fiber.join(run),
         )
-        yield* (yield* ThreadSupervisor).abort(id)
+        expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
         allowClassify.release()
         yield* Fiber.join(run)
         const sql = yield* SqlClient
@@ -827,4 +829,98 @@ describe("request provider options", () => {
       )
     })
   })
+
+  it.live("retains post-admission classifications across a write-lock timeout during abort cleanup", () =>
+    withDatabaseFile((filename) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const secret = "lock-timeout-abort-secret-9"
+          const enteredLookup = gate()
+          const discoveryProvider = Object.assign(new ScriptedProvider([reply]), {
+            getTools: () => ({
+              one: defineTool({
+                description: "Secret tool",
+                variables: [{ name: "LOCK_TEST_SECRET", required: true, type: "secret", description: "Secret" }],
+                executionMode: "provider",
+                execute: async () => ok("unused"),
+              }),
+              two: defineTool({
+                description: "Wait tool",
+                variables: [{ name: "WAIT_LOCK_VAR", required: false, type: "text", description: "Waits" }],
+                executionMode: "provider",
+                execute: async () => ok("unused"),
+              }),
+            }),
+          })
+          const connB = yield* Layer.build(Layer.fresh(SqliteLive({ filename })))
+          const sqlB = Context.get(connB, SqlClient)
+          const baseStores = Layer.fresh(
+            settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
+          )
+          const testStores = Layer.provideMerge(
+            Layer.effect(
+              ThreadStore,
+              ThreadStore.use((store) =>
+                Effect.succeed({
+                  ...store,
+                  getEnv: (threadId, name, origin) =>
+                    name === "WAIT_LOCK_VAR"
+                      ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                      : store.getEnv(threadId, name, origin),
+                }),
+              ),
+            ),
+            baseStores,
+          )
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient
+            yield* sql.unsafe("PRAGMA busy_timeout = 50")
+            const { id } = yield* createThread("assistant")
+            const run = yield* Effect.forkChild(
+              sendMessage(id, "go", {
+                retries: 0,
+                providerOptions: { note: secret },
+                responseFormat: { type: "json", schema: { type: "object", description: secret } },
+              }),
+            )
+            yield* Effect.raceFirst(
+              Effect.promise(() => enteredLookup.opened),
+              Fiber.join(run),
+            )
+            let locked = false
+            yield* Effect.ensuring(
+              Effect.gen(function* () {
+                yield* sqlB.unsafe("BEGIN IMMEDIATE")
+                locked = true
+                expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
+                yield* Effect.result(Fiber.join(run))
+              }),
+              Effect.suspend(() => (locked ? Effect.ignore(sqlB.unsafe("ROLLBACK")) : Effect.void)),
+            )
+            yield* (yield* ThreadSupervisor).status(id)
+            const [row] = yield* sql<{
+              settings_json: string | null
+            }>`SELECT settings_json FROM threads WHERE id = ${id}`
+            expect.assert(row?.settings_json)
+            expect(row.settings_json).not.toContain(secret)
+            expect(JSON.parse(row.settings_json)).toMatchObject({
+              providerOptions: { note: "[redacted]" },
+              responseFormat: { type: "json", schema: { description: "[redacted]" } },
+            })
+            expect(yield* (yield* ThreadStore).classified(id)).toContain(secret)
+          }).pipe(
+            Effect.provide(
+              makeLayer(
+                {
+                  provider: discoveryProvider,
+                  model: { providerTools: ["one", "two"], capabilities: { supportsJsonMode: true } },
+                },
+                { instanceEnv: { LOCK_TEST_SECRET: secret }, stores: testStores },
+              ),
+            ),
+          )
+        }),
+      ),
+    ),
+  )
 })

@@ -267,9 +267,11 @@ const controlPoll = (deps: {
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
   readonly poll: Semaphore.Semaphore
   readonly expireRequests: SubagentStore["Service"]["expireRequests"]
+  readonly flushClassifications: Effect.Effect<void>
 }) =>
   Effect.gen(function* () {
     const { runStore, flows } = deps
+    yield* deps.flushClassifications
     const running = [...deps.live]
     const owned = yield* runStore.owned(deps.holderId)
     for (const [threadId, flowId] of owned) {
@@ -527,10 +529,43 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const { startClaim } = tree
       const recover = recoverWaking(runStore, tree.wake)
 
+      const pendingClassifications = new Map<string, Set<string>>()
+      const retainClassifications = (threadId: string, values: ReadonlySet<string>) => {
+        if (values.size === 0) {
+          return
+        }
+        let target = pendingClassifications.get(threadId)
+        if (target === undefined) {
+          target = new Set()
+          pendingClassifications.set(threadId, target)
+        }
+        for (const value of values) {
+          target.add(value)
+        }
+      }
+      const flushClassifications = Effect.gen(function* () {
+        for (const [threadId, values] of [...pendingClassifications]) {
+          if (values.size === 0) {
+            pendingClassifications.delete(threadId)
+            continue
+          }
+          const snapshot = new Set(values)
+          const settled = yield* Effect.result(threadStore.classify(threadId, snapshot))
+          if (Result.isSuccess(settled)) {
+            for (const value of snapshot) {
+              values.delete(value)
+            }
+            if (values.size === 0) {
+              pendingClassifications.delete(threadId)
+            }
+          }
+        }
+      })
+
       const statusOf = (threadId: string) =>
-        Effect.andThen(
-          runStore.recoverLost(threadId),
-          Effect.map(threadStore.getThread(threadId), (thread) => thread.status),
+        flushClassifications.pipe(
+          Effect.andThen(runStore.recoverLost(threadId)),
+          Effect.andThen(Effect.map(threadStore.getThread(threadId), (thread) => thread.status)),
         )
 
       const reserve = reserving(flows, holder.id, selection)
@@ -588,6 +623,10 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               withInitialization(prepare)(threadId, run, threadControl(threadId), settings),
               resume,
               () => {
+                if (run.pendingClassifications.size > 0) {
+                  retainClassifications(threadId, run.pendingClassifications)
+                  run.pendingClassifications.clear()
+                }
                 dropFlow(flows, flow.id)
                 if (live.get(threadId) === run) {
                   live.delete(threadId)
@@ -647,6 +686,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
+          yield* flushClassifications
           const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const validated = checkOptions({ ...defaults, ...send })
@@ -780,12 +820,16 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         takeover: tree.takeover,
         poll,
         expireRequests,
+        flushClassifications,
       })
 
       yield* Effect.addFinalizer(() => {
         closing = true
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
-        return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
+        return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
+          Effect.andThen(flushClassifications),
+          Effect.ignoreCause,
+        )
       })
       yield* Effect.forkScoped(
         Effect.forever(

@@ -372,7 +372,7 @@ const settlement = (log: ModelCall, response: ModelResponse | undefined, model: 
     ...cost,
     pricing: usage?.pricing ?? null,
     providerToolsCount: response?.providerTools ?? log.providerTools ?? 0,
-    providerTools: response?.providerToolResults ?? null,
+    providerTools: response?.providerToolResults ?? log.providerToolResults ?? null,
     imagesCount: log.images ?? 0,
     error: log.error ?? null,
     rejected: log.rejected ?? null,
@@ -461,17 +461,21 @@ export const persistDiscoveredSecrets = <A, E, R>(
     Effect.gen(function* () {
       const before = new Set(thread.secrets.values)
       const exit = yield* Effect.exit(restore(effect))
-      const added = new Set<string>()
       for (const value of thread.secrets.values) {
         if (!before.has(value)) {
-          added.add(value)
+          thread.run.pendingClassifications.add(value)
         }
       }
-      if (added.size > 0) {
+      if (thread.run.pendingClassifications.size > 0) {
+        const batch = new Set(thread.run.pendingClassifications)
         const classifyExit = yield* Effect.exit(
-          Context.get(thread.services, ThreadStore).classify(thread.thread.id, added),
+          Context.get(thread.services, ThreadStore).classify(thread.thread.id, batch),
         )
-        if (Exit.isFailure(classifyExit)) {
+        if (Exit.isSuccess(classifyExit)) {
+          for (const value of batch) {
+            thread.run.pendingClassifications.delete(value)
+          }
+        } else {
           if (Exit.isSuccess(exit)) {
             return yield* Effect.failCause(classifyExit.cause)
           }
@@ -540,19 +544,54 @@ const clonePlain = <A extends object>(value: A, seen: WeakMap<object, unknown>):
   return copy as A
 }
 
-const cloneCollection = <A extends object>(value: A, seen: WeakMap<object, unknown>): A | undefined => {
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get
+const mapEntries = Map.prototype.entries
+const setValues = Set.prototype.values
+
+const isMapLike = (value: object): value is Map<unknown, unknown> => {
   if (value instanceof Map) {
+    return true
+  }
+  if (mapSize === undefined) {
+    return false
+  }
+  try {
+    Reflect.apply(mapSize, value, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
+const isSetLike = (value: object): value is Set<unknown> => {
+  if (value instanceof Set) {
+    return true
+  }
+  if (setSize === undefined) {
+    return false
+  }
+  try {
+    Reflect.apply(setSize, value, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
+const cloneCollection = <A extends object>(value: A, seen: WeakMap<object, unknown>): A | undefined => {
+  if (isMapLike(value)) {
     const copy = new Map<unknown, unknown>()
     seen.set(value, copy)
-    for (const [key, entry] of value.entries()) {
+    for (const [key, entry] of Reflect.apply(mapEntries, value, [])) {
       copy.set(safeClone(key, seen), safeClone(entry, seen))
     }
     return copy as A
   }
-  if (value instanceof Set) {
+  if (isSetLike(value)) {
     const copy = new Set<unknown>()
     seen.set(value, copy)
-    for (const entry of value.values()) {
+    for (const entry of Reflect.apply(setValues, value, [])) {
       copy.add(safeClone(entry, seen))
     }
     return copy as A

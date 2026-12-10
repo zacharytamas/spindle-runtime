@@ -18,6 +18,7 @@ import type { ThreadNotFound } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { UpwardFacts } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export interface ExecutionWork {
@@ -187,6 +188,8 @@ export class Execution {
   // with.
   readonly secrets: Set<string>
   readonly callerSecrets: ReadonlySet<string>
+  // Secrets added after admission whose durable classify write is still pending settlement/supervisor flush.
+  readonly pendingClassifications = new Set<string>()
   constructor(
     flowId: string,
     onTake?: (seq: number, run: Execution) => void,
@@ -410,33 +413,53 @@ export class Execution {
     // Ownership decision 2 and review R8: the served child runs publish only once the settlement has committed, so a
     // rolled-back settlement cancels none.
     const served: { readonly threadId: string; readonly flowId: string }[] = []
-    const settle =
-      end instanceof FlowEnded
-        ? store.endedAs(threadId, this.flowId, end.why)
-        : store.settle(
-            threadId,
-            { flowId: this.flowId },
-            { state: end.status, reason: end.reason },
-            {
-              direct:
-                this.directWatermark === undefined
-                  ? undefined
-                  : {
-                      watermark: this.directWatermark,
-                      wakeSenders: this.#shouldRestart(this.#phase, end),
-                    },
-              tookEntry: this.#tookEntry,
-              continueIfQueued: !!end.continueIfQueued && (this.#stop === undefined || this.#stopFromCancel),
-              // A cancelled run never takes queued work itself. At the cap it still ends as the cap ends a run.
-              settleOnly: this.#phase === "holding" || this.#phase === "dropping",
-              atCap: this.steps >= stepCap,
-              closing: end.status === "failed" ? CLOSING.failed : CLOSING.aborted,
-              ...this.#sessionFacts(end),
-              served: (childId, flowId) => {
-                served.push({ threadId: childId, flowId })
-              },
-            },
+    const pending = this.pendingClassifications.size > 0 ? new Set(this.pendingClassifications) : undefined
+    const clearPending = () => {
+      if (pending !== undefined) {
+        for (const value of pending) {
+          this.pendingClassifications.delete(value)
+        }
+      }
+    }
+    const settle = Effect.gen({ self: this }, function* () {
+      if (end instanceof FlowEnded) {
+        const settlement = yield* store.endedAs(threadId, this.flowId, end.why)
+        if (pending !== undefined) {
+          yield* ThreadStore.use((threads) => threads.classify(threadId, pending)).pipe(
+            Effect.tap(() => Effect.sync(clearPending)),
+            Effect.catchTag("SqlError", () => Effect.void),
           )
+        }
+        return settlement
+      }
+      const settlement = yield* store.settle(
+        threadId,
+        { flowId: this.flowId },
+        { state: end.status, reason: end.reason },
+        {
+          direct:
+            this.directWatermark === undefined
+              ? undefined
+              : {
+                  watermark: this.directWatermark,
+                  wakeSenders: this.#shouldRestart(this.#phase, end),
+                },
+          tookEntry: this.#tookEntry,
+          continueIfQueued: !!end.continueIfQueued && (this.#stop === undefined || this.#stopFromCancel),
+          // A cancelled run never takes queued work itself. At the cap it still ends as the cap ends a run.
+          settleOnly: this.#phase === "holding" || this.#phase === "dropping",
+          atCap: this.steps >= stepCap,
+          closing: end.status === "failed" ? CLOSING.failed : CLOSING.aborted,
+          ...(pending === undefined ? {} : { classified: pending }),
+          ...this.#sessionFacts(end),
+          served: (childId, flowId) => {
+            served.push({ threadId: childId, flowId })
+          },
+        },
+      )
+      clearPending()
+      return settlement
+    })
     // A poll must not observe the released claim between SQLite commit and this local transition.
     return settle.pipe(
       Effect.map((settlement) => {

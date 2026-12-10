@@ -667,4 +667,46 @@ describe("model call store", () => {
       ])
     }).pipe(Effect.provide(makeLayer({ provider }, { stores })))
   })
+
+  it.effect("retains providerTools when aborted during draft flush before settlement caches the response", () => {
+    const remoteTool = { name: "web_search", id: "remote-flush-1", status: "completed" as const }
+    const heldSecret = "redactor-secret-9"
+    const flushing = gate()
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "content-delta", delta: "redactor" },
+          { type: "provider-tool-done", tool: remoteTool },
+          { type: "finish", finishReason: "stop", usage: { promptTokens: 5, completionTokens: 2, totalTokens: 7 } },
+        ],
+      },
+    ])
+    const sink: LiveSink = {
+      live: true,
+      publish: (_threadId, frame) =>
+        frame.kind === "chunk" ? Effect.andThen(Effect.sync(flushing.release), Effect.never) : Effect.void,
+      event: () => undefined,
+      announce: () => Effect.void,
+      flush: () => Effect.void,
+    }
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0, secrets: new Set([heldSecret]) }))
+      yield* Effect.raceFirst(
+        Effect.promise(() => flushing.opened),
+        Fiber.join(run),
+      )
+      expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
+      yield* Fiber.join(run)
+      expect(yield* (yield* ModelCallStore).listByThread(id)).toMatchObject([
+        {
+          status: "error",
+          finishReason: "stop",
+          totalTokens: 7,
+          providerToolsCount: 1,
+          providerTools: [remoteTool],
+        },
+      ])
+    }).pipe(Effect.provide(makeLayer({ provider })), Effect.provideService(LiveFrames, sink))
+  })
 })

@@ -115,11 +115,7 @@ const canonicalArray = (items: readonly unknown[], seen: WeakSet<object>): strin
 const canonicalObject = (record: Record<string, unknown>, seen: WeakSet<object>): string => {
   const parts: string[] = []
   for (const key of Object.keys(record).toSorted()) {
-    const desc = Object.getOwnPropertyDescriptor(record, key)
-    if (desc === undefined) {
-      continue
-    }
-    const encoded = canonicalJson(desc.value, seen)
+    const encoded = canonicalJson(record[key], seen)
     if (encoded !== undefined) {
       parts.push(`${JSON.stringify(key)}:${encoded}`)
     }
@@ -198,9 +194,20 @@ const sourceOfDetails = (details: unknown): unknown => {
   return combineElementSources(details.map((item) => (Predicate.isObject(item) ? detailSources.get(item) : undefined)))
 }
 
+const detailField = (value: unknown) => (typeof value === "string" ? value : null)
+
 const detailsSignature = (details: unknown) => {
+  if (!Predicate.isObject(details)) {
+    return undefined
+  }
   try {
-    return canonicalJson(details)
+    return JSON.stringify([
+      detailField(details.type),
+      detailField(details.id),
+      detailField(details.text),
+      detailField(details.data),
+      detailField(details.format),
+    ])
   } catch {
     return undefined
   }
@@ -247,6 +254,9 @@ export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): Reque
   return to
 }
 
+const clonedMessages = new WeakMap<object, object>()
+const originOf = (item: object): object => clonedMessages.get(item) ?? item
+
 export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]): RequestMessage[] => {
   const cloned = structuredClone(messages) as RequestMessage[]
   for (const [index, source] of messages.entries()) {
@@ -254,6 +264,7 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
     if (target === undefined) {
       continue
     }
+    clonedMessages.set(target, originOf(source))
     if (
       source.role === "assistant" &&
       target.role === "assistant" &&
@@ -309,9 +320,14 @@ interface AttachmentBucket {
   total: number
 }
 
+interface BucketQueue {
+  readonly items: AttachmentBucket[]
+  head: number
+}
+
 interface AttachmentState {
   readonly remaining: Map<string, number>
-  readonly buckets: readonly AttachmentBucket[]
+  readonly byContextAndImage: Map<string, Map<string, BucketQueue>>
   readonly partBucket: WeakMap<object, AttachmentBucket>
   readonly messageBucket: WeakMap<object, AttachmentBucket>
 }
@@ -348,9 +364,25 @@ const messageContextKey = (item: Record<string, unknown>): string => {
   }
 }
 
+const indexBucket = (byContextAndImage: Map<string, Map<string, BucketQueue>>, bucket: AttachmentBucket) => {
+  let byImage = byContextAndImage.get(bucket.contextKey)
+  if (byImage === undefined) {
+    byImage = new Map()
+    byContextAndImage.set(bucket.contextKey, byImage)
+  }
+  for (const key of bucket.counts.keys()) {
+    let queue = byImage.get(key)
+    if (queue === undefined) {
+      queue = { items: [], head: 0 }
+      byImage.set(key, queue)
+    }
+    queue.items.push(bucket)
+  }
+}
+
 const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentState => {
   const remaining = new Map<string, number>()
-  const buckets: AttachmentBucket[] = []
+  const byContextAndImage = new Map<string, Map<string, BucketQueue>>()
   const partBucket = new WeakMap<object, AttachmentBucket>()
   const messageBucket = new WeakMap<object, AttachmentBucket>()
   for (const message of current) {
@@ -374,16 +406,27 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
     }
     if (total > 0) {
       bucket.total = total
-      buckets.push(bucket)
-      messageBucket.set(message, bucket)
+      indexBucket(byContextAndImage, bucket)
+      messageBucket.set(originOf(message), bucket)
     }
   }
-  return { remaining, buckets, partBucket, messageBucket }
+  return { remaining, byContextAndImage, partBucket, messageBucket }
 }
 
-const matchesBucket = (
+const nextBucket = (queue: BucketQueue, key: string) => {
+  while (queue.head < queue.items.length) {
+    const candidate = queue.items[queue.head]
+    if (candidate !== undefined && candidate.total > 0 && (candidate.counts.get(key) ?? 0) > 0) {
+      return candidate
+    }
+    queue.head += 1
+  }
+  return undefined
+}
+
+const pickContextBucket = (
   content: readonly unknown[],
-  bucket: AttachmentBucket,
+  byImage: ReadonlyMap<string, BucketQueue>,
   msgIndex: number,
   isMarked: (msgIndex: number, partIndex: number) => boolean,
 ) => {
@@ -392,11 +435,16 @@ const matchesBucket = (
       continue
     }
     const key = imageKey(part)
-    if (key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
-      return true
+    const queue = key === undefined ? undefined : byImage.get(key)
+    if (key === undefined || queue === undefined) {
+      continue
+    }
+    const bucket = nextBucket(queue, key)
+    if (bucket !== undefined) {
+      return bucket
     }
   }
-  return false
+  return undefined
 }
 
 const consumeBucket = (
@@ -427,7 +475,7 @@ const matchByMessageIdentity = (
     if (!Predicate.isObject(item) || !Array.isArray(item.content)) {
       continue
     }
-    const bucket = messageBucket.get(item)
+    const bucket = messageBucket.get(originOf(item))
     if (bucket !== undefined && bucket.total > 0) {
       consumeBucket(msgIndex, item.content, bucket, isMarked, mark)
     }
@@ -444,19 +492,16 @@ const matchByMessageContext = (
     if (!Predicate.isObject(item) || (item.role !== "user" && item.role !== "tool") || !Array.isArray(item.content)) {
       continue
     }
-    if (state.messageBucket.has(item)) {
+    if (state.messageBucket.has(originOf(item))) {
       continue
     }
-    const { content } = item
-    const contextKey = messageContextKey(item)
-    const bucket = state.buckets.find(
-      (candidate) =>
-        candidate.total > 0 &&
-        candidate.contextKey === contextKey &&
-        matchesBucket(content, candidate, msgIndex, isMarked),
-    )
+    const byImage = state.byContextAndImage.get(messageContextKey(item))
+    if (byImage === undefined) {
+      continue
+    }
+    const bucket = pickContextBucket(item.content, byImage, msgIndex, isMarked)
     if (bucket !== undefined) {
-      consumeBucket(msgIndex, content, bucket, isMarked, mark)
+      consumeBucket(msgIndex, item.content, bucket, isMarked, mark)
     }
   }
 }
