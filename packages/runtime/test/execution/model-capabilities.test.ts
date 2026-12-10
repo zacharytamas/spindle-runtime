@@ -1,0 +1,391 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineHook, defineModel, defineTool } from "@standardagents/spec"
+import type { FetchLike, ProviderRequest } from "@standardagents/spec"
+import { Effect, Fiber, FileSystem } from "effect"
+import { TestClock } from "effect/testing"
+import { vi } from "vitest"
+import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { PlatformLive, processId } from "#platform"
+import * as assembly from "#runtime/execution/assemble.ts"
+import { estimateRequestTokens } from "#runtime/execution/model-call.ts"
+import type { ExecutionOptions } from "#runtime/execution/step.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
+import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
+import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
+import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
+import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
+import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+
+const send = (options: ExecutionOptions = {}) =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const { outcome } = yield* sendMessage(id, "go", { retries: 0, ...options })
+    return { id, outcome }
+  })
+const reply = { text: "done" }
+const responseFormat = { type: "json", schema: { type: "object" } } as const
+const remote = { name: "remote", id: "remote-1", status: "completed" as const }
+
+describe("candidate capabilities", () => {
+  it.effect("uses generate, announces local tools before execution and records returned tools and images", () =>
+    withDatabaseFile((filename) => {
+      const events: string[] = []
+      const statusesAtStart: unknown[] = []
+      const provider = new ScriptedProvider([])
+      const generated = vi.spyOn(provider, "generate").mockResolvedValue({
+        content: "generated",
+        toolCalls: [{ id: "local-1", name: "lookup", arguments: {} }],
+        providerTools: [remote],
+        images: [{ data: "YQ==", mediaType: "image/png" }],
+        finishReason: "tool_calls",
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      })
+      const streamed = vi.spyOn(provider, "stream")
+      const hook = defineHook({
+        id: "started",
+        hook: "tool_call_started",
+        execute: async (_, call) => {
+          const rows = await Effect.runPromise(query(filename, "SELECT status FROM model_calls"))
+          statusesAtStart.push(...rows.map((row) => row.status))
+          events.push(`start ${call.function.name}`)
+        },
+      })
+      const lookup = defineTool({
+        description: "lookup",
+        execute: async () => {
+          events.push("execute lookup")
+          return ok("ok")
+        },
+      })
+      return Effect.gen(function* () {
+        const { id } = yield* send({ stepCap: 1 })
+        expect(generated).toHaveBeenCalledOnce()
+        expect(streamed).not.toHaveBeenCalled()
+        expect(statusesAtStart).toEqual(["running"])
+        expect(events).toEqual(["start lookup", "execute lookup"])
+        expect(yield* (yield* ModelCallStore).listByThread(id)).toMatchObject([
+          { providerToolsCount: 1, imagesCount: 1, providerTools: [remote], status: "succeeded" },
+        ])
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider,
+              model: { capabilities: { supportsStreaming: false } },
+              hooks: [hook],
+              tools: { lookup },
+              prompt: { hooks: [hook.id] },
+            },
+            { filename },
+          ),
+        ),
+      )
+    }),
+  )
+
+  streamTest(
+    "settles the nonstreaming assistant draft to its committed message",
+    Effect.gen(function* () {
+      const provider = new ScriptedProvider([reply])
+      const generated = vi.spyOn(provider, "generate")
+      const s = yield* liveServer({ provider, model: { capabilities: { supportsStreaming: false } } })
+      const socket = yield* s.subscribe()
+      const frames = records(yield* transcript(socket, yield* s.post()))
+      expect(generated).toHaveBeenCalledOnce()
+      expect(frames.at(-1)?.data).toMatchObject({ role: "assistant", content: "done", status: "completed" })
+      const ids = new Set(frames.map((f) => f.message_id))
+      expect(ids.size).toBe(1)
+      expect(yield* s.sql`SELECT id FROM messages WHERE role='assistant'`).toEqual([{ id: frames.at(-1)?.message_id }])
+    }),
+  )
+  for (const flag of ["supportsToolCalls", "functionCalling"] as const) {
+    it.effect(`omits every tool field when ${flag} is false`, () => {
+      const provider = new ScriptedProvider([reply])
+      return Effect.gen(function* () {
+        yield* send()
+        const [request] = provider.requests
+        expect.assert(request)
+        for (const key of ["tools", "toolChoice", "parallelToolCalls"]) {
+          expect(request).not.toHaveProperty(key)
+        }
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            tools: { lookup: stubTool("lookup", "ok") },
+            prompt: { parallelToolCalls: true, toolChoice: "auto" },
+            model: { capabilities: { [flag]: false } },
+          }),
+        ),
+      )
+    })
+  }
+
+  it.effect("refuses a tool-incapable candidate before dispatch when a tool is required", () => {
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: "lookup", arguments: {} }] }])
+    return Effect.gen(function* () {
+      const { outcome } = yield* send({ stepCap: 1 })
+      expect(provider.requests.map((r) => [r.model, r.toolChoice])).toEqual([["capable", "required"]])
+      expect(outcome?.steps).toBe(1)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          tools: { lookup: stubTool("lookup", "ok") },
+          prompt: { toolChoice: "required" },
+          model: { fallbacks: ["backup"], capabilities: { supportsToolCalls: false } },
+          models: [defineModel({ name: "backup", model: "capable", provider: provider.factory })],
+        }),
+      ),
+    )
+  })
+
+  for (const flag of ["supportsJsonMode", "structuredOutputs"] as const) {
+    it.effect(`refuses JSON by default and forwards its schema to a ${flag} fallback`, () => {
+      const provider = new ScriptedProvider([{ text: "{}" }])
+      return Effect.gen(function* () {
+        yield* send({ responseFormat })
+        expect(provider.requests.map((r) => [r.model, r.responseFormat])).toEqual([["json", responseFormat]])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            model: { fallbacks: ["backup"] },
+            models: [
+              defineModel({
+                name: "backup",
+                model: "json",
+                provider: provider.factory,
+                capabilities: { [flag]: true },
+              }),
+            ],
+          }),
+        ),
+      )
+    })
+  }
+
+  it.effect("sets the generated request's maxOutputTokens to the model ceiling when omitted", () => {
+    const provider = new ScriptedProvider([reply])
+    return Effect.gen(function* () {
+      yield* send()
+      expect(provider.requests[0]?.maxOutputTokens).toBe(73)
+    }).pipe(Effect.provide(makeLayer({ provider, model: { capabilities: { maxOutputTokens: 73 } } })))
+  })
+
+  it.effect("clamps a preexisting request limit without raising a smaller one", () => {
+    const provider = new ScriptedProvider([reply, reply])
+    const assemble = assembly.assembleRequest
+    return Effect.gen(function* () {
+      // No prompt field sets ProviderRequest.maxOutputTokens. Supply that optional field at request assembly.
+      const spy = vi.spyOn(assembly, "assembleRequest")
+      try {
+        for (const requested of [145, 19]) {
+          spy.mockImplementationOnce((...args) =>
+            assemble(...args).pipe(Effect.map((request) => request && { ...request, maxOutputTokens: requested })),
+          )
+          yield* send()
+        }
+      } finally {
+        spy.mockRestore()
+      }
+      expect(provider.requests.map((request) => request.maxOutputTokens)).toEqual([73, 19])
+    }).pipe(Effect.provide(makeLayer({ provider, model: { capabilities: { maxOutputTokens: 73 } } })))
+  })
+
+  it("counts system text and tool schema once, in UTF-16 units, independently of image payload length", () => {
+    const image = (data: string) => ({ type: "image" as const, data, mediaType: "image/png" })
+    const request = (text: string, schemaText: string, images: ReturnType<typeof image>[]) => ({
+      system: text,
+      messages: [
+        { role: "system" as const, content: text },
+        { role: "user" as const, content: images },
+      ],
+      tools: [
+        {
+          type: "function" as const,
+          function: { name: "lookup", description: "lookup", parameters: { description: schemaText } },
+        },
+      ],
+    })
+    const baseline = estimateRequestTokens(request("abcd", "abcd", []))
+    expect(estimateRequestTokens(request(`abcd${"🧵".repeat(20)}`, "abcd", [])) - baseline).toBe(10)
+    expect(estimateRequestTokens(request("abcd", `abcd${"t".repeat(80)}`, [])) - baseline).toBe(20)
+    const one = estimateRequestTokens(request("abcd", "abcd", [image("AAAA")]))
+    const large = image("BBBB".repeat(20_000))
+    expect(estimateRequestTokens(request("abcd", "abcd", [large]))).toBe(one)
+    expect(estimateRequestTokens(request("abcd", "abcd", [large, large])) - one).toBe(1024)
+  })
+
+  it.effect("dispatches a request at the exact context limit and falls back one token above it", () => {
+    const provider = new ScriptedProvider([reply, reply, reply])
+    const common = {
+      provider,
+      prompt: { prompt: "system ".repeat(100) },
+      tools: { lookup: stubTool("schema ".repeat(80), "ok") },
+    }
+    return Effect.gen(function* () {
+      yield* send().pipe(Effect.provide(makeLayer(common)))
+      const [reference] = provider.requests
+      expect.assert(reference)
+      const limit = estimateRequestTokens(reference)
+      for (const maxContextTokens of [limit, limit - 1]) {
+        yield* send().pipe(
+          Effect.provide(
+            makeLayer({
+              ...common,
+              model: { model: "small", capabilities: { maxContextTokens }, fallbacks: ["backup"] },
+              models: [
+                defineModel({
+                  name: "backup",
+                  provider: provider.factory,
+                  model: "large",
+                  capabilities: { maxContextTokens: limit + 100 },
+                }),
+              ],
+            }),
+          ),
+        )
+      }
+      expect(provider.requests.map((r) => r.model)).toEqual(["scripted-model-v1", "small", "large"])
+    })
+  })
+
+  it.effect("falls back after the HTTP backend refuses the context length", () => {
+    const transport = vi.fn<FetchLike>(async () =>
+      Response.json(
+        { error: { message: "Maximum context length exceeded", code: "context_length_exceeded" } },
+        { status: 400 },
+      ),
+    )
+    const primary = () => openaiCompatible({ apiKey: "", baseUrl: "https://provider.test/v1", fetch: transport })
+    const provider = new ScriptedProvider([reply])
+    return Effect.gen(function* () {
+      const { outcome } = yield* send({ retries: 3 })
+      expect(transport).toHaveBeenCalledOnce()
+      expect(provider.requests.map((r) => r.model)).toEqual(["large"])
+      expect(outcome?.steps).toBe(1)
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider,
+          model: { provider: primary, fallbacks: ["backup"] },
+          models: [defineModel({ name: "backup", provider: provider.factory, model: "large" })],
+        }),
+      ),
+    )
+  })
+})
+
+describe("request provider options", () => {
+  for (const promptOnly of [false, true]) {
+    it.effect(`merges three tiers and restores definition defaults with prompt provider.only ${promptOnly}`, () => {
+      const provider = new ScriptedProvider([reply, reply])
+      const modelOptions = { shared: "model", low: 1, provider: { only: ["old"], sort: "price" } }
+      const promptOptions = { shared: "prompt", mid: 2, ...(promptOnly && { provider: { only: ["prompt"] } }) }
+      const callOptions = { shared: "call", high: 3, provider: { only: ["call"] } }
+      const defaults = structuredClone({ modelOptions, promptOptions })
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "first", { providerOptions: callOptions })
+        yield* sendMessage(id, "second")
+        expect(provider.requests.map((r) => r.providerOptions)).toEqual([
+          { low: 1, mid: 2, ...callOptions },
+          {
+            ...modelOptions,
+            ...promptOptions,
+            provider: promptOnly ? { only: ["prompt"] } : { only: ["included"], sort: "price" },
+          },
+        ])
+        expect({ modelOptions, promptOptions }).toEqual(defaults)
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            prompt: { providerOptions: promptOptions },
+            model: { providerOptions: modelOptions, includedProviders: ["included"] },
+          }),
+        ),
+      )
+    })
+  }
+
+  it.effect("restores request options and JSON schema on the next supervisor's queued claim", () =>
+    withDatabaseFile((filename) => {
+      const options = { providerOptions: { route: "saved", provider: { only: ["chosen"] } }, responseFormat }
+      const primary = new ScriptedProvider([reply])
+      const backup = new ScriptedProvider([reply])
+      const model = { capabilities: { supportsJsonMode: true }, includedProviders: ["default"] }
+      return Effect.gen(function* () {
+        const id = yield* Effect.gen(function* () {
+          const thread = yield* createThread("assistant")
+          const runs = yield* RunStore
+          const holder = crypto.randomUUID()
+          yield* runs.acquireHolder({ id: holder, pid: processId })
+          yield* runs.claimDirect(thread.id, { holder, flowId: "previous-flow" })
+          const waiting = gate()
+          const supervisor = yield* ThreadSupervisor
+          const sender = yield* Effect.forkChild(
+            supervisor.send(thread.id, "queued before restart", {
+              ...options,
+              onWaiting: () => Effect.sync(waiting.release),
+            }),
+          )
+          yield* Effect.raceFirst(
+            Effect.promise(() => waiting.opened),
+            Fiber.join(sender),
+          )
+          expect(yield* runs.queueLength(thread.id)).toBe(1)
+          expect(primary.requests).toHaveLength(0)
+          yield* Fiber.interrupt(sender)
+          return thread.id
+        }).pipe(Effect.scoped, Effect.provide(makeLayer({ provider: primary, model }, { filename })))
+        yield* Effect.gen(function* () {
+          const supervisor = yield* ThreadSupervisor
+          supervisor.control(id)
+          yield* TestClock.adjust("1 second")
+          yield* supervisor.settled(id)
+          expect(backup.requests).toHaveLength(1)
+          expect(backup.requests[0]).toMatchObject(options)
+          expect(backup.requests[0]?.messages).toContainEqual({ role: "user", content: "queued before restart" })
+        }).pipe(Effect.provide(makeLayer({ provider: backup, model }, { filename })))
+      })
+    }),
+  )
+
+  it.live(
+    "reads JSON and repeatable provider options from both run and send",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        const fs = yield* FileSystem.FileSystem
+        const flags = [
+          "--db",
+          db,
+          ...queueFixtureArgs,
+          "-m",
+          "go",
+          "--provider-options",
+          '{"base":2}',
+          "--provider-option",
+          "priority=5",
+          "--provider-option",
+          "enabled=true",
+        ]
+        const run = yield* spindle(gate, ["run", "assistant", ...flags])
+        expect(yield* run.exit, run.err.join("\n")).toBe(0)
+        const sendProcess = yield* spindle(gate, ["send", yield* threadIn(run), ...flags])
+        expect(yield* sendProcess.exit, sendProcess.err.join("\n")).toBe(0)
+        for (const child of [run, sendProcess]) {
+          const request: ProviderRequest = JSON.parse(yield* fs.readFileString(at(`request-${child.pid}-1.json`)))
+          expect(request.providerOptions).toEqual({ base: 2, priority: 5, enabled: true })
+        }
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+})
