@@ -288,6 +288,52 @@ describe("runCode bridge", () => {
     30_000,
   )
 
+  it.effect("re-registers promises and functions a failed transfer staged", () =>
+    withCodeState(async (state) => {
+      const p = Promise.resolve(5)
+      const f = (n: number) => n * 2
+      const result = await state.runCode(
+        `
+        let first
+        try { get(true) } catch (e) { first = e.name }
+        const res = get(false)
+        export default [first, await res.p, res.f(2)]`,
+        { globals: { get: (bad: boolean) => (bad ? { p, f, bad: Symbol("bad") } : { p, f }) } },
+      )
+      expect(result).toMatchObject({ status: "success", result: ["SerializationError", 5, 4] })
+    }),
+  )
+
+  it.effect(
+    "counts promises carried in values against the 1024 pending bridges",
+    () =>
+      withCodeState(async (state) => {
+        const gate = Promise.withResolvers<undefined>()
+        try {
+          const result = await state.runCode(
+            `
+            const outcome = (f) => { try { f(); return "ok" } catch (e) { return e.name } }
+            const over = outcome(() => many(1025))
+            const held = many(1024)
+            const extra = outcome(() => many(1))
+            release()
+            const values = await Promise.all(held)
+            export default [over, extra, values.length, values[1023], await many(1)[0]]`,
+            {
+              globals: {
+                many: (n: number) => Array.from({ length: n }, (_, i) => gate.promise.then(() => i)),
+                release: () => gate.resolve(undefined),
+              },
+            },
+          )
+          expect(result).toMatchObject({ status: "success", result: ["RangeError", "RangeError", 1024, 1023, 0] })
+        } finally {
+          gate.resolve(undefined)
+        }
+      }),
+    30_000,
+  )
+
   it.effect(
     "rejects the 1025th pending callback on the host",
     () =>

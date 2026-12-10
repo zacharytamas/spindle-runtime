@@ -114,6 +114,10 @@ export const openHostBridge = (): HostBridge => {
       if (known !== undefined) {
         return known
       }
+      // Rule 15: a promise a value carries is a pending bridge as an async host call is.
+      if (pending + unwatched.length >= MAX_PENDING_BRIDGES) {
+        throw overflow()
+      }
       const id = promises++
       promiseIds.set(value, id)
       unwatched.push([value, id])
@@ -141,19 +145,28 @@ export const openHostBridge = (): HostBridge => {
   const watchNew = () => {
     if (started) {
       for (const [promise, id] of unwatched.splice(0)) {
-        void watch(promise, id, false)
+        pending++
+        void watch(promise, id, true)
       }
     }
   }
 
-  // Encodes a host value for the sandbox, its functions and promises bridged.
+  // Encodes a host value for the sandbox, its functions and promises bridged. A value that fails to encode leaves no id
+  // behind, so a later value with the same promise registers and watches it afresh.
   const send = (value: unknown): { readonly value: Transfer } | { readonly error: BridgeError } => {
+    const fnStart = fns.length
+    const promiseStart = unwatched.length
     try {
       const transfer = encode(value, bridges)
       watchNew()
       return { value: transfer }
     } catch (error) {
-      unwatched.length = 0
+      for (const fn of fns.splice(fnStart)) {
+        fnIds.delete(fn)
+      }
+      for (const [promise] of unwatched.splice(promiseStart)) {
+        promiseIds.delete(promise)
+      }
       return { error: bridgeError(error) }
     }
   }
