@@ -147,6 +147,11 @@ let engine = await load()
 
 const failed = (message: string): RunReply => ({ status: "error", error: { name: "Error", message } })
 
+const TERMINATED: RunReply = {
+  status: "terminated",
+  error: { name: "TerminatedError", message: "Execution terminated" },
+}
+
 const memoryLimit = (limit: number): RunReply => ({
   status: "memory",
   error: { name: "MemoryLimitError", message: `The sandbox heap exceeded its memory limit of ${limit} bytes` },
@@ -156,6 +161,7 @@ interface Sandbox {
   readonly ctx: QuickJSContext
   readonly rt: QuickJSRuntime
   readonly limit: number
+  readonly ctrl: Int32Array
   readonly graph: ModuleGraph
   // The modules loaded so far by name, the entry's included, and the link error of each module that failed to prepare.
   readonly modules: Map<string, PreparedModule>
@@ -164,6 +170,8 @@ interface Sandbox {
   exhausted?: QuickJSHandle
   // The export resolution EXPORTS returns.
   exports?: QuickJSHandle
+  // Set when freeing the runtime could corrupt the engine's heap, so the engine is dropped whole instead.
+  tainted: boolean
 }
 
 const FRAME = /^\s*at (?:(?<fn>.*) \()?(?<filename>.+):(?<line>\d+):(?<column>\d+)\)?$/u
@@ -257,11 +265,22 @@ const failure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
   return { status: "error", error }
 }
 
-// Runs every job the isolate has queued, then reads the promise. One that is still pending can never settle, since
-// nothing outside the isolate can queue a job.
+// Runs every job the isolate has queued, then reads the promise.
 const settled = (sandbox: Sandbox, promise: QuickJSHandle): JSPromiseState => {
   const jobs = sandbox.rt.executePendingJobs()
   return jobs.error ? { type: "rejected", error: jobs.error } : sandbox.ctx.getPromiseState(promise)
+}
+
+// Runtime sections 14.5 and 14.7: nothing outside the isolate queues a job in M6-2, so a promise still pending once every
+// job ran holds the run until its caller terminates it. QuickJS-NG can corrupt its heap freeing a runtime that holds an
+// unsettled async module graph, so the run taints the engine.
+const awaitTermination = (sandbox: Sandbox): RunReply => {
+  const { ctrl } = sandbox
+  for (let seq = Atomics.load(ctrl, 1); Atomics.load(ctrl, 0) === 0; seq = Atomics.load(ctrl, 1)) {
+    Atomics.wait(ctrl, 1, seq)
+  }
+  sandbox.tainted = true
+  return TERMINATED
 }
 
 const IN_MODULE = /in module '(?<specifier>[^']*)'/u
@@ -362,7 +381,7 @@ const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunE
     return failure(sandbox, state.error)
   }
   if (state.type === "pending") {
-    return failed("The selected export never settled")
+    return awaitTermination(sandbox)
   }
   try {
     return { status: "success", result: ctx.dump(state.value) }
@@ -376,7 +395,7 @@ const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunEx
   const state = settled(sandbox, evaluated)
   try {
     if (state.type === "pending") {
-      return failed("The module did not finish evaluating")
+      return awaitTermination(sandbox)
     }
     if (state.type === "rejected") {
       return failure(sandbox, state.error)
@@ -417,8 +436,8 @@ const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
   return settleModule(sandbox, evaluated.value, execute)
 }
 
-// Rule 2: a fresh runtime and context for each call, both disposed when it ends. A run whose disposal aborts the
-// WebAssembly instance replaces the whole engine before it replies.
+// Rule 2: a fresh runtime and context for each call, both disposed when it ends. A tainted run, a WebAssembly trap, or a
+// disposal that throws replaces the whole engine before the run replies, and a tainted runtime is dropped unfreed.
 const DEFAULT_EXECUTE: RunExecute = { fn: "default", args: [] }
 
 const execute = async (request: RunRequest): Promise<RunReply> => {
@@ -433,21 +452,26 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
   let rt: QuickJSRuntime | undefined
   let sandbox: Sandbox | undefined
   let reply: RunReply
+  let trapped = false
   try {
     rt = engine.newRuntime()
     rt.setInterruptHandler(() => disposed || Atomics.load(ctrl, 0) !== 0)
     rt.setMaxStackSize(STACK_LIMIT_BYTES)
     const modules = new Map([[request.filename, entry]])
-    sandbox = { ctx: rt.newContext(), rt, limit: request.memoryLimitBytes, graph, modules, refused: [] }
+    const limit = request.memoryLimitBytes
+    sandbox = { ctx: rt.newContext(), rt, limit, ctrl, graph, modules, refused: [], tainted: false }
     rt.setMemoryLimit(request.memoryLimitBytes)
     reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, selected) : failed("Terminated before start")
   } catch (error) {
-    // Tiny-limit exhaustion settles cleanly via LOCKDOWN without corrupting JS_FreeContext; keep WebAssembly
-    // recovery as a safety net in case an allocation failure traps the WASM instance anyway.
-    reply =
-      error instanceof WebAssembly.RuntimeError ? memoryLimit(request.memoryLimitBytes) : failed(describeCause(error))
+    // Heap exhaustion settles through the lockdown's check, so a trap is an engine fault, not a memory limit.
+    trapped = error instanceof WebAssembly.RuntimeError
+    reply = failed(describeCause(error))
   }
   disposed = true
+  if (trapped || sandbox?.tainted) {
+    engine = await load()
+    return reply
+  }
   try {
     rt?.setMemoryLimit(-1)
     sandbox?.exports?.dispose()

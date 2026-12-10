@@ -1,5 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { sleep } from "#conformance/scenarios/harness.ts"
+import { withCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
+
+// Long enough for a run that could settle on its own to have done so.
+const SETTLE_WINDOW_MS = 100
+
+const pendingSources = {
+  export: "export default new Promise(() => {})",
+  "top-level await": "await new Promise(() => {}); export default 1",
+}
 
 describe("runCode export resolution", () => {
   it.effect("uses default or named static exports with omitted or empty arguments", () =>
@@ -145,6 +154,55 @@ describe("runCode export resolution", () => {
         "await 0; export default 7; export function then(resolve) { resolve({ default: 9 }) }",
       )
       expect(result).toMatchObject({ status: "success", result: 7 })
+    }),
+  )
+
+  for (const [label, source] of Object.entries(pendingSources)) {
+    it.effect(`keeps a pending ${label} running until the caller terminates it`, () =>
+      withCodeState(async (state) => {
+        // A warm Worker, so loading it does not stand in for a run that stays pending.
+        await expect(state.runCode("export default 0")).resolves.toMatchObject({ status: "success" })
+        const run = state.runCode(source)
+        await sleep(SETTLE_WINDOW_MS)
+        expect(run.running).toBe(true)
+        const stopped = performance.now()
+        run.terminate("caller stopped")
+        const result = await withinSecond(run)
+        expect(performance.now() - stopped).toBeLessThan(50)
+        expect(result).toMatchObject({
+          status: "terminated",
+          error: { name: "TerminatedError", message: expect.stringContaining("caller stopped") },
+        })
+      }),
+    )
+  }
+
+  it.effect("keeps the Worker healthy after terminating pending exports, awaits, and dynamic import cycles", () =>
+    withCodeState(async (state) => {
+      const cycle = {
+        "./a.js": 'await import("./b.js"); export default "a"',
+        "./b.js": 'await import("./a.js"); export default "b"',
+      }
+      await expect(state.runCode("export default 0")).resolves.toMatchObject({ status: "success" })
+      for (const [source, options] of [
+        [pendingSources.export, {}],
+        [pendingSources["top-level await"], {}],
+        ['export { default } from "./a.js"', { language: "javascript", modules: cycle }],
+      ] as const) {
+        const run = state.runCode(source, options)
+        await sleep(SETTLE_WINDOW_MS)
+        expect(run.running, source).toBe(true)
+        run.terminate("caller stopped")
+        await expect(withinSecond(run)).resolves.toMatchObject({ status: "terminated" })
+      }
+      const imports = JSON.parse('{"__proto__": {"value": 3}}')
+      for (let index = 0; index < 12; index++) {
+        const result =
+          index % 2 === 0
+            ? await state.runCode('import { value } from "__proto__"; export default value', { imports })
+            : await state.runCode(`export default ${index}`)
+        expect(result, String(index)).toMatchObject({ status: "success", result: index % 2 === 0 ? 3 : index })
+      }
     }),
   )
 })
