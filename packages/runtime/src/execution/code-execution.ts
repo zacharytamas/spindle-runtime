@@ -305,7 +305,9 @@ export const makeCodeRuns = (): CodeRuns => {
           deleting.add(threadId)
           const entries = live.get(threadId)
           if (entries) {
-            waits.push(...[...entries].map((entry) => entry.freed.await))
+            for (const entry of entries) {
+              waits.push(entry.freed.await)
+            }
             stopAll(entries, "The thread is being deleted")
           }
         }
