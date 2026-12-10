@@ -208,6 +208,27 @@ describe("runCode bridge", () => {
     }),
   )
 
+  it.effect("expires pending callbacks as soon as a nested host call terminates the run", () =>
+    withCodeState(async (state) => {
+      let pending: Promise<unknown> | undefined
+      const run = state.runCode(
+        `
+        start(async () => { stop(); return 1 })
+        export default await new Promise(() => {})`,
+        {
+          globals: {
+            start: (fn: SandboxCallback) => {
+              pending = fn(0).then(() => "resolved", errorName)
+            },
+            stop: () => run.terminate("stopped from a host call"),
+          },
+        },
+      )
+      await expect(run).resolves.toMatchObject({ status: "terminated" })
+      await expect(pending).resolves.toBe("HandleExpired")
+    }),
+  )
+
   it.effect("rejects non-transferable arguments and returns on callback promises", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(`export default await check(v => v === 0 ? Symbol("result") : 9)`, {

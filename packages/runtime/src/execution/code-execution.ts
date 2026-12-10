@@ -325,6 +325,7 @@ const startRun = (
       return
     }
     stopping = typeof reason === "string" ? reason : "Execution terminated"
+    host.expire()
     if (worker === undefined) {
       settle(terminated(stopping))
     } else {

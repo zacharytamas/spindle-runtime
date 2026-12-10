@@ -33,6 +33,9 @@ export interface HostBridge {
   // Sends what was queued before the Worker took the run, then sends directly.
   readonly attach: (run: CodeWorkerRun) => void
   readonly receive: (message: WorkerMessage) => void
+  // Rule 8: once a termination is asked for, each pending callback rejects with HandleExpired, and a later answer from
+  // the sandbox or a later call is ignored or expired, so a callback the termination interrupts never sees its error.
+  readonly expire: () => void
   // Rule 8: fences the run. Nothing more is sent, and each pending callback rejects with HandleExpired.
   readonly close: () => void
 }
@@ -82,6 +85,7 @@ export const openHostBridge = (): HostBridge => {
   let sink: ((value: unknown) => unknown) | undefined
   let run: CodeWorkerRun | undefined
   let closed = false
+  let expired = false
   let started = false
   let pending = 0
   let promises = 0
@@ -178,7 +182,7 @@ export const openHostBridge = (): HostBridge => {
     }
     // Rule 16: a sandbox function always answers the host with a promise.
     const invoke = async (...args: unknown[]): Promise<unknown> => {
-      if (closed) {
+      if (expired) {
         throw new HandleExpired()
       }
       if (pending >= MAX_PENDING_BRIDGES) {
@@ -289,6 +293,14 @@ export const openHostBridge = (): HostBridge => {
     }
   }
 
+  const expire = () => {
+    expired = true
+    for (const call of calls.values()) {
+      call.reject(new HandleExpired())
+    }
+    calls.clear()
+  }
+
   return {
     bridges,
     reports,
@@ -318,13 +330,11 @@ export const openHostBridge = (): HostBridge => {
         onSettled(message)
       }
     },
+    expire,
     close: () => {
       closed = true
       outbox.length = 0
-      for (const call of calls.values()) {
-        call.reject(new HandleExpired())
-      }
-      calls.clear()
+      expire()
     },
   }
 }
