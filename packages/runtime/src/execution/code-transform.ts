@@ -1,5 +1,6 @@
 import type { CodeExecutionError } from "@standardagents/spec"
 import { parse } from "acorn"
+import type { AnyNode, Identifier, Literal, Program } from "acorn"
 import { transformSync } from "amaro"
 import { Predicate } from "effect"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -81,15 +82,22 @@ const original = (erased: { code: string; mappings: string; source: string }, li
   return { line: found.line, column: walk(sourceLine, found.column, between) }
 }
 
+// column is 1-based, as CodeExecutionError reports it.
 const syntaxError = (message: string, filename: string, at?: { line: number; column: number }): CodeExecutionError => ({
   name: "SyntaxError",
   message,
   filename,
-  ...(at && { line: at.line, column: at.column + 1 }),
+  ...(at && { line: at.line, column: at.column }),
 })
 
+interface Erased {
+  readonly code: string
+  readonly source: string
+  readonly mappings: string
+}
+
 // amaro throws a plain object with the location of a TypeScript syntax error, its column 0-based.
-const erase = (source: string, filename: string) => {
+const erase = (source: string, filename: string): Erased | CodeExecutionError => {
   try {
     const { code, map } = transformSync(source, { mode: "transform", sourceMap: true, filename })
     const parsed: unknown = map === undefined ? undefined : JSON.parse(map)
@@ -103,32 +111,385 @@ const erase = (source: string, filename: string) => {
     return syntaxError(
       typeof message === "string" ? message : "Invalid TypeScript syntax",
       filename,
-      typeof line === "number" && typeof column === "number" ? { line, column } : undefined,
+      typeof line === "number" && typeof column === "number" ? { line, column: column + 1 } : undefined,
     )
   }
 }
 
-// Rules 10 and 11: erases TypeScript and parses the result as one ES module, so a syntax error settles as a link error
-// at the line and column of the source the caller passed.
-export const prepareSource = (
-  source: string,
-  language: "typescript" | "javascript",
-  filename: string,
-): { readonly code: string } | CodeExecutionError => {
-  const erased = language === "typescript" ? erase(source, filename) : { code: source }
-  if (!("code" in erased)) {
-    return erased
+// Code execution design note rule 12: every module name and identifier the runtime generates starts with this, and
+// a run's generated modules live under __spindle_<32 hex digits>/, a prefix drawn fresh for each run.
+const INTERNAL = "__spindle_"
+const NONCE_BYTES = 16
+const NAME_BYTES = 4
+const RELATIVE = /^\.\.?\//u
+
+const randomHex = (bytes: number) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("")
+
+export interface ModuleGraph {
+  readonly prefix: string
+  readonly filename: string
+  readonly language: "typescript" | "javascript"
+  readonly modules: Readonly<Record<string, string>>
+  readonly imports: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+}
+
+export const moduleGraph = (request: Omit<ModuleGraph, "prefix">): ModuleGraph => ({
+  prefix: `${INTERNAL}${randomHex(NONCE_BYTES)}/`,
+  filename: request.filename,
+  language: request.language,
+  modules: request.modules,
+  imports: request.imports,
+})
+
+export const metaName = (graph: ModuleGraph) => `${graph.prefix}meta`
+const importName = (graph: ModuleGraph, index: number) => `${graph.prefix}import/${index}`
+
+// The POSIX segments of a path joined onto from, or undefined when .. climbs above the graph root.
+const segments = (path: string, from: readonly string[] = []) => {
+  const out = [...from]
+  for (const part of path.split("/")) {
+    if (part === "..") {
+      if (out.length === 0) {
+        return undefined
+      }
+      out.pop()
+    } else if (part !== "" && part !== ".") {
+      out.push(part)
+    }
   }
+  return out
+}
+
+// Rule 12: the module a specifier names from the module base, or undefined when the graph has none. A bare specifier
+// names an options.imports entry, and a relative one an options.modules path inside the graph root, resolved from the
+// directory of base: the entry filename's, which is the root for <runCode>, or a module path's.
+export const resolveModule = (graph: ModuleGraph, base: string, specifier: string): string | undefined => {
+  if (specifier.startsWith(graph.prefix)) {
+    return specifier
+  }
+  if (!RELATIVE.test(specifier)) {
+    const index = Object.keys(graph.imports).indexOf(specifier)
+    return index === -1 ? undefined : importName(graph, index)
+  }
+  const path = segments(specifier, (segments(base) ?? []).slice(0, -1))
+  const key = path && `./${path.join("/")}`
+  return key !== undefined && Object.hasOwn(graph.modules, key) ? key : undefined
+}
+
+type Place = (line: number, column: number) => { line: number; column: number }
+
+const nameOf = (node: Identifier | Literal) => (node.type === "Identifier" ? node.name : String(node.value))
+
+// The static import and re-export edges of a module, with the names each one takes from its target.
+const staticEdges = (program: Program) =>
+  program.body.flatMap((node) => {
+    if (node.type === "ImportDeclaration") {
+      const names = node.specifiers.flatMap((specifier) => {
+        if (specifier.type === "ImportDefaultSpecifier") {
+          return ["default"]
+        }
+        return specifier.type === "ImportSpecifier" ? [nameOf(specifier.imported)] : []
+      })
+      return [{ source: node.source, names }]
+    }
+    if (node.type === "ExportNamedDeclaration" && node.source) {
+      return [{ source: node.source, names: node.specifiers.map((specifier) => nameOf(specifier.local)) }]
+    }
+    return node.type === "ExportAllDeclaration" ? [{ source: node.source, names: [] }] : []
+  })
+
+// Rules 11 and 12: a static edge to a module the graph lacks, or to a name an options.imports entry lacks, fails to link
+// at its opening quote. NUL and the internal prefix are refused before QuickJS reads the text, since its C strings end at
+// NUL and generated modules live under the prefix.
+const checkEdges = (graph: ModuleGraph, name: string, program: Program, place: Place) => {
+  for (const { source, names } of staticEdges(program)) {
+    const specifier = String(source.value)
+    const at = source.loc ? place(source.loc.start.line, source.loc.start.column) : {}
+    const refused = specifier.includes("\0") || specifier.startsWith(INTERNAL)
+    if (refused || resolveModule(graph, name, specifier) === undefined) {
+      return { name: "Error", message: `Cannot find module '${specifier}'`, specifier, filename: name, ...at }
+    }
+    const exports = RELATIVE.test(specifier) ? undefined : graph.imports[specifier]
+    const missing = exports && names.find((imported) => !Object.hasOwn(exports, imported))
+    if (missing !== undefined) {
+      const message = `The module '${specifier}' does not provide an export named '${missing}'`
+      return { name: "SyntaxError", message, specifier, filename: name, ...at }
+    }
+  }
+  return undefined
+}
+
+interface Edit {
+  readonly start: number
+  readonly end: number
+  readonly meta: boolean
+}
+
+interface Found {
+  readonly names: Set<string>
+  readonly edits: Edit[]
+}
+
+const isNode = (value: unknown): value is AnyNode =>
+  Predicate.isObject(value) && typeof Reflect.get(value, "type") === "string"
+
+// Collects every identifier name, each import.meta, and the head of each import() call: the text from import to the
+// start of its specifier expression.
+const scan = (node: unknown, found: Found): void => {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      scan(item, found)
+    }
+    return
+  }
+  if (!isNode(node)) {
+    return
+  }
+  if (node.type === "Identifier") {
+    found.names.add(node.name)
+  } else if (node.type === "MetaProperty" && node.meta.name === "import") {
+    found.edits.push({ start: node.start, end: node.end, meta: true })
+  } else if (node.type === "ImportExpression") {
+    found.edits.push({ start: node.start, end: node.source.start, meta: false })
+  }
+  for (const value of Object.values(node)) {
+    scan(value, found)
+  }
+}
+
+const fresh = (kind: string, taken: ReadonlySet<string>) => {
+  let name = `${INTERNAL}${kind}_${randomHex(NAME_BYTES)}`
+  while (taken.has(name)) {
+    name = `${INTERNAL}${kind}_${randomHex(NAME_BYTES)}`
+  }
+  return name
+}
+
+// Rule 11: each import.meta becomes one identifier bound to the module's frozen meta object, and each import(x) becomes
+// load((v) => import(v), x), so the specifier is checked once coerced while import still resolves from this module.
+// The bindings come from one import line appended after the code, which leaves every original line where it was.
+const rewrite = (graph: ModuleGraph, name: string, code: string, found: Found) => {
+  const meta = fresh("meta", found.names)
+  const load = fresh("load", found.names)
+  const edits = found.edits
+    .toSorted((a, b) => a.start - b.start)
+    .map((edit) => ({ ...edit, text: edit.meta ? meta : `${load}((v) => import(v), ` }))
+  const parts: string[] = []
+  let at = 0
+  for (const edit of edits) {
+    parts.push(code.slice(at, edit.start), edit.text)
+    at = edit.end
+  }
+  const index = [graph.filename, ...Object.keys(graph.modules)].indexOf(name)
+  parts.push(
+    code.slice(at),
+    `\nimport { m${index} as ${meta}, load as ${load} } from ${JSON.stringify(metaName(graph))}\n`,
+  )
+  return { code: parts.join(""), edits }
+}
+
+const lineStarts = (text: string) => {
+  const starts = [0]
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) {
+    starts.push(at + 1)
+  }
+  return starts
+}
+
+// The offset before the rewrite that an offset after it came from. Inserted text maps to the start of what it replaced.
+const beforeEdits = (edits: readonly (Edit & { readonly text: string })[], offset: number) => {
+  let delta = 0
+  for (const edit of edits) {
+    const start = edit.start + delta
+    if (offset < start) {
+      break
+    }
+    if (offset < start + edit.text.length) {
+      return edit.start
+    }
+    delta += edit.text.length - (edit.end - edit.start)
+  }
+  return offset - delta
+}
+
+export interface PreparedModule {
+  readonly code: string
+  // Rule 14: a 1-based line and 0-based UTF-16 column of code, mapped to the 1-based line and column the caller wrote.
+  readonly locate: (line: number, column: number) => { line: number; column: number } | undefined
+}
+
+const parseModule = (code: string, filename: string, place: Place) => {
   try {
-    parse(erased.code, { ecmaVersion: "latest", sourceType: "module", locations: true })
-    return { code: erased.code }
+    return parse(code, { ecmaVersion: "latest", sourceType: "module", locations: true })
   } catch (error) {
     const loc: unknown = Predicate.isObject(error) ? Reflect.get(error, "loc") : undefined
     const line = Predicate.isObject(loc) ? Reflect.get(loc, "line") : undefined
     const column = Predicate.isObject(loc) ? Reflect.get(loc, "column") : undefined
-    const at = typeof line === "number" && typeof column === "number" ? { line, column } : undefined
-    const message = describeCause(error, "Invalid JavaScript syntax").replace(ACORN_LOCATION, "")
-    const mapped = at && "source" in erased ? (original(erased, at.line, at.column) ?? at) : at
-    return syntaxError(message, filename, mapped)
+    const at = typeof line === "number" && typeof column === "number" ? place(line, column) : undefined
+    return syntaxError(describeCause(error, "Invalid JavaScript syntax").replace(ACORN_LOCATION, ""), filename, at)
+  }
+}
+
+// Rules 10 to 12: erases TypeScript, parses one ES module, checks its static edges, and rewrites import.meta and
+// import(). A failure is a link error at the line and column of the source the caller passed.
+export const prepareModule = (
+  graph: ModuleGraph,
+  name: string,
+  source: string,
+): PreparedModule | CodeExecutionError => {
+  const erased = graph.language === "typescript" ? erase(source, name) : { code: source }
+  if (!("code" in erased)) {
+    return erased
+  }
+  const place: Place = (line, column) => {
+    const at = ("mappings" in erased ? original(erased, line, column) : undefined) ?? { line, column }
+    return { line: at.line, column: at.column + 1 }
+  }
+  const program = parseModule(erased.code, name, place)
+  if (!("body" in program)) {
+    return program
+  }
+  const refused = checkEdges(graph, name, program, place)
+  if (refused) {
+    return refused
+  }
+  const found: Found = { names: new Set(), edits: [] }
+  scan(program, found)
+  const { code, edits } = rewrite(graph, name, erased.code, found)
+  const after = lineStarts(code)
+  const before = lineStarts(erased.code)
+  const locate = (line: number, column: number) => {
+    const start = after[line - 1]
+    const offset = start === undefined ? undefined : beforeEdits(edits, start + column)
+    if (offset === undefined || offset > erased.code.length) {
+      return undefined
+    }
+    const index = before.findLastIndex((lineStart) => lineStart <= offset)
+    return place(index + 1, offset - (before[index] ?? 0))
+  }
+  return { code, locate }
+}
+
+const numberLiteral = (value: number) => {
+  if (Object.is(value, -0)) {
+    return "-0"
+  }
+  if (Number.isNaN(value)) {
+    return "NaN"
+  }
+  if (!Number.isFinite(value)) {
+    return value > 0 ? "Infinity" : "-Infinity"
+  }
+  return String(value)
+}
+
+// Plain data as a JavaScript expression that builds a fresh copy. Computed keys keep "__proto__" an own property, and
+// an empty slot keeps an array's hole.
+export const literal = (value: unknown): string => {
+  if (value === undefined) {
+    return "void 0"
+  }
+  if (typeof value === "number") {
+    return numberLiteral(value)
+  }
+  if (Array.isArray(value)) {
+    const items = Array.from(value.keys(), (index) => (Object.hasOwn(value, index) ? literal(value[index]) : ""))
+    return `[${items.join(",")}${items.at(-1) === "" ? "," : ""}]`
+  }
+  if (Predicate.isObject(value)) {
+    const entries = Object.entries(value).map(([key, member]) => `[${JSON.stringify(key)}]: ${literal(member)}`)
+    return `({${entries.join(",")}})`
+  }
+  return JSON.stringify(value)
+}
+
+// Rule 11: the meta module runs before any module the caller wrote, since each of them imports it, so it keeps the
+// isolate's own intrinsics. It freezes each module's import.meta and each options.imports value, and its load checks a
+// dynamic specifier once coerced: NUL would cut QuickJS's C string short, and the internal prefix is reserved.
+const META_PRELUDE = String.raw`const { freeze, isFrozen } = Object
+const { apply, deleteProperty, ownKeys } = Reflect
+const { includes, startsWith } = String.prototype
+const toText = String
+const reject = Promise.reject.bind(Promise)
+const Refused = TypeError
+const deep = (value) => {
+  if (typeof value === "object" && value !== null && !isFrozen(value)) {
+    freeze(value)
+    for (const key of ownKeys(value)) deep(value[key])
+  }
+  return value
+}
+export const load = (importer, specifier) => {
+  let text
+  try {
+    if (typeof specifier === "symbol") throw new Refused("Cannot convert a Symbol value to a module specifier")
+    text = toText(specifier)
+  } catch (error) {
+    return reject(error)
+  }
+  if (apply(includes, text, ["\0"]) || apply(startsWith, text, ["__spindle_"])) {
+    return reject(new Refused("Cannot import a module with a NUL or reserved specifier"))
+  }
+  return importer(text)
+}`
+
+// carrier names the global the host sets before evaluation. The meta module deletes it, so an error that leaves it set
+// came before any module ran: a link error.
+export const metaModule = (graph: ModuleGraph, carrier: string) =>
+  [
+    META_PRELUDE,
+    `deleteProperty(globalThis, ${JSON.stringify(carrier)})`,
+    ...[graph.filename, ...Object.keys(graph.modules)].map(
+      (name, index) => `export const m${index} = freeze({ url: ${JSON.stringify(`sandbox:${name}`)} })`,
+    ),
+    ...Object.values(graph.imports).map((value, index) => `export const i${index} = deep(${literal(value)})`),
+  ].join("\n")
+
+// Rule 12: an options.imports entry as an ES module that exports each own enumerable key of its frozen value.
+export const importModule = (graph: ModuleGraph, index: number) => {
+  const keys = Object.keys(Object.values(graph.imports)[index] ?? {})
+  return [
+    `import { i${index} as value } from ${JSON.stringify(metaName(graph))}`,
+    ...keys.map((key, at) => `const e${at} = value[${JSON.stringify(key)}]`),
+    `export { ${keys.map((key, at) => `e${at} as ${JSON.stringify(key)}`).join(", ")} }`,
+  ].join("\n")
+}
+
+// Rule 14: what a caller must not see in a diagnostic: generated module names and identifiers, the lockdown script,
+// and the host's paths and frames. NUL is spelled out first, so a later pattern sees it as text.
+const SCRUBBED: readonly (readonly [RegExp, string])[] = [
+  [/\0/gu, String.raw`\0`],
+  [/__spindle_[\da-f]{32}\/[^\s"'`)]*/giu, "[internal]"],
+  [/__spindle_\w*/giu, "[internal]"],
+  [/<lockdown>/giu, "[internal]"],
+  [/node:internal[^\s"'`)]*/giu, "[internal]"],
+  [/file:\/\/\/[^\s"'`)]*/giu, "[path]"],
+  [/[a-z]:\\[^\s"'`)]*/giu, "[path]"],
+  [/(?<![\w.~-])[/\\](?:Users|home|private|tmp|var|opt)[/\\][^\s"'`)]*/giu, "[path]"],
+  [/[^\s"'`(]*node_modules[/\\][^\s"'`)]*/giu, "[path]"],
+  [/[\w./-]*code-(?:worker(?:-host)?|transform)\.[cm]?[jt]s(?::\d+)*/giu, "[internal]"],
+  [/wasm-function\[[^\]]*\]?/giu, "[internal]"],
+]
+
+const scrub = (text: string) => {
+  let out = text
+  for (const [pattern, replacement] of SCRUBBED) {
+    out = out.replace(pattern, replacement)
+  }
+  return out
+}
+
+// Rule 14: scrubs every text field of a CodeExecutionError. A specifier that scrubs to nothing becomes a placeholder.
+export const sanitizeError = (error: CodeExecutionError): CodeExecutionError => {
+  const { name, message, stack, filename, specifier, ...rest } = error
+  const shown = specifier === undefined ? undefined : scrub(specifier)
+  return {
+    ...rest,
+    name: scrub(name),
+    message: scrub(message),
+    ...(stack !== undefined && { stack: scrub(stack) }),
+    ...(filename !== undefined && { filename: scrub(filename) }),
+    ...(shown !== undefined && { specifier: /\S/u.test(shown) ? shown : "[redacted]" }),
   }
 }
