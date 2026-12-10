@@ -14,7 +14,9 @@ import type {
 import { Predicate } from "effect"
 import { z } from "zod"
 import {
+  connectionSlots,
   endpointOf,
+  numeric,
   filterModels,
   getJson,
   listOf,
@@ -146,20 +148,15 @@ const capabilitiesOf = (item: Json): ModelCapabilities => {
   const architecture = Predicate.isObject(item.architecture) ? item.architecture : {}
   const parameters = textsOf(item.supported_parameters)
   const top = Predicate.isObject(item.top_provider) ? item.top_provider : {}
-  const capabilities: ModelCapabilities = {
+  return {
     supportsImages: textsOf(architecture.input_modalities).includes("image"),
     supportsToolCalls: parameters.includes("tools"),
     supportsStreaming: true,
     supportsJsonMode: parameters.includes("response_format") || parameters.includes("structured_outputs"),
     structuredOutputs: parameters.includes("structured_outputs"),
+    ...numeric("maxContextTokens", item.context_length),
+    ...numeric("maxOutputTokens", top.max_completion_tokens),
   }
-  if (typeof item.context_length === "number") {
-    capabilities.maxContextTokens = item.context_length
-  }
-  if (typeof top.max_completion_tokens === "number") {
-    capabilities.maxOutputTokens = top.max_completion_tokens
-  }
-  return capabilities
 }
 
 const labOf = (modelId: string) => {
@@ -183,7 +180,7 @@ const routerModel = (item: unknown): ProviderModelInfo[] => {
       id: item.id,
       name: typeof item.name === "string" ? item.name : item.id,
       ...optional("description", item.description),
-      ...(typeof item.context_length === "number" ? { contextLength: item.context_length } : {}),
+      ...numeric("contextLength", item.context_length),
       ...optional("slug", item.canonical_slug),
       ...(lab === undefined ? {} : { iconId: lab }),
       ...price("inputPrice", pricing.prompt),
@@ -274,20 +271,14 @@ const routerProvider = (config: ProviderFactoryConfig): LLMProviderInterface => 
 export const openrouter: ProviderFactoryWithOptions<typeof options> = Object.assign(routerProvider, {
   providerOptions: options,
   configSlots: {
-    apiKey: {
-      type: "secret",
-      required: true,
-      defaultEnv: "OPENROUTER_API_KEY",
-      description: "OpenRouter API key, sent as a bearer token.",
-    },
-    baseUrl: {
-      type: "url",
-      required: false,
-      default: DEFAULT_BASE_URL,
-      defaultEnv: "OPENROUTER_BASE_URL",
-      description: "Base URL of the OpenRouter API, without /chat/completions.",
-    },
-    timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
+    ...connectionSlots(
+      { env: "OPENROUTER_API_KEY", required: true, description: "OpenRouter API key, sent as a bearer token." },
+      {
+        url: DEFAULT_BASE_URL,
+        env: "OPENROUTER_BASE_URL",
+        description: "Base URL of the OpenRouter API, without /chat/completions.",
+      },
+    ),
     httpReferer: {
       type: "url",
       required: false,

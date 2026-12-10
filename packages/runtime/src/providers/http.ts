@@ -2,6 +2,7 @@ import { ProviderError } from "@standardagents/spec"
 import type {
   ErrorOrigin,
   FetchLike,
+  ProviderConfigSlots,
   ProviderErrorCode,
   ProviderFactoryConfig,
   ProviderModelInfo,
@@ -48,7 +49,22 @@ export const parsedDataUrl = (
 
 export const optional = (key: string, value: unknown) => (typeof value === "string" ? { [key]: value } : {})
 
-export const codeForStatus = (status: number): ProviderErrorCode => {
+export const defined = (key: string, value: unknown) => (value === undefined ? {} : { [key]: value })
+
+export const numeric = (key: string, value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? { [key]: value } : {}
+
+// The slots every built-in provider reads: its key, its endpoint, and its deadline.
+export const connectionSlots = (
+  key: { readonly env: string; readonly required: boolean; readonly description: string },
+  base: { readonly url: string; readonly env: string; readonly description: string },
+): ProviderConfigSlots => ({
+  apiKey: { type: "secret", required: key.required, defaultEnv: key.env, description: key.description },
+  baseUrl: { type: "url", required: false, default: base.url, defaultEnv: base.env, description: base.description },
+  timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
+})
+
+const codeForStatus = (status: number): ProviderErrorCode => {
   if (status === 408) {
     return "timeout"
   }
@@ -70,7 +86,7 @@ export const codeForStatus = (status: number): ProviderErrorCode => {
 const HTTP_DATE = /^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/iu
 const ASCTIME = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u
 
-export const retryAfterSeconds = (response: Response): number | undefined => {
+const retryAfterSeconds = (response: Response): number | undefined => {
   const header = response.headers.get("retry-after")
   if (header === null || header.trim() === "") {
     return undefined
@@ -88,7 +104,7 @@ export const retryAfterSeconds = (response: Response): number | undefined => {
   return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
 }
 
-export const httpError = async (response: Response, origin: ErrorOrigin): Promise<ProviderError> => {
+const httpError = async (response: Response, origin: ErrorOrigin): Promise<ProviderError> => {
   const text = await response.text()
   let detail = text.slice(0, 500)
   try {
@@ -108,7 +124,7 @@ export const httpError = async (response: Response, origin: ErrorOrigin): Promis
   )
 }
 
-export const transportError = (cause: unknown, timedOut: boolean, origin: ErrorOrigin): ProviderError => {
+const transportError = (cause: unknown, timedOut: boolean, origin: ErrorOrigin): ProviderError => {
   if (cause instanceof ProviderError) {
     return cause
   }
@@ -211,7 +227,7 @@ export const bodyOf = (sent: Sent, origin: ErrorOrigin): ReadableStream<Uint8Arr
 // it, so it is kept beside the returned iterable and its finish chunk instead of on the shared provider instance.
 const responseIds = new WeakMap<object, string>()
 
-export const attachStreamResponseId = (target: object, responseId: string) => {
+const attachStreamResponseId = (target: object, responseId: string) => {
   responseIds.set(target, responseId)
 }
 
@@ -281,40 +297,56 @@ export interface DataEvent {
 const withId = (id: string | undefined, data: string): DataEvent => (id === undefined ? { data } : { id, data })
 
 // The id field sets the stream's last event ID, which stays until another id field changes it.
-const idField = (line: string) => (line.startsWith("id:") ? line.slice(3).replace(/^ /u, "") : undefined)
+const lastEventId = (line: string, id: string | undefined) => {
+  const field = line.startsWith("id:") ? line.slice(3).replace(/^ /u, "") : undefined
+  return field === undefined || field.includes("\0") ? id : field
+}
+
+// An empty field with nothing buffered would only start an event that holds no data.
+const joined = (pending: string | undefined, data: string) => {
+  if (pending !== undefined) {
+    return `${pending}\n${data}`
+  }
+  return data === "" ? undefined : data
+}
 
 // Data that is complete JSON is delivered at once, because some endpoints send no blank line between events and an
 // event must not wait for the one after it. Data that is not complete yet is joined to the next data line with a
 // newline, as the event-stream standard says, until it is complete or a blank line, the sentinel, or the end of
 // the stream delivers what there is. Nothing past the sentinel is read.
+// The data of each data line, or undefined for the blank line that ends an event, with the last event ID.
+const dataLines = async function* (
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<{ readonly id: string | undefined; readonly data: string | undefined }> {
+  let id: string | undefined
+  for await (const line of eventLines(body)) {
+    id = lastEventId(line, id)
+    if (line === "") {
+      yield { id, data: undefined }
+    } else if (line.startsWith("data:")) {
+      yield { id, data: line.slice(5).trimStart() }
+    }
+  }
+}
+
 export const jsonDataEvents = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<DataEvent> {
   let pending: string | undefined
   let id: string | undefined
-  for await (const line of eventLines(body)) {
-    const field = idField(line)
-    if (field !== undefined && !field.includes("\0")) {
-      id = field
-    }
-    if (line !== "" && !line.startsWith("data:")) {
-      continue
-    }
-    const data = line === "" ? undefined : line.slice(5).trimStart()
+  for await (const line of dataLines(body)) {
+    const { data } = line
+    id = line.id
     if (data === undefined || data === "[DONE]") {
       if (pending !== undefined) {
         yield withId(id, pending)
       }
       pending = undefined
-      if (data !== undefined) {
+      if (data === "[DONE]") {
         return
       }
       continue
     }
-    // An empty field with nothing buffered would only start an event that holds no data.
-    if (pending === undefined && data === "") {
-      continue
-    }
-    pending = pending === undefined ? data : `${pending}\n${data}`
-    if (isJson(pending)) {
+    pending = joined(pending, data)
+    if (pending !== undefined && isJson(pending)) {
       yield withId(id, pending)
       pending = undefined
     }
@@ -366,7 +398,7 @@ const abbreviate = (payload: string) => `${payload.slice(0, INSPECT_KEEP)}...[${
 
 // Request inspection shows the shape of inline data, not the data: a long base64 payload, inside a data URL or bare,
 // keeps only its start and its length.
-export const truncateBase64ForInspect = <A>(value: A): A =>
+const truncateBase64ForInspect = <A>(value: A): A =>
   mapStrings(value, (text) => {
     const url = dataUrl(text)
     if (url?.payload !== undefined) {
@@ -396,10 +428,7 @@ export const filterModels = (models: readonly ProviderModelInfo[], filter?: stri
 }
 
 // Pages are numbered from 1. Without perPage, the first page holds every model.
-export const paginateModels = (
-  models: readonly ProviderModelInfo[],
-  query: ProviderModelsQuery = {},
-): ProviderModelsPage => {
+const paginateModels = (models: readonly ProviderModelInfo[], query: ProviderModelsQuery = {}): ProviderModelsPage => {
   const page = query.page !== undefined && query.page >= 1 ? Math.trunc(query.page) : 1
   const perPage =
     query.perPage !== undefined && query.perPage >= 1 ? Math.trunc(query.perPage) : Math.max(models.length, 1)
@@ -414,3 +443,38 @@ export const modelsPage = async (
 
 export const listOf = (body: unknown): unknown[] =>
   Predicate.isObject(body) && Array.isArray(body.data) ? body.data : []
+
+// A listed model is named by nameKey, or by its ID when that field is missing.
+export const listedModels = (items: readonly unknown[], nameKey: string): ProviderModelInfo[] =>
+  items.flatMap((item) =>
+    Predicate.isObject(item) && typeof item.id === "string"
+      ? [{ id: item.id, name: typeof item[nameKey] === "string" ? item[nameKey] : item.id }]
+      : [],
+  )
+
+export const incompleteStream = (origin: ErrorOrigin) =>
+  new ProviderError(
+    "The endpoint ended the stream before it finished the response",
+    "server_error",
+    undefined,
+    undefined,
+    {
+      origin,
+    },
+  )
+
+// The done chunks of the parts that streamed, then the finish chunk.
+export const closingChunks = function* (
+  state: { readonly sawReasoning: boolean; readonly sawContent: boolean },
+  done: Iterable<ProviderStreamChunk>,
+  finish: Extract<ProviderStreamChunk, { type: "finish" }>,
+): Generator<ProviderStreamChunk> {
+  if (state.sawReasoning) {
+    yield { type: "reasoning-done" }
+  }
+  if (state.sawContent) {
+    yield { type: "content-done" }
+  }
+  yield* done
+  yield finish
+}

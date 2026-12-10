@@ -3,14 +3,12 @@ import type {
   ContentPart,
   LLMProviderInterface,
   ProviderAssistantMessage,
-  ProviderConfigSlots,
   ProviderErrorCode,
   ProviderExecutedToolResult,
   ProviderFactoryConfig,
   ProviderFactoryWithOptions,
   ProviderFinishReason,
   ProviderMessage,
-  ProviderModelInfo,
   ProviderReasoningDetail,
   ProviderRequest,
   ProviderResponse,
@@ -25,6 +23,11 @@ import { Predicate } from "effect"
 import { z } from "zod"
 import {
   bodyOf,
+  closingChunks,
+  connectionSlots,
+  defined,
+  incompleteStream,
+  listedModels,
   endpointOf,
   filterModels,
   getJson,
@@ -214,10 +217,10 @@ const requestBody = (request: ProviderRequest, stream: boolean): Json => {
     messages,
     max_tokens: request.maxOutputTokens ?? DEFAULT_MAX_TOKENS,
     ...(system === "" ? {} : { system }),
-    ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-    ...(request.topP === undefined ? {} : { top_p: request.topP }),
-    ...(request.topK === undefined ? {} : { top_k: request.topK }),
-    ...(request.stopSequences === undefined ? {} : { stop_sequences: request.stopSequences }),
+    ...defined("temperature", request.temperature),
+    ...defined("top_p", request.topP),
+    ...defined("top_k", request.topK),
+    ...defined("stop_sequences", request.stopSequences),
   }
   if (request.user !== undefined) {
     body.metadata = { ...(Predicate.isObject(body.metadata) ? body.metadata : {}), user_id: request.user }
@@ -247,23 +250,15 @@ const headersOf = (config: ProviderFactoryConfig, request?: ProviderRequest): Re
   }
 }
 
-const finishReason = (value: unknown): ProviderFinishReason => {
-  switch (value) {
-    case "max_tokens":
-    case "model_context_window_exceeded": {
-      return "length"
-    }
-    case "tool_use": {
-      return "tool_calls"
-    }
-    case "refusal": {
-      return "content_filter"
-    }
-    default: {
-      return "stop"
-    }
-  }
+const FINISH_REASONS: Readonly<Record<string, ProviderFinishReason>> = {
+  max_tokens: "length",
+  model_context_window_exceeded: "length",
+  tool_use: "tool_calls",
+  refusal: "content_filter",
 }
+
+const finishReason = (value: unknown): ProviderFinishReason =>
+  (typeof value === "string" ? FINISH_REASONS[value] : undefined) ?? "stop"
 
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0)
 
@@ -415,8 +410,8 @@ interface StreamState {
   readonly uses: Map<string, ServerUse>
   usage: Json
   stop: unknown
-  sawText: boolean
-  sawThinking: boolean
+  sawContent: boolean
+  sawReasoning: boolean
   readonly exclude: boolean
 }
 
@@ -446,12 +441,12 @@ const blockStarted = function* (state: StreamState, block: Json): Generator<Prov
 
 const blockDelta = function* (state: StreamState, open: OpenBlock, delta: Json): Generator<ProviderStreamChunk> {
   if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text !== "") {
-    state.sawText = true
+    state.sawContent = true
     yield { type: "content-delta", delta: delta.text }
   } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
     open.text += delta.thinking
     if (!state.exclude && delta.thinking !== "") {
-      state.sawThinking = true
+      state.sawReasoning = true
       yield { type: "reasoning-delta", delta: delta.thinking }
     }
   } else if (delta.type === "signature_delta" && typeof delta.signature === "string") {
@@ -504,32 +499,6 @@ const eventChunks = function* (state: StreamState, event: Json): Generator<Provi
   }
 }
 
-const closingChunks = function* (state: StreamState): Generator<ProviderStreamChunk> {
-  if (state.stop === undefined) {
-    throw new ProviderError(
-      "The endpoint ended the stream without a stop reason",
-      "server_error",
-      undefined,
-      undefined,
-      {
-        origin: ORIGIN,
-      },
-    )
-  }
-  if (state.sawThinking) {
-    yield { type: "reasoning-done" }
-  }
-  if (state.sawText) {
-    yield { type: "content-done" }
-  }
-  yield {
-    type: "finish",
-    finishReason: finishReason(state.stop),
-    usage: usageOf(state.usage),
-    ...(state.exclude || state.details.length === 0 ? {} : { reasoningDetails: state.details }),
-  }
-}
-
 const parseData = (data: string): Json | undefined => {
   try {
     const parsed: unknown = JSON.parse(data)
@@ -539,7 +508,39 @@ const parseData = (data: string): Json | undefined => {
   }
 }
 
+type Frame =
+  | { readonly kind: "event"; readonly event: Json }
+  | { readonly kind: "error"; readonly chunk: ProviderStreamChunk }
+
+// An event that is not JSON, or an error event, ends the stream with an error chunk.
+const frameOf = (data: string): Frame => {
+  const event = parseData(data)
+  if (event === undefined) {
+    return {
+      kind: "error",
+      chunk: { type: "error", error: `The endpoint sent an event that is not JSON: ${data.slice(0, 200)}` },
+    }
+  }
+  return event.type === "error" ? { kind: "error", chunk: errorChunk(event.error) } : { kind: "event", event }
+}
+
 // The response ID is the message ID that message_start carries, or the SSE id field when the message has none.
+const messageStarted = (
+  state: StreamState,
+  event: Json,
+  frameId: string | undefined,
+  capture: (id: string) => void,
+) => {
+  const message = event.type === "message_start" && Predicate.isObject(event.message) ? event.message : undefined
+  if (message !== undefined) {
+    state.usage = Predicate.isObject(message.usage) ? message.usage : {}
+  }
+  const responseId = typeof message?.id === "string" ? message.id : frameId
+  if (responseId !== undefined) {
+    capture(responseId)
+  }
+}
+
 const streamChunks = async function* (
   body: ReadableStream<Uint8Array>,
   exclude: boolean,
@@ -551,31 +552,28 @@ const streamChunks = async function* (
     uses: new Map(),
     usage: {},
     stop: undefined,
-    sawText: false,
-    sawThinking: false,
+    sawContent: false,
+    sawReasoning: false,
     exclude,
   }
-  for await (const frame of sseEvents(body)) {
-    const event = parseData(frame.data)
-    if (event === undefined) {
-      yield { type: "error", error: `The endpoint sent an event that is not JSON: ${frame.data.slice(0, 200)}` }
+  for await (const { id, data } of sseEvents(body)) {
+    const frame = frameOf(data)
+    if (frame.kind === "error") {
+      yield frame.chunk
       return
     }
-    if (event.type === "error") {
-      yield errorChunk(event.error)
-      return
-    }
-    const message = event.type === "message_start" && Predicate.isObject(event.message) ? event.message : undefined
-    if (message !== undefined) {
-      state.usage = Predicate.isObject(message.usage) ? message.usage : {}
-    }
-    const responseId = typeof message?.id === "string" ? message.id : frame.id
-    if (responseId !== undefined) {
-      capture(responseId)
-    }
-    yield* eventChunks(state, event)
+    messageStarted(state, frame.event, id, capture)
+    yield* eventChunks(state, frame.event)
   }
-  yield* closingChunks(state)
+  if (state.stop === undefined) {
+    throw incompleteStream(ORIGIN)
+  }
+  yield* closingChunks(state, [], {
+    type: "finish",
+    finishReason: finishReason(state.stop),
+    usage: usageOf(state.usage),
+    ...(exclude || state.details.length === 0 ? {} : { reasoningDetails: state.details }),
+  })
 }
 
 const ICON = svgToDataUri(
@@ -604,17 +602,12 @@ const listModels = async (endpoint: Endpoint, after?: string): Promise<unknown[]
   return next === undefined || next === after ? items : [...items, ...(await listModels(endpoint, next))]
 }
 
-const listedModel = (item: unknown): ProviderModelInfo[] =>
-  Predicate.isObject(item) && typeof item.id === "string"
-    ? [{ id: item.id, name: typeof item.display_name === "string" ? item.display_name : item.id }]
-    : []
-
 const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface => {
   const endpoint = (request?: ProviderRequest) =>
     endpointOf(config, ORIGIN, DEFAULT_BASE_URL, headersOf(config, request))
   const getModels = async (filter?: string) => {
     const items = await listModels(endpoint())
-    return filterModels(items.flatMap(listedModel), filter)
+    return filterModels(listedModels(items, "display_name"), filter)
   }
   return {
     name: NAME,
@@ -640,20 +633,12 @@ const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface 
 
 export const anthropic: ProviderFactoryWithOptions<typeof options> = Object.assign(anthropicProvider, {
   providerOptions: options,
-  configSlots: {
-    apiKey: {
-      type: "secret",
-      required: true,
-      defaultEnv: "ANTHROPIC_API_KEY",
-      description: "Anthropic API key, sent in the x-api-key header.",
-    },
-    baseUrl: {
-      type: "url",
-      required: false,
-      default: DEFAULT_BASE_URL,
-      defaultEnv: "ANTHROPIC_BASE_URL",
+  configSlots: connectionSlots(
+    { env: "ANTHROPIC_API_KEY", required: true, description: "Anthropic API key, sent in the x-api-key header." },
+    {
+      url: DEFAULT_BASE_URL,
+      env: "ANTHROPIC_BASE_URL",
       description: "Base URL of the Anthropic API, without /messages.",
     },
-    timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
-  } satisfies ProviderConfigSlots,
+  ),
 })

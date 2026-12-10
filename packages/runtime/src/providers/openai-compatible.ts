@@ -4,12 +4,10 @@ import type {
   ErrorOrigin,
   LLMProviderInterface,
   ProviderAssistantMessage,
-  ProviderConfigSlots,
   ProviderFactoryConfig,
   ProviderFactoryWithOptions,
   ProviderFinishReason,
   ProviderMessage,
-  ProviderModelInfo,
   ProviderReasoningDetail,
   ProviderRequest,
   ProviderResponse,
@@ -21,6 +19,10 @@ import type {
 import { Function, Predicate } from "effect"
 import {
   bodyOf,
+  closingChunks,
+  connectionSlots,
+  incompleteStream,
+  listedModels,
   dataUrl,
   endpointOf,
   filterModels,
@@ -438,39 +440,6 @@ const choiceChunks = function* (choice: Json, state: StreamState, exclude: boole
   }
 }
 
-// A call whose argument text is not a JSON object gets no tool-call-done, so the runtime never runs it. A stream
-// that ends before a choice names its finish reason was cut off, so it ends in a retryable error, not a finish.
-const closingChunks = function* (
-  state: StreamState,
-  usage: ChatDialect["usage"],
-  origin: ErrorOrigin,
-): Generator<ProviderStreamChunk> {
-  if (state.finish === undefined) {
-    throw new ProviderError(
-      "The endpoint ended the stream without a finish reason",
-      "server_error",
-      undefined,
-      undefined,
-      {
-        origin,
-      },
-    )
-  }
-  if (state.sawReasoning) {
-    yield { type: "reasoning-done" }
-  }
-  if (state.sawContent) {
-    yield { type: "content-done" }
-  }
-  yield* finalizeToolCalls(state.calls)
-  yield {
-    type: "finish",
-    finishReason: finishReason(state.finish),
-    usage: usage(state.usage),
-    ...(state.details.length === 0 ? {} : { reasoningDetails: state.details }),
-  }
-}
-
 // The response ID is the first one an event's JSON or its SSE id field carries.
 const streamChunks = async function* (
   body: ReadableStream<Uint8Array>,
@@ -509,7 +478,17 @@ const streamChunks = async function* (
       yield* choiceChunks(choice, state, exclude)
     }
   }
-  yield* closingChunks(state, dialect.usage, dialect.origin)
+  // A call whose argument text is not a JSON object gets no tool-call-done, so the runtime never runs it. A stream
+  // that ends before a choice names its finish reason was cut off, so it ends in a retryable error, not a finish.
+  if (state.finish === undefined) {
+    throw incompleteStream(dialect.origin)
+  }
+  yield* closingChunks(state, finalizeToolCalls(state.calls), {
+    type: "finish",
+    finishReason: finishReason(state.finish),
+    usage: dialect.usage(state.usage),
+    ...(state.details.length === 0 ? {} : { reasoningDetails: state.details }),
+  })
 }
 
 const responseOf = (body: unknown, exclude: boolean, dialect: ChatDialect): ProviderResponse => {
@@ -575,17 +554,12 @@ export const bearerHeaders = (config: ProviderFactoryConfig): Record<string, str
   ...(config.apiKey === "" ? {} : { authorization: `Bearer ${config.apiKey}` }),
 })
 
-const listedModel = (item: unknown): ProviderModelInfo[] =>
-  Predicate.isObject(item) && typeof item.id === "string"
-    ? [{ id: item.id, name: typeof item.name === "string" ? item.name : item.id }]
-    : []
-
 const supportsModel = (modelId: string) => typeof modelId === "string" && modelId.trim() !== ""
 
 export const chatCompletions = (config: ProviderFactoryConfig, dialect: ChatDialect) => {
   const endpoint = endpointOf(config, dialect.origin, dialect.defaultBaseUrl, dialect.headers(config))
   const getModels = async (filter?: string) =>
-    filterModels(listOf(await getJson(endpoint, "/models")).flatMap(listedModel), filter)
+    filterModels(listedModels(listOf(await getJson(endpoint, "/models")), "name"), filter)
   return {
     name: dialect.name,
     specificationVersion: "1",
@@ -625,21 +599,17 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
     getIcon: () => ICON,
   }),
   {
-    configSlots: {
-      apiKey: {
-        type: "secret",
+    configSlots: connectionSlots(
+      {
+        env: "OPENAI_API_KEY",
         required: false,
-        defaultEnv: "OPENAI_API_KEY",
         description: "API key sent as a bearer token. A local server may need none.",
       },
-      baseUrl: {
-        type: "url",
-        required: false,
-        default: "https://api.openai.com/v1",
-        defaultEnv: "OPENAI_BASE_URL",
+      {
+        url: "https://api.openai.com/v1",
+        env: "OPENAI_BASE_URL",
         description: "Base URL of the chat completions API, without /chat/completions.",
       },
-      timeout: { type: "number", required: false, description: "Request timeout in milliseconds." },
-    } satisfies ProviderConfigSlots,
+    ),
   },
 )
