@@ -1,0 +1,498 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineTool } from "@standardagents/spec"
+import type { CodeExecution, ThreadState } from "@standardagents/spec"
+import { Effect, ManagedRuntime } from "effect"
+import { vi } from "vitest"
+import { gate, ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import * as platform from "#platform"
+import { Callback } from "#runtime/execution/callback.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { external, HandleExpired } from "#runtime/store/model.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { freshState } from "#runtime/test/execution/code-fixtures.ts"
+import { childHandle, results, row, seedChild, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+
+const runtime = () => ManagedRuntime.make(treeSetup().layer)
+const streams = { quiesce: () => Effect.void }
+const remove = (id: string) =>
+  ThreadSupervisor.use((s) => s.deleteThread(id, { streams })).pipe(Effect.timeout("3 seconds"))
+
+// These gates include cold Worker startup. A failed admission must still reach cleanup.
+const ready = <A>(entered: Promise<A>) =>
+  Effect.runPromise(Effect.promise(() => entered).pipe(Effect.timeout("4 seconds")))
+
+// A host call proves the Worker has entered the program. Releasing it gives an
+// uncancelled run a distinctive successful result, including on the red baseline.
+const heldRun = (state: ThreadState) => {
+  const entered = gate()
+  const finish = gate()
+  const run = state.runCode('await hold(); export default "released"', {
+    globals: {
+      hold: () => {
+        entered.release()
+        return finish.opened
+      },
+    },
+  })
+  return { run, entered: entered.opened, release: finish.release }
+}
+
+const startStatus = async (state: ThreadState, enter: () => void) => {
+  try {
+    return (await state.runCode("enter(); export default 1", { globals: { enter } })).status
+  } catch (error) {
+    if (error instanceof HandleExpired) {
+      return "expired"
+    }
+    throw error
+  }
+}
+
+describe("runCode deletion", () => {
+  it("settles the at-rest Worker before purge and leaves the pool usable", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      const store = await rt.runPromise(ThreadStore)
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      const pool = await supervisor.control(state.threadId).code.pool()
+      const held = heldRun(state)
+      const atPurge: { running: boolean; workers: number }[] = []
+      const purge = store.purgeDeletion
+      const spy = vi.spyOn(store, "purgeDeletion").mockImplementation((...args) => {
+        atPurge.push({ running: held.run.running, workers: pool.active() })
+        return purge(...args)
+      })
+      try {
+        await ready(held.entered)
+        await expect(rt.runPromise(remove(state.threadId))).resolves.toEqual([state.threadId])
+        expect(atPurge).toEqual([{ running: false, workers: 0 }])
+        await expect(held.run).resolves.toMatchObject({ status: "terminated" })
+        await expect(rt.runPromise(row(state.threadId))).resolves.toBeUndefined()
+        const next = await rt.runPromise(freshState)
+        await expect(next.runCode("export default 6 * 7")).resolves.toMatchObject({ status: "success", result: 42 })
+      } finally {
+        spy.mockRestore()
+        held.run.terminate()
+        held.release()
+      }
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it("waits for a quarantined Worker's slot even after its handle settles", async () => {
+    const rt = runtime()
+    // This supported pool fault never acknowledges an interrupt. Its settlement
+    // fence answers the caller before the hard-kill timer frees the Worker slot.
+    const pool = await platform.lazyCodeWorker([new URL("data:text/javascript,while (true) {}")])
+    try {
+      const state = await rt.runPromise(freshState)
+      const store = await rt.runPromise(ThreadStore)
+      const usePool = vi.spyOn(platform, "lazyCodeWorker").mockResolvedValueOnce(pool)
+      const started = gate()
+      const { start } = pool
+      const dispatch = vi.spyOn(pool, "start").mockImplementation((...args) => {
+        const worker = start(...args)
+        started.release()
+        return worker
+      })
+      const activeAtPurge: number[] = []
+      const { purgeDeletion } = store
+      const purge = vi.spyOn(store, "purgeDeletion").mockImplementation((...args) => {
+        activeAtPurge.push(pool.active())
+        return purgeDeletion(...args)
+      })
+      const run = state.runCode("export default 1")
+      try {
+        await ready(started.opened)
+        expect(pool.active()).toBe(1)
+        await rt.runPromise(remove(state.threadId))
+        expect(activeAtPurge).toEqual([0])
+        await expect(run).resolves.toMatchObject({ status: "terminated" })
+      } finally {
+        run.terminate()
+        purge.mockRestore()
+        dispatch.mockRestore()
+        usePool.mockRestore()
+      }
+    } finally {
+      pool.dispose()
+      await rt.dispose()
+    }
+  })
+
+  it("deletes the parent and child while an unrelated at-rest sandbox stays live", async () => {
+    const rt = runtime()
+    try {
+      const parent = await rt.runPromise(freshState)
+      const child = await rt.runPromise(Effect.flatMap(seedChild(parent.threadId), (t) => stateAtRest(t.id)))
+      const unrelated = await rt.runPromise(freshState)
+      const held = [parent, child, unrelated].map(heldRun)
+      try {
+        await ready(Promise.all(held.map((h) => h.entered)))
+        expect((await rt.runPromise(remove(parent.threadId))).toSorted()).toEqual(
+          [parent.threadId, child.threadId].toSorted(),
+        )
+        expect(held.map((h) => h.run.running)).toEqual([false, false, true])
+        for (const h of held) {
+          h.release()
+        }
+        await expect(Promise.all(held.map((h) => h.run))).resolves.toMatchObject([
+          { status: "terminated" },
+          { status: "terminated" },
+          { status: "success", result: "released" },
+        ])
+      } finally {
+        for (const h of held) {
+          h.run.terminate()
+          h.release()
+        }
+      }
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it("fences a run waiting for the pool when deletion begins", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      const { code } = supervisor.control(state.threadId)
+      const pool = await code.pool()
+      const resume = gate()
+      const loading = gate()
+      const lazy = vi.spyOn(code, "pool").mockImplementation(async () => {
+        loading.release()
+        await resume.opened
+        return pool
+      })
+      const dispatched = vi.spyOn(pool, "start")
+      const pending = state.runCode("export default 1")
+      try {
+        await ready(loading.opened)
+        // Stream quiescence begins after the durable mark. Release the pool there
+        // so deletion can wait for the pending dispatch to unwind.
+        const marked = gate()
+        const deleted = rt.runPromise(
+          supervisor
+            .deleteThread(state.threadId, {
+              streams: { quiesce: () => Effect.sync(marked.release) },
+            })
+            .pipe(Effect.timeout("3 seconds")),
+        )
+        await ready(marked.opened)
+        resume.release()
+        await deleted
+        await expect(pending).resolves.toMatchObject({ status: "terminated" })
+        expect(dispatched).not.toHaveBeenCalled()
+      } finally {
+        pending.terminate()
+        resume.release()
+        dispatched.mockRestore()
+        lazy.mockRestore()
+      }
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it("blocks new calls after quiescence while the marked thread still has a row", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      await rt.runPromise(supervisor.markForDeletion(state.threadId, { streams }))
+      const entered = vi.fn<() => void>()
+      const status = await startStatus(state, entered)
+      expect(["terminated", "expired"]).toContain(status)
+      expect(entered).not.toHaveBeenCalled()
+      await expect(rt.runPromise(remove(state.threadId))).resolves.toEqual([state.threadId])
+    } finally {
+      await rt.dispose()
+    }
+  })
+})
+
+describe("Callback.onEnd", () => {
+  it.each(["finish", "expire", "abort"] as const)(
+    "delivers a listener registered after %s immediately and once",
+    async (edge) => {
+      const controller = new AbortController()
+      const cb = new Callback(undefined, controller.signal)
+      if (edge === "finish") {
+        await cb.invoke(() => undefined)
+      } else if (edge === "expire") {
+        cb.expire()
+      } else {
+        controller.abort()
+      }
+      const listener = vi.fn<() => void>()
+      const unsubscribe = cb.onEnd(listener)
+      try {
+        expect(listener).toHaveBeenCalledOnce()
+        cb.expire()
+        controller.abort()
+        expect(listener).toHaveBeenCalledOnce()
+      } finally {
+        unsubscribe()
+      }
+    },
+  )
+
+  it.each(["abort", "finish"] as const)(
+    "delivers once when %s wins the race between abort and return",
+    async (first) => {
+      const controller = new AbortController()
+      const cb = new Callback(undefined, controller.signal)
+      const listener = vi.fn<() => void>()
+      const unsubscribe = cb.onEnd(listener)
+      try {
+        if (first === "abort") {
+          controller.abort()
+        }
+        await cb.invoke(() => undefined)
+        controller.abort()
+        expect(listener).toHaveBeenCalledOnce()
+      } finally {
+        unsubscribe()
+      }
+    },
+  )
+
+  it("unsubscribes from the callback and its signal", () => {
+    const controller = new AbortController()
+    const cb = new Callback(undefined, controller.signal)
+    const listener = vi.fn<() => void>()
+    cb.onEnd(listener)()
+    controller.abort()
+    cb.expire()
+    expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+const fromChain = (signal: AbortSignal) =>
+  Effect.gen(function* () {
+    const parent = yield* createThread("assistant")
+    const child = yield* seedChild(parent.id)
+    const control = (yield* ThreadSupervisor).control(parent.id)
+    const { state } = yield* atRest(parent, control, {
+      learn: true,
+      chain: [{ threadId: parent.id, origin: external, run: { signal, track: () => () => {} } }],
+    })
+    return yield* Effect.promise(() => childHandle(state, child.id))
+  })
+
+describe("runCode ownership", () => {
+  it("stops a sandbox on a child handle when an ancestor's chain aborts", async () => {
+    const rt = runtime()
+    try {
+      const controller = new AbortController()
+      const child = await rt.runPromise(fromChain(controller.signal))
+      const held = heldRun(child)
+      try {
+        await ready(held.entered)
+        controller.abort()
+        held.release()
+        await expect(held.run).resolves.toMatchObject({ status: "terminated" })
+      } finally {
+        held.run.terminate()
+        held.release()
+      }
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it("prevents a Worker from starting on an already-aborted ancestor chain", async () => {
+    const rt = runtime()
+    try {
+      const controller = new AbortController()
+      const child = await rt.runPromise(fromChain(controller.signal))
+      controller.abort()
+      const entered = vi.fn<() => void>()
+      const status = await startStatus(child, entered)
+      expect(["terminated", "expired"]).toContain(status)
+      expect(entered).not.toHaveBeenCalled()
+    } finally {
+      await rt.dispose()
+    }
+  })
+
+  it.each([
+    "inner terminate",
+    "uncaught inner termination",
+    "parent abort",
+    "callback expiry",
+    "ancestor abort",
+    "deleteTree",
+    "dispose",
+  ] as const)("settles nested sandboxes after %s", async (ending) => {
+    const rt = runtime()
+    const controller = new AbortController()
+    const callback = new Callback(undefined, controller.signal)
+    const innerEntered = gate()
+    const release = gate()
+    let inner: CodeExecution | undefined
+    let outer: CodeExecution | undefined
+    try {
+      const state = await rt.runPromise(
+        ending === "ancestor abort"
+          ? fromChain(controller.signal)
+          : Effect.gen(function* () {
+              const thread = yield* createThread("assistant")
+              const control = (yield* ThreadSupervisor).control(thread.id)
+              return (yield* atRest(thread, control, {
+                learn: true,
+                callback,
+              })).state
+            }),
+      )
+      outer = state.runCode("export default await nested()", {
+        globals: {
+          nested: async () => {
+            inner = state.runCode('await hold(); export default "released"', {
+              globals: {
+                hold: () => {
+                  innerEntered.release()
+                  return release.opened
+                },
+              },
+            })
+            const result = await inner
+            if (ending === "uncaught inner termination" && result.status === "terminated") {
+              throw new Error("inner run terminated")
+            }
+            return result.status
+          },
+        },
+      })
+      await ready(innerEntered.opened)
+      expect.assert(inner)
+      if (ending === "inner terminate" || ending === "uncaught inner termination") {
+        inner.terminate()
+      } else if (ending === "callback expiry") {
+        callback.expire()
+      } else if (ending === "parent abort" || ending === "ancestor abort") {
+        controller.abort()
+      } else if (ending === "deleteTree") {
+        await rt.runPromise(remove(state.threadId))
+      } else {
+        await rt.dispose()
+      }
+      release.release()
+      await expect(inner).resolves.toMatchObject({ status: "terminated" })
+      const expected = {
+        "inner terminate": { status: "success", result: "terminated" },
+        "uncaught inner termination": { status: "error", error: { message: "inner run terminated" } },
+        "parent abort": { status: "terminated" },
+        "ancestor abort": { status: "terminated" },
+        "callback expiry": { status: "terminated" },
+        deleteTree: { status: "terminated" },
+        dispose: { status: "terminated" },
+      }
+      await expect(outer).resolves.toMatchObject(expected[ending])
+    } finally {
+      outer?.terminate()
+      inner?.terminate()
+      release.release()
+      await rt.dispose()
+    }
+  })
+
+  it("allows a fresh terminated-thread handle and refuses an expired handle synchronously", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      await state.terminate()
+      const cb = new Callback()
+      const fresh = await rt.runPromise(stateAtRest(state.threadId))
+      expect(fresh.terminated).toEqual(expect.any(Number))
+      await expect(fresh.runCode("export default typeof state")).resolves.toMatchObject({
+        status: "success",
+        result: "undefined",
+      })
+      const expired = await rt.runPromise(
+        Effect.gen(function* () {
+          const thread = yield* ThreadStore.use((store) => store.getThread(state.threadId))
+          return (yield* atRest(thread, (yield* ThreadSupervisor).control(thread.id), { learn: true, callback: cb }))
+            .state
+        }),
+      )
+      await cb.invoke(() => undefined)
+      const refusal = expect.objectContaining({ _tag: "HandleExpired" })
+      expect(() => expired.getAgentNames()).toThrow(refusal)
+      expect(() => expired.runCode("export default 1")).toThrow(refusal)
+      expect(() => Reflect.apply(expired.runCode, expired, [null])).toThrow(refusal)
+    } finally {
+      await rt.dispose()
+    }
+  })
+})
+
+describe("runCode tool redaction", () => {
+  it.each(["return", "throw"] as const)(
+    "redacts a bridged host %s in the stored tool message and next model request",
+    async (route) => {
+      const token = "configured-code-secret-8246"
+      const provider = new ScriptedProvider([{ toolCalls: [{ name: "probe", arguments: {} }] }, { text: "done" }])
+      const probe = defineTool({
+        description: "Read the configured value through a sandbox helper",
+        execute: async (state: ThreadState) => {
+          const value = await state.env("CODE_SECRET")
+          const reply = await state.runCode("export default read()", {
+            globals: {
+              read: () => {
+                if (route === "throw") {
+                  throw new Error(`bridge-error=${value}`)
+                }
+                return `bridge-result=${value}`
+              },
+            },
+          })
+          if (reply.status === "error") {
+            throw new Error(reply.error?.message)
+          }
+          return ok(String(reply.result))
+        },
+      })
+      const rt = ManagedRuntime.make(
+        makeLayer(
+          {
+            provider,
+            tools: { probe },
+            prompt: {
+              tools: ["probe"],
+              variables: [{ name: "CODE_SECRET", type: "secret", description: "Sandbox test secret", required: true }],
+            },
+          },
+          { instanceEnv: { CODE_SECRET: token } },
+        ),
+      )
+      try {
+        const state = await rt.runPromise(freshState)
+        await rt.runPromise(sendMessage(state.threadId, "use probe"))
+        const rows = await rt.runPromise(results(state.threadId))
+        const content = expect.stringContaining(
+          route === "throw" ? "bridge-error=[redacted]" : "bridge-result=[redacted]",
+        )
+        expect(rows).toMatchObject([{ role: "tool", tool_status: route === "throw" ? "error" : "success", content }])
+        const [, request] = provider.requests
+        expect(request?.messages).toContainEqual(
+          expect.objectContaining({
+            role: "tool",
+            content: route === "throw" ? { type: "error", error: content } : content,
+          }),
+        )
+        expect(JSON.stringify([rows, request])).not.toContain(token)
+      } finally {
+        await rt.dispose()
+      }
+    },
+  )
+})
