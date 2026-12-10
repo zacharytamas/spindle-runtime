@@ -2387,6 +2387,18 @@
   },
   {
     "page": "specification:threads/code-execution",
+    "section": "3.2 Imports",
+    "level": "MUST",
+    "text": "Named-export mismatches (`import { x }` where `x` is missing) fail linkage."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "3.3 Modules",
+    "level": "MUST",
+    "text": "Entry source imports resolve from `filename` when one is supplied."
+  },
+  {
+    "page": "specification:threads/code-execution",
     "section": "4. CodeExecutionResult",
     "level": "MUST",
     "text": "| `result` | `unknown` | Resolved selected export, after optionally calling it with `execute.args` and awaiting top-level promises. Omitted on non-success outcomes. |"
@@ -2405,8 +2417,26 @@
   },
   {
     "page": "specification:threads/code-execution",
+    "section": "4.2 CodeExecutionError",
+    "level": "MUST",
+    "text": "Host-side stack traces do not leak into the sandbox result."
+  },
+  {
+    "page": "specification:threads/code-execution",
     "section": "6.7 Nondeterministic Intrinsics Are Present",
     "level": "MUST",
     "text": "`Date.now()` and `Math.random()` work inside the sandbox and are nondeterministic."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "7. TypeScript Support",
+    "level": "MUST",
+    "text": "`tsconfig.json` is **not** consulted. No path aliases, no `paths`, no `baseUrl`."
+  },
+  {
+    "page": "specification:threads/code-execution",
+    "section": "7. TypeScript Support",
+    "level": "MUST",
+    "text": "When `language` is `'javascript'`, the source is parsed as standard ECMAScript modules with no transformation."
   }
 ]

@@ -9883,6 +9883,26 @@
 		"text": "Unknown keys on `options` are rejected."
 	},
 	{
+		"id": "specification:threads/code-execution:29e5d37d",
+		"page": "specification:threads/code-execution",
+		"line": 187,
+		"section": "3.2 Imports",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Named-export mismatches (`import { x }` where `x` is missing) fail linkage."
+	},
+	{
+		"id": "specification:threads/code-execution:6a41b462",
+		"page": "specification:threads/code-execution",
+		"line": 211,
+		"section": "3.3 Modules",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Entry source imports resolve from `filename` when one is supplied."
+	},
+	{
 		"id": "specification:threads/code-execution:09d75b38",
 		"page": "specification:threads/code-execution",
 		"line": 271,
@@ -9913,6 +9933,16 @@
 		"text": "| `durationMs` | `number` | Wall-clock execution time in milliseconds, from `runCode()` invocation to handle settlement. |"
 	},
 	{
+		"id": "specification:threads/code-execution:2cbf46aa",
+		"page": "specification:threads/code-execution",
+		"line": 306,
+		"section": "4.2 CodeExecutionError",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Host-side stack traces do not leak into the sandbox result."
+	},
+	{
 		"id": "specification:threads/code-execution:b72300ee",
 		"page": "specification:threads/code-execution",
 		"line": 425,
@@ -9921,5 +9951,25 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "`Date.now()` and `Math.random()` work inside the sandbox and are nondeterministic."
+	},
+	{
+		"id": "specification:threads/code-execution:e48717f9",
+		"page": "specification:threads/code-execution",
+		"line": 438,
+		"section": "7. TypeScript Support",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`tsconfig.json` is not consulted. No path aliases, no `paths`, no `baseUrl`."
+	},
+	{
+		"id": "specification:threads/code-execution:cac9e740",
+		"page": "specification:threads/code-execution",
+		"line": 440,
+		"section": "7. TypeScript Support",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `language` is `'javascript'`, the source is parsed as standard ECMAScript modules with no transformation."
 	}
 ]

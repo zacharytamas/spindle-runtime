@@ -16,13 +16,25 @@ export const QUARANTINE_HARD_KILL_MS = 250
 export const WARM_POOL_SIZE = 4
 export const MAX_ACTIVE_WORKERS = 32
 
-// What the host posts to a Worker for one run. ctrl is an 8-byte SharedArrayBuffer: index 0 is the interrupt flag and
-// index 1 the wake sequence.
+// Code Execution section 3.4 and Runtime section 14.5: the export a run resolves and the arguments a function export
+// takes, after the defaults.
+export interface RunExecute {
+  readonly fn: string
+  readonly args: readonly unknown[]
+}
+
+// What the host posts to a Worker for one run. imports and execute.args hold plain data copied at admission, and
+// modules maps each ./ path in the graph to its source. Admission always sets all three; a request built without them
+// has no imports, no modules, and resolves the default export. ctrl is an 8-byte SharedArrayBuffer: index 0 is the
+// interrupt flag and index 1 the wake sequence.
 export interface RunRequest {
   readonly source: string
   readonly language: "typescript" | "javascript"
   readonly filename: string
   readonly memoryLimitBytes: number
+  readonly imports?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  readonly modules?: Readonly<Record<string, string>>
+  readonly execute?: RunExecute
   readonly ctrl: SharedArrayBuffer
 }
 
