@@ -513,7 +513,10 @@ const SCRUBBED: readonly (readonly [RegExp, string])[] = [
   [/[a-z]:\\[^\s"'`)]*/giu, "[path]"],
   [/(?<![\w.~-])[/\\](?:Users|home|private|tmp|var|opt)[/\\][^\s"'`)]*/giu, "[path]"],
   [/[^\s"'`(]*node_modules[/\\][^\s"'`)]*/giu, "[path]"],
-  [/[\w./-]*code-(?:worker(?:-host|-bridge)?|transform|marshal|scope)\.[cm]?[jt]s(?::\d+)*/giu, "[internal]"],
+  [
+    /[\w./-]*code-(?:host|execution|links|exports|paths|codec-guest|transform|marshal|scope|worker(?:-host|-bridge)?)\.[cm]?[jt]s(?::\d+)*/giu,
+    "[internal]",
+  ],
   [/wasm-function\[[^\]]*\]?/giu, "[internal]"],
 ]
 

@@ -36,6 +36,30 @@ describe("runCode bridge", () => {
     }),
   )
 
+  it.effect("keeps lockdown frames out of caught bridge error stacks", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        `
+        const stacks = []
+        for (const f of [refuse, () => consume(Symbol()), () => later()]) {
+          try { await f() } catch (e) { stacks.push([e.name, typeof e.stack, String(e.stack)]) }
+        }
+        export default stacks`,
+        {
+          globals: { refuse: failOnHost, consume: () => {}, later: () => Promise.reject(new RangeError("late")) },
+        },
+      )
+      expect(result.status, result.error?.message).toBe("success")
+      const stacks = result.result as [string, string, string][]
+      expect(stacks.map(([name, type]) => [name, type])).toEqual([
+        ["TypeError", "string"],
+        ["SerializationError", "string"],
+        ["RangeError", "string"],
+      ])
+      expect(JSON.stringify(stacks)).not.toMatch(/lockdown/u)
+    }),
+  )
+
   it.effect("routes concurrent host replies in reverse completion order", () =>
     withCodeState(async (state) => {
       const first = Promise.withResolvers<string>()

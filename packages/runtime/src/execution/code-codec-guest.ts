@@ -38,6 +38,8 @@ export const SANDBOX_CODEC = String.raw`(() => {
     viewBuffer: getter(DataView.prototype, "buffer"), viewOffset: getter(DataView.prototype, "byteOffset"),
     viewLength: getter(DataView.prototype, "byteLength"), bytesSet: Uint8Array.prototype.set,
     resolve: Promise.resolve, then: Promise.prototype.then, charCode: String.prototype.charCodeAt,
+    indexOf: String.prototype.indexOf, slice: String.prototype.slice, includes: String.prototype.includes,
+    join: Array.prototype.join,
   }
   const kinds = create(null)
   for (const [View, size] of [[Int8Array, 1], [Uint8Array, 1], [Uint8ClampedArray, 1], [Int16Array, 2],
@@ -57,10 +59,24 @@ export const SANDBOX_CODEC = String.raw`(() => {
   const call = (method, self, ...args) => apply(method, self, args)
   const brand = (method, value) => { try { call(method, value); return true } catch { return false } }
 
+  // A stack without the lines of frames in this script.
+  const withoutLockdown = (stack) => {
+    const kept = []
+    for (let from = 0; from <= stack.length;) {
+      let end = call(intrinsics.indexOf, stack, "\n", from)
+      if (end === -1) end = stack.length
+      const line = call(intrinsics.slice, stack, from, end)
+      if (!call(intrinsics.includes, line, "<lockdown>")) push(kept, line)
+      from = end + 1
+    }
+    return call(intrinsics.join, kept, "\n")
+  }
   const makeError = (name, message) => {
     const Type = errorTypes[name] ?? NativeError
     const error = new Type(message)
     if (Type === NativeError && name !== "Error") defineProperty(error, "name", { ...field(name), enumerable: false })
+    const { stack } = error
+    if (typeof stack === "string") defineProperty(error, "stack", { ...field(withoutLockdown(stack)), enumerable: false })
     return error
   }
   const refuse = (what) => { throw makeError("SerializationError", what + " cannot be transferred") }
