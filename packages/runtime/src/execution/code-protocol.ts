@@ -93,7 +93,8 @@ export type HostMessage =
   | { readonly type: "async_settled"; readonly promise: number; readonly error: BridgeError }
   | { readonly type: "invoke_sandbox_fn"; readonly cbCallId: number; readonly fn: number; readonly args: Transfer }
 
-// Rule 16: what a Worker sends the host during a run, in order, ending with done.
+// Rule 16: what a Worker sends the host during a run, in order, ending with done. sb_promise_settled settles a sandbox
+// promise the host holds, by the id its transfer gave it.
 export type WorkerMessage =
   | { readonly type: "call_host"; readonly callId: number; readonly fn: number; readonly args: Transfer }
   | { readonly type: "report"; readonly callId: number; readonly value: Transfer }
@@ -106,6 +107,8 @@ export type WorkerMessage =
     }
   | { readonly type: "cb_settled"; readonly cbCallId: number; readonly value: Transfer }
   | { readonly type: "cb_settled"; readonly cbCallId: number; readonly error: BridgeError }
+  | { readonly type: "sb_promise_settled"; readonly promise: number; readonly value: Transfer }
+  | { readonly type: "sb_promise_settled"; readonly promise: number; readonly error: BridgeError }
   | { readonly type: "done"; readonly reply: WireReply }
 
 export interface CodeWorkerRun {

@@ -13,6 +13,7 @@ import type {
 } from "#runtime/execution/code-protocol.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
+type Settlement = { readonly value: Transfer } | { readonly error: BridgeError }
 type Outcome = { readonly value: QuickJSHandle; readonly error?: undefined } | { readonly error: QuickJSHandle }
 
 const CODEC_KEYS = ["encode", "decode", "error", "hostFunction", "report", "console", "invoke", "carrier"] as const
@@ -123,7 +124,8 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     })
   }
 
-  // An encoded [json, buffers, functions] triple as a transfer. Each function becomes a callback the host may invoke.
+  // An encoded [json, buffers, functions, promise ids] list as a transfer. Each function becomes a callback the host may
+  // invoke, and each promise id names a sandbox promise the codec watches.
   const readTransfer = (triple: QuickJSHandle): Transfer => {
     const json = prop(triple, 0, (item) => (ctx.typeof(item) === "string" ? ctx.getString(item) : undefined))
     if (json === undefined) {
@@ -146,7 +148,15 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
         return id
       }),
     )
-    return { json, buffers, fns, promises: [] }
+    const promises = prop(triple, 3, (list) =>
+      items(list, (item) => {
+        if (ctx.typeof(item) !== "number") {
+          throw new TypeError("The codec returned a malformed promise id")
+        }
+        return ctx.getNumber(item)
+      }),
+    )
+    return { json, buffers, fns, promises }
   }
 
   const deferredFor = (id: number) => {
@@ -177,7 +187,9 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
       return known
     }
     const number = ctx.newNumber(id)
-    const made = scoped([number], () => ctx.callFunction(codec.hostFunction, ctx.undefined, native.call, number))
+    const made = scoped([number], () =>
+      ctx.callFunction(codec.hostFunction, ctx.undefined, native.call, number, native.promised),
+    )
     if (made.error) {
       made.error.dispose()
       return ctx.undefined
@@ -242,7 +254,7 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     const called = scoped([decoded.value, id], () =>
       target === undefined
         ? { error: errorHandle({ name: "HandleExpired", message: "The sandbox function is gone" }) }
-        : ctx.callFunction(codec.invoke, ctx.undefined, native.settled, id, target, decoded.value),
+        : ctx.callFunction(codec.invoke, ctx.undefined, native.settled, id, target, decoded.value, native.promised),
     )
     if (called.error === undefined) {
       called.value.dispose()
@@ -327,18 +339,26 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     }
   }
 
-  const settledNative = (idHandle: QuickJSHandle, ok: QuickJSHandle, payload: QuickJSHandle) => {
-    const cbCallId = ctx.getNumber(idHandle)
+  // What the codec settled a callback or a promise with: an encoded value, or a [name, message] pair.
+  const settlement = (ok: QuickJSHandle, payload: QuickJSHandle): Settlement => {
     if (ctx.typeof(ok) !== "boolean" || ctx.dump(ok) !== true) {
       const [name, message] = [0, 1].map((key) => prop(payload, key, (item) => describeCause(ctx.dump(item))))
-      post({ type: "cb_settled", cbCallId, error: { name: name ?? "Error", message: message ?? "" } })
-      return
+      return { error: { name: name ?? "Error", message: message ?? "" } }
     }
     try {
-      post({ type: "cb_settled", cbCallId, value: readTransfer(payload) })
+      return { value: readTransfer(payload) }
     } catch {
-      post({ type: "cb_settled", cbCallId, error: SERIALIZATION })
+      return { error: SERIALIZATION }
     }
+  }
+
+  const settledNative = (idHandle: QuickJSHandle, ok: QuickJSHandle, payload: QuickJSHandle) => {
+    post({ type: "cb_settled", cbCallId: ctx.getNumber(idHandle), ...settlement(ok, payload) })
+  }
+
+  // Rule 16: a sandbox promise the host holds settles there through sb_promise_settled.
+  const promisedNative = (idHandle: QuickJSHandle, ok: QuickJSHandle, payload: QuickJSHandle) => {
+    post({ type: "sb_promise_settled", promise: ctx.getNumber(idHandle), ...settlement(ok, payload) })
   }
 
   const native = {
@@ -346,6 +366,7 @@ export const openBridge = ({ ctx, ctrl, port, stopped }: BridgeOptions): Bridge 
     report: ctx.newFunction("report", reportNative),
     log: ctx.newFunction("log", logNative),
     settled: ctx.newFunction("settled", settledNative),
+    promised: ctx.newFunction("promised", promisedNative),
   }
   kept.push(...Object.values(native))
 

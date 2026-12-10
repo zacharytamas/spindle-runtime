@@ -253,6 +253,46 @@ describe("runCode bridge", () => {
     }),
   )
 
+  it.effect("bridges sandbox promises in host call arguments and callback returns", () =>
+    withCodeState(async (state) => {
+      let unsettled: Promise<unknown> | undefined
+      const result = await state.runCode(
+        `
+        const resolved = Promise.resolve({ n: 1 })
+        const rejected = Promise.reject(new TypeError("guest refusal"))
+        rejected.catch(() => {})
+        const never = new Promise(() => {})
+        export default await inspect({ resolved, rejected, never, again: resolved }, () => ({ p: Promise.resolve(2) }))`,
+        {
+          globals: {
+            inspect: async (
+              { resolved, rejected, never, again }: Record<string, Promise<unknown>>,
+              wrap: () => Promise<{ p: Promise<unknown> }>,
+            ) => {
+              unsettled = never?.then(() => "resolved", errorName)
+              const { p } = await wrap()
+              return [
+                resolved instanceof Promise,
+                again === resolved,
+                await resolved,
+                await rejected?.then(
+                  () => "resolved",
+                  (error: Error) => [error.name, error.message],
+                ),
+                await p,
+              ]
+            },
+          },
+        },
+      )
+      expect(result).toMatchObject({
+        status: "success",
+        result: [true, true, { n: 1 }, ["TypeError", "guest refusal"], 2],
+      })
+      await expect(unsettled).resolves.toBe("HandleExpired")
+    }),
+  )
+
   it.effect("rejects non-transferable arguments and returns on callback promises", () =>
     withCodeState(async (state) => {
       const result = await state.runCode(`export default await check(v => v === 0 ? Symbol("result") : 9)`, {

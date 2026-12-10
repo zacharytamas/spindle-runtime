@@ -23,10 +23,11 @@ export const SANDBOX_CODEC = String.raw`(() => {
   const toText = String, toBigInt = BigInt, NativeArray = Array, NativeMap = Map, NativeSet = Set
   const NativeDate = Date, NativeRegExp = RegExp, NativeBuffer = ArrayBuffer, NativeError = Error, Bytes = Uint8Array
   const NativePromise = Promise
+  const ignore = () => {}
   const getter = (prototype, key) => getOwnPropertyDescriptor(prototype, key).get
   const typed = getPrototypeOf(Int8Array.prototype)
   const intrinsics = {
-    object: Object.prototype, map: Map.prototype, set: Set.prototype, date: Date.prototype,
+    object: Object.prototype, promise: Promise.prototype, map: Map.prototype, set: Set.prototype, date: Date.prototype,
     regexp: RegExp.prototype, buffer: ArrayBuffer.prototype, dataView: DataView.prototype,
     mapGet: Map.prototype.get, mapSet: Map.prototype.set, mapEach: Map.prototype.forEach,
     setAdd: Set.prototype.add, setEach: Set.prototype.forEach, sort: Array.prototype.sort,
@@ -219,6 +220,12 @@ export const SANDBOX_CODEC = String.raw`(() => {
       push(state.fns, value)
       return add(state, value, ["f", state.fns.length - 1])
     }
+    if (getPrototypeOf(value) === intrinsics.promise) {
+      if (!state.bridges) refuse("A promise")
+      try { call(intrinsics.then, value, ignore, ignore) } catch { refuse("A class instance") }
+      push(state.promises, value)
+      return add(state, value, ["p", state.promises.length - 1])
+    }
     if (isArray(value)) return encodeArray(state, value, depth)
     const prototype = getPrototypeOf(value)
     if (prototype === null || prototype === intrinsics.object) return encodeRecord(state, value, prototype, depth)
@@ -275,8 +282,34 @@ export const SANDBOX_CODEC = String.raw`(() => {
     }
     call(intrinsics.mapEach, groups, (list, buffer) => link(state, list, buffer))
   }
+  // Rule 16: a sandbox promise keeps one id for the run. It is watched only once a value holding it has encoded, and its
+  // settlement goes to promised, the native the bridges argument names.
+  const promiseIds = new NativeMap()
+  let nextPromise = 0
+  const answer = (native, id, promised) => [
+    (value) => {
+      let encoded
+      try { encoded = encode(value, promised) } catch (error) { native(id, false, describe(error)); return }
+      native(id, true, encoded)
+    },
+    (error) => { native(id, false, describe(error)) },
+  ]
+  const promiseIdsOf = (promises, promised) => {
+    const ids = []
+    for (let i = 0; i < promises.length; i++) {
+      let id = call(intrinsics.mapGet, promiseIds, promises[i])
+      if (id === undefined) {
+        id = nextPromise++
+        call(intrinsics.mapSet, promiseIds, promises[i], id)
+        const [succeed, fail] = answer(promised, id, promised)
+        call(intrinsics.then, promises[i], succeed, fail)
+      }
+      push(ids, id)
+    }
+    return ids
+  }
   const encode = (value, bridges) => {
-    const state = { payload: [0], seen: new NativeMap(), buffers: [], fns: [], views: [], bridges, bytes: 0 }
+    const state = { payload: [0], seen: new NativeMap(), buffers: [], fns: [], promises: [], views: [], bridges, bytes: 0 }
     state.payload[0] = encodeValue(state, value, 1)
     linkViews(state)
     const json = stringify(state.payload)
@@ -286,7 +319,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
     const units = typeof json === "string" ? json.length : 0
     if (total + units * 3 > MAX_BYTES) total += units > MAX_BYTES ? units : utf8(json)
     if (total > MAX_BYTES) refuse("A value larger than " + MAX_BYTES + " bytes")
-    return [json, state.buffers, state.fns]
+    return [json, state.buffers, state.fns, promiseIdsOf(state.promises, bridges)]
   }
 
   const read = (slot, values) => {
@@ -351,7 +384,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
   }
   return freeze({
     encode, decode, error: makeError,
-    hostFunction: (native, id) => (...args) => native(id, encode(args, true)),
+    hostFunction: (native, id, promised) => (...args) => native(id, encode(args, promised)),
     report: (native) => (value) => { native(encode(value, false)) },
     console: (native) => {
       let logged = 0
@@ -368,13 +401,8 @@ export const SANDBOX_CODEC = String.raw`(() => {
       return freeze({ log: method("log"), info: method("info"), warn: method("warn"), error: method("error"),
         debug: method("debug") })
     },
-    invoke: (native, id, fn, args) => {
-      const fail = (error) => { native(id, false, describe(error)) }
-      const succeed = (value) => {
-        let encoded
-        try { encoded = encode(value, true) } catch (error) { fail(error); return }
-        native(id, true, encoded)
-      }
+    invoke: (native, id, fn, args, promised) => {
+      const [succeed, fail] = answer(native, id, promised)
       try {
         call(intrinsics.then, call(intrinsics.resolve, NativePromise, apply(fn, undefined, args)), succeed, fail)
       } catch (error) { fail(error) }

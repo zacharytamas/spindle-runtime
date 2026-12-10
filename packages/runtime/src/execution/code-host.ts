@@ -33,10 +33,12 @@ export interface HostBridge {
   // Sends what was queued before the Worker took the run, then sends directly.
   readonly attach: (run: CodeWorkerRun) => void
   readonly receive: (message: WorkerMessage) => void
-  // Rule 8: once a termination is asked for, each pending callback rejects with HandleExpired, and a later answer from
-  // the sandbox or a later call is ignored or expired, so a callback the termination interrupts never sees its error.
+  // Rule 8: once a termination is asked for, each pending callback and sandbox promise rejects with HandleExpired, and a
+  // later answer from the sandbox or a later call is ignored or expired, so one the termination interrupts never sees
+  // its error.
   readonly expire: () => void
-  // Rule 8: fences the run. Nothing more is sent, and each pending callback rejects with HandleExpired.
+  // Rule 8: fences the run. Nothing more is sent, and each pending callback and sandbox promise rejects with
+  // HandleExpired.
   readonly close: () => void
 }
 
@@ -68,9 +70,7 @@ const thenable = (value: unknown): value is PromiseLike<unknown> =>
 
 const overflow = () => new RangeError(`More than ${MAX_PENDING_BRIDGES} bridge calls are pending`)
 
-const refuseBridge = (): never => {
-  throw new SerializationError({ message: "A promise cannot be transferred here" })
-}
+type Resolvers = ReturnType<typeof Promise.withResolvers<unknown>>
 
 export const openHostBridge = (): HostBridge => {
   const fns: unknown[] = []
@@ -80,7 +80,10 @@ export const openHostBridge = (): HostBridge => {
   const reports: unknown[] = []
   const logs: Log[] = []
   const callbacks = new Map<number, (...args: unknown[]) => Promise<unknown>>()
-  const calls = new Map<number, ReturnType<typeof Promise.withResolvers<unknown>>>()
+  const calls = new Map<number, Resolvers>()
+  // Rule 16: each sandbox promise the host holds, by its id, and the resolvers of those still pending.
+  const sandboxPromises = new Map<number, Promise<unknown>>()
+  const unsettled = new Map<number, Resolvers>()
   const outbox: HostMessage[] = []
   let sink: ((value: unknown) => unknown) | undefined
   let run: CodeWorkerRun | undefined
@@ -203,7 +206,40 @@ export const openHostBridge = (): HostBridge => {
     return invoke
   }
 
-  const sandboxValues: Bridged = { fn: callback, promise: refuseBridge }
+  // Rule 16: a sandbox promise is a pending bridge until it settles, and expires with the run.
+  const sandboxPromise = (id: number) => {
+    const known = sandboxPromises.get(id)
+    if (known !== undefined) {
+      return known
+    }
+    const deferred = Promise.withResolvers<unknown>()
+    // A host that never reads the promise must not see its rejection as unhandled.
+    void deferred.promise.catch(Function.constVoid)
+    sandboxPromises.set(id, deferred.promise)
+    if (expired) {
+      deferred.reject(new HandleExpired())
+    } else if (pending >= MAX_PENDING_BRIDGES) {
+      deferred.reject(overflow())
+    } else {
+      pending++
+      unsettled.set(id, deferred)
+    }
+    return deferred.promise
+  }
+
+  const sandboxValues: Bridged = { fn: callback, promise: sandboxPromise }
+
+  const settleWith = (deferred: Resolvers, message: { readonly value: Transfer } | { readonly error: BridgeError }) => {
+    if ("error" in message) {
+      deferred.reject(hostError(message.error))
+      return
+    }
+    try {
+      deferred.resolve(decode(message.value, sandboxValues))
+    } catch (error) {
+      deferred.reject(error)
+    }
+  }
 
   const reply = (callId: number, value: unknown) => {
     if (thenable(value)) {
@@ -286,23 +322,26 @@ export const openHostBridge = (): HostBridge => {
     }
     calls.delete(message.cbCallId)
     pending--
-    if ("error" in message) {
-      call.reject(hostError(message.error))
+    settleWith(call, message)
+  }
+
+  const onPromiseSettled = (message: Message<"sb_promise_settled">) => {
+    const deferred = unsettled.get(message.promise)
+    if (deferred === undefined) {
       return
     }
-    try {
-      call.resolve(decode(message.value, sandboxValues))
-    } catch (error) {
-      call.reject(error)
-    }
+    unsettled.delete(message.promise)
+    pending--
+    settleWith(deferred, message)
   }
 
   const expire = () => {
     expired = true
-    for (const call of calls.values()) {
-      call.reject(new HandleExpired())
+    for (const deferred of [...calls.values(), ...unsettled.values()]) {
+      deferred.reject(new HandleExpired())
     }
     calls.clear()
+    unsettled.clear()
   }
 
   return {
@@ -332,6 +371,8 @@ export const openHostBridge = (): HostBridge => {
         onConsole(message)
       } else if (message.type === "cb_settled") {
         onSettled(message)
+      } else if (message.type === "sb_promise_settled") {
+        onPromiseSettled(message)
       }
     },
     expire,
