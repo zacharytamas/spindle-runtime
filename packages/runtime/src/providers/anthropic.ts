@@ -148,7 +148,10 @@ const conversation = (messages: readonly ProviderMessage[]) => {
   const add = (role: "user" | "assistant", content: Json[]) => {
     const last = turns.at(-1)
     if (last?.role === role) {
-      last.content.push(...content)
+      // A loop, not push(...content), so a message with many parts cannot overflow the call stack.
+      for (const block of content) {
+        last.content.push(block)
+      }
     } else {
       turns.push({ role, content })
     }
