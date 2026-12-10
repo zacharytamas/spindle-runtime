@@ -236,9 +236,9 @@ export const makeHub = (createHooked: boolean) => {
   }
   // An opening connection buffers every frame, so a message's end reaches it even when its filter withholds the record.
   // One connection's send failure never aborts delivery to other connections or drops subsequent drained rows.
-  const deliver = (threadId: string, frame: Frame) =>
+  const deliver = (threadId: string, frame: Frame, only?: ReadonlySet<Connection>) =>
     Effect.forEach(
-      [...(threads.get(threadId) ?? [])],
+      [...(threads.get(threadId) ?? [])].filter((connection) => only === undefined || only.has(connection)),
       (connection) =>
         connection.send
           ? write(connection, connection.send, frame, false).pipe(
@@ -275,9 +275,9 @@ export const makeHub = (createHooked: boolean) => {
         timestamp: milliseconds(event.timestamp),
       })
     }).pipe(skipped("the stream hub could not screen an event"))
-  const deliverEvent = (threadId: string, event: LiveEvent) =>
+  const deliverEvent = (threadId: string, event: LiveEvent, only?: ReadonlySet<Connection>) =>
     Effect.flatMap(eventText(event), (text) =>
-      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }),
+      text === undefined ? Effect.void : deliver(threadId, { kind: "event", text, rescreen: eventText(event) }, only),
     )
   const flushPending = (threadId: string) =>
     Effect.suspend(() => {
@@ -306,100 +306,206 @@ export const makeHub = (createHooked: boolean) => {
       }
       return value
     })
-  // Rule 30 (B6): a connection registers, and its thread is watched, before its upgrade is accepted. Watching is set
-  // under the lock from the connections held then, so a close and an open of one thread cannot unwatch it.
-  const watch = (threadId: string) =>
-    lock.withPermits(1)(SqlClient.use((sql) => setWatched(sql, threadId, threads.has(threadId))))
+  // M5-2: every live delivery and every change to threads and pending runs under this one lock, so a frame emitted while
+  // a connection registers is delivered after it joins, buffered for it. drain, drainQuiet, deliver, and publishUnlocked
+  // expect it held. No caller holds a store transaction, so the order is always hub lock, then SqlClient.
+  const locked = lock.withPermits(1)
+  const drainQuiet = drain(() => Effect.undefined).pipe(
+    Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
+  )
+  interface Registration {
+    state: "pending" | "failed" | { readonly joined: Connection }
+  }
+  interface QueuedEvent {
+    readonly threadId: string
+    readonly event: LiveEvent
+    readonly targets: Set<Connection>
+    readonly waiters: Set<Registration>
+  }
+  const registering = new Map<string, Set<Registration>>()
+  // Rule 38: what state.emit enqueued, for the hub fiber to deliver in order.
+  const events: QueuedEvent[] = []
+  const dropRegistration = (threadId: string, reg: Registration) => {
+    const held = registering.get(threadId)
+    held?.delete(reg)
+    if (held?.size === 0) {
+      registering.delete(threadId)
+    }
+  }
   // Rule 30 and section 16.2 item 9: the transaction that watches the thread is the connection's cutoff. Frames captured
   // before it go to the connections held then, and the connection joins only after they go out (fix round 1, finding 1).
+  // M5-2: each registration carries its own identity so queued events track exactly which opening subscribers owe it,
+  // and retire failed registrations without leaking events to a later connection.
   const register = (threadId: string, filter: Filter) =>
-    lock.withPermits(1)(
-      Effect.map(
-        drain((sql) => setWatched(sql, threadId, true)),
-        () => {
-          const connection: Connection = { threadId, filter, buffer: [], held: new Map() }
-          threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
-          return connection
-        },
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const reg: Registration = { state: "pending" }
+        registering.set(threadId, (registering.get(threadId) ?? new Set()).add(reg))
+        return reg
+      }),
+      (reg) =>
+        locked(
+          Effect.map(
+            drain((sql) => setWatched(sql, threadId, true)),
+            () => {
+              const connection: Connection = { threadId, filter, buffer: [], held: new Map() }
+              threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
+              reg.state = { joined: connection }
+              dropRegistration(threadId, reg)
+              if (events.length > 0) {
+                wake.openUnsafe()
+              }
+              return connection
+            },
+          ),
+        ),
+      (reg) =>
+        Effect.sync(() => {
+          if (reg.state === "pending") {
+            reg.state = "failed"
+            dropRegistration(threadId, reg)
+            if (events.length > 0) {
+              wake.openUnsafe()
+            }
+          }
+        }),
+    )
+  // Rule 30 (B6): watching is set under the lock from the connections held then, so a close and an open of one thread
+  // cannot unwatch it.
+  const unregister = (connection: Connection) =>
+    Effect.ignore(
+      locked(
+        Effect.suspend(() => {
+          const held = threads.get(connection.threadId)
+          held?.delete(connection)
+          if (held?.size === 0) {
+            threads.delete(connection.threadId)
+          }
+          return SqlClient.use((sql) => setWatched(sql, connection.threadId, threads.has(connection.threadId)))
+        }),
       ),
     )
-  const unregister = (connection: Connection) =>
-    Effect.suspend(() => {
-      const held = threads.get(connection.threadId)
-      held?.delete(connection)
-      if (held?.size === 0) {
-        threads.delete(connection.threadId)
-      }
-      return Effect.ignore(watch(connection.threadId))
-    })
   // Rule 30: the boundary, after the handshake. A status captured before it is in the snapshot, so it leaves the buffer,
   // while a message captured since registration stays for after the snapshot. Undefined for a missing thread.
   const boundary = (connection: Connection) =>
-    lock.withPermits(1)(
+    locked(
       Effect.map(
         drain((sql) => readBoundary(sql, connection.threadId)),
         (row) => {
           const kept = connection.buffer.filter((frame) => frame.kind !== "status")
-          connection.buffer.splice(0, connection.buffer.length, ...kept)
+          connection.buffer.length = 0
+          for (const frame of kept) {
+            connection.buffer.push(frame)
+          }
           return row && { status: toStatus(row), deleting: row.deleting_at !== null }
         },
       ),
     )
   // Rule 30: the buffer goes out after the snapshot, then the connection receives every later frame directly. Owed B6:
-  // a live frame is screened again under the classification current as it leaves.
+  // a live frame is screened again under the classification current as it leaves. A connection that unregistered while
+  // it waited for the lock opens nothing.
   const open = (connection: Connection, send: (text: string) => Effect.Effect<void>) =>
-    Effect.gen(function* () {
-      let next = connection.buffer.shift()
-      while (next !== undefined) {
-        yield* write(connection, send, next, true)
-        next = connection.buffer.shift()
-      }
-      connection.send = send
-    })
+    locked(
+      Effect.gen(function* () {
+        if (!threads.get(connection.threadId)?.has(connection)) {
+          return
+        }
+        for (const frame of connection.buffer.splice(0)) {
+          yield* write(connection, send, frame, true)
+        }
+        connection.send = send
+      }),
+    )
   const pushEvent = (threadId: string, eventType: string, data: unknown, timestamp: number) =>
-    deliverEvent(threadId, { eventType, data, timestamp, screen: Effect.succeed(new Set()) })
-  // Rule 38: state.emit enqueues synchronously, and the hub fiber delivers in order.
-  const events: { readonly threadId: string; readonly event: LiveEvent }[] = []
+    locked(deliverEvent(threadId, { eventType, data, timestamp, screen: Effect.succeed(new Set()) }))
+  // Rule 38: state.emit enqueues synchronously, snapshotting current subscribers and pending registrations so an open
+  // connection receives immediately, an opening one gets it once registered, and a failed registration retires (M5-2).
   const enqueue = (threadId: string, event: LiveEvent) => {
-    if (threads.has(threadId)) {
-      events.push({ threadId, event })
-      wake.openUnsafe()
+    const targets = new Set(threads.get(threadId))
+    const waiters = new Set(registering.get(threadId))
+    if (targets.size === 0 && waiters.size === 0) {
+      return
     }
+    events.push({ threadId, event, targets, waiters })
+    wake.openUnsafe()
   }
-  const deliverEvents = Effect.suspend(() =>
-    Effect.forEach(events.splice(0), ({ threadId, event }) => deliverEvent(threadId, event), {
-      concurrency: 1,
-      discard: true,
+  const deliverEvents = locked(
+    Effect.gen(function* () {
+      const batch = events.splice(0)
+      const kept: QueuedEvent[] = []
+      for (const item of batch) {
+        for (const reg of item.waiters) {
+          if (reg.state === "failed") {
+            item.waiters.delete(reg)
+          } else if (reg.state !== "pending") {
+            item.targets.add(reg.state.joined)
+            item.waiters.delete(reg)
+          }
+        }
+        if (item.targets.size > 0) {
+          const current = new Set(item.targets)
+          item.targets.clear()
+          yield* deliverEvent(item.threadId, item.event, current)
+        }
+        if (item.waiters.size > 0) {
+          let settled = false
+          for (const reg of item.waiters) {
+            if (reg.state !== "pending") {
+              if (reg.state !== "failed") {
+                item.targets.add(reg.state.joined)
+              }
+              item.waiters.delete(reg)
+              settled = true
+            }
+          }
+          if (item.targets.size > 0 || item.waiters.size > 0) {
+            kept.push(item)
+            if (settled) {
+              wake.openUnsafe()
+            }
+          }
+        }
+      }
+      if (kept.length > 0) {
+        const newer = events.splice(0)
+        for (const item of kept) {
+          events.push(item)
+        }
+        for (const item of newer) {
+          events.push(item)
+        }
+      }
     }),
   )
-  const drainQuiet = lock
-    .withPermits(1)(drain(() => Effect.undefined))
-    .pipe(Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")))
   // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was
   // captured before it, so a tool result's message_data precedes its tool_call_done even when the hub fiber lags.
   // When beforeStatus is set (interrupted calls whose error rows settlement writes), the event waits for settlement's
   // drain so error rows precede tool_call_done and tool_call_done precedes thread_status: idle.
-  const announce = (threadId: string, event: LiveEvent, beforeStatus = false) => {
-    if (!threads.has(threadId)) {
-      return Effect.void
-    }
-    if (beforeStatus) {
-      return Effect.sync(() => {
+  const announce = (threadId: string, event: LiveEvent, beforeStatus = false) =>
+    locked(
+      Effect.suspend(() => {
+        if (!threads.has(threadId)) {
+          return Effect.void
+        }
+        if (!beforeStatus) {
+          return Effect.andThen(drainQuiet, deliverEvent(threadId, event))
+        }
         const queued = pending.get(threadId)
         if (queued === undefined) {
           pending.set(threadId, [event])
         } else {
           queued.push(event)
         }
-      })
-    }
-    return Effect.andThen(drainQuiet, deliverEvent(threadId, event))
-  }
+        return Effect.void
+      }),
+    )
   const flush = (threadId: string) =>
-    pending.has(threadId) ? Effect.andThen(drainQuiet, flushPending(threadId)) : Effect.void
+    locked(
+      Effect.suspend(() => (pending.has(threadId) ? Effect.andThen(drainQuiet, flushPending(threadId)) : Effect.void)),
+    )
   // Rules 36 and 39: a provider draft, projected as a read would project it, and its screened chunks, written before the
   // message commits.
-  const publish = (threadId: string, frame: LiveFrame) => {
+  const publishUnlocked = (threadId: string, frame: LiveFrame) => {
     if (!threads.has(threadId)) {
       return Effect.void
     }
@@ -427,6 +533,7 @@ export const makeHub = (createHooked: boolean) => {
     const text = chunkText(message, channel, chunk)
     return deliver(threadId, { kind: "chunk", message, channel, text, chunk: { text: chunk, patterns } })
   }
+  const publish = (threadId: string, frame: LiveFrame) => locked(Effect.suspend(() => publishUnlocked(threadId, frame)))
   // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.
   const run = Effect.gen(function* () {
     onCommit(yield* SqlClient, () => wake.openUnsafe())
@@ -436,9 +543,7 @@ export const makeHub = (createHooked: boolean) => {
         wake.closeUnsafe()
         yield* deliverEvents
         if (threads.size > 0) {
-          yield* lock
-            .withPermits(1)(drain(() => Effect.undefined))
-            .pipe(Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")))
+          yield* locked(drainQuiet)
         }
       }),
     )

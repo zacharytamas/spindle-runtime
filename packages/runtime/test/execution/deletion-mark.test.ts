@@ -288,18 +288,23 @@ describe("deletion mark", () => {
       expect(yield* sql`SELECT deletion FROM deletions WHERE deletion=${id}`).toEqual([{ deletion: id }])
 
       // Once the final transaction passes its check and commits, a clock crossing on COMMIT still returns the members.
+      // M5-4: COMMIT runs outside CurrentTransformer, so the final delete registers the crossing to run after the commit.
       const nextDeadline = { at: now + 1_000_000_000n, late: () => "deletion deadline" as const }
+      let fired = false
       const expireOnCommit: Transformer = (statement) => {
         const [query] = statement.compile()
-        if (query === "COMMIT") {
-          now += 2_000_000_000n
-        }
-        return Effect.succeed(statement)
+        const crossing = sql.afterCommit(
+          Effect.sync(() => {
+            fired = true
+            now += 2_000_000_000n
+          }),
+        )
+        return Effect.as(query.startsWith("DELETE FROM deletions") ? crossing : Effect.void, statement)
       }
       const committed = yield* (yield* ThreadSupervisor)
         .deleteThread(id, { streams, deadline: nextDeadline })
         .pipe(Effect.provideService(Clock.Clock, clock), Effect.provideService(CurrentTransformer, expireOnCommit))
-      expect(committed).toEqual([id])
+      expect({ committed, fired }).toEqual({ committed: [id], fired: true })
       expect(yield* sql`SELECT id FROM threads WHERE id=${id}`).toEqual([])
       expect(yield* sql`SELECT deletion FROM deletions WHERE deletion=${id}`).toEqual([])
     }).pipe(Effect.provide(appLayer())),

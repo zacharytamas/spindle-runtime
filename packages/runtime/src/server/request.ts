@@ -190,21 +190,30 @@ const intake = (request: HttpServerRequest.HttpServerRequest, max: number) =>
     return bytes
   })
 
-// Rule 6: one owner for the request's lifetime. Closing it expires the handle's token, then aborts req.signal. The
-// request's scope closes it, on a disconnect, at shutdown, or once the response body ends, and the deadline closes it
-// at once, the body's included. The handler's settlement expires the token alone. M4-3b fix round 1, F8: the token
-// carries the request's absolute deadline and its signal, so a direct run the handle starts ends with the request.
-// M4-3b fix round 3: and the clock, so the token is live only while the clock is before that deadline.
+// Rule 6: one owner for the request's lifetime. Closing it expires the handle's token, then aborts req.signal unless
+// the request completed. The request's scope closes it, once the response body ends, on a disconnect, or at shutdown,
+// and the deadline closes it at once, the body's included. M4-22: the adapter closes the request's scope with a failure
+// exactly when the request did not complete, so req.signal aborts on a disconnect, at shutdown, and at the deadline, and
+// stays unaborted after a response that was sent whole. The handler's settlement expires the token alone. M4-3b fix
+// round 1, F8: the token carries the request's absolute deadline and its signal, so a direct run the handle starts ends
+// with the request. M4-3b fix round 3: and the clock, so the token is live only while the clock is before that deadline.
 const owner = (deadlineNanos: bigint) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
-    const signal = yield* Scope.provide(Effect.abortSignal, scope)
-    const token = new Callback(deadlineNanos, signal, yield* Clock.Clock)
+    const controller = new AbortController()
+    yield* Scope.addFinalizerExit(scope, (exit) =>
+      Effect.sync(() => {
+        if (Exit.isFailure(exit)) {
+          controller.abort()
+        }
+      }),
+    )
+    const token = new Callback(deadlineNanos, controller.signal, yield* Clock.Clock)
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => token.expire()),
     )
-    return { signal, token, close: Scope.close(scope, Exit.void) }
+    return { signal: controller.signal, token, close: Scope.close(scope, Exit.interrupt()) }
   })
 
 class BodyTimedOut extends Data.TaggedError("BodyTimedOut") {}

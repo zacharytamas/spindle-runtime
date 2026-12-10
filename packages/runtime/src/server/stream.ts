@@ -3,7 +3,7 @@ import { HttpServerResponse } from "effect/http"
 import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import { CloseEvent } from "effect/socket/Socket"
 import { SqlClient } from "effect/sql/SqlClient"
-import { heartbeat, outboundBytes } from "#platform"
+import { heartbeat, outboundBytes, terminate } from "#platform"
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { callerOf } from "#runtime/server/auth.ts"
 import { queryCount } from "#runtime/server/body.ts"
@@ -23,6 +23,9 @@ class StreamRefused extends Data.TaggedError("StreamRefused")<{
 const OUTPUT_LIMIT = 4 * 1024 * 1024
 // Rule 31: Bun sets no TCP keepalive, so a server ping finds a vanished peer. One without a pong by the next is cut off.
 const HEARTBEAT = Duration.seconds(30)
+// M5-3: how long a lingering close waits for the peer's Close frame before it cuts the socket off, so a stalled peer
+// cannot hold a --max-streams slot or a deletion's quiescence on either runtime.
+const CLOSE_TIMEOUT = Duration.seconds(30)
 const PING = "stream_ping"
 const PONG = "stream_pong"
 const utf8 = new TextEncoder()
@@ -97,10 +100,12 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
     const writer = yield* socket.writer
     const reader = yield* socket.reader
     const done = yield* Deferred.make<undefined>()
+    const lingering = yield* Deferred.make<undefined>()
     const finish = Effect.asVoid(Deferred.succeed(done, undefined))
     let closed = false
+    let lingered = false
     // Rule 26: Effect's close writer returns once it calls ws.close(). A lingering close leaves the reader to end the
-    // session at the socket's close event.
+    // session at the socket's close event, and stops the heartbeat for the close timeout (M5-3).
     const close = (code: number, linger = false) =>
       Effect.suspend(() => {
         if (closed) {
@@ -108,7 +113,11 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
         }
         closed = true
         if (linger) {
-          return writer.write(new CloseEvent(code)).pipe(Effect.catch(() => finish))
+          lingered = true
+          return Effect.andThen(
+            Deferred.succeed(lingering, undefined),
+            writer.write(new CloseEvent(code)).pipe(Effect.catch(() => finish)),
+          )
         }
         return Effect.andThen(Effect.ignore(writer.write(new CloseEvent(code))), finish)
       })
@@ -123,43 +132,66 @@ const session = (request: HttpServerRequest, slot: Slot, filter: Filter, hub: Hu
           : close(1013)
       })
     slot.close = close
-    if (slot.revoked) {
-      return yield* close(1008)
-    }
-    if (slot.fenced) {
-      yield* close(1000, true)
-    } else {
-      const first = yield* opening(hub, connection, slot.threadId)
-      if (typeof first === "number") {
-        if (first === 1000) {
-          yield* close(1000, true)
-        } else if (!closed) {
-          return yield* close(first)
-        }
-      } else {
-        yield* send(first)
-        yield* hub.open(connection, send)
-      }
-    }
+    // M5-3: arm the lingering close timeout immediately so a Close sent during opening or replay still cuts off a
+    // stalled peer after CLOSE_TIMEOUT.
     yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.andThen(
-          Effect.sleep(HEARTBEAT),
-          Effect.sync(() => heartbeat(request)),
-        ),
+      Deferred.await(lingering).pipe(
+        Effect.andThen(Effect.sleep(CLOSE_TIMEOUT)),
+        Effect.andThen(Effect.sync(() => terminate(request))),
+        Effect.andThen(finish),
       ),
     )
-    return yield* Effect.raceFirst(
-      Deferred.await(done),
-      Effect.forever(
+    const run = Effect.gen(function* () {
+      if (slot.revoked && !closed) {
+        return yield* close(1008)
+      }
+      const first = slot.fenced || closed ? 1000 : yield* opening(hub, connection, slot.threadId)
+      // M5-3: a revocation or a deletion's fence can land while opening reads the boundary, so neither the snapshot nor
+      // the buffer goes out once either has. Revocation preserves a lingering deletion close already in progress.
+      if (slot.revoked && !closed) {
+        return yield* close(1008)
+      }
+      if (!(slot.fenced || closed)) {
+        if (typeof first === "string") {
+          yield* send(first)
+          if (!closed) {
+            yield* hub.open(connection, send)
+          }
+        } else if (first !== 1000) {
+          return yield* close(first)
+        }
+      }
+      if (first === 1000 || slot.fenced) {
+        yield* close(1000, true)
+      }
+      if (closed && !lingered) {
+        return
+      }
+      // Rule 31: a ping each heartbeat while the socket is open. Once a lingering close starts, pings stop and the
+      // close-timeout watchdog ends the session if the peer never answers within CLOSE_TIMEOUT.
+      if (!closed) {
+        yield* Effect.forkScoped(
+          Effect.raceFirst(
+            Deferred.await(lingering),
+            Effect.forever(
+              Effect.andThen(
+                Effect.sleep(HEARTBEAT),
+                Effect.sync(() => closed || heartbeat(request)),
+              ),
+            ),
+          ),
+        )
+      }
+      return yield* Effect.forever(
         Effect.flatMap(reader.pull, (frames) =>
           Effect.forEach(frames, (frame) => (frame === PING ? send(PONG) : Effect.void), {
             concurrency: 1,
             discard: true,
           }),
         ),
-      ),
-    )
+      )
+    })
+    return yield* Effect.raceFirst(Deferred.await(done), run)
   }).pipe(
     Effect.scoped,
     Effect.catchTag("SocketError", () => Effect.void),

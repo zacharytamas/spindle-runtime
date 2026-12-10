@@ -89,6 +89,10 @@ const unanswered = new WeakSet<Served>()
 export const outboundBytes: Platform["outboundBytes"] = (request) =>
   webSockets.get(toIncomingMessage(request).socket)?.bufferedAmount ?? 0
 
+export const terminate: Platform["terminate"] = (request) => {
+  webSockets.get(toIncomingMessage(request).socket)?.terminate()
+}
+
 export const heartbeat: Platform["heartbeat"] = (request) => {
   const ws = webSockets.get(toIncomingMessage(request).socket)
   if (ws === undefined) {
