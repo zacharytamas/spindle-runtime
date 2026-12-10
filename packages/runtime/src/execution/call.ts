@@ -13,6 +13,7 @@ import type { Fiber } from "effect"
 import type { AttemptDraft } from "#runtime/execution/live.ts"
 import type { SetupError } from "#runtime/execution/turn.ts"
 import { isTimeout, providerErrorCode } from "#runtime/providers/errors.ts"
+import { readStreamResponseId } from "#runtime/providers/http.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 export class ProviderFailure extends Data.TaggedError("ProviderFailure")<{
@@ -32,7 +33,7 @@ class ResponseRejected extends Data.TaggedError("ResponseRejected")<{ readonly m
 
 // Providers SHOULD attribute their errors, and the runtime MAY attribute the request boundary when they do not.
 // An error with no code, or with the code unknown, that a timeout caused is the timeout of Providers section 7.1.
-const failureOf = (cause: unknown, provider: LLMProviderInterface): ProviderFailure => {
+export const failureOf = (cause: unknown, provider: LLMProviderInterface): ProviderFailure => {
   const fields = Predicate.isObject(cause) ? cause : {}
   const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
   const statusCode = number(fields.statusCode)
@@ -70,6 +71,8 @@ export interface ModelResponse {
   readonly images: Set<number>
   providerTools: number
   finish: Finish | undefined
+  // Infrastructure Providers, response metadata: the ID this attempt's stream reported, for getResponseMetadata.
+  responseId?: string | undefined
   // Client API design note rule 36: the accepted attempt's draft, which storing the response ends.
   draft?: AttemptDraft | undefined
 }
@@ -83,8 +86,22 @@ const callOf = (response: ModelResponse, id: string): StreamedCall => {
   return call
 }
 
+const recordProviderTool = (response: ModelResponse, providerToolIds: Set<string>, id: string | undefined) => {
+  if (typeof id === "string" && id !== "") {
+    if (providerToolIds.has(id)) {
+      return
+    }
+    providerToolIds.add(id)
+  }
+  response.providerTools += 1
+}
+
 // One chunk at a time, so that a hook can observe a call as it starts and as its arguments arrive.
-const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): ProviderFailure | undefined => {
+const applyChunk = (
+  response: ModelResponse,
+  chunk: ProviderStreamChunk,
+  providerToolIds: Set<string>,
+): ProviderFailure | undefined => {
   switch (chunk.type) {
     case "content-delta": {
       response.content = (response.content ?? "") + chunk.delta
@@ -122,9 +139,12 @@ const applyChunk = (response: ModelResponse, chunk: ProviderStreamChunk): Provid
       response.images.add(chunk.index)
       return
     }
-    case "provider-tool-done":
+    case "provider-tool-done": {
+      recordProviderTool(response, providerToolIds, chunk.tool.id)
+      return
+    }
     case "web-search-done": {
-      response.providerTools += 1
+      recordProviderTool(response, providerToolIds, chunk.result.id)
       return
     }
     case "finish": {
@@ -351,7 +371,8 @@ const streamResponse = (
     const scoped = attempt.signal
     const signal = request.signal === undefined ? scoped : AbortSignal.any([request.signal, scoped])
     const onError = (cause: unknown) => failureOf(cause, provider)
-    const iterable = yield* Effect.tryPromise({ try: () => provider.stream({ ...request, signal }), catch: onError })
+    const attemptRequest: ProviderRequest = { ...request, signal }
+    const iterable = yield* Effect.tryPromise({ try: () => provider.stream(attemptRequest), catch: onError })
     const response: ModelResponse = {
       content: null,
       reasoning: null,
@@ -360,18 +381,25 @@ const streamResponse = (
       images: new Set(),
       providerTools: 0,
       finish: undefined,
+      responseId: undefined,
       draft,
     }
+    const providerToolIds = new Set<string>()
     const watchers = new Map<string, (delta: string) => { readonly value: unknown } | undefined>()
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
     yield* Stream.runForEach(Stream.fromPull(Scope.provide(pull, cleanup)), (chunk) => {
-      const failure = applyChunk(response, chunk)
+      const failure = applyChunk(response, chunk, providerToolIds)
+      if (chunk.type === "finish") {
+        response.responseId = readStreamResponseId(chunk) ?? response.responseId
+      }
       if (failure !== undefined) {
         return Effect.fail(failure)
       }
       const calls = hooks === undefined ? Effect.void : startCalls(response, chunk, hooks, started, watchers)
       return Effect.andThen(sendDelta(draft, chunk), calls)
     })
+    response.responseId ??=
+      readStreamResponseId(iterable) ?? readStreamResponseId(attemptRequest) ?? readStreamResponseId(signal)
     const { finish } = response
     // A stream cut off before its finish chunk is an incomplete response, retried like a server error.
     if (finish === undefined) {
@@ -425,13 +453,14 @@ export interface CallContext<R = never> {
 }
 
 const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"]) => {
-  if (toolChoice === "required" && response.calls.size === 0) {
+  const tools = response.calls.size + response.providerTools
+  if (toolChoice === "required" && tools === 0) {
     return "The prompt requires a tool call and the model returned none"
   }
-  if (toolChoice === "none" && response.calls.size > 0) {
+  if (toolChoice === "none" && tools > 0) {
     return "The prompt sets toolChoice to none and the model called a tool"
   }
-  if (response.calls.size === 0 && response.images.size === 0 && (response.content ?? "").trim() === "") {
+  if (tools === 0 && response.images.size === 0 && (response.content ?? "").trim() === "") {
     return "The model returned nothing, with no text and no tool call,"
   }
   return undefined
@@ -503,6 +532,7 @@ const attemptOnce = (
       log.providerTools = response.providerTools
     }
     const summary: ResponseSummary = {
+      ...(response.responseId === undefined ? {} : { responseId: response.responseId }),
       model: request.model,
       finishReason: finish.finishReason,
       usage: {

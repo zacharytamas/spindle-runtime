@@ -124,75 +124,104 @@
 		"reason": "The statement is part of an example prompt for a coding agent, not a requirement."
 	},
 	"infrastructure:providers:3f84bf33": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > references the openai_compatible provider directly from a model"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:5c3d58a6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > references the anthropic provider directly from a model",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > posts with the API key, API version, requested betas and custom headers"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:78a455ea": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:b003c14a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > references the openrouter provider directly from a model",
+			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > sends attribution headers, user, routing and a mapped reasoning budget on a completion"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:0da5f168": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cerebras example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:d955706d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the deepinfra example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:41c38e98": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cloudflare example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:50cb89fd": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the groq example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:e85c2df6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the xai example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:a7bed683": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the xai example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:33410ffe": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cloudflare example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:2026f11f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the groq example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:9097ab93": {
@@ -214,21 +243,28 @@
 		"reason": ""
 	},
 	"infrastructure:providers:47c96c1c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > resolves regions, account and deployment IDs and omits only unset header leaves"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:e6b3f488": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > resolves regions, account and deployment IDs and omits only unset header leaves",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cloudflare example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:5afb96b5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > resolves regions, account and deployment IDs and omits only unset header leaves"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:7f2a48b4": {
@@ -249,15 +285,19 @@
 		"reason": ""
 	},
 	"infrastructure:providers:8a969663": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > inherits the OpenAI key for a base URL override and uses an extension's own key when declared"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:099bc6aa": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > resolves regions, account and deployment IDs and omits only unset header leaves"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:c55ceba3": {
@@ -270,10 +310,13 @@
 		"reason": ""
 	},
 	"infrastructure:providers:02a0961f": {
-		"status": "planned",
-		"milestone": "M7",
-		"tests": [],
-		"reason": ""
+		"status": "partial",
+		"milestone": "none",
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > suppresses base results when an async override resolves to null without calling next"
+		],
+		"reason": "Composition through next(), non-nullish replacement, and async overrides resolving to null all work as specified. Because @standardagents/spec 0.45.13 dispatches every override via override(context, next) ?? next(), a synchronous override returning undefined or null falls through to next() instead of replacing the base. Completing that case waits on the package (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"infrastructure:providers:9f6f4255": {
 		"status": "covered",
@@ -312,15 +355,20 @@
 		"reason": ""
 	},
 	"infrastructure:providers:15e04850": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > inherits the OpenAI key for a base URL override and uses an extension's own key when declared",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the deepinfra example as a separately named compatible provider"
+		],
 		"reason": ""
 	},
 	"infrastructure:providers:1dba6d8f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > inherits the OpenAI key for a base URL override and uses an extension's own key when declared"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:db1fad8a": {
@@ -2718,33 +2766,49 @@
 		"reason": ""
 	},
 	"specification:providers:418c0a3c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the google example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs the cerebras example as a separately named compatible provider",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > rejects defineProvider calls that omit baseProvider"
+		],
 		"reason": ""
 	},
 	"specification:providers:9c5f88d3": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > inherits the OpenAI key for a base URL override and uses an extension's own key when declared"
+		],
 		"reason": ""
 	},
 	"specification:providers:2c950b6a": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > resolves regions, account and deployment IDs and omits only unset header leaves"
+		],
 		"reason": ""
 	},
 	"specification:providers:1932c6dc": {
-		"status": "planned",
-		"milestone": "M7",
-		"tests": [],
-		"reason": ""
+		"status": "partial",
+		"milestone": "none",
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > composes an override through next and replaces a base result when next is omitted",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > suppresses base results when an async override resolves to null without calling next"
+		],
+		"reason": "Composition through next(), non-nullish replacement, and async overrides resolving to null all work as specified. Because @standardagents/spec 0.45.13 dispatches every override via override(context, next) ?? next(), a synchronous override returning undefined or null falls through to next() instead of replacing the base. Completing that case waits on the package (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"specification:providers:654558e2": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > dispatches all six catalog methods without thread state and preserves synchronous results",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > discovers compatible models over authenticated GET, paginates and checks support synchronously",
+			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > recognizes model IDs synchronously and distinguishes lab icons from the router fallback",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > advertises Claude IDs and an SVG icon synchronously"
+		],
 		"reason": ""
 	},
 	"specification:providers:e50614cd": {
@@ -7062,11 +7126,15 @@
 	},
 	"specification:models:294a7410": {
 		"status": "partial",
-		"milestone": "M7",
+		"milestone": "none",
 		"tests": [
-			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects provider options that fail the provider's schema"
+			"packages/runtime/test/registry/validate.test.ts > validate > invalid fixtures > rejects provider options that fail the provider's schema",
+			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > validates routing options when the model is defined",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > validates thinking and sampling options when the model is defined",
+			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > rejects the bypassed falsy options null during registry validation",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > rejects the bypassed falsy options false during registry validation"
 		],
-		"reason": "M1-2 checks providerOptions against the provider's schema in the registry, without calling defineModel. openaiCompatible declares no providerOptions schema, so no Spindle provider exercises the defineModel path. The first Spindle provider with a schema owes it, and none is planned before M7."
+		"reason": "Truthy invalid providerOptions fail immediately at defineModel() call time, and falsy invalid values (false, 0, \"\", null) fail at registry load in checkModelProviderOptions. Rejecting those falsy inputs at defineModel() call time waits on @standardagents/spec 0.45.13 (DIVERGENCES.md, \"Nullish override results and falsy providerOptions\")."
 	},
 	"specification:handlers:cdfccc99": {
 		"status": "covered",
@@ -7490,12 +7558,17 @@
 		"reason": ""
 	},
 	"infrastructure:providers:e356062e": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
-			"packages/runtime/test/providers/openai-compatible.test.ts > provider config slots > hands the executing thread's state to a request-scoped override"
+			"packages/runtime/test/providers/openai-compatible.test.ts > provider config slots > hands the executing thread's state to a request-scoped override",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > runs a generate override with the executing state and uses the transport created for it",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > passes the executing state and transport to inspection and redacts the override's output",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > dispatches all six catalog methods without thread state and preserves synchronous results",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > provider discovery and extensions > builds a state-free catalog with resolved credentials and the ambient fetch",
+			"packages/runtime/test/providers/catalog-extensions.test.ts > stream response IDs at the call boundary > uses the exact openrouter attempt instance for stream and metadata across a retry"
 		],
-		"reason": "generate and stream overrides receive the executing thread's state. Spindle calls no inspectRequest override and no catalog method yet. M7, which adds model catalogs and fallbacks, owes those."
+		"reason": ""
 	},
 	"infrastructure:providers:34cea831": {
 		"status": "covered",
@@ -7645,12 +7718,15 @@
 		"reason": ""
 	},
 	"specification:prompts:132940db": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
-			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels"
+			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
+			"packages/runtime/test/providers/openrouter.test.ts > OpenRouter > sends attribution headers, user, routing and a mapped reasoning budget on a completion",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > maps enabled thinking, raises the default output ceiling and honors a disabled level",
+			"packages/runtime/test/providers/anthropic.test.ts > Anthropic Messages > clamps thinking budgets to the 1024 minimum and raises explicit maxOutputTokens above the budget"
 		],
-		"reason": "The request carries maxTokens. openaiCompatible sends none, because chat completions has no common field for a reasoning token budget. The first Spindle provider with a native budget field owes the mapping, and none is planned before M7."
+		"reason": ""
 	},
 	"specification:prompts:c4839f4c": {
 		"status": "covered",
