@@ -38,6 +38,8 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
   const running = new Map<Worker, Running>()
   // A released Worker on its way out, and what its last run waits on.
   const exiting = new Map<Worker, (() => void) | undefined>()
+  // Every live Worker's exit resolver, so pool.dispose() resolves only once all Workers have exited.
+  const exits = new Map<Worker, { readonly promise: Promise<void>; readonly resolve: () => void }>()
   let disposed = false
 
   const answer = (run: Running, reply: RunReply) => {
@@ -65,6 +67,8 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
   const spawn = () => {
     const script = scripts.shift() ?? entry
     const worker = new Worker(script, { execArgv: execArgvFor(script) })
+    const exit = Promise.withResolvers<undefined>()
+    exits.set(worker, { promise: exit.promise, resolve: () => exit.resolve(undefined) })
     workers.add(worker)
     worker.on("error", () => {
       const run = running.get(worker)
@@ -90,6 +94,8 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
         answer(run, LOST)
         run.freed()
       }
+      exits.get(worker)?.resolve()
+      exits.delete(worker)
     })
     return worker
   }
@@ -162,11 +168,18 @@ export const codeWorkerPool = (faults: readonly URL[] = []): CodeWorkerPool => {
       return { terminate: terminate(worker, run), post: wake(run), freed: freed.promise }
     },
     active: () => workers.size - idle.length,
-    dispose: () => {
+    size: () => workers.size,
+    dispose: async () => {
       disposed = true
-      for (const worker of workers) {
+      const pending: Promise<void>[] = []
+      for (const worker of [...workers]) {
+        const exit = exits.get(worker)
+        if (exit) {
+          pending.push(exit.promise)
+        }
         void worker.terminate()
       }
+      await Promise.allSettled(pending)
     },
   }
 }

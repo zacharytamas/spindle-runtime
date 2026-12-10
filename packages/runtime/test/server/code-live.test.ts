@@ -19,7 +19,7 @@ import { frame, openStream, path, prefix, streamTest, withTicket } from "#runtim
 const project = Effect.fn(function* (files: Files) {
   const fs = yield* FileSystem.FileSystem
   const root = files.at("project")
-  for (const name of ["agents", "prompts", "models", "tools"]) {
+  for (const name of ["agents", "api", "prompts", "models", "tools"]) {
     yield* fs.makeDirectory(`${root}/agents/${name}`, { recursive: true })
   }
   yield* fs.symlink(conformanceModules, files.at("node_modules"))
@@ -31,6 +31,19 @@ const project = Effect.fn(function* (files: Files) {
   yield* fs.writeFileString(
     `${root}/agents/prompts/assistant.ts`,
     'export default {name:"assistant",toolDescription:"Calculate",prompt:"Use the tool.",model:"gated",includeChat:true,tools:["calculate","increment","hold"]}',
+  )
+  yield* fs.writeFileString(
+    `${root}/agents/api/sandbox.ts`,
+    `import { writeFileSync } from "node:fs"
+     import { defineThreadEndpoint } from "@standardagents/spec"
+     const mark = (name, value = "") => writeFileSync(${JSON.stringify(files.gate)} + "/" + name, value)
+     export default defineThreadEndpoint(async (_req, state) => {
+       const r = await state.runCode("entered(); while (true) {}", {
+         globals: { entered: () => mark("endpoint-entered") },
+       })
+       mark("endpoint-settled", r.status)
+       return Response.json({ status: r.status })
+     })`,
   )
   const tools = {
     calculate: `const r = await state.runCode("export default 6 * 7")
@@ -127,6 +140,63 @@ const conversation = Effect.fn(function* (files: Files, cli: Child) {
   yield* responseBody(yield* request(thread), 404)
 })
 
+const untilIdle = Effect.fn(function* (peer: Peer) {
+  while (true) {
+    const parsed = yield* nextFrame(peer, "idle thread status")
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "type" in parsed &&
+      parsed.type === "thread_status" &&
+      "status" in parsed &&
+      typeof parsed.status === "object" &&
+      parsed.status !== null &&
+      "state" in parsed.status &&
+      parsed.status.state === "idle"
+    ) {
+      return parsed
+    }
+  }
+})
+
+const stopAndDisconnect = Effect.fn(function* (files: Files, cli: Child) {
+  const url = yield* address(cli)
+  const { headers } = yield* credential.pipe(Effect.provide(SqliteLive({ filename: files.db })))
+  const request = (target: string, init?: RequestInit) =>
+    Effect.promise((signal) => fetch(`${url}${prefix}/${target}`, { headers, ...init, signal }))
+  const post = (target: string, data: unknown) => request(target, writeBody("POST", data, headers))
+  const created = yield* responseBody(yield* post("threads", { agent_id: "assistant" }), 200)
+  const { threadId } = z.object({ threadId: z.string() }).parse(created)
+  const pathname = path(threadId)
+  const issued = yield* responseBody(yield* post("auth/websocket-ticket", { pathname }), 200)
+  const { ticket } = z.object({ ticket: z.string() }).parse(issued)
+  const peer = yield* openStream(Number(new URL(url).port), `${withTicket(ticket, pathname)}&includeSilent=true`)
+  expect(yield* nextFrame(peer, "initial snapshot")).toMatchObject({
+    type: "thread_status",
+    status: { state: "idle" },
+  })
+  const thread = `threads/${threadId}`
+  yield* post(`${thread}/messages`, {
+    role: "user",
+    content: `call:${JSON.stringify([{ name: "hold", arguments: {} }])}`,
+  }).pipe(Effect.flatMap(receipt))
+  yield* until("entry into stopped sandbox", exists(files.at("entered")))
+  const stopped = yield* responseBody(yield* request(`${thread}/stop`, { method: "POST" }), 200)
+  expect(stopped).toEqual({ status: "stopped" })
+  yield* until("settlement of stopped sandbox", exists(files.at("settled")))
+  const fs = yield* FileSystem.FileSystem
+  expect(yield* fs.readFileString(files.at("settled"))).toBe("terminated")
+  expect(yield* untilIdle(peer)).toMatchObject({
+    type: "thread_status",
+    status: { state: "idle", reason: "aborted_by_user" },
+  })
+  const endpointCall = yield* Effect.forkScoped(request(`${thread}/sandbox`).pipe(Effect.ignore))
+  yield* until("entry into endpoint sandbox", exists(files.at("endpoint-entered")))
+  yield* Fiber.interrupt(endpointCall)
+  yield* until("settlement of endpoint sandbox", exists(files.at("endpoint-settled")))
+  expect(yield* fs.readFileString(files.at("endpoint-settled"))).toBe("terminated")
+})
+
 describe("spindle serve runCode", () => {
   streamTest(
     "streams two tool results and deletes the thread during the third sandbox",
@@ -137,6 +207,25 @@ describe("spindle serve runCode", () => {
       let outcome
       try {
         outcome = yield* conversation(files, cli).pipe(Effect.scoped, Effect.timeout("20 seconds"), Effect.exit)
+      } finally {
+        yield* shutdown(cli, files.db).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.onError(() => cli.signal("SIGKILL")),
+        )
+      }
+      return yield* outcome
+    }),
+  )
+
+  streamTest(
+    "terminates sandboxes on POST /stop and on endpoint client disconnect",
+    Effect.gen(function* () {
+      const files = yield* setupWithPrefix("spindle-code-stop-")
+      const root = yield* project(files)
+      const cli = yield* spindle(files.gate, ["serve", "--db", files.db, "--port", "0", "--prefix", prefix, root])
+      let outcome
+      try {
+        outcome = yield* stopAndDisconnect(files, cli).pipe(Effect.scoped, Effect.timeout("20 seconds"), Effect.exit)
       } finally {
         yield* shutdown(cli, files.db).pipe(
           Effect.timeout("5 seconds"),

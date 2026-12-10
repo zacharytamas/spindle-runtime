@@ -249,6 +249,8 @@ export interface CodeRuns extends Quiescing {
   readonly closed: () => boolean
   // Whether a deletion has marked the thread, so a run it starts later stops before it starts.
   readonly deleting: (threadId: string) => boolean
+  // Marks threadIds as deleting synchronously and stops all active runs on them.
+  readonly fence: (threadIds: ReadonlySet<string> | readonly string[]) => void
   // Reads whether a thread is currently marked for deletion or already purged across restarts/untracked marks.
   readonly isMarked: (threadId: string) => Promise<boolean>
   readonly forget: (threadIds: readonly string[]) => void
@@ -276,6 +278,22 @@ export const makeCodeRuns = (
       entry.stop(reason)
     }
   }
+  const fenceRuns = (threadIds: ReadonlySet<string> | readonly string[]) => {
+    for (const threadId of threadIds) {
+      deleting.add(threadId)
+    }
+    const waits: Effect.Effect<void>[] = []
+    for (const threadId of threadIds) {
+      const entries = live.get(threadId)
+      if (entries) {
+        for (const entry of entries) {
+          waits.push(entry.freed.await)
+        }
+        stopAll(entries, "The thread is being deleted")
+      }
+    }
+    return waits
+  }
   return {
     pool: () => {
       pool ??= lazyCodeWorker()
@@ -302,6 +320,9 @@ export const makeCodeRuns = (
     },
     closed: () => closed,
     deleting: (threadId) => deleting.has(threadId),
+    fence: (threadIds) => {
+      fenceRuns(threadIds)
+    },
     isMarked,
     forget: (threadIds) => {
       for (const threadId of threadIds) {
@@ -309,22 +330,7 @@ export const makeCodeRuns = (
       }
     },
     quiesce: (threadIds) =>
-      Effect.suspend(() => {
-        for (const threadId of threadIds) {
-          deleting.add(threadId)
-        }
-        const waits: Effect.Effect<void>[] = []
-        for (const threadId of threadIds) {
-          const entries = live.get(threadId)
-          if (entries) {
-            for (const entry of entries) {
-              waits.push(entry.freed.await)
-            }
-            stopAll(entries, "The thread is being deleted")
-          }
-        }
-        return Effect.all(waits, { concurrency: "unbounded", discard: true })
-      }),
+      Effect.suspend(() => Effect.all(fenceRuns(threadIds), { concurrency: "unbounded", discard: true })),
     dispose: Effect.suspend(() => {
       closed = true
       const waits: Effect.Effect<void>[] = []

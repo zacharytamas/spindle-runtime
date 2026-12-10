@@ -1080,7 +1080,7 @@
 			"packages/runtime/test/execution/code-execute.test.ts > runCode export resolution > uses default or named static exports with omitted or empty arguments",
 			"packages/runtime/test/server/code-live.test.ts > spindle serve runCode > streams two tool results and deletes the thread during the third sandbox",
 			"packages/runtime/test/execution/code-deletion.test.ts > runCode ownership > allows a fresh terminated-thread handle and refuses an expired handle synchronously",
-			"packages/runtime/test/execution/code-deletion.test.ts > runCode deletion > settles the at-rest Worker before purge and leaves the pool usable"
+			"packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms"
 		],
 		"reason": "state.runCode is a ThreadState method at rest and inside a served tool, and it returns a CodeExecution handle that tracks running, can be terminated, and settles with the run's result."
 	},
@@ -4552,7 +4552,7 @@
 		"status": "not-testable",
 		"milestone": "M6",
 		"tests": [],
-		"reason": "The statement tells a caller how to reason about a CPU-bound run's worst case. The runtime has no caller signal to check. Witness that the platform cap holds for a CPU-bound loop: packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms."
+		"reason": "The statement tells a caller how to reason about a CPU-bound run's worst case. The runtime has no caller signal to check. Witness that caller-triggered handle.terminate() interrupts a CPU-bound loop within 50 ms: packages/runtime/test/execution/code-limits.test.ts > runCode limits > keeps host timers responsive and terminates a tight loop within 50 ms."
 	},
 	"specification:threads/code-execution:6de9e914": {
 		"status": "not-testable",

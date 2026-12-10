@@ -130,5 +130,7 @@ export interface CodeWorkerPool {
   ) => CodeWorkerRun | undefined
   // The slots in use: Workers that run, or that were fenced off and have not exited.
   readonly active: () => number
-  readonly dispose: () => void
+  // Total Worker threads owned by the pool (active or idle), dropping to zero once exited.
+  readonly size: () => number
+  readonly dispose: () => Promise<void>
 }

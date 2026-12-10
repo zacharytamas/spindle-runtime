@@ -122,7 +122,7 @@ describe("runCode deletion", () => {
         usePool.mockRestore()
       }
     } finally {
-      pool.dispose()
+      await pool.dispose()
       await rt.dispose()
     }
   })
@@ -255,7 +255,7 @@ describe("runCode deletion", () => {
     ),
   )
 
-  it("blocks pre-existing handles after an interrupted mark and forgets purged ids", async () => {
+  it("terminates active sandboxes when a deletion mark interrupts before quiesce, then forgets purged ids", async () => {
     const rt = runtime()
     try {
       const state = await rt.runPromise(freshState)
@@ -263,16 +263,26 @@ describe("runCode deletion", () => {
       const supervisor = await rt.runPromise(ThreadSupervisor)
       const { code } = supervisor.control(state.threadId)
       const pool = await code.pool()
+      const held = heldRun(state)
+      await ready(held.entered)
+      const controller = new AbortController()
       const { markDeletion } = store
       const interrupt = vi
         .spyOn(store, "markDeletion")
-        .mockImplementation((...args) => markDeletion(...args).pipe(Effect.andThen(Effect.interrupt)))
+        .mockImplementation((...args) =>
+          markDeletion(...args).pipe(Effect.tap(() => Effect.sync(() => controller.abort()))),
+        )
       try {
-        await rt.runPromise(supervisor.deleteThread(state.threadId, { streams })).catch(() => undefined)
+        await rt
+          .runPromise(supervisor.deleteThread(state.threadId, { streams }), { signal: controller.signal })
+          .catch(() => undefined)
       } finally {
         interrupt.mockRestore()
       }
-      expect(code.deleting(state.threadId)).toBe(false)
+      expect(code.deleting(state.threadId)).toBe(true)
+      await expect(rt.runPromise(row(state.threadId))).resolves.toMatchObject({ deleting_at: expect.any(Number) })
+      held.release()
+      await expect(held.run).resolves.toMatchObject({ status: "terminated" })
       const entered = vi.fn<() => void>()
       await expect(startStatus(state, entered)).resolves.toBe("terminated")
       expect(entered).not.toHaveBeenCalled()
@@ -283,12 +293,49 @@ describe("runCode deletion", () => {
         await expect(startStatus(state, entered)).resolves.toBe("terminated")
         expect(dispatch).not.toHaveBeenCalled()
       } finally {
+        held.run.terminate()
+        held.release()
         dispatch.mockRestore()
       }
     } finally {
       await rt.dispose()
     }
   })
+
+  it.effect("blocks pre-existing handles via isMarked when another supervisor marks a shared database", () =>
+    withDatabaseFile((filename) =>
+      Effect.promise(async () => {
+        const open = () => ManagedRuntime.make(makeLayer(treeSetup().setup, { filename }))
+        const rt1 = open()
+        try {
+          const state = await rt1.runPromise(freshState)
+          const sup1 = await rt1.runPromise(ThreadSupervisor)
+          const { code } = sup1.control(state.threadId)
+          const pool = await code.pool()
+          expect(code.deleting(state.threadId)).toBe(false)
+          const rt2 = open()
+          try {
+            await rt2.runPromise(ThreadSupervisor.use((sup2) => sup2.markForDeletion(state.threadId, { streams })))
+          } finally {
+            await rt2.dispose()
+          }
+          expect(code.deleting(state.threadId)).toBe(false)
+          const dispatch = vi.spyOn(pool, "start")
+          const entered = vi.fn<() => void>()
+          try {
+            await expect(startStatus(state, entered)).resolves.toBe("terminated")
+            expect(entered).not.toHaveBeenCalled()
+            expect(dispatch).not.toHaveBeenCalled()
+            await rt1.runPromise(remove(state.threadId))
+          } finally {
+            dispatch.mockRestore()
+          }
+        } finally {
+          await rt1.dispose()
+        }
+      }),
+    ),
+  )
 
   it("waits on disposal until active sandboxes settle and vacate their Worker slots", async () => {
     const rt = runtime()
@@ -306,6 +353,22 @@ describe("runCode deletion", () => {
     } finally {
       held.run.terminate()
       held.release()
+      await rt.dispose()
+    }
+  })
+
+  it("waits on disposal until idle Workers have exited", async () => {
+    const rt = runtime()
+    try {
+      const state = await rt.runPromise(freshState)
+      const supervisor = await rt.runPromise(ThreadSupervisor)
+      const pool = await supervisor.control(state.threadId).code.pool()
+      await expect(state.runCode("export default 1")).resolves.toMatchObject({ status: "success", result: 1 })
+      expect(pool.active()).toBe(0)
+      expect(pool.size()).toBe(1)
+      await rt.dispose()
+      expect(pool.size()).toBe(0)
+    } finally {
       await rt.dispose()
     }
   })
