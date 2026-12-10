@@ -95,6 +95,7 @@ const mark = <E, L>(
 const purgeMember = ({ sql }: Database, deletion: string, thread: string) =>
   Effect.gen(function* () {
     yield* sql`DELETE FROM messages WHERE thread_id = ${thread}`
+    yield* sql`DELETE FROM model_calls WHERE thread_id = ${thread}`
     yield* sql`DELETE FROM file_chunks WHERE content_id IN (SELECT content_id FROM files WHERE thread_id = ${thread})
       AND NOT EXISTS (SELECT 1 FROM files f WHERE f.content_id = file_chunks.content_id AND f.thread_id <> ${thread})`
     yield* sql`DELETE FROM files WHERE thread_id = ${thread}`
