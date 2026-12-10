@@ -253,6 +253,8 @@ export interface CodeRuns extends Quiescing {
   readonly fence: (threadIds: ReadonlySet<string> | readonly string[]) => void
   // Reads whether a thread is currently marked for deletion or already purged across restarts/untracked marks.
   readonly isMarked: (threadId: string) => Promise<boolean>
+  // Polls active runs' threads in the store so deletions committed by another supervisor stop them too.
+  readonly recheck: Effect.Effect<void>
   readonly forget: (threadIds: readonly string[]) => void
   readonly dispose: Effect.Effect<void>
 }
@@ -324,6 +326,28 @@ export const makeCodeRuns = (
       fenceRuns(threadIds)
     },
     isMarked,
+    recheck: Effect.suspend(() => {
+      if (live.size === 0) {
+        return Effect.void
+      }
+      return Effect.forEach(
+        [...live.keys()],
+        (threadId) =>
+          Effect.promise(() => isMarked(threadId).catch(() => false)).pipe(
+            Effect.tap((marked) =>
+              Effect.sync(() => {
+                if (marked) {
+                  const entries = live.get(threadId)
+                  if (entries) {
+                    stopAll(entries, "The thread is being deleted")
+                  }
+                }
+              }),
+            ),
+          ),
+        { concurrency: 1, discard: true },
+      )
+    }),
     forget: (threadIds) => {
       for (const threadId of threadIds) {
         deleting.delete(threadId)

@@ -104,8 +104,10 @@ export const deleteTree = (
       run(threadId, options, Effect.succeed),
     deleteThread: <L = never>(threadId: string, options: DeletionOptions<L>) =>
       run(threadId, options, (members) =>
-        Effect.tap(threadStore.purgeDeletion(threadId, members, options.deadline), () =>
-          Effect.sync(() => codeRuns.forget?.(members)),
+        Effect.uninterruptibleMask((restore) =>
+          Effect.tap(restore(threadStore.purgeDeletion(threadId, members, options.deadline)), () =>
+            Effect.sync(() => codeRuns.forget?.(members)),
+          ),
         ),
       ),
   }

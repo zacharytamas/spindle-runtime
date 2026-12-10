@@ -6,6 +6,7 @@ import { vi } from "vitest"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import * as platform from "#platform"
+import { cross } from "#runtime/execution/authority.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -337,6 +338,38 @@ describe("runCode deletion", () => {
     ),
   )
 
+  it.effect("stops an active sandbox when another supervisor deletes its thread on a shared database", () =>
+    withDatabaseFile((filename) =>
+      Effect.promise(async () => {
+        const open = () => ManagedRuntime.make(makeLayer(treeSetup().setup, { filename }))
+        const rt1 = open()
+        try {
+          const state = await rt1.runPromise(freshState)
+          const sup1 = await rt1.runPromise(ThreadSupervisor)
+          const held = heldRun(state)
+          try {
+            await ready(held.entered)
+            const rt2 = open()
+            try {
+              await rt2.runPromise(ThreadSupervisor.use((sup2) => sup2.deleteThread(state.threadId, { streams })))
+            } finally {
+              await rt2.dispose()
+            }
+            await expect(
+              Effect.runPromise(Effect.promise(() => held.run).pipe(Effect.timeout("3 seconds"))),
+            ).resolves.toMatchObject({ status: "terminated" })
+            expect(sup1.control(state.threadId).code.deleting(state.threadId)).toBe(false)
+          } finally {
+            held.run.terminate()
+            held.release()
+          }
+        } finally {
+          await rt1.dispose()
+        }
+      }),
+    ),
+  )
+
   it("waits on disposal until active sandboxes settle and vacate their Worker slots", async () => {
     const rt = runtime()
     const state = await rt.runPromise(freshState)
@@ -561,6 +594,38 @@ describe("runCode ownership", () => {
         await rt.dispose()
       }
     },
+  )
+
+  it.effect("merges outer authority callbacks with intermediate crossing callbacks", () =>
+    Effect.gen(function* () {
+      const outerCb = new Callback()
+      const innerCb = new Callback()
+      const parent = yield* createThread("assistant")
+      const child = yield* seedChild(parent.id)
+      const grandchild = yield* seedChild(child.id)
+      const outer = yield* cross(
+        {
+          threadId: parent.id,
+          origin: external,
+          secrets: new Set(),
+          names: new Set(),
+          callbacks: [outerCb, undefined],
+        },
+        child,
+      )
+      const nested = yield* cross(
+        {
+          threadId: child.id,
+          origin: external,
+          secrets: new Set(),
+          names: new Set(),
+          authority: outer,
+          callbacks: [outerCb, innerCb, undefined],
+        },
+        grandchild,
+      )
+      expect(nested.callbacks).toEqual([outerCb, innerCb])
+    }).pipe(Effect.provide(treeSetup().layer)),
   )
 
   it("stops before pool dispatch when a monotonic callback deadline passes across runs.pool()", async () => {

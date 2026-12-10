@@ -768,7 +768,14 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
       })
-      yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(CONTROL_POLL), Effect.ignoreCause(tick))))
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.andThen(
+            Effect.sleep(CONTROL_POLL),
+            Effect.andThen(Effect.ignoreCause(tick), Effect.ignoreCause(codeRuns.recheck)),
+          ),
+        ),
+      )
 
       const notifyWaiting = Effect.fnUntraced(function* (
         threadId: string,

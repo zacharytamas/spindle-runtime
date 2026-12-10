@@ -153,10 +153,10 @@ export class Authority {
       tool: source.caller,
       names: source.names,
     }
-    // Rules C26 and C27: a handle of a handle keeps the deadline, write call, and callbacks of the code that holds the first.
-    const callbacks = outer
-      ? outer.callbacks
-      : (source.callbacks ?? []).filter((callback): callback is Callback => callback !== undefined)
+    // Rules C26 and C27: a handle of a handle keeps the deadline, write call, and callbacks of the code that holds the first,
+    // plus any active callbacks on an intermediate crossing source.
+    const own = (source.callbacks ?? []).filter((callback): callback is Callback => callback !== undefined)
+    const callbacks = outer ? [...new Set([...outer.callbacks, ...own])] : own
     const facts = outer
       ? { deadline: outer.deadline, writeCall: outer.writeCall, callbacks }
       : { deadline: source.deadlineNanos, writeCall: source.writeCall, callbacks }
