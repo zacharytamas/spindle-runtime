@@ -116,6 +116,8 @@ export interface CodeWorkerRun {
   readonly terminate: () => void
   // Sends the Worker a message and wakes it if it waits.
   readonly post: (message: HostMessage) => void
+  // Resolves once the run's Worker no longer holds a slot: back in the warm pool, or exited.
+  readonly freed: Promise<void>
 }
 
 export interface CodeWorkerPool {

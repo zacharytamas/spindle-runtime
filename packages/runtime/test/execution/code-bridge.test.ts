@@ -563,7 +563,7 @@ describe("runCode bridge", () => {
     const acceptId = host.bridges.fn(accept)
     const asyncId = host.bridges.fn(asyncHost)
     host.start(undefined)
-    host.attach({ post: (message) => messages.push(message), terminate: () => {} })
+    host.attach({ post: (message) => messages.push(message), terminate: () => {}, freed: Promise.resolve() })
 
     const argWithCallback = encode([() => {}], { fn: () => 0, promise: () => 0 })
     host.receive({ type: "call_host", callId: 0, fn: acceptId, args: argWithCallback })
