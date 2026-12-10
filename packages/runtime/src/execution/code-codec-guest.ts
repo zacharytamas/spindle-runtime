@@ -40,10 +40,10 @@ export const SANDBOX_CODEC = String.raw`(() => {
     typedOffset: getter(typed, "byteOffset"), typedLength: getter(typed, "byteLength"),
     viewBuffer: getter(DataView.prototype, "buffer"), viewOffset: getter(DataView.prototype, "byteOffset"),
     viewLength: getter(DataView.prototype, "byteLength"), bytesSet: Uint8Array.prototype.set,
-    resolve: Promise.resolve, then: Promise.prototype.then, charCode: String.prototype.charCodeAt,
-    indexOf: String.prototype.indexOf, slice: String.prototype.slice, includes: String.prototype.includes,
-    join: Array.prototype.join,
+    resolve: Promise.resolve, then: Promise.prototype.then, indexOf: String.prototype.indexOf,
+    slice: String.prototype.slice, includes: String.prototype.includes, join: Array.prototype.join,
   }
+  const charCodeAt = Function.prototype.call.bind(String.prototype.charCodeAt)
   const kinds = create(null)
   for (const [View, size] of [[Int8Array, 1], [Uint8Array, 1], [Uint8ClampedArray, 1], [Int16Array, 2],
     [Uint16Array, 2], [Int32Array, 4], [Uint32Array, 4], [Float32Array, 4], [Float64Array, 8], [BigInt64Array, 8],
@@ -103,16 +103,17 @@ export const SANDBOX_CODEC = String.raw`(() => {
     return out
   }
   // The bytes TextEncoder writes for text: a lone surrogate becomes U+FFFD, three bytes.
-  const utf8 = (text) => {
+  const utf8 = (text, limit) => {
     let bytes = 0
     for (let i = 0; i < text.length; i++) {
-      const unit = call(intrinsics.charCode, text, i)
+      const unit = charCodeAt(text, i)
       if (unit < 0x80) bytes += 1
       else if (unit < 0x800) bytes += 2
-      else if (unit >= 0xd800 && unit < 0xdc00 && i + 1 < text.length && (call(intrinsics.charCode, text, i + 1) & 0xfc00) === 0xdc00) {
+      else if (unit >= 0xd800 && unit < 0xdc00 && i + 1 < text.length && (charCodeAt(text, i + 1) & 0xfc00) === 0xdc00) {
         bytes += 4
         i++
       } else bytes += 3
+      if (bytes > limit) return bytes
     }
     return bytes
   }
@@ -325,7 +326,7 @@ export const SANDBOX_CODEC = String.raw`(() => {
     for (let i = 0; i < state.buffers.length; i++) total += call(intrinsics.bufferLength, state.buffers[i])
     // Each UTF-16 code unit is one to three UTF-8 bytes, so only text that could be too large is counted exactly.
     const units = typeof json === "string" ? json.length : 0
-    if (total + units * 3 > limit) total += units > limit ? units : utf8(json)
+    if (total + units * 3 > limit) total += units > limit - total ? units : utf8(json, limit - total)
     if (total > limit) {
       if (tooLarge !== undefined) throw tooLarge
       refuse("A value larger than " + limit + " bytes")
@@ -389,12 +390,25 @@ export const SANDBOX_CODEC = String.raw`(() => {
     return [name, message]
   }
   const format = (value) => { try { return toText(value) } catch { return "[unprintable]" } }
+  const transferSize = (encoded, limit) => {
+    const [json, buffers] = encoded
+    let total = 0
+    for (let i = 0; i < buffers.length; i++) total += call(intrinsics.bufferLength, buffers[i])
+    if (total > limit) return total
+    const units = typeof json === "string" ? json.length : 0
+    return total + (units > limit - total ? units : utf8(json, limit - total))
+  }
   // Each encoded log part is a list of consecutive arguments: all of them, so shared references survive, or one.
-  const encodeLogged = (value) => {
-    try { return encodeWith([value], false, MAX_LOG_BYTES, TOO_LARGE) } catch (error) {
+  const encodeLogged = (value, limit) => {
+    let encoded
+    try { encoded = encodeWith([value], false, limit, TOO_LARGE) } catch (error) {
       if (error === TOO_LARGE) return undefined
     }
-    try { return encodeWith([format(value)], false, MAX_LOG_BYTES, TOO_LARGE) } catch { return undefined }
+    if (encoded === undefined) {
+      try { encoded = encodeWith([format(value)], false, limit, TOO_LARGE) } catch { return undefined }
+    }
+    const size = transferSize(encoded, limit)
+    return size > limit ? undefined : [encoded, size]
   }
   return freeze({
     encode, decode, error: makeError, watchPromises: promiseIdsOf,
@@ -402,22 +416,30 @@ export const SANDBOX_CODEC = String.raw`(() => {
     report: (native) => (value) => { native(encode(value, false)) },
     console: (native) => {
       let logged = 0
+      let loggedBytes = 0
       const method = (level) => (...args) => {
-        if (logged >= MAX_LOGS) return
+        const remaining = MAX_LOG_BYTES - loggedBytes
+        if (logged >= MAX_LOGS || remaining <= 0) return
         const encoded = []
+        let size = 0
         let whole
-        try { whole = encodeWith(args, false, MAX_LOG_BYTES, TOO_LARGE) } catch (error) {
+        try { whole = encodeWith(args, false, remaining, TOO_LARGE) } catch (error) {
           if (error === TOO_LARGE) return
         }
-        if (whole !== undefined) push(encoded, whole)
-        else {
+        if (whole !== undefined) {
+          size = transferSize(whole, remaining)
+          if (size > remaining) return
+          push(encoded, whole)
+        } else {
           for (let i = 0; i < args.length; i++) {
-            const part = encodeLogged(args[i])
+            const part = encodeLogged(args[i], remaining - size)
             if (part === undefined) return
-            push(encoded, part)
+            push(encoded, part[0])
+            size += part[1]
           }
         }
         logged++
+        loggedBytes += size
         native(level, encoded)
       }
       return freeze({ log: method("log"), info: method("info"), warn: method("warn"), error: method("error"),

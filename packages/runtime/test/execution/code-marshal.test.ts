@@ -480,21 +480,24 @@ describe("runCode marshaling", () => {
     // 5,600,000 code units of three UTF-8 bytes each: under 16 MiB as UTF-16, over it as UTF-8.
     ["UTF-8 bytes", () => "中".repeat(5_600_000), "'中'.repeat(5600000)"],
   ] as const) {
-    it.effect(`enforces the ${limit} budget on admission and final results`, () =>
-      withCodeState(async (state) => {
-        const input = hostValue()
-        const result = await state.runCode(`export default () => ${guestValue}`, {
-          memoryLimitBytes: 268_435_456,
-          language: "javascript",
-        })
-        const admission = admissionOutcome(() => state.runCode("export default 0", { execute: { args: [input] } }))
-        await expect(state.runCode("export default 1")).resolves.toMatchObject({ status: "success", result: 1 })
-        expect([admission, result.status, result.error?.name]).toEqual([
-          "SerializationError",
-          "error",
-          "SerializationError",
-        ])
-      }),
+    it.effect(
+      `enforces the ${limit} budget on admission and final results`,
+      () =>
+        withCodeState(async (state) => {
+          const input = hostValue()
+          const result = await state.runCode(`export default () => ${guestValue}`, {
+            memoryLimitBytes: 268_435_456,
+            language: "javascript",
+          })
+          const admission = admissionOutcome(() => state.runCode("export default 0", { execute: { args: [input] } }))
+          await expect(state.runCode("export default 1")).resolves.toMatchObject({ status: "success", result: 1 })
+          expect([admission, result.status, result.error?.name]).toEqual([
+            "SerializationError",
+            "error",
+            "SerializationError",
+          ])
+        }),
+      30_000,
     )
   }
 

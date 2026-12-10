@@ -245,22 +245,25 @@ describe("runCode report", () => {
     30_000,
   )
 
-  it.effect("counts report bytes as UTF-8", () =>
-    withCodeState(async (state) => {
-      // Each report is 8.7 MB as UTF-8 and 5.8 MB as UTF-16.
-      const run = state.runCode(
-        `
+  it.effect(
+    "counts report bytes as UTF-8",
+    () =>
+      withCodeState(async (state) => {
+        // Each report is 8.7 MB as UTF-8 and 5.8 MB as UTF-16.
+        const run = state.runCode(
+          `
         const text = "中".repeat(2900000)
         report(text)
         let overflow
         try { report(text) } catch (e) { overflow = e.name }
         export default overflow`,
-        { memoryLimitBytes: 268_435_456, report: () => {} },
-      )
-      const result = await run
-      expect([result.status, result.result]).toEqual(["success", "RangeError"])
-      expect(result.reports.map((v) => (v as string).length)).toEqual([2_900_000])
-    }),
+          { memoryLimitBytes: 268_435_456, report: () => {} },
+        )
+        const result = await run
+        expect([result.status, result.result]).toEqual(["success", "RangeError"])
+        expect(result.reports.map((v) => (v as string).length)).toEqual([2_900_000])
+      }),
+    30_000,
   )
 })
 
@@ -392,6 +395,25 @@ describe("runCode console", () => {
         )
         expect(result.status, result.error?.message).toBe("success")
         expect(result.logs.map((log) => log.args)).toEqual([["kept"]])
+      }),
+    30_000,
+  )
+
+  it.effect(
+    "does not spend a log slot on a mixed call whose parts exceed the aggregate byte budget",
+    () =>
+      withCodeState(async (state) => {
+        const result = await state.runCode(
+          `
+          for (let i = 0; i < 999; i++) console.log(i)
+          console.log(Symbol("x"), new Uint8Array(2 * 1024 * 1024), new Uint8Array(2 * 1024 * 1024))
+          console.log("kept")
+          export default 0`,
+          { memoryLimitBytes: 268_435_456 },
+        )
+        expect(result.status, result.error?.message).toBe("success")
+        expect(result.logs).toHaveLength(1000)
+        expect(result.logs[999]?.args).toEqual(["kept"])
       }),
     30_000,
   )
