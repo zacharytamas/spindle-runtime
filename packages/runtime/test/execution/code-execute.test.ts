@@ -138,4 +138,13 @@ describe("runCode export resolution", () => {
       })
     }),
   )
+
+  it.effect("resolves the entry's default export even when it exports then after top-level await", () =>
+    withCodeState(async (state) => {
+      const result = await state.runCode(
+        "await 0; export default 7; export function then(resolve) { resolve({ default: 9 }) }",
+      )
+      expect(result).toMatchObject({ status: "success", result: 7 })
+    }),
+  )
 })

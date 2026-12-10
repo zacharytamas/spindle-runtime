@@ -12,6 +12,8 @@ import {
   moduleGraph,
   prepareModule,
   resolveModule,
+  runnerModule,
+  runnerName,
   sanitizeError,
 } from "#runtime/execution/code-transform.ts"
 import type { ModuleGraph, PreparedModule } from "#runtime/execution/code-transform.ts"
@@ -282,6 +284,10 @@ const linkFailure = (sandbox: Sandbox, handle: QuickJSHandle): RunReply => {
 
 const loadModule = (sandbox: Sandbox, name: string) => {
   const { graph } = sandbox
+  const ready = sandbox.modules.get(name)
+  if (ready) {
+    return ready.code
+  }
   const source = Object.hasOwn(graph.modules, name) ? graph.modules[name] : undefined
   if (source === undefined) {
     return { error: new Error(`Cannot find module '${name}'`) }
@@ -365,7 +371,7 @@ const resolveExport = (sandbox: Sandbox, namespace: QuickJSHandle, execute: RunE
   }
 }
 
-// Rule 13: the entry module's namespace once its graph, top-level await included, has evaluated.
+// Rule 13: the entry module's namespace, read from the runner's once its graph, top-level await included, has evaluated.
 const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunExecute): RunReply => {
   const state = settled(sandbox, evaluated)
   try {
@@ -375,19 +381,21 @@ const settleModule = (sandbox: Sandbox, evaluated: QuickJSHandle, execute: RunEx
     if (state.type === "rejected") {
       return failure(sandbox, state.error)
     }
+    const namespace = sandbox.ctx.getProp(state.value, "namespace")
+    if (!state.notAPromise) {
+      state.value.dispose()
+    }
     try {
-      return resolveExport(sandbox, state.value, execute)
+      return resolveExport(sandbox, namespace, execute)
     } finally {
-      if (!state.notAPromise) {
-        state.value.dispose()
-      }
+      namespace.dispose()
     }
   } finally {
     evaluated.dispose()
   }
 }
 
-const evaluate = (sandbox: Sandbox, entry: PreparedModule, execute: RunExecute): RunReply => {
+const evaluate = (sandbox: Sandbox, execute: RunExecute): RunReply => {
   const { ctx } = sandbox
   const locked = ctx.evalCode(LOCKDOWN, "<lockdown>")
   if (locked.error) {
@@ -402,7 +410,7 @@ const evaluate = (sandbox: Sandbox, entry: PreparedModule, execute: RunExecute):
   const carrier = `${sandbox.graph.prefix}evaluating`
   installLoader(sandbox, carrier)
   ctx.setProp(ctx.global, carrier, ctx.true)
-  const evaluated = ctx.evalCode(entry.code, sandbox.graph.filename, { type: "module" })
+  const evaluated = ctx.evalCode(runnerModule(sandbox.graph), runnerName(sandbox.graph), { type: "module" })
   if (evaluated.error) {
     return started(sandbox, carrier) ? failure(sandbox, evaluated.error) : linkFailure(sandbox, evaluated.error)
   }
@@ -432,7 +440,7 @@ const execute = async (request: RunRequest): Promise<RunReply> => {
     const modules = new Map([[request.filename, entry]])
     sandbox = { ctx: rt.newContext(), rt, limit: request.memoryLimitBytes, graph, modules, refused: [] }
     rt.setMemoryLimit(request.memoryLimitBytes)
-    reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, entry, selected) : failed("Terminated before start")
+    reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, selected) : failed("Terminated before start")
   } catch (error) {
     // Tiny-limit exhaustion settles cleanly via LOCKDOWN without corrupting JS_FreeContext; keep WebAssembly
     // recovery as a safety net in case an allocation failure traps the WASM instance anyway.

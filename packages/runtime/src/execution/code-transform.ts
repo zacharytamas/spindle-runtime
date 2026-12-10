@@ -143,6 +143,13 @@ export const moduleGraph = (request: Omit<ModuleGraph, "prefix">): ModuleGraph =
 })
 
 export const metaName = (graph: ModuleGraph) => `${graph.prefix}meta`
+const entryName = (graph: ModuleGraph) => `${graph.prefix}entry`
+export const runnerName = (graph: ModuleGraph) => `${graph.prefix}run`
+
+// Rule 13: the module the host evaluates. Its namespace has only namespace, so a then the entry exports is never called
+// when module evaluation settles with the namespace.
+export const runnerModule = (graph: ModuleGraph) =>
+  `import * as ns from ${JSON.stringify(entryName(graph))}\nexport const namespace = ns`
 const importName = (graph: ModuleGraph, index: number) => `${graph.prefix}import/${index}`
 
 // The POSIX segments of a path joined onto from, or undefined when .. climbs above the graph root.
@@ -166,7 +173,7 @@ const segments = (path: string, from: readonly string[] = []) => {
 // directory of base: the entry filename's, which is the root for <runCode>, or a module path's.
 export const resolveModule = (graph: ModuleGraph, base: string, specifier: string): string | undefined => {
   if (specifier.startsWith(graph.prefix)) {
-    return specifier
+    return specifier === entryName(graph) ? graph.filename : specifier
   }
   if (!RELATIVE.test(specifier)) {
     const index = Object.keys(graph.imports).indexOf(specifier)
