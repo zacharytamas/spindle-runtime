@@ -159,13 +159,17 @@ const shortStage = () => {
 // execution/redact.ts. Each release is screened under the classification current when it leaves.
 export const onlineRedactor = (screen: Screen) => {
   let held = ""
+  let rescreened = ""
   const short = shortStage()
   const release = (text: string, final: boolean) =>
     Effect.map(screen.rules, ({ patterns, short: rules }) => {
       const next = scan(patterns, text, final)
       held = next.held
-      // The short stage can hold text that an older classification screened, so what it releases is screened again.
-      return scan(patterns, short(rules, next.out, final), true).out
+      // The short stage can hold text that an older classification screened, so what it releases is screened again,
+      // with its own lookahead, so a value classified meanwhile never leaves split across two releases.
+      const again = scan(patterns, rescreened + short(rules, next.out, final), final)
+      rescreened = again.held
+      return again.out
     })
   return {
     push: (delta: string) => Effect.suspend(() => release(held + delta, false)),

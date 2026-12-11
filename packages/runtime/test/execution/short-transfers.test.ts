@@ -152,6 +152,14 @@ it.effect("text the short stage holds is screened again when a long secret is cl
     const pushed = yield* stream.push("abcdefgh")
     learnRow(live, { name: "TOKEN", value: "abcdefgh", type: "secret", transfer: false, origin: id })
     expect(pushed + (yield* stream.flush)).toBe("[redacted]")
+    // A later delta releases part of what the short stage held. The rest of the value must not leave apart from it.
+    const fresh = newSecrets()
+    learnRow(fresh, { name: "API_TOKEN_NAME", value: "us", type: "text", transfer: true, origin: id })
+    const split = onlineRedactor(screenFor(id, fresh.values, yield* Effect.context<ScreenServices>()))
+    const parts = [yield* split.push("abcdefgh")]
+    learnRow(fresh, { name: "TOKEN", value: "abcdefgh", type: "secret", transfer: false, origin: id })
+    parts.push(yield* split.push("xxxxxxxxxx"), yield* split.flush)
+    expect(parts.join("")).toBe("[redacted]xxxxxxxxxx")
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
 )
 
