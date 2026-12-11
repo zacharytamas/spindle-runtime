@@ -9,12 +9,13 @@ import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { learnRow, newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { pack } from "#runtime/test/execution/skill-fixtures.ts"
-import { childHandle, results } from "#runtime/test/execution/tree-fixtures.ts"
+import { childHandle, results, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { calls } from "#runtime/test/execution/upward-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { suiteEnv } from "#runtime/test/store/env-rows.ts"
+import { sealedFor, suiteEnv } from "#runtime/test/store/env-rows.ts"
 import { referenceOpenClassified } from "#runtime/test/store/sealed-fixtures.ts"
 
 const worker = defineAgent({
@@ -186,3 +187,18 @@ for (const field of ["path", "content"] as const) {
     }).pipe(Effect.provide(makeLayer({ ...transferSetup({ REGION: "us" }), provider: new ScriptedProvider([]) }))),
   )
 }
+
+// M7-3b fix round 1, finding 1: a relayed install screens with what the transaction classifies, names included, so a
+// short row transferred after the handle opened still refuses.
+it.effect("a relayed install refuses a short value its target received after the handle opened", () =>
+  Effect.gen(function* () {
+    const { ref, live } = yield* family
+    const sql = yield* SqlClient
+    const sealed = yield* sealedFor(sql, ref, "REGION", "us")
+    yield* sql`INSERT INTO thread_env(thread_id,name,sealed,type,transfer) VALUES(${ref},'REGION',${sealed},'text',1)`
+    const file = { path: "region-us.txt", content: "notes" }
+    const status = yield* Effect.promise(() => attempt(() => live.skills.install([...pack("guide"), file])))
+    expect.soft(status).toBe("SecretInValue")
+    expect.soft(yield* sql`SELECT name FROM skills`).toEqual([])
+  }).pipe(Effect.provide(treeSetup().layer)),
+)

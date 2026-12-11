@@ -941,56 +941,61 @@ it.effect("a fresh relayed read learns rotated marked text in the caller's live 
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { provider, tools: { read }, side: { stopOnResponse: true } }).setup)))
 })
 
-it.effect("upward writes classify a marked text row added after the sending handle opened", () => {
-  const env = upwardSetup([])
-  return Effect.gen(function* () {
-    const parent = yield* env.park
-    const { id } = yield* seedChild(parent.id)
-    const child = yield* stateAtRest(id)
-    yield* seedMarkColumn
-    yield* seedValue(id, "WORK_ID", token)
-    yield* Effect.promise(async () => {
-      await child.setStatus(`status ${token}`)
-      await child.notifyParent(`note ${token}`)
-    })
-    const sql = yield* SqlClient
-    expect
-      .soft(yield* sql`SELECT status_text FROM subagents WHERE reference=${id}`)
-      .toEqual([{ status_text: "status [redacted]" }])
-    yield* verifyDelivery(parent, [delivery(id, "note [redacted]")])
-  }).pipe(Effect.provide(env.layer))
-})
+// M7-3b fix round 1, finding 1: a short transferred value keeps its name in the transaction's classification.
+for (const value of [token, "us"]) {
+  it.effect(`upward writes classify a marked text row ${value} added after the sending handle opened`, () => {
+    const env = upwardSetup([])
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      const { id } = yield* seedChild(parent.id)
+      const child = yield* stateAtRest(id)
+      yield* seedMarkColumn
+      yield* seedValue(id, "WORK_ID", value)
+      yield* Effect.promise(async () => {
+        await child.setStatus(`status ${value}`)
+        await child.notifyParent(`note ${value}`)
+      })
+      const sql = yield* SqlClient
+      expect
+        .soft(yield* sql`SELECT status_text FROM subagents WHERE reference=${id}`)
+        .toEqual([{ status_text: "status [redacted]" }])
+      yield* verifyDelivery(parent, [delivery(id, "note [redacted]")])
+    }).pipe(Effect.provide(env.layer))
+  })
+}
 
-it.effect("a fresh connection repairing a wait treats the parent's transferred text as secret", () =>
-  withDatabaseFile((filename) =>
-    Effect.gen(function* () {
-      const parent = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient
-        const store = yield* ThreadStore
-        const { id } = yield* store.createThread({ agentId: "assistant" })
-        const child = yield* store.createThread({ agentId: "notes", parentId: id })
-        yield* seedMarkColumn
-        yield* seedValue(id, "WORK_ID", token)
-        yield* sql`UPDATE threads SET run_state='running',flow_id='lost' WHERE id=${id}`
-        const calls = JSON.stringify([
-          { id: "call", type: "function", function: { name: "subagent_create", arguments: "{}" } },
-        ])
-        const [caller] = yield* sql<{
-          seq: number
-        }>`INSERT INTO messages(id,thread_id,role,created_at,flow_id,tool_calls)
+for (const value of [token, "us"]) {
+  it.effect(`a fresh connection repairing a wait treats the parent's transferred text ${value} as secret`, () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const parent = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          const store = yield* ThreadStore
+          const { id } = yield* store.createThread({ agentId: "assistant" })
+          const child = yield* store.createThread({ agentId: "notes", parentId: id })
+          yield* seedMarkColumn
+          yield* seedValue(id, "WORK_ID", value)
+          yield* sql`UPDATE threads SET run_state='running',flow_id='lost' WHERE id=${id}`
+          const calls = JSON.stringify([
+            { id: "call", type: "function", function: { name: "subagent_create", arguments: "{}" } },
+          ])
+          const [caller] = yield* sql<{
+            seq: number
+          }>`INSERT INTO messages(id,thread_id,role,created_at,flow_id,tool_calls)
         VALUES ('wire',${id},'assistant',0,'lost',${calls}) RETURNING seq`
-        expect.assert(caller)
-        yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,origin_seq,origin_call,entry_seq,secret_names,outcome,result)
-        VALUES('w',${child.id},'lost',${caller.seq},'call',1,'[]','success',${`answer ${token}`})`
-        return id
-      }).pipe(Effect.provide(storeAt(filename)))
-      yield* RunStore.use((s) => s.recoverThread(parent, true)).pipe(Effect.provide(storeAt(filename)))
-      expect(yield* query(filename, "SELECT tool_status,content FROM messages WHERE tool_call_id='call'")).toEqual([
-        { tool_status: "success", content: "answer [redacted]" },
-      ])
-    }),
-  ),
-)
+          expect.assert(caller)
+          yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,origin_seq,origin_call,entry_seq,secret_names,outcome,result)
+        VALUES('w',${child.id},'lost',${caller.seq},'call',1,'[]','success',${`answer ${value}`})`
+          return id
+        }).pipe(Effect.provide(storeAt(filename)))
+        yield* RunStore.use((s) => s.recoverThread(parent, true)).pipe(Effect.provide(storeAt(filename)))
+        expect(yield* query(filename, "SELECT tool_status,content FROM messages WHERE tool_call_id='call'")).toEqual([
+          { tool_status: "success", content: "answer [redacted]" },
+        ])
+      }),
+    ),
+  )
+}
 
 it.live(
   "CLI request dumps and traces omit marked text while printing the dispatched step",
