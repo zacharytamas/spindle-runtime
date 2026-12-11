@@ -2,6 +2,7 @@ import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import type { Context } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
+import { transferMarker } from "#runtime/execution/redact.ts"
 import { INSTANCE_ORIGIN } from "#runtime/store/model.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -103,6 +104,12 @@ const recordLearned = (set: Set<string>, name: string, value: string): void => {
 export const recordSecret = (set: Set<string>, name: string, value: string): void => {
   addValue(set, value)
   recordLearned(set, name, value)
+}
+
+// M7 design note rule 19: the pair's marker joins the set, and its size, the version a screen reads, grows with it, so a
+// second name for a value the set already holds refreshes every cached screen.
+const recordTransfer = (set: Set<string>, name: string, value: string): void => {
+  addValue(set, transferMarker(name, value))
 }
 
 // Codex P1 & Copilot T3 on PR #70: whether a secret value was learned into this set from any env/instance source other
@@ -311,10 +318,16 @@ export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value)
   if ((type === "secret" || row.transfer) && !exempted(secrets, row.name, row.value)) {
     addValue(secrets.values, row.value)
     recordLearned(secrets.values, row.name, row.value)
+    if (row.transfer) {
+      recordTransfer(secrets.values, row.name, row.value)
+    }
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
     if (original !== row.value && !exempted(secrets, row.name, original)) {
       addValue(secrets.values, original)
       recordLearned(secrets.values, row.name, original)
+      if (row.transfer) {
+        recordTransfer(secrets.values, row.name, original)
+      }
     }
   }
   return type

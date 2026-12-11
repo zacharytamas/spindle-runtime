@@ -2,7 +2,34 @@ import { someIndex } from "#runtime/untrusted.ts"
 
 export const REDACTED = "[redacted]"
 
-const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= 8
+const SHORT = 8
+const eligible = (secret: string) => secret.trim() !== "" && [...secret].length >= SHORT
+
+// M7 design note rule 19: a transferred (name, value) pair rides in a secret set as one member, so every copy of the set,
+// every linked set and every sealed classification that carries the value carries its name too.
+const TRANSFER = "\u0000spindle/transfer\u0000"
+export const transferMarker = (name: string, value: string) => `${TRANSFER}${JSON.stringify([name, value])}`
+
+// What transferred (name, value) pairs add to a secret set: each value, and its pair, so rule 19 redacts a short one.
+export const transferMembers = (pairs: Iterable<readonly [name: string, value: string]>) =>
+  [...pairs].flatMap(([name, value]) => [value, transferMarker(name, value)])
+export const transferRows = (rows: readonly { readonly name: string; readonly value: string }[]) =>
+  transferMembers(rows.map(({ name, value }) => [name, value] as const))
+
+// The pair a member marks. A member that only looks like a marker is an ordinary value.
+export const transferOf = (member: string): readonly [name: string, value: string] | undefined => {
+  if (!member.startsWith(TRANSFER)) {
+    return undefined
+  }
+  try {
+    const pair: unknown = JSON.parse(member.slice(TRANSFER.length))
+    return Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && typeof pair[1] === "string"
+      ? [pair[0], pair[1]]
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 
 // Preserve tab, LF and non-ASCII controls. Remove DEL and the bidirectional formatting characters.
 export const sanitize = (value: string) => {
@@ -26,7 +53,7 @@ const spellings = (value: string) => [value, JSON.stringify(value).slice(1, -1),
 export const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
-    if (!eligible(secret)) {
+    if (!eligible(secret) || transferOf(secret) !== undefined) {
       continue
     }
     const sanitized = sanitize(secret)
@@ -38,12 +65,211 @@ export const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] 
   return [...patterns].toSorted((a, b) => b.length - a.length)
 }
 
+const WORD = /[\p{L}\p{N}_]/u
+const SPACE = /\s/u
+const QUOTES: ReadonlySet<string> = new Set(['"', "'"])
+const SEPARATORS: ReadonlySet<string> = new Set(["=", ":"])
+
+const isWord = (point: number | undefined) => point !== undefined && WORD.test(String.fromCodePoint(point))
+const BMP = 0xff_ff
+
+// The code point that ends at end, a surrogate pair read whole.
+const pointBefore = (text: string, end: number) => {
+  const pair = text.codePointAt(end - 2)
+  return pair !== undefined && pair > BMP ? pair : text.codePointAt(end - 1)
+}
+
+const leftBounded = (spelling: string, prev: number | undefined) => !isWord(spelling.codePointAt(0)) || !isWord(prev)
+const rightBounded = (spelling: string, text: string, end: number) =>
+  !isWord(pointBefore(spelling, spelling.length)) || !isWord(text.codePointAt(end))
+
+export interface ShortRules {
+  // Layer A: every spelling of a short transferred value, which a whole string or its trimmed text may equal.
+  readonly whole: ReadonlySet<string>
+  readonly longestWhole: number
+  // Layer C: the spellings of 2 or more code points of values of 2 to 7, longest first.
+  readonly tokens: readonly string[]
+  // Layer B: the spellings of each name's values, longest first, and the names, longest first.
+  readonly anchors: ReadonlyMap<string, readonly string[]>
+  readonly names: readonly string[]
+  // The first unit of every token and name, and how many units past a position its decision reads.
+  readonly starts: ReadonlySet<number | undefined>
+  readonly lookahead: number
+}
+
+const longestFirst = (items: Iterable<string>) => [...items].toSorted((a, b) => b.length - a.length)
+const longest = (items: Iterable<string>) => {
+  let length = 0
+  for (const item of items) {
+    length = Math.max(length, item.length)
+  }
+  return length
+}
+
+// A short value as it is and sanitized, each as secretPatterns spells it, none of them empty.
+const shortSpellings = (value: string) =>
+  new Set([value, sanitize(value)].flatMap(spellings).filter((spelling) => spelling !== ""))
+
+// Rule 19: the rules of the set's transferred values of 1 to 7 code points with a non-space, or undefined for none.
+export const shortRules = (secrets: ReadonlySet<string>): ShortRules | undefined => {
+  const anchors = new Map<string, Set<string>>()
+  const tokens = new Set<string>()
+  for (const member of secrets) {
+    const [name, value] = transferOf(member) ?? ["", ""]
+    const points = [...value].length
+    if (value.trim() === "" || points >= SHORT) {
+      continue
+    }
+    const values = anchors.get(name) ?? new Set<string>()
+    anchors.set(name, values)
+    for (const spelling of shortSpellings(value)) {
+      values.add(spelling)
+      // The one-character limit: no 1-character value, and no spelling that sanitizing shrank to one, matches in prose.
+      if (points > 1 && [...spelling].length > 1) {
+        tokens.add(spelling)
+      }
+    }
+  }
+  if (anchors.size === 0) {
+    return undefined
+  }
+  const whole = new Set([...anchors.values()].flatMap((values) => [...values]))
+  const names = longestFirst([...anchors.keys()].filter((name) => name !== ""))
+  const sorted = longestFirst(tokens)
+  return {
+    whole,
+    longestWhole: longest(whole),
+    tokens: sorted,
+    anchors: new Map([...anchors].map(([name, values]) => [name, longestFirst(values)])),
+    names,
+    starts: new Set([...sorted, ...names].map((text) => text.codePointAt(0))),
+    lookahead: 2 + Math.max(longest(whole), longest(names)),
+  }
+}
+
+// Layer B: how far the text after a transferred name has come toward its value. key is just past the name, sep before
+// = or :, after past it, and quoted past an opening quote.
+interface Zone {
+  readonly name: string
+  readonly phase: "key" | "sep" | "after" | "quoted"
+  readonly keyQuote: string | undefined
+  readonly quote?: string
+}
+
+// What the text before a position leaves the scan: its last code point and any open zone.
+export interface ShortState {
+  prev: number | undefined
+  zone: Zone | undefined
+}
+
+export const shortState = (): ShortState => ({ prev: undefined, zone: undefined })
+
+interface Move {
+  readonly length: number
+  readonly redact: boolean
+  readonly zone?: Zone
+}
+
+const PLAIN_UNIT: Move = { length: 1, redact: false }
+const PLAIN_PAIR: Move = { length: 2, redact: false }
+
+// One more unit of the punctuation between a name and its value, or undefined when the unit ends the zone.
+const zoneAfter = (zone: Zone, unit: string): Zone | undefined => {
+  if (zone.phase === "key" && unit === zone.keyQuote) {
+    return { ...zone, phase: "sep" }
+  }
+  if (SPACE.test(unit)) {
+    return zone.phase === "key" ? { ...zone, phase: "sep" } : zone
+  }
+  if (zone.phase !== "after" && SEPARATORS.has(unit)) {
+    return { ...zone, phase: "after" }
+  }
+  return zone.phase === "after" && QUOTES.has(unit) ? { ...zone, phase: "quoted", quote: unit } : undefined
+}
+
+// Layer B at a position of an open zone: its value redacted, a unit of its punctuation, or undefined when it ends here.
+const anchoredMove = (rules: ShortRules, zone: Zone, text: string, at: number): Move | undefined => {
+  const unit = text[at] ?? ""
+  if (zone.phase !== "quoted" && (zone.phase !== "after" || SPACE.test(unit) || QUOTES.has(unit))) {
+    const next = zoneAfter(zone, unit)
+    return next && { length: 1, redact: false, zone: next }
+  }
+  const { quote } = zone
+  const value = rules.anchors
+    .get(zone.name)
+    ?.find(
+      (spelling) =>
+        text.startsWith(spelling, at) &&
+        (quote === undefined
+          ? rightBounded(spelling, text, at + spelling.length)
+          : text[at + spelling.length] === quote),
+    )
+  return value === undefined ? undefined : { length: value.length, redact: true }
+}
+
+const quoteOf = (point: number | undefined) => {
+  const unit = point === undefined ? "" : String.fromCodePoint(point)
+  return QUOTES.has(unit) ? unit : undefined
+}
+
+// The scan's step at a position: an open zone's value, then a bounded token, then a bounded name, then one code point.
+const moveAt = (rules: ShortRules, state: ShortState, text: string, at: number): Move => {
+  const anchored = state.zone && anchoredMove(rules, state.zone, text, at)
+  if (anchored !== undefined) {
+    return anchored
+  }
+  const point = text.codePointAt(at)
+  if (rules.starts.has(point)) {
+    const { prev } = state
+    const token = rules.tokens.find(
+      (spelling) =>
+        text.startsWith(spelling, at) &&
+        leftBounded(spelling, prev) &&
+        rightBounded(spelling, text, at + spelling.length),
+    )
+    if (token !== undefined) {
+      return { length: token.length, redact: true }
+    }
+    const name = rules.names.find((spelling) => text.startsWith(spelling, at) && leftBounded(spelling, prev))
+    if (name !== undefined) {
+      return { length: name.length, redact: false, zone: { name, phase: "key", keyQuote: quoteOf(prev) } }
+    }
+  }
+  return point !== undefined && point > BMP ? PLAIN_PAIR : PLAIN_UNIT
+}
+
+// Layers B and C over text that follows what left state. Short of the end, a position is decided only once the
+// lookahead its rules read has arrived, so a stream split anywhere decides each position as the whole text does.
+export const scanShort = (rules: ShortRules, state: ShortState, text: string, final: boolean) => {
+  let out = ""
+  let copied = 0
+  let at = 0
+  const stop = final ? text.length : text.length - rules.lookahead + 1
+  while (at < stop) {
+    const move = moveAt(rules, state, text, at)
+    if (move.redact) {
+      out += `${text.slice(copied, at)}${REDACTED}`
+      copied = at + move.length
+    }
+    at += move.length
+    state.zone = move.zone
+    state.prev = pointBefore(text, at)
+  }
+  return { out: out + text.slice(copied, at), rest: text.slice(at) }
+}
+
+// Rule 19, layer A first: a whole string that is a short value, or trims to one, is redacted whole.
+const redactShort = (rules: ShortRules, text: string) =>
+  rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
+
+// Values of eight code points or more wherever they appear, then the three layers over what that left.
 export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
   let text = input
   for (const pattern of secretPatterns(secrets)) {
     text = text.replaceAll(pattern, REDACTED)
   }
-  return text
+  const short = shortRules(secrets)
+  return short === undefined ? text : redactShort(short, text)
 }
 
 export const isPlain = (value: object) => {
@@ -76,23 +302,31 @@ export const mapStrings = <A>(
 }
 
 // M4-5 fix rounds 1 to 3, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set
-// itself whatever its length. Only the echo its position allows is exempt from the exact match.
+// itself whatever its length. Only the echo its position allows is exempt from the exact match. M7-3b fix round 1,
+// finding 4: or a text that rule 19 redacts, which the same echo exempts.
 export const classifiedText = (secrets: ReadonlySet<string>) => {
   const patterns = secretPatterns(secrets)
+  const short = shortRules(secrets)
   return (text: string, echoed?: Pick<ReadonlySet<string>, "has">) =>
-    (secrets.has(text) && text.trim() !== "" && echoed?.has(text) !== true) ||
-    someIndex(patterns, (pattern) => text.includes(pattern))
+    someIndex(patterns, (pattern) => text.includes(pattern)) ||
+    (echoed?.has(text) !== true &&
+      ((secrets.has(text) && text.trim() !== "") || (short !== undefined && redactShort(short, text) !== text)))
 }
 
 // True when any of the texts, or any string or key inside the plain value, contains a value of the set.
 export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: readonly string[]) => {
   const patterns = secretPatterns(secrets)
-  if (!patterns.length) {
+  const short = shortRules(secrets)
+  if (!patterns.length && short === undefined) {
     return false
   }
   let found = false
   const check = (text: string) => {
-    if (!found && someIndex(patterns, (pattern) => text.includes(pattern))) {
+    if (
+      !found &&
+      (someIndex(patterns, (pattern) => text.includes(pattern)) ||
+        (short !== undefined && redactShort(short, text) !== text))
+    ) {
       found = true
     }
     return text

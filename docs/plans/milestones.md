@@ -122,6 +122,13 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 
 - **M5-1.** In `server/hub.ts`, synchronous `state.emit` flushes from the event queue before the hub fiber drains `temp.frames`, so a row committed just before a synchronous `emit` can still arrive after that event. Ordering them requires sequence watermarks on captured rows (#122, fix round 1 / Bugbot).
 
+### M7
+
+- **M7-1.** A transferred value that is also another transferred variable's name, such as `LABEL=ID` with `ID=1`: a layer-C mask of `ID` stops the layer-B anchor, so `ID=1` becomes `[redacted]=1` in batch and online redaction alike (M7-3b audit, finding 5).
+- **M7-2.** A transferred pair is a marker string inside the secret set. An ordinary secret that equals a valid marker string is not redacted and is resealed as a pair. No renderer emits a marker, so nothing reaches it today. Separate `values` and `transfers`, as rule 19 of `docs/design/models-and-the-rest.md` describes, would remove the collision (M7-3b audit, finding 6).
+- **M7-3.** Layer C needs the sanitized spelling to be at least two code points, so a two-code-point transferred value whose sanitized spelling is one code point (`x` plus DEL) stays visible in prose. `DIVERGENCES.md` states this floor beside the operator's one-character limit (M7-3b audit, finding 8).
+- **M7-4.** A connection that registers partway through a message starts its replay redactor with no earlier text, so a word split at that point (`foc|us`) can over-redact the `us` half on that connection. The stored record is unaffected (M7-3b, fix round 1).
+
 ## Rules for the next milestones
 
 1. **The structure bar is part of the build brief.** A brief names the modules a feature may touch, the state it may share, and the size a function may reach. Fallow and the Effect checker now enforce part of this in CI.

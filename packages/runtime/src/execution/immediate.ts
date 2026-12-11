@@ -9,10 +9,10 @@ import { agentHooks, countHooks, observeHooks } from "#runtime/execution/hooks.t
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { promptSecrets } from "#runtime/execution/prepare-sides.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { redactor, transferMarker, transferRows } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
-import { resolveTransfers } from "#runtime/execution/scoped-env.ts"
+import { asTransferred, resolveTransfers } from "#runtime/execution/scoped-env.ts"
 import type { Gaps, SubagentEnvRequired, Transfer } from "#runtime/execution/scoped-env.ts"
 import { relayFrom } from "#runtime/execution/thread-state.ts"
 import type { ThreadControl } from "#runtime/execution/thread-state.ts"
@@ -20,7 +20,7 @@ import { lookup, relationshipsOf, SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredTurn, Loaded, Relationship } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { nowMicros } from "#runtime/store/database.ts"
-import type { ValueNotJson } from "#runtime/store/model.ts"
+import type { ThreadEnv, ValueNotJson } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import type { ChildRows } from "#runtime/store/SubagentStore.ts"
@@ -44,19 +44,21 @@ export type ImmediateRefused =
   | ValueNotJson
   | Effect.Error<ReturnType<typeof lookupEnv>>
 
-// A new thread whose immediate children are spawned: its rows so far are only the values its parent transferred. known
-// is what the code that created the tree classifies, which no field of the tree shows (review finding 6).
+// A new thread whose immediate children are spawned: its rows so far are only the values its parent transferred, or a
+// root's own. known is what the code that created the tree classifies, which no field of the tree shows (review finding
+// 6). M7-3b fix round 1, finding 7: each row says whether a parent transferred it, so a root's short secret keeps the
+// eight-code-point floor.
 interface Parent {
   readonly id: string
   readonly agent: Loaded<AgentDefinition, "agent">
-  readonly env: readonly Transfer[]
+  readonly env: readonly ThreadEnv[]
   readonly ancestors: readonly string[]
   readonly known: ReadonlySet<string>
   // Recheck 2 F6 and Codex P1: independent caller secrets, the manual creator's live set and classified rows, and its
   // agent when transferred.
   readonly caller?: ReadonlySet<string> | undefined
   readonly live?: Set<string>
-  readonly named?: readonly Transfer[]
+  readonly named?: readonly ThreadEnv[]
   readonly creatorAgent?: string
   // Server rules 44 to 46: a lifecycle create's graph, and this thread's path of relationship names in it.
   readonly gaps?: Gaps
@@ -74,7 +76,7 @@ type SideConfig = AgentDefinition["sideA"]
 // classify what it holds as a run would. Design note rule 28: the declarations are its agent's facts, which an
 // exemption filters, so the create's transaction derives nothing.
 const parentSecrets = Effect.fnUntraced(function* (parent: Parent, exempt?: SecretExemption) {
-  const rows = new Map(parent.env.map((row) => [row.name, { ...row, transfer: true }]))
+  const rows = new Map(parent.env.map((row) => [row.name, row]))
   const secrets: Secrets = {
     ...newSecrets(new Set(parent.known), exempt),
     threadEnv: (name) => Effect.succeed(rows.get(name)),
@@ -146,7 +148,7 @@ const independentOf = Effect.fnUntraced(function* (
   found: { readonly value: string; readonly secret: boolean; readonly fromInstance: boolean },
   transfers: readonly Transfer[],
 ) {
-  const rows = [...(parent.named ?? []), ...parent.env, ...transfers]
+  const rows = [...(parent.named ?? []), ...parent.env, ...asTransferred(transfers)]
   const exempt: SecretExemption = { name: variable, value: found.value, fromInstance: found.fromInstance }
   const exemptAgents = new Set(parent.ancestors)
   if (
@@ -155,12 +157,17 @@ const independentOf = Effect.fnUntraced(function* (
   ) {
     exemptAgents.add(parent.creatorAgent)
   }
-  const other = rows.flatMap((row) => (row.name === variable && row.value === found.value ? [] : [row.value]))
+  const other = rows
+    .filter((row) => row.name !== variable || row.value !== found.value)
+    .flatMap((row) => (row.transfer ? transferRows([row]) : [row.value]))
+  // M7 design note rule 19: the promoted pair's own marker is the transfer this field shows. Any other name's is not.
+  const promoted = transferMarker(variable, found.value)
   const historical = [...parent.known].filter(
     (value) =>
-      value !== found.value ||
-      !found.secret ||
-      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance)),
+      value !== promoted &&
+      (value !== found.value ||
+        !found.secret ||
+        (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance))),
   )
   const independent = newSecrets(new Set([...(parent.caller ?? []), ...historical, ...other]), exempt)
   yield* learnRegistrySecrets(independent, exemptAgents)
@@ -183,7 +190,7 @@ const childRows = Effect.fnUntraced(function* (
   }
   const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id, at)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
-  const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
+  const all = new Set([...secrets.values, ...transferRows(transfers)])
   // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
   const posted = new Set(parent.gaps?.values.values())
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
@@ -243,7 +250,7 @@ export const spawnImmediate = (
           ...parent,
           id: reference,
           agent,
-          env: rows.transfers,
+          env: asTransferred(rows.transfers),
           ancestors,
           known,
           named,

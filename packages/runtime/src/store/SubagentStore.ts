@@ -5,7 +5,7 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { redactor, transferMarker } from "#runtime/execution/redact.ts"
 import type { SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
 import { fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
@@ -434,7 +434,14 @@ export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }
     // Rule 47: a transferred row is a secret of the thread whatever its display type.
     const classified = rows.filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
     // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
-    return new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+    const set = new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
+    // M7-3b fix round 1, finding 1: a transferred row keeps its name, so its short value is redacted by rule 19.
+    for (const row of rows) {
+      if (row.transfer) {
+        set.add(transferMarker(row.name, row.value))
+      }
+    }
+    return set
   })
 
 // Rule 41: the child's own label on its registry row, redacted with the child's live set. A close's status option writes

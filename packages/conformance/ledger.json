@@ -809,12 +809,15 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:021cec7c": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
-			"packages/runtime/test/store/sealed-rows.test.ts > infrastructure:runtime:021cec7c > immediate scopedEnv transfers stay encrypted and runtime-only through the child's provider request"
+			"packages/runtime/test/store/sealed-rows.test.ts > infrastructure:runtime:021cec7c > immediate scopedEnv transfers stay encrypted and runtime-only through the child's provider request",
+			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens REGION=us in tool output and requests",
+			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens CODE=1 in tool output and requests",
+			"packages/runtime/test/server/live-short-transfers.test.ts > a child's live WebSocket and stored tool result redact both short transfers and preserve because"
 		],
-		"reason": "Transfers stay sealed at rest, and a transferred value is refused in prompt text at every length. Substring redaction of tool results and requests keeps its eight-code-point floor, so a shorter transferred value that the child's own tool echoes reaches the model. DIVERGENCES.md records this under A transferred value is redacted from text at eight code points. M7 owes redaction that closes the gap without shredding text."
+		"reason": ""
 	},
 	"infrastructure:runtime:aa3bc01f": {
 		"status": "covered",
@@ -2915,7 +2918,7 @@
 		"reason": "A permission. Spindle does not implement it: it runs no bootstrap model pass for an immediate child, so nameEnv and descriptionEnv reach a model only as the child's thread name and registry description (docs/design/subagents.md rule 62)."
 	},
 	"specification:subagents:149f2374": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/execution/subagent-values.test.ts > stored results, final provider requests and observed requests redact marked text after hooks",
@@ -2924,21 +2927,38 @@
 			"packages/runtime/test/execution/subagent-values.test.ts > upward writes classify a marked text row added after the sending handle opened",
 			"packages/runtime/test/execution/subagent-values.test.ts > a fresh connection repairing a wait treats the parent's transferred text as secret",
 			"packages/runtime/test/execution/subagent-values.test.ts > a fresh relayed read learns rotated marked text in the caller's live disclosure set",
-			"packages/runtime/test/execution/subagent-values.test.ts > trusted code can store and hand off raw values while the target request redacts them"
+			"packages/runtime/test/execution/subagent-values.test.ts > trusted code can store and hand off raw values while the target request redacts them",
+			"packages/runtime/test/execution/short-transfers.test.ts > redacts short name assignments and token mentions while preserving surrounding prose",
+			"packages/runtime/test/execution/short-transfers.test.ts > a second transferred name for a known value refreshes an already used chunk screen",
+			"packages/runtime/test/execution/short-transfers.test.ts > a short transfer in a skill file's path refuses installation with SecretInValue",
+			"packages/runtime/test/execution/short-transfers.test.ts > a short transfer in a skill file's content refuses installation with SecretInValue",
+			"packages/runtime/test/server/live-short-transfers.test.ts > a child's live WebSocket and stored tool result redact both short transfers and preserve because",
+			"packages/runtime/test/execution/subagent-values.test.ts > upward writes classify a marked text row added after the sending handle opened, for a short value",
+			"packages/runtime/test/execution/subagent-values.test.ts > a fresh connection repairing a wait treats the parent's transferred text as secret, for a short value",
+			"packages/runtime/test/execution/short-transfers.test.ts > a relayed install refuses a short value its target received after the handle opened",
+			"packages/runtime/test/execution/short-transfers.test.ts > a decision receipt that mentions a short transferred value is refused",
+			"packages/runtime/test/server/live-redaction.test.ts > live frame redaction > rescreens buffered chunk text against a short transferred row that rotates while the socket opens"
 		],
-		"reason": "Transfers stay sealed at rest, and a transferred value is refused in prompt text at every length. Substring redaction of tool results and requests keeps its eight-code-point floor, so a shorter transferred value that the child's own tool echoes reaches the model. DIVERGENCES.md records this under A transferred value is redacted from text at eight code points. M7 owes redaction that closes the gap without shredding text."
+		"reason": ""
 	},
 	"specification:subagents:bf140dbe": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/execution/subagent-values.test.ts > empty transferred interpolation refuses before dispatch",
 			"packages/runtime/test/execution/subagent-values.test.ts > whitespace transferred interpolation refuses before dispatch",
 			"packages/runtime/test/execution/subagent-values.test.ts > argument transferred interpolation refuses before dispatch",
 			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row",
-			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once"
+			"packages/runtime/test/execution/immediate-spawn.test.ts > manual creation commits the enabled tree before hooks and initializes each empty child once",
+			"packages/runtime/test/execution/short-transfers.test.ts > only the designated child name and description show their short transferred values",
+			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens FLAG=x in tool output and requests",
+			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens KEY=sk1 in tool output and requests",
+			"packages/runtime/test/execution/short-transfers.test.ts > redacts short name assignments and token mentions while preserving surrounding prose",
+			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row, for a short value",
+			"packages/runtime/test/server/bootstrap-create.test.ts > bootstrap deeper values > redacts a deeper edge's posted value from the direct child's rows and transfers it at that edge alone, for a short value",
+			"packages/runtime/test/execution/short-transfers.test.ts > a designated child name shows a transferred short value that a root's own row of another name shares"
 		],
-		"reason": "Transfers stay sealed at rest, and a transferred value is refused in prompt text at every length. Substring redaction of tool results and requests keeps its eight-code-point floor, so a shorter transferred value that the child's own tool echoes reaches the model. DIVERGENCES.md records this under A transferred value is redacted from text at eight code points. M7 owes redaction that closes the gap without shredding text."
+		"reason": ""
 	},
 	"specification:subagents:2adf940e": {
 		"status": "covered",

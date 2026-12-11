@@ -189,6 +189,8 @@ export class SubagentEnvRequired extends Data.TaggedError("SubagentEnvRequired")
 }
 
 export type Transfer = Omit<ThreadEnv, "transfer">
+export const asTransferred = (rows: readonly Transfer[]): readonly ThreadEnv[] =>
+  rows.map((row) => ({ ...row, transfer: true }))
 
 // R1: each name resolved on the parent with its display type, in one lookup, from the thread's rows down to the
 // instance environment, and the names that resolve to nothing. M4-5 fix round 2, F1: each keeps its value's origin, and

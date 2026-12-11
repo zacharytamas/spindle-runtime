@@ -146,44 +146,51 @@ it.effect("missing transfers name every absent value and leave the whole subtree
   ),
 )
 
-it.effect("ordinary create fields redact transferred text while the child keeps its verbatim row", () =>
-  withDatabaseFile((filename) => {
-    const { setup } = treeSetup(
-      {},
-      {
-        side: { subagents: [{ ...scoped, description: `for ${token}` }] },
-        agents: [{ ...plain("notes", "notes"), title: `book ${token}` }],
-      },
-    )
-    return Effect.gen(function* () {
-      const { id } = yield* createThread("assistant")
-      const state = yield* stateAtRest(id)
-      yield* Effect.promise(() => state.setEnv("WORK_ID", token, { type: "text" }))
-      const result = yield* invoke(
-        id,
-        "subagent_create",
-        createCall("notebook", token, { topic: `read ${token}`, label: `label ${token}` }).arguments,
+// M7-3b fix round 1, finding 2: a manual create redacts its transfers by name, so a short one is redacted too.
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`ordinary create fields redact transferred text while the child keeps its verbatim row${shortly}`, () =>
+    withDatabaseFile((filename) => {
+      const { setup } = treeSetup(
+        {},
+        {
+          side: { subagents: [{ ...scoped, description: `for ${value}` }] },
+          agents: [{ ...plain("notes", "notes"), title: `book ${value}` }],
+        },
       )
-      expect(result, result.error).toMatchObject({ status: "success" })
-      const ref = JSON.parse(result.result ?? "{}").reference
-      yield* settled(ref)
-      expect(
-        yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref]),
-      ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
-      const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
-      expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
-        topic: "read [redacted]",
-        label: "label [redacted]",
-      })
-      expect(yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [ref])).toEqual([
-        { content: "read [redacted]" },
-      ])
-      expect(yield* storedRows(filename, ref)).toStrictEqual([
-        { name: "WORK_ID", value: token, type: "text", transfer: 1 },
-      ])
-    }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  }),
-)
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const state = yield* stateAtRest(id)
+        yield* Effect.promise(() => state.setEnv("WORK_ID", value, { type: "text" }))
+        const result = yield* invoke(
+          id,
+          "subagent_create",
+          createCall("notebook", value, { topic: `read ${value}`, label: `label ${value}` }).arguments,
+        )
+        expect(result, result.error).toMatchObject({ status: "success" })
+        const ref = JSON.parse(result.result ?? "{}").reference
+        yield* settled(ref)
+        expect(
+          yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref]),
+        ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
+        expect((yield* stateAtRest(id)).children).toEqual([
+          expect.objectContaining({ title: "book [redacted]", description: "for [redacted]" }),
+        ])
+        const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
+        expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
+          topic: "read [redacted]",
+          label: "label [redacted]",
+        })
+        expect(yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [ref])).toEqual(
+          [{ content: "read [redacted]" }],
+        )
+        expect(yield* storedRows(filename, ref)).toStrictEqual([{ name: "WORK_ID", value, type: "text", transfer: 1 }])
+      }).pipe(Effect.provide(makeLayer(setup, { filename })))
+    }),
+  )
+}
 
 it.effect("a create's first message and copied attachment redact a transferred text value", () =>
   withDatabaseFile((filename) => {
@@ -675,6 +682,9 @@ for (const kind of ["nested", "handoff"] as const) {
 }
 
 const publicSuffix = "us 1 🪶🪶🪶🪶         end"
+// M7 design note rule 19: the transferred us and the four feathers are redacted as tokens. The 1 no row transfers and the
+// blank row's spaces stay.
+const redactedSuffix = "[redacted] 1 [redacted]         end"
 const history = defineHook({
   id: "history",
   hook: "prefilter_llm_history",
@@ -722,10 +732,10 @@ it.effect("stored results, final provider requests and observed requests redact 
     expect(raw).toStrictEqual([[token, "text"]])
     expect.soft(provider.requests).toHaveLength(2)
     expect.soft(observed).toHaveLength(2)
-    expect.soft((yield* results(id))[0]?.content).toBe(`tool [redacted] ${publicSuffix} hook [redacted]`)
+    expect.soft((yield* results(id))[0]?.content).toBe(`tool [redacted] ${redactedSuffix} hook [redacted]`)
     for (const data of [provider.requests, observed]) {
-      expect.soft(JSON.stringify(data[1])).toContain(`tool [redacted] ${publicSuffix} hook [redacted]`)
-      expect.soft(JSON.stringify(data[1])).toContain(`history [redacted] ${publicSuffix}`)
+      expect.soft(JSON.stringify(data[1])).toContain(`tool [redacted] ${redactedSuffix} hook [redacted]`)
+      expect.soft(JSON.stringify(data[1])).toContain(`history [redacted] ${redactedSuffix}`)
       expect.soft(JSON.stringify(data)).not.toContain(token)
     }
   }).pipe(
@@ -938,56 +948,67 @@ it.effect("a fresh relayed read learns rotated marked text in the caller's live 
   }).pipe(Effect.provide(makeLayer(treeSetup({}, { provider, tools: { read }, side: { stopOnResponse: true } }).setup)))
 })
 
-it.effect("upward writes classify a marked text row added after the sending handle opened", () => {
-  const env = upwardSetup([])
-  return Effect.gen(function* () {
-    const parent = yield* env.park
-    const { id } = yield* seedChild(parent.id)
-    const child = yield* stateAtRest(id)
-    yield* seedMarkColumn
-    yield* seedValue(id, "WORK_ID", token)
-    yield* Effect.promise(async () => {
-      await child.setStatus(`status ${token}`)
-      await child.notifyParent(`note ${token}`)
-    })
-    const sql = yield* SqlClient
-    expect
-      .soft(yield* sql`SELECT status_text FROM subagents WHERE reference=${id}`)
-      .toEqual([{ status_text: "status [redacted]" }])
-    yield* verifyDelivery(parent, [delivery(id, "note [redacted]")])
-  }).pipe(Effect.provide(env.layer))
-})
+// M7-3b fix round 1, finding 1: a short transferred value keeps its name in the transaction's classification.
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`upward writes classify a marked text row added after the sending handle opened${shortly}`, () => {
+    const env = upwardSetup([])
+    return Effect.gen(function* () {
+      const parent = yield* env.park
+      const { id } = yield* seedChild(parent.id)
+      const child = yield* stateAtRest(id)
+      yield* seedMarkColumn
+      yield* seedValue(id, "WORK_ID", value)
+      yield* Effect.promise(async () => {
+        await child.setStatus(`status ${value}`)
+        await child.notifyParent(`note ${value}`)
+      })
+      const sql = yield* SqlClient
+      expect
+        .soft(yield* sql`SELECT status_text FROM subagents WHERE reference=${id}`)
+        .toEqual([{ status_text: "status [redacted]" }])
+      yield* verifyDelivery(parent, [delivery(id, "note [redacted]")])
+    }).pipe(Effect.provide(env.layer))
+  })
+}
 
-it.effect("a fresh connection repairing a wait treats the parent's transferred text as secret", () =>
-  withDatabaseFile((filename) =>
-    Effect.gen(function* () {
-      const parent = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient
-        const store = yield* ThreadStore
-        const { id } = yield* store.createThread({ agentId: "assistant" })
-        const child = yield* store.createThread({ agentId: "notes", parentId: id })
-        yield* seedMarkColumn
-        yield* seedValue(id, "WORK_ID", token)
-        yield* sql`UPDATE threads SET run_state='running',flow_id='lost' WHERE id=${id}`
-        const calls = JSON.stringify([
-          { id: "call", type: "function", function: { name: "subagent_create", arguments: "{}" } },
-        ])
-        const [caller] = yield* sql<{
-          seq: number
-        }>`INSERT INTO messages(id,thread_id,role,created_at,flow_id,tool_calls)
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`a fresh connection repairing a wait treats the parent's transferred text as secret${shortly}`, () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const parent = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          const store = yield* ThreadStore
+          const { id } = yield* store.createThread({ agentId: "assistant" })
+          const child = yield* store.createThread({ agentId: "notes", parentId: id })
+          yield* seedMarkColumn
+          yield* seedValue(id, "WORK_ID", value)
+          yield* sql`UPDATE threads SET run_state='running',flow_id='lost' WHERE id=${id}`
+          const calls = JSON.stringify([
+            { id: "call", type: "function", function: { name: "subagent_create", arguments: "{}" } },
+          ])
+          const [caller] = yield* sql<{
+            seq: number
+          }>`INSERT INTO messages(id,thread_id,role,created_at,flow_id,tool_calls)
         VALUES ('wire',${id},'assistant',0,'lost',${calls}) RETURNING seq`
-        expect.assert(caller)
-        yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,origin_seq,origin_call,entry_seq,secret_names,outcome,result)
-        VALUES('w',${child.id},'lost',${caller.seq},'call',1,'[]','success',${`answer ${token}`})`
-        return id
-      }).pipe(Effect.provide(storeAt(filename)))
-      yield* RunStore.use((s) => s.recoverThread(parent, true)).pipe(Effect.provide(storeAt(filename)))
-      expect(yield* query(filename, "SELECT tool_status,content FROM messages WHERE tool_call_id='call'")).toEqual([
-        { tool_status: "success", content: "answer [redacted]" },
-      ])
-    }),
-  ),
-)
+          expect.assert(caller)
+          yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,origin_seq,origin_call,entry_seq,secret_names,outcome,result)
+        VALUES('w',${child.id},'lost',${caller.seq},'call',1,'[]','success',${`answer ${value}`})`
+          return id
+        }).pipe(Effect.provide(storeAt(filename)))
+        yield* RunStore.use((s) => s.recoverThread(parent, true)).pipe(Effect.provide(storeAt(filename)))
+        expect(yield* query(filename, "SELECT tool_status,content FROM messages WHERE tool_call_id='call'")).toEqual([
+          { tool_status: "success", content: "answer [redacted]" },
+        ])
+      }),
+    ),
+  )
+}
 
 it.live(
   "CLI request dumps and traces omit marked text while printing the dispatched step",

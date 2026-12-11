@@ -2,7 +2,8 @@ import type { Message, ThreadStatus } from "@standardagents/spec"
 import { Duration, Effect, Latch, Semaphore } from "effect"
 import type { Context } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { scan } from "#runtime/execution/chunk-redactor.ts"
+import { onlineRedactor } from "#runtime/execution/chunk-redactor.ts"
+import type { Screen } from "#runtime/execution/chunk-redactor.ts"
 import { isHook } from "#runtime/execution/hooks.ts"
 import type { Channel, LiveEvent, LiveFrame, LiveSink } from "#runtime/execution/live.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
@@ -44,22 +45,22 @@ export interface Filter {
 
 // A frame serialized once. A message frame keeps its record for the filters, and a chunk keeps its draft's. Owed B6: an
 // event an opening connection buffered is screened again when it leaves, and dropped when that answers undefined. A
-// chunk keeps its released text and its run's current patterns, which screen it again on the connection.
+// chunk keeps its released text and its run's screen, which screens it again on the connection.
 interface Frame {
   readonly kind: "status" | "message" | "draft" | "chunk" | "event"
   readonly message?: Message
   readonly channel?: Channel
   readonly text: string
   readonly rescreen?: Effect.Effect<string | undefined>
-  readonly chunk?: { readonly text: string; readonly patterns: Effect.Effect<readonly string[]> }
+  readonly chunk?: { readonly text: string; readonly screen: Screen }
 }
 
-// Owed B6: chunk text a connection holds back, for one message and channel, because a pattern could still grow from it.
+// Owed B6: the online redactor a connection screens one message and channel with once a replay began it. M7-3b fix
+// round 1, finding 3: it is the redactor live delivery runs, with every rule and its scanner state across chunks.
 interface Held {
   readonly message: Message
   readonly channel: Channel
-  readonly text: string
-  readonly patterns: Effect.Effect<readonly string[]>
+  readonly redactor: ReturnType<typeof onlineRedactor>
 }
 
 // Rule 30: an opening connection buffers what arrives for it, and an open one writes it at once.
@@ -99,20 +100,22 @@ const chunkText = (message: Message, channel: Channel, chunk: string) =>
 
 const heldKey = (message: Message, channel: Channel) => JSON.stringify([message.id, channel])
 
-// Owed B6 (M5-11 fix round 1, finding 1): a chunk an opening connection replays, and each later chunk of a message and
-// channel whose text the connection still holds, goes through one online redactor per connection, message and channel.
-// So a value classified before the connection opened is caught even when it spans chunks the run already released.
-const screenChunk = (connection: Connection, send: (text: string) => Effect.Effect<void>, held: Held) =>
+// Owed B6 (M5-11 fix round 1, finding 1): a chunk an opening connection replays, and each later chunk of that message
+// and channel until the message ends, goes through one online redactor per connection, message and channel. So a value
+// classified before the connection opened is caught even when it spans chunks the run already released.
+const screenChunk = (
+  connection: Connection,
+  send: (text: string) => Effect.Effect<void>,
+  { message, channel }: Pick<Held, "message" | "channel">,
+  chunk: NonNullable<Frame["chunk"]>,
+) =>
   Effect.gen(function* () {
-    const key = heldKey(held.message, held.channel)
-    const next = scan(yield* held.patterns, (connection.held.get(key)?.text ?? "") + held.text, false)
-    if (next.held === "") {
-      connection.held.delete(key)
-    } else {
-      connection.held.set(key, { ...held, text: next.held })
-    }
-    if (next.out !== "") {
-      yield* send(chunkText(held.message, held.channel, next.out))
+    const key = heldKey(message, channel)
+    const held = connection.held.get(key) ?? { message, channel, redactor: onlineRedactor(chunk.screen) }
+    connection.held.set(key, held)
+    const out = yield* held.redactor.push(chunk.text)
+    if (out !== "") {
+      yield* send(chunkText(message, channel, out))
     }
   })
 
@@ -124,7 +127,7 @@ const releaseHeld = (connection: Connection, send: (text: string) => Effect.Effe
     ([key, held]) =>
       Effect.gen(function* () {
         connection.held.delete(key)
-        const { out } = scan(yield* held.patterns, held.text, true)
+        const out = yield* held.redactor.flush
         if (out !== "") {
           yield* send(chunkText(held.message, held.channel, out))
         }
@@ -220,7 +223,7 @@ export const makeHub = (createHooked: boolean) => {
         return Effect.void
       }
       return replay || connection.held.has(heldKey(message, channel))
-        ? screenChunk(connection, send, { message, channel, ...chunk })
+        ? screenChunk(connection, send, { message, channel }, chunk)
         : send(frame.text)
     }
     const ended =
@@ -243,13 +246,14 @@ export const makeHub = (createHooked: boolean) => {
         connection.send
           ? write(connection, connection.send, frame, false).pipe(
               Effect.ignore,
+              // A failed send drops what the connection held of the message and channel, and keeps screening the rest.
               Effect.catchDefect(() =>
                 Effect.sync(() => {
-                  if (frame.message !== undefined && frame.channel !== undefined) {
-                    const key = heldKey(frame.message, frame.channel)
-                    const existing = connection.held.get(key)
-                    if (existing !== undefined) {
-                      connection.held.set(key, { ...existing, text: "" })
+                  const { message, channel, chunk } = frame
+                  if (message !== undefined && channel !== undefined && chunk !== undefined) {
+                    const key = heldKey(message, channel)
+                    if (connection.held.has(key)) {
+                      connection.held.set(key, { message, channel, redactor: onlineRedactor(chunk.screen) })
                     }
                   }
                 }),
@@ -529,9 +533,9 @@ export const makeHub = (createHooked: boolean) => {
       // Drain captured rows before opening a new provider draft so stored user/tool messages precede it.
       return frame.message.status === "pending" ? Effect.andThen(drainQuiet, send) : send
     }
-    const { message, channel, chunk, patterns } = frame
+    const { message, channel, chunk, screen } = frame
     const text = chunkText(message, channel, chunk)
-    return deliver(threadId, { kind: "chunk", message, channel, text, chunk: { text: chunk, patterns } })
+    return deliver(threadId, { kind: "chunk", message, channel, text, chunk: { text: chunk, screen } })
   }
   const publish = (threadId: string, frame: LiveFrame) => locked(Effect.suspend(() => publishUnlocked(threadId, frame)))
   // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.
