@@ -3337,7 +3337,8 @@
 		"status": "covered",
 		"milestone": "M7",
 		"tests": [
-			"packages/runtime/test/execution/skill-install.test.ts > a refused replacement preserves the disabled skill and its files"
+			"packages/runtime/test/execution/skill-install.test.ts > a refused replacement preserves the disabled skill and its files",
+			"packages/runtime/test/execution/skill-install.test.ts > a replacement of a disabled skill stores the new body, drops obsolete files and enables the skill"
 		],
 		"reason": ""
 	},

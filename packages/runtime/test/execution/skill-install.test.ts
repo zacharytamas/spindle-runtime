@@ -57,6 +57,33 @@ it.effect("a refused replacement preserves the disabled skill and its files", ()
   }).pipe(Effect.provide(skillsLayer)),
 )
 
+it.effect("a replacement of a disabled skill stores the new body, drops obsolete files and enables the skill", () =>
+  Effect.gen(function* () {
+    const skills = yield* library()
+    const [original, obsolete] = pack(name)
+    const [replaced] = pack(name, "New description")
+    const body = { ...replaced, content: replaced.content.replace("Private instructions", "Replaced instructions") }
+    const files = ["SKILL.md", "notes/new.txt"]
+    yield* Effect.promise(async () => {
+      await expect(skills.install([original, obsolete])).resolves.toMatchObject({ name, enabled: true })
+      await expect(skills.setEnabled(name, false)).resolves.toBe(true)
+      await expect(skills.install([body, extra("notes/new.txt", "new notes")])).resolves.toMatchObject({
+        name,
+        description: "New description",
+        enabled: true,
+        files,
+      })
+      await expect(skills.get(name)).resolves.toMatchObject({
+        metadata: { enabled: true, description: "New description", files },
+        skillMd: body.content,
+      })
+      await expect(skills.readFile(name, obsolete.path)).resolves.toBeNull()
+      await expect(skills.readFile(name, "notes/new.txt")).resolves.toBe("new notes")
+      await expect(skills.list()).resolves.toMatchObject([{ name, enabled: true }])
+    })
+  }).pipe(Effect.provide(skillsLayer)),
+)
+
 for (const field of ["path", "content"] as const) {
   it.effect(`refuses a held secret in a bundled file's ${field} without installing the pack`, () =>
     Effect.gen(function* () {
