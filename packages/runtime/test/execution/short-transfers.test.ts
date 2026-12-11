@@ -1,0 +1,188 @@
+import { expect, it } from "@effect/vitest"
+import { defineAgent, defineTool } from "@standardagents/spec"
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { attempt, ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
+import { onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
+import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
+import { learnRow, newSecrets } from "#runtime/execution/env.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { pack } from "#runtime/test/execution/skill-fixtures.ts"
+import { childHandle, results } from "#runtime/test/execution/tree-fixtures.ts"
+import { calls } from "#runtime/test/execution/upward-fixtures.ts"
+import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { suiteEnv } from "#runtime/test/store/env-rows.ts"
+import { referenceOpenClassified } from "#runtime/test/store/sealed-fixtures.ts"
+
+const worker = defineAgent({
+  name: "worker",
+  sideA: { prompt: "assistant", stopOnResponse: true },
+  sideB: { human: true },
+})
+const transferSetup = (env: Record<string, string>) => ({
+  agent: { env },
+  side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: Object.keys(env) }] },
+  agents: [worker],
+})
+const createFamily = Effect.gen(function* () {
+  const { id } = yield* createThread("assistant")
+  yield* ThreadSupervisor.use((s) => s.awaitQuiet(id))
+  const [child] = (yield* stateAtRest(id)).children
+  expect.assert(child)
+  return { id, child: child.reference }
+})
+
+const sealTransfer = (filename: string, name: string, value: string) =>
+  Effect.gen(function* () {
+    const family = yield* createFamily
+    const state = yield* stateAtRest(family.child)
+    expect(yield* Effect.promise(() => state.env(name))).toBe(value)
+    yield* Effect.promise(() => state.queueMessage({ role: "user", content: "learn" }))
+    yield* ThreadSupervisor.use((s) => s.awaitQuiet(family.id))
+    const sql = yield* SqlClient
+    const [row] = yield* sql<{ classified: string | null }>`SELECT classified FROM threads WHERE id=${family.id}`
+    const sealed = row?.classified
+    expect.assert(sealed)
+    const plaintext = yield* Effect.promise(() =>
+      referenceOpenClassified(suiteEnv.SPINDLE_ENCRYPTION_KEY, family.id, sealed),
+    )
+    // The reopened runtime can now recover the pair only from the tree's sealed classifications.
+    yield* sql`DELETE FROM thread_env WHERE thread_id=${family.child} AND name=${name}`
+    return { ...family, classification: JSON.parse(plaintext) as unknown }
+  }).pipe(
+    Effect.provide(
+      makeLayer(
+        {
+          ...transferSetup({ [name]: value }),
+          provider: new ScriptedProvider([{ text: "ready" }]),
+        },
+        { filename },
+      ),
+    ),
+  )
+
+for (const [name, value, token] of [
+  ["REGION", "us", "[redacted]"],
+  ["CODE", "1", "1"],
+  ["FLAG", "x", "x"],
+  ["KEY", "sk1", "[redacted]"],
+] as const) {
+  it.effect(`reopening the child's sealed classifications screens ${name}=${value} in tool output and requests`, () =>
+    withDatabaseFile((filename) => {
+      const echo = defineTool({
+        description: "Return the earlier observation",
+        execute: async () => ({ ...ok(value), error_data: { nested: [value] } }),
+      })
+      const read = new ScriptedProvider([calls("echo"), { text: "done" }])
+      return Effect.gen(function* () {
+        const { id, child, classification } = yield* sealTransfer(filename, name, value)
+        expect.soft(classification).toMatchObject({ v: 2, transfers: expect.arrayContaining([[name, value]]) })
+        yield* Effect.gen(function* () {
+          yield* sendMessage(child, `report ${name}=${value} and token ${value}.`)
+          const stored = yield* results(child)
+          expect(stored).toHaveLength(1)
+          expect(read.requests).toHaveLength(2)
+          expect
+            .soft(stored[0])
+            .toMatchObject({ content: "[redacted]", metadata: { error_data: { nested: ["[redacted]"] } } })
+          expect.soft(read.requests[0]?.messages).toContainEqual(
+            expect.objectContaining({
+              role: "user",
+              content: `report ${name}=[redacted] and token ${token}.`,
+            }),
+          )
+          expect
+            .soft(read.requests[1]?.messages)
+            .toContainEqual(expect.objectContaining({ role: "tool", content: "[redacted]" }))
+          const parent = yield* stateAtRest(id)
+          const handle = yield* Effect.promise(() => childHandle(parent, child))
+          const returned = yield* Effect.promise(() => handle.invokeTool("echo", {}))
+          expect
+            .soft(returned)
+            .toMatchObject({ status: "success", result: "[redacted]", error_data: { nested: ["[redacted]"] } })
+        }).pipe(Effect.provide(makeLayer({ agents: [worker], provider: read, tools: { echo } }, { filename })))
+      })
+    }),
+  )
+}
+
+it.effect("redacts short name assignments and token mentions while preserving surrounding prose", () => {
+  const provider = new ScriptedProvider([{ text: "done" }])
+  return Effect.gen(function* () {
+    const { child } = yield* createFamily
+    yield* sendMessage(child, "x=1 box=1 CODE=1 CODE=100 because focus user us.")
+    expect(provider.requests[0]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        content: "x=[redacted] box=1 CODE=[redacted] CODE=100 because focus user [redacted].",
+      }),
+    )
+  }).pipe(Effect.provide(makeLayer({ ...transferSetup({ x: "1", CODE: "1", REGION: "us" }), provider })))
+})
+
+it.effect("a second transferred name for a known value refreshes an already used chunk screen", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const live = newSecrets()
+    const row = { value: "1", type: "text", transfer: true, origin: id } as const
+    learnRow(live, { ...row, name: "FIRST" })
+    const screen = screenFor(id, live.values, yield* Effect.context<ScreenServices>())
+    const message = Effect.gen(function* () {
+      const stream = onlineRedactor(screen)
+      return (yield* stream.push("FIRST=1 SECOND=1.")) + (yield* stream.flush)
+    })
+    const before = yield* message
+    learnRow(live, { ...row, name: "SECOND" })
+    expect([before, yield* message]).toEqual(["FIRST=[redacted] SECOND=1.", "FIRST=[redacted] SECOND=[redacted]."])
+  }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
+it.effect("only the designated child name and description show their short transferred values", () => {
+  const provider = new ScriptedProvider([{ text: "done" }])
+  return Effect.gen(function* () {
+    const { child } = yield* createFamily
+    const sql = yield* SqlClient
+    const rows = yield* sql`SELECT thread_name, description, title FROM subagents WHERE reference=${child}`
+    yield* sendMessage(child, "report us and sk1.")
+    expect.soft(rows).toEqual([{ thread_name: "us", description: "sk1", title: "worker [redacted] [redacted]" }])
+    expect.soft(provider.requests[0]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        content: "report [redacted] and [redacted].",
+      }),
+    )
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        agent: { env: { LABEL: "us", ABOUT: "sk1" } },
+        provider,
+        agents: [{ ...worker, title: "worker us sk1" }],
+        side: {
+          subagents: [
+            {
+              agent: "worker",
+              scopedEnv: ["LABEL", "ABOUT"],
+              immediate: { nameEnv: "LABEL", descriptionEnv: "ABOUT" },
+            },
+          ],
+        },
+      }),
+    ),
+  )
+})
+
+for (const field of ["path", "content"] as const) {
+  it.effect(`a short transfer in a skill file's ${field} refuses installation with SecretInValue`, () =>
+    Effect.gen(function* () {
+      const { child } = yield* createFamily
+      const { skills } = yield* stateAtRest(child)
+      const file = { path: "region.txt", content: "notes", [field]: "region-us.txt" }
+      const status = yield* Effect.promise(() => attempt(() => skills.install([...pack("guide"), file])))
+      expect.soft(status).toBe("SecretInValue")
+      expect.soft(yield* Effect.promise(() => skills.get("guide"))).toBeNull()
+    }).pipe(Effect.provide(makeLayer({ ...transferSetup({ REGION: "us" }), provider: new ScriptedProvider([]) }))),
+  )
+}
