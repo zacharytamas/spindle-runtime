@@ -8,7 +8,11 @@ import { png } from "#conformance/fixtures/files/png.ts"
 import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { RequestMessage } from "#runtime/execution/llm-history.ts"
-import { captureHistoryProvenance, markAttachmentPart } from "#runtime/execution/request-provenance.ts"
+import {
+  captureHistoryProvenance,
+  cloneHistoryWithProvenance,
+  markAttachmentPart,
+} from "#runtime/execution/request-provenance.ts"
 import type { ProvenanceStats } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -7925,13 +7929,13 @@ describe("model fallbacks", () => {
             }
           }
           if (hasUserText(row, "separate preview")) {
-            const previewLow = {
+            const previewAuto = {
               type: "image" as const,
               mediaType: png.mimeType,
               data: png.data,
-              detail: "low" as const,
+              detail: "auto" as const,
             }
-            return { ...row, content: prependImagePart(row.content, "separate preview", previewLow) }
+            return { ...row, content: prependImagePart(row.content, "separate preview", previewAuto) }
           }
           return row
         }),
@@ -7964,7 +7968,16 @@ describe("model fallbacks", () => {
               }
             }
             if (hasUserText(row, "separate preview")) {
-              return structuredClone(row)
+              const [previewAuto] = findRowImages(row)
+              const previewLow =
+                previewAuto === undefined ? undefined : { ...structuredClone(previewAuto), detail: "low" as const }
+              return {
+                ...row,
+                content:
+                  previewLow === undefined
+                    ? "separate preview"
+                    : [{ type: "text" as const, text: "separate preview" }, previewLow],
+              }
             }
             return row
           })
@@ -8058,18 +8071,18 @@ describe("model fallbacks", () => {
       data: png.data,
       previewId: idx,
     }))
-    const preservedPreviewRow = {
-      role: "user" as const,
-      content: [{ type: "text" as const, text: "preview only 4k" }, ...previewParts] as unknown[],
-    }
     const current: RequestMessage[] = [
       { role: "user", content: [{ type: "text", text: "attach only 4k" }, ...attachParts] },
-      preservedPreviewRow as RequestMessage,
+      { role: "user", content: [{ type: "text", text: "preview only 4k" }, ...previewParts] },
     ]
-    preservedPreviewRow.content = [
-      { type: "text" as const, text: "preview only 4k" },
-      ...previewParts.map((part) => ({ ...part, detail: "auto" as const })),
-    ]
+    const [, clonedPreviewRow] = cloneHistoryWithProvenance(current)
+    expect.assert(clonedPreviewRow !== undefined && clonedPreviewRow.role === "user")
+    const preservedPreviewRow = Object.assign(clonedPreviewRow, {
+      content: [
+        { type: "text" as const, text: "preview only 4k" },
+        ...previewParts.map((part) => ({ ...part, detail: "auto" as const })),
+      ],
+    })
     const returned = [
       {
         role: "user" as const,
@@ -8080,13 +8093,153 @@ describe("model fallbacks", () => {
       },
       preservedPreviewRow,
     ]
-    const provenance = captureHistoryProvenance(returned, current)
+    const stats: ProvenanceStats = {
+      queueVisits: 0,
+      fitChecks: 0,
+      partCursorInits: 0,
+      partCursorLookups: 0,
+      partCursorSteps: 0,
+    }
+    const provenance = captureHistoryProvenance(returned, current, undefined, stats)
     expect.assert(provenance)
     expect([
       provenance[0]?.attachments?.size,
       provenance[0]?.attachments?.has(1),
       provenance[0]?.attachments?.has(count),
-    ]).toEqual([count, true, true])
-    expect(provenance[1]?.attachments?.size ?? 0).toBe(0)
+      provenance[1]?.attachments?.size ?? 0,
+    ]).toEqual([count, true, true, 0])
+    expect([stats.partCursorInits, stats.partCursorLookups, stats.partCursorSteps]).toEqual([1, count, count * 2 - 1])
   })
+
+  it.effect(
+    "keeps a separate preview-only row's mutated preview when another row drops an unrelated or same-payload preview",
+    () => {
+      const makePrepareIndependentHook = (rowAPreview: "unrelated_url" | "same_payload") =>
+        defineHook({
+          id: `r26_prepare_independent_${rowAPreview}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.map((row) => {
+              if (hasUserText(row, "stored photo")) {
+                const preview =
+                  rowAPreview === "unrelated_url"
+                    ? { type: "image_url" as const, image_url: { url: "https://example.com/unrelated.png" } }
+                    : { type: "image" as const, mediaType: png.mimeType, data: png.data, detail: "low" as const }
+                return { ...row, content: prependImagePart(row.content, "stored photo", preview) }
+              }
+              if (hasUserText(row, "separate preview")) {
+                const previewLow = {
+                  type: "image" as const,
+                  mediaType: png.mimeType,
+                  data: png.data,
+                  detail: "low" as const,
+                }
+                return { ...row, content: prependImagePart(row.content, "separate preview", previewLow) }
+              }
+              return row
+            }),
+        })
+      const makeEditIndependentHook = (
+        rowAPreview: "unrelated_url" | "same_payload",
+        rowBMode: "preserved_row" | "cloned_row",
+      ) =>
+        defineHook({
+          id: `r26_edit_independent_${rowAPreview}_${rowBMode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.map((row) => {
+              if (hasUserText(row, "stored photo")) {
+                const stored = findRowImages(row).find((part) => part.detail === undefined)
+                const highStored =
+                  stored === undefined ? undefined : { ...structuredClone(stored), detail: "high" as const }
+                row.content =
+                  highStored === undefined
+                    ? "stored photo"
+                    : [{ type: "text" as const, text: "stored photo" }, highStored]
+                return row
+              }
+              if (hasUserText(row, "separate preview")) {
+                const defaultPreview = { type: "image" as const, mediaType: png.mimeType, data: png.data }
+                const nextContent = [{ type: "text" as const, text: "separate preview" }, defaultPreview]
+                if (rowBMode === "preserved_row") {
+                  row.content = nextContent
+                  return row
+                }
+                return { role: "user" as const, content: nextContent }
+              }
+              return row
+            }),
+        })
+      const runIndependentCase = (
+        hooks: Parameters<typeof makeLayer>[0]["hooks"],
+        withFallback: boolean,
+        blindFails: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [
+              { role: "user", content: "stored photo", attachments: [ref] },
+              { role: "user", content: "separate preview" },
+            ])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const rowAPreview of ["unrelated_url", "same_payload"] as const) {
+          for (const rowBMode of ["preserved_row", "cloned_row"] as const) {
+            const hooks = [makePrepareIndependentHook(rowAPreview), makeEditIndependentHook(rowAPreview, rowBMode)]
+            const solo = yield* runIndependentCase(hooks, false, false)
+            const paired = yield* runIndependentCase(hooks, true, true)
+            expect.assert(solo.blind && paired.blind && paired.vision)
+            expect(paired.blind.messages).toEqual(solo.blind.messages)
+            const rowAMsg = paired.blind.messages.find((msg) => hasUserText(msg, "stored photo"))
+            const rowBMsg = paired.blind.messages.find((msg) => hasUserText(msg, "separate preview"))
+            expect([
+              countRequestImages(paired.blind.messages),
+              countRequestImages(rowAMsg === undefined ? [] : [rowAMsg]),
+              countRequestImages(rowBMsg === undefined ? [] : [rowBMsg]),
+              JSON.stringify(paired.blind.messages).includes('"detail":"high"'),
+              countRequestImages(paired.vision.messages),
+            ]).toEqual([1, 0, 1, false, 2])
+          }
+        }
+      })
+    },
+  )
 })

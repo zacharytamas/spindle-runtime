@@ -626,8 +626,31 @@ const addPartCountByKey = (partCountsByKey: Map<string, Map<string, number>>, ke
   addCount(byPart, partKey)
 }
 
-const nextLiveCursorKey = (byPart: ReadonlyMap<string, number>, cursor: PartKeyCursor): string | undefined => {
+const recordCursorInit = (stats: ProvenanceStats | undefined) => {
+  if (stats !== undefined && stats.partCursorInits !== undefined) {
+    stats.partCursorInits += 1
+  }
+}
+
+const recordCursorLookup = (stats: ProvenanceStats | undefined) => {
+  if (stats !== undefined && stats.partCursorLookups !== undefined) {
+    stats.partCursorLookups += 1
+  }
+}
+
+const recordCursorStep = (stats: ProvenanceStats | undefined) => {
+  if (stats !== undefined && stats.partCursorSteps !== undefined) {
+    stats.partCursorSteps += 1
+  }
+}
+
+const nextLiveCursorKey = (
+  byPart: ReadonlyMap<string, number>,
+  cursor: PartKeyCursor,
+  stats?: ProvenanceStats,
+): string | undefined => {
   while (cursor.head < cursor.keys.length) {
+    recordCursorStep(stats)
     const candidate = cursor.keys[cursor.head]
     if (candidate !== undefined && (byPart.get(candidate) ?? 0) > 0) {
       return candidate
@@ -642,6 +665,7 @@ const takeOwnedPartKey = (
   cursors: Map<string, PartKeyCursor>,
   key: string,
   preferredPartKey: string | undefined,
+  stats?: ProvenanceStats,
 ): string | undefined => {
   const byPart = partCountsByKey.get(key)
   if (byPart === undefined) {
@@ -650,12 +674,14 @@ const takeOwnedPartKey = (
   if (preferredPartKey !== undefined && (byPart.get(preferredPartKey) ?? 0) > 0) {
     return preferredPartKey
   }
+  recordCursorLookup(stats)
   let cursor = cursors.get(key)
   if (cursor === undefined) {
+    recordCursorInit(stats)
     cursor = { keys: [...byPart.keys()], head: 0 }
     cursors.set(key, cursor)
   }
-  return nextLiveCursorKey(byPart, cursor)
+  return nextLiveCursorKey(byPart, cursor, stats)
 }
 
 const decrementOwnedPart = (
@@ -833,13 +859,15 @@ const debitNonAttachment = (
   partKey: string | undefined,
   isLeading?: boolean,
   slotIndex?: number,
+  stats?: ProvenanceStats,
 ) => {
   if (msgEntry === undefined || key === undefined || (msgEntry.counts.get(key) ?? 0) <= 0) {
     return
   }
   const seq = msgEntry.sequences.get(key)
   const seqPartKey = seq === undefined ? undefined : consumePreviewSlot(seq, partKey, isLeading, slotIndex)
-  const ownedPartKey = seqPartKey ?? takeOwnedPartKey(msgEntry.partCountsByKey, msgEntry.partCursors, key, partKey)
+  const ownedPartKey =
+    seqPartKey ?? takeOwnedPartKey(msgEntry.partCountsByKey, msgEntry.partCursors, key, partKey, stats)
   decrement(msgEntry.counts, key)
   decrementOwnedPart(msgEntry.partCounts, msgEntry.partCountsByKey, key, ownedPartKey)
   if (!msgEntry.contextDetached) {
@@ -1188,7 +1216,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   )
   bucket.nonAttach = nonAttach
   const rowBucket = total > 0 ? bucket : undefined
-  if (rowBucket !== undefined && nonAttach !== undefined) {
+  if (rowBucket !== undefined && sequences.size > 0) {
     state.mixedBuckets.push(bucket)
   }
   if (rowBucket !== undefined || nonAttach !== undefined) {
@@ -1231,6 +1259,9 @@ export interface ProvenanceStats {
   deferredCacheLookups?: number
   deferredCacheMisses?: number
   deferredDescriptorComparisons?: number
+  partCursorInits?: number
+  partCursorLookups?: number
+  partCursorSteps?: number
 }
 
 const isLiveBucket = (bucket: AttachmentBucket, key: string, exact: boolean): boolean =>
@@ -2215,6 +2246,7 @@ const protectBucketNonAttachmentsByPayload = (
   state: AttachmentState,
   isHandled: IsHandled,
   protectOnly: ProtectOnly,
+  stats?: ProvenanceStats,
 ) => {
   for (const [partIndex, matPart] of candidate.content.entries()) {
     if (msgEntry.counts.size === 0) {
@@ -2234,7 +2266,7 @@ const protectBucketNonAttachmentsByPayload = (
     ) {
       continue
     }
-    debitNonAttachment(msgEntry, key, partKey)
+    debitNonAttachment(msgEntry, key, partKey, undefined, undefined, stats)
     protectOnly(candidate.msgIndex, partIndex)
   }
 }
@@ -2245,6 +2277,7 @@ const protectBucketNonAttachments = (
   state: AttachmentState,
   isHandled: IsHandled,
   protectOnly: ProtectOnly,
+  stats?: ProvenanceStats,
 ) => {
   const msgEntry = bucket.nonAttach
   if (candidate.isKnown || msgEntry === undefined || msgEntry.contextDetached || msgEntry.counts.size === 0) {
@@ -2252,7 +2285,7 @@ const protectBucketNonAttachments = (
   }
   protectMessageNonAttachmentsExact(candidate.msgIndex, candidate.content, msgEntry, isHandled, protectOnly)
   if (msgEntry.counts.size > 0) {
-    protectBucketNonAttachmentsByPayload(candidate, bucket, msgEntry, state, isHandled, protectOnly)
+    protectBucketNonAttachmentsByPayload(candidate, bucket, msgEntry, state, isHandled, protectOnly, stats)
   }
 }
 
@@ -2960,13 +2993,31 @@ const matchContextExactOverflow = (
   return marked
 }
 
+const indexSharedPayloadBucketParts = (
+  byPart: Map<string, BucketQueue>,
+  bucket: AttachmentBucket,
+  nonAttachCounts: ReadonlyMap<string, number>,
+) => {
+  const keys =
+    bucket.partCountsByKey.size <= nonAttachCounts.size ? bucket.partCountsByKey.keys() : nonAttachCounts.keys()
+  for (const key of keys) {
+    if ((nonAttachCounts.get(key) ?? 0) <= 0 || (bucket.counts.get(key) ?? 0) <= 0) {
+      continue
+    }
+    const byKeyParts = bucket.partCountsByKey.get(key)
+    if (byKeyParts !== undefined && byKeyParts.size > 0) {
+      indexGlobalBucketKeys(byPart, bucket, byKeyParts.keys())
+    }
+  }
+}
+
 const buildIdentityExactIndex = (identityBuckets: ReadonlySet<AttachmentBucket>): Map<string, BucketQueue> => {
   const byPart = new Map<string, BucketQueue>()
   for (const bucket of identityBuckets) {
     if (bucket.total <= 0 || bucket.nonAttach === undefined || bucket.nonAttach.counts.size === 0) {
       continue
     }
-    indexGlobalBucketKeys(byPart, bucket, bucket.partCounts.keys())
+    indexSharedPayloadBucketParts(byPart, bucket, bucket.nonAttach.counts)
   }
   return byPart
 }
@@ -2994,6 +3045,7 @@ const candidateReserveBucket = (
 interface GlobalExactSkipState {
   resolved: boolean
   contextKey: string | undefined
+  ctxCounts: Map<string, number> | undefined
   ctxPartCounts: Map<string, number> | undefined
   skipped: Map<string, number> | undefined
 }
@@ -3013,6 +3065,7 @@ const resolveGlobalExactContext = (
   skipState.resolved = true
   const contextKey = candidate?.contextKey ?? messageContextKey(matItem)
   skipState.contextKey = contextKey
+  skipState.ctxCounts = state.nonAttachmentByContext.get(contextKey)
   skipState.ctxPartCounts = state.nonAttachmentPartsByContext.get(contextKey)
   skipState.skipped = sharedSkippedFor(skippedByContext, contextKey, skipState.ctxPartCounts)
 }
@@ -3024,6 +3077,123 @@ const liveContextPayloadReserve = (
 ): { readonly reserve: number; readonly bucket: AttachmentBucket | undefined } => {
   const bucket = candidateReserveBucket(candidate, knownEntry, key)
   return bucket === undefined ? { reserve: 0, bucket: undefined } : { reserve: bucket.counts.get(key) ?? 0, bucket }
+}
+
+const availableContextPreviewReserve = (
+  skipState: GlobalExactSkipState,
+  reservedPreviewByContext: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  key: string,
+): number => {
+  if (skipState.contextKey === undefined || skipState.ctxCounts === undefined) {
+    return 0
+  }
+  const total = skipState.ctxCounts.get(key) ?? 0
+  if (total <= 0) {
+    return 0
+  }
+  const used = reservedPreviewByContext.get(skipState.contextKey)?.get(key) ?? 0
+  return Math.max(0, total - used)
+}
+
+const destinationPreviewReserve = (
+  knownEntry: KnownRowEntry | undefined,
+  skipState: GlobalExactSkipState,
+  reservedPreviewByContext: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  key: string,
+): number => {
+  if (knownEntry !== undefined) {
+    return knownEntry.row.nonAttach?.counts.get(key) ?? 0
+  }
+  return availableContextPreviewReserve(skipState, reservedPreviewByContext, key)
+}
+
+const globalExactRowReserve = (
+  candidate: ContextRowCandidate | undefined,
+  knownEntry: KnownRowEntry | undefined,
+  skipState: GlobalExactSkipState,
+  reservedPreviewByContext: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  key: string,
+): { readonly reserve: number; readonly bucket: AttachmentBucket | undefined } => {
+  const { reserve, bucket } = liveContextPayloadReserve(candidate, knownEntry, key)
+  if (reserve > 0) {
+    return { reserve, bucket }
+  }
+  return {
+    reserve: destinationPreviewReserve(knownEntry, skipState, reservedPreviewByContext, key),
+    bucket: undefined,
+  }
+}
+
+const isDeferredExactCandidate = (
+  deferredState: DeferredRowState,
+  state: AttachmentState,
+  key: string | undefined,
+  partKey: string | undefined,
+): key is string =>
+  key !== undefined &&
+  partKey !== undefined &&
+  deferredState.deferredKeys.has(key) &&
+  hasExactRemaining(state, key, partKey)
+
+interface GlobalExactPassState {
+  readonly hasContextNonAttach: boolean
+  readonly skippedByContext: Map<string, Map<string, number>>
+  readonly reservedPreviewByContext: Map<string, Map<string, number>>
+  readonly byPart: ReadonlyMap<string, BucketQueue>
+  readonly state: AttachmentState
+  readonly globalExactPartsByMsg: Map<number, Set<string>>
+  readonly isHandled: IsHandled
+  readonly mark: MarkAttachment
+  readonly stats: ProvenanceStats | undefined
+}
+
+const newGlobalExactSkipState = (): GlobalExactSkipState => ({
+  resolved: false,
+  contextKey: undefined,
+  ctxCounts: undefined,
+  ctxPartCounts: undefined,
+  skipped: undefined,
+})
+
+const commitDeferredPreviewReserves = (
+  row: DeferredGlobalExactRow,
+  pass: GlobalExactPassState,
+  skipState: GlobalExactSkipState,
+  deferredState: DeferredRowState,
+) => {
+  if (row.isKnown || !pass.hasContextNonAttach) {
+    return
+  }
+  resolveGlobalExactContext(
+    row.matItem,
+    row.candidate,
+    false,
+    pass.hasContextNonAttach,
+    pass.skippedByContext,
+    skipState,
+    pass.state,
+  )
+  const { contextKey, ctxCounts } = skipState
+  if (contextKey === undefined || ctxCounts === undefined) {
+    return
+  }
+  for (const key of deferredState.deferredKeys) {
+    if (liveContextPayloadReserve(row.candidate, row.knownEntry, key).reserve > 0) {
+      continue
+    }
+    const remaining = deferredState.unhandledByKey.get(key) ?? 0
+    const available = availableContextPreviewReserve(skipState, pass.reservedPreviewByContext, key)
+    const claimed = Math.min(available, remaining)
+    if (claimed <= 0) {
+      continue
+    }
+    let reserved = pass.reservedPreviewByContext.get(contextKey)
+    if (reserved === undefined) {
+      reserved = new Map()
+      pass.reservedPreviewByContext.set(contextKey, reserved)
+    }
+    reserved.set(key, (reserved.get(key) ?? 0) + claimed)
+  }
 }
 
 const recordGlobalExactPart = (globalExactPartsByMsg: Map<number, Set<string>>, msgIndex: number, partKey: string) => {
@@ -3163,6 +3333,54 @@ const advanceDeferredPartCounts = (
   return { posInKey, remainingSamePart }
 }
 
+const markRowGlobalExactPart = (
+  msgIndex: number,
+  partIndex: number,
+  part: unknown,
+  matItem: Record<string, unknown>,
+  candidate: ContextRowCandidate | undefined,
+  knownEntry: KnownRowEntry | undefined,
+  isKnown: boolean,
+  skipState: GlobalExactSkipState,
+  pass: GlobalExactPassState,
+): { readonly marked: boolean; readonly deferredKey: string | undefined } => {
+  if (pass.isHandled(msgIndex, partIndex)) {
+    return { marked: false, deferredKey: undefined }
+  }
+  const key = imageKey(part)
+  const partKey = imagePartKey(part)
+  if (!hasExactRemaining(pass.state, key, partKey) || partKey === undefined) {
+    return { marked: false, deferredKey: undefined }
+  }
+  const queue = pass.byPart.get(partKey)
+  if (queue === undefined) {
+    return { marked: false, deferredKey: undefined }
+  }
+  resolveGlobalExactContext(
+    matItem,
+    candidate,
+    isKnown,
+    pass.hasContextNonAttach,
+    pass.skippedByContext,
+    skipState,
+    pass.state,
+  )
+  const { reserve } = globalExactRowReserve(candidate, knownEntry, skipState, pass.reservedPreviewByContext, key)
+  if (reserve > 0) {
+    return { marked: false, deferredKey: key }
+  }
+  if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
+    return { marked: false, deferredKey: undefined }
+  }
+  const head = liveHead(queue, partKey, true)
+  if (head === undefined) {
+    return { marked: false, deferredKey: undefined }
+  }
+  pass.mark(msgIndex, partIndex, key, partKey, head.bucket)
+  recordGlobalExactPart(pass.globalExactPartsByMsg, msgIndex, partKey)
+  return { marked: true, deferredKey: undefined }
+}
+
 const markRowGlobalExactAttachments = (
   msgIndex: number,
   matItem: Record<string, unknown>,
@@ -3170,173 +3388,132 @@ const markRowGlobalExactAttachments = (
   candidate: ContextRowCandidate | undefined,
   knownEntry: KnownRowEntry | undefined,
   isKnown: boolean,
-  hasContextNonAttach: boolean,
-  skippedByContext: Map<string, Map<string, number>>,
-  byPart: ReadonlyMap<string, BucketQueue>,
-  state: AttachmentState,
-  globalExactPartsByMsg: Map<number, Set<string>>,
-  isHandled: IsHandled,
-  mark: MarkAttachment,
+  pass: GlobalExactPassState,
 ): { readonly marked: boolean; readonly deferredKeys: Set<string> | undefined } => {
   let marked = false
   let deferredKeys: Set<string> | undefined
-  const skipState: GlobalExactSkipState = {
-    resolved: false,
-    contextKey: undefined,
-    ctxPartCounts: undefined,
-    skipped: undefined,
-  }
+  const skipState = newGlobalExactSkipState()
   for (const [partIndex, part] of content.entries()) {
-    if (!hasRemainingExact(state)) {
+    if (!hasRemainingExact(pass.state)) {
       return { marked, deferredKeys }
     }
-    if (isHandled(msgIndex, partIndex)) {
-      continue
+    const step = markRowGlobalExactPart(
+      msgIndex,
+      partIndex,
+      part,
+      matItem,
+      candidate,
+      knownEntry,
+      isKnown,
+      skipState,
+      pass,
+    )
+    if (step.marked) {
+      marked = true
     }
-    const key = imageKey(part)
-    const partKey = imagePartKey(part)
-    if (!hasExactRemaining(state, key, partKey) || partKey === undefined) {
-      continue
-    }
-    const queue = byPart.get(partKey)
-    if (queue === undefined) {
-      continue
-    }
-    const { reserve } = liveContextPayloadReserve(candidate, knownEntry, key)
-    if (reserve > 0) {
+    if (step.deferredKey !== undefined) {
       deferredKeys ??= new Set()
-      deferredKeys.add(key)
-      continue
+      deferredKeys.add(step.deferredKey)
     }
-    resolveGlobalExactContext(matItem, candidate, isKnown, hasContextNonAttach, skippedByContext, skipState, state)
-    if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
-      continue
-    }
-    const head = liveHead(queue, partKey, true)
-    if (head === undefined) {
-      continue
-    }
-    mark(msgIndex, partIndex, key, partKey, head.bucket)
-    recordGlobalExactPart(globalExactPartsByMsg, msgIndex, partKey)
-    marked = true
   }
   return { marked, deferredKeys }
 }
 
-const markDeferredRowGlobalExactAttachments = (
+const markDeferredGlobalExactPart = (
   row: DeferredGlobalExactRow,
-  hasContextNonAttach: boolean,
-  skippedByContext: Map<string, Map<string, number>>,
-  byPart: ReadonlyMap<string, BucketQueue>,
-  state: AttachmentState,
-  globalExactPartsByMsg: Map<number, Set<string>>,
-  isHandled: IsHandled,
-  mark: MarkAttachment,
-  stats?: ProvenanceStats,
+  partIndex: number,
+  part: unknown,
+  deferredState: DeferredRowState,
+  skipState: GlobalExactSkipState,
+  pass: GlobalExactPassState,
 ): boolean => {
-  let marked = false
-  const deferredState = countDeferredRowState(row, isHandled)
-  const skipState: GlobalExactSkipState = {
-    resolved: false,
-    contextKey: undefined,
-    ctxPartCounts: undefined,
-    skipped: undefined,
+  if (pass.isHandled(row.msgIndex, partIndex)) {
+    return false
   }
+  const key = imageKey(part)
+  const partKey = imagePartKey(part)
+  const { posInKey, remainingSamePart } = advanceDeferredPartCounts(deferredState, key, partKey)
+  if (!isDeferredExactCandidate(deferredState, pass.state, key, partKey) || partKey === undefined) {
+    return false
+  }
+  const queue = pass.byPart.get(partKey)
+  if (queue === undefined) {
+    return false
+  }
+  resolveGlobalExactContext(
+    row.matItem,
+    row.candidate,
+    row.isKnown,
+    pass.hasContextNonAttach,
+    pass.skippedByContext,
+    skipState,
+    pass.state,
+  )
+  if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
+    return false
+  }
+  const { reserve, bucket } = globalExactRowReserve(
+    row.candidate,
+    row.knownEntry,
+    skipState,
+    pass.reservedPreviewByContext,
+    key,
+  )
+  if ((deferredState.unhandledByKey.get(key) ?? 0) <= reserve) {
+    return false
+  }
+  if (
+    shouldDeferLeadingExact(
+      deferredState,
+      row,
+      bucket,
+      key,
+      partKey,
+      reserve,
+      pass.state,
+      posInKey,
+      remainingSamePart,
+      pass.stats,
+    )
+  ) {
+    return false
+  }
+  const head = liveHead(queue, partKey, true)
+  if (head === undefined) {
+    return false
+  }
+  pass.mark(row.msgIndex, partIndex, key, partKey, head.bucket)
+  recordGlobalExactPart(pass.globalExactPartsByMsg, row.msgIndex, partKey)
+  decrement(deferredState.unhandledByKey, key)
+  return true
+}
+
+const markDeferredRowGlobalExactAttachments = (row: DeferredGlobalExactRow, pass: GlobalExactPassState): boolean => {
+  let marked = false
+  const deferredState = countDeferredRowState(row, pass.isHandled)
+  const skipState = newGlobalExactSkipState()
   for (const [partIndex, part] of row.content.entries()) {
-    if (!hasRemainingExact(state)) {
+    if (!hasRemainingExact(pass.state)) {
       return marked
     }
-    if (isHandled(row.msgIndex, partIndex)) {
-      continue
+    if (markDeferredGlobalExactPart(row, partIndex, part, deferredState, skipState, pass)) {
+      marked = true
     }
-    const key = imageKey(part)
-    const partKey = imagePartKey(part)
-    const { posInKey, remainingSamePart } = advanceDeferredPartCounts(deferredState, key, partKey)
-    if (
-      key === undefined ||
-      partKey === undefined ||
-      !deferredState.deferredKeys.has(key) ||
-      !hasExactRemaining(state, key, partKey)
-    ) {
-      continue
-    }
-    const queue = byPart.get(partKey)
-    if (queue === undefined) {
-      continue
-    }
-    resolveGlobalExactContext(
-      row.matItem,
-      row.candidate,
-      row.isKnown,
-      hasContextNonAttach,
-      skippedByContext,
-      skipState,
-      state,
-    )
-    if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
-      continue
-    }
-    const { reserve, bucket } = liveContextPayloadReserve(row.candidate, row.knownEntry, key)
-    if ((deferredState.unhandledByKey.get(key) ?? 0) <= reserve) {
-      continue
-    }
-    if (
-      shouldDeferLeadingExact(
-        deferredState,
-        row,
-        bucket,
-        key,
-        partKey,
-        reserve,
-        state,
-        posInKey,
-        remainingSamePart,
-        stats,
-      )
-    ) {
-      continue
-    }
-    const head = liveHead(queue, partKey, true)
-    if (head === undefined) {
-      continue
-    }
-    mark(row.msgIndex, partIndex, key, partKey, head.bucket)
-    recordGlobalExactPart(globalExactPartsByMsg, row.msgIndex, partKey)
-    decrement(deferredState.unhandledByKey, key)
-    marked = true
   }
+  commitDeferredPreviewReserves(row, pass, skipState, deferredState)
   return marked
 }
 
 const markDeferredGlobalExactRows = (
   deferredRows: readonly DeferredGlobalExactRow[],
-  hasContextNonAttach: boolean,
-  skippedByContext: Map<string, Map<string, number>>,
-  byPart: ReadonlyMap<string, BucketQueue>,
-  state: AttachmentState,
-  globalExactPartsByMsg: Map<number, Set<string>>,
-  isHandled: IsHandled,
-  mark: MarkAttachment,
-  stats?: ProvenanceStats,
+  pass: GlobalExactPassState,
 ): boolean => {
   let marked = false
   for (const row of deferredRows) {
-    if (!hasRemainingExact(state)) {
+    if (!hasRemainingExact(pass.state)) {
       return marked
     }
-    if (
-      markDeferredRowGlobalExactAttachments(
-        row,
-        hasContextNonAttach,
-        skippedByContext,
-        byPart,
-        state,
-        globalExactPartsByMsg,
-        isHandled,
-        mark,
-        stats,
-      )
-    ) {
+    if (markDeferredRowGlobalExactAttachments(row, pass)) {
       marked = true
     }
   }
@@ -3362,8 +3539,17 @@ const markGlobalExactAttachments = (
   if (byPart.size === 0) {
     return false
   }
-  const skippedByContext = new Map<string, Map<string, number>>()
-  const hasContextNonAttach = state.nonAttachmentPartsByContext.size > 0
+  const pass: GlobalExactPassState = {
+    hasContextNonAttach: state.nonAttachmentPartsByContext.size > 0 || state.nonAttachmentByContext.size > 0,
+    skippedByContext: new Map(),
+    reservedPreviewByContext: new Map(),
+    byPart,
+    state,
+    globalExactPartsByMsg,
+    isHandled,
+    mark,
+    stats,
+  }
   const deferredRows: DeferredGlobalExactRow[] = []
   let marked = false
   for (const [msgIndex, matItem] of materialized.entries()) {
@@ -3384,13 +3570,7 @@ const markGlobalExactAttachments = (
       candidate,
       knownEntry,
       isKnown,
-      hasContextNonAttach,
-      skippedByContext,
-      byPart,
-      state,
-      globalExactPartsByMsg,
-      isHandled,
-      mark,
+      pass,
     )
     if (result.marked) {
       marked = true
@@ -3407,19 +3587,7 @@ const markGlobalExactAttachments = (
       })
     }
   }
-  return (
-    markDeferredGlobalExactRows(
-      deferredRows,
-      hasContextNonAttach,
-      skippedByContext,
-      byPart,
-      state,
-      globalExactPartsByMsg,
-      isHandled,
-      mark,
-      stats,
-    ) || marked
-  )
+  return markDeferredGlobalExactRows(deferredRows, pass) || marked
 }
 
 const matchContextByPayload = (
@@ -3597,6 +3765,7 @@ const protectKnownRowPayloadParts = (
   state: AttachmentState,
   isHandled: IsHandled,
   protectOnly: ProtectOnly,
+  stats?: ProvenanceStats,
 ) => {
   for (const [partIndex, matPart] of entry.content.entries()) {
     if (msgEntry.counts.size === 0) {
@@ -3613,7 +3782,7 @@ const protectKnownRowPayloadParts = (
     if (!canProtectKnownPayloadPart(entry, msgEntry, state, key, partKey)) {
       continue
     }
-    debitNonAttachment(msgEntry, key, partKey)
+    debitNonAttachment(msgEntry, key, partKey, undefined, undefined, stats)
     protectOnly(entry.msgIndex, partIndex)
   }
 }
@@ -3623,11 +3792,12 @@ const protectKnownRowsPayloadNonAttachments = (
   state: AttachmentState,
   isHandled: IsHandled,
   protectOnly: ProtectOnly,
+  stats?: ProvenanceStats,
 ) => {
   for (const entry of entries) {
     const msgEntry = entry.row.nonAttach
     if (msgEntry !== undefined && msgEntry.counts.size > 0) {
-      protectKnownRowPayloadParts(entry, msgEntry, state, isHandled, protectOnly)
+      protectKnownRowPayloadParts(entry, msgEntry, state, isHandled, protectOnly, stats)
     }
   }
 }
@@ -3674,7 +3844,7 @@ const runContextPayloadPhase = (
     primaryCandidates.length > 0
       ? matchContextByPayload(primaryCandidates, state, globalExactPartsByMsg, isHandled, mark, stats)
       : []
-  protectKnownRowsPayloadNonAttachments(knownRows.entries, state, isHandled, protectOnly)
+  protectKnownRowsPayloadNonAttachments(knownRows.entries, state, isHandled, protectOnly, stats)
   const matchedDeferredKnown =
     deferredKnownCandidates.length > 0
       ? matchContextByPayload(deferredKnownCandidates, state, globalExactPartsByMsg, isHandled, mark, stats)
@@ -3691,7 +3861,7 @@ const runContextPayloadPhase = (
     )
   }
   for (const item of matchedPrimary) {
-    protectBucketNonAttachments(item.candidate, item.bucket, state, isHandled, protectOnly)
+    protectBucketNonAttachments(item.candidate, item.bucket, state, isHandled, protectOnly, stats)
   }
   for (const msgEntry of knownRows.survivedNonAttach) {
     retireNonAttachments(msgEntry)
@@ -4053,7 +4223,8 @@ const capturedAttachments = (
     if (bucket !== undefined && key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
       const seq = bucket.attachSequences.get(key)
       const seqPartKey = seq === undefined ? undefined : consumeAttachSlot(seq, partKey, slotIndex)
-      const ownedPartKey = seqPartKey ?? takeOwnedPartKey(bucket.partCountsByKey, bucket.partCursors, key, partKey)
+      const ownedPartKey =
+        seqPartKey ?? takeOwnedPartKey(bucket.partCountsByKey, bucket.partCursors, key, partKey, stats)
       decrement(bucket.counts, key)
       decrementOwnedPart(bucket.partCounts, bucket.partCountsByKey, key, ownedPartKey)
       decrement(state.remainingParts, ownedPartKey)
