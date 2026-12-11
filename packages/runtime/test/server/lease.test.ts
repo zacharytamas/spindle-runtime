@@ -93,7 +93,7 @@ describe("server lease admission", () => {
           yield* raw("PRAGMA journal_mode = DELETE")
           yield* raw("ALTER TABLE spindle_schema_migrations RENAME TO spindle_migrations")
           if (behind) {
-            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 32")
+            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 33")
           }
           yield* raw("UPDATE binding SET project_root = NULL")
           // The test process is alive, so its holder row is another live process's work.
@@ -257,7 +257,7 @@ describe("server lease admission", () => {
           expect(yield* sql`SELECT project_root FROM binding`).toEqual([{ project_root: "/project/a" }])
           expect(yield* sql`SELECT id FROM holders ORDER BY id`).toEqual([{ id: "srv-1" }])
           expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([{ holder_id: "srv-1" }])
-          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 32 }])
+          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 33 }])
           expect(lease.localHolders.has("srv-1")).toBe(true)
           expect.assert(releaseLease)
           yield* releaseLease
@@ -300,7 +300,7 @@ describe("server lease admission", () => {
               ),
             )
             expect(state).toEqual({
-              migrations: [{ count: 32 }],
+              migrations: [{ count: 33 }],
               holders: [{ id: "srv-wal" }],
               leases: [{ holder_id: "srv-wal" }],
               binding: [{ project_root: "/project/a" }],

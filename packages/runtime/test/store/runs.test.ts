@@ -228,6 +228,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
                 | import("#runtime/store/ModelCallStore.ts").ModelCallStore
+                | import("#runtime/store/SkillStore.ts").SkillStore
               >,
             ) =>
               body.pipe(
@@ -398,6 +399,7 @@ describe("ThreadStore", () => {
                 | import("#runtime/store/FileStore.ts").FileStore
                 | import("#runtime/store/SubagentStore.ts").SubagentStore
                 | import("#runtime/store/ModelCallStore.ts").ModelCallStore
+                | import("#runtime/store/SkillStore.ts").SkillStore
               >,
             ) =>
               body.pipe(

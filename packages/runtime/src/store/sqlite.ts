@@ -39,9 +39,11 @@ import stop from "#runtime/store/migrations/0029_stop.ts"
 import deletion from "#runtime/store/migrations/0030_deletion.ts"
 import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
 import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
+import skills from "#runtime/store/migrations/0033_skills.ts"
 import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
+import { makeSkillStore, SkillStore } from "#runtime/store/SkillStore.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
@@ -88,6 +90,7 @@ const migrate = Effect.suspend(() => {
       "0030_deletion": deletion,
       "0031_deletion_roots": deletionRoots,
       "0032_model_calls": modelCalls,
+      "0033_skills": skills,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.
@@ -211,7 +214,7 @@ const walMode = (sql: SqlClient) =>
     )
   })
 
-export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore | ModelCallStore
+export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore | ModelCallStore | SkillStore
 
 const stores = (db: Database) =>
   Context.make(ThreadStore, makeThreadStore(db)).pipe(
@@ -220,6 +223,7 @@ const stores = (db: Database) =>
     Context.add(FileStore, makeFileStore(db)),
     Context.add(SubagentStore, makeSubagentStore(db)),
     Context.add(ModelCallStore, makeModelCallStore(db)),
+    Context.add(SkillStore, makeSkillStore(db)),
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so
