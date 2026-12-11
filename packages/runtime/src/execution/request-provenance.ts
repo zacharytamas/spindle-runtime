@@ -358,12 +358,14 @@ const currentDetailsIndex = (current: readonly RequestMessage[]): DetailsIndex =
 interface AttachmentBucket {
   readonly contextKey: string
   readonly counts: Map<string, number>
+  readonly partCounts: Map<string, number>
   total: number
 }
 
 interface PartMeta {
   readonly bucket: AttachmentBucket
   readonly key: string | undefined
+  readonly partKey: string | undefined
 }
 
 interface BucketNode {
@@ -378,12 +380,15 @@ interface BucketQueue {
 
 interface NonAttachmentPartMeta {
   readonly key: string | undefined
+  readonly partKey: string | undefined
   readonly msgOrigin: object
 }
 
 interface NonAttachmentMessageEntry {
   readonly contextCounts: Map<string, number>
   readonly counts: Map<string, number>
+  readonly contextPartCounts: Map<string, number>
+  readonly partCounts: Map<string, number>
 }
 
 interface OriginalRowRecord {
@@ -400,6 +405,7 @@ interface RowQueue {
 
 interface AttachmentState {
   readonly remaining: Map<string, number>
+  readonly remainingParts: Map<string, number>
   readonly byContextAndImage: Map<string, Map<string, BucketQueue>>
   readonly partMeta: WeakMap<object, PartMeta>
   readonly messageBucket: WeakMap<object, AttachmentBucket>
@@ -409,6 +415,7 @@ interface AttachmentState {
   readonly rowsByOrderedSignature: Map<string, RowQueue>
   readonly rowsBySignature: Map<string, RowQueue>
   readonly nonAttachmentByContext: Map<string, Map<string, number>>
+  readonly nonAttachmentPartsByContext: Map<string, Map<string, number>>
 }
 
 const decrement = (counts: Map<string, number> | undefined, key: string | undefined, amount = 1) => {
@@ -551,17 +558,70 @@ const addContextCounts = (
   return contextCounts
 }
 
-const retireNonAttachments = (msgEntry: NonAttachmentMessageEntry) => {
-  for (const [key, remainingCount] of msgEntry.counts) {
+const debitNonAttachment = (
+  msgEntry: NonAttachmentMessageEntry | undefined,
+  key: string | undefined,
+  partKey: string | undefined,
+) => {
+  if (msgEntry === undefined) {
+    return
+  }
+  decrement(msgEntry.counts, key)
+  decrement(msgEntry.contextCounts, key)
+  decrement(msgEntry.partCounts, partKey)
+  decrement(msgEntry.contextPartCounts, partKey)
+}
+
+const retireCounts = (counts: Map<string, number>, contextCounts: Map<string, number>) => {
+  for (const [key, remainingCount] of counts) {
     if (remainingCount > 0) {
-      decrement(msgEntry.contextCounts, key, remainingCount)
+      decrement(contextCounts, key, remainingCount)
     }
   }
-  msgEntry.counts.clear()
+  counts.clear()
+}
+
+const retireNonAttachments = (msgEntry: NonAttachmentMessageEntry) => {
+  retireCounts(msgEntry.counts, msgEntry.contextCounts)
+  retireCounts(msgEntry.partCounts, msgEntry.contextPartCounts)
 }
 
 const addCount = (counts: Map<string, number>, key: string) => {
   counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+const buildNonAttachmentEntry = (
+  state: AttachmentState,
+  contextKey: string,
+  counts: Map<string, number>,
+  partCounts: Map<string, number>,
+): NonAttachmentMessageEntry | undefined =>
+  counts.size > 0
+    ? {
+        contextCounts: addContextCounts(state.nonAttachmentByContext, contextKey, counts),
+        counts,
+        contextPartCounts: addContextCounts(state.nonAttachmentPartsByContext, contextKey, partCounts),
+        partCounts,
+      }
+    : undefined
+
+const indexMessageRow = (
+  state: AttachmentState,
+  message: RequestMessage,
+  msgOrigin: object,
+  contextKey: string,
+  allImageKeys: Map<string, number>,
+  record: OriginalRowRecord,
+) => {
+  state.rowByMessage.set(msgOrigin, record)
+  const orderedSig = orderedRowSignature(message)
+  if (orderedSig !== undefined) {
+    indexRow(state.rowsByOrderedSignature, orderedSig, record)
+  }
+  const sig = rowSignature(contextKey, allImageKeys)
+  if (sig !== undefined) {
+    indexRow(state.rowsBySignature, sig, record)
+  }
 }
 
 const addMessageState = (state: AttachmentState, message: RequestMessage) => {
@@ -571,31 +631,39 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     return
   }
   const counts = new Map<string, number>()
+  const partCounts = new Map<string, number>()
   const nonAttachImageKeys = new Map<string, number>()
+  const nonAttachPartKeys = new Map<string, number>()
   const nonAttachIndices = new Set<number>()
   const allImageKeys = new Map<string, number>()
   let total = 0
   const contextKey = messageContextKey(message)
-  const bucket: AttachmentBucket = { contextKey, counts, total: 0 }
+  const bucket: AttachmentBucket = { contextKey, counts, partCounts, total: 0 }
   for (const [partIndex, part] of message.content.entries()) {
     if (!Predicate.isObject(part)) {
       continue
     }
     const key = imageKey(part)
+    const partKey = imagePartKey(part)
     if (!attachmentParts.has(part)) {
-      state.nonAttachmentParts.set(partOriginOf(part), { key, msgOrigin })
+      state.nonAttachmentParts.set(partOriginOf(part), { key, partKey, msgOrigin })
       if (key !== undefined) {
+        const resolvedPartKey = partKey ?? key
         addCount(nonAttachImageKeys, key)
-        addCount(allImageKeys, imagePartKey(part) ?? key)
+        addCount(nonAttachPartKeys, resolvedPartKey)
+        addCount(allImageKeys, resolvedPartKey)
         nonAttachIndices.add(partIndex)
       }
       continue
     }
-    state.partMeta.set(partOriginOf(part), { bucket, key })
+    state.partMeta.set(partOriginOf(part), { bucket, key, partKey })
     if (key !== undefined) {
+      const resolvedPartKey = partKey ?? key
       addCount(counts, key)
+      addCount(partCounts, resolvedPartKey)
       addCount(state.remaining, key)
-      addCount(allImageKeys, imagePartKey(part) ?? key)
+      addCount(state.remainingParts, resolvedPartKey)
+      addCount(allImageKeys, resolvedPartKey)
       total += 1
     }
   }
@@ -604,31 +672,18 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     indexBucket(state.byContextAndImage, bucket)
     state.messageBucket.set(msgOrigin, bucket)
   }
-  const nonAttach =
-    nonAttachImageKeys.size > 0
-      ? {
-          contextCounts: addContextCounts(state.nonAttachmentByContext, contextKey, nonAttachImageKeys),
-          counts: nonAttachImageKeys,
-        }
-      : undefined
+  const nonAttach = buildNonAttachmentEntry(state, contextKey, nonAttachImageKeys, nonAttachPartKeys)
   const rowBucket = total > 0 ? bucket : undefined
   if (rowBucket !== undefined || nonAttach !== undefined) {
     const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, nonAttachIndices, used: false }
-    state.rowByMessage.set(msgOrigin, record)
-    const orderedSig = orderedRowSignature(message)
-    if (orderedSig !== undefined) {
-      indexRow(state.rowsByOrderedSignature, orderedSig, record)
-    }
-    const sig = rowSignature(contextKey, allImageKeys)
-    if (sig !== undefined) {
-      indexRow(state.rowsBySignature, sig, record)
-    }
+    indexMessageRow(state, message, msgOrigin, contextKey, allImageKeys, record)
   }
 }
 
 const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentState => {
   const state: AttachmentState = {
     remaining: new Map(),
+    remainingParts: new Map(),
     byContextAndImage: new Map(),
     partMeta: new WeakMap(),
     messageBucket: new WeakMap(),
@@ -638,6 +693,7 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
     rowsByOrderedSignature: new Map(),
     rowsBySignature: new Map(),
     nonAttachmentByContext: new Map(),
+    nonAttachmentPartsByContext: new Map(),
   }
   for (const message of current) {
     addMessageState(state, message)
@@ -805,22 +861,166 @@ const pickContextBucket = (
   return anyNonPreview ?? fittingPreview ?? anyPreview
 }
 
+type IsHandled = (msgIndex: number, partIndex: number) => boolean
+
+type ProtectOnly = (msgIndex: number, partIndex: number) => void
+
+type MarkAttachment = (
+  msgIndex: number,
+  partIndex: number,
+  key: string | undefined,
+  partKey: string | undefined,
+  bucket?: AttachmentBucket,
+) => void
+
+const shouldSkipContextPart = (
+  avoidPartCounts: Map<string, number> | undefined,
+  skipped: Map<string, number> | undefined,
+  partKey: string | undefined,
+): boolean => {
+  if (avoidPartCounts === undefined || skipped === undefined || partKey === undefined) {
+    return false
+  }
+  const allowed = avoidPartCounts.get(partKey) ?? 0
+  const seen = skipped.get(partKey) ?? 0
+  if (seen >= allowed) {
+    return false
+  }
+  skipped.set(partKey, seen + 1)
+  return true
+}
+
+const consumeBucketExact = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  bucket: AttachmentBucket,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+) => {
+  for (const [partIndex, part] of matContent.entries()) {
+    if (bucket.total <= 0) {
+      return
+    }
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    const partKey = imagePartKey(part)
+    if (
+      key !== undefined &&
+      partKey !== undefined &&
+      (state.remaining.get(key) ?? 0) > 0 &&
+      (bucket.counts.get(key) ?? 0) > 0 &&
+      (state.remainingParts.get(partKey) ?? 0) > 0 &&
+      (bucket.partCounts.get(partKey) ?? 0) > 0
+    ) {
+      mark(msgIndex, partIndex, key, partKey, bucket)
+    }
+  }
+}
+
+const consumeBucketByPayload = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  bucket: AttachmentBucket,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  ctxPartCounts?: Map<string, number>,
+) => {
+  const skipped = ctxPartCounts === undefined ? undefined : new Map<string, number>()
+  for (const [partIndex, part] of matContent.entries()) {
+    if (bucket.total <= 0) {
+      return
+    }
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key === undefined || (state.remaining.get(key) ?? 0) <= 0 || (bucket.counts.get(key) ?? 0) <= 0) {
+      continue
+    }
+    const partKey = imagePartKey(part)
+    if (shouldSkipContextPart(ctxPartCounts, skipped, partKey)) {
+      continue
+    }
+    mark(msgIndex, partIndex, key, partKey, bucket)
+  }
+}
+
 const consumeBucket = (
   msgIndex: number,
   matContent: readonly unknown[],
   bucket: AttachmentBucket,
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  ctxPartCounts?: Map<string, number>,
 ) => {
-  for (const [partIndex, part] of matContent.entries()) {
+  consumeBucketExact(msgIndex, matContent, bucket, state, isHandled, mark)
+  if (bucket.total > 0 && ctxPartCounts !== undefined && ctxPartCounts.size > 0) {
+    consumeBucketByPayload(msgIndex, matContent, bucket, state, isHandled, mark, ctxPartCounts)
+  }
+  if (bucket.total > 0) {
+    consumeBucketByPayload(msgIndex, matContent, bucket, state, isHandled, mark)
+  }
+}
+
+const protectMessageNonAttachmentsExact = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  msgEntry: NonAttachmentMessageEntry,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+) => {
+  for (const [partIndex, matPart] of matContent.entries()) {
+    if (msgEntry.counts.size === 0 || msgEntry.partCounts.size === 0) {
+      return
+    }
     if (isHandled(msgIndex, partIndex)) {
       continue
     }
-    const key = imageKey(part)
-    if (key !== undefined && (state.remaining.get(key) ?? 0) > 0 && (bucket.counts.get(key) ?? 0) > 0) {
-      mark(msgIndex, partIndex, key, bucket)
+    const key = imageKey(matPart)
+    const partKey = imagePartKey(matPart)
+    if (
+      key !== undefined &&
+      partKey !== undefined &&
+      (msgEntry.counts.get(key) ?? 0) > 0 &&
+      (msgEntry.partCounts.get(partKey) ?? 0) > 0
+    ) {
+      debitNonAttachment(msgEntry, key, partKey)
+      protectOnly(msgIndex, partIndex)
     }
+  }
+}
+
+const protectMessageNonAttachmentsByPayload = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  msgEntry: NonAttachmentMessageEntry,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  avoidPartCounts?: Map<string, number>,
+) => {
+  const skipped = avoidPartCounts === undefined ? undefined : new Map<string, number>()
+  for (const [partIndex, matPart] of matContent.entries()) {
+    if (msgEntry.counts.size === 0) {
+      return
+    }
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(matPart)
+    if (key === undefined || (msgEntry.counts.get(key) ?? 0) <= 0) {
+      continue
+    }
+    const partKey = imagePartKey(matPart)
+    if (shouldSkipContextPart(avoidPartCounts, skipped, partKey)) {
+      continue
+    }
+    debitNonAttachment(msgEntry, key, partKey)
+    protectOnly(msgIndex, partIndex)
   }
 }
 
@@ -828,19 +1028,13 @@ const protectMessageNonAttachments = (
   msgIndex: number,
   matContent: readonly unknown[],
   msgEntry: NonAttachmentMessageEntry,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  avoidPartCounts?: Map<string, number>,
 ) => {
-  for (const [partIndex, matPart] of matContent.entries()) {
-    if (isHandled(msgIndex, partIndex)) {
-      continue
-    }
-    const key = imageKey(matPart)
-    if (key !== undefined && (msgEntry.counts.get(key) ?? 0) > 0) {
-      decrement(msgEntry.counts, key)
-      decrement(msgEntry.contextCounts, key)
-      protectOnly(msgIndex, partIndex)
-    }
+  protectMessageNonAttachmentsExact(msgIndex, matContent, msgEntry, isHandled, protectOnly)
+  if (msgEntry.counts.size > 0) {
+    protectMessageNonAttachmentsByPayload(msgIndex, matContent, msgEntry, isHandled, protectOnly, avoidPartCounts)
   }
 }
 
@@ -848,8 +1042,8 @@ const protectKnownMessageNonAttachments = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
 ) => {
   const survived = new Set<NonAttachmentMessageEntry>()
   for (const [msgIndex, matItem] of materialized.entries()) {
@@ -868,7 +1062,14 @@ const protectKnownMessageNonAttachments = (
       (matItem.role === "user" || matItem.role === "tool") &&
       Array.isArray(matItem.content)
     ) {
-      protectMessageNonAttachments(msgIndex, matItem.content, row.nonAttach, isHandled, protectOnly)
+      protectMessageNonAttachments(
+        msgIndex,
+        matItem.content,
+        row.nonAttach,
+        isHandled,
+        protectOnly,
+        row.bucket?.partCounts,
+      )
     }
   }
   for (const msgEntry of survived) {
@@ -925,8 +1126,8 @@ const protectOrderedNonAttachments = (
   msgIndex: number,
   matContent: readonly unknown[],
   record: OriginalRowRecord,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
 ) => {
   if (record.nonAttach === undefined) {
     return
@@ -935,10 +1136,10 @@ const protectOrderedNonAttachments = (
     if (isHandled(msgIndex, partIndex)) {
       continue
     }
-    const key = imageKey(matContent[partIndex])
+    const part = matContent[partIndex]
+    const key = imageKey(part)
     if (key !== undefined && (record.nonAttach.counts.get(key) ?? 0) > 0) {
-      decrement(record.nonAttach.counts, key)
-      decrement(record.nonAttach.contextCounts, key)
+      debitNonAttachment(record.nonAttach, key, imagePartKey(part))
       protectOnly(msgIndex, partIndex)
     }
   }
@@ -949,9 +1150,9 @@ const matchByOrderedRow = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  mark: MarkAttachment,
 ) => {
   if (state.rowsByOrderedSignature.size === 0) {
     return
@@ -988,9 +1189,9 @@ const matchByExactRow = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  mark: MarkAttachment,
 ) => {
   if (state.rowsBySignature.size === 0) {
     return
@@ -1018,7 +1219,14 @@ const matchByExactRow = (
       continue
     }
     if (record.nonAttach !== undefined) {
-      protectMessageNonAttachments(msgIndex, matItem.content, record.nonAttach, isHandled, protectOnly)
+      protectMessageNonAttachments(
+        msgIndex,
+        matItem.content,
+        record.nonAttach,
+        isHandled,
+        protectOnly,
+        record.bucket?.partCounts,
+      )
       retireNonAttachments(record.nonAttach)
     }
     if (record.bucket !== undefined && record.bucket.total > 0) {
@@ -1031,8 +1239,8 @@ const matchByMessageIdentity = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
 ) => {
   for (const [msgIndex, matItem] of materialized.entries()) {
     if (!Predicate.isObject(matItem) || !Array.isArray(matItem.content)) {
@@ -1050,8 +1258,8 @@ const matchByMessageContext = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
   stats?: ProvenanceStats,
 ) => {
   for (const [msgIndex, matItem] of materialized.entries()) {
@@ -1072,13 +1280,12 @@ const matchByMessageContext = (
     if (byImage === undefined) {
       continue
     }
-    const ctxCounts =
-      msgOrigin !== undefined && state.knownMessages.has(msgOrigin)
-        ? undefined
-        : state.nonAttachmentByContext.get(contextKey)
+    const isKnown = msgOrigin !== undefined && state.knownMessages.has(msgOrigin)
+    const ctxCounts = isKnown ? undefined : state.nonAttachmentByContext.get(contextKey)
+    const ctxPartCounts = isKnown ? undefined : state.nonAttachmentPartsByContext.get(contextKey)
     const bucket = pickContextBucket(matItem.content, byImage, msgIndex, isHandled, ctxCounts, stats)
     if (bucket !== undefined) {
-      consumeBucket(msgIndex, matItem.content, bucket, state, isHandled, mark)
+      consumeBucket(msgIndex, matItem.content, bucket, state, isHandled, mark, ctxPartCounts)
     }
   }
 }
@@ -1120,17 +1327,77 @@ const addIndex = (slots: (Set<number> | undefined)[], msgIndex: number, partInde
   }
 }
 
-const matchRemainingParts = (
-  msgIndex: number,
-  content: readonly unknown[],
-  ctxCounts: Map<string, number> | undefined,
-  state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+interface RemainingRowCandidate {
+  readonly msgIndex: number
+  readonly content: readonly unknown[]
+  readonly ctxCounts: Map<string, number> | undefined
+  readonly ctxPartCounts: Map<string, number> | undefined
+}
+
+const protectExactRemainingNonAttachments = (
+  candidate: RemainingRowCandidate,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
 ) => {
-  for (const [partIndex, matPart] of content.entries()) {
-    if (isHandled(msgIndex, partIndex)) {
+  const { ctxCounts, ctxPartCounts } = candidate
+  if (ctxPartCounts === undefined || ctxPartCounts.size === 0 || ctxCounts === undefined || ctxCounts.size === 0) {
+    return
+  }
+  for (const [partIndex, matPart] of candidate.content.entries()) {
+    if (isHandled(candidate.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(matPart)
+    const partKey = imagePartKey(matPart)
+    if (
+      key !== undefined &&
+      partKey !== undefined &&
+      (ctxCounts.get(key) ?? 0) > 0 &&
+      (ctxPartCounts.get(partKey) ?? 0) > 0
+    ) {
+      decrement(ctxCounts, key)
+      decrement(ctxPartCounts, partKey)
+      protectOnly(candidate.msgIndex, partIndex)
+    }
+  }
+}
+
+const markExactRemainingAttachments = (
+  candidate: RemainingRowCandidate,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+) => {
+  for (const [partIndex, matPart] of candidate.content.entries()) {
+    if (state.remainingParts.size === 0 || state.remaining.size === 0) {
+      return
+    }
+    if (isHandled(candidate.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(matPart)
+    const partKey = imagePartKey(matPart)
+    if (
+      key !== undefined &&
+      partKey !== undefined &&
+      (state.remaining.get(key) ?? 0) > 0 &&
+      (state.remainingParts.get(partKey) ?? 0) > 0
+    ) {
+      mark(candidate.msgIndex, partIndex, key, partKey)
+    }
+  }
+}
+
+const matchRemainingPartsByPayload = (
+  candidate: RemainingRowCandidate,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  mark: MarkAttachment,
+) => {
+  const { ctxCounts } = candidate
+  for (const [partIndex, matPart] of candidate.content.entries()) {
+    if (isHandled(candidate.msgIndex, partIndex)) {
       continue
     }
     const key = imageKey(matPart)
@@ -1139,38 +1406,69 @@ const matchRemainingParts = (
     }
     if (ctxCounts !== undefined && (ctxCounts.get(key) ?? 0) > 0) {
       decrement(ctxCounts, key)
-      protectOnly(msgIndex, partIndex)
+      protectOnly(candidate.msgIndex, partIndex)
       continue
     }
     if ((state.remaining.get(key) ?? 0) > 0) {
-      mark(msgIndex, partIndex, key)
+      mark(candidate.msgIndex, partIndex, key, imagePartKey(matPart))
     }
   }
+}
+
+const collectRemainingCandidates = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  state: AttachmentState,
+  isHandled: IsHandled,
+): RemainingRowCandidate[] => {
+  const candidates: RemainingRowCandidate[] = []
+  const hasContextNonAttach = state.nonAttachmentByContext.size > 0 || state.nonAttachmentPartsByContext.size > 0
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    if (
+      !Predicate.isObject(matItem) ||
+      (matItem.role !== "user" && matItem.role !== "tool") ||
+      !Array.isArray(matItem.content) ||
+      !hasUnhandledImage(msgIndex, matItem.content, isHandled)
+    ) {
+      continue
+    }
+    const origItem = ownValue(returned, msgIndex)
+    const isKnown = Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))
+    const contextKey = !isKnown && hasContextNonAttach ? messageContextKey(matItem) : ""
+    candidates.push({
+      msgIndex,
+      content: matItem.content,
+      ctxCounts: !isKnown && hasContextNonAttach ? state.nonAttachmentByContext.get(contextKey) : undefined,
+      ctxPartCounts: !isKnown && hasContextNonAttach ? state.nonAttachmentPartsByContext.get(contextKey) : undefined,
+    })
+  }
+  return candidates
 }
 
 const matchRemainingAttachments = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
-  isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
-  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+  mark: MarkAttachment,
 ) => {
-  for (const [msgIndex, matItem] of materialized.entries()) {
-    if (
-      !Predicate.isObject(matItem) ||
-      (matItem.role !== "user" && matItem.role !== "tool") ||
-      !Array.isArray(matItem.content)
-    ) {
-      continue
+  const candidates = collectRemainingCandidates(returned, materialized, state, isHandled)
+  if (candidates.length === 0) {
+    return
+  }
+  if (state.nonAttachmentPartsByContext.size > 0) {
+    for (const candidate of candidates) {
+      protectExactRemainingNonAttachments(candidate, isHandled, protectOnly)
     }
-    const origItem = ownValue(returned, msgIndex)
-    const isKnown = Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))
-    const ctxCounts =
-      !isKnown && state.nonAttachmentByContext.size > 0
-        ? state.nonAttachmentByContext.get(messageContextKey(matItem))
-        : undefined
-    matchRemainingParts(msgIndex, matItem.content, ctxCounts, state, isHandled, protectOnly, mark)
+  }
+  if (state.remainingParts.size > 0 && state.remaining.size > 0) {
+    for (const candidate of candidates) {
+      markExactRemainingAttachments(candidate, state, isHandled, mark)
+    }
+  }
+  for (const candidate of candidates) {
+    matchRemainingPartsByPayload(candidate, state, isHandled, protectOnly, mark)
   }
 }
 
@@ -1185,15 +1483,17 @@ const capturedAttachments = (
   const protectedByMsg: (Set<number> | undefined)[] = materialized.map(() => undefined)
   const isMarked = (msgIndex: number, partIndex: number) => attachmentsByMsg[msgIndex]?.has(partIndex) ?? false
   const isProtected = (msgIndex: number, partIndex: number) => protectedByMsg[msgIndex]?.has(partIndex) ?? false
-  const isHandled = (msgIndex: number, partIndex: number) =>
+  const isHandled: IsHandled = (msgIndex, partIndex) =>
     isMarked(msgIndex, partIndex) || isProtected(msgIndex, partIndex)
   const markOnly = (msgIndex: number, partIndex: number) => addIndex(attachmentsByMsg, msgIndex, partIndex)
-  const protectOnly = (msgIndex: number, partIndex: number) => addIndex(protectedByMsg, msgIndex, partIndex)
-  const mark = (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => {
+  const protectOnly: ProtectOnly = (msgIndex, partIndex) => addIndex(protectedByMsg, msgIndex, partIndex)
+  const mark: MarkAttachment = (msgIndex, partIndex, key, partKey, bucket) => {
     markOnly(msgIndex, partIndex)
     decrement(state.remaining, key)
+    decrement(state.remainingParts, partKey)
     if (bucket !== undefined && key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
       decrement(bucket.counts, key)
+      decrement(bucket.partCounts, partKey)
       bucket.total -= 1
     }
   }
@@ -1209,7 +1509,13 @@ const capturedAttachments = (
       markOnly(msgIndex, partIndex)
     } else {
       debitedParts.add(partOrigin)
-      mark(msgIndex, partIndex, meta === undefined ? imageKey(matPart) : meta.key, meta?.bucket)
+      mark(
+        msgIndex,
+        partIndex,
+        meta === undefined ? imageKey(matPart) : meta.key,
+        meta === undefined ? imagePartKey(matPart) : meta.partKey,
+        meta?.bucket,
+      )
     }
   })
   // Pass 0.5: protect surviving non-attachment parts by direct identity and debit their originating message/context counts.
@@ -1226,9 +1532,7 @@ const capturedAttachments = (
     protectOnly(msgIndex, partIndex)
     if (meta.key !== undefined && !debitedNonAttach.has(partOrigin)) {
       debitedNonAttach.add(partOrigin)
-      const msgEntry = state.rowByMessage.get(meta.msgOrigin)?.nonAttach
-      decrement(msgEntry?.counts, meta.key)
-      decrement(msgEntry?.contextCounts, meta.key)
+      debitNonAttachment(state.rowByMessage.get(meta.msgOrigin)?.nonAttach, meta.key, meta.partKey)
     }
   })
   // Pass 1.1: reserve surviving known messages' preview parts and retire unused counts before context matching runs.
@@ -1241,7 +1545,7 @@ const capturedAttachments = (
   matchByExactRow(returned, materialized, state, isHandled, protectOnly, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
   matchByMessageContext(returned, materialized, state, isHandled, mark, stats)
-  // Pass 2: match copied attachment parts by image payload, protecting individual preview parts rather than whole rows.
+  // Pass 2: match copied attachment parts by exact canonical part first, then payload fallback.
   matchRemainingAttachments(returned, materialized, state, isHandled, protectOnly, mark)
   return attachmentsByMsg
 }
