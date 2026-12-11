@@ -12,6 +12,12 @@ const withPath = (path: string) => [...pack(name), extra(path)]
 // A SKILL.md whose YAML double-quoted scalars hold escapes, which only the parsed frontmatter decodes.
 const frontmatter = (description: string, version = "1.0") =>
   extra("SKILL.md", `---\nname: ${name}\ndescription: "${description}"\nversion: "${version}"\n---\nBody`)
+// Content that fills the 4 MiB cap exactly, so only the bytes of the paths take the pack past it.
+const contentAtCap = () => {
+  const files = pack(name)
+  const used = files.reduce((sum, file) => sum + new TextEncoder().encode(file.content).byteLength, 0)
+  return [...files, extra("large", "a".repeat(4 * 1024 * 1024 - used))]
+}
 
 const invalid: [string, () => SkillFileInput[]][] = [
   ["no root SKILL.md", () => [extra("nested/SKILL.md", pack(name)[0].content)]],
@@ -24,6 +30,7 @@ const invalid: [string, () => SkillFileInput[]][] = [
   ["duplicate normalized paths", () => withPath("./references/example.txt")],
   ["101 files", () => [...pack(name), ...Array.from({ length: 99 }, (_, i) => extra(`f${i}`))]],
   ["more than 4 MiB of UTF-8 text", () => [...pack(name), extra("large", "é".repeat(2 * 1024 * 1024))]],
+  ["4 MiB of content whose paths take it past the cap", () => contentAtCap()],
   ["a description of 1,025 code points", () => pack(name, "😀".repeat(1025))],
   ["a lone surrogate decoded from the description", () => [frontmatter(String.raw`bad \uD800 text`)]],
   ["a lone surrogate decoded from the version", () => [frontmatter("Plain", String.raw`1.0-\uDC00`)]],

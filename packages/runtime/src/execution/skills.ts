@@ -11,7 +11,8 @@ import type { Pack } from "#runtime/store/SkillStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
-// M7 design note rule 16 and decision 4: a skill holds at most 100 files and 4 MiB of UTF-8 content.
+// M7 design note rule 16 and decision 4: a skill holds at most 100 files and 4 MiB of UTF-8, its paths counted with
+// its content, so the cap bounds what is stored.
 const MAX_FILES = 100
 const MAX_BYTES = 4 * 1024 * 1024
 const DRIVE = /^[A-Za-z]:/u
@@ -53,9 +54,9 @@ const copyFiles = (files: unknown): Pack["files"] | InvalidArguments => {
     if (paths.has(normalized)) {
       return refuse(`the skill file path ${JSON.stringify(normalized)} appears more than once`)
     }
-    bytes += encoder.encode(content).byteLength
+    bytes += encoder.encode(normalized).byteLength + encoder.encode(content).byteLength
     if (bytes > MAX_BYTES) {
-      return refuse(`a skill holds at most ${MAX_BYTES} bytes of UTF-8 content`)
+      return refuse(`a skill holds at most ${MAX_BYTES} bytes of UTF-8 paths and content`)
     }
     paths.add(normalized)
     copied.push({ path: normalized, content })
