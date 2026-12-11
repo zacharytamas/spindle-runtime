@@ -16,6 +16,7 @@ import {
   captureHistoryProvenance,
   cloneHistoryWithProvenance,
   restoreHistoryProvenance,
+  snapshotHistoryForClone,
 } from "#runtime/execution/request-provenance.ts"
 import { isToolResult, readResult } from "#runtime/execution/tools.ts"
 import { lookup, SetupError } from "#runtime/execution/turn.ts"
@@ -260,11 +261,12 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
       if (!Array.isArray(returned)) {
         return INVALID
       }
-      const value: unknown = structuredClone(returned)
+      const snapshot = snapshotHistoryForClone(returned)
+      const value: unknown = structuredClone(snapshot)
       if (!isRequestHistory(value)) {
         return INVALID
       }
-      const provenance = captureHistoryProvenance(returned, current, value)
+      const provenance = captureHistoryProvenance(snapshot, current, value)
       return provenance === undefined ? INVALID : restoreHistoryProvenance(value, provenance)
     },
     expects: "an array of messages that provider messages can hold",

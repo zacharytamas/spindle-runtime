@@ -24,6 +24,28 @@ interface RowRecord {
   readonly nonAttach: NonAttachEntry | undefined
   readonly attachIndices: readonly number[]
   readonly nonAttachIndices: readonly number[]
+  readonly attachIndexSet: ReadonlySet<number>
+  readonly nonAttachIndexSet: ReadonlySet<number>
+  readonly signature: string | undefined
+  used: boolean
+}
+
+interface OriginRef {
+  readonly origin: object
+  readonly partKey: string | undefined
+}
+
+interface AttachOccurrence {
+  readonly bucket: Bucket
+  readonly partKey: string | undefined
+  readonly record: RowRecord
+  used: boolean
+}
+
+interface NonAttachOccurrence {
+  readonly nonAttach: NonAttachEntry
+  readonly partKey: string | undefined
+  readonly record: RowRecord
   used: boolean
 }
 
@@ -36,12 +58,16 @@ interface AttachmentState {
   readonly remainingParts: Map<string, number>
   readonly byContextAndPart: Map<string, Map<string, Queue<Bucket>>>
   readonly nonAttachPartsByContext: Map<string, Map<string, number>>
-  readonly attachMeta: WeakMap<object, { readonly bucket: Bucket; readonly partKey: string | undefined }>
-  readonly nonAttachMeta: WeakMap<object, { readonly nonAttach: NonAttachEntry; readonly partKey: string | undefined }>
+  readonly attachByPart: WeakMap<object, Queue<AttachOccurrence>>
+  readonly attachByRowAndPart: WeakMap<object, WeakMap<object, Queue<AttachOccurrence>>>
+  readonly nonAttachByPart: WeakMap<object, Queue<NonAttachOccurrence>>
+  readonly nonAttachByRowAndPart: WeakMap<object, WeakMap<object, Queue<NonAttachOccurrence>>>
   readonly knownMessages: WeakSet<object>
-  readonly rowByMessage: WeakMap<object, RowRecord>
+  readonly rowsByMessage: WeakMap<object, Queue<RowRecord>>
   readonly rowsByOrderedSignature: Map<string, Queue<RowRecord>>
 }
+
+const MULTIPLE = Symbol("multiple source rows")
 
 interface CaptureCtx {
   readonly returned: unknown
@@ -50,10 +76,16 @@ interface CaptureCtx {
   readonly state: AttachmentState
   readonly attachmentsByMsg: (Set<number> | undefined)[]
   readonly handledByMsg: (Set<number> | undefined)[]
+  readonly rowOriginRecord: (RowRecord | typeof MULTIPLE | undefined)[]
 }
 
-const canonicalArray = (items: readonly unknown[], seen: WeakSet<object>): string =>
-  `[${items.map((item) => canonicalJson(item, seen) ?? "null").join(",")}]`
+const canonicalArray = (items: readonly unknown[], seen: WeakSet<object>): string => {
+  const encoded: string[] = []
+  for (const [, item] of items.entries()) {
+    encoded.push(canonicalJson(item, seen) ?? "null")
+  }
+  return `[${encoded.join(",")}]`
+}
 
 const canonicalObject = (record: Record<string, unknown>, seen: WeakSet<object>): string => {
   const parts: string[] = []
@@ -168,8 +200,21 @@ const ensureMap = <V>(map: Map<string, V>, key: string, create: () => V): V => {
   return value
 }
 
+const ensureWeakMap = <K extends object, V>(map: WeakMap<K, V>, key: K, create: () => V): V => {
+  let value = map.get(key)
+  if (value === undefined) {
+    value = create()
+    map.set(key, value)
+  }
+  return value
+}
+
 const pushQueue = <A>(queues: Map<string, Queue<A>>, key: string, item: A) => {
   ensureMap(queues, key, () => ({ items: [], head: 0 })).items.push(item)
+}
+
+const pushWeakQueue = <A>(queues: WeakMap<object, Queue<A>>, key: object, item: A) => {
+  ensureWeakMap(queues, key, () => ({ items: [], head: 0 })).items.push(item)
 }
 
 const nextInQueue = <A>(queue: Queue<A> | undefined, ok: (item: A) => boolean, consume: boolean): A | undefined => {
@@ -187,6 +232,21 @@ const nextInQueue = <A>(queue: Queue<A> | undefined, ok: (item: A) => boolean, c
     queue.head += 1
   }
   return undefined
+}
+
+const takeOccurrence = <A extends { used: boolean }>(
+  byRow: WeakMap<object, WeakMap<object, Queue<A>>>,
+  byPart: WeakMap<object, Queue<A>>,
+  msgOrigin: object | undefined,
+  partOrigin: object,
+): A | undefined => {
+  const rowQueue = msgOrigin === undefined ? undefined : byRow.get(msgOrigin)?.get(partOrigin)
+  const occ =
+    nextInQueue(rowQueue, (item) => !item.used, true) ?? nextInQueue(byPart.get(partOrigin), (item) => !item.used, true)
+  if (occ !== undefined) {
+    occ.used = true
+  }
+  return occ
 }
 
 const isLiveOrderedRow = (record: RowRecord) =>
@@ -214,14 +274,23 @@ const debitAttach = (state: AttachmentState, bucket: Bucket | undefined, partKey
   adjustCount(bucket?.partCounts, partKey, -1)
 }
 
+interface IndexedRow {
+  readonly record: RowRecord
+  readonly attachRefs: readonly OriginRef[]
+  readonly nonAttachRefs: readonly OriginRef[]
+}
+
 const indexRowParts = (
   state: AttachmentState,
   identity: AttachmentIdentity,
   content: readonly unknown[],
+  message: Record<string, unknown>,
   contextKey: string,
-): RowRecord | undefined => {
+): IndexedRow | undefined => {
   const attachIndices: number[] = []
   const nonAttachIndices: number[] = []
+  const attachRefs: OriginRef[] = []
+  const nonAttachRefs: OriginRef[] = []
   let bucket: Bucket | undefined
   let nonAttach: NonAttachEntry | undefined
   for (const [partIndex, part] of content.entries()) {
@@ -232,7 +301,7 @@ const indexRowParts = (
     if (identity.isAttachment(part)) {
       bucket ??= { contextKey, partCounts: new Map() }
       attachIndices.push(partIndex)
-      state.attachMeta.set(identity.partOriginOf(part), { bucket, partKey })
+      attachRefs.push({ origin: identity.partOriginOf(part), partKey })
       adjustCount(bucket.partCounts, partKey, 1)
       adjustCount(state.remainingParts, partKey, 1)
     } else if (partKey !== undefined) {
@@ -242,14 +311,48 @@ const indexRowParts = (
         detached: false,
       }
       nonAttachIndices.push(partIndex)
-      state.nonAttachMeta.set(identity.partOriginOf(part), { nonAttach, partKey })
+      nonAttachRefs.push({ origin: identity.partOriginOf(part), partKey })
       adjustCount(nonAttach.partCounts, partKey, 1)
       adjustCount(nonAttach.contextCounts, partKey, 1)
     }
   }
-  return bucket === undefined && nonAttach === undefined
-    ? undefined
-    : { bucket, nonAttach, attachIndices, nonAttachIndices, used: false }
+  if (bucket === undefined && nonAttach === undefined) {
+    return undefined
+  }
+  const record: RowRecord = {
+    bucket,
+    nonAttach,
+    attachIndices,
+    nonAttachIndices,
+    attachIndexSet: new Set(attachIndices),
+    nonAttachIndexSet: new Set(nonAttachIndices),
+    signature: orderedRowSignature(message),
+    used: false,
+  }
+  return { record, attachRefs, nonAttachRefs }
+}
+
+const registerOccurrences = (
+  state: AttachmentState,
+  msgOrigin: object,
+  { record, attachRefs, nonAttachRefs }: IndexedRow,
+) => {
+  if (record.bucket !== undefined) {
+    const rowAttach = ensureWeakMap(state.attachByRowAndPart, msgOrigin, () => new WeakMap())
+    for (const ref of attachRefs) {
+      const occ: AttachOccurrence = { bucket: record.bucket, partKey: ref.partKey, record, used: false }
+      pushWeakQueue(state.attachByPart, ref.origin, occ)
+      pushWeakQueue(rowAttach, ref.origin, occ)
+    }
+  }
+  if (record.nonAttach !== undefined) {
+    const rowNonAttach = ensureWeakMap(state.nonAttachByRowAndPart, msgOrigin, () => new WeakMap())
+    for (const ref of nonAttachRefs) {
+      const occ: NonAttachOccurrence = { nonAttach: record.nonAttach, partKey: ref.partKey, record, used: false }
+      pushWeakQueue(state.nonAttachByPart, ref.origin, occ)
+      pushWeakQueue(rowNonAttach, ref.origin, occ)
+    }
+  }
 }
 
 const indexCurrentMessage = (state: AttachmentState, identity: AttachmentIdentity, message: RequestMessage) => {
@@ -258,24 +361,23 @@ const indexCurrentMessage = (state: AttachmentState, identity: AttachmentIdentit
   }
   const msgOrigin = identity.originOf(message)
   state.knownMessages.add(msgOrigin)
-  const record = Array.isArray(message.content)
-    ? indexRowParts(state, identity, message.content, rowContextKey(message))
+  const indexed = Array.isArray(message.content)
+    ? indexRowParts(state, identity, message.content, message, rowContextKey(message))
     : undefined
-  if (record === undefined) {
+  if (indexed === undefined) {
     return
   }
+  registerOccurrences(state, msgOrigin, indexed)
+  const { record } = indexed
   if (record.bucket !== undefined) {
     const byPart = ensureMap(state.byContextAndPart, record.bucket.contextKey, () => new Map())
     for (const partKey of record.bucket.partCounts.keys()) {
       pushQueue(byPart, partKey, record.bucket)
     }
   }
-  if (!state.rowByMessage.has(msgOrigin)) {
-    state.rowByMessage.set(msgOrigin, record)
-  }
-  const signature = orderedRowSignature(message)
-  if (signature !== undefined) {
-    pushQueue(state.rowsByOrderedSignature, signature, record)
+  pushWeakQueue(state.rowsByMessage, msgOrigin, record)
+  if (record.signature !== undefined) {
+    pushQueue(state.rowsByOrderedSignature, record.signature, record)
   }
 }
 
@@ -284,10 +386,12 @@ const buildAttachmentState = (current: readonly RequestMessage[], identity: Atta
     remainingParts: new Map(),
     byContextAndPart: new Map(),
     nonAttachPartsByContext: new Map(),
-    attachMeta: new WeakMap(),
-    nonAttachMeta: new WeakMap(),
+    attachByPart: new WeakMap(),
+    attachByRowAndPart: new WeakMap(),
+    nonAttachByPart: new WeakMap(),
+    nonAttachByRowAndPart: new WeakMap(),
     knownMessages: new WeakSet(),
-    rowByMessage: new WeakMap(),
+    rowsByMessage: new WeakMap(),
     rowsByOrderedSignature: new Map(),
   }
   for (const message of current) {
@@ -316,6 +420,15 @@ const protect = (ctx: CaptureCtx, msgIndex: number, partIndex: number) => {
 
 const isHandled = (ctx: CaptureCtx, msgIndex: number, partIndex: number) =>
   ctx.handledByMsg[msgIndex]?.has(partIndex) === true
+
+const noteRowOrigin = (ctx: CaptureCtx, msgIndex: number, record: RowRecord) => {
+  const existing = ctx.rowOriginRecord[msgIndex]
+  if (existing === undefined) {
+    ctx.rowOriginRecord[msgIndex] = record
+  } else if (existing !== record) {
+    ctx.rowOriginRecord[msgIndex] = MULTIPLE
+  }
+}
 
 const tryProtect = (
   ctx: CaptureCtx,
@@ -381,57 +494,133 @@ const scanContent = (
   }
 }
 
+const isCompatibleWithRecord = (ctx: CaptureCtx, msgIndex: number, record: RowRecord): boolean => {
+  const handled = ctx.handledByMsg[msgIndex]
+  if (handled === undefined || handled.size === 0) {
+    return true
+  }
+  const marked = ctx.attachmentsByMsg[msgIndex]
+  for (const partIndex of handled) {
+    const expected = marked?.has(partIndex) === true ? record.attachIndexSet : record.nonAttachIndexSet
+    if (!expected.has(partIndex)) {
+      return false
+    }
+  }
+  return true
+}
+
+const hasUnhandledImage = (ctx: CaptureCtx, msgIndex: number, content: readonly unknown[]): boolean => {
+  for (const [partIndex, part] of content.entries()) {
+    if (!isHandled(ctx, msgIndex, partIndex) && isImagePart(part)) {
+      return true
+    }
+  }
+  return false
+}
+
 const matchIdPart = (
   ctx: CaptureCtx,
   msgIndex: number,
   partIndex: number,
   origPart: object,
-  debitedAttach: WeakSet<object>,
-  debitedNonAttach: WeakSet<object>,
+  msgOrigin: object | undefined,
 ) => {
-  const origin = ctx.identity.partOriginOf(origPart)
+  const partOrigin = ctx.identity.partOriginOf(origPart)
   if (ctx.identity.isAttachment(origPart)) {
     mark(ctx, msgIndex, partIndex)
-    if (!debitedAttach.has(origin)) {
-      debitedAttach.add(origin)
-      const meta = ctx.state.attachMeta.get(origin)
-      if (meta !== undefined) {
-        debitAttach(ctx.state, meta.bucket, meta.partKey)
-      }
+    const occ = takeOccurrence(ctx.state.attachByRowAndPart, ctx.state.attachByPart, msgOrigin, partOrigin)
+    if (occ !== undefined) {
+      debitAttach(ctx.state, occ.bucket, occ.partKey)
+      noteRowOrigin(ctx, msgIndex, occ.record)
     }
     return
   }
-  const meta = ctx.state.nonAttachMeta.get(origin)
-  if (meta !== undefined) {
+  if (ctx.state.nonAttachByPart.has(partOrigin)) {
     protect(ctx, msgIndex, partIndex)
-    if (!debitedNonAttach.has(origin)) {
-      debitedNonAttach.add(origin)
-      debitNonAttach(meta.nonAttach, meta.partKey)
+    const occ = takeOccurrence(ctx.state.nonAttachByRowAndPart, ctx.state.nonAttachByPart, msgOrigin, partOrigin)
+    if (occ !== undefined) {
+      debitNonAttach(occ.nonAttach, occ.partKey)
+      noteRowOrigin(ctx, msgIndex, occ.record)
+    }
+  }
+}
+
+const matchRowIdentity = (
+  ctx: CaptureCtx,
+  msgIndex: number,
+  matContent: readonly unknown[],
+  origItem: unknown,
+  origContent: readonly unknown[],
+) => {
+  const rawOrigin = Predicate.isObject(origItem) ? ctx.identity.originOf(origItem) : undefined
+  const msgOrigin = rawOrigin !== undefined && ctx.state.knownMessages.has(rawOrigin) ? rawOrigin : undefined
+  for (const [partIndex, matPart] of matContent.entries()) {
+    const origPart = Predicate.isObject(matPart) ? ownValue(origContent, partIndex) : undefined
+    if (Predicate.isObject(origPart)) {
+      matchIdPart(ctx, msgIndex, partIndex, origPart, msgOrigin)
     }
   }
 }
 
 const matchByPartIdentity = (ctx: CaptureCtx) => {
-  const debitedAttach = new WeakSet<object>()
-  const debitedNonAttach = new WeakSet<object>()
   for (const [msgIndex, matItem] of ctx.materialized.entries()) {
     if (!isUserOrTool(matItem) || !Array.isArray(matItem.content)) {
       continue
     }
-    const origContent = ownValue(ownValue(ctx.returned, msgIndex), "content")
-    if (!Array.isArray(origContent)) {
-      continue
-    }
-    for (const [partIndex, matPart] of matItem.content.entries()) {
-      const origPart = Predicate.isObject(matPart) ? ownValue(origContent, partIndex) : undefined
-      if (Predicate.isObject(origPart)) {
-        matchIdPart(ctx, msgIndex, partIndex, origPart, debitedAttach, debitedNonAttach)
-      }
+    const origItem = ownValue(ctx.returned, msgIndex)
+    const origContent = ownValue(origItem, "content")
+    if (Array.isArray(origContent)) {
+      matchRowIdentity(ctx, msgIndex, matItem.content, origItem, origContent)
     }
   }
 }
 
-const matchKnownRow = (ctx: CaptureCtx, msgIndex: number, content: readonly unknown[], record: RowRecord) => {
+const applyOrderedIndices = (
+  ctx: CaptureCtx,
+  msgIndex: number,
+  content: readonly unknown[],
+  indices: readonly number[],
+  visit: (partIndex: number, partKey: string) => void,
+) => {
+  for (const partIndex of indices) {
+    const partKey = isHandled(ctx, msgIndex, partIndex) ? undefined : imagePartKey(content[partIndex])
+    if (partKey !== undefined) {
+      visit(partIndex, partKey)
+    }
+  }
+}
+
+const applyOrderedRow = (ctx: CaptureCtx, msgIndex: number, content: readonly unknown[], record: RowRecord) => {
+  record.used = true
+  const { nonAttach, bucket } = record
+  if (nonAttach !== undefined) {
+    applyOrderedIndices(ctx, msgIndex, content, record.nonAttachIndices, (partIndex, partKey) => {
+      tryProtect(ctx, msgIndex, partIndex, partKey, nonAttach.partCounts, nonAttach)
+    })
+    detachNonAttach(nonAttach)
+  }
+  if (bucket !== undefined) {
+    applyOrderedIndices(ctx, msgIndex, content, record.attachIndices, (partIndex, partKey) => {
+      tryMark(ctx, msgIndex, partIndex, partKey, bucket)
+    })
+  }
+}
+
+const matchKnownRow = (
+  ctx: CaptureCtx,
+  msgIndex: number,
+  matItem: Record<string, unknown>,
+  content: readonly unknown[],
+  record: RowRecord,
+) => {
+  if (
+    record.signature !== undefined &&
+    orderedRowSignature(matItem) === record.signature &&
+    isCompatibleWithRecord(ctx, msgIndex, record)
+  ) {
+    applyOrderedRow(ctx, msgIndex, content, record)
+    return
+  }
   const { nonAttach, bucket } = record
   if (nonAttach !== undefined && nonAttach.partCounts.size > 0) {
     scanContent(ctx, msgIndex, content, (partIndex, partKey) => {
@@ -445,54 +634,72 @@ const matchKnownRow = (ctx: CaptureCtx, msgIndex: number, content: readonly unkn
   }
 }
 
+const takeKnownRecord = (ctx: CaptureCtx, msgIndex: number, msgOrigin: object): RowRecord | undefined => {
+  const anchored = ctx.rowOriginRecord[msgIndex]
+  if (anchored !== undefined && anchored !== MULTIPLE && !anchored.used) {
+    anchored.used = true
+    return anchored
+  }
+  const queued = nextInQueue(ctx.state.rowsByMessage.get(msgOrigin), (rec) => !rec.used, true)
+  if (queued !== undefined) {
+    queued.used = true
+  }
+  return queued
+}
+
 const matchKnownMessages = (ctx: CaptureCtx) => {
-  const knownRows: { readonly msgIndex: number; readonly content: readonly unknown[]; readonly record: RowRecord }[] =
-    []
+  const knownRows: {
+    readonly msgIndex: number
+    readonly matItem: Record<string, unknown>
+    readonly content: readonly unknown[]
+    readonly record: RowRecord
+  }[] = []
   for (const [msgIndex, matItem] of ctx.materialized.entries()) {
     if (!isUserOrTool(matItem)) {
       continue
     }
     const origItem = ownValue(ctx.returned, msgIndex)
     const record = Predicate.isObject(origItem)
-      ? ctx.state.rowByMessage.get(ctx.identity.originOf(origItem))
+      ? takeKnownRecord(ctx, msgIndex, ctx.identity.originOf(origItem))
       : undefined
     if (record === undefined) {
       continue
     }
-    record.used = true
     detachNonAttach(record.nonAttach)
     if (Array.isArray(matItem.content)) {
-      knownRows.push({ msgIndex, content: matItem.content, record })
+      knownRows.push({ msgIndex, matItem, content: matItem.content, record })
     }
   }
   for (const row of knownRows) {
-    matchKnownRow(ctx, row.msgIndex, row.content, row.record)
+    matchKnownRow(ctx, row.msgIndex, row.matItem, row.content, row.record)
   }
 }
 
-const applyOrderedRow = (ctx: CaptureCtx, msgIndex: number, content: readonly unknown[], record: RowRecord) => {
-  record.used = true
-  const { nonAttach, bucket } = record
-  if (nonAttach !== undefined) {
-    for (const partIndex of record.nonAttachIndices) {
-      const partKey = imagePartKey(content[partIndex])
-      if (partKey !== undefined) {
-        tryProtect(ctx, msgIndex, partIndex, partKey, nonAttach.partCounts, nonAttach)
-      }
+const matchIdentityAnchoredOrderedRows = (ctx: CaptureCtx) => {
+  for (const [msgIndex, matItem] of ctx.materialized.entries()) {
+    if (!isUnknownArrayRow(ctx, msgIndex, matItem)) {
+      continue
     }
-    detachNonAttach(nonAttach)
-  }
-  if (bucket !== undefined) {
-    for (const partIndex of record.attachIndices) {
-      const partKey = imagePartKey(content[partIndex])
-      if (partKey !== undefined) {
-        tryMark(ctx, msgIndex, partIndex, partKey, bucket)
-      }
+    const originRecord = ctx.rowOriginRecord[msgIndex]
+    if (
+      originRecord === undefined ||
+      originRecord === MULTIPLE ||
+      originRecord.used ||
+      originRecord.signature === undefined ||
+      !hasUnhandledImage(ctx, msgIndex, matItem.content)
+    ) {
+      continue
+    }
+    if (
+      orderedRowSignature(matItem) === originRecord.signature &&
+      isCompatibleWithRecord(ctx, msgIndex, originRecord)
+    ) {
+      applyOrderedRow(ctx, msgIndex, matItem.content, originRecord)
     }
   }
 }
 
-const matchOrderedClonedRows = (ctx: CaptureCtx) => {
+const matchPureClonedOrderedRows = (ctx: CaptureCtx) => {
   if (ctx.state.rowsByOrderedSignature.size === 0) {
     return
   }
@@ -574,10 +781,12 @@ export const captureAttachments = (
     state: buildAttachmentState(current, identity),
     attachmentsByMsg: Array.from({ length: materialized.length }),
     handledByMsg: Array.from({ length: materialized.length }),
+    rowOriginRecord: Array.from({ length: materialized.length }),
   }
   matchByPartIdentity(ctx)
   matchKnownMessages(ctx)
-  matchOrderedClonedRows(ctx)
+  matchIdentityAnchoredOrderedRows(ctx)
+  matchPureClonedOrderedRows(ctx)
   matchByContext(ctx)
   matchRemainingExactParts(ctx)
   return ctx.attachmentsByMsg

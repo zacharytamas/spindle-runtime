@@ -181,6 +181,13 @@ const detailsSignature = (details: unknown) => {
   }
 }
 
+const originContentParts = (content: unknown): readonly unknown[] | undefined => {
+  if (Array.isArray(content)) {
+    return content
+  }
+  return Predicate.isObject(content) && "parts" in content && Array.isArray(content.parts) ? content.parts : undefined
+}
+
 export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): RequestMessage => {
   if (
     from.role === "assistant" &&
@@ -190,19 +197,12 @@ export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): Reque
   ) {
     carryDetailSource(from.reasoningDetails, to.reasoning_details)
   }
-  if (Array.isArray(to.content)) {
-    let originParts: readonly unknown[] | undefined
-    if (Array.isArray(from.content)) {
-      originParts = from.content
-    } else if (Predicate.isObject(from.content) && "parts" in from.content && Array.isArray(from.content.parts)) {
-      originParts = from.content.parts
-    }
-    if (originParts !== undefined) {
-      for (const [index, part] of to.content.entries()) {
-        const originPart = originParts[index]
-        if (Predicate.isObject(originPart) && Predicate.isObject(part)) {
-          carryAttachmentPart(originPart, part)
-        }
+  const originParts = Array.isArray(to.content) ? originContentParts(from.content) : undefined
+  if (Array.isArray(to.content) && originParts !== undefined) {
+    for (const [index, part] of to.content.entries()) {
+      const originPart = originParts[index]
+      if (Predicate.isObject(originPart) && Predicate.isObject(part)) {
+        carryAttachmentPart(originPart, part)
       }
     }
   }
@@ -213,6 +213,23 @@ const clonedMessages = new WeakMap<object, object>()
 const originOf = (item: object): object => clonedMessages.get(item) ?? item
 const clonedParts = new WeakMap<object, object>()
 const partOriginOf = (part: object): object => clonedParts.get(part) ?? part
+
+const cloneMessageContent = (source: RequestMessage, target: RequestMessage) => {
+  if (
+    (source.role !== "user" && source.role !== "tool") ||
+    !Array.isArray(source.content) ||
+    !Array.isArray(target.content)
+  ) {
+    return
+  }
+  for (const [partIndex, part] of source.content.entries()) {
+    const targetPart = target.content[partIndex]
+    if (Predicate.isObject(part) && Predicate.isObject(targetPart)) {
+      carryAttachmentPart(part, targetPart)
+      clonedParts.set(targetPart, partOriginOf(part))
+    }
+  }
+}
 
 export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]): RequestMessage[] => {
   const cloned = structuredClone(messages) as RequestMessage[]
@@ -230,21 +247,73 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
     ) {
       carryDetailSource(source.reasoning_details, target.reasoning_details)
     }
-    if (
-      (source.role === "user" || source.role === "tool") &&
-      Array.isArray(source.content) &&
-      Array.isArray(target.content)
-    ) {
-      for (const [partIndex, part] of source.content.entries()) {
-        const targetPart = target.content[partIndex]
-        if (Predicate.isObject(part) && Predicate.isObject(targetPart)) {
-          carryAttachmentPart(part, targetPart)
-          clonedParts.set(targetPart, partOriginOf(part))
-        }
-      }
-    }
+    cloneMessageContent(source, target)
   }
   return cloned
+}
+
+const defineOwnData = (target: object, key: string | number, value: unknown) => {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+const copyArrayShallow = (source: readonly unknown[], seenArrays: Map<object, unknown[]>): unknown[] => {
+  const cached = seenArrays.get(source)
+  if (cached !== undefined) {
+    return cached
+  }
+  const copy: unknown[] = []
+  copy.length = source.length
+  seenArrays.set(source, copy)
+  for (const key of Object.keys(source)) {
+    defineOwnData(copy, key, Reflect.get(source, key, source))
+  }
+  return copy
+}
+
+const isSnapshotRecord = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && Object.prototype.toString.call(value) === "[object Object]"
+
+const snapshotMessage = (
+  source: Record<string, unknown>,
+  seenRows: Map<object, Record<string, unknown>>,
+  seenArrays: Map<object, unknown[]>,
+): Record<string, unknown> => {
+  const cached = seenRows.get(source)
+  if (cached !== undefined) {
+    return cached
+  }
+  const copy: Record<string, unknown> = {}
+  seenRows.set(source, copy)
+  clonedMessages.set(copy, originOf(source))
+  for (const key of Object.keys(source)) {
+    const propVal = Reflect.get(source, key, source)
+    if (key === "content" && Array.isArray(propVal)) {
+      defineOwnData(copy, key, copyArrayShallow(propVal, seenArrays))
+      continue
+    }
+    if (key === "reasoning_details" && Array.isArray(propVal)) {
+      const flatDetails = copyArrayShallow(propVal, seenArrays)
+      if (propVal.length === 0 && detailSources.has(propVal)) {
+        detailSources.set(flatDetails, detailSources.get(propVal))
+      }
+      defineOwnData(copy, key, flatDetails)
+      continue
+    }
+    defineOwnData(copy, key, Predicate.isObject(propVal) ? (seenArrays.get(propVal) ?? propVal) : propVal)
+  }
+  return copy
+}
+
+export const snapshotHistoryForClone = (returned: readonly unknown[]): unknown[] => {
+  const seenRows = new Map<object, Record<string, unknown>>()
+  const seenArrays = new Map<object, unknown[]>()
+  const copy: unknown[] = []
+  copy.length = returned.length
+  for (const key of Object.keys(returned)) {
+    const item = Reflect.get(returned, key, returned)
+    defineOwnData(copy, key, isSnapshotRecord(item) ? snapshotMessage(item, seenRows, seenArrays) : item)
+  }
+  return copy
 }
 
 interface DetailsIndex {
@@ -261,6 +330,40 @@ const recordSignature = (map: Map<string, unknown>, signature: string, source: u
   }
 }
 
+const indexEmptyDetails = (
+  emptyByMessage: WeakMap<object, unknown>,
+  msgOrigin: object,
+  details: readonly unknown[],
+) => {
+  const source = detailSources.has(details) ? detailSources.get(details) : UNTRACKED
+  if (!emptyByMessage.has(msgOrigin)) {
+    emptyByMessage.set(msgOrigin, source)
+  } else if (sourceKey(emptyByMessage.get(msgOrigin)) !== sourceKey(source)) {
+    emptyByMessage.set(msgOrigin, AMBIGUOUS)
+  }
+}
+
+const indexDetailElements = (
+  byMessage: WeakMap<object, Map<string, unknown>>,
+  byElement: Map<string, unknown>,
+  msgOrigin: object,
+  details: readonly unknown[],
+) => {
+  let msgMap = byMessage.get(msgOrigin)
+  if (msgMap === undefined) {
+    msgMap = new Map()
+    byMessage.set(msgOrigin, msgMap)
+  }
+  for (const item of details) {
+    const signature = Predicate.isObject(item) ? detailsSignature(item) : undefined
+    if (signature !== undefined) {
+      const source = Predicate.isObject(item) && detailSources.has(item) ? detailSources.get(item) : UNTRACKED
+      recordSignature(msgMap, signature, source)
+      recordSignature(byElement, signature, source)
+    }
+  }
+}
+
 const currentDetailsIndex = (current: readonly RequestMessage[]): DetailsIndex => {
   const byMessage = new WeakMap<object, Map<string, unknown>>()
   const emptyByMessage = new WeakMap<object, unknown>()
@@ -271,32 +374,9 @@ const currentDetailsIndex = (current: readonly RequestMessage[]): DetailsIndex =
     }
     const msgOrigin = originOf(message)
     if (message.reasoning_details.length === 0) {
-      const source = detailSources.has(message.reasoning_details)
-        ? detailSources.get(message.reasoning_details)
-        : UNTRACKED
-      if (!emptyByMessage.has(msgOrigin)) {
-        emptyByMessage.set(msgOrigin, source)
-      } else if (sourceKey(emptyByMessage.get(msgOrigin)) !== sourceKey(source)) {
-        emptyByMessage.set(msgOrigin, AMBIGUOUS)
-      }
-      continue
-    }
-    let msgMap = byMessage.get(msgOrigin)
-    if (msgMap === undefined) {
-      msgMap = new Map()
-      byMessage.set(msgOrigin, msgMap)
-    }
-    for (const item of message.reasoning_details) {
-      if (!Predicate.isObject(item)) {
-        continue
-      }
-      const signature = detailsSignature(item)
-      if (signature === undefined) {
-        continue
-      }
-      const source = detailSources.has(item) ? detailSources.get(item) : UNTRACKED
-      recordSignature(msgMap, signature, source)
-      recordSignature(byElement, signature, source)
+      indexEmptyDetails(emptyByMessage, msgOrigin, message.reasoning_details)
+    } else {
+      indexDetailElements(byMessage, byElement, msgOrigin, message.reasoning_details)
     }
   }
   return { byMessage, emptyByMessage, byElement }
@@ -424,24 +504,31 @@ export const carryFromLLM = (from: RequestMessage, to: AssembledMessage): Assemb
   return to
 }
 
-const filterLiftedParts = (parts: readonly ContentPart[]): ContentPart[] => {
-  const sections: { label?: ContentPart; items: ContentPart[] }[] = []
-  let current: { label?: ContentPart; items: ContentPart[] } = { items: [] }
+interface LiftedSection {
+  readonly label?: ContentPart
+  readonly items: ContentPart[]
+}
+
+const groupLiftedSections = (parts: readonly ContentPart[]): LiftedSection[] => {
+  const sections: LiftedSection[] = []
+  let current: LiftedSection = { items: [] }
   for (const part of parts) {
     if (liftedLabels.has(part)) {
       if (current.label !== undefined || current.items.length > 0) {
         sections.push(current)
       }
       current = { label: part, items: [] }
-      continue
-    }
-    if (!attachmentParts.has(part)) {
+    } else if (!attachmentParts.has(part)) {
       current.items.push(part)
     }
   }
   if (current.label !== undefined || current.items.length > 0) {
     sections.push(current)
   }
+  return sections
+}
+
+const flattenLiftedSections = (sections: readonly LiftedSection[]): ContentPart[] => {
   const kept: ContentPart[] = []
   for (const section of sections) {
     if (section.items.length === 0) {
@@ -456,6 +543,9 @@ const filterLiftedParts = (parts: readonly ContentPart[]): ContentPart[] => {
   }
   return kept
 }
+
+const filterLiftedParts = (parts: readonly ContentPart[]): ContentPart[] =>
+  flattenLiftedSections(groupLiftedSections(parts))
 
 const withoutAttachmentImages = (message: ProviderMessage & { readonly role: "user" }): ProviderMessage => {
   if (typeof message.content === "string" || !someIndex(message.content, (part) => attachmentParts.has(part))) {
