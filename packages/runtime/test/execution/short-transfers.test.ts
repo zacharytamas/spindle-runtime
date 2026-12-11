@@ -143,6 +143,18 @@ it.effect("a second transferred name for a known value refreshes an already used
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
 )
 
+it.effect("text the short stage holds is screened again when a long secret is classified before it leaves", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const live = newSecrets()
+    learnRow(live, { name: "API_TOKEN_NAME", value: "us", type: "text", transfer: true, origin: id })
+    const stream = onlineRedactor(screenFor(id, live.values, yield* Effect.context<ScreenServices>()))
+    const pushed = yield* stream.push("abcdefgh")
+    learnRow(live, { name: "TOKEN", value: "abcdefgh", type: "secret", transfer: false, origin: id })
+    expect(pushed + (yield* stream.flush)).toBe("[redacted]")
+  }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
 it.effect("only the designated child name and description show their short transferred values", () => {
   const provider = new ScriptedProvider([{ text: "done" }])
   return Effect.gen(function* () {

@@ -164,7 +164,8 @@ export const onlineRedactor = (screen: Screen) => {
     Effect.map(screen.rules, ({ patterns, short: rules }) => {
       const next = scan(patterns, text, final)
       held = next.held
-      return short(rules, next.out, final)
+      // The short stage can hold text that an older classification screened, so what it releases is screened again.
+      return scan(patterns, short(rules, next.out, final), true).out
     })
   return {
     push: (delta: string) => Effect.suspend(() => release(held + delta, false)),
