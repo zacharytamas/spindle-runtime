@@ -7053,20 +7053,701 @@ describe("model fallbacks", () => {
         }),
       }))
       const materialized = [...proxiedSplitRows, previewRow]
-      const provenance = captureHistoryProvenance(returned, current, materialized)
-      return { provenance, partVisits }
+      const stats: ProvenanceStats = {
+        queueVisits: 0,
+        fitChecks: 0,
+        skipLimitScans: 0,
+        descriptorComparisons: 0,
+      }
+      const provenance = captureHistoryProvenance(returned, current, materialized, stats)
+      return {
+        provenance,
+        partVisits,
+        skipLimitScans: stats.skipLimitScans ?? 0,
+        descriptorComparisons: stats.descriptorComparisons ?? 0,
+      }
     }
 
     const small = measure(255)
     const large = measure(2047)
     expect.assert(small.provenance && large.provenance)
-    expect(small.provenance[0]?.attachments?.has(1)).toBe(true)
-    expect(small.provenance[254]?.attachments?.has(1)).toBe(true)
-    expect(small.provenance[255]?.attachments?.size ?? 0).toBe(0)
-    expect(large.provenance[0]?.attachments?.has(1)).toBe(true)
-    expect(large.provenance[2046]?.attachments?.has(1)).toBe(true)
-    expect(large.provenance[2047]?.attachments?.size ?? 0).toBe(0)
+    expect([
+      small.provenance[0]?.attachments?.has(1),
+      small.provenance[254]?.attachments?.has(1),
+      small.provenance[255]?.attachments?.size ?? 0,
+    ]).toEqual([true, true, 0])
+    expect([
+      large.provenance[0]?.attachments?.has(1),
+      large.provenance[2046]?.attachments?.has(1),
+      large.provenance[2047]?.attachments?.size ?? 0,
+    ]).toEqual([true, true, 0])
     expect(large.partVisits).toBeLessThan(4096 * 20)
     expect(large.partVisits / small.partVisits).toBeLessThan(10)
+    expect([large.skipLimitScans, large.descriptorComparisons]).toEqual([2047, 0])
+    expect(large.skipLimitScans / small.skipLimitScans).toBeLessThan(10)
+  })
+
+  it.effect(
+    "applies live slot and global exact-attachment accounting when a hook mutates original row objects in place",
+    () => {
+      const prepareRowsHook = defineHook({
+        id: "r24_prepare_three_rows_known_b",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          buildSplitSourceRows(rows).map((row) => {
+            if (!hasUserText(row, "source c")) {
+              return row
+            }
+            const images = findRowImages(row).map((img) => ({ ...img, detail: "auto" as const }))
+            return {
+              ...row,
+              content: images.length === 0 ? "caption c" : [{ type: "text" as const, text: "caption c" }, ...images],
+            }
+          }),
+      })
+      const addThreeRowPreviewsHook = defineHook({
+        id: "r24_add_three_row_previews_known_b",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (hasUserText(row, "caption a")) {
+              const preview = { type: "image" as const, mediaType: png.mimeType, data: png.data }
+              return { ...row, content: prependImagePart(row.content, "caption a", preview) }
+            }
+            if (hasUserText(row, "caption b")) {
+              const preview = {
+                type: "image" as const,
+                mediaType: png.mimeType,
+                data: png.data,
+                detail: "low" as const,
+              }
+              return { ...row, content: prependImagePart(row.content, "caption b", preview) }
+            }
+            return row
+          }),
+      })
+      const makeCombineKnownBHook = (order: "high_last" | "high_first", reuseLowA: boolean) =>
+        defineHook({
+          id: `r24_combine_known_b_${order}_${reuseLowA ? "reused" : "cloned"}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            const origRowB = rows.find((row) => hasUserText(row, "caption b"))
+            const partsA = findRowImages(rows.find((row) => hasUserText(row, "caption a")))
+            const partsB = findRowImages(origRowB)
+            const partsC = findRowImages(rows.find((row) => hasUserText(row, "caption c")))
+            const defaultPreviewA = partsA.find((part) => part.detail === undefined)
+            const lowStoredA = partsA.find((part) => part.detail === "low")
+            const autoStoredA = partsA.find((part) => part.detail === "auto")
+            const defaultStoredB = partsB.find((part) => part.detail === undefined)
+            const [autoStoredC] = partsC
+            const urlPart = { type: "image_url" as const, image_url: { url: "https://example.com/hook-added.png" } }
+            let outLowStoredA: typeof lowStoredA
+            if (lowStoredA !== undefined) {
+              outLowStoredA = reuseLowA ? lowStoredA : structuredClone(lowStoredA)
+            }
+            const rowAOut: LLMMessage = {
+              role: "user",
+              content: [
+                { type: "text", text: "edited a" },
+                ...(defaultPreviewA === undefined
+                  ? []
+                  : [{ ...structuredClone(defaultPreviewA), detail: "high" as const }]),
+                ...(outLowStoredA === undefined ? [] : [outLowStoredA]),
+                urlPart,
+              ],
+            }
+            const movedAutoA = autoStoredA === undefined ? undefined : structuredClone(autoStoredA)
+            const movedAutoC = autoStoredC === undefined ? undefined : structuredClone(autoStoredC)
+            const highStoredB =
+              defaultStoredB === undefined ? undefined : { ...defaultStoredB, detail: "high" as const }
+            const orderedB =
+              order === "high_last" ? [movedAutoA, movedAutoC, highStoredB] : [highStoredB, movedAutoA, movedAutoC]
+            const bImages = orderedB.filter((part) => part !== undefined)
+            if (origRowB !== undefined && "content" in origRowB) {
+              origRowB.content = structuredClone(
+                bImages.length === 0 ? "caption b" : [{ type: "text" as const, text: "caption b" }, ...bImages],
+              )
+            }
+            let inserted = false
+            return rows.flatMap((row) => {
+              if (!hasUserText(row, "caption a") && !hasUserText(row, "caption b") && !hasUserText(row, "caption c")) {
+                return [row]
+              }
+              if (inserted || origRowB === undefined) {
+                return []
+              }
+              inserted = true
+              return [origRowB, rowAOut]
+            })
+          },
+        })
+      const runKnownThreeRow = (
+        hooks: Parameters<typeof makeLayer>[0]["hooks"],
+        withFallback: boolean,
+        blindFails: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [
+              { role: "user", content: "source a", attachments: [ref, ref] },
+              { role: "user", content: "source b", attachments: [ref] },
+              { role: "user", content: "source c", attachments: [ref] },
+            ])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      const addInPlaceInterleavedHook = defineHook({
+        id: "r24_add_in_place_interleaved_previews",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          for (const row of rows) {
+            if (!hasUserText(row, "stored photo")) {
+              continue
+            }
+            const stored = findRowImages(row)
+            const [firstStored, secondStored] = stored
+            const previewA = { type: "image" as const, mediaType: png.mimeType, data: png.data, detail: "low" as const }
+            const previewB = { type: "image" as const, mediaType: png.mimeType, data: png.data, detail: "low" as const }
+            row.content = [
+              { type: "text" as const, text: "stored photo" },
+              previewA,
+              ...(firstStored === undefined ? [] : [firstStored]),
+              previewB,
+              ...(secondStored === undefined ? [] : [secondStored]),
+            ]
+          }
+          return rows
+        },
+      })
+      const makeInPlaceInterleavedTransformHook = (mode: "stored1_cloned" | "both_stored_mutated") =>
+        defineHook({
+          id: `r24_in_place_interleaved_${mode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            for (const row of rows) {
+              if (!hasUserText(row, "stored photo")) {
+                continue
+              }
+              const parts = findRowImages(row)
+              const [firstLow, secondLow] = parts.filter((part) => part.detail === "low")
+              const [firstStored, secondStored] = parts.filter((part) => part.detail === undefined)
+              let outFirstStored: Record<string, unknown> | undefined
+              if (firstStored !== undefined) {
+                outFirstStored =
+                  mode === "stored1_cloned"
+                    ? structuredClone(firstStored)
+                    : { ...structuredClone(firstStored), detail: "auto" as const }
+              }
+              const outParts = [
+                firstLow,
+                outFirstStored,
+                secondLow === undefined ? undefined : { ...structuredClone(secondLow), detail: "high" as const },
+                secondStored === undefined ? undefined : { ...structuredClone(secondStored), detail: "auto" as const },
+              ].filter((part) => part !== undefined)
+              row.content = [{ type: "text" as const, text: "stored photo" }, ...outParts]
+            }
+            return rows
+          },
+        })
+      const runInPlaceInterleaved = (
+        hooks: Parameters<typeof makeLayer>[0]["hooks"],
+        withFallback: boolean,
+        blindFails: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref, ref] }])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const reuseLowA of [true, false] as const) {
+          for (const order of ["high_last", "high_first"] as const) {
+            const hooks = [prepareRowsHook, addThreeRowPreviewsHook, makeCombineKnownBHook(order, reuseLowA)]
+            const solo = yield* runKnownThreeRow(hooks, false, false)
+            const paired = yield* runKnownThreeRow(hooks, true, true)
+            expect.assert(solo.blind && paired.blind && paired.vision)
+            expect(paired.blind.messages).toEqual(solo.blind.messages)
+            const rowBMsg = paired.blind.messages.find((msg) => hasUserText(msg, "caption b"))
+            expect([
+              countRequestImages(paired.blind.messages),
+              countRequestImages(rowBMsg === undefined ? [] : [rowBMsg]),
+              countRequestImages(paired.vision.messages),
+            ]).toEqual([2, 0, 6])
+          }
+        }
+        for (const mode of ["stored1_cloned", "both_stored_mutated"] as const) {
+          const hooks = [addInPlaceInterleavedHook, makeInPlaceInterleavedTransformHook(mode)]
+          const solo = yield* runInPlaceInterleaved(hooks, false, false)
+          const paired = yield* runInPlaceInterleaved(hooks, true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          const serializedBlind = JSON.stringify(paired.blind.messages)
+          expect([
+            countRequestImages(paired.blind.messages),
+            serializedBlind.includes('"detail":"low"'),
+            serializedBlind.includes('"detail":"high"'),
+            serializedBlind.includes('"detail":"auto"'),
+            countRequestImages(paired.vision.messages),
+          ]).toEqual([2, true, true, false, 4])
+        }
+      })
+    },
+  )
+
+  it.effect(
+    "keeps preview slot and descriptor debits aligned when an exact preview only exists before the next attachment",
+    () => {
+      const addSplitPreviewsHook = defineHook({
+        id: "r24_add_split_previews",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "stored photo")) {
+              return row
+            }
+            const [storedDefault] = findRowImages(row)
+            const previewLow = {
+              type: "image" as const,
+              mediaType: png.mimeType,
+              data: png.data,
+              detail: "low" as const,
+            }
+            const previewAuto = {
+              type: "image" as const,
+              mediaType: png.mimeType,
+              data: png.data,
+              detail: "auto" as const,
+            }
+            return {
+              ...row,
+              content: [
+                { type: "text" as const, text: "stored photo" },
+                previewLow,
+                ...(storedDefault === undefined ? [] : [storedDefault]),
+                previewAuto,
+              ],
+            }
+          }),
+      })
+      const makeMutateSplitPreviewsHook = (mode: "reused_exact_preview" | "cloned_exact_preview") =>
+        defineHook({
+          id: `r24_mutate_split_previews_${mode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.map((row) => {
+              if (!hasUserText(row, "stored photo")) {
+                return row
+              }
+              const parts = findRowImages(row)
+              const previewLow = parts.find((part) => part.detail === "low")
+              const storedDefault = parts.find((part) => part.detail === undefined)
+              const previewAuto = parts.find((part) => part.detail === "auto")
+              const mutatedStored =
+                storedDefault === undefined ? undefined : { ...structuredClone(storedDefault), detail: "high" as const }
+              let exactPreview: Record<string, unknown> | undefined
+              if (previewLow !== undefined) {
+                exactPreview = mode === "reused_exact_preview" ? previewLow : structuredClone(previewLow)
+              }
+              const mutatedTrailingPreview =
+                previewAuto === undefined ? undefined : { ...structuredClone(previewAuto), detail: "low" as const }
+              const outParts = [mutatedStored, exactPreview, mutatedTrailingPreview].filter(
+                (part) => part !== undefined,
+              )
+              return { ...row, content: [{ type: "text" as const, text: "stored photo" }, ...outParts] }
+            }),
+        })
+      const runMode = (hooks: Parameters<typeof makeLayer>[0]["hooks"], withFallback: boolean, blindFails: boolean) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const mode of ["reused_exact_preview", "cloned_exact_preview"] as const) {
+          const hooks = [addSplitPreviewsHook, makeMutateSplitPreviewsHook(mode)]
+          const solo = yield* runMode(hooks, false, false)
+          const paired = yield* runMode(hooks, true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          const serializedBlind = JSON.stringify(paired.blind.messages)
+          expect([
+            countRequestImages(paired.blind.messages),
+            serializedBlind.includes('"detail":"low"'),
+            serializedBlind.includes('"detail":"high"'),
+            countRequestImages(paired.vision.messages),
+          ]).toEqual([2, true, false, 3])
+        }
+      })
+    },
+  )
+
+  it.effect(
+    "consumes the next live stored slot during payload fallback when an earlier descriptor still has a later slot",
+    () => {
+      const prepareThreeSlotHook = defineHook({
+        id: "r24_prepare_three_slot_source",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "stored photo")) {
+              return row
+            }
+            const [firstStored, secondStored, thirdStored] = findRowImages(row)
+            const middleStored = secondStored === undefined ? undefined : { ...secondStored, detail: "low" as const }
+            const previewLow = {
+              type: "image" as const,
+              mediaType: png.mimeType,
+              data: png.data,
+              detail: "low" as const,
+            }
+            const outParts = [firstStored, middleStored, previewLow, thirdStored].filter((part) => part !== undefined)
+            return { ...row, content: [{ type: "text" as const, text: "stored photo" }, ...outParts] }
+          }),
+      })
+      const makeMutateLastThreeHook = (mode: "first_reused" | "first_cloned") =>
+        defineHook({
+          id: `r24_mutate_last_three_${mode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.map((row) => {
+              if (!hasUserText(row, "stored photo")) {
+                return row
+              }
+              const parts = findRowImages(row)
+              const [firstStored, lastStored] = parts.filter((part) => part.detail === undefined)
+              const [firstLow, secondLow] = parts.filter((part) => part.detail === "low")
+              const middleStored = secondLow === undefined ? undefined : firstLow
+              const previewLow = secondLow ?? firstLow
+              let keptFirst: Record<string, unknown> | undefined
+              if (firstStored !== undefined) {
+                keptFirst = mode === "first_reused" ? firstStored : structuredClone(firstStored)
+              }
+              const mutatedMiddle =
+                middleStored === undefined ? undefined : { ...structuredClone(middleStored), detail: "high" as const }
+              const mutatedPreview =
+                previewLow === undefined ? undefined : { ...structuredClone(previewLow), detail: "auto" as const }
+              const mutatedLast =
+                lastStored === undefined ? undefined : { ...structuredClone(lastStored), detail: "high" as const }
+              const outParts = [keptFirst, mutatedMiddle, mutatedPreview, mutatedLast].filter(
+                (part) => part !== undefined,
+              )
+              return { ...row, content: [{ type: "text" as const, text: "stored photo" }, ...outParts] }
+            }),
+        })
+      const runMode = (hooks: Parameters<typeof makeLayer>[0]["hooks"], withFallback: boolean, blindFails: boolean) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref, ref, ref] }])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const mode of ["first_reused", "first_cloned"] as const) {
+          const hooks = [prepareThreeSlotHook, makeMutateLastThreeHook(mode)]
+          const solo = yield* runMode(hooks, false, false)
+          const paired = yield* runMode(hooks, true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          const serializedBlind = JSON.stringify(paired.blind.messages)
+          expect([
+            countRequestImages(paired.blind.messages),
+            serializedBlind.includes('"detail":"auto"'),
+            serializedBlind.includes('"detail":"high"'),
+            countRequestImages(paired.vision.messages),
+          ]).toEqual([1, true, false, 4])
+        }
+      })
+    },
+  )
+
+  const measureDeferredPreviews = (count: number) => {
+    const keptIdentity = markAttachmentPart({
+      type: "image" as const,
+      mediaType: png.mimeType,
+      data: png.data,
+      detail: "low" as const,
+    })
+    const movedExactParts = Array.from({ length: count }, (_, idx) =>
+      markAttachmentPart({
+        type: "image" as const,
+        mediaType: png.mimeType,
+        data: png.data,
+        previewId: idx + count,
+      }),
+    )
+    const previews = Array.from({ length: count }, (_, idx) => ({
+      type: "image" as const,
+      mediaType: png.mimeType,
+      data: png.data,
+      detail: "low" as const,
+      previewId: idx,
+    }))
+    const storedB = markAttachmentPart({
+      type: "image" as const,
+      mediaType: png.mimeType,
+      data: png.data,
+    })
+    const current: RequestMessage[] = [
+      { role: "user", content: [{ type: "text", text: "deferred source" }, keptIdentity, ...movedExactParts] },
+      { role: "user", content: [{ type: "text", text: "deferred target" }, ...previews, storedB] },
+    ]
+    const returned = [
+      { role: "user" as const, content: [{ type: "text" as const, text: "deferred source" }, keptIdentity] },
+      {
+        role: "user" as const,
+        content: [
+          { type: "text" as const, text: "deferred target" },
+          ...previews.map((part) => ({ ...part, detail: "auto" as const })),
+          ...movedExactParts.map((part) => structuredClone(part)),
+          { type: "image" as const, mediaType: png.mimeType, data: png.data, detail: "high" as const },
+        ],
+      },
+    ]
+    const stats: ProvenanceStats = {
+      queueVisits: 0,
+      fitChecks: 0,
+      skipLimitScans: 0,
+      descriptorComparisons: 0,
+    }
+    const provenance = captureHistoryProvenance(returned, current, undefined, stats)
+    const row1 = provenance?.[1]?.attachments
+    return {
+      ok: provenance !== undefined,
+      size: row1?.size,
+      has1: row1?.has(1),
+      hasEndPreview: row1?.has(count),
+      hasFirstExact: row1?.has(count + 1),
+      hasStoredB: row1?.has(count * 2 + 1),
+      comparisons: stats.descriptorComparisons ?? 0,
+    }
+  }
+
+  const measureSplitSamePayloadPreviews = (count: number) => {
+    const sourceContent: (
+      | { readonly type: "text"; readonly text: string }
+      | {
+          readonly type: "image"
+          readonly mediaType: string
+          readonly data: string
+          readonly detail?: "low"
+          readonly previewId: number
+        }
+    )[] = [{ type: "text", text: "split same payload" }]
+    for (let idx = 0; idx < count; idx++) {
+      sourceContent.push(
+        { type: "image", mediaType: png.mimeType, data: png.data, detail: "low", previewId: idx },
+        markAttachmentPart({ type: "image", mediaType: png.mimeType, data: png.data, previewId: idx + count }),
+      )
+    }
+    const current: RequestMessage[] = [{ role: "user", content: sourceContent }]
+    const splitRows = Array.from({ length: count }, (_, idx) => ({
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: "split same payload" },
+        {
+          type: "image" as const,
+          mediaType: png.mimeType,
+          data: png.data,
+          detail: "high" as const,
+          previewId: idx + count,
+        },
+      ],
+    }))
+    const previewRow = {
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: "split same payload" },
+        ...Array.from({ length: count }, (_, idx) => ({
+          type: "image" as const,
+          mediaType: png.mimeType,
+          data: png.data,
+          detail: "auto" as const,
+          previewId: idx,
+        })),
+      ],
+    }
+    const returned = [...splitRows, previewRow]
+    const stats: ProvenanceStats = {
+      queueVisits: 0,
+      fitChecks: 0,
+      skipLimitScans: 0,
+      descriptorComparisons: 0,
+    }
+    const provenance = captureHistoryProvenance(returned, current, undefined, stats)
+    return {
+      ok: provenance !== undefined,
+      firstHas1: provenance?.[0]?.attachments?.has(1),
+      lastHas1: provenance?.[count - 1]?.attachments?.has(1),
+      previewSize: provenance?.[count]?.attachments?.size ?? 0,
+      comparisons: stats.descriptorComparisons ?? 0,
+      skipLimitScans: stats.skipLimitScans ?? 0,
+    }
+  }
+
+  it("scales linearly in descriptor comparisons for deferred leading-preview checks and same-payload preview splits", () => {
+    const smallDeferred = measureDeferredPreviews(64)
+    const largeDeferred = measureDeferredPreviews(512)
+    const smallSplit = measureSplitSamePayloadPreviews(64)
+    const largeSplit = measureSplitSamePayloadPreviews(512)
+    expect([smallDeferred.ok, largeDeferred.ok, smallSplit.ok, largeSplit.ok]).toEqual([true, true, true, true])
+    expect([
+      largeDeferred.size,
+      largeDeferred.has1,
+      largeDeferred.hasEndPreview,
+      largeDeferred.hasFirstExact,
+      largeDeferred.hasStoredB,
+    ]).toEqual([513, false, false, true, true])
+    expect(largeDeferred.comparisons).toBeGreaterThanOrEqual(512)
+    expect(largeDeferred.comparisons).toBeLessThanOrEqual(512 * 2)
+    expect(largeDeferred.comparisons / smallDeferred.comparisons).toBeLessThan(10)
+    expect([largeSplit.firstHas1, largeSplit.lastHas1, largeSplit.previewSize]).toEqual([true, true, 0])
+    expect([largeSplit.comparisons, largeSplit.skipLimitScans]).toEqual([0, 512])
+    expect(largeSplit.skipLimitScans / smallSplit.skipLimitScans).toBeLessThan(10)
   })
 })
