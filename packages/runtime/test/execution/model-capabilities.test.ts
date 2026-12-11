@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineProvider, defineTool } from "@standardagents/spec"
 import type { FetchLike, ProviderRequest } from "@standardagents/spec"
 import { Clock, ConfigProvider, Context, Effect, Exit, Fiber, FileSystem, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
@@ -41,6 +41,44 @@ const responseFormat = { type: "json", schema: { type: "object" } } as const
 const remote = { name: "remote", id: "remote-1", status: "completed" as const }
 
 describe("candidate capabilities", () => {
+  it.effect("sends the first request on the per-request provider instance that listed its tools", () => {
+    const script = new ScriptedProvider([reply])
+    const listed: number[] = []
+    const served: number[] = []
+    let built = 0
+    const search = defineTool({ description: "Search", executionMode: "provider", execute: async () => ok("unused") })
+    const instance = () => {
+      built += 1
+      const id = built
+      const serve = (request: ProviderRequest) => {
+        served.push(id)
+        return request
+      }
+      return {
+        name: script.name,
+        specificationVersion: script.specificationVersion,
+        getTools: () => {
+          listed.push(id)
+          return { search }
+        },
+        stream: (request: ProviderRequest) => script.stream(serve(request)),
+        generate: (request: ProviderRequest) => script.generate(serve(request)),
+      }
+    }
+    // A createFetch extension makes the provider per-request, so each request builds an instance.
+    const factory = defineProvider({
+      name: "per_request",
+      baseProvider: instance,
+      config: {},
+      createFetch: () => fetch,
+    })
+    return Effect.gen(function* () {
+      const { outcome } = yield* send()
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      expect({ built, listed, served }).toEqual({ built: 1, listed: [1], served: [1] })
+    }).pipe(Effect.provide(makeLayer({ provider: script, model: { provider: factory, providerTools: ["search"] } })))
+  })
+
   it.effect("uses generate, announces local tools before execution and records returned tools and images", () =>
     withDatabaseFile((filename) => {
       const events: string[] = []
@@ -407,6 +445,20 @@ describe("request provider options", () => {
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
   )
+
+  it.effect("lowers every output key to the one effective limit, so no key asks for more than maxOutputTokens", () => {
+    const provider = new ScriptedProvider([reply])
+    const options = { max_tokens: 50, max_completion_tokens: 30 }
+    return Effect.gen(function* () {
+      yield* send({ providerOptions: options })
+      const [request] = provider.requests
+      expect(request).toMatchObject({
+        maxOutputTokens: 30,
+        providerOptions: { max_tokens: 30, max_completion_tokens: 30 },
+      })
+      expect(options).toEqual({ max_tokens: 50, max_completion_tokens: 30 })
+    }).pipe(Effect.provide(makeLayer({ provider, model: { capabilities: { maxOutputTokens: 73 } } })))
+  })
 
   it.effect(
     "preserves a lower providerOptions output cap and clamps a higher one over HTTP without mutating definitions",

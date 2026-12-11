@@ -1,5 +1,6 @@
 import type {
   ContentPart,
+  LLMProviderInterface,
   ModelDefinition,
   ProviderMessage,
   ProviderRequest,
@@ -290,23 +291,26 @@ const applyOutputCeiling = (
     return { maxOutputTokens: requested, providerOptions }
   }
   const current = positiveLimit(requested)
+  const optionOf = (key: string) =>
+    providerOptions === undefined
+      ? undefined
+      : positiveLimit(Object.hasOwn(providerOptions, key) ? providerOptions[key] : undefined)
   let effective = current === undefined ? ceiling : Math.min(current, ceiling)
+  for (const key of OUTPUT_OPTION_KEYS) {
+    effective = Math.min(effective, optionOf(key) ?? effective)
+  }
+  // Every output key the request carries agrees with the one effective limit, so no key asks for more.
   let clamped = providerOptions
-  if (providerOptions !== undefined) {
-    for (const key of OUTPUT_OPTION_KEYS) {
-      const option = positiveLimit(Object.hasOwn(providerOptions, key) ? providerOptions[key] : undefined)
-      if (option === undefined) {
-        continue
-      }
-      effective = Math.min(effective, option)
-      if (option > ceiling) {
-        if (clamped === providerOptions) {
-          clamped = {}
-          assignOwn(clamped, providerOptions)
-        }
-        Object.defineProperty(clamped, key, { value: ceiling, enumerable: true, writable: true, configurable: true })
-      }
+  for (const key of OUTPUT_OPTION_KEYS) {
+    const option = optionOf(key)
+    if (option === undefined || option <= effective || providerOptions === undefined) {
+      continue
     }
+    if (clamped === providerOptions) {
+      clamped = {}
+      assignOwn(clamped, providerOptions)
+    }
+    Object.defineProperty(clamped, key, { value: effective, enumerable: true, writable: true, configurable: true })
   }
   return { maxOutputTokens: effective, providerOptions: clamped }
 }
@@ -511,8 +515,19 @@ const prepareCandidate = Effect.fnUntraced(function* (
   const { provider, tools } = yield* persistDiscoveredSecrets(
     thread,
     Effect.gen(function* () {
-      const provider = yield* side.providerOf(turn.model)
-      const tools = yield* resolveProviderTools(turn, provider, thread.secrets)
+      const build = yield* side.providerOf(turn.model)
+      // The instance that listed the provider tools also sends the first request. Retries build fresh ones.
+      let discovered: LLMProviderInterface | undefined
+      const tools = yield* resolveProviderTools(
+        turn,
+        Effect.tap(build, (instance) => Effect.sync(() => (discovered = instance))),
+        thread.secrets,
+      )
+      const provider = Effect.suspend(() => {
+        const first = discovered
+        discovered = undefined
+        return first === undefined ? build : Effect.succeed(first)
+      })
       return { provider, tools }
     }),
   )
