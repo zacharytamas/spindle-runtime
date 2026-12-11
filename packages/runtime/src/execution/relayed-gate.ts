@@ -1,4 +1,4 @@
-import type { SkillsNamespace, ThreadState } from "@standardagents/spec"
+import type { RuntimeStreams, SkillsNamespace, ThreadState } from "@standardagents/spec"
 import { Predicate } from "effect"
 import type { Effect } from "effect"
 import type { Authority } from "#runtime/execution/authority.ts"
@@ -134,6 +134,12 @@ const skillGate: Readonly<Record<keyof SkillsNamespace, "taking">> = {
   remove: "taking",
 }
 
+// M7 design note rule 23: a relayed handle's runtimeStreams, present only with an execution host, passes the gate before
+// it reads its request, as an async member does.
+const streamGate: Readonly<Record<keyof RuntimeStreams, "async">> = {
+  open: "async",
+}
+
 const gatedMethod = (gate: StoreGate, key: string, kind: Kind, invoke: (...args: readonly unknown[]) => unknown) => {
   const reply = told(gate)
   if (kind === "sync") {
@@ -190,5 +196,12 @@ export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
   for (const key of Object.keys(skillGate) as (keyof SkillsNamespace)[]) {
     const method = skills[key] as (...args: readonly unknown[]) => unknown
     Reflect.set(skills, key, gatedMethod(gate, `skills.${key}`, skillGate[key], method))
+  }
+  const { runtimeStreams } = handle
+  if (runtimeStreams) {
+    for (const key of Object.keys(streamGate) as (keyof RuntimeStreams)[]) {
+      const method = runtimeStreams[key] as (...args: readonly unknown[]) => unknown
+      Reflect.set(runtimeStreams, key, gatedMethod(gate, `runtimeStreams.${key}`, streamGate[key], method))
+    }
   }
 }

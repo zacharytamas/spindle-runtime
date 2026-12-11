@@ -42,6 +42,8 @@ import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execu
 import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runtime/execution/relayed-code.ts"
 import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
+import { runtimeStreamsOf } from "#runtime/execution/runtime-streams.ts"
+import type { RuntimeStreamRegistry } from "#runtime/execution/runtime-streams.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
 import { skillMethods } from "#runtime/execution/skills.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
@@ -141,6 +143,8 @@ export interface ThreadControl {
   readonly wake: Effect.Effect<void, never, Registry | Stores>
   // Code execution design note rule 19: the supervisor's sandbox runs and Workers.
   readonly code: CodeRuns
+  // M7 design note rule 21: set only when the supervisor has an execution host.
+  readonly runtimeStreams?: RuntimeStreamRegistry | undefined
 }
 
 // Design note rules C7, C9, and C12: what a relayed handle admits or ends on its target. Every member writes with the
@@ -1085,6 +1089,15 @@ export const makeThreadState = (state: StateContext): ThreadState => {
   const args = freezeArguments(structuredClone(state.thread.creationArguments ?? state.thread.arguments))
   // Rule 25: one registry snapshot per handle, read on first access so a step that never reads children pays nothing.
   let children: SubagentRegistryEntry[] | undefined
+  // What ends work this handle starts without awaiting it: runCode's runs and runtimeStreams' opens and streams.
+  const owner = {
+    threadId,
+    deleting: state.thread.deletingAt !== null,
+    chain: state.authority?.chain ?? state.chain,
+    callbacks: [state.call, state.callback, state.promptCallback, ...(state.authority?.callbacks ?? [])],
+    signal: state.execution?.run.signal,
+  }
+  const streams = state.control.runtimeStreams
   const handle: ThreadState = {
     get children() {
       gateNow()
@@ -1114,13 +1127,8 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...environment(state, bridge),
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
-    runCode: codeRunner(state.control.code, check, {
-      threadId: state.thread.id,
-      deleting: state.thread.deletingAt !== null,
-      chain: state.authority?.chain ?? state.chain,
-      callbacks: [state.call, state.callback, state.promptCallback, ...(state.authority?.callbacks ?? [])],
-      signal: state.execution?.run.signal,
-    }),
+    runCode: codeRunner(state.control.code, check, owner),
+    ...(streams && { runtimeStreams: runtimeStreamsOf(streams, check, { ...owner, owner: state.thread.owner }) }),
     ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),
