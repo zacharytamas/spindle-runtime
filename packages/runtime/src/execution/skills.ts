@@ -1,7 +1,7 @@
 import type { SkillFileInput, SkillsNamespace } from "@standardagents/spec"
 import { Array as Arr, Context, Effect, Predicate } from "effect"
 import * as Skill from "effect/ai/Skill"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { escapeXml, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { InvalidArguments, invalid, loneSurrogate } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -85,9 +85,6 @@ export const takePack = (files: unknown): Effect.Effect<Pack, InvalidArguments> 
   const copied = copyFiles(files)
   return copied instanceof InvalidArguments ? Effect.fail(copied) : parsePack(copied)
 }
-
-const XML: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }
-const escapeXml = (text: string) => text.replaceAll(/[&<>"']/gu, (char) => XML[char] ?? char)
 
 // Rule 18: the prompt names each enabled skill the thread's principal sees, with its description and nothing else.
 // The origin is the run's own, which reads its owner's library without a fence.

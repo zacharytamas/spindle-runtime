@@ -16,18 +16,23 @@ export const sanitize = (value: string) => {
   return clean
 }
 
+const XML: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }
+export const escapeXml = (text: string) => text.replaceAll(/[&<>"']/gu, (char) => XML[char] ?? char)
+
+// A value as it is, inside a JSON string, and as XML text, which is how the ambient skills block spells it (M7 design
+// note rule 18), so the final pass finds it in each.
+const spellings = (value: string) => [value, JSON.stringify(value).slice(1, -1), escapeXml(value)]
+
 export const secretPatterns = (secrets: ReadonlySet<string>): readonly string[] => {
   const patterns = new Set<string>()
   for (const secret of secrets) {
     if (!eligible(secret)) {
       continue
     }
-    patterns.add(secret)
-    patterns.add(JSON.stringify(secret).slice(1, -1))
     const sanitized = sanitize(secret)
-    if (sanitized !== secret && eligible(sanitized)) {
-      patterns.add(sanitized)
-      patterns.add(JSON.stringify(sanitized).slice(1, -1))
+    const values = sanitized !== secret && eligible(sanitized) ? [secret, sanitized] : [secret]
+    for (const pattern of values.flatMap(spellings)) {
+      patterns.add(pattern)
     }
   }
   return [...patterns].toSorted((a, b) => b.length - a.length)

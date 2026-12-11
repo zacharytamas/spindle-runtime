@@ -128,3 +128,19 @@ it.effect("the provider sees only enabled names and escaped descriptions, with s
     })
   }).pipe(Effect.provide(makeLayer({ provider, prompt: { prompt: "Answer questions." } })))
 })
+
+it.effect("final redaction finds a held secret that holds & in the escaped skill description", () => {
+  const provider = new ScriptedProvider([{ text: "ready" }])
+  return Effect.gen(function* () {
+    const owner = "key:alice"
+    const held = "alpha&bravo-4417"
+    const { id } = yield* createThread("assistant", { owner })
+    const state = yield* stateAtRest(id)
+    yield* Effect.promise(() => state.setEnv("SKILL_TOKEN", held, { type: "secret" }))
+    yield* seedSkill("owner", "token-guide", `Use ${held} here`, owner)
+    yield* sendMessage(id, "hello")
+    const system = systemText(provider, 0)
+    expect(system).toContain("<description>Use [redacted] here</description>")
+    expect(system).not.toContain("alpha&amp;bravo-4417")
+  }).pipe(Effect.provide(makeLayer({ provider, prompt: { prompt: "Answer questions." } })))
+})
