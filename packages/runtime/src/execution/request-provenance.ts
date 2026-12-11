@@ -366,9 +366,14 @@ interface PartMeta {
   readonly key: string | undefined
 }
 
+interface BucketNode {
+  readonly bucket: AttachmentBucket
+  next: BucketNode | undefined
+}
+
 interface BucketQueue {
-  readonly items: AttachmentBucket[]
-  head: number
+  head: BucketNode | undefined
+  tail: BucketNode | undefined
 }
 
 interface NonAttachmentPartMeta {
@@ -384,6 +389,7 @@ interface NonAttachmentMessageEntry {
 interface OriginalRowRecord {
   readonly bucket: AttachmentBucket | undefined
   readonly nonAttach: NonAttachmentMessageEntry | undefined
+  readonly nonAttachIndices: ReadonlySet<number>
   used: boolean
 }
 
@@ -400,6 +406,7 @@ interface AttachmentState {
   readonly nonAttachmentParts: WeakMap<object, NonAttachmentPartMeta>
   readonly knownMessages: WeakSet<object>
   readonly rowByMessage: WeakMap<object, OriginalRowRecord>
+  readonly rowsByOrderedSignature: Map<string, RowQueue>
   readonly rowsBySignature: Map<string, RowQueue>
   readonly nonAttachmentByContext: Map<string, Map<string, number>>
 }
@@ -436,6 +443,16 @@ const messageContextKey = (item: Record<string, unknown>): string => {
   }
 }
 
+const pushBucket = (queue: BucketQueue, bucket: AttachmentBucket) => {
+  const node: BucketNode = { bucket, next: undefined }
+  if (queue.tail === undefined) {
+    queue.head = node
+  } else {
+    queue.tail.next = node
+  }
+  queue.tail = node
+}
+
 const indexBucket = (byContextAndImage: Map<string, Map<string, BucketQueue>>, bucket: AttachmentBucket) => {
   let byImage = byContextAndImage.get(bucket.contextKey)
   if (byImage === undefined) {
@@ -445,10 +462,43 @@ const indexBucket = (byContextAndImage: Map<string, Map<string, BucketQueue>>, b
   for (const key of bucket.counts.keys()) {
     let queue = byImage.get(key)
     if (queue === undefined) {
-      queue = { items: [], head: 0 }
+      queue = { head: undefined, tail: undefined }
       byImage.set(key, queue)
     }
-    queue.items.push(bucket)
+    pushBucket(queue, bucket)
+  }
+}
+
+const orderedRowSignature = (item: Record<string, unknown>): string | undefined => {
+  if (!Array.isArray(item.content)) {
+    return undefined
+  }
+  let hasImage = false
+  const parts = item.content.map((part) => {
+    const key = imageKey(part)
+    if (key !== undefined) {
+      hasImage = true
+      return { kind: "image", key }
+    }
+    return { kind: "other", part }
+  })
+  if (!hasImage) {
+    return undefined
+  }
+  try {
+    return canonicalJson({
+      role: item.role,
+      parts,
+      ...(item.role === "tool"
+        ? {
+            tool_call_id: item.tool_call_id ?? null,
+            name: item.name ?? null,
+            tool_status: item.tool_status ?? null,
+          }
+        : {}),
+    })
+  } catch {
+    return undefined
   }
 }
 
@@ -517,11 +567,12 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   }
   const counts = new Map<string, number>()
   const nonAttachImageKeys = new Map<string, number>()
+  const nonAttachIndices = new Set<number>()
   const allImageKeys = new Map<string, number>()
   let total = 0
   const contextKey = messageContextKey(message)
   const bucket: AttachmentBucket = { contextKey, counts, total: 0 }
-  for (const part of message.content) {
+  for (const [partIndex, part] of message.content.entries()) {
     if (!Predicate.isObject(part)) {
       continue
     }
@@ -531,6 +582,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
       if (key !== undefined) {
         addCount(nonAttachImageKeys, key)
         addCount(allImageKeys, key)
+        nonAttachIndices.add(partIndex)
       }
       continue
     }
@@ -556,8 +608,12 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
       : undefined
   const rowBucket = total > 0 ? bucket : undefined
   if (rowBucket !== undefined || nonAttach !== undefined) {
-    const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, used: false }
+    const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, nonAttachIndices, used: false }
     state.rowByMessage.set(msgOrigin, record)
+    const orderedSig = orderedRowSignature(message)
+    if (orderedSig !== undefined) {
+      indexRow(state.rowsByOrderedSignature, orderedSig, record)
+    }
     const sig = rowSignature(contextKey, allImageKeys)
     if (sig !== undefined) {
       indexRow(state.rowsBySignature, sig, record)
@@ -574,6 +630,7 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
     nonAttachmentParts: new WeakMap(),
     knownMessages: new WeakSet(),
     rowByMessage: new WeakMap(),
+    rowsByOrderedSignature: new Map(),
     rowsBySignature: new Map(),
     nonAttachmentByContext: new Map(),
   }
@@ -583,15 +640,17 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
   return state
 }
 
-const nextBucket = (queue: BucketQueue, key: string) => {
-  while (queue.head < queue.items.length) {
-    const candidate = queue.items[queue.head]
-    if (candidate !== undefined && candidate.total > 0 && (candidate.counts.get(key) ?? 0) > 0) {
-      return candidate
-    }
-    queue.head += 1
+const isLiveBucket = (bucket: AttachmentBucket, key: string): boolean =>
+  bucket.total > 0 && (bucket.counts.get(key) ?? 0) > 0
+
+const liveHead = (queue: BucketQueue, key: string): BucketNode | undefined => {
+  while (queue.head !== undefined && !isLiveBucket(queue.head.bucket, key)) {
+    queue.head = queue.head.next
   }
-  return undefined
+  if (queue.head === undefined) {
+    queue.tail = undefined
+  }
+  return queue.head
 }
 
 const MAX_BUCKET_SCAN = 32
@@ -638,24 +697,33 @@ const findBucket = (
   unhandled: ReadonlyMap<string, number>,
   totalUnhandled: number,
 ): { readonly fitting: AttachmentBucket | undefined; readonly fallback: AttachmentBucket | undefined } => {
-  const head = nextBucket(queue, key)
+  const head = liveHead(queue, key)
   if (head === undefined) {
     return { fitting: undefined, fallback: undefined }
   }
-  if (bucketFits(head, unhandled, totalUnhandled)) {
-    return { fitting: head, fallback: head }
+  if (bucketFits(head.bucket, unhandled, totalUnhandled)) {
+    return { fitting: head.bucket, fallback: head.bucket }
   }
+  let prev = head
+  let node = head.next
   let live = 0
-  for (let index = queue.head + 1; index < queue.items.length && live < MAX_BUCKET_SCAN; index += 1) {
-    const candidate = queue.items[index]
-    if (candidate !== undefined && candidate.total > 0 && (candidate.counts.get(key) ?? 0) > 0) {
-      live += 1
-      if (bucketFits(candidate, unhandled, totalUnhandled)) {
-        return { fitting: candidate, fallback: head }
+  while (node !== undefined && live < MAX_BUCKET_SCAN) {
+    if (!isLiveBucket(node.bucket, key)) {
+      prev.next = node.next
+      if (node === queue.tail) {
+        queue.tail = prev
       }
+      node = prev.next
+      continue
     }
+    live += 1
+    if (bucketFits(node.bucket, unhandled, totalUnhandled)) {
+      return { fitting: node.bucket, fallback: head.bucket }
+    }
+    prev = node
+    node = node.next
   }
-  return { fitting: undefined, fallback: head }
+  return { fitting: undefined, fallback: head.bucket }
 }
 
 const pickContextBucket = (
@@ -795,6 +863,82 @@ const rowImageCounts = (
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   return hasUnhandled ? counts : undefined
+}
+
+const hasUnhandledImage = (
+  msgIndex: number,
+  content: readonly unknown[],
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+): boolean => {
+  for (const [partIndex, part] of content.entries()) {
+    if (!isHandled(msgIndex, partIndex) && imageKey(part) !== undefined) {
+      return true
+    }
+  }
+  return false
+}
+
+const protectOrderedNonAttachments = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  record: OriginalRowRecord,
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+  protectOnly: (msgIndex: number, partIndex: number) => void,
+) => {
+  if (record.nonAttach === undefined) {
+    return
+  }
+  for (const partIndex of record.nonAttachIndices) {
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(matContent[partIndex])
+    if (key !== undefined && (record.nonAttach.counts.get(key) ?? 0) > 0) {
+      decrement(record.nonAttach.counts, key)
+      decrement(record.nonAttach.contextCounts, key)
+      protectOnly(msgIndex, partIndex)
+    }
+  }
+  retireNonAttachments(record.nonAttach)
+}
+
+const matchByOrderedRow = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  state: AttachmentState,
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+  protectOnly: (msgIndex: number, partIndex: number) => void,
+  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+) => {
+  if (state.rowsByOrderedSignature.size === 0) {
+    return
+  }
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    if (
+      !Predicate.isObject(matItem) ||
+      (matItem.role !== "user" && matItem.role !== "tool") ||
+      !Array.isArray(matItem.content)
+    ) {
+      continue
+    }
+    const origItem = ownValue(returned, msgIndex)
+    if (Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))) {
+      continue
+    }
+    if (!hasUnhandledImage(msgIndex, matItem.content, isHandled)) {
+      continue
+    }
+    const sig = orderedRowSignature(matItem)
+    const queue = sig === undefined ? undefined : state.rowsByOrderedSignature.get(sig)
+    const record = queue === undefined ? undefined : nextRow(queue)
+    if (record === undefined) {
+      continue
+    }
+    protectOrderedNonAttachments(msgIndex, matItem.content, record, isHandled, protectOnly)
+    if (record.bucket !== undefined && record.bucket.total > 0) {
+      consumeBucket(msgIndex, matItem.content, record.bucket, state, isHandled, mark)
+    }
+  }
 }
 
 const matchByExactRow = (
@@ -1046,6 +1190,8 @@ const capturedAttachments = (
   protectKnownMessageNonAttachments(returned, materialized, state, isHandled, protectOnly)
   // Pass 1.25: match surviving message objects before falling back to cloned context.
   matchByMessageIdentity(returned, materialized, state, isHandled, mark)
+  // Pass 1.35: match exact deep-cloned rows with identical part order before multiset row fallback.
+  matchByOrderedRow(returned, materialized, state, isHandled, protectOnly, mark)
   // Pass 1.4: match exact deep-cloned rows by caption + complete image multiset before falling back to partial context.
   matchByExactRow(returned, materialized, state, isHandled, protectOnly, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
