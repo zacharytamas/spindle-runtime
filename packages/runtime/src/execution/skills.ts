@@ -1,8 +1,10 @@
 import type { SkillFileInput, SkillsNamespace } from "@standardagents/spec"
 import { Array as Arr, Context, Effect, Predicate } from "effect"
 import * as Skill from "effect/ai/Skill"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { InvalidArguments, invalid, loneSurrogate } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
+import { RunStore } from "#runtime/store/RunStore.ts"
 import { principalOf, SkillStore } from "#runtime/store/SkillStore.ts"
 import type { Pack } from "#runtime/store/SkillStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
@@ -117,27 +119,44 @@ interface SkillBridge {
   readonly read: <A, E>(effect: Effect.Effect<A, E, Stores>) => Promise<A>
 }
 
-// Rules 15 to 18: the thread's owner names the library. Reads find nothing rather than throw, and writes are fenced on
-// the thread and screened against its holder's secrets inside their transaction.
+// Rule 18 and subagents rule C43: what a read returns is redacted with the crossing's full set, read after the data, so
+// a value classified after the skill was installed does not cross back. Outside a crossing the set is empty.
+const screened = <A, E>(origin: WriteOrigin, effect: Effect.Effect<A, E, Stores>) =>
+  Effect.flatMap(effect, (found) =>
+    Effect.map(
+      RunStore.use((runs) => runs.fullSet(origin)),
+      (full) => {
+        const redact = redactor(full)
+        return mapStrings(found, redact, redact)
+      },
+    ),
+  )
+
+// Rules 15 to 18: the thread's owner names the library. Reads find nothing rather than throw, and each passes the gate
+// and the screen, even with nothing to find. Writes are fenced on the thread and screened against its holder's secrets
+// inside their transaction.
 export const skillMethods = (state: SkillContext, { check, origin, run, read }: SkillBridge): SkillsNamespace => {
   const store = Context.get(state.services, SkillStore)
   const principal = principalOf(state.thread.owner)
   const guard = { threadId: state.thread.id, origin, secrets: state.secrets.values }
+  const reading = <A, E>(effect: Effect.Effect<A, E, Stores>) => read(screened(origin, effect))
   return {
     list: async (options) => {
       check()
-      return read(store.list(principal, Predicate.isObject(options) && options.includeDisabled === true))
+      return reading(store.list(principal, Predicate.isObject(options) && options.includeDisabled === true))
     },
     get: async (name) => {
       check()
-      return typeof name === "string" ? read(store.get(principal, name)) : null
+      return reading(typeof name === "string" ? store.get(principal, name) : Effect.succeed(null))
     },
     readFile: async (name, path) => {
       check()
       const normalized = typeof path === "string" ? normalizePath(path) : undefined
-      return typeof name === "string" && normalized !== undefined
-        ? read(store.readFile(principal, name, normalized))
-        : null
+      return reading(
+        typeof name === "string" && normalized !== undefined
+          ? store.readFile(principal, name, normalized)
+          : Effect.succeed(null),
+      )
     },
     install: async (files) => {
       check()
