@@ -2389,6 +2389,54 @@
     "text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
   },
   {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.list(options?)` | `Promise<SkillMetadata[]>` | Installed skills (enabled only unless `includeDisabled`) |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.get(name)` | `Promise<{ metadata, skillMd } \\| null>` | A skill's metadata + SKILL.md source |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.readFile(name, path)` | `Promise<string \\| null>` | One bundled file's text |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.install(files)` | `Promise<SkillMetadata>` | Install/replace a skill; requires mutation authorization |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.setEnabled(name, enabled)` | `Promise<boolean>` | Enable/disable a skill; requires mutation authorization |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.2 Methods",
+    "level": "MUST",
+    "text": "| `skills.remove(name)` | `Promise<boolean>` | Uninstall a skill; requires mutation authorization |"
+  },
+  {
+    "page": "specification:threads",
+    "section": "7.4 Agent Skills",
+    "level": "MUST",
+    "text": "`state.skills` exposes the calling thread owner's Agent Skills library plus any administrator-reviewed skills explicitly shared by the runtime."
+  },
+  {
+    "page": "specification:threads",
+    "section": "7.4 Agent Skills",
+    "level": "MUST",
+    "text": "Skills follow the [Agent Skills](https://agentskills.io) standard: a folder whose root `SKILL.md` opens with YAML frontmatter carrying a required `name` (lowercase kebab-case, ≤64 chars) and `description` (≤1024 chars), optionally accompanied by scripts, references, and assets."
+  },
+  {
     "page": "specification:threads/code-execution",
     "section": "2.2 CodeExecution Handle",
     "level": "MUST",

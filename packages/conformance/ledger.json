@@ -3249,39 +3249,130 @@
 		"reason": ""
 	},
 	"specification:threads:97affdf6": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > owners see their own library plus shared skills and an ownerless thread sees only local skills",
+			"packages/runtime/test/server/skills.test.ts > serve keeps an owner's disabled tool-installed override out of its prompt and shows the shared skill to the other owner"
+		],
 		"reason": ""
 	},
 	"specification:threads:248c6339": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > a disabled private copy shadows the shared skill until the owner removes it",
+			"packages/runtime/test/server/skills.test.ts > serve keeps an owner's disabled tool-installed override out of its prompt and shows the shared skill to the other owner"
+		],
 		"reason": ""
 	},
 	"specification:threads:9a403618": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-install.test.ts > rejects malformed YAML frontmatter with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects an invalid frontmatter name with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects a whitespace-only description with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects no root SKILL.md with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > a refused replacement preserves the disabled skill and its files",
+			"packages/runtime/test/cli/skills.test.ts > spindle skill manages shared packs by frontmatter name and keeps owner and local copies independent"
+		],
 		"reason": ""
 	},
 	"specification:threads:d689621f": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > a tenant cannot enable, disable or remove a shared-only skill",
+			"packages/runtime/test/server/skills.test.ts > prefixed admin skills routes authenticate every verb before accessing skill rows",
+			"packages/runtime/test/server/skills.test.ts > an admin can install, list, disable, enable and remove shared skills under a custom prefix",
+			"packages/runtime/test/execution/relayed-skill.test.ts > a relayed install admitted before the tool returns cannot commit after the handle expires",
+			"packages/runtime/test/server/skills.test.ts > serve keeps an owner's disabled tool-installed override out of its prompt and shows the shared skill to the other owner"
+		],
 		"reason": ""
 	},
 	"specification:threads:8d2240d5": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > the provider sees only enabled names and escaped descriptions, with sources loaded on demand"
+		],
 		"reason": ""
 	},
 	"specification:threads:7c4efcef": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > the provider sees only enabled names and escaped descriptions, with sources loaded on demand",
+			"packages/runtime/test/store/skills.test.ts > the registered skill library leaves the rendered prompt intact when every visible skill is disabled",
+			"packages/runtime/test/server/skills.test.ts > serve keeps an owner's disabled tool-installed override out of its prompt and shows the shared skill to the other owner"
+		],
+		"reason": ""
+	},
+	"specification:threads:63264072": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > a disabled private copy shadows the shared skill until the owner removes it"
+		],
+		"reason": ""
+	},
+	"specification:threads:e4d12f22": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > the provider sees only enabled names and escaped descriptions, with sources loaded on demand"
+		],
+		"reason": ""
+	},
+	"specification:threads:fa7209eb": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > the provider sees only enabled names and escaped descriptions, with sources loaded on demand"
+		],
+		"reason": ""
+	},
+	"specification:threads:fbd93dbf": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-install.test.ts > a refused replacement preserves the disabled skill and its files"
+		],
+		"reason": ""
+	},
+	"specification:threads:ae987975": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > a disabled private copy shadows the shared skill until the owner removes it",
+			"packages/runtime/test/execution/skill-library.test.ts > a tenant cannot enable, disable or remove a shared-only skill"
+		],
+		"reason": ""
+	},
+	"specification:threads:ed6e0d10": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > a disabled private copy shadows the shared skill until the owner removes it"
+		],
+		"reason": ""
+	},
+	"specification:threads:16b62156": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-library.test.ts > owners see their own library plus shared skills and an ownerless thread sees only local skills"
+		],
+		"reason": ""
+	},
+	"specification:threads:d5c27e9f": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/skill-install.test.ts > rejects an invalid frontmatter name with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects no root SKILL.md with InvalidArguments"
+		],
 		"reason": ""
 	},
 	"specification:threads:e674679a": {
@@ -3396,7 +3487,7 @@
 		"reason": ""
 	},
 	"specification:threads:a22d57c1": {
-		"status": "partial",
+		"status": "covered",
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/execution/thread-state.test.ts > ThreadState > returns the documented empty values on an unused root thread",
@@ -3404,9 +3495,10 @@
 			"packages/runtime/test/execution/thread-files.test.ts > Thread files at rest > rules 7–9: missing reads are empty; listings contain direct children in code-point order",
 			"packages/runtime/test/execution/thread-files.test.ts > Thread file streams at rest > rule 10: missing streams return null and a small file yields one final chunk",
 			"packages/runtime/test/execution/thread-files.test.ts > Thread file ownership > rules 7, 9, 15–17; failure 10: the same path in two threads has isolated bytes, listings, searches and stats",
-			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > returns empty arrays for an empty schedule and for an unmatched name"
+			"packages/runtime/test/execution/scheduled-api.test.ts > scheduled effect admission > returns empty arrays for an empty schedule and for an unmatched name",
+			"packages/runtime/test/execution/skill-library.test.ts > missing skills and files return empty results, and missing mutations return false"
 		],
-		"reason": "Message, thread, value, registry, file, and effect schedule lookups return their empty values: readFile, statFile and readFileStream return null, readdirFile returns no entries for a missing path, findFiles and grepFiles return empty results when nothing matches, and getScheduledEffects returns an empty array. Missing skills (M7) reject until that service exists."
+		"reason": ""
 	},
 	"specification:threads:28e54701": {
 		"status": "covered",
