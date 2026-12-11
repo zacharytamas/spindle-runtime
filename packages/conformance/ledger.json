@@ -5543,7 +5543,10 @@
 			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > reports failure and cancels the peer on writable abort",
 			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > passes opaque fields to the host and returns its refusal without a stream",
 			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host",
-			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > times out a pending open and disposes the late stream once"
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > times out a pending open and disposes the late stream once",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > settles ok after a half-close and an empty remote EOF with no read after it",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream aborts and writes in flight > settles at once on an abort during a blocked write and fails that write",
+			"packages/runtime/test/execution/runtime-stream-admission.test.ts > runtime stream open deadlines > times out a host that answers after the deadline without yielding"
 		],
 		"reason": ""
 	},
@@ -5603,7 +5606,10 @@
 		"tests": [
 			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > settles concurrent closes once with the first reason",
 			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > reports a failed final write after remote EOF",
-			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close"
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > settles a host readable error while both locks are idle and unlinks the owner",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > delivers the final chunk and settles ok with no read after it",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream aborts and writes in flight > never settles ok when the half-close after remote EOF is aborted"
 		],
 		"reason": ""
 	},
