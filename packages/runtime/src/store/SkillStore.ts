@@ -73,10 +73,11 @@ const queries = ({ sql, selectRun, fence }: Database) => {
   const visible = (p: Principal) =>
     sql`((${own(p)}) OR (${Number(p.scope === "owner")} = 1 AND scope = 'shared'
       AND name NOT IN (SELECT name FROM skills WHERE ${own(p)})))`
-  const rows = (p: Principal, name?: string) =>
+  const rows = (p: Principal, name?: string, scope: "visible" | "own" = "visible") =>
     sql<Row>`SELECT id, name, ${sql.literal(textColumn("description"))}, ${sql.literal(textColumn("version"))},
       enabled, updated_at, (SELECT json_group_array(path) FROM skill_files WHERE skill_id = skills.id) AS files
-      FROM skills WHERE ${visible(p)} ${name === undefined ? sql`` : sql`AND name = ${name}`} ORDER BY name`
+      FROM skills WHERE ${scope === "own" ? own(p) : visible(p)} ${name === undefined ? sql`` : sql`AND name = ${name}`}
+      ORDER BY name`
   const ownId = (p: Principal, name: string) =>
     Effect.map(sql<{ id: string }>`SELECT id FROM skills WHERE ${own(p)} AND name = ${name}`, ([row]) => row?.id)
   const fileOf = (skillId: string, path: string) =>
@@ -114,6 +115,8 @@ const reads = ({ sql, rows, fileOf }: Queries) => ({
     Effect.map(rows(p), (found) => found.filter((row) => includeDisabled || row.enabled === 1).map(metadataOf)).pipe(
       unyielding,
     ),
+  // Rule 17: one library as an administrator sees it, disabled skills included and the shared ones an owner reads not.
+  listOwn: (p: Principal) => Effect.map(rows(p, undefined, "own"), (found) => found.map(metadataOf)).pipe(unyielding),
   get: (p: Principal, name: string) =>
     Effect.gen(function* () {
       const [row] = yield* rows(p, name)

@@ -103,7 +103,7 @@ const installCommand = Command.make(
 
 const listCommand = Command.make("list", libraryFlags, (flags) =>
   withLibrary(flags, (skills, principal) =>
-    Effect.flatMap(skills.list(principal, true), (listed) =>
+    Effect.flatMap(skills.listOwn(principal), (listed) =>
       Effect.forEach(
         listed,
         (skill) => Console.log(`${skill.name}\t${skill.enabled ? "enabled" : "disabled"}\t${skill.description}`),
@@ -111,7 +111,7 @@ const listCommand = Command.make("list", libraryFlags, (flags) =>
       ),
     ),
   ),
-).pipe(Command.withDescription("List the skills a library holds, disabled ones included"))
+).pipe(Command.withDescription("List the skills the library itself holds, disabled ones included"))
 
 const nameArgs = { ...libraryFlags, name: Argument.String("name").pipe(Argument.withDescription("The skill's name")) }
 

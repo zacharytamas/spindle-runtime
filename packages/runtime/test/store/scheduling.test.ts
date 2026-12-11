@@ -222,6 +222,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
       },
       "spindle/SkillStore": {
         list: skills.list(shared, true),
+        listOwn: skills.listOwn(shared),
         get: skills.get(shared, "guide"),
         readFile: skills.readFile(shared, "guide", "SKILL.md"),
         install: skills.install(shared, {

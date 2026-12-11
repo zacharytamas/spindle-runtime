@@ -30,6 +30,12 @@ it.live(
         yield* run("install", dir, ...scope)
         expect(yield* run("list", ...scope)).toContain(name)
       }
+      const sharedOnly = f.at("shared-only")
+      yield* fs.makeDirectory(sharedOnly)
+      yield* fs.writeFileString(`${sharedOnly}/SKILL.md`, pack("handbook")[0].content)
+      yield* run("install", sharedOnly, "--shared")
+      expect(yield* run("list", "--shared")).toContain("handbook")
+      expect(yield* run("list", "--owner", "key:alice")).not.toContain("handbook")
       const cliThread = yield* seed(f)
       const localList = Effect.gen(function* () {
         const { skills } = yield* stateAtRest(cliThread)
