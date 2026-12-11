@@ -147,8 +147,11 @@ it.effect("missing transfers name every absent value and leave the whole subtree
 )
 
 // M7-3b fix round 1, finding 2: a manual create redacts its transfers by name, so a short one is redacted too.
-for (const value of [token, "us"]) {
-  it.effect(`ordinary create fields redact transferred text ${value} while the child keeps its verbatim row`, () =>
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`ordinary create fields redact transferred text while the child keeps its verbatim row${shortly}`, () =>
     withDatabaseFile((filename) => {
       const { setup } = treeSetup(
         {},
@@ -946,8 +949,11 @@ it.effect("a fresh relayed read learns rotated marked text in the caller's live 
 })
 
 // M7-3b fix round 1, finding 1: a short transferred value keeps its name in the transaction's classification.
-for (const value of [token, "us"]) {
-  it.effect(`upward writes classify a marked text row ${value} added after the sending handle opened`, () => {
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`upward writes classify a marked text row added after the sending handle opened${shortly}`, () => {
     const env = upwardSetup([])
     return Effect.gen(function* () {
       const parent = yield* env.park
@@ -968,8 +974,11 @@ for (const value of [token, "us"]) {
   })
 }
 
-for (const value of [token, "us"]) {
-  it.effect(`a fresh connection repairing a wait treats the parent's transferred text ${value} as secret`, () =>
+for (const [value, shortly] of [
+  [token, ""],
+  ["us", ", for a short value"],
+] as const) {
+  it.effect(`a fresh connection repairing a wait treats the parent's transferred text as secret${shortly}`, () =>
     withDatabaseFile((filename) =>
       Effect.gen(function* () {
         const parent = yield* Effect.gen(function* () {

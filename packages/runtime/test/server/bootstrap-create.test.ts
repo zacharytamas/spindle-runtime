@@ -597,7 +597,7 @@ describe("bootstrap deeper values", () => {
   // child too. Only the long one is distinctive enough to search the whole file for.
   for (const short of [false, true]) {
     it.live(
-      `redacts a deeper edge's posted ${short ? "short" : "long"} value from the direct child's rows and transfers it at that edge alone`,
+      `redacts a deeper edge's posted value from the direct child's rows and transfers it at that edge alone${short ? ", for a short value" : ""}`,
       () =>
         withDatabaseFile((db) => {
           const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
