@@ -1335,6 +1335,7 @@ interface ContextRowCandidate {
   readonly content: readonly unknown[]
   readonly contextKey: string
   readonly isKnown: boolean
+  readonly hasOwnBucket: boolean
   readonly byPart: Map<string, BucketQueue> | undefined
   readonly byImage: Map<string, BucketQueue>
   bucket: AttachmentBucket | undefined
@@ -1358,9 +1359,6 @@ const collectContextCandidates = (
     }
     const origItem = ownValue(returned, msgIndex)
     const msgOrigin = Predicate.isObject(origItem) ? originOf(origItem) : undefined
-    if (msgOrigin !== undefined && state.messageBucket.has(msgOrigin)) {
-      continue
-    }
     const contextKey = messageContextKey(matItem)
     const byImage = state.byContextAndImage.get(contextKey)
     if (byImage === undefined) {
@@ -1371,6 +1369,7 @@ const collectContextCandidates = (
       content: matItem.content,
       contextKey,
       isKnown: msgOrigin !== undefined && state.knownMessages.has(msgOrigin),
+      hasOwnBucket: msgOrigin !== undefined && state.messageBucket.has(msgOrigin),
       byPart: state.byContextAndPart.get(contextKey),
       byImage,
       bucket: undefined,
@@ -1387,7 +1386,7 @@ const matchContextExact = (
   stats?: ProvenanceStats,
 ) => {
   for (const candidate of candidates) {
-    if (candidate.byPart === undefined) {
+    if (candidate.hasOwnBucket || candidate.byPart === undefined) {
       continue
     }
     const ctxPartCounts = candidate.isKnown ? undefined : state.nonAttachmentPartsByContext.get(candidate.contextKey)
@@ -1423,6 +1422,71 @@ const sharedSkippedFor = (
   return skipped
 }
 
+const hasExactRemaining = (
+  state: AttachmentState,
+  key: string | undefined,
+  partKey: string | undefined,
+): key is string =>
+  key !== undefined &&
+  partKey !== undefined &&
+  (state.remaining.get(key) ?? 0) > 0 &&
+  (state.remainingParts.get(partKey) ?? 0) > 0
+
+const consumeContextExactOverflow = (
+  candidate: ContextRowCandidate,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  ctxPartCounts: Map<string, number> | undefined,
+  skipped: Map<string, number> | undefined,
+  stats?: ProvenanceStats,
+) => {
+  for (const [partIndex, part] of candidate.content.entries()) {
+    if (isHandled(candidate.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    const partKey = imagePartKey(part)
+    if (!hasExactRemaining(state, key, partKey) || partKey === undefined) {
+      continue
+    }
+    const queue = candidate.byPart?.get(partKey)
+    if (queue === undefined || shouldSkipContextPart(ctxPartCounts, skipped, partKey)) {
+      continue
+    }
+    const head = liveHead(queue, partKey, true, stats)
+    if (head === undefined) {
+      continue
+    }
+    mark(candidate.msgIndex, partIndex, key, partKey, head.bucket)
+    if (
+      head.bucket.total > 0 &&
+      !candidate.hasOwnBucket &&
+      (candidate.bucket === undefined || candidate.bucket.total <= 0)
+    ) {
+      candidate.bucket = head.bucket
+    }
+  }
+}
+
+const matchContextExactOverflow = (
+  candidates: readonly ContextRowCandidate[],
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  stats?: ProvenanceStats,
+) => {
+  const skippedByContext = new Map<string, Map<string, number>>()
+  for (const candidate of candidates) {
+    if (candidate.byPart === undefined || state.remainingParts.size === 0 || state.remaining.size === 0) {
+      continue
+    }
+    const ctxPartCounts = state.nonAttachmentPartsByContext.get(candidate.contextKey)
+    const skipped = sharedSkippedFor(skippedByContext, candidate.contextKey, ctxPartCounts)
+    consumeContextExactOverflow(candidate, state, isHandled, mark, ctxPartCounts, skipped, stats)
+  }
+}
+
 const matchContextByPayload = (
   candidates: readonly ContextRowCandidate[],
   state: AttachmentState,
@@ -1432,7 +1496,7 @@ const matchContextByPayload = (
 ) => {
   const skippedByContext = new Map<string, Map<string, number>>()
   for (const candidate of candidates) {
-    if (candidate.bucket !== undefined && candidate.bucket.total <= 0) {
+    if (candidate.hasOwnBucket || (candidate.bucket !== undefined && candidate.bucket.total <= 0)) {
       continue
     }
     const ctxCounts = candidate.isKnown ? undefined : state.nonAttachmentByContext.get(candidate.contextKey)
@@ -1473,6 +1537,7 @@ const matchByMessageContext = (
     return
   }
   matchContextExact(candidates, state, isHandled, mark, stats)
+  matchContextExactOverflow(candidates, state, isHandled, mark, stats)
   matchContextByPayload(candidates, state, isHandled, mark, stats)
 }
 
