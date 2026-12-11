@@ -302,12 +302,15 @@ export const mapStrings = <A>(
 }
 
 // M4-5 fix rounds 1 to 3, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set
-// itself whatever its length. Only the echo its position allows is exempt from the exact match.
+// itself whatever its length. Only the echo its position allows is exempt from the exact match. M7-3b fix round 1,
+// finding 4: or a text that rule 19 redacts, which the same echo exempts.
 export const classifiedText = (secrets: ReadonlySet<string>) => {
   const patterns = secretPatterns(secrets)
+  const short = shortRules(secrets)
   return (text: string, echoed?: Pick<ReadonlySet<string>, "has">) =>
-    (secrets.has(text) && text.trim() !== "" && echoed?.has(text) !== true) ||
-    someIndex(patterns, (pattern) => text.includes(pattern))
+    someIndex(patterns, (pattern) => text.includes(pattern)) ||
+    (echoed?.has(text) !== true &&
+      ((secrets.has(text) && text.trim() !== "") || (short !== undefined && redactShort(short, text) !== text)))
 }
 
 // True when any of the texts, or any string or key inside the plain value, contains a value of the set.

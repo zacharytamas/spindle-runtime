@@ -3,12 +3,14 @@ import { defineAgent, defineTool } from "@standardagents/spec"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { attempt, ok } from "#conformance/scenarios/harness.ts"
+import { ScriptedDecisionProvider } from "#conformance/ScriptedDecisionProvider.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
 import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { learnRow, newSecrets } from "#runtime/execution/env.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { answer, optionsFor } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { pack } from "#runtime/test/execution/skill-fixtures.ts"
 import { childHandle, results, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
@@ -242,4 +244,16 @@ it.effect("a relayed install refuses a short value its target received after the
     expect.soft(status).toBe("SecretInValue")
     expect.soft(yield* sql`SELECT name FROM skills`).toEqual([])
   }).pipe(Effect.provide(treeSetup().layer)),
+)
+
+// M7-3b fix round 1, finding 4: a decision receipt is screened with rule 19 too, so a short transferred token refuses it.
+it.effect("a decision receipt that mentions a short transferred value is refused", () =>
+  Effect.gen(function* () {
+    const { child } = yield* createFamily
+    const state = yield* stateAtRest(child)
+    const provider = new ScriptedDecisionProvider([{ ...answer(), metadata: { note: "processed in us." } }])
+    const outcome = yield* Effect.promise(() => attempt(() => state.decide(optionsFor(provider.factory))))
+    expect(outcome).toBe("SecretInValue")
+    expect(provider.requests).toHaveLength(1)
+  }).pipe(Effect.provide(makeLayer({ ...transferSetup({ REGION: "us" }), provider: new ScriptedProvider([]) }))),
 )
