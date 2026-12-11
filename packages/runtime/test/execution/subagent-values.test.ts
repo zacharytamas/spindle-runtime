@@ -675,6 +675,9 @@ for (const kind of ["nested", "handoff"] as const) {
 }
 
 const publicSuffix = "us 1 🪶🪶🪶🪶         end"
+// M7 design note rule 19: the transferred us and the four feathers are redacted as tokens. The 1 no row transfers and the
+// blank row's spaces stay.
+const redactedSuffix = "[redacted] 1 [redacted]         end"
 const history = defineHook({
   id: "history",
   hook: "prefilter_llm_history",
@@ -722,10 +725,10 @@ it.effect("stored results, final provider requests and observed requests redact 
     expect(raw).toStrictEqual([[token, "text"]])
     expect.soft(provider.requests).toHaveLength(2)
     expect.soft(observed).toHaveLength(2)
-    expect.soft((yield* results(id))[0]?.content).toBe(`tool [redacted] ${publicSuffix} hook [redacted]`)
+    expect.soft((yield* results(id))[0]?.content).toBe(`tool [redacted] ${redactedSuffix} hook [redacted]`)
     for (const data of [provider.requests, observed]) {
-      expect.soft(JSON.stringify(data[1])).toContain(`tool [redacted] ${publicSuffix} hook [redacted]`)
-      expect.soft(JSON.stringify(data[1])).toContain(`history [redacted] ${publicSuffix}`)
+      expect.soft(JSON.stringify(data[1])).toContain(`tool [redacted] ${redactedSuffix} hook [redacted]`)
+      expect.soft(JSON.stringify(data[1])).toContain(`history [redacted] ${redactedSuffix}`)
       expect.soft(JSON.stringify(data)).not.toContain(token)
     }
   }).pipe(
