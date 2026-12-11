@@ -2932,7 +2932,12 @@
 			"packages/runtime/test/execution/short-transfers.test.ts > a second transferred name for a known value refreshes an already used chunk screen",
 			"packages/runtime/test/execution/short-transfers.test.ts > a short transfer in a skill file's path refuses installation with SecretInValue",
 			"packages/runtime/test/execution/short-transfers.test.ts > a short transfer in a skill file's content refuses installation with SecretInValue",
-			"packages/runtime/test/server/live-short-transfers.test.ts > a child's live WebSocket and stored tool result redact both short transfers and preserve because"
+			"packages/runtime/test/server/live-short-transfers.test.ts > a child's live WebSocket and stored tool result redact both short transfers and preserve because",
+			"packages/runtime/test/execution/subagent-values.test.ts > upward writes classify a marked text row added after the sending handle opened, for a short value",
+			"packages/runtime/test/execution/subagent-values.test.ts > a fresh connection repairing a wait treats the parent's transferred text as secret, for a short value",
+			"packages/runtime/test/execution/short-transfers.test.ts > a relayed install refuses a short value its target received after the handle opened",
+			"packages/runtime/test/execution/short-transfers.test.ts > a decision receipt that mentions a short transferred value is refused",
+			"packages/runtime/test/server/live-redaction.test.ts > live frame redaction > rescreens buffered chunk text against a short transferred row that rotates while the socket opens"
 		],
 		"reason": ""
 	},
@@ -2948,7 +2953,10 @@
 			"packages/runtime/test/execution/short-transfers.test.ts > only the designated child name and description show their short transferred values",
 			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens FLAG=x in tool output and requests",
 			"packages/runtime/test/execution/short-transfers.test.ts > reopening the child's sealed classifications screens KEY=sk1 in tool output and requests",
-			"packages/runtime/test/execution/short-transfers.test.ts > redacts short name assignments and token mentions while preserving surrounding prose"
+			"packages/runtime/test/execution/short-transfers.test.ts > redacts short name assignments and token mentions while preserving surrounding prose",
+			"packages/runtime/test/execution/subagent-values.test.ts > ordinary create fields redact transferred text while the child keeps its verbatim row, for a short value",
+			"packages/runtime/test/server/bootstrap-create.test.ts > bootstrap deeper values > redacts a deeper edge's posted value from the direct child's rows and transfers it at that edge alone, for a short value",
+			"packages/runtime/test/execution/short-transfers.test.ts > a designated child name shows a transferred short value that a root's own row of another name shares"
 		],
 		"reason": ""
 	},
