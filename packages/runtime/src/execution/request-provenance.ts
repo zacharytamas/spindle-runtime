@@ -2044,6 +2044,7 @@ const protectMatchedBucketNonAttachments = (
     isHandled,
     protectOnly,
   )
+  protectDeferredExactCandidateBuckets(candidates, identityBuckets, isHandled, protectOnly)
   for (const candidate of candidates) {
     if (candidate.isKnown || candidate.matchedBuckets === undefined || candidate.matchedBuckets.size === 0) {
       continue
@@ -2059,7 +2060,6 @@ const protectMatchedBucketNonAttachments = (
       protectOnly,
     )
   }
-  protectDeferredExactCandidateBuckets(candidates, identityBuckets, isHandled, protectOnly)
 }
 
 const sharedSkippedFor = (
@@ -2161,10 +2161,29 @@ const buildIdentityExactIndex = (identityBuckets: ReadonlySet<AttachmentBucket>)
   return byPart
 }
 
+const hasLiveImageBucket = (byImage: ReadonlyMap<string, BucketQueue> | undefined, key: string): boolean => {
+  if (byImage === undefined) {
+    return false
+  }
+  const queue = byImage.get(key)
+  return queue !== undefined && liveHead(queue, key, false) !== undefined
+}
+
+const hasLiveContextPayloadMatch = (candidate: ContextRowCandidate | undefined, key: string): boolean => {
+  if (candidate === undefined || candidate.hasOwnBucket) {
+    return false
+  }
+  if (candidate.bucket !== undefined) {
+    return candidate.bucket.total > 0 && (candidate.bucket.counts.get(key) ?? 0) > 0
+  }
+  return hasLiveImageBucket(candidate.byImage, key)
+}
+
 const markRowGlobalExactAttachments = (
   msgIndex: number,
   matItem: Record<string, unknown>,
   content: readonly unknown[],
+  candidate: ContextRowCandidate | undefined,
   isKnown: boolean,
   hasContextNonAttach: boolean,
   skippedByContext: Map<string, Map<string, number>>,
@@ -2191,6 +2210,9 @@ const markRowGlobalExactAttachments = (
     }
     const queue = byPart.get(partKey)
     if (queue === undefined) {
+      continue
+    }
+    if (hasLiveContextPayloadMatch(candidate, key)) {
       continue
     }
     if (!isKnown && hasContextNonAttach && !contextResolved) {
@@ -2236,13 +2258,13 @@ const markGlobalExactAttachments = (
       return marked
     }
     if (
-      candidateByMsg.has(msgIndex) ||
       !Predicate.isObject(matItem) ||
       (matItem.role !== "user" && matItem.role !== "tool") ||
       !Array.isArray(matItem.content)
     ) {
       continue
     }
+    const candidate = candidateByMsg.get(msgIndex)
     const origItem = ownValue(returned, msgIndex)
     const isKnown = Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))
     if (
@@ -2250,6 +2272,7 @@ const markGlobalExactAttachments = (
         msgIndex,
         matItem,
         matItem.content,
+        candidate,
         isKnown,
         hasContextNonAttach,
         skippedByContext,
