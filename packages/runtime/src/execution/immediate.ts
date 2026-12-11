@@ -9,7 +9,7 @@ import { agentHooks, countHooks, observeHooks } from "#runtime/execution/hooks.t
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { requireParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { promptSecrets } from "#runtime/execution/prepare-sides.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { redactor, transferMarker } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { descriptionOf } from "#runtime/execution/relationships.ts"
 import { resolveTransfers } from "#runtime/execution/scoped-env.ts"
@@ -155,12 +155,17 @@ const independentOf = Effect.fnUntraced(function* (
   ) {
     exemptAgents.add(parent.creatorAgent)
   }
-  const other = rows.flatMap((row) => (row.name === variable && row.value === found.value ? [] : [row.value]))
+  const other = rows.flatMap((row) =>
+    row.name === variable && row.value === found.value ? [] : [row.value, transferMarker(row.name, row.value)],
+  )
+  // M7 design note rule 19: the promoted pair's own marker is the transfer this field shows. Any other name's is not.
+  const promoted = transferMarker(variable, found.value)
   const historical = [...parent.known].filter(
     (value) =>
-      value !== found.value ||
-      !found.secret ||
-      (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance)),
+      value !== promoted &&
+      (value !== found.value ||
+        !found.secret ||
+        (parent.live !== undefined && hasLearnedOutside(parent.live, variable, value, found.fromInstance))),
   )
   const independent = newSecrets(new Set([...(parent.caller ?? []), ...historical, ...other]), exempt)
   yield* learnRegistrySecrets(independent, exemptAgents)
@@ -183,7 +188,10 @@ const childRows = Effect.fnUntraced(function* (
   }
   const transfers = yield* resolveTransfers(name, declared, scope, secrets, parent.id, at)
   const form = Predicate.isObject(declared.immediate) ? declared.immediate : {}
-  const all = new Set([...secrets.values, ...transfers.map((row) => row.value)])
+  const all = new Set([
+    ...secrets.values,
+    ...transfers.flatMap((row) => [row.value, transferMarker(row.name, row.value)]),
+  ])
   // Fix round 1, F4: a value a bootstrap POST supplied is a credential at any length, never a display value.
   const posted = new Set(parent.gaps?.values.values())
   const promoted = Effect.fnUntraced(function* (variable: string | undefined) {
