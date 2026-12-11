@@ -87,9 +87,30 @@ export const clientRoute = (method: string, pathname: string, prefix: string): C
   return Object.hasOwn(CLIENT, key) ? CLIENT[key as keyof typeof CLIENT] : undefined
 }
 
+// M7 rule 17: the shared skill library, GET and POST {prefix}/admin/skills, and PATCH and DELETE {prefix}/admin/skills/{name}.
+export type SkillsRoute = { readonly kind: "skills" } | { readonly kind: "skill"; readonly name: string }
+
+const skillsRoute = (method: string, pathname: string, prefix: string): AdminRoute | undefined => {
+  const base = `${prefix}/admin/skills`
+  if (pathname === base) {
+    return method === "GET" || method === "POST" ? { kind: "skills" } : undefined
+  }
+  if (!pathname.startsWith(`${base}/`)) {
+    return undefined
+  }
+  const name = decoded(pathname.slice(base.length + 1))
+  if (name === undefined || name === "") {
+    return { kind: "invalid" }
+  }
+  return method === "PATCH" || method === "DELETE" ? { kind: "skill", name } : undefined
+}
+
 // M7 rule 13: the admin cost history, GET {prefix}/admin/threads/{threadId}/model-calls. It lies outside the Client API's
 // thread paths, so section 2's reservation and every thread route stay as they are. It answers the decoded thread id.
-export type AdminRoute = { readonly kind: "invalid" } | { readonly kind: "model_calls"; readonly threadId: string }
+export type AdminRoute =
+  | { readonly kind: "invalid" }
+  | { readonly kind: "model_calls"; readonly threadId: string }
+  | SkillsRoute
 
 export const adminRoute = (
   method: string,
@@ -97,6 +118,10 @@ export const adminRoute = (
   prefix: string,
   target = pathname,
 ): AdminRoute | undefined => {
+  const skills = skillsRoute(method, pathname, prefix)
+  if (skills !== undefined) {
+    return skills
+  }
   const base = `${prefix}/admin/threads/`
   const raw = rawPath(target)
   const inspect = (path: string) => {

@@ -10,6 +10,7 @@ import { fileRead } from "#runtime/server/api/files.ts"
 import { messageDelete, messagesRead } from "#runtime/server/api/messages.ts"
 import { modelCallHistory } from "#runtime/server/api/model-calls.ts"
 import { sendMessage } from "#runtime/server/api/send.ts"
+import { sharedSkills } from "#runtime/server/api/skills.ts"
 import { threadStop } from "#runtime/server/api/stop.ts"
 import { threadCreate, threadRead, threadUpdate } from "#runtime/server/api/thread.ts"
 import { threadList } from "#runtime/server/api/threads.ts"
@@ -21,7 +22,7 @@ import { makeStreams } from "#runtime/server/connections.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
-import type { ClientRoute, DeleteRoute, RuntimeRoute, StreamRoute } from "#runtime/server/routes.ts"
+import type { ClientRoute, DeleteRoute, RuntimeRoute, SkillsRoute, StreamRoute } from "#runtime/server/routes.ts"
 import { adminRoute, clientRoute, dispatch } from "#runtime/server/routes.ts"
 import { prepareStream, runStream, streamCaller } from "#runtime/server/stream.ts"
 import { issueTicket } from "#runtime/server/tickets.ts"
@@ -71,6 +72,8 @@ const REFUSALS = {
   invalid_variables: [400, "Invalid variable values."],
   env_request_conflict: [409, "Variable request can no longer be completed."],
   env_request_expired: [410, "Variable request expired."],
+  // M7 design note rule 17: PATCH or DELETE of a name the shared skill library does not hold.
+  skill_not_found: [404, "Skill not found."],
 } as const
 type Code = keyof typeof REFUSALS
 
@@ -474,9 +477,9 @@ const outside = Effect.fnUntraced(function* (
   return created
 })
 
-// M7 rule 13: billed cost is for an administrator alone. The caller is checked before any thread is read, and every
-// other key gets the same 403 whether the thread exists or not.
-const adminHistory = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest, threadId: string) {
+// M7 rules 13 and 17: billed cost and the shared skill library are for an administrator alone. The caller is checked
+// before any body, thread, or skill is read, and every other key gets the same 403 whether its target exists or not.
+const adminCaller = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
   const caller = yield* callerOf(request.headers.authorization)
   if (caller === null) {
     return yield* new Refused({ code: "unauthenticated" })
@@ -484,11 +487,30 @@ const adminHistory = Effect.fnUntraced(function* (request: HttpServerRequest.Htt
   if (caller.scope !== "admin") {
     return yield* new Refused({ code: "forbidden" })
   }
+})
+
+const adminHistory = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest, threadId: string) {
+  yield* adminCaller(request)
   const thread = yield* liveThread(threadId)
   if (thread.deletingAt !== null) {
     return yield* new Refused({ code: "thread_not_found" })
   }
   return yield* modelCallHistory(threadId)
+})
+
+const adminSkills = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  url: URL,
+  route: SkillsRoute,
+  maxBody: number,
+  deadline: bigint,
+) {
+  yield* adminCaller(request)
+  const bytes = yield* beforeDeadline(intake(request, maxBody), deadline)
+  if (Option.isNone(bytes)) {
+    return yield* new Refused({ code: "body_timeout" })
+  }
+  return yield* sharedSkills(request.method, route, url.searchParams, bytes.value)
 })
 
 const answered = (code: Code, missing?: readonly string[]) => Effect.succeed(refusal(code, missing))
@@ -509,7 +531,9 @@ export const requestApp = (options: RequestOptions = {}) => {
     const deadline = (yield* Clock.monotonicTimeNanos) + timeout
     const found = yield* locate(request, prefix)
     if ("admin" in found) {
-      return yield* adminHistory(request, found.admin.threadId)
+      return yield* found.admin.kind === "model_calls"
+        ? adminHistory(request, found.admin.threadId)
+        : adminSkills(request, found.url, found.admin, maxBody, deadline)
     }
     if (found.client !== undefined) {
       return yield* outside(request, found.url, found.client, maxBody, deadline, streams, prefix)
@@ -555,6 +579,7 @@ export const requestApp = (options: RequestOptions = {}) => {
       InvalidPathname: () => answered("invalid_body"),
       StreamRefused: ({ code }) => answered(code),
       AgentNotFound: () => answered("agent_not_found"),
+      SkillRefused: ({ code }) => answered(code),
     }),
     Effect.catch(() => internal),
     Effect.catchDefect(() => internal),
