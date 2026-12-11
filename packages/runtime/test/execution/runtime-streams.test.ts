@@ -88,7 +88,7 @@ describe("RuntimeStreams.open", () => {
     const release = gate()
     const rt = runtime({
       open: async ({ signal }: RuntimeStreamHostOpenRequest) => {
-        signal.addEventListener("abort", fenced.release, { once: true })
+        signal.addEventListener("abort", () => fenced.release(), { once: true })
         entered.release()
         await release.opened
         return remote.connection
