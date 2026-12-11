@@ -16,7 +16,7 @@ import { nextDelivery } from "#runtime/execution/next-delivery.ts"
 import { agentParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { observedMessage, sessionResult, stopToolOutcome } from "#runtime/execution/response.ts"
 import { atRuntimeCap, stopReason } from "#runtime/execution/stop-rules.ts"
@@ -51,6 +51,9 @@ const USAGE_KNOWN_KEYS = new Set([
   "pricing",
 ])
 const PRICING_KNOWN_KEYS = new Set(["inputPerMillion", "cachedInputPerMillion", "outputPerMillion"])
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value) && isPlain(value)
 
 export type ExecutionEvent =
   | { readonly type: "trace"; readonly entry: TraceEntry }
@@ -218,7 +221,7 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
   }
   const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
     let pricing: NonNullable<ModelCall["usage"]>["pricing"]
-    if (Predicate.isObject(usage.pricing) && !Array.isArray(usage.pricing)) {
+    if (isPlainRecord(usage.pricing)) {
       const target: NonNullable<ModelCall["usage"]>["pricing"] = {}
       copyExtraFields(target, usage.pricing, PRICING_KNOWN_KEYS)
       const input = numeric(usage.pricing.inputPerMillion)
@@ -240,7 +243,9 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
       completionTokens: numeric(usage.completionTokens) ?? 0,
       totalTokens: numeric(usage.totalTokens) ?? 0,
     }
-    copyExtraFields(out, usage, USAGE_KNOWN_KEYS)
+    if (isPlainRecord(usage)) {
+      copyExtraFields(out, usage, USAGE_KNOWN_KEYS)
+    }
     const reasoning = numeric(usage.reasoningTokens)
     if (reasoning !== undefined) {
       out.reasoningTokens = reasoning

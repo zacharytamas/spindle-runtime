@@ -2198,4 +2198,266 @@ describe("model fallbacks", () => {
       })
     },
   )
+
+  it.effect(
+    "retires removed preview counts from a surviving mixed row so a copied stored image is still stripped",
+    () => {
+      const altPng = {
+        mimeType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZU0AAAAASUVORK5CYII=",
+      }
+      const addPreviewHook = defineHook({
+        id: "add_removable_mixed_preview",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "shared caption")) {
+              return row
+            }
+            const preview = { type: "image" as const, mediaType: altPng.mimeType, data: altPng.data }
+            if (typeof row.content === "string") {
+              return { ...row, content: [{ type: "text" as const, text: row.content }, preview] }
+            }
+            return Array.isArray(row.content) ? { ...row, content: [...row.content, preview] } : row
+          }),
+      })
+      const removeAndCopyHook = (collapseToString: boolean) =>
+        defineHook({
+          id: collapseToString ? "remove_preview_collapse_copy_stored" : "remove_preview_filter_copy_stored",
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            let storedB: { readonly type: "image"; readonly mediaType: string; readonly data: string } | undefined
+            const kept: (typeof rows)[number][] = []
+            for (const row of rows) {
+              if (hasUserText(row, "other stored")) {
+                if (Array.isArray(row.content)) {
+                  const found = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+                  if (
+                    Predicate.isObject(found) &&
+                    found.type === "image" &&
+                    typeof found.mediaType === "string" &&
+                    typeof found.data === "string"
+                  ) {
+                    storedB = { type: "image", mediaType: found.mediaType, data: found.data }
+                  }
+                }
+                continue
+              }
+              if (hasUserText(row, "shared caption")) {
+                if (collapseToString) {
+                  row.content = "shared caption"
+                } else if (Array.isArray(row.content)) {
+                  const next = row.content.filter(
+                    (part) => !(Predicate.isObject(part) && part.type === "image" && part.data === altPng.data),
+                  )
+                  row.content =
+                    next.length === 1 &&
+                    Predicate.isObject(next[0]) &&
+                    next[0].type === "text" &&
+                    typeof next[0].text === "string"
+                      ? next[0].text
+                      : next
+                }
+              }
+              kept.push(row)
+            }
+            const copied =
+              storedB === undefined
+                ? { role: "user" as const, content: "shared caption" }
+                : {
+                    role: "user" as const,
+                    content: [{ type: "text" as const, text: "shared caption" }, structuredClone(storedB)],
+                  }
+            return [...kept, copied]
+          },
+        })
+
+      return Effect.gen(function* () {
+        for (const collapseToString of [false, true]) {
+          const rewriteHook = removeAndCopyHook(collapseToString)
+          const runCase = (withFallback: boolean, blindFails: boolean) =>
+            Effect.gen(function* () {
+              const primary = new ScriptedProvider([
+                blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+              ])
+              const vision = new ScriptedProvider([winner])
+              const models = withFallback
+                ? [
+                    defineModel({
+                      name: "vision",
+                      model: "vision",
+                      provider: vision.factory,
+                      capabilities: { supportsImages: true },
+                    }),
+                  ]
+                : []
+              yield* Effect.gen(function* () {
+                const { id } = yield* createThread("assistant")
+                const state = yield* stateAtRest(id)
+                yield* Effect.promise(() =>
+                  state.writeFile(
+                    "/photo-a.png",
+                    Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                    png.mimeType,
+                  ),
+                )
+                yield* Effect.promise(() =>
+                  state.writeFile(
+                    "/photo-b.png",
+                    Uint8Array.from(Result.getOrThrow(Base64.decode(altPng.data))).buffer,
+                    altPng.mimeType,
+                  ),
+                )
+                const refA = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo-a.png"), external)
+                const refB = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo-b.png"), external)
+                yield* appendMessages(id, [
+                  { role: "user", content: "shared caption", attachments: [refA] },
+                  { role: "user", content: "other stored", attachments: [refB] },
+                ])
+                yield* sendMessage(id, "inspect", { retries: 0 })
+              }).pipe(
+                Effect.provide(
+                  makeLayer({
+                    provider: primary,
+                    model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                    models,
+                    hooks: [addPreviewHook, rewriteHook],
+                    prompt: { hooks: [addPreviewHook.id, rewriteHook.id], includeChat: true },
+                  }),
+                ),
+              )
+              return { blind: primary.requests[0], vision: vision.requests[0] }
+            })
+
+          const solo = yield* runCase(false, false)
+          const paired = yield* runCase(true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          expect(countRequestImages(paired.blind.messages)).toBe(0)
+          expect(countRequestImages(paired.vision.messages)).toBe(collapseToString ? 1 : 2)
+        }
+      })
+    },
+  )
+
+  it.effect(
+    "prefers an exact row match when a deep-cloned mixed row shares a caption and image with a dropped stored row",
+    () => {
+      const altPng = {
+        mimeType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZU0AAAAASUVORK5CYII=",
+      }
+      const normalizeAndPreviewHook = defineHook({
+        id: "normalize_shared_caption_and_add_preview",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (hasUserText(row, "row one")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return { ...row, content: [{ type: "text" as const, text: "shared caption" }, ...images] }
+            }
+            if (hasUserText(row, "row two")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return {
+                ...row,
+                content: [
+                  { type: "text" as const, text: "shared caption" },
+                  ...images,
+                  { type: "image" as const, mediaType: altPng.mimeType, data: altPng.data },
+                ],
+              }
+            }
+            return row
+          }),
+      })
+      const dropFirstAndCloneHook = defineHook({
+        id: "drop_first_shared_caption_and_clone",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          let dropped = false
+          const kept = rows.filter((row) => {
+            if (!dropped && hasUserText(row, "shared caption")) {
+              dropped = true
+              return false
+            }
+            return true
+          })
+          return structuredClone(kept)
+        },
+      })
+
+      return Effect.gen(function* () {
+        const runCase = (withFallback: boolean, blindFails: boolean) =>
+          Effect.gen(function* () {
+            const primary = new ScriptedProvider([
+              blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+            ])
+            const vision = new ScriptedProvider([winner])
+            const models = withFallback
+              ? [
+                  defineModel({
+                    name: "vision",
+                    model: "vision",
+                    provider: vision.factory,
+                    capabilities: { supportsImages: true },
+                  }),
+                ]
+              : []
+            yield* Effect.gen(function* () {
+              const { id } = yield* createThread("assistant")
+              const state = yield* stateAtRest(id)
+              yield* Effect.promise(() =>
+                state.writeFile(
+                  "/photo-a.png",
+                  Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                  png.mimeType,
+                ),
+              )
+              yield* Effect.promise(() =>
+                state.writeFile(
+                  "/photo-b.png",
+                  Uint8Array.from(Result.getOrThrow(Base64.decode(altPng.data))).buffer,
+                  altPng.mimeType,
+                ),
+              )
+              const refA = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo-a.png"), external)
+              const refB = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo-b.png"), external)
+              yield* appendMessages(id, [
+                { role: "user", content: "row one", attachments: [refA, refB, refA] },
+                { role: "user", content: "row two", attachments: [refA] },
+              ])
+              yield* sendMessage(id, "inspect", { retries: 0 })
+            }).pipe(
+              Effect.provide(
+                makeLayer({
+                  provider: primary,
+                  model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                  models,
+                  hooks: [normalizeAndPreviewHook, dropFirstAndCloneHook],
+                  prompt: { hooks: [normalizeAndPreviewHook.id, dropFirstAndCloneHook.id], includeChat: true },
+                }),
+              ),
+            )
+            return { blind: primary.requests[0], vision: vision.requests[0] }
+          })
+
+        const solo = yield* runCase(false, false)
+        const paired = yield* runCase(true, true)
+        expect.assert(solo.blind && paired.blind && paired.vision)
+        expect(paired.blind.messages).toEqual(solo.blind.messages)
+        expect(countRequestImages(paired.blind.messages)).toBe(1)
+        const serializedBlind = JSON.stringify(paired.blind.messages)
+        expect(serializedBlind).toContain(altPng.data)
+        expect(serializedBlind).not.toContain(png.data)
+        expect(countRequestImages(paired.vision.messages)).toBe(2)
+        const serializedVision = JSON.stringify(paired.vision.messages)
+        expect(serializedVision).toContain(png.data)
+        expect(serializedVision).toContain(altPng.data)
+      })
+    },
+  )
 })

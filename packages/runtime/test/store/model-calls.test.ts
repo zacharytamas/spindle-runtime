@@ -874,4 +874,44 @@ describe("model call store", () => {
       expect(Object.keys(call.usage.pricing ?? {}).toSorted()).toEqual(["currency", "outputPerMillion"])
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
+
+  it.effect("omits non-plain pricing values such as typed arrays from RunOutcome", () => {
+    const usageSecret = "non-plain-pricing-secret-9"
+    const malformedUsage = {
+      promptTokens: 4,
+      completionTokens: 2,
+      totalTokens: 6,
+      provider: 123,
+      note: usageSecret,
+      pricing: new Uint8Array([7, 9]),
+    } as unknown as ProviderUsage
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "content-delta", delta: "ok" },
+          {
+            type: "finish",
+            finishReason: "stop",
+            usage: malformedUsage,
+          },
+        ],
+      },
+    ])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0, secrets: new Set([usageSecret]) })
+      expect(outcome?.status).toBe("idle")
+      expect(JSON.stringify(outcome)).not.toContain(usageSecret)
+      const [call] = outcome?.modelCalls ?? []
+      expect.assert(call?.usage)
+      expect(call.usage).toEqual({
+        promptTokens: 4,
+        completionTokens: 2,
+        totalTokens: 6,
+        note: "[redacted]",
+      })
+      expect(Object.hasOwn(call.usage, "pricing")).toBe(false)
+      expect(Object.hasOwn(call.usage, "provider")).toBe(false)
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

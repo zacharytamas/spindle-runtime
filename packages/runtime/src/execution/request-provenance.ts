@@ -381,6 +381,17 @@ interface NonAttachmentMessageEntry {
   readonly counts: Map<string, number>
 }
 
+interface OriginalRowRecord {
+  readonly bucket: AttachmentBucket | undefined
+  readonly nonAttach: NonAttachmentMessageEntry | undefined
+  used: boolean
+}
+
+interface RowQueue {
+  readonly items: OriginalRowRecord[]
+  head: number
+}
+
 interface AttachmentState {
   readonly remaining: Map<string, number>
   readonly byContextAndImage: Map<string, Map<string, BucketQueue>>
@@ -388,17 +399,18 @@ interface AttachmentState {
   readonly messageBucket: WeakMap<object, AttachmentBucket>
   readonly nonAttachmentParts: WeakMap<object, NonAttachmentPartMeta>
   readonly knownMessages: WeakSet<object>
-  readonly nonAttachmentByMessage: WeakMap<object, NonAttachmentMessageEntry>
+  readonly rowByMessage: WeakMap<object, OriginalRowRecord>
+  readonly rowsBySignature: Map<string, RowQueue>
   readonly nonAttachmentByContext: Map<string, Map<string, number>>
 }
 
-const decrement = (counts: Map<string, number> | undefined, key: string | undefined) => {
-  if (counts === undefined || key === undefined) {
+const decrement = (counts: Map<string, number> | undefined, key: string | undefined, amount = 1) => {
+  if (counts === undefined || key === undefined || amount <= 0) {
     return
   }
   const count = counts.get(key) ?? 0
   if (count > 0) {
-    counts.set(key, count - 1)
+    counts.set(key, Math.max(0, count - amount))
   }
 }
 
@@ -440,73 +452,135 @@ const indexBucket = (byContextAndImage: Map<string, Map<string, BucketQueue>>, b
   }
 }
 
-const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentState => {
-  const remaining = new Map<string, number>()
-  const byContextAndImage = new Map<string, Map<string, BucketQueue>>()
-  const partMeta = new WeakMap<object, PartMeta>()
-  const messageBucket = new WeakMap<object, AttachmentBucket>()
-  const nonAttachmentParts = new WeakMap<object, NonAttachmentPartMeta>()
-  const knownMessages = new WeakSet<object>()
-  const nonAttachmentByMessage = new WeakMap<object, NonAttachmentMessageEntry>()
-  const nonAttachmentByContext = new Map<string, Map<string, number>>()
-  for (const message of current) {
-    const msgOrigin = originOf(message)
-    knownMessages.add(msgOrigin)
-    if ((message.role !== "user" && message.role !== "tool") || !Array.isArray(message.content)) {
+const compareKey = ([a]: readonly [string, number], [b]: readonly [string, number]): number => {
+  if (a < b) {
+    return -1
+  }
+  return a > b ? 1 : 0
+}
+
+const rowSignature = (contextKey: string, counts: ReadonlyMap<string, number>): string | undefined => {
+  if (counts.size === 0) {
+    return undefined
+  }
+  const entries = [...counts.entries()].toSorted(compareKey)
+  try {
+    return canonicalJson([contextKey, entries])
+  } catch {
+    return undefined
+  }
+}
+
+const indexRow = (rowsBySignature: Map<string, RowQueue>, signature: string, record: OriginalRowRecord) => {
+  let queue = rowsBySignature.get(signature)
+  if (queue === undefined) {
+    queue = { items: [], head: 0 }
+    rowsBySignature.set(signature, queue)
+  }
+  queue.items.push(record)
+}
+
+const addContextCounts = (
+  nonAttachmentByContext: Map<string, Map<string, number>>,
+  contextKey: string,
+  counts: ReadonlyMap<string, number>,
+): Map<string, number> => {
+  let contextCounts = nonAttachmentByContext.get(contextKey)
+  if (contextCounts === undefined) {
+    contextCounts = new Map()
+    nonAttachmentByContext.set(contextKey, contextCounts)
+  }
+  for (const [key, count] of counts) {
+    contextCounts.set(key, (contextCounts.get(key) ?? 0) + count)
+  }
+  return contextCounts
+}
+
+const retireNonAttachments = (msgEntry: NonAttachmentMessageEntry) => {
+  for (const [key, remainingCount] of msgEntry.counts) {
+    if (remainingCount > 0) {
+      decrement(msgEntry.contextCounts, key, remainingCount)
+      msgEntry.counts.set(key, 0)
+    }
+  }
+}
+
+const addCount = (counts: Map<string, number>, key: string) => {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+const addMessageState = (state: AttachmentState, message: RequestMessage) => {
+  const msgOrigin = originOf(message)
+  state.knownMessages.add(msgOrigin)
+  if ((message.role !== "user" && message.role !== "tool") || !Array.isArray(message.content)) {
+    return
+  }
+  const counts = new Map<string, number>()
+  const nonAttachImageKeys = new Map<string, number>()
+  const allImageKeys = new Map<string, number>()
+  let total = 0
+  const contextKey = messageContextKey(message)
+  const bucket: AttachmentBucket = { contextKey, counts, total: 0 }
+  for (const part of message.content) {
+    if (!Predicate.isObject(part)) {
       continue
     }
-    const counts = new Map<string, number>()
-    const nonAttachImageKeys = new Map<string, number>()
-    let total = 0
-    const contextKey = messageContextKey(message)
-    const bucket: AttachmentBucket = { contextKey, counts, total: 0 }
-    for (const part of message.content) {
-      if (!Predicate.isObject(part)) {
-        continue
-      }
-      if (!attachmentParts.has(part)) {
-        const key = imageKey(part)
-        nonAttachmentParts.set(partOriginOf(part), { key, msgOrigin })
-        if (key !== undefined) {
-          nonAttachImageKeys.set(key, (nonAttachImageKeys.get(key) ?? 0) + 1)
-        }
-        continue
-      }
-      const key = imageKey(part)
-      partMeta.set(partOriginOf(part), { bucket, key })
+    const key = imageKey(part)
+    if (!attachmentParts.has(part)) {
+      state.nonAttachmentParts.set(partOriginOf(part), { key, msgOrigin })
       if (key !== undefined) {
-        counts.set(key, (counts.get(key) ?? 0) + 1)
-        remaining.set(key, (remaining.get(key) ?? 0) + 1)
-        total += 1
+        addCount(nonAttachImageKeys, key)
+        addCount(allImageKeys, key)
       }
+      continue
     }
-    if (total > 0) {
-      bucket.total = total
-      indexBucket(byContextAndImage, bucket)
-      messageBucket.set(msgOrigin, bucket)
-    }
-    if (nonAttachImageKeys.size > 0) {
-      let contextCounts = nonAttachmentByContext.get(contextKey)
-      if (contextCounts === undefined) {
-        contextCounts = new Map()
-        nonAttachmentByContext.set(contextKey, contextCounts)
-      }
-      for (const [key, count] of nonAttachImageKeys) {
-        contextCounts.set(key, (contextCounts.get(key) ?? 0) + count)
-      }
-      nonAttachmentByMessage.set(msgOrigin, { contextCounts, counts: nonAttachImageKeys })
+    state.partMeta.set(partOriginOf(part), { bucket, key })
+    if (key !== undefined) {
+      addCount(counts, key)
+      addCount(state.remaining, key)
+      addCount(allImageKeys, key)
+      total += 1
     }
   }
-  return {
-    remaining,
-    byContextAndImage,
-    partMeta,
-    messageBucket,
-    nonAttachmentParts,
-    knownMessages,
-    nonAttachmentByMessage,
-    nonAttachmentByContext,
+  if (total > 0) {
+    bucket.total = total
+    indexBucket(state.byContextAndImage, bucket)
+    state.messageBucket.set(msgOrigin, bucket)
   }
+  const nonAttach =
+    nonAttachImageKeys.size > 0
+      ? {
+          contextCounts: addContextCounts(state.nonAttachmentByContext, contextKey, nonAttachImageKeys),
+          counts: nonAttachImageKeys,
+        }
+      : undefined
+  const rowBucket = total > 0 ? bucket : undefined
+  if (rowBucket !== undefined || nonAttach !== undefined) {
+    const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, used: false }
+    state.rowByMessage.set(msgOrigin, record)
+    const sig = rowSignature(contextKey, allImageKeys)
+    if (sig !== undefined) {
+      indexRow(state.rowsBySignature, sig, record)
+    }
+  }
+}
+
+const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentState => {
+  const state: AttachmentState = {
+    remaining: new Map(),
+    byContextAndImage: new Map(),
+    partMeta: new WeakMap(),
+    messageBucket: new WeakMap(),
+    nonAttachmentParts: new WeakMap(),
+    knownMessages: new WeakSet(),
+    rowByMessage: new WeakMap(),
+    rowsBySignature: new Map(),
+    nonAttachmentByContext: new Map(),
+  }
+  for (const message of current) {
+    addMessageState(state, message)
+  }
+  return state
 }
 
 const nextBucket = (queue: BucketQueue, key: string) => {
@@ -520,6 +594,70 @@ const nextBucket = (queue: BucketQueue, key: string) => {
   return undefined
 }
 
+const MAX_BUCKET_SCAN = 32
+
+const unhandledImageCounts = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+) => {
+  const counts = new Map<string, number>()
+  let total = 0
+  for (const [partIndex, part] of matContent.entries()) {
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key !== undefined) {
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+      total += 1
+    }
+  }
+  return { counts, total }
+}
+
+const bucketFits = (
+  bucket: AttachmentBucket,
+  unhandled: ReadonlyMap<string, number>,
+  totalUnhandled: number,
+): boolean => {
+  if (bucket.total > totalUnhandled) {
+    return false
+  }
+  for (const [key, need] of bucket.counts) {
+    if (need > 0 && (unhandled.get(key) ?? 0) < need) {
+      return false
+    }
+  }
+  return true
+}
+
+const findBucket = (
+  queue: BucketQueue,
+  key: string,
+  unhandled: ReadonlyMap<string, number>,
+  totalUnhandled: number,
+): { readonly fitting: AttachmentBucket | undefined; readonly fallback: AttachmentBucket | undefined } => {
+  const head = nextBucket(queue, key)
+  if (head === undefined) {
+    return { fitting: undefined, fallback: undefined }
+  }
+  if (bucketFits(head, unhandled, totalUnhandled)) {
+    return { fitting: head, fallback: head }
+  }
+  let live = 0
+  for (let index = queue.head + 1; index < queue.items.length && live < MAX_BUCKET_SCAN; index += 1) {
+    const candidate = queue.items[index]
+    if (candidate !== undefined && candidate.total > 0 && (candidate.counts.get(key) ?? 0) > 0) {
+      live += 1
+      if (bucketFits(candidate, unhandled, totalUnhandled)) {
+        return { fitting: candidate, fallback: head }
+      }
+    }
+  }
+  return { fitting: undefined, fallback: head }
+}
+
 const pickContextBucket = (
   matContent: readonly unknown[],
   byImage: ReadonlyMap<string, BucketQueue>,
@@ -527,26 +665,33 @@ const pickContextBucket = (
   isHandled: (msgIndex: number, partIndex: number) => boolean,
   ctxCounts: ReadonlyMap<string, number> | undefined,
 ) => {
-  let fallback: AttachmentBucket | undefined
-  for (const [partIndex, part] of matContent.entries()) {
-    if (isHandled(msgIndex, partIndex)) {
+  const { counts: unhandled, total } = unhandledImageCounts(msgIndex, matContent, isHandled)
+  if (total === 0) {
+    return undefined
+  }
+  let anyNonPreview: AttachmentBucket | undefined
+  let fittingPreview: AttachmentBucket | undefined
+  let anyPreview: AttachmentBucket | undefined
+  for (const key of unhandled.keys()) {
+    const queue = byImage.get(key)
+    if (queue === undefined) {
       continue
     }
-    const key = imageKey(part)
-    const queue = key === undefined ? undefined : byImage.get(key)
-    if (key === undefined || queue === undefined) {
-      continue
-    }
-    const bucket = nextBucket(queue, key)
-    if (bucket === undefined) {
+    const { fitting, fallback } = findBucket(queue, key, unhandled, total)
+    if (fallback === undefined) {
       continue
     }
     if ((ctxCounts?.get(key) ?? 0) === 0) {
-      return bucket
+      if (fitting !== undefined) {
+        return fitting
+      }
+      anyNonPreview ??= fallback
+    } else {
+      fittingPreview ??= fitting
+      anyPreview ??= fallback
     }
-    fallback ??= bucket
   }
-  return fallback
+  return anyNonPreview ?? fittingPreview ?? anyPreview
 }
 
 const consumeBucket = (
@@ -595,6 +740,74 @@ const protectKnownMessageNonAttachments = (
   isHandled: (msgIndex: number, partIndex: number) => boolean,
   protectOnly: (msgIndex: number, partIndex: number) => void,
 ) => {
+  const survived = new Set<NonAttachmentMessageEntry>()
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    const origItem = ownValue(returned, msgIndex)
+    const row = Predicate.isObject(origItem) ? state.rowByMessage.get(originOf(origItem)) : undefined
+    if (row === undefined) {
+      continue
+    }
+    row.used = true
+    if (row.nonAttach === undefined) {
+      continue
+    }
+    survived.add(row.nonAttach)
+    if (
+      Predicate.isObject(matItem) &&
+      (matItem.role === "user" || matItem.role === "tool") &&
+      Array.isArray(matItem.content)
+    ) {
+      protectMessageNonAttachments(msgIndex, matItem.content, row.nonAttach, isHandled, protectOnly)
+    }
+  }
+  for (const msgEntry of survived) {
+    retireNonAttachments(msgEntry)
+  }
+}
+
+const nextRow = (queue: RowQueue): OriginalRowRecord | undefined => {
+  while (queue.head < queue.items.length) {
+    const candidate = queue.items[queue.head]
+    queue.head += 1
+    if (candidate !== undefined && !candidate.used) {
+      candidate.used = true
+      return candidate
+    }
+  }
+  return undefined
+}
+
+const rowImageCounts = (
+  msgIndex: number,
+  content: readonly unknown[],
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+): Map<string, number> | undefined => {
+  const counts = new Map<string, number>()
+  let hasUnhandled = false
+  for (const [partIndex, part] of content.entries()) {
+    const key = imageKey(part)
+    if (key === undefined) {
+      continue
+    }
+    if (!isHandled(msgIndex, partIndex)) {
+      hasUnhandled = true
+    }
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return hasUnhandled ? counts : undefined
+}
+
+const matchByExactRow = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  state: AttachmentState,
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+  protectOnly: (msgIndex: number, partIndex: number) => void,
+  mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
+) => {
+  if (state.rowsBySignature.size === 0) {
+    return
+  }
   for (const [msgIndex, matItem] of materialized.entries()) {
     if (
       !Predicate.isObject(matItem) ||
@@ -604,9 +817,25 @@ const protectKnownMessageNonAttachments = (
       continue
     }
     const origItem = ownValue(returned, msgIndex)
-    const msgEntry = Predicate.isObject(origItem) ? state.nonAttachmentByMessage.get(originOf(origItem)) : undefined
-    if (msgEntry !== undefined) {
-      protectMessageNonAttachments(msgIndex, matItem.content, msgEntry, isHandled, protectOnly)
+    if (Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))) {
+      continue
+    }
+    const counts = rowImageCounts(msgIndex, matItem.content, isHandled)
+    if (counts === undefined) {
+      continue
+    }
+    const sig = rowSignature(messageContextKey(matItem), counts)
+    const queue = sig === undefined ? undefined : state.rowsBySignature.get(sig)
+    const record = queue === undefined ? undefined : nextRow(queue)
+    if (record === undefined) {
+      continue
+    }
+    if (record.nonAttach !== undefined) {
+      protectMessageNonAttachments(msgIndex, matItem.content, record.nonAttach, isHandled, protectOnly)
+      retireNonAttachments(record.nonAttach)
+    }
+    if (record.bucket !== undefined && record.bucket.total > 0) {
+      consumeBucket(msgIndex, matItem.content, record.bucket, state, isHandled, mark)
     }
   }
 }
@@ -808,15 +1037,17 @@ const capturedAttachments = (
     protectOnly(msgIndex, partIndex)
     if (meta.key !== undefined && !debitedNonAttach.has(partOrigin)) {
       debitedNonAttach.add(partOrigin)
-      const msgEntry = state.nonAttachmentByMessage.get(meta.msgOrigin)
+      const msgEntry = state.rowByMessage.get(meta.msgOrigin)?.nonAttach
       decrement(msgEntry?.counts, meta.key)
       decrement(msgEntry?.contextCounts, meta.key)
     }
   })
-  // Pass 1.1: reserve surviving known messages' preview parts before any context matching runs.
+  // Pass 1.1: reserve surviving known messages' preview parts and retire unused counts before context matching runs.
   protectKnownMessageNonAttachments(returned, materialized, state, isHandled, protectOnly)
   // Pass 1.25: match surviving message objects before falling back to cloned context.
   matchByMessageIdentity(returned, materialized, state, isHandled, mark)
+  // Pass 1.4: match exact deep-cloned rows by caption + complete image multiset before falling back to partial context.
+  matchByExactRow(returned, materialized, state, isHandled, protectOnly, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
   matchByMessageContext(returned, materialized, state, isHandled, mark)
   // Pass 2: match copied attachment parts by image payload, protecting individual preview parts rather than whole rows.
