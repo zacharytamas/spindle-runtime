@@ -65,7 +65,7 @@ const copyFiles = (files: unknown): Pack["files"] | InvalidArguments => {
 }
 
 // The block effect/ai/Skill reads: an optional byte order mark, then YAML between two --- lines.
-const FRONTMATTER = /^﻿?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u
+const FRONTMATTER = /^\uFEFF?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u
 const MAX_DESCRIPTION = 1024
 const wellFormed = Schema.makeFilter((text: string) => !loneSurrogate.test(text) || "holds a lone surrogate")
 

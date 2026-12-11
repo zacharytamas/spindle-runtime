@@ -106,6 +106,15 @@ for (const field of ["path", "content"] as const) {
   )
 }
 
+it.effect("accepts a SKILL.md that begins with a byte order mark, as effect/ai/Skill does", () =>
+  Effect.gen(function* () {
+    const skills = yield* library()
+    const [skillMd, example] = pack(name)
+    const files = [{ ...skillMd, content: `\uFEFF${skillMd.content}` }, example]
+    yield* Effect.promise(() => expect(skills.install(files)).resolves.toMatchObject({ name }))
+  }).pipe(Effect.provide(skillsLayer)),
+)
+
 it.effect("accepts a description of 1,024 code points that takes 2,048 UTF-16 units", () =>
   Effect.gen(function* () {
     const skills = yield* library()
