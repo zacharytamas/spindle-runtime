@@ -229,19 +229,35 @@ interface Sides {
   outcome?: Outcome
   readDone?: true
   writeDone?: true
+  // The caller's read in flight. The host's EOF closes the readable after it, so the chunk it carries arrives first.
+  reading: Promise<void>
+}
+
+// Fix round 1, finding 6: a reader taken before getWriter throws is released, so the host's readable can be cancelled.
+const lock = (hosted: RuntimeStreamHostStream) => {
+  const reader = hosted.readable.getReader()
+  try {
+    return { reader, writer: hosted.writable.getWriter() }
+  } catch (error) {
+    reader.releaseLock()
+    throw error
+  }
 }
 
 // Rule 23: closed settles once. It is ok only after the readable reached EOF and the writable closed, both cleanly. Any
 // failure errors both wrappers at once, even under a held lock, cancels and aborts the host's sides, and settles it.
+// Fix round 1, findings 3 and 6: the host's EOF and its errors settle it with no read or write waiting on them, and a
+// settled stream releases the host's locks.
 const settlement = (hosted: RuntimeStreamHostStream, ended: () => void) => {
-  const reader = hosted.readable.getReader()
-  const writer = hosted.writable.getWriter()
+  const { reader, writer } = lock(hosted)
   const closed = Promise.withResolvers<Outcome>()
-  const sides: Sides = {}
+  const sides: Sides = { reading: Promise.resolve() }
   const settle = (outcome: Outcome) => {
     sides.outcome = outcome
     closed.resolve(outcome)
     quietly(() => hosted.close?.(outcome.error))
+    quietly(() => reader.releaseLock())
+    quietly(() => writer.releaseLock())
     ended()
   }
   const fail = (cause: unknown, fallback: string) => {
@@ -263,36 +279,61 @@ const settlement = (hosted: RuntimeStreamHostStream, ended: () => void) => {
       settle({ ok: true })
     }
   }
-  return { reader, writer, closed: closed.promise, sides, fail, finish }
+  const endRead = () => {
+    if (sides.readDone === undefined && sides.outcome === undefined) {
+      sides.readDone = true
+      sides.read?.close()
+      finish()
+    }
+  }
+  const watchRead = async () => {
+    try {
+      await reader.closed
+    } catch (error) {
+      fail(error, "The execution host's readable failed")
+      return
+    }
+    await sides.reading.catch(Function.constVoid)
+    endRead()
+  }
+  void watchRead()
+  void writer.closed.catch((error: unknown) => fail(error, "The execution host's writable failed"))
+  return { reader, writer, closed: closed.promise, sides, fail, finish, endRead }
 }
 
 type Settlement = ReturnType<typeof settlement>
 
+const pullFrom = async (
+  { reader, sides, fail, endRead }: Settlement,
+  controller: ReadableStreamDefaultController<Uint8Array>,
+) => {
+  const next = await reader.read().catch((error: unknown) => {
+    fail(error, "The execution host's readable failed")
+  })
+  if (next === undefined || sides.outcome !== undefined) {
+    return
+  }
+  if (next.done) {
+    endRead()
+  } else if (next.value instanceof Uint8Array) {
+    controller.enqueue(next.value)
+  } else {
+    fail("The execution host sent a chunk that is not a Uint8Array", "")
+  }
+}
+
 // Bytes reach the caller in the host's order, one host read per caller read.
-const readableOf = ({ reader, sides, fail, finish }: Settlement) =>
+const readableOf = (link: Settlement) =>
   new ReadableStream<Uint8Array>(
     {
       start: (controller) => {
-        sides.read = controller
+        link.sides.read = controller
       },
-      pull: async (controller) => {
-        const next = await reader.read().catch((error: unknown) => {
-          fail(error, "The execution host's readable failed")
-        })
-        if (next === undefined || sides.outcome !== undefined) {
-          return
-        }
-        if (next.done) {
-          controller.close()
-          sides.readDone = true
-          finish()
-        } else if (next.value instanceof Uint8Array) {
-          controller.enqueue(next.value)
-        } else {
-          fail("The execution host sent a chunk that is not a Uint8Array", "")
-        }
+      pull: (controller) => {
+        link.sides.reading = pullFrom(link, controller)
+        return link.sides.reading
       },
-      cancel: (reason) => fail(reason, "The readable side was cancelled"),
+      cancel: (reason) => link.fail(reason, "The readable side was cancelled"),
     },
     { highWaterMark: 0 },
   )
@@ -338,19 +379,19 @@ const listen = (hosted: RuntimeStreamHostStream, close: (reason: string) => void
 const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted: RuntimeStreamHostStream) => {
   const cleanups: (() => void)[] = []
   let settled = false
-  const sides = settlement(hosted, () => {
+  const link = settlement(hosted, () => {
     settled = true
     for (const cleanup of cleanups.splice(0)) {
       quietly(cleanup)
     }
   })
   const stream: RuntimeByteStream = {
-    readable: readableOf(sides),
-    writable: writableOf(sides),
-    closed: sides.closed,
-    close: (reason) => sides.fail(reason, "The stream was closed"),
+    readable: readableOf(link),
+    writable: writableOf(link),
+    closed: link.closed,
+    close: (reason) => link.fail(reason, "The stream was closed"),
   }
-  const close = (reason: string) => sides.fail(reason, reason)
+  const close = (reason: string) => link.fail(reason, reason)
   const add = (cleanup: () => void) => {
     if (settled) {
       quietly(cleanup)
@@ -363,7 +404,7 @@ const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted:
   try {
     add(listen(hosted, close))
   } catch (error) {
-    sides.fail(error, "The execution host's onDisconnect failed")
+    link.fail(error, "The execution host's onDisconnect failed")
   }
   return stream
 }
