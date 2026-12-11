@@ -10,7 +10,7 @@ import type { Callback } from "#runtime/execution/callback.ts"
 import type { Quiescing } from "#runtime/execution/deletion.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import type { Chain, Thread } from "#runtime/store/model.ts"
-import { describeCause } from "#runtime/untrusted.ts"
+import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 // M7 design note rule 23 and DIVERGENCES.md: the open deadline of a request that names none.
 const DEFAULT_OPEN_TIMEOUT_MS = 30_000
@@ -451,12 +451,18 @@ const callHost = async (
   }
 }
 
+// Fix round 1, finding 5: a callback's deadline passes on its clock with no event, so an open reads it once the host
+// answers. Every other end of the owner reaches the open through linkOwner.
+const pastDeadline = (owner: StreamOwner) => someIndex(owner.callbacks, (callback) => callback?.pastDeadline === true)
+
 // Rule 23, mirroring runCode's discipline: the open's slot is registered before the store and the host are asked, so a
 // fence that comes while they work reaches it. A fence, an ended owner, or the deadline answers the caller at once and
 // aborts the host's signal, and a stream the host returns after that is disposed once. The slot is held until the host
-// answers or the deadline passes, so a deletion waits for a late stream to be disposed. Fix round 1, finding 2: the
-// store refuses a thread that is gone, marked, or terminated before the host is called.
+// answers or the deadline passes, so a deletion waits for a late stream to be disposed. Fix round 1, findings 2 and 5:
+// the store refuses a thread that is gone, marked, or terminated before the host is called, and an answer that came
+// after the deadline or the owner's end is late, however the host spent the time.
 const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitted: Admitted) => {
+  const started = performance.now()
   const answer = Promise.withResolvers<RuntimeStreamResult>()
   const controller = new AbortController()
   let stopped: string | undefined
@@ -482,6 +488,12 @@ const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitt
   )
   const settle = (result: unknown) => {
     clearTimeout(timer)
+    if (performance.now() - started >= admitted.timeoutMs) {
+      timedOut()
+    }
+    if (pastDeadline(owner)) {
+      stop("refused")("The call that opened this stream ended")
+    }
     unlink()
     if (stopped !== undefined && isHostStream(result)) {
       dispose(result, stopped)

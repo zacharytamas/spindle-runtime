@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { stateAtRest } from "#runtime/execution/trigger.ts"
+import { Clock, Effect } from "effect"
+import { Callback } from "#runtime/execution/callback.ts"
+import type { RuntimeStreamHostOpenRequest } from "#runtime/execution/runtime-streams.ts"
+import { atRest } from "#runtime/execution/thread-state.ts"
+import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { freshState } from "#runtime/test/execution/code-fixtures.ts"
 import {
   configured,
@@ -72,5 +76,51 @@ describe("runtime stream admission against the store", () => {
         }),
       ),
     )
+  })
+})
+
+describe("runtime stream open deadlines", () => {
+  it("times out a host that answers after the deadline without yielding", async ({ onTestFinished }) => {
+    const remote = peer()
+    let request: RuntimeStreamHostOpenRequest | undefined
+    const rt = streamRuntime({
+      open: (asked) => {
+        request = asked
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+        return Promise.resolve(remote.connection)
+      },
+    })
+    onTestFinished(() => rt.dispose())
+    const state = await rt.runPromise(freshState)
+    await expect(configured(state).open({ capability: "echo", timeoutMs: 5 })).resolves.toEqual({
+      ok: false,
+      code: "timeout",
+      error: expect.any(String),
+    })
+    expect(request?.signal.aborted).toBe(true)
+    expect(remote.close).toHaveBeenCalledOnce()
+  })
+
+  it("refuses a stream the host returns after its callback's deadline passed", async ({ onTestFinished }) => {
+    const remote = peer()
+    let now = 0n
+    const rt = streamRuntime({
+      open: () => {
+        now = 1n
+        return Promise.resolve(remote.connection)
+      },
+    })
+    onTestFinished(() => rt.dispose())
+    const clock = await rt.runPromise(Clock.Clock)
+    const callback = new Callback(1n, undefined, { ...clock, monotonicTimeNanosUnsafe: () => now })
+    const state = await rt.runPromise(
+      Effect.gen(function* () {
+        const thread = yield* createThread("assistant")
+        const control = (yield* ThreadSupervisor).control(thread.id)
+        return (yield* atRest(thread, control, { learn: true, callback })).state
+      }),
+    )
+    await expect(configured(state).open({ capability: "echo" })).resolves.toEqual(refused)
+    expect(remote.close).toHaveBeenCalledOnce()
   })
 })
