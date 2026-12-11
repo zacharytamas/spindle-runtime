@@ -359,6 +359,7 @@ interface AttachmentBucket {
   readonly contextKey: string
   readonly counts: Map<string, number>
   readonly partCounts: Map<string, number>
+  readonly partCountsByKey: Map<string, Map<string, number>>
   total: number
 }
 
@@ -389,6 +390,7 @@ interface NonAttachmentMessageEntry {
   readonly counts: Map<string, number>
   readonly contextPartCounts: Map<string, number>
   readonly partCounts: Map<string, number>
+  readonly partCountsByKey: Map<string, Map<string, number>>
 }
 
 interface OriginalRowRecord {
@@ -407,6 +409,7 @@ interface AttachmentState {
   readonly remaining: Map<string, number>
   readonly remainingParts: Map<string, number>
   readonly byContextAndImage: Map<string, Map<string, BucketQueue>>
+  readonly byContextAndPart: Map<string, Map<string, BucketQueue>>
   readonly partMeta: WeakMap<object, PartMeta>
   readonly messageBucket: WeakMap<object, AttachmentBucket>
   readonly nonAttachmentParts: WeakMap<object, NonAttachmentPartMeta>
@@ -462,17 +465,21 @@ const pushBucket = (queue: BucketQueue, bucket: AttachmentBucket) => {
   queue.tail = node
 }
 
-const indexBucket = (byContextAndImage: Map<string, Map<string, BucketQueue>>, bucket: AttachmentBucket) => {
-  let byImage = byContextAndImage.get(bucket.contextKey)
-  if (byImage === undefined) {
-    byImage = new Map()
-    byContextAndImage.set(bucket.contextKey, byImage)
+const indexBucketKeys = (
+  byContextAndKey: Map<string, Map<string, BucketQueue>>,
+  bucket: AttachmentBucket,
+  keys: Iterable<string>,
+) => {
+  let byKey = byContextAndKey.get(bucket.contextKey)
+  if (byKey === undefined) {
+    byKey = new Map()
+    byContextAndKey.set(bucket.contextKey, byKey)
   }
-  for (const key of bucket.counts.keys()) {
-    let queue = byImage.get(key)
+  for (const key of keys) {
+    let queue = byKey.get(key)
     if (queue === undefined) {
       queue = { head: undefined, tail: undefined }
-      byImage.set(key, queue)
+      byKey.set(key, queue)
     }
     pushBucket(queue, bucket)
   }
@@ -558,18 +565,67 @@ const addContextCounts = (
   return contextCounts
 }
 
+const addCount = (counts: Map<string, number>, key: string) => {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+const addPartCountByKey = (partCountsByKey: Map<string, Map<string, number>>, key: string, partKey: string) => {
+  let byPart = partCountsByKey.get(key)
+  if (byPart === undefined) {
+    byPart = new Map()
+    partCountsByKey.set(key, byPart)
+  }
+  addCount(byPart, partKey)
+}
+
+const takeOwnedPartKey = (
+  partCountsByKey: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  key: string,
+  preferredPartKey: string | undefined,
+): string | undefined => {
+  const byPart = partCountsByKey.get(key)
+  if (byPart === undefined) {
+    return undefined
+  }
+  if (preferredPartKey !== undefined && (byPart.get(preferredPartKey) ?? 0) > 0) {
+    return preferredPartKey
+  }
+  return byPart.keys().next().value
+}
+
+const decrementOwnedPart = (
+  partCounts: Map<string, number>,
+  partCountsByKey: Map<string, Map<string, number>>,
+  key: string,
+  ownedPartKey: string | undefined,
+) => {
+  if (ownedPartKey === undefined) {
+    return
+  }
+  decrement(partCounts, ownedPartKey)
+  const byPart = partCountsByKey.get(key)
+  if (byPart === undefined) {
+    return
+  }
+  decrement(byPart, ownedPartKey)
+  if (byPart.size === 0) {
+    partCountsByKey.delete(key)
+  }
+}
+
 const debitNonAttachment = (
   msgEntry: NonAttachmentMessageEntry | undefined,
   key: string | undefined,
   partKey: string | undefined,
 ) => {
-  if (msgEntry === undefined) {
+  if (msgEntry === undefined || key === undefined || (msgEntry.counts.get(key) ?? 0) <= 0) {
     return
   }
+  const ownedPartKey = takeOwnedPartKey(msgEntry.partCountsByKey, key, partKey)
   decrement(msgEntry.counts, key)
   decrement(msgEntry.contextCounts, key)
-  decrement(msgEntry.partCounts, partKey)
-  decrement(msgEntry.contextPartCounts, partKey)
+  decrementOwnedPart(msgEntry.partCounts, msgEntry.partCountsByKey, key, ownedPartKey)
+  decrement(msgEntry.contextPartCounts, ownedPartKey)
 }
 
 const retireCounts = (counts: Map<string, number>, contextCounts: Map<string, number>) => {
@@ -584,10 +640,23 @@ const retireCounts = (counts: Map<string, number>, contextCounts: Map<string, nu
 const retireNonAttachments = (msgEntry: NonAttachmentMessageEntry) => {
   retireCounts(msgEntry.counts, msgEntry.contextCounts)
   retireCounts(msgEntry.partCounts, msgEntry.contextPartCounts)
+  msgEntry.partCountsByKey.clear()
 }
 
-const addCount = (counts: Map<string, number>, key: string) => {
-  counts.set(key, (counts.get(key) ?? 0) + 1)
+const recordImagePart = (
+  counts: Map<string, number>,
+  partCounts: Map<string, number>,
+  partCountsByKey: Map<string, Map<string, number>>,
+  allImageKeys: Map<string, number>,
+  key: string,
+  partKey: string | undefined,
+): string => {
+  const resolvedPartKey = partKey ?? key
+  addCount(counts, key)
+  addCount(partCounts, resolvedPartKey)
+  addPartCountByKey(partCountsByKey, key, resolvedPartKey)
+  addCount(allImageKeys, resolvedPartKey)
+  return resolvedPartKey
 }
 
 const buildNonAttachmentEntry = (
@@ -595,6 +664,7 @@ const buildNonAttachmentEntry = (
   contextKey: string,
   counts: Map<string, number>,
   partCounts: Map<string, number>,
+  partCountsByKey: Map<string, Map<string, number>>,
 ): NonAttachmentMessageEntry | undefined =>
   counts.size > 0
     ? {
@@ -602,6 +672,7 @@ const buildNonAttachmentEntry = (
         counts,
         contextPartCounts: addContextCounts(state.nonAttachmentPartsByContext, contextKey, partCounts),
         partCounts,
+        partCountsByKey,
       }
     : undefined
 
@@ -632,13 +703,15 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   }
   const counts = new Map<string, number>()
   const partCounts = new Map<string, number>()
+  const partCountsByKey = new Map<string, Map<string, number>>()
   const nonAttachImageKeys = new Map<string, number>()
   const nonAttachPartKeys = new Map<string, number>()
+  const nonAttachPartCountsByKey = new Map<string, Map<string, number>>()
   const nonAttachIndices = new Set<number>()
   const allImageKeys = new Map<string, number>()
   let total = 0
   const contextKey = messageContextKey(message)
-  const bucket: AttachmentBucket = { contextKey, counts, partCounts, total: 0 }
+  const bucket: AttachmentBucket = { contextKey, counts, partCounts, partCountsByKey, total: 0 }
   for (const [partIndex, part] of message.content.entries()) {
     if (!Predicate.isObject(part)) {
       continue
@@ -648,31 +721,32 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     if (!attachmentParts.has(part)) {
       state.nonAttachmentParts.set(partOriginOf(part), { key, partKey, msgOrigin })
       if (key !== undefined) {
-        const resolvedPartKey = partKey ?? key
-        addCount(nonAttachImageKeys, key)
-        addCount(nonAttachPartKeys, resolvedPartKey)
-        addCount(allImageKeys, resolvedPartKey)
+        recordImagePart(nonAttachImageKeys, nonAttachPartKeys, nonAttachPartCountsByKey, allImageKeys, key, partKey)
         nonAttachIndices.add(partIndex)
       }
       continue
     }
     state.partMeta.set(partOriginOf(part), { bucket, key, partKey })
     if (key !== undefined) {
-      const resolvedPartKey = partKey ?? key
-      addCount(counts, key)
-      addCount(partCounts, resolvedPartKey)
+      const resolvedPartKey = recordImagePart(counts, partCounts, partCountsByKey, allImageKeys, key, partKey)
       addCount(state.remaining, key)
       addCount(state.remainingParts, resolvedPartKey)
-      addCount(allImageKeys, resolvedPartKey)
       total += 1
     }
   }
   if (total > 0) {
     bucket.total = total
-    indexBucket(state.byContextAndImage, bucket)
+    indexBucketKeys(state.byContextAndImage, bucket, bucket.counts.keys())
+    indexBucketKeys(state.byContextAndPart, bucket, bucket.partCounts.keys())
     state.messageBucket.set(msgOrigin, bucket)
   }
-  const nonAttach = buildNonAttachmentEntry(state, contextKey, nonAttachImageKeys, nonAttachPartKeys)
+  const nonAttach = buildNonAttachmentEntry(
+    state,
+    contextKey,
+    nonAttachImageKeys,
+    nonAttachPartKeys,
+    nonAttachPartCountsByKey,
+  )
   const rowBucket = total > 0 ? bucket : undefined
   if (rowBucket !== undefined || nonAttach !== undefined) {
     const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, nonAttachIndices, used: false }
@@ -685,6 +759,7 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
     remaining: new Map(),
     remainingParts: new Map(),
     byContextAndImage: new Map(),
+    byContextAndPart: new Map(),
     partMeta: new WeakMap(),
     messageBucket: new WeakMap(),
     nonAttachmentParts: new WeakMap(),
@@ -706,11 +781,11 @@ export interface ProvenanceStats {
   fitChecks: number
 }
 
-const isLiveBucket = (bucket: AttachmentBucket, key: string): boolean =>
-  bucket.total > 0 && (bucket.counts.get(key) ?? 0) > 0
+const isLiveBucket = (bucket: AttachmentBucket, key: string, exact: boolean): boolean =>
+  bucket.total > 0 && ((exact ? bucket.partCounts.get(key) : bucket.counts.get(key)) ?? 0) > 0
 
-const liveHead = (queue: BucketQueue, key: string, stats?: ProvenanceStats): BucketNode | undefined => {
-  while (queue.head !== undefined && !isLiveBucket(queue.head.bucket, key)) {
+const liveHead = (queue: BucketQueue, key: string, exact: boolean, stats?: ProvenanceStats): BucketNode | undefined => {
+  while (queue.head !== undefined && !isLiveBucket(queue.head.bucket, key, exact)) {
     if (stats !== undefined) {
       stats.queueVisits += 1
     }
@@ -728,6 +803,7 @@ const unhandledImageCounts = (
   msgIndex: number,
   matContent: readonly unknown[],
   isHandled: (msgIndex: number, partIndex: number) => boolean,
+  exact: boolean,
 ) => {
   const counts = new Map<string, number>()
   let total = 0
@@ -735,7 +811,7 @@ const unhandledImageCounts = (
     if (isHandled(msgIndex, partIndex)) {
       continue
     }
-    const key = imageKey(part)
+    const key = exact ? imagePartKey(part) : imageKey(part)
     if (key !== undefined) {
       counts.set(key, (counts.get(key) ?? 0) + 1)
       total += 1
@@ -748,12 +824,13 @@ const bucketFits = (
   bucket: AttachmentBucket,
   unhandled: ReadonlyMap<string, number>,
   totalUnhandled: number,
+  exact: boolean,
   stats?: ProvenanceStats,
 ): boolean => {
   if (bucket.total > totalUnhandled) {
     return false
   }
-  for (const [key, need] of bucket.counts) {
+  for (const [key, need] of exact ? bucket.partCounts : bucket.counts) {
     if (stats !== undefined) {
       stats.fitChecks += 1
     }
@@ -769,13 +846,14 @@ const cachedFits = (
   unhandled: ReadonlyMap<string, number>,
   totalUnhandled: number,
   fitCache: Map<AttachmentBucket, boolean>,
+  exact: boolean,
   stats?: ProvenanceStats,
 ): boolean => {
   const cached = fitCache.get(bucket)
   if (cached !== undefined) {
     return cached
   }
-  const fits = bucketFits(bucket, unhandled, totalUnhandled, stats)
+  const fits = bucketFits(bucket, unhandled, totalUnhandled, exact, stats)
   fitCache.set(bucket, fits)
   return fits
 }
@@ -786,16 +864,17 @@ const findBucket = (
   unhandled: ReadonlyMap<string, number>,
   totalUnhandled: number,
   fitCache: Map<AttachmentBucket, boolean>,
+  exact: boolean,
   stats?: ProvenanceStats,
 ): { readonly fitting: AttachmentBucket | undefined; readonly fallback: AttachmentBucket | undefined } => {
-  const head = liveHead(queue, key, stats)
+  const head = liveHead(queue, key, exact, stats)
   if (head === undefined) {
     return { fitting: undefined, fallback: undefined }
   }
   if (stats !== undefined) {
     stats.queueVisits += 1
   }
-  if (cachedFits(head.bucket, unhandled, totalUnhandled, fitCache, stats)) {
+  if (cachedFits(head.bucket, unhandled, totalUnhandled, fitCache, exact, stats)) {
     return { fitting: head.bucket, fallback: head.bucket }
   }
   let prev = head
@@ -805,7 +884,7 @@ const findBucket = (
     if (stats !== undefined) {
       stats.queueVisits += 1
     }
-    if (!isLiveBucket(node.bucket, key)) {
+    if (!isLiveBucket(node.bucket, key, exact)) {
       prev.next = node.next
       if (node === queue.tail) {
         queue.tail = prev
@@ -814,7 +893,7 @@ const findBucket = (
       continue
     }
     live += 1
-    if (cachedFits(node.bucket, unhandled, totalUnhandled, fitCache, stats)) {
+    if (cachedFits(node.bucket, unhandled, totalUnhandled, fitCache, exact, stats)) {
       return { fitting: node.bucket, fallback: head.bucket }
     }
     prev = node
@@ -825,13 +904,14 @@ const findBucket = (
 
 const pickContextBucket = (
   matContent: readonly unknown[],
-  byImage: ReadonlyMap<string, BucketQueue>,
+  byKey: ReadonlyMap<string, BucketQueue>,
   msgIndex: number,
   isHandled: (msgIndex: number, partIndex: number) => boolean,
   ctxCounts: ReadonlyMap<string, number> | undefined,
+  exact: boolean,
   stats?: ProvenanceStats,
 ) => {
-  const { counts: unhandled, total } = unhandledImageCounts(msgIndex, matContent, isHandled)
+  const { counts: unhandled, total } = unhandledImageCounts(msgIndex, matContent, isHandled, exact)
   if (total === 0) {
     return undefined
   }
@@ -840,11 +920,11 @@ const pickContextBucket = (
   let fittingPreview: AttachmentBucket | undefined
   let anyPreview: AttachmentBucket | undefined
   for (const key of unhandled.keys()) {
-    const queue = byImage.get(key)
+    const queue = byKey.get(key)
     if (queue === undefined) {
       continue
     }
-    const { fitting, fallback } = findBucket(queue, key, unhandled, total, fitCache, stats)
+    const { fitting, fallback } = findBucket(queue, key, unhandled, total, fitCache, exact, stats)
     if (fallback === undefined) {
       continue
     }
@@ -928,8 +1008,8 @@ const consumeBucketByPayload = (
   isHandled: IsHandled,
   mark: MarkAttachment,
   ctxPartCounts?: Map<string, number>,
+  skipped: Map<string, number> | undefined = ctxPartCounts === undefined ? undefined : new Map(),
 ) => {
-  const skipped = ctxPartCounts === undefined ? undefined : new Map<string, number>()
   for (const [partIndex, part] of matContent.entries()) {
     if (bucket.total <= 0) {
       return
@@ -956,12 +1036,8 @@ const consumeBucket = (
   state: AttachmentState,
   isHandled: IsHandled,
   mark: MarkAttachment,
-  ctxPartCounts?: Map<string, number>,
 ) => {
   consumeBucketExact(msgIndex, matContent, bucket, state, isHandled, mark)
-  if (bucket.total > 0 && ctxPartCounts !== undefined && ctxPartCounts.size > 0) {
-    consumeBucketByPayload(msgIndex, matContent, bucket, state, isHandled, mark, ctxPartCounts)
-  }
   if (bucket.total > 0) {
     consumeBucketByPayload(msgIndex, matContent, bucket, state, isHandled, mark)
   }
@@ -1254,19 +1330,29 @@ const matchByMessageIdentity = (
   }
 }
 
-const matchByMessageContext = (
+interface ContextRowCandidate {
+  readonly msgIndex: number
+  readonly content: readonly unknown[]
+  readonly contextKey: string
+  readonly isKnown: boolean
+  readonly byPart: Map<string, BucketQueue> | undefined
+  readonly byImage: Map<string, BucketQueue>
+  bucket: AttachmentBucket | undefined
+}
+
+const collectContextCandidates = (
   returned: unknown,
   materialized: readonly unknown[],
   state: AttachmentState,
   isHandled: IsHandled,
-  mark: MarkAttachment,
-  stats?: ProvenanceStats,
-) => {
+): ContextRowCandidate[] => {
+  const candidates: ContextRowCandidate[] = []
   for (const [msgIndex, matItem] of materialized.entries()) {
     if (
       !Predicate.isObject(matItem) ||
       (matItem.role !== "user" && matItem.role !== "tool") ||
-      !Array.isArray(matItem.content)
+      !Array.isArray(matItem.content) ||
+      !hasUnhandledImage(msgIndex, matItem.content, isHandled)
     ) {
       continue
     }
@@ -1280,14 +1366,114 @@ const matchByMessageContext = (
     if (byImage === undefined) {
       continue
     }
-    const isKnown = msgOrigin !== undefined && state.knownMessages.has(msgOrigin)
-    const ctxCounts = isKnown ? undefined : state.nonAttachmentByContext.get(contextKey)
-    const ctxPartCounts = isKnown ? undefined : state.nonAttachmentPartsByContext.get(contextKey)
-    const bucket = pickContextBucket(matItem.content, byImage, msgIndex, isHandled, ctxCounts, stats)
+    candidates.push({
+      msgIndex,
+      content: matItem.content,
+      contextKey,
+      isKnown: msgOrigin !== undefined && state.knownMessages.has(msgOrigin),
+      byPart: state.byContextAndPart.get(contextKey),
+      byImage,
+      bucket: undefined,
+    })
+  }
+  return candidates
+}
+
+const matchContextExact = (
+  candidates: readonly ContextRowCandidate[],
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  stats?: ProvenanceStats,
+) => {
+  for (const candidate of candidates) {
+    if (candidate.byPart === undefined) {
+      continue
+    }
+    const ctxPartCounts = candidate.isKnown ? undefined : state.nonAttachmentPartsByContext.get(candidate.contextKey)
+    const bucket = pickContextBucket(
+      candidate.content,
+      candidate.byPart,
+      candidate.msgIndex,
+      isHandled,
+      ctxPartCounts,
+      true,
+      stats,
+    )
     if (bucket !== undefined) {
-      consumeBucket(msgIndex, matItem.content, bucket, state, isHandled, mark, ctxPartCounts)
+      candidate.bucket = bucket
+      consumeBucketExact(candidate.msgIndex, candidate.content, bucket, state, isHandled, mark)
     }
   }
+}
+
+const sharedSkippedFor = (
+  skippedByContext: Map<string, Map<string, number>>,
+  contextKey: string,
+  ctxPartCounts: Map<string, number> | undefined,
+): Map<string, number> | undefined => {
+  if (ctxPartCounts === undefined || ctxPartCounts.size === 0) {
+    return undefined
+  }
+  let skipped = skippedByContext.get(contextKey)
+  if (skipped === undefined) {
+    skipped = new Map()
+    skippedByContext.set(contextKey, skipped)
+  }
+  return skipped
+}
+
+const matchContextByPayload = (
+  candidates: readonly ContextRowCandidate[],
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  stats?: ProvenanceStats,
+) => {
+  const skippedByContext = new Map<string, Map<string, number>>()
+  for (const candidate of candidates) {
+    if (candidate.bucket !== undefined && candidate.bucket.total <= 0) {
+      continue
+    }
+    const ctxCounts = candidate.isKnown ? undefined : state.nonAttachmentByContext.get(candidate.contextKey)
+    const ctxPartCounts = candidate.isKnown ? undefined : state.nonAttachmentPartsByContext.get(candidate.contextKey)
+    const bucket =
+      candidate.bucket ??
+      pickContextBucket(candidate.content, candidate.byImage, candidate.msgIndex, isHandled, ctxCounts, false, stats)
+    if (bucket === undefined || bucket.total <= 0) {
+      continue
+    }
+    const skipped = sharedSkippedFor(skippedByContext, candidate.contextKey, ctxPartCounts)
+    consumeBucketByPayload(
+      candidate.msgIndex,
+      candidate.content,
+      bucket,
+      state,
+      isHandled,
+      mark,
+      ctxPartCounts,
+      skipped,
+    )
+  }
+}
+
+const matchByMessageContext = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+  stats?: ProvenanceStats,
+) => {
+  if (state.byContextAndImage.size === 0) {
+    return
+  }
+  const candidates = collectContextCandidates(returned, materialized, state, isHandled)
+  if (candidates.length === 0) {
+    return
+  }
+  matchContextExact(candidates, state, isHandled, mark, stats)
+  matchContextByPayload(candidates, state, isHandled, mark, stats)
 }
 
 export interface CapturedProvenance {
@@ -1410,7 +1596,7 @@ const matchRemainingPartsByPayload = (
       continue
     }
     if ((state.remaining.get(key) ?? 0) > 0) {
-      mark(candidate.msgIndex, partIndex, key, imagePartKey(matPart))
+      mark(candidate.msgIndex, partIndex, key, undefined)
     }
   }
 }
@@ -1490,12 +1676,15 @@ const capturedAttachments = (
   const mark: MarkAttachment = (msgIndex, partIndex, key, partKey, bucket) => {
     markOnly(msgIndex, partIndex)
     decrement(state.remaining, key)
-    decrement(state.remainingParts, partKey)
     if (bucket !== undefined && key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
+      const ownedPartKey = takeOwnedPartKey(bucket.partCountsByKey, key, partKey)
       decrement(bucket.counts, key)
-      decrement(bucket.partCounts, partKey)
+      decrementOwnedPart(bucket.partCounts, bucket.partCountsByKey, key, ownedPartKey)
+      decrement(state.remainingParts, ownedPartKey)
       bucket.total -= 1
+      return
     }
+    decrement(state.remainingParts, partKey)
   }
   const debitedParts = new WeakSet<object>()
   // Pass 1: preserve direct object identity on surviving stored attachments and debit their originating key/bucket once.
@@ -1513,7 +1702,7 @@ const capturedAttachments = (
         msgIndex,
         partIndex,
         meta === undefined ? imageKey(matPart) : meta.key,
-        meta === undefined ? imagePartKey(matPart) : meta.partKey,
+        meta === undefined ? undefined : meta.partKey,
         meta?.bucket,
       )
     }
