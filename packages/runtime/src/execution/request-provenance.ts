@@ -360,6 +360,8 @@ interface AttachmentBucket {
   readonly counts: Map<string, number>
   readonly partCounts: Map<string, number>
   readonly partCountsByKey: Map<string, Map<string, number>>
+  readonly partCursors: Map<string, PartKeyCursor>
+  attachSequences: Map<string, SourceKeySequence>
   nonAttach: NonAttachmentMessageEntry | undefined
   total: number
 }
@@ -410,12 +412,18 @@ interface NonAttachmentPartMeta {
   readonly slotIndex: number | undefined
 }
 
+interface PartKeyCursor {
+  readonly keys: readonly string[]
+  head: number
+}
+
 interface NonAttachmentMessageEntry {
   readonly contextCounts: Map<string, number>
   readonly counts: Map<string, number>
   readonly contextPartCounts: Map<string, number>
   readonly partCounts: Map<string, number>
   readonly partCountsByKey: Map<string, Map<string, number>>
+  readonly partCursors: Map<string, PartKeyCursor>
   readonly sequences: Map<string, SourceKeySequence>
   contextDetached: boolean
 }
@@ -443,6 +451,7 @@ interface AttachmentState {
   readonly byContextAndImage: Map<string, Map<string, BucketQueue>>
   readonly byContextAndPart: Map<string, Map<string, BucketQueue>>
   readonly byPart: Map<string, BucketQueue>
+  readonly mixedBuckets: AttachmentBucket[]
   readonly partMeta: WeakMap<object, PartMeta>
   readonly messageBucket: WeakMap<object, AttachmentBucket>
   readonly nonAttachmentParts: WeakMap<object, NonAttachmentPartMeta>
@@ -617,8 +626,20 @@ const addPartCountByKey = (partCountsByKey: Map<string, Map<string, number>>, ke
   addCount(byPart, partKey)
 }
 
+const nextLiveCursorKey = (byPart: ReadonlyMap<string, number>, cursor: PartKeyCursor): string | undefined => {
+  while (cursor.head < cursor.keys.length) {
+    const candidate = cursor.keys[cursor.head]
+    if (candidate !== undefined && (byPart.get(candidate) ?? 0) > 0) {
+      return candidate
+    }
+    cursor.head += 1
+  }
+  return undefined
+}
+
 const takeOwnedPartKey = (
   partCountsByKey: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  cursors: Map<string, PartKeyCursor>,
   key: string,
   preferredPartKey: string | undefined,
 ): string | undefined => {
@@ -629,7 +650,12 @@ const takeOwnedPartKey = (
   if (preferredPartKey !== undefined && (byPart.get(preferredPartKey) ?? 0) > 0) {
     return preferredPartKey
   }
-  return byPart.keys().next().value
+  let cursor = cursors.get(key)
+  if (cursor === undefined) {
+    cursor = { keys: [...byPart.keys()], head: 0 }
+    cursors.set(key, cursor)
+  }
+  return nextLiveCursorKey(byPart, cursor)
 }
 
 const decrementOwnedPart = (
@@ -813,7 +839,7 @@ const debitNonAttachment = (
   }
   const seq = msgEntry.sequences.get(key)
   const seqPartKey = seq === undefined ? undefined : consumePreviewSlot(seq, partKey, isLeading, slotIndex)
-  const ownedPartKey = seqPartKey ?? takeOwnedPartKey(msgEntry.partCountsByKey, key, partKey)
+  const ownedPartKey = seqPartKey ?? takeOwnedPartKey(msgEntry.partCountsByKey, msgEntry.partCursors, key, partKey)
   decrement(msgEntry.counts, key)
   decrementOwnedPart(msgEntry.partCounts, msgEntry.partCountsByKey, key, ownedPartKey)
   if (!msgEntry.contextDetached) {
@@ -844,6 +870,7 @@ const retireNonAttachments = (msgEntry: NonAttachmentMessageEntry) => {
   msgEntry.counts.clear()
   msgEntry.partCounts.clear()
   msgEntry.partCountsByKey.clear()
+  msgEntry.partCursors.clear()
   msgEntry.sequences.clear()
 }
 
@@ -930,6 +957,7 @@ const buildNonAttachmentEntry = (
     contextPartCounts: addContextCounts(state.nonAttachmentPartsByContext, contextKey, partCounts),
     partCounts,
     partCountsByKey,
+    partCursors: new Map(),
     sequences,
     contextDetached: false,
   }
@@ -991,18 +1019,27 @@ const buildKeySequence = (slots: SourceKeySlot[]): SourceKeySequence => {
   return seq
 }
 
-const buildSourceSequences = (
+const buildKeySequences = (
   rawSlotsByKey: ReadonlyMap<string, SourceKeySlot[]>,
   counts: ReadonlyMap<string, number>,
   nonAttachCounts: ReadonlyMap<string, number>,
-): Map<string, SourceKeySequence> => {
-  const sequences = new Map<string, SourceKeySequence>()
+): {
+  readonly attachSequences: Map<string, SourceKeySequence>
+  readonly mixedSequences: Map<string, SourceKeySequence>
+} => {
+  const attachSequences = new Map<string, SourceKeySequence>()
+  const mixedSequences = new Map<string, SourceKeySequence>()
   for (const [key, slots] of rawSlotsByKey) {
-    if ((counts.get(key) ?? 0) > 0 && (nonAttachCounts.get(key) ?? 0) > 0) {
-      sequences.set(key, buildKeySequence(slots))
+    if ((counts.get(key) ?? 0) <= 0) {
+      continue
+    }
+    const seq = buildKeySequence(slots)
+    attachSequences.set(key, seq)
+    if ((nonAttachCounts.get(key) ?? 0) > 0) {
+      mixedSequences.set(key, seq)
     }
   }
-  return sequences
+  return { attachSequences, mixedSequences }
 }
 
 const pushSourceSlot = (
@@ -1121,6 +1158,8 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     counts,
     partCounts,
     partCountsByKey,
+    partCursors: new Map(),
+    attachSequences: new Map(),
     nonAttach: undefined,
     total: 0,
   }
@@ -1128,17 +1167,17 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     recordRowMessagePart(state, bucket, msgOrigin, partIndex, part, counters)
   }
   const { total } = counters
+  let sequences = new Map<string, SourceKeySequence>()
   if (total > 0) {
     bucket.total = total
+    const built = buildKeySequences(rawSlotsByKey, counts, nonAttachImageKeys)
+    bucket.attachSequences = built.attachSequences
+    sequences = built.mixedSequences
     indexBucketKeys(state.byContextAndImage, bucket, bucket.counts.keys())
     indexBucketKeys(state.byContextAndPart, bucket, bucket.partCounts.keys())
     indexGlobalBucketKeys(state.byPart, bucket, bucket.partCounts.keys())
     state.messageBucket.set(msgOrigin, bucket)
   }
-  const sequences =
-    total > 0 && nonAttachImageKeys.size > 0
-      ? buildSourceSequences(rawSlotsByKey, counts, nonAttachImageKeys)
-      : new Map<string, SourceKeySequence>()
   const nonAttach = buildNonAttachmentEntry(
     state,
     contextKey,
@@ -1149,6 +1188,9 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   )
   bucket.nonAttach = nonAttach
   const rowBucket = total > 0 ? bucket : undefined
+  if (rowBucket !== undefined && nonAttach !== undefined) {
+    state.mixedBuckets.push(bucket)
+  }
   if (rowBucket !== undefined || nonAttach !== undefined) {
     const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, nonAttachIndices, used: false }
     indexMessageRow(state, message, msgOrigin, contextKey, allImageKeys, record)
@@ -1162,6 +1204,7 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
     byContextAndImage: new Map(),
     byContextAndPart: new Map(),
     byPart: new Map(),
+    mixedBuckets: [],
     partMeta: new WeakMap(),
     messageBucket: new WeakMap(),
     nonAttachmentParts: new WeakMap(),
@@ -1185,6 +1228,9 @@ export interface ProvenanceStats {
   fitChecks: number
   skipLimitScans?: number
   descriptorComparisons?: number
+  deferredCacheLookups?: number
+  deferredCacheMisses?: number
+  deferredDescriptorComparisons?: number
 }
 
 const isLiveBucket = (bucket: AttachmentBucket, key: string, exact: boolean): boolean =>
@@ -1431,11 +1477,36 @@ const addPartCountToKey = (byKey: Map<string, Map<string, number>>, key: string,
   addCount(byPart, partKey)
 }
 
+const recordDescriptorComparison = (stats: ProvenanceStats | undefined, deferred: boolean) => {
+  if (stats === undefined) {
+    return
+  }
+  if (stats.descriptorComparisons !== undefined) {
+    stats.descriptorComparisons += 1
+  }
+  if (deferred && stats.deferredDescriptorComparisons !== undefined) {
+    stats.deferredDescriptorComparisons += 1
+  }
+}
+
+const recordDeferredLookup = (stats: ProvenanceStats | undefined, hit: boolean) => {
+  if (stats === undefined) {
+    return
+  }
+  if (stats.deferredCacheLookups !== undefined) {
+    stats.deferredCacheLookups += 1
+  }
+  if (!hit && stats.deferredCacheMisses !== undefined) {
+    stats.deferredCacheMisses += 1
+  }
+}
+
 const exactNonAttachInRow = (
   nonAttach: NonAttachmentMessageEntry,
   key: string,
   unhandledPartsByKey: ReadonlyMap<string, ReadonlyMap<string, number>>,
   stats?: ProvenanceStats,
+  deferred = false,
 ): number => {
   const partMap = nonAttach.partCountsByKey.get(key)
   const rowParts = unhandledPartsByKey.get(key)
@@ -1445,9 +1516,7 @@ const exactNonAttachInRow = (
   const [smaller, larger] = partMap.size <= rowParts.size ? [partMap, rowParts] : [rowParts, partMap]
   let exactInRow = 0
   for (const [partKey, count] of smaller) {
-    if (stats !== undefined && stats.descriptorComparisons !== undefined) {
-      stats.descriptorComparisons += 1
-    }
+    recordDescriptorComparison(stats, deferred)
     const other = larger.get(partKey) ?? 0
     if (other > 0) {
       exactInRow += Math.min(count, other)
@@ -3028,9 +3097,11 @@ const cachedUnmatchedPreview = (
   }
   const cached = perEntry.get(key)
   if (cached !== undefined) {
+    recordDeferredLookup(stats, true)
     return cached
   }
-  const exact = exactNonAttachInRow(nonAttach, key, deferredState.totalPartsByKey, stats)
+  recordDeferredLookup(stats, false)
+  const exact = exactNonAttachInRow(nonAttach, key, deferredState.totalPartsByKey, stats, true)
   const computed = Math.max(0, (nonAttach.counts.get(key) ?? 0) - exact)
   perEntry.set(key, computed)
   return computed
@@ -3412,7 +3483,7 @@ const retryAfterExactMatches = (
   knownByMsg: ReadonlyMap<number, KnownRowEntry>,
   state: AttachmentState,
   identityBucketsByMsg: ReadonlyMap<number, ReadonlySet<AttachmentBucket>>,
-  identityBuckets: ReadonlySet<AttachmentBucket>,
+  globalExactBuckets: ReadonlySet<AttachmentBucket>,
   globalExactPartsByMsg: Map<number, Set<string>>,
   isHandled: IsHandled,
   protectOnly: ProtectOnly,
@@ -3440,7 +3511,7 @@ const retryAfterExactMatches = (
     candidateByMsg,
     knownByMsg,
     state,
-    identityBuckets,
+    globalExactBuckets,
     globalExactPartsByMsg,
     isHandled,
     mark,
@@ -3627,6 +3698,26 @@ const runContextPayloadPhase = (
   }
 }
 
+const collectGlobalExactBuckets = (
+  identityBuckets: ReadonlySet<AttachmentBucket>,
+  knownRows: KnownRowsState,
+  mixedBuckets: readonly AttachmentBucket[],
+): Set<AttachmentBucket> => {
+  const buckets = new Set<AttachmentBucket>()
+  for (const bucket of identityBuckets) {
+    buckets.add(bucket)
+  }
+  for (const entry of knownRows.entries) {
+    if (entry.bucket !== undefined) {
+      buckets.add(entry.bucket)
+    }
+  }
+  for (const bucket of mixedBuckets) {
+    buckets.add(bucket)
+  }
+  return buckets
+}
+
 const matchByMessageContext = (
   returned: unknown,
   materialized: readonly unknown[],
@@ -3645,6 +3736,7 @@ const matchByMessageContext = (
     candidateByMsg.set(candidate.msgIndex, candidate)
   }
   const identityBuckets = collectAllIdentityBuckets(identityBucketsByMsg)
+  const globalExactBuckets = collectGlobalExactBuckets(identityBuckets, knownRows, state.mixedBuckets)
   if (candidates.length > 0) {
     matchContextExact(candidates, state, isHandled, mark, stats)
     protectContextExactNonAttachments(candidates, state, isHandled, protectOnly)
@@ -3670,7 +3762,7 @@ const matchByMessageContext = (
     candidateByMsg,
     knownRows.byMsg,
     state,
-    identityBuckets,
+    globalExactBuckets,
     globalExactPartsByMsg,
     isHandled,
     mark,
@@ -3685,7 +3777,7 @@ const matchByMessageContext = (
       knownRows.byMsg,
       state,
       identityBucketsByMsg,
-      identityBuckets,
+      globalExactBuckets,
       globalExactPartsByMsg,
       isHandled,
       protectOnly,
@@ -3959,9 +4051,9 @@ const capturedAttachments = (
     markOnly(msgIndex, partIndex)
     decrement(state.remaining, key)
     if (bucket !== undefined && key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
-      const seq = bucket.nonAttach?.sequences.get(key)
+      const seq = bucket.attachSequences.get(key)
       const seqPartKey = seq === undefined ? undefined : consumeAttachSlot(seq, partKey, slotIndex)
-      const ownedPartKey = seqPartKey ?? takeOwnedPartKey(bucket.partCountsByKey, key, partKey)
+      const ownedPartKey = seqPartKey ?? takeOwnedPartKey(bucket.partCountsByKey, bucket.partCursors, key, partKey)
       decrement(bucket.counts, key)
       decrementOwnedPart(bucket.partCounts, bucket.partCountsByKey, key, ownedPartKey)
       decrement(state.remainingParts, ownedPartKey)
