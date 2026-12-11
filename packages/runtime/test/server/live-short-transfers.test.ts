@@ -91,12 +91,10 @@ streamTest(
         const frames = yield* child.read
         const final = records(frames).findLast(({ data }) => data.role === "assistant" && data.status === "completed")
         expect.assert(final, `completed response for ${raw} split at ${at}`)
-        const [stored] = yield* child.sql<{
-          content: string
-        }>`SELECT content FROM messages WHERE id=${final.message_id}`
-        expect.assert(stored)
-        expect(chunks(frames, "message_chunk"), `${raw}, UTF-16 split ${at}`).toBe(stored.content)
-        batches.add(stored.content)
+        // The stored row keeps the response as the model returned it. Its projected read is the batch redaction.
+        const batch = String(final.data.content)
+        expect(chunks(frames, "message_chunk"), `${raw}, UTF-16 split ${at}`).toBe(batch)
+        batches.add(batch)
       }
       // Two raw outputs would also agree at every split.
       expect.soft([...batches], raw).toEqual([expected])
