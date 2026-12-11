@@ -339,8 +339,9 @@ const terminateTree =
       for (const [id, at] of ended) {
         announceTerminated(runStore, id, at)
       }
-      // M7 design note rule 23: a terminated thread's runtime streams and pending opens end with it.
-      streams?.end(ended.keys(), "The thread was terminated")
+      // M7 design note rule 23: a terminated thread's runtime streams and pending opens end with it. Fix round 1, finding
+      // 2: a repeat ends the target's too, which another process's termination left open.
+      streams?.end(new Set([threadId, ...ended.keys()]), "The thread was terminated")
       const cancelled = [...settled].flatMap((id) => live.get(id)?.cancel("displace") ?? [])
       wakeWaits()
       for (const settlement of cancelled) {
@@ -524,7 +525,11 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         ),
       )
       yield* Effect.addFinalizer(() => codeRuns.dispose)
-      const runtimeStreams = layerOptions.runtimeStreams && makeRuntimeStreams(layerOptions.runtimeStreams)
+      const runtimeStreams =
+        layerOptions.runtimeStreams &&
+        makeRuntimeStreams(layerOptions.runtimeStreams, (threadId) =>
+          runWith(threadStore.getThread(threadId).pipe(Effect.catchTag("ThreadNotFound", () => Effect.undefined))),
+        )
       if (runtimeStreams) {
         yield* Effect.addFinalizer(() => runtimeStreams.dispose)
       }

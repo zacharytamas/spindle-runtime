@@ -9,7 +9,7 @@ import { onChainAbort } from "#runtime/execution/abort-link.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import type { Quiescing } from "#runtime/execution/deletion.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
-import type { Chain } from "#runtime/store/model.ts"
+import type { Chain, Thread } from "#runtime/store/model.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // M7 design note rule 23 and DIVERGENCES.md: the open deadline of a request that names none.
@@ -18,6 +18,8 @@ const DEFAULT_OPEN_TIMEOUT_MS = 30_000
 const MAX_TIMER_MS = 2_147_483_647
 const CODES: ReadonlySet<unknown> = new Set(["unsupported", "unavailable", "refused", "timeout"])
 const DELETING = "The thread is being deleted"
+const DELETED = "The thread was deleted"
+const TERMINATED = "The thread was terminated"
 const SHUTTING_DOWN = "Spindle is shutting down"
 
 // M7 design note rules 21 and 22: what Spindle hands the execution host, which owns authorization. capability and
@@ -61,8 +63,10 @@ export interface RuntimeStreamRegistry extends Quiescing {
   readonly host: RuntimeStreamHost
   // Registers a pending open or an open stream under its thread. The result frees it, and a second call does nothing.
   readonly track: (threadId: string, end: (reason: string) => void) => () => void
-  // Why an open on the thread must not start.
+  // Why an open on the thread must not start, from what this process knows.
   readonly refusal: (threadId: string) => string | undefined
+  // Why an open on the thread must not start, from the store, whichever handle or process asks.
+  readonly stored: (threadId: string) => Promise<string | undefined>
   // Marks the threads as deleting and ends their opens and streams at once.
   readonly fence: (threadIds: Iterable<string>) => void
   readonly end: (threadIds: Iterable<string>, reason: string) => void
@@ -95,7 +99,25 @@ const trackIn = (live: Map<string, Set<Entry>>) => (threadId: string, end: (reas
   }
 }
 
-export const makeRuntimeStreams = (host: RuntimeStreamHost): RuntimeStreamRegistry => {
+// What admission reads of a thread from the store. undefined means it has no row.
+export type StoredThread = Pick<Thread, "terminated" | "deletingAt" | "purgedAt"> | undefined
+
+// Fix round 1, finding 2: a handle made before its thread was terminated, marked, or purged still reaches open, so the
+// store's answer refuses it. A thread that cannot be read is refused too.
+const storedRefusal = (thread: StoredThread) => {
+  if (thread === undefined || thread.purgedAt !== null) {
+    return DELETED
+  }
+  if (thread.deletingAt !== null) {
+    return DELETING
+  }
+  return thread.terminated === null ? undefined : TERMINATED
+}
+
+export const makeRuntimeStreams = (
+  host: RuntimeStreamHost,
+  read: (threadId: string) => Promise<StoredThread>,
+): RuntimeStreamRegistry => {
   let closed = false
   const live = new Map<string, Set<Entry>>()
   const deleting = new Set<string>()
@@ -117,6 +139,7 @@ export const makeRuntimeStreams = (host: RuntimeStreamHost): RuntimeStreamRegist
       }
       return deleting.has(threadId) ? DELETING : undefined
     },
+    stored: (threadId) => read(threadId).then(storedRefusal, (error: unknown) => describeCause(error)),
     fence: (threadIds) => {
       fence(threadIds)
     },
@@ -428,10 +451,11 @@ const callHost = async (
   }
 }
 
-// Rule 23, mirroring runCode's discipline: the open's slot is registered before the host is called, so a fence that
-// comes while the host works reaches it. A fence, an ended owner, or the deadline answers the caller at once and aborts
-// the host's signal, and a stream the host returns after that is disposed once. The slot is held until the host answers
-// or the deadline passes, so a deletion waits for a late stream to be disposed.
+// Rule 23, mirroring runCode's discipline: the open's slot is registered before the store and the host are asked, so a
+// fence that comes while they work reaches it. A fence, an ended owner, or the deadline answers the caller at once and
+// aborts the host's signal, and a stream the host returns after that is disposed once. The slot is held until the host
+// answers or the deadline passes, so a deletion waits for a late stream to be disposed. Fix round 1, finding 2: the
+// store refuses a thread that is gone, marked, or terminated before the host is called.
 const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitted: Admitted) => {
   const answer = Promise.withResolvers<RuntimeStreamResult>()
   const controller = new AbortController()
@@ -446,11 +470,12 @@ const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitt
       unlink()
     }
   }
+  const timedOut = () => stop("timeout")(`The execution host did not open the stream within ${admitted.timeoutMs} ms`)
   const release = registry.track(owner.threadId, stop("refused"))
   unlink = linkOwner(owner, stop("refused"))
   const timer = setTimeout(
     () => {
-      stop("timeout")(`The execution host did not open the stream within ${admitted.timeoutMs} ms`)
+      timedOut()
       release()
     },
     Math.min(admitted.timeoutMs, MAX_TIMER_MS),
@@ -465,11 +490,14 @@ const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitt
     }
     release()
   }
-  if (stopped === undefined) {
-    void callHost(registry, owner, admitted, controller.signal).then(settle)
-  } else {
-    settle(undefined)
+  const ask = async () => {
+    const refused = stopped ?? (await registry.stored(owner.threadId))
+    if (refused !== undefined) {
+      stop("refused")(refused)
+    }
+    return stopped === undefined ? callHost(registry, owner, admitted, controller.signal) : undefined
   }
+  void ask().then(settle)
   return answer.promise
 }
 
