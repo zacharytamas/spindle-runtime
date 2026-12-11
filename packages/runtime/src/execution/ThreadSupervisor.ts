@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Effect, Function, Layer, Option, Predicate, Result, Scope, Semaphore } from "effect"
+import { Clock, Context, Data, Effect, Function, Layer, Option, Predicate, Result, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
@@ -229,6 +229,7 @@ const reserving =
       flows.set(flow.id, flow)
       const selected = (facts: RootFacts) => {
         root = facts.id
+        flow.rootId = facts.id
         if (send) {
           return
         }
@@ -478,7 +479,12 @@ interface LayerOptions {
   readonly scanScope?: ScanScope
   readonly persistDefaultSettings?: boolean
   readonly admittedHolder?: Holder
+  readonly onCloseFailure?: () => void
 }
+
+const CLOSE_FLUSH_ATTEMPTS = 50
+const CLOSE_FLUSH_MIN_ATTEMPTS = 3
+const CLOSE_FLUSH_BUDGET_NANOS = 5_000_000_000n
 
 export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOptions = {}) =>
   Layer.effect(
@@ -487,9 +493,10 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const runStore = yield* RunStore
       const threadStore = yield* ThreadStore
       let closing = false
+      let classificationFlushFailed = false
       const holder = layerOptions.admittedHolder ?? { id: crypto.randomUUID(), pid: processId }
       if (layerOptions.admittedHolder === undefined) {
-        yield* runStore.acquireHolder(holder)
+        yield* runStore.acquireHolder(holder, () => !classificationFlushFailed)
       }
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
@@ -530,53 +537,125 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const recover = recoverWaking(runStore, tree.wake)
 
       const pendingClassifications = new Map<string, Set<string>>()
-      const retainClassifications = (threadId: string, values: ReadonlySet<string>) => {
+      const retainClassifications = (rootId: string, values: ReadonlySet<string>) => {
         if (values.size === 0) {
           return
         }
-        let target = pendingClassifications.get(threadId)
+        let target = pendingClassifications.get(rootId)
         if (target === undefined) {
           target = new Set()
-          pendingClassifications.set(threadId, target)
+          pendingClassifications.set(rootId, target)
         }
         for (const value of values) {
           target.add(value)
         }
       }
-      const flushOnce = Effect.gen(function* () {
-        let contended = false
-        for (const [threadId, values] of [...pendingClassifications]) {
-          if (values.size === 0) {
-            if (pendingClassifications.get(threadId) === values) {
-              pendingClassifications.delete(threadId)
-            }
+      const pendingForTree = (rootId: string): readonly string[] => {
+        const result: string[] = []
+        const retained = pendingClassifications.get(rootId)
+        if (retained !== undefined) {
+          for (const value of retained) {
+            result.push(value)
+          }
+        }
+        for (const flow of flows.values()) {
+          if ((flow.rootId ?? flow.threadId) !== rootId || flow.run === undefined) {
             continue
           }
-          const snapshot = new Set(values)
-          const settled = yield* Effect.result(threadStore.classify(threadId, snapshot))
-          if (Result.isSuccess(settled)) {
-            for (const value of snapshot) {
-              values.delete(value)
-            }
-            if (values.size === 0 && pendingClassifications.get(threadId) === values) {
-              pendingClassifications.delete(threadId)
-            }
-          } else if (settled.failure.reason._tag === "LockTimeoutError") {
-            contended = true
+          for (const value of flow.run.pendingClassifications) {
+            result.push(value)
           }
         }
-        return contended
-      })
-      const flushClassifications = Effect.asVoid(flushOnce)
+        return result
+      }
+      const hasPendingClassifications = (): boolean => {
+        if (pendingClassifications.size > 0) {
+          return true
+        }
+        for (const flow of flows.values()) {
+          if (flow.run !== undefined && flow.run.pendingClassifications.size > 0) {
+            return true
+          }
+        }
+        return false
+      }
+      const flushOnce = (skip?: ReadonlySet<string>) =>
+        Effect.gen(function* () {
+          let retryable = false
+          let terminal: SqlError | undefined
+          let lastRetryable: SqlError | undefined
+          const terminalRoots: string[] = []
+          for (const [rootId, values] of [...pendingClassifications]) {
+            if (skip?.has(rootId)) {
+              continue
+            }
+            if (values.size === 0) {
+              if (pendingClassifications.get(rootId) === values) {
+                pendingClassifications.delete(rootId)
+              }
+              continue
+            }
+            const snapshot = new Set(values)
+            const settled = yield* Effect.result(threadStore.classify(rootId, snapshot))
+            if (Result.isSuccess(settled)) {
+              for (const value of snapshot) {
+                values.delete(value)
+              }
+              if (values.size === 0 && pendingClassifications.get(rootId) === values) {
+                pendingClassifications.delete(rootId)
+              }
+            } else if (settled.failure.isRetryable) {
+              retryable = true
+              lastRetryable = settled.failure
+            } else {
+              terminal ??= settled.failure
+              terminalRoots.push(rootId)
+            }
+          }
+          return { retryable, terminal, lastRetryable, terminalRoots }
+        })
+      const flushClassifications = Effect.asVoid(flushOnce())
+      const markCloseFailure = () => {
+        classificationFlushFailed = true
+        layerOptions.onCloseFailure?.()
+      }
       const flushClassificationsOnClose = Effect.gen(function* () {
-        while (pendingClassifications.size > 0) {
-          const contended = yield* flushOnce
-          if (!contended || pendingClassifications.size === 0) {
+        const started = yield* Clock.monotonicTimeNanos
+        const failedRoots = new Set<string>()
+        let terminal: SqlError | undefined
+        let lastRetryable: SqlError | undefined
+        let attempt = 0
+        while (pendingClassifications.size > failedRoots.size) {
+          const result = yield* flushOnce(failedRoots)
+          for (const rootId of result.terminalRoots) {
+            failedRoots.add(rootId)
+          }
+          terminal ??= result.terminal
+          if (result.lastRetryable !== undefined) {
+            lastRetryable = result.lastRetryable
+          }
+          if (!result.retryable || pendingClassifications.size <= failedRoots.size) {
             break
           }
-          yield* Effect.sleep("10 millis")
+          attempt += 1
+          const elapsed = (yield* Clock.monotonicTimeNanos) - started
+          if (
+            attempt >= CLOSE_FLUSH_ATTEMPTS ||
+            (attempt >= CLOSE_FLUSH_MIN_ATTEMPTS && elapsed >= CLOSE_FLUSH_BUDGET_NANOS)
+          ) {
+            break
+          }
+          if (attempt > 1) {
+            yield* Effect.sleep("10 millis")
+          }
         }
-      })
+        if (terminal !== undefined || pendingClassifications.size > 0) {
+          markCloseFailure()
+          return yield* Effect.die(
+            terminal ?? lastRetryable ?? new Error("Pending classifications could not be persisted on close"),
+          )
+        }
+      }).pipe(Effect.onError(() => Effect.sync(markCloseFailure)))
 
       const statusOf = (threadId: string) =>
         flushClassifications.pipe(
@@ -585,7 +664,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         )
 
       const reserve = reserving(flows, holder.id, selection)
-      const classifiedFor = claimedClassifications(runStore, threadStore, flows)
+      const classifiedFor = claimedClassifications(runStore, threadStore, flows, pendingForTree)
 
       const attach = (
         flow: Flow,
@@ -640,7 +719,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               resume,
               () => {
                 if (run.pendingClassifications.size > 0) {
-                  retainClassifications(threadId, run.pendingClassifications)
+                  retainClassifications(flow.rootId ?? threadId, run.pendingClassifications)
                   run.pendingClassifications.clear()
                 }
                 dropFlow(flows, flow.id)
@@ -702,19 +781,35 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
-          const pendingEntry = pendingClassifications.get(threadId)
-          const pendingSnapshot =
-            pendingEntry !== undefined && pendingEntry.size > 0 ? new Set(pendingEntry) : undefined
-          const classify = (values: ReadonlySet<string>) => {
-            if (pendingSnapshot === undefined) {
-              return threadStore.classify(threadId, values)
-            }
-            const combined = new Set(values)
-            for (const value of pendingSnapshot) {
-              combined.add(value)
-            }
-            return threadStore.classify(threadId, combined)
-          }
+          let drained:
+            | { readonly rootId: string; readonly entry: Set<string>; readonly snapshot: Set<string> }
+            | undefined
+          const classify = (values: ReadonlySet<string>) =>
+            Effect.gen(function* () {
+              drained = undefined
+              if (!hasPendingClassifications()) {
+                return yield* threadStore.classify(threadId, values)
+              }
+              const rootId = (yield* runStore.treeRoot(threadId)).id
+              const pendingEntry = pendingClassifications.get(rootId)
+              const combined = new Set(values)
+              if (pendingEntry !== undefined && pendingEntry.size > 0) {
+                const snapshot = new Set(pendingEntry)
+                drained = { rootId, entry: pendingEntry, snapshot }
+                for (const value of snapshot) {
+                  combined.add(value)
+                }
+              }
+              for (const flow of flows.values()) {
+                if ((flow.rootId ?? flow.threadId) !== rootId || flow.run === undefined) {
+                  continue
+                }
+                for (const value of flow.run.pendingClassifications) {
+                  combined.add(value)
+                }
+              }
+              return yield* threadStore.classify(threadId, combined)
+            })
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const validated = checkOptions({ ...defaults, ...send })
           if (validated instanceof InvalidOption) {
@@ -756,12 +851,12 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 ),
               ),
               (admitted) => {
-                if (pendingEntry !== undefined && pendingSnapshot !== undefined) {
-                  for (const value of pendingSnapshot) {
-                    pendingEntry.delete(value)
+                if (drained !== undefined) {
+                  for (const value of drained.snapshot) {
+                    drained.entry.delete(value)
                   }
-                  if (pendingEntry.size === 0 && pendingClassifications.get(threadId) === pendingEntry) {
-                    pendingClassifications.delete(threadId)
+                  if (drained.entry.size === 0 && pendingClassifications.get(drained.rootId) === drained.entry) {
+                    pendingClassifications.delete(drained.rootId)
                   }
                 }
                 seq = admitted.queued.seq
@@ -862,8 +957,8 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         closing = true
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
-          Effect.andThen(flushClassificationsOnClose),
           Effect.ignoreCause,
+          Effect.andThen(flushClassificationsOnClose),
         )
       })
       yield* Effect.forkScoped(

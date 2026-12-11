@@ -742,4 +742,81 @@ describe("model call store", () => {
       expect(JSON.stringify(row.providerTools)).not.toContain(toolSecret)
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
+
+  it.effect("redacts secrets in usage.provider and error.origin in RunOutcome", () => {
+    const providerSecret = "provider-origin-secret-9"
+    const successProvider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "content-delta", delta: "ok" },
+          {
+            type: "finish",
+            finishReason: "stop",
+            usage: { promptTokens: 4, completionTokens: 2, totalTokens: 6, provider: `upstream:${providerSecret}` },
+          },
+        ],
+      },
+    ])
+    const failureProvider = new ScriptedProvider([
+      {
+        reject: Object.assign(new Error(`failed at ${providerSecret}`), {
+          code: "invalid_request",
+          origin: `provider:${providerSecret}`,
+          upstream: `edge:${providerSecret}`,
+        }),
+      },
+    ])
+    return Effect.gen(function* () {
+      const okOutcome = yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        return (yield* sendMessage(id, "go", { retries: 0, secrets: new Set([providerSecret]) })).outcome
+      }).pipe(Effect.provide(makeLayer({ provider: successProvider })))
+      expect.assert(okOutcome)
+      expect(JSON.stringify(okOutcome)).not.toContain(providerSecret)
+      expect(okOutcome.modelCalls[0]?.usage?.provider).toBe("upstream:[redacted]")
+
+      const failOutcome = yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        return (yield* sendMessage(id, "go", { retries: 0, secrets: new Set([providerSecret]) })).outcome
+      }).pipe(Effect.provide(makeLayer({ provider: failureProvider })))
+      expect.assert(failOutcome)
+      expect(JSON.stringify(failOutcome)).not.toContain(providerSecret)
+      expect(failOutcome.error?.origin).toBe("provider:[redacted]")
+      expect(failOutcome.modelCalls[0]?.error?.origin).toBe("provider:[redacted]")
+    })
+  })
+
+  it.effect("persists completed provider-tool receipt when a streamed attempt later emits an error chunk", () => {
+    const toolSecret = "stream-error-tool-secret-9"
+    const rawTool = {
+      name: "web_search",
+      id: "remote-partial-1",
+      status: "completed" as const,
+      result: { output: toolSecret },
+    }
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "provider-tool-done", tool: rawTool },
+          { type: "error", error: `upstream ${toolSecret}`, code: "server_error" },
+        ],
+      },
+    ])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0, secrets: new Set([toolSecret]) })
+      expect(outcome).toMatchObject({ status: "failed" })
+      expect(JSON.stringify(outcome)).not.toContain(toolSecret)
+      const [firstCall] = outcome?.modelCalls ?? []
+      expect.assert(firstCall)
+      expect(firstCall.providerTools).toBe(1)
+      expect("providerToolResults" in firstCall).toBe(false)
+      const [row] = yield* (yield* ModelCallStore).listByThread(id)
+      expect.assert(row)
+      expect(row.status).toBe("error")
+      expect(row.providerToolsCount).toBe(1)
+      expect(JSON.stringify(row.providerTools)).toContain("[redacted]")
+      expect(JSON.stringify(row.providerTools)).not.toContain(toolSecret)
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

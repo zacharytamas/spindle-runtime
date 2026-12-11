@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook, defineModel, defineTool } from "@standardagents/spec"
 import type { FetchLike, ProviderRequest } from "@standardagents/spec"
-import { Clock, Context, Effect, Fiber, FileSystem, Layer, Result } from "effect"
+import { Clock, Context, Effect, Exit, Fiber, FileSystem, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { LockTimeoutError, SqlError as SqlErrorClass, UnknownError } from "effect/sql/SqlError"
+import { ConnectionError, LockTimeoutError, SqlError as SqlErrorClass, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
@@ -22,6 +22,7 @@ import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
+import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
 import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
@@ -935,6 +936,7 @@ describe("request provider options", () => {
     let phase: 1 | 2 = 1
     let blockNextClassifyFailure = true
     let holdFirstFlush = false
+    let enteredFirstFlushCount = 0
 
     const secretTool1 = defineTool({
       description: "First secret tool",
@@ -966,7 +968,7 @@ describe("request provider options", () => {
         phase === 1 ? { secret: secretTool1, wait: waitTool1 } : { secret: secretTool2, wait: waitTool2 },
     })
 
-    const overlapStores = Layer.provideMerge(
+    const overlapStores = Layer.mergeAll(
       Layer.effect(
         ThreadStore,
         ThreadStore.use((store) =>
@@ -987,6 +989,7 @@ describe("request provider options", () => {
               }
               if (holdFirstFlush && values.has(s1)) {
                 holdFirstFlush = false
+                enteredFirstFlushCount += 1
                 return Effect.gen(function* () {
                   enteredFirstFlush.release()
                   yield* Effect.promise(() => allowFirstFlush.opened)
@@ -998,12 +1001,25 @@ describe("request provider options", () => {
           }),
         ),
       ),
-      inMemory,
-    )
+      Layer.effect(
+        RunStore,
+        RunStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            settle: (threadId, origin, outcome, options) => {
+              if (blockNextClassifyFailure && (options.classified?.size ?? 0) > 0) {
+                return Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "synthetic busy" }) }))
+              }
+              return store.settle(threadId, origin, outcome, options)
+            },
+          }),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
 
     return Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
-      // 1. Abort run 1 while classify fails with LockTimeoutError so { s1 } is retained on ThreadSupervisor.
+      // 1. Abort run 1 while classify and settle fail with LockTimeoutError so { s1 } is retained on ThreadSupervisor.
       const run1 = yield* Effect.forkChild(
         sendMessage(id, "first", {
           retries: 0,
@@ -1026,7 +1042,9 @@ describe("request provider options", () => {
         Effect.promise(() => enteredFirstFlush.opened),
         Fiber.join(firstStatus),
       )
+      expect(enteredFirstFlushCount).toBe(1)
       yield* (yield* ThreadSupervisor).status(id)
+      yield* (yield* RunStore).recoverThread(id, true)
 
       // 3. Abort run 2 on the same thread so a brand new Set holding { s2 } is retained while firstStatus is still paused.
       phase = 2
@@ -1052,6 +1070,7 @@ describe("request provider options", () => {
       // 5. Flush cleanly and verify both s1 and s2 are classified and scrubbed from settings_json.
       blockNextClassifyFailure = false
       yield* (yield* ThreadSupervisor).status(id)
+      yield* (yield* RunStore).recoverThread(id, true)
       const [row] = yield* (yield* SqlClient)<{
         settings_json: string | null
       }>`SELECT settings_json FROM threads WHERE id = ${id}`
@@ -1238,7 +1257,7 @@ describe("request provider options", () => {
           )
           yield* Effect.gen(function* () {
             const sql = yield* SqlClient
-            yield* sql.unsafe("PRAGMA busy_timeout = 100")
+            yield* sql.unsafe("PRAGMA busy_timeout = 50")
             const { id: threadA } = yield* createThread("assistant")
             const { id: threadB } = yield* createThread("assistant")
             const runA = yield* Effect.forkChild(
@@ -1259,6 +1278,8 @@ describe("request provider options", () => {
                 expect(yield* (yield* ThreadSupervisor).abort(threadA)).toBeDefined()
                 yield* Effect.result(Fiber.join(runA))
 
+                // With a 500ms busy timeout, an unbounded flush on threadA would wait >= 500ms before sendClient's transaction.
+                yield* sql.unsafe("PRAGMA busy_timeout = 500")
                 const now = yield* Clock.monotonicTimeNanos
                 const late = new UnknownError({ cause: "deadline passed" })
                 const res = yield* Effect.result(
@@ -1277,9 +1298,15 @@ describe("request provider options", () => {
                 )
                 const elapsedMs = Number(((yield* Clock.monotonicTimeNanos) - now) / 1_000_000n)
                 expect(Result.isFailure(res)).toBe(true)
-                expect(elapsedMs).toBeLessThan(150)
+                if (Result.isFailure(res)) {
+                  expect(res.failure).toBe(late)
+                }
+                expect(elapsedMs).toBeLessThan(250)
               }),
-              Effect.suspend(() => (locked ? Effect.ignore(sqlB.unsafe("ROLLBACK")) : Effect.void)),
+              Effect.andThen(
+                Effect.ignore(sql.unsafe("PRAGMA busy_timeout = 50")),
+                Effect.suspend(() => (locked ? Effect.ignore(sqlB.unsafe("ROLLBACK")) : Effect.void)),
+              ),
             )
           }).pipe(
             Effect.provide(
@@ -1294,6 +1321,336 @@ describe("request provider options", () => {
           )
         }),
       ),
+    ),
+  )
+
+  it.live("merges root pending classifications when admitting and claiming a child thread", () => {
+    const secret = "root-child-pending-secret-9"
+    const enteredLookup = gate()
+    const childDone = gate()
+    let failWrites = true
+    const provider = new ScriptedProvider([
+      () => {
+        childDone.release()
+        return { text: "child reply" }
+      },
+    ])
+    const discoveryProvider = Object.assign(provider, {
+      getTools: () => ({
+        one: defineTool({
+          description: "Secret tool",
+          variables: [{ name: "ROOT_CHILD_SECRET", required: true, type: "secret", description: "Secret" }],
+          executionMode: "provider",
+          execute: async () => ok("unused"),
+        }),
+        two: defineTool({
+          description: "Wait tool",
+          variables: [{ name: "WAIT_ROOT_CHILD", required: false, type: "text", description: "Waits" }],
+          executionMode: "provider",
+          execute: async () => ok("unused"),
+        }),
+      }),
+    })
+    let waitForRoot: string | undefined
+    const childStores = Layer.mergeAll(
+      Layer.effect(
+        ThreadStore,
+        ThreadStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            getEnv: (threadId, name, origin) =>
+              name === "WAIT_ROOT_CHILD" && threadId === waitForRoot
+                ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                : store.getEnv(threadId, name, origin),
+            classify: (threadId, values) =>
+              failWrites && values.size > 0
+                ? Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "synthetic lock" }) }))
+                : store.classify(threadId, values),
+          }),
+        ),
+      ),
+      Layer.effect(
+        RunStore,
+        RunStore.use((store) =>
+          Effect.succeed({
+            ...store,
+            settle: (threadId, origin, outcome, options) =>
+              failWrites && (options.classified?.size ?? 0) > 0
+                ? Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "synthetic lock" }) }))
+                : store.settle(threadId, origin, outcome, options),
+          }),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const { id: rootId } = yield* createThread("assistant")
+      waitForRoot = rootId
+      const { id: childId } = yield* seedChild(rootId, "assistant")
+      yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${childId}`
+
+      const runRoot = yield* Effect.forkChild(
+        sendMessage(rootId, "go", {
+          retries: 0,
+          providerOptions: { note: secret },
+          responseFormat: { type: "json", schema: { type: "object", description: secret } },
+        }),
+      )
+      yield* Effect.raceFirst(
+        Effect.promise(() => enteredLookup.opened),
+        Fiber.join(runRoot),
+      )
+      expect(yield* (yield* ThreadSupervisor).abort(rootId)).toBeDefined()
+      yield* Effect.result(Fiber.join(runRoot))
+
+      // Reopen DB writes without calling status() so { secret } remains pending on the root until sendClient(childId).
+      failWrites = false
+      const now = yield* Clock.monotonicTimeNanos
+      yield* (yield* ThreadSupervisor).sendClient(
+        childId,
+        {
+          kind: "message",
+          author: "client",
+          role: "user",
+          content: `child saw ${secret}`,
+          messageId: crypto.randomUUID(),
+          files: [],
+        },
+        {
+          deadline: { at: now + 5_000_000_000n, late: () => new UnknownError({ cause: "late" }) },
+          admitIf: Effect.succeed(true),
+        },
+      )
+      yield* Effect.promise(() => childDone.opened)
+      yield* (yield* ThreadSupervisor).awaitQuiet(childId)
+      const [childReq] = provider.requests
+      expect.assert(childReq)
+      expect(JSON.stringify(childReq.messages)).toContain("[redacted]")
+      expect(JSON.stringify(childReq.messages)).not.toContain(secret)
+      expect(yield* (yield* ThreadStore).classified(childId)).toContain(secret)
+      const [rootRow] = yield* sql<{
+        settings_json: string | null
+      }>`SELECT settings_json FROM threads WHERE id = ${rootId}`
+      expect(rootRow?.settings_json).not.toContain(secret)
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider: discoveryProvider,
+            model: { providerTools: ["one", "two"], capabilities: { supportsJsonMode: true } },
+          },
+          { instanceEnv: { ROOT_CHILD_SECRET: secret }, stores: childStores },
+        ),
+      ),
+    )
+  })
+
+  it.live("retries retryable ConnectionError on close flush before releasing holder", () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const secret = "close-retry-connection-9"
+        const enteredLookup = gate()
+        const discoveryProvider = Object.assign(new ScriptedProvider([reply]), {
+          getTools: () => ({
+            one: defineTool({
+              description: "Secret tool",
+              variables: [{ name: "CLOSE_RETRY_SECRET", required: true, type: "secret", description: "Secret" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+            two: defineTool({
+              description: "Wait tool",
+              variables: [{ name: "WAIT_CLOSE_RETRY", required: false, type: "text", description: "Waits" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+          }),
+        })
+        let failRunSettle = true
+        let failOnceConnection = true
+        let closeRetryAttempts = 0
+        const baseStores = Layer.fresh(
+          settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
+        )
+        const testStores = Layer.mergeAll(
+          Layer.effect(
+            ThreadStore,
+            ThreadStore.use((store) =>
+              Effect.succeed({
+                ...store,
+                getEnv: (threadId, name, origin) =>
+                  name === "WAIT_CLOSE_RETRY"
+                    ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                    : store.getEnv(threadId, name, origin),
+                classify: (threadId, values) => {
+                  if (failRunSettle && values.size > 0) {
+                    return Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "held" }) }))
+                  }
+                  if (!failRunSettle && values.size > 0 && failOnceConnection) {
+                    failOnceConnection = false
+                    closeRetryAttempts += 1
+                    return Effect.fail(new SqlErrorClass({ reason: new ConnectionError({ cause: "transient" }) }))
+                  }
+                  return store.classify(threadId, values)
+                },
+              }),
+            ),
+          ),
+          Layer.effect(
+            RunStore,
+            RunStore.use((store) =>
+              Effect.succeed({
+                ...store,
+                settle: (threadId, origin, outcome, options) =>
+                  failRunSettle && (options.classified?.size ?? 0) > 0
+                    ? Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "held" }) }))
+                    : store.settle(threadId, origin, outcome, options),
+              }),
+            ),
+          ),
+        ).pipe(Layer.provideMerge(baseStores))
+
+        const closeExit = yield* Effect.exit(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { id } = yield* createThread("assistant")
+              const run = yield* Effect.forkChild(
+                sendMessage(id, "go", {
+                  retries: 0,
+                  providerOptions: { note: secret },
+                }),
+              )
+              yield* Effect.raceFirst(
+                Effect.promise(() => enteredLookup.opened),
+                Fiber.join(run),
+              )
+              expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
+              yield* Effect.result(Fiber.join(run))
+              failRunSettle = false
+              return id
+            }).pipe(
+              Effect.provide(
+                makeLayer(
+                  { provider: discoveryProvider, model: { providerTools: ["one", "two"] } },
+                  { instanceEnv: { CLOSE_RETRY_SECRET: secret }, stores: testStores },
+                ),
+              ),
+            ),
+          ),
+        )
+        expect(Exit.isSuccess(closeExit)).toBe(true)
+        expect(closeRetryAttempts).toBe(1)
+        const threadId = Exit.isSuccess(closeExit) ? closeExit.value : ""
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          const [row] = yield* sql<{
+            settings_json: string | null
+          }>`SELECT settings_json FROM threads WHERE id = ${threadId}`
+          expect(row?.settings_json).not.toContain(secret)
+          expect(yield* (yield* ThreadStore).classified(threadId)).toContain(secret)
+          expect(yield* sql`SELECT id FROM holders`).toEqual([])
+        }).pipe(Effect.provide(storeAt(filename)))
+      }),
+    ),
+  )
+
+  it.live("surfaces terminal classification failure on close and retains holder ownership", () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const secret = "close-terminal-failure-9"
+        const enteredLookup = gate()
+        const discoveryProvider = Object.assign(new ScriptedProvider([reply]), {
+          getTools: () => ({
+            one: defineTool({
+              description: "Secret tool",
+              variables: [{ name: "CLOSE_TERMINAL_SECRET", required: true, type: "secret", description: "Secret" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+            two: defineTool({
+              description: "Wait tool",
+              variables: [{ name: "WAIT_CLOSE_TERMINAL", required: false, type: "text", description: "Waits" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+          }),
+        })
+        const failRunSettle = true
+        let failTerminal = false
+        const baseStores = Layer.fresh(
+          settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
+        )
+        const testStores = Layer.mergeAll(
+          Layer.effect(
+            ThreadStore,
+            ThreadStore.use((store) =>
+              Effect.succeed({
+                ...store,
+                getEnv: (threadId, name, origin) =>
+                  name === "WAIT_CLOSE_TERMINAL"
+                    ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                    : store.getEnv(threadId, name, origin),
+                classify: (threadId, values) => {
+                  if (failTerminal && values.size > 0) {
+                    return Effect.fail(new SqlErrorClass({ reason: new UnknownError({ cause: "disk full" }) }))
+                  }
+                  if (failRunSettle && values.size > 0) {
+                    return Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "held" }) }))
+                  }
+                  return store.classify(threadId, values)
+                },
+              }),
+            ),
+          ),
+          Layer.effect(
+            RunStore,
+            RunStore.use((store) =>
+              Effect.succeed({
+                ...store,
+                settle: (threadId, origin, outcome, options) =>
+                  failRunSettle && (options.classified?.size ?? 0) > 0
+                    ? Effect.fail(new SqlErrorClass({ reason: new LockTimeoutError({ cause: "held" }) }))
+                    : store.settle(threadId, origin, outcome, options),
+              }),
+            ),
+          ),
+        ).pipe(Layer.provideMerge(baseStores))
+
+        const closeExit = yield* Effect.exit(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { id } = yield* createThread("assistant")
+              const run = yield* Effect.forkChild(
+                sendMessage(id, "go", {
+                  retries: 0,
+                  providerOptions: { note: secret },
+                }),
+              )
+              yield* Effect.raceFirst(
+                Effect.promise(() => enteredLookup.opened),
+                Fiber.join(run),
+              )
+              expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
+              yield* Effect.result(Fiber.join(run))
+              failTerminal = true
+            }).pipe(
+              Effect.provide(
+                makeLayer(
+                  { provider: discoveryProvider, model: { providerTools: ["one", "two"] } },
+                  { instanceEnv: { CLOSE_TERMINAL_SECRET: secret }, stores: testStores },
+                ),
+              ),
+            ),
+          ),
+        )
+        expect(Exit.isFailure(closeExit)).toBe(true)
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          const holders = yield* sql`SELECT id FROM holders`
+          expect(holders.length).toBeGreaterThan(0)
+        }).pipe(Effect.provide(storeAt(filename)))
+      }),
     ),
   )
 })

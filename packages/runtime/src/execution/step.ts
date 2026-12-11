@@ -154,22 +154,52 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
         : event,
     ) ?? Effect.void
   // Only the text a tool, a provider, or a model wrote is redacted, never a field that the runtime reads back.
-  const redactError = <E extends { readonly message: string; readonly upstream?: string }>(error: E): E => ({
+  const redactError = <E extends { readonly message: string; readonly origin?: string; readonly upstream?: string }>(
+    error: E,
+  ): E => ({
     ...error,
     message: redact(error.message),
+    ...(error.origin === undefined ? {} : { origin: redact(error.origin) }),
     ...(error.upstream === undefined ? {} : { upstream: redact(error.upstream) }),
   })
   // A log keeps no secret in its keys either, and data that cannot be walked is left out.
-  const redactLog = (data: Record<string, unknown>) => {
+  const redactLog = (data: object): Record<string, unknown> | null => {
     try {
       const encoded = toJson(data)
       if (typeof encoded !== "string") {
         return null
       }
-      const plain: Record<string, unknown> = JSON.parse(encoded)
-      return mapStrings(plain, redact, redact)
+      const plain: unknown = JSON.parse(encoded)
+      return Predicate.isObject(plain) ? mapStrings(plain, redact, redact) : null
     } catch {
       return null
+    }
+  }
+  const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
+    const plain = redactLog(usage)
+    const pricing =
+      usage.pricing === undefined
+        ? undefined
+        : {
+            ...redactLog(usage.pricing),
+            ...(usage.pricing.inputPerMillion === undefined ? {} : { inputPerMillion: usage.pricing.inputPerMillion }),
+            ...(usage.pricing.cachedInputPerMillion === undefined
+              ? {}
+              : { cachedInputPerMillion: usage.pricing.cachedInputPerMillion }),
+            ...(usage.pricing.outputPerMillion === undefined
+              ? {}
+              : { outputPerMillion: usage.pricing.outputPerMillion }),
+          }
+    return {
+      ...plain,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      totalTokens: usage.totalTokens,
+      ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
+      ...(usage.cachedTokens === undefined ? {} : { cachedTokens: usage.cachedTokens }),
+      ...(usage.cost === undefined ? {} : { cost: usage.cost }),
+      ...(usage.provider === undefined ? {} : { provider: redact(usage.provider) }),
+      ...(pricing === undefined ? {} : { pricing }),
     }
   }
   const counter = { step: 0, inFlight: 0 }
@@ -189,7 +219,10 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
         ? []
         : modelCalls.map((call) => ({
             ...call,
+            model: redact(call.model),
+            ...(call.usage === undefined ? {} : { usage: redactUsage(call.usage) }),
             ...(call.error === undefined ? {} : { error: redactError(call.error) }),
+            ...(call.rejected === undefined ? {} : { rejected: redact(call.rejected) }),
             ...(call.metadataError === undefined ? {} : { metadataError: redact(call.metadataError) }),
             ...(Predicate.isNullish(call.metadata) ? {} : { metadata: redactLog(call.metadata) }),
           }))

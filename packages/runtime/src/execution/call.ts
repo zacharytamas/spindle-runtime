@@ -82,6 +82,27 @@ export interface ModelResponse {
   draft?: AttemptDraft | undefined
 }
 
+export interface ModelCall {
+  readonly step: number
+  readonly attempt: number
+  readonly model: string
+  finishReason?: ProviderFinishReason
+  usage?: ProviderUsage
+  // Providers section 7: origin and upstream are for logs, so each attempt keeps them, a recovered one included.
+  error?: Pick<ProviderFailure, "message" | "code" | "statusCode" | "origin" | "upstream">
+  rejected?: string
+  images?: number
+  providerTools?: number
+  metadata?: Record<string, unknown> | null
+  metadataError?: string
+}
+
+// Keep raw providerToolResults scoped per ModelCall attempt so RunOutcome never exposes unredacted payloads.
+const capturedToolResults = new WeakMap<ModelCall, readonly ProviderExecutedToolResult[]>()
+
+export const providerToolResultsOf = (log: ModelCall): readonly ProviderExecutedToolResult[] | undefined =>
+  capturedToolResults.get(log)
+
 const callOf = (response: ModelResponse, id: string): StreamedCall => {
   let call = response.calls.get(id)
   if (call === undefined) {
@@ -95,6 +116,7 @@ const recordProviderTool = (
   response: ModelResponse,
   providerToolIds: Set<string>,
   result: ProviderExecutedToolResult,
+  log: ModelCall,
 ) => {
   const { id } = result
   if (typeof id === "string" && id !== "") {
@@ -105,6 +127,8 @@ const recordProviderTool = (
   }
   response.providerTools += 1
   response.providerToolResults.push(result)
+  log.providerTools = response.providerTools
+  capturedToolResults.set(log, response.providerToolResults)
 }
 
 const webSearchResult = (result: Extract<ProviderStreamChunk, { type: "web-search-done" }>["result"]) =>
@@ -120,6 +144,7 @@ const applyChunk = (
   response: ModelResponse,
   chunk: ProviderStreamChunk,
   providerToolIds: Set<string>,
+  log: ModelCall,
 ): ProviderFailure | undefined => {
   switch (chunk.type) {
     case "content-delta": {
@@ -156,14 +181,15 @@ const applyChunk = (
     }
     case "image-done": {
       response.images.add(chunk.index)
+      log.images = response.images.size
       return
     }
     case "provider-tool-done": {
-      recordProviderTool(response, providerToolIds, chunk.tool)
+      recordProviderTool(response, providerToolIds, chunk.tool, log)
       return
     }
     case "web-search-done": {
-      recordProviderTool(response, providerToolIds, webSearchResult(chunk.result))
+      recordProviderTool(response, providerToolIds, webSearchResult(chunk.result), log)
       return
     }
     case "finish": {
@@ -377,6 +403,7 @@ const streamResponse = (
   hooks: StreamedCalls | undefined,
   started: StreamedCall[],
   draft: AttemptDraft | undefined,
+  log: ModelCall,
 ) =>
   Effect.gen(function* () {
     // Start closing the iterator first, but let the failed attempt abort even if return() is still pending.
@@ -408,7 +435,7 @@ const streamResponse = (
     const watchers = new Map<string, (delta: string) => { readonly value: unknown } | undefined>()
     const pull = Stream.toPull(Stream.fromAsyncIterable(iterable, onError))
     yield* Stream.runForEach(Stream.fromPull(Scope.provide(pull, cleanup)), (chunk) => {
-      const failure = applyChunk(response, chunk, providerToolIds)
+      const failure = applyChunk(response, chunk, providerToolIds, log)
       if (chunk.type === "finish") {
         response.responseId = readStreamResponseId(chunk) ?? response.responseId
       }
@@ -457,6 +484,7 @@ const generateResponse = (
   hooks: StreamedCalls | undefined,
   started: StreamedCall[],
   draft: AttemptDraft | undefined,
+  log: ModelCall,
 ) =>
   Effect.gen(function* () {
     const generated = yield* Effect.tryPromise({
@@ -479,9 +507,12 @@ const generateResponse = (
       responseId: responseIdOf(generated.metadata),
       draft,
     }
+    if (response.images.size > 0) {
+      log.images = response.images.size
+    }
     const ids = new Set<string>()
     for (const result of generated.providerTools ?? []) {
-      recordProviderTool(response, ids, result)
+      recordProviderTool(response, ids, result, log)
     }
     generatedCalls(response, generated)
     if (generated.finishReason !== "error") {
@@ -500,27 +531,6 @@ const generateResponse = (
     }
     return { ...response, finish: { finishReason: generated.finishReason, usage: generated.usage } }
   })
-
-export interface ModelCall {
-  readonly step: number
-  readonly attempt: number
-  readonly model: string
-  finishReason?: ProviderFinishReason
-  usage?: ProviderUsage
-  // Providers section 7: origin and upstream are for logs, so each attempt keeps them, a recovered one included.
-  error?: Pick<ProviderFailure, "message" | "code" | "statusCode" | "origin" | "upstream">
-  rejected?: string
-  images?: number
-  providerTools?: number
-  metadata?: Record<string, unknown> | null
-  metadataError?: string
-}
-
-// Keep raw providerToolResults scoped per ModelCall attempt so RunOutcome never exposes unredacted payloads.
-const capturedToolResults = new WeakMap<ModelCall, readonly ProviderExecutedToolResult[]>()
-
-export const providerToolResultsOf = (log: ModelCall): readonly ProviderExecutedToolResult[] | undefined =>
-  capturedToolResults.get(log)
 
 export interface CallContext<R = never> {
   readonly scope?: Scope.Scope
@@ -616,7 +626,7 @@ const attemptOnce = (
     const abandon = () =>
       started.length === 0 || context.streamed === undefined ? Effect.void : context.streamed.abandoned(started)
     const respond = context.streaming === false ? generateResponse : streamResponse
-    const response = yield* respond(provider, request, context.streamed, started, draft).pipe(
+    const response = yield* respond(provider, request, context.streamed, started, draft, log).pipe(
       Effect.onInterrupt(abandon),
       Effect.tapError((failure) =>
         Effect.gen(function* () {

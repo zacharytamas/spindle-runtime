@@ -137,10 +137,14 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
           }),
         )
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
+        let releaseFailed = false
         const supervisor = supervisorLayer(defaults, {
           scanScope: "database",
           persistDefaultSettings: false,
           admittedHolder: holder,
+          onCloseFailure: () => {
+            releaseFailed = true
+          },
         })
         const unsettled: string[] = []
         // M5-2 fix round 2: run before releasing the server lease (LIFO order in the inner scope below). While the
@@ -161,7 +165,7 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
           Effect.gen(function* () {
             // Register releaseLease first and checkUnsettled second so LIFO finalizers run checkUnsettled after all
             // supervisor settlements complete and just before releaseLease drops the holder and server_lease.
-            yield* Effect.addFinalizer(() => releaseLease)
+            yield* Effect.addFinalizer(() => (releaseFailed ? Effect.void : releaseLease))
             yield* Effect.addFinalizer(() => checkUnsettled)
             const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))

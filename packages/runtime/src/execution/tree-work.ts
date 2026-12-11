@@ -21,6 +21,7 @@ export type ScanScope = "opened" | "database"
 export interface Flow {
   readonly id: string
   readonly threadId: string
+  rootId?: string
   run?: Execution
   permit?: (() => void) | undefined
   lease?: (() => void) | undefined
@@ -52,8 +53,24 @@ export const settleOrphan = (runStore: RunStore["Service"], threadId: string, fl
 // M4-3b fix round 1, F9: what a claim's tree classified, read once the claim committed. A read that fails ends the
 // flow and settles its claim at once, so no running claim is left without an execution to run it.
 export const claimedClassifications =
-  (runStore: RunStore["Service"], threadStore: ThreadStore["Service"], flows: Map<string, Flow>) => (flow: Flow) =>
+  (
+    runStore: RunStore["Service"],
+    threadStore: ThreadStore["Service"],
+    flows: Map<string, Flow>,
+    extra?: (rootId: string) => Iterable<string>,
+  ) =>
+  (flow: Flow) =>
     threadStore.classified(flow.threadId).pipe(
+      Effect.map((stored) => {
+        if (extra === undefined) {
+          return stored
+        }
+        const pending = [...extra(flow.rootId ?? flow.threadId)]
+        if (pending.length === 0) {
+          return stored
+        }
+        return [...new Set([...stored, ...pending])]
+      }),
       Effect.onError(() =>
         Effect.andThen(
           Effect.sync(() => dropFlow(flows, flow.id)),

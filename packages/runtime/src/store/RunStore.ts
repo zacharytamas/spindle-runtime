@@ -1015,7 +1015,7 @@ export const makeRunStore = (db: Database) => {
     // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
     // process. Under serve with Serving, that transaction also finds no live holder of another process and takes the lease.
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
-      (holder: Holder) =>
+      (holder: Holder, shouldRelease?: () => boolean) =>
         Effect.flatMap(Serving, (serving) =>
           Effect.acquireRelease(
             Effect.gen(function* () {
@@ -1032,7 +1032,7 @@ export const makeRunStore = (db: Database) => {
                 localHolders.add(holder.id)
               }
             }),
-            () => releaseHolder(sql, holder),
+            () => ((shouldRelease?.() ?? true) ? releaseHolder(sql, holder) : Effect.void),
           ),
         ),
       unyielding,
