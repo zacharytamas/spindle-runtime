@@ -2,6 +2,7 @@ import { Data, Effect, FileSystem, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { keyId, open, openClassifications, openFor, seal, sealClassifications, sealFor } from "#platform"
+import { transferMarker, transferOf } from "#runtime/execution/redact.ts"
 import type { ThreadEnv } from "#runtime/store/model.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
 import type { Text } from "#runtime/store/schema.ts"
@@ -124,18 +125,52 @@ export const sealEnv = (sql: SqlClient, threadId: string, name: string, value: s
 
 // Follow-up items 10 and 16: the classifications a tree's outstanding work needs, sealed on its root for their own
 // purpose (M4-3b fix round 1, F4), so neither this envelope nor a thread_env row's opens in the other's place.
+// M7 design note rule 19: a tree with transferred pairs seals the v2 record, so a short value keeps its name across a
+// restart. A tree without one keeps the list an older Spindle opens.
 export const sealClassified = (sql: SqlClient, rootId: string, values: readonly string[]) => {
   reclassifying()
-  return sealClassifications(keyOf(sql), rootId, JSON.stringify(values))
+  const transfers = values.flatMap((value) => {
+    const pair = transferOf(value)
+    return pair === undefined ? [] : [pair]
+  })
+  const record =
+    transfers.length === 0
+      ? values
+      : { v: 2, values: values.filter((value) => transferOf(value) === undefined), transfers }
+  return sealClassifications(keyOf(sql), rootId, JSON.stringify(record))
+}
+
+const isStrings = (values: unknown): values is readonly string[] =>
+  Array.isArray(values) && everyIndex(values, (value) => typeof value === "string")
+const isPair = (pair: unknown): pair is readonly [string, string] => isStrings(pair) && pair.length === 2
+
+// A record's members, a v2 record's transferred pairs as the markers a secret set holds, or undefined for another shape.
+const membersOf = (record: unknown): readonly string[] | undefined => {
+  if (isStrings(record)) {
+    return record
+  }
+  if (typeof record !== "object" || record === null || !("v" in record) || record.v !== 2) {
+    return undefined
+  }
+  const values = "values" in record ? record.values : undefined
+  const transfers: unknown = "transfers" in record ? record.transfers : undefined
+  if (
+    !isStrings(values) ||
+    !Array.isArray(transfers) ||
+    !everyIndex<unknown, readonly [string, string]>(transfers, isPair)
+  ) {
+    return undefined
+  }
+  return [...values, ...transfers.map(([name, value]) => transferMarker(name, value))]
 }
 
 // A root's classifications that do not open are a defect: the run that needs them must not start without them.
 export const openClassified = (sql: SqlClient, rootId: string, envelope: string): readonly string[] => {
-  const values: unknown = JSON.parse(openClassifications(keyOf(sql), rootId, envelope))
-  if (!Array.isArray(values) || !everyIndex(values, (value) => typeof value === "string")) {
-    throw new Error(`the classifications of thread ${rootId} are not a list of strings`)
+  const members = membersOf(JSON.parse(openClassifications(keyOf(sql), rootId, envelope)))
+  if (members === undefined) {
+    throw new Error(`the classifications of thread ${rootId} are neither a list of strings nor a v2 record`)
   }
-  return values
+  return members
 }
 
 // Server rule 46: a bootstrap POST's values, a JSON object of names to strings, bound to their request. They stand in
