@@ -108,7 +108,7 @@ export const recordSecret = (set: Set<string>, name: string, value: string): voi
 
 // M7 design note rule 19: the pair's marker joins the set, and its size, the version a screen reads, grows with it, so a
 // second name for a value the set already holds refreshes every cached screen.
-export const recordTransfer = (set: Set<string>, name: string, value: string): void => {
+const recordTransfer = (set: Set<string>, name: string, value: string): void => {
   addValue(set, transferMarker(name, value))
 }
 

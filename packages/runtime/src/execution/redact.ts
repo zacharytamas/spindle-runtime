@@ -253,7 +253,7 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 }
 
 // Rule 19, layer A first: a whole string that is a short value, or trims to one, is redacted whole.
-export const redactShort = (rules: ShortRules, text: string) =>
+const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
 // Values of eight code points or more wherever they appear, then the three layers over what that left.
