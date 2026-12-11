@@ -47,6 +47,7 @@ import {
   tagLLMMessage,
 } from "#runtime/execution/request-provenance.ts"
 import { refreshTransferred, refuseTransferred } from "#runtime/execution/scoped-env.ts"
+import { appendAmbientSkills } from "#runtime/execution/skills.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { assignedAgent, lookup, roleOf, SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredTurn, Loaded, PromptSideValue, Side } from "#runtime/execution/turn.ts"
@@ -990,7 +991,10 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
   const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
   const used = new Set<string>()
-  const rendered = yield* renderSystemPrompt(turn, secrets, args, used)
+  const rendered = yield* appendAmbientSkills(yield* renderSystemPrompt(turn, secrets, args, used), thread.owner, {
+    kind: "flow",
+    flowId: run.flowId,
+  })
   yield* record("assemble", "interpolate the system prompt")
   const system = yield* transformHooks(hooks, "after_system_message", [], rendered)
   yield* record("assemble", `after_system_message, ${countHooks(hooks, "after_system_message")} hooks`)

@@ -9883,6 +9883,86 @@
 		"text": "Events are delivered at most once to every client connected to the [thread stream](/0.2.0/specification/threads/client-api#16-thread-stream), as an `event` frame:"
 	},
 	{
+		"id": "specification:threads:63264072",
+		"page": "specification:threads",
+		"line": 165,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.list(options?)` | `Promise<SkillMetadata[]>` | Installed skills (enabled only unless `includeDisabled`) |"
+	},
+	{
+		"id": "specification:threads:e4d12f22",
+		"page": "specification:threads",
+		"line": 166,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.get(name)` | `Promise<{ metadata, skillMd } \\| null>` | A skill's metadata + SKILL.md source |"
+	},
+	{
+		"id": "specification:threads:fa7209eb",
+		"page": "specification:threads",
+		"line": 167,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.readFile(name, path)` | `Promise<string \\| null>` | One bundled file's text |"
+	},
+	{
+		"id": "specification:threads:fbd93dbf",
+		"page": "specification:threads",
+		"line": 168,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.install(files)` | `Promise<SkillMetadata>` | Install/replace a skill; requires mutation authorization |"
+	},
+	{
+		"id": "specification:threads:ae987975",
+		"page": "specification:threads",
+		"line": 169,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.setEnabled(name, enabled)` | `Promise<boolean>` | Enable/disable a skill; requires mutation authorization |"
+	},
+	{
+		"id": "specification:threads:ed6e0d10",
+		"page": "specification:threads",
+		"line": 170,
+		"section": "1.2.2 Methods",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `skills.remove(name)` | `Promise<boolean>` | Uninstall a skill; requires mutation authorization |"
+	},
+	{
+		"id": "specification:threads:16b62156",
+		"page": "specification:threads",
+		"line": 449,
+		"section": "7.4 Agent Skills",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`state.skills` exposes the calling thread owner's Agent Skills library plus any administrator-reviewed skills explicitly shared by the runtime."
+	},
+	{
+		"id": "specification:threads:d5c27e9f",
+		"page": "specification:threads",
+		"line": 449,
+		"section": "7.4 Agent Skills",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Skills follow the [Agent Skills](https://agentskills.io) standard: a folder whose root `SKILL.md` opens with YAML frontmatter carrying a required `name` (lowercase kebab-case, ≤64 chars) and `description` (≤1024 chars), optionally accompanied by scripts, references, and assets."
+	},
+	{
 		"id": "specification:threads/code-execution:d8836885",
 		"page": "specification:threads/code-execution",
 		"line": 52,

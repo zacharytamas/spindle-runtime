@@ -8,6 +8,7 @@ import { keyCommand } from "#runtime/cli/key.ts"
 import { runCommand } from "#runtime/cli/run.ts"
 import { sendCommand } from "#runtime/cli/send.ts"
 import { serveCommand } from "#runtime/cli/serve.ts"
+import { skillCommand } from "#runtime/cli/skill.ts"
 import { recoverCommand, statusCommand } from "#runtime/cli/status.ts"
 import { validateCommand } from "#runtime/cli/validate.ts"
 import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
@@ -31,6 +32,7 @@ export const spindle = Command.make("spindle").pipe(
     statusCommand,
     recoverCommand,
     keyCommand,
+    skillCommand,
     serveCommand,
   ]),
 )

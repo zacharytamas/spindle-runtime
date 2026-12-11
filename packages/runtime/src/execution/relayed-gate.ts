@@ -1,4 +1,4 @@
-import type { ThreadState } from "@standardagents/spec"
+import type { SkillsNamespace, ThreadState } from "@standardagents/spec"
 import { Predicate } from "effect"
 import type { Effect } from "effect"
 import type { Authority } from "#runtime/execution/authority.ts"
@@ -121,51 +121,74 @@ const signalOf = (options: unknown) => {
   return signal instanceof AbortSignal ? signal : undefined
 }
 
+type Kind = "taking" | "sync" | "async"
+
+// M7 design note rule 18: the skills namespace is a member object, so its methods are gated by name here. Each takes its
+// arguments at the call and passes the gate in its own bridge.read or bridge.run, as a taking method does.
+const skillGate: Readonly<Record<keyof SkillsNamespace, "taking">> = {
+  list: "taking",
+  get: "taking",
+  readFile: "taking",
+  install: "taking",
+  setEnabled: "taking",
+  remove: "taking",
+}
+
+const gatedMethod = (gate: StoreGate, key: string, kind: Kind, invoke: (...args: readonly unknown[]) => unknown) => {
+  const reply = told(gate)
+  if (kind === "sync") {
+    return (...args: readonly unknown[]) => {
+      gate.gateNow()
+      return invoke(...args)
+    }
+  }
+  if (kind === "async") {
+    return async (...args: readonly unknown[]) => {
+      await gate.awaitGate()
+      return reply(() => invoke(...args))
+    }
+  }
+  return async (...args: readonly unknown[]) => {
+    gate.check()
+    if (key === "invokeTool") {
+      return invoke(...args)
+    }
+    // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
+    return key === "decide"
+      ? untilAborted(
+          reply(() => invoke(...args)),
+          signalOf(args[0]),
+        )
+      : reply(() => invoke(...args))
+  }
+}
+
 // Rule C14 and review finding 6: every allowed method of a relayed handle checks its chain before it reads any argument,
 // so no getter of an argument runs for a handle whose chain has ended. A taking method checks the chain this process
 // knows, takes its arguments, and then passes the gate (rule C36). Every other method passes the gate first. Recheck
 // regression 1: a method that returns a Promise awaits the gate, so it waits for a connection another transaction holds.
 // Any future extension method not listed in ungated, taking, or gateKind is gated as async by default. Rule C41: only
 // queueTool stores crossed data among the synchronous members, so only it reads declarations (relayedQueueTool).
+// Rule C43: invokeTool's receipt screens its own rejections.
 export const gateFirst = (handle: ThreadState, gate: StoreGate) => {
-  const { check, gateNow, awaitGate } = gate
-  const reply = told(gate)
   for (const key of Object.keys(handle)) {
     const descriptor = Reflect.getOwnPropertyDescriptor(handle, key)
     const method: unknown = descriptor && "value" in descriptor ? descriptor.value : undefined
     if (typeof method !== "function" || ungated.has(key)) {
       continue
     }
-    // Handle methods are closures over state/bridge that do not read `this`, so direct invocation avoids Reflect.apply.
-    const invoke = method as (...args: readonly unknown[]) => unknown
     const isSync = Object.hasOwn(gateKind, key) && gateKind[key as GatedMethod] === "sync"
-    // Rule C43: invokeTool's receipt screens its own rejections.
-    let value: (...args: readonly unknown[]) => unknown
+    let kind: Kind = isSync ? "sync" : "async"
     if (taking.has(key)) {
-      value = async (...args: readonly unknown[]) => {
-        check()
-        if (key === "invokeTool") {
-          return invoke(...args)
-        }
-        // Final check, F6: the caller's signal ends a relayed decide while its error is screened too.
-        return key === "decide"
-          ? untilAborted(
-              reply(() => invoke(...args)),
-              signalOf(args[0]),
-            )
-          : reply(() => invoke(...args))
-      }
-    } else if (isSync) {
-      value = (...args: readonly unknown[]) => {
-        gateNow()
-        return invoke(...args)
-      }
-    } else {
-      value = async (...args: readonly unknown[]) => {
-        await awaitGate()
-        return reply(() => invoke(...args))
-      }
+      kind = "taking"
     }
+    // Handle methods are closures over state/bridge that do not read `this`, so direct invocation avoids Reflect.apply.
+    const value = gatedMethod(gate, key, kind, method as (...args: readonly unknown[]) => unknown)
     Reflect.defineProperty(handle, key, { ...descriptor, value })
+  }
+  const { skills } = handle
+  for (const key of Object.keys(skillGate) as (keyof SkillsNamespace)[]) {
+    const method = skills[key] as (...args: readonly unknown[]) => unknown
+    Reflect.set(skills, key, gatedMethod(gate, `skills.${key}`, skillGate[key], method))
   }
 }

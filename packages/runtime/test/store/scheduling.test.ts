@@ -10,6 +10,7 @@ import { external } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { shared, SkillStore } from "#runtime/store/SkillStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -23,6 +24,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
     const files = yield* FileStore
     const subagents = yield* SubagentStore
     const modelCalls = yield* ModelCallStore
+    const skills = yield* SkillStore
     const sql = yield* SqlClient
     const { id } = yield* threads.createThread({ agentId: "assistant" })
     const crossing: WriteOrigin = {
@@ -217,6 +219,20 @@ it.effect("every store operation prevents scheduler yields while using the conne
         updateMetadata: modelCalls.updateMetadata("call-1", { metadata: { generation_cost: 0.01 } }),
         listByThread: modelCalls.listByThread(id),
         listByFlow: modelCalls.listByFlow(claim.flowId),
+      },
+      "spindle/SkillStore": {
+        list: skills.list(shared, true),
+        listOwn: skills.listOwn(shared),
+        get: skills.get(shared, "guide"),
+        readFile: skills.readFile(shared, "guide", "SKILL.md"),
+        install: skills.install(shared, {
+          name: "guide",
+          description: "Guide",
+          version: undefined,
+          files: [{ path: "SKILL.md", content: "---\nname: guide\ndescription: Guide\n---\n" }],
+        }),
+        setEnabled: skills.setEnabled(shared, "guide", false),
+        remove: skills.remove(shared, "guide"),
       },
     } satisfies AllStoreOperations
 

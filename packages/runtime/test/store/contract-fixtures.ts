@@ -7,6 +7,7 @@ import { MessageStore } from "#runtime/store/MessageStore.ts"
 import type { NewMessage } from "#runtime/store/model.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
+import { SkillStore } from "#runtime/store/SkillStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -35,6 +36,7 @@ export const asOpened = <E, R>(stores: Layer.Layer<Stores | SqlClient, E, R>) =>
         FileStore,
         SubagentStore,
         ModelCallStore,
+        SkillStore,
       )(context).pipe(Context.add(SqlClient, blind))
     }),
   )

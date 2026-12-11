@@ -43,6 +43,7 @@ import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runt
 import { gateFirst } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
+import { skillMethods } from "#runtime/execution/skills.ts"
 import { fileMethods } from "#runtime/execution/thread-files.ts"
 import type { InvalidOption } from "#runtime/execution/ThreadSupervisor.ts"
 import { describe, failed, invokeTool, notRun, queueTarget } from "#runtime/execution/tools.ts"
@@ -830,14 +831,6 @@ const unavailableMethods = (check: () => void) => {
     getUserValue: unavailableAsync("getUserValue", "the Users page, which is a Draft"),
     setUserValue: unavailableAsync("setUserValue", "the Users page, which is a Draft"),
     listUserValues: unavailableAsync("listUserValues", "the Users page, which is a Draft"),
-    skills: {
-      list: unavailableAsync("skills.list", "M7"),
-      get: unavailableAsync("skills.get", "M7"),
-      readFile: unavailableAsync("skills.readFile", "M7"),
-      install: unavailableAsync("skills.install", "M7"),
-      setEnabled: unavailableAsync("skills.setEnabled", "M7"),
-      remove: unavailableAsync("skills.remove", "M7"),
-    },
   }
 }
 
@@ -1131,6 +1124,7 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),
+    skills: skillMethods(state, bridge),
     ...sessionMembers(state, bridge),
     // The termination aborts the execution that this state may belong to, so the call itself is not bound to it.
     terminate: async () => {
