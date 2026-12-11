@@ -23,6 +23,7 @@ const invalid: [string, () => SkillFileInput[]][] = [
   ["no root SKILL.md", () => [extra("nested/SKILL.md", pack(name)[0].content)]],
   ["malformed YAML frontmatter", () => [extra("SKILL.md", "---\nname: [\ndescription: test\n---\nBody")]],
   ["an invalid frontmatter name", () => pack("review--guide")],
+  ["a frontmatter name of 65 characters", () => pack("a".repeat(65))],
   ["a whitespace-only description", () => pack(name, "   ")],
   ["a POSIX absolute path", () => withPath("/outside")],
   ["a drive-absolute path", () => withPath("C:/outside")],
@@ -139,3 +140,18 @@ for (const field of ["description", "version"] as const) {
     }).pipe(Effect.provide(treeSetup().layer)),
   )
 }
+
+it.effect("a refusal that quotes a path holding a held secret redacts it", () =>
+  Effect.gen(function* () {
+    const { root } = yield* family
+    yield* Effect.promise(async () => {
+      await classify(root)
+      const error: unknown = await root.skills
+        .install([...pack(name), extra(`../${secret}`)])
+        .catch((error_: unknown) => error_)
+      expect(error).toMatchObject({ _tag: "InvalidArguments" })
+      expect(JSON.stringify(error)).not.toContain(secret)
+      await expect(root.skills.get(name)).resolves.toBeNull()
+    })
+  }).pipe(Effect.provide(treeSetup().layer)),
+)

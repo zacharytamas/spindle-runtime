@@ -3372,6 +3372,8 @@
 		"milestone": "M7",
 		"tests": [
 			"packages/runtime/test/execution/skill-install.test.ts > rejects an invalid frontmatter name with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects a frontmatter name of 65 characters with InvalidArguments",
+			"packages/runtime/test/execution/skill-install.test.ts > rejects a description of 1,025 code points with InvalidArguments",
 			"packages/runtime/test/execution/skill-install.test.ts > rejects no root SKILL.md with InvalidArguments"
 		],
 		"reason": ""

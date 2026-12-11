@@ -186,7 +186,11 @@ export const skillMethods = (state: SkillContext, { check, origin, run, read }: 
     },
     install: async (files) => {
       check()
-      const pack = takePack(files)
+      // A refusal can quote a path or decoded frontmatter, so its text is redacted with the set the store screens with.
+      const pack = Effect.mapError(
+        takePack(files),
+        (error) => new InvalidArguments({ message: redactor(guard.secrets)(error.message) }),
+      )
       return run(Effect.flatMap(pack, (taken) => store.install(principal, taken, guard)))
     },
     setEnabled: async (name, enabled) => {
