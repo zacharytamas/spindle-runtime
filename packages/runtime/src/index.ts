@@ -4,3 +4,9 @@ export { inspectModelRequest, providerIdentity, queryProviderCatalog } from "#ru
 export type { ProviderCatalogClient } from "#runtime/providers/catalog.ts"
 export { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
 export { openrouter } from "#runtime/providers/openrouter.ts"
+export type {
+  RuntimeStreamHost,
+  RuntimeStreamHostOpenRequest,
+  RuntimeStreamHostOpenResult,
+  RuntimeStreamHostStream,
+} from "#runtime/execution/runtime-streams.ts"
