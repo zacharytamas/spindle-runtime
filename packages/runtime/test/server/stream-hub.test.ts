@@ -267,8 +267,8 @@ describe("stream hub registration", () => {
       const held = yield* hub.register("mine", filter)
       yield* hub.boundary(held)
       yield* hub.open(held, labels(first))
-      const patterns = Effect.succeed([])
-      const chunk = { kind: "chunk", message: draft, channel: "message_chunk", chunk: "hi", patterns } as const
+      const screen = { rules: Effect.succeed({ patterns: [], short: undefined }) }
+      const chunk = { kind: "chunk", message: draft, channel: "message_chunk", chunk: "hi", screen } as const
       const failed = { kind: "draft", message: { ...draft, status: "failed" } } as const
       const [joining, published] = yield* duringRegistration(
         hub,

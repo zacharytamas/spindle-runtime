@@ -22,10 +22,8 @@ export interface Rules {
 }
 
 export interface Screen {
-  // The patterns of the current classification. When the version moved since the last screen, the set is read again,
-  // and again until the version held still across the read.
-  readonly patterns: Effect.Effect<readonly string[]>
-  // The same screen with the short transferred values of M7 design note rule 19.
+  // The patterns of the current classification and its short transferred values (M7 design note rule 19). When the
+  // version moved since the last screen, the set is read again, and again until the version held still across the read.
   readonly rules: Effect.Effect<Rules>
 }
 
@@ -52,7 +50,7 @@ export const screenFor = (
     }
     return current
   }).pipe(Effect.orDie)
-  return { rules, patterns: Effect.map(rules, ({ patterns }) => patterns) }
+  return { rules }
 }
 
 // Whether a pattern could still match from the start of the tail once more text arrives.
@@ -65,7 +63,7 @@ const matchAt = (patterns: readonly string[], text: string, at: number) =>
 
 // Releases the redacted text that no later delta can change. A tail that a pattern could still grow from is held back,
 // so a value split across deltas never leaves in parts. A final scan releases everything.
-export const scan = (patterns: readonly string[], text: string, final: boolean) => {
+const scan = (patterns: readonly string[], text: string, final: boolean) => {
   if (patterns.length === 0) {
     return { out: text, held: "" }
   }

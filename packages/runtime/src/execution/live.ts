@@ -1,7 +1,7 @@
 import type { Message } from "@standardagents/spec"
 import { Context, Effect } from "effect"
 import { effectiveSet, onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
-import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
+import type { Screen, ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 
 // Client API design note rules 36 to 39: the frames a run sends to stream connections before, or beside, what it
@@ -17,9 +17,9 @@ export type LiveFrame =
       readonly message: Message
       readonly channel: Channel
       readonly chunk: string
-      // Owed B6: the patterns of the run's current classification, which screen the chunk again when an opening
-      // connection's buffer releases it.
-      readonly patterns: Effect.Effect<readonly string[]>
+      // Owed B6: the screen of the run's current classification, which screens the chunk again when an opening
+      // connection's buffer releases it. M7-3b fix round 1, finding 3: the whole screen, short transfers included.
+      readonly screen: Screen
     }
 
 // Rule 38: an event, taken as inert JSON data. The hub screens it at delivery with the set screen reads then, and drops
@@ -101,9 +101,7 @@ export const openDraft = Effect.fnUntraced(function* (record: Message, live: Rea
   const redactors = { message_chunk: onlineRedactor(screen), reasoning_chunk: onlineRedactor(screen) }
   let ended = false
   const send = (channel: Channel, chunk: string) =>
-    chunk === ""
-      ? Effect.void
-      : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, patterns: screen.patterns })
+    chunk === "" ? Effect.void : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, screen })
   const flush = Effect.forEach(
     channels,
     (channel) => Effect.flatMap(redactors[channel].flush, (out) => send(channel, out)),

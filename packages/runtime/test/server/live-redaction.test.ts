@@ -1,10 +1,12 @@
 import { describe, expect } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt } from "@standardagents/spec"
 import { Effect } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
 import { stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { external } from "#runtime/store/model.ts"
+import { reclassifying } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import {
   chunks,
@@ -21,11 +23,21 @@ import {
 import type { Wire } from "#runtime/test/server/live-frame-fixtures.ts"
 import { bearer, prefix, streamTest } from "#runtime/test/server/stream-fixtures.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
+import { sealedFor } from "#runtime/test/store/env-rows.ts"
 
 const marker = "example-only-marker"
 const variable = "FRAME_VALUE"
 const writeValue = (db: string, value: string, type: "secret" | "text") =>
   ThreadStore.use((store) => store.setEnv("mine", variable, value, type, external)).pipe(Effect.provide(storeAt(db)))
+// A row a parent transferred, as a scopedEnv transfer or its rotation writes it.
+const writeTransfer = (db: string, value: string) =>
+  SqlClient.use((sql) =>
+    Effect.flatMap(
+      sealedFor(sql, "mine", "REGION", value),
+      (sealed) =>
+        sql`INSERT OR REPLACE INTO thread_env(thread_id,name,sealed,type,transfer) VALUES('mine','REGION',${sealed},'text',1)`,
+    ),
+  ).pipe(Effect.provide(storeAt(db)), Effect.andThen(Effect.sync(reclassifying)))
 
 describe("live frame redaction", () => {
   const secret = 'synth"line\r\nwith\u007Fend'
@@ -293,6 +305,43 @@ describe("live frame redaction", () => {
       expect(chunks(frames, "reasoning_chunk")).toBe(`[redacted] end ${head}`)
       const stored = records(frames).at(-1)
       expect(frames.findLastIndex((f) => f.type === "reasoning_chunk")).toBeLessThan(frames.indexOf(stored as Wire))
+    }),
+  )
+
+  // M7-3b fix round 1, finding 3: a replay screens with every rule of the run's screen, the short transfers included.
+  streamTest(
+    "rescreens buffered chunk text against a short transferred row that rotates while the socket opens",
+    Effect.gen(function* () {
+      const opening = yield* heldOpening()
+      const hold = pause()
+      // Past the short rules' lookahead, so the run releases the mention before the row rotates.
+      const said = "in us, then a sentence long enough to leave the lookahead"
+      const s = yield* liveServer({
+        provider: new ScriptedProvider([{ chunks: [content(said), hold.wait, content(" done"), finish] }]),
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          hold.release()
+          opening.release()
+        }),
+      )
+      yield* writeTransfer(s.db, "eu")
+      const live = yield* s.subscribe()
+      opening.arm()
+      const buffered = yield* s.subscribe()
+      yield* opening.entered
+      const sent = yield* s.post()
+      yield* hold.entered
+      yield* through(
+        live,
+        "the mention before the rotation",
+        (f) => f.type === "message_chunk" && f.chunk.includes("us,"),
+      )
+      yield* writeTransfer(s.db, "us")
+      opening.release()
+      hold.release()
+      const frames = yield* transcript(buffered, sent)
+      expect(chunks(frames, "message_chunk")).toBe(`${said.replace("us", "[redacted]")} done`)
     }),
   )
 })
