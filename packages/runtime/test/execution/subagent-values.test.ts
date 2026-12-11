@@ -146,44 +146,48 @@ it.effect("missing transfers name every absent value and leave the whole subtree
   ),
 )
 
-it.effect("ordinary create fields redact transferred text while the child keeps its verbatim row", () =>
-  withDatabaseFile((filename) => {
-    const { setup } = treeSetup(
-      {},
-      {
-        side: { subagents: [{ ...scoped, description: `for ${token}` }] },
-        agents: [{ ...plain("notes", "notes"), title: `book ${token}` }],
-      },
-    )
-    return Effect.gen(function* () {
-      const { id } = yield* createThread("assistant")
-      const state = yield* stateAtRest(id)
-      yield* Effect.promise(() => state.setEnv("WORK_ID", token, { type: "text" }))
-      const result = yield* invoke(
-        id,
-        "subagent_create",
-        createCall("notebook", token, { topic: `read ${token}`, label: `label ${token}` }).arguments,
+// M7-3b fix round 1, finding 2: a manual create redacts its transfers by name, so a short one is redacted too.
+for (const value of [token, "us"]) {
+  it.effect(`ordinary create fields redact transferred text ${value} while the child keeps its verbatim row`, () =>
+    withDatabaseFile((filename) => {
+      const { setup } = treeSetup(
+        {},
+        {
+          side: { subagents: [{ ...scoped, description: `for ${value}` }] },
+          agents: [{ ...plain("notes", "notes"), title: `book ${value}` }],
+        },
       )
-      expect(result, result.error).toMatchObject({ status: "success" })
-      const ref = JSON.parse(result.result ?? "{}").reference
-      yield* settled(ref)
-      expect(
-        yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref]),
-      ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
-      const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
-      expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
-        topic: "read [redacted]",
-        label: "label [redacted]",
-      })
-      expect(yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [ref])).toEqual([
-        { content: "read [redacted]" },
-      ])
-      expect(yield* storedRows(filename, ref)).toStrictEqual([
-        { name: "WORK_ID", value: token, type: "text", transfer: 1 },
-      ])
-    }).pipe(Effect.provide(makeLayer(setup, { filename })))
-  }),
-)
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const state = yield* stateAtRest(id)
+        yield* Effect.promise(() => state.setEnv("WORK_ID", value, { type: "text" }))
+        const result = yield* invoke(
+          id,
+          "subagent_create",
+          createCall("notebook", value, { topic: `read ${value}`, label: `label ${value}` }).arguments,
+        )
+        expect(result, result.error).toMatchObject({ status: "success" })
+        const ref = JSON.parse(result.result ?? "{}").reference
+        yield* settled(ref)
+        expect(
+          yield* query(filename, "SELECT title,description,thread_name FROM subagents WHERE reference=?", [ref]),
+        ).toEqual([{ title: "book [redacted]", description: "for [redacted]", thread_name: "label [redacted]" }])
+        expect((yield* stateAtRest(id)).children).toEqual([
+          expect.objectContaining({ title: "book [redacted]", description: "for [redacted]" }),
+        ])
+        const [thread] = yield* query(filename, "SELECT creation_arguments FROM threads WHERE id=?", [ref])
+        expect(JSON.parse(String(thread?.creation_arguments))).toStrictEqual({
+          topic: "read [redacted]",
+          label: "label [redacted]",
+        })
+        expect(yield* query(filename, "SELECT content FROM messages WHERE thread_id=? AND role='user'", [ref])).toEqual(
+          [{ content: "read [redacted]" }],
+        )
+        expect(yield* storedRows(filename, ref)).toStrictEqual([{ name: "WORK_ID", value, type: "text", transfer: 1 }])
+      }).pipe(Effect.provide(makeLayer(setup, { filename })))
+    }),
+  )
+}
 
 it.effect("a create's first message and copied attachment redact a transferred text value", () =>
   withDatabaseFile((filename) => {

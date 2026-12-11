@@ -10,6 +10,12 @@ const eligible = (secret: string) => secret.trim() !== "" && [...secret].length 
 const TRANSFER = "\u0000spindle/transfer\u0000"
 export const transferMarker = (name: string, value: string) => `${TRANSFER}${JSON.stringify([name, value])}`
 
+// What transferred (name, value) pairs add to a secret set: each value, and its pair, so rule 19 redacts a short one.
+export const transferMembers = (pairs: Iterable<readonly [name: string, value: string]>) =>
+  [...pairs].flatMap(([name, value]) => [value, transferMarker(name, value)])
+export const transferRows = (rows: readonly { readonly name: string; readonly value: string }[]) =>
+  transferMembers(rows.map(({ name, value }) => [name, value] as const))
+
 // The pair a member marks. A member that only looks like a marker is an ordinary value.
 export const transferOf = (member: string): readonly [name: string, value: string] | undefined => {
   if (!member.startsWith(TRANSFER)) {

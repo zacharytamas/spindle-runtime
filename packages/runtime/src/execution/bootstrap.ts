@@ -6,6 +6,7 @@ import { flagEnabled } from "#runtime/execution/env.ts"
 import type { EnvScope } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren } from "#runtime/execution/immediate.ts"
+import { transferMembers, transferRows } from "#runtime/execution/redact.ts"
 import { newGaps, requiredOf } from "#runtime/execution/scoped-env.ts"
 import { childRow, transfersAt } from "#runtime/execution/subagents.ts"
 import type { CreateFrame } from "#runtime/execution/subagents.ts"
@@ -83,8 +84,9 @@ const policyOf =
     Effect.gen(function* () {
       const classified = yield* classifiedAt(sql, frame.parentId, { values: new Set(), names: frame.secrets.names })
       const transfers = yield* transfersAt(sql, frame, prepared.relationship, prepared.child.qualifiedName)
-      const posted = frame.gaps.values.values()
-      const secrets = new Set([...classified, ...frame.secrets.values, ...transfers.map((row) => row.value), ...posted])
+      // M7-3b fix round 1, finding 2: a posted value is transferred under its name, so rule 19 redacts a short one.
+      const posted = transferMembers(frame.gaps.values)
+      const secrets = new Set([...classified, ...frame.secrets.values, ...transferRows(transfers), ...posted])
       const { relationship, child } = prepared
       return yield* childRow(
         frame,

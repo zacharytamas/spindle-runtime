@@ -590,60 +590,71 @@ describe("bootstrap confidentiality", () => {
   )
 })
 
+const SHORT_TOKEN = /(?<![\p{L}\p{N}_])us(?![\p{L}\p{N}_])/u
+
 describe("bootstrap deeper values", () => {
-  it.live("redacts a deeper edge's posted value from the direct child's rows and transfers it at that edge alone", () =>
-    withDatabaseFile((db) => {
-      const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
-      const deep = { agent: "leaf", as: "deep", immediate: { scopedEnv: ["DEEP"] } }
-      const layer = makeLayer(
-        {
-          provider: new ScriptedProvider([]),
-          agents: [defineAgent({ ...worker, sideA: { prompt: "notes", subagents: [deep] } }), leaf],
-          prompts: [notes],
-          side: { subagents: [{ ...relation, scopedEnv: [] }] },
-        },
-        { filename: db },
-      )
-      return Effect.gen(function* () {
-        const app = yield* open()
-        const { headers } = yield* credential
-        const sql = yield* SqlClient
-        const value = crypto.randomUUID()
-        // The create quotes a value that becomes a credential only when the POST supplies it for the deeper edge.
-        const r = yield* invoke(app.id, "subagent_create", { ...payload(`use ${value}`), name: `named ${value}` })
-        const boot = yield* app.call(`variables/${requestId(r, ["DEEP"])}`, posted(headers, { DEEP: value }))
-        const [middle] = yield* children(app.id)
-        expect.assert(middle, "the POST booted no child")
-        expect(boot.status).toBe(201)
-        const [grandchild] = yield* children(middle.id)
-        expect.assert(grandchild, "the POST booted no immediate child")
-        const env = (id: string) =>
-          Effect.map(
-            ThreadStore.use((s) => s.getEnv(id, "DEEP")),
-            (row) => row?.value,
+  // M7-3b fix round 1, finding 2: a posted value is redacted by its name, so a short one is redacted from the direct
+  // child too. Only the long one is distinctive enough to search the whole file for.
+  for (const short of [false, true]) {
+    it.live(
+      `redacts a deeper edge's posted ${short ? "short" : "long"} value from the direct child's rows and transfers it at that edge alone`,
+      () =>
+        withDatabaseFile((db) => {
+          const leaf = defineAgent({ name: "leaf", sideA: { prompt: "notes" }, sideB: { human: true } })
+          const deep = { agent: "leaf", as: "deep", immediate: { scopedEnv: ["DEEP"] } }
+          const layer = makeLayer(
+            {
+              provider: new ScriptedProvider([]),
+              agents: [defineAgent({ ...worker, sideA: { prompt: "notes", subagents: [deep] } }), leaf],
+              prompts: [notes],
+              side: { subagents: [{ ...relation, scopedEnv: [] }] },
+            },
+            { filename: db },
           )
-        expect([yield* env(middle.id), yield* env(grandchild.id)]).toStrictEqual([undefined, value])
-        const rows = yield* sql<{
-          text: string
-        }>`SELECT thread_name AS text FROM subagents WHERE reference = ${middle.id}
+          return Effect.gen(function* () {
+            const app = yield* open()
+            const { headers } = yield* credential
+            const sql = yield* SqlClient
+            const value = short ? "us" : crypto.randomUUID()
+            // The create quotes a value that becomes a credential only when the POST supplies it for the deeper edge.
+            const r = yield* invoke(app.id, "subagent_create", { ...payload(`use ${value}`), name: `named ${value}` })
+            const boot = yield* app.call(`variables/${requestId(r, ["DEEP"])}`, posted(headers, { DEEP: value }))
+            const [middle] = yield* children(app.id)
+            expect.assert(middle, "the POST booted no child")
+            expect(boot.status).toBe(201)
+            const [grandchild] = yield* children(middle.id)
+            expect.assert(grandchild, "the POST booted no immediate child")
+            const env = (id: string) =>
+              Effect.map(
+                ThreadStore.use((s) => s.getEnv(id, "DEEP")),
+                (row) => row?.value,
+              )
+            expect([yield* env(middle.id), yield* env(grandchild.id)]).toStrictEqual([undefined, value])
+            const rows = yield* sql<{
+              text: string
+            }>`SELECT thread_name AS text FROM subagents WHERE reference = ${middle.id}
           UNION ALL SELECT creation_arguments FROM threads WHERE id = ${middle.id}
           UNION ALL SELECT payload FROM queue WHERE thread_id = ${middle.id}
           UNION ALL SELECT content FROM messages WHERE thread_id = ${middle.id} AND role = 'user'`
-        expect(rows.slice(0, 2).map((row) => row.text)).toStrictEqual([
-          "named [redacted]",
-          '{"topic":"use [redacted]"}',
-        ])
-        expect(rows.map((row) => row.text).join("\n")).toContain("use [redacted]")
-        expect(JSON.stringify(rows)).not.toContain(value)
-        // The refusal stored the value before it was a credential. The consumed request cleared it, and VACUUM and a
-        // TRUNCATE checkpoint drop that page, so only what the boot wrote remains.
-        yield* (yield* ThreadSupervisor).awaitQuiet(app.id)
-        yield* sql`VACUUM`
-        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`
-        expect(yield* fileText(db)).not.toContain(value)
-      }).pipe(Effect.provide(layer))
-    }),
-  )
+            expect(rows.slice(0, 2).map((row) => row.text)).toStrictEqual([
+              "named [redacted]",
+              '{"topic":"use [redacted]"}',
+            ])
+            expect(rows.map((row) => row.text).join("\n")).toContain("use [redacted]")
+            expect(JSON.stringify(rows)).not.toMatch(short ? SHORT_TOKEN : value)
+            yield* (yield* ThreadSupervisor).awaitQuiet(app.id)
+            if (short) {
+              return
+            }
+            // The refusal stored the value before it was a credential. The consumed request cleared it, and VACUUM and a
+            // TRUNCATE checkpoint drop that page, so only what the boot wrote remains.
+            yield* sql`VACUUM`
+            yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`
+            expect(yield* fileText(db)).not.toContain(value)
+          }).pipe(Effect.provide(layer))
+        }),
+    )
+  }
 })
 
 describe("temporary bootstrap endpoint", () => {

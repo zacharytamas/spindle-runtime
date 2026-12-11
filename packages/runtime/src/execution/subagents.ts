@@ -14,7 +14,7 @@ import { loadThreadSecrets } from "#runtime/execution/env.ts"
 import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
 import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, redactor, transferRows } from "#runtime/execution/redact.ts"
 import {
   callerView,
   declaresRelationships,
@@ -440,7 +440,7 @@ const rowPolicy = (
       // Review findings 3 and 7: a continuation transfers nothing, and a value a fresh child gets now must leave the
       // validated arguments as they are too.
       const transfers = singleton === undefined ? yield* transfersAt(sql, frame, relationship, child.qualifiedName) : []
-      const redact = redactor(new Set([...classified, ...transfers.map((row) => row.value)]))
+      const redact = redactor(new Set([...classified, ...transferRows(transfers)]))
       const changed = JSON.stringify(mapStrings(made.validated, redact, redact)) !== JSON.stringify(made.validated)
       // Recheck 1 R1: arguments that a fresh child's transfers redacted must not reach a singleton made meanwhile.
       if ((changed && !crossed) || (singleton !== undefined && made.hidden)) {
@@ -450,8 +450,8 @@ const rowPolicy = (
         const target = yield* Effect.orDie(ThreadStore.use((store) => store.getThread(singleton)))
         yield* Effect.orDie(classify(target, context.secrets.values))
       }
-      // Decision D4: an ordinary field never shows a transferred value, whatever its display type.
-      const secrets = new Set([...classified, ...context.secrets.values, ...transfers.map((row) => row.value)])
+      // Decision D4: an ordinary field never shows a transferred value, whatever its display type or length (rule 19).
+      const secrets = new Set([...classified, ...context.secrets.values, ...transferRows(transfers)])
       const { name, validated, files } = made
       const request = requestOf(call, frame, child.qualifiedName, made, secrets)
       return { ...(yield* childRow(frame, relationship, child, name, validated, files, secrets, transfers)), request }
@@ -532,7 +532,7 @@ const createChild = Effect.fnUntraced(function* (call: LifecycleCall, input: unk
     return yield* refused(call.context, looked.failure)
   }
   const before = new Set(call.context.secrets.values)
-  const seen = redactor(new Set([...before, ...looked.success.map((row) => row.value)]))
+  const seen = redactor(new Set([...before, ...transferRows(looked.success)]))
   const raw = parsed.success.arguments ?? {}
   const args = mapStrings(raw, seen, seen)
   const validated = yield* checkArguments(call.context, child, name, args)
