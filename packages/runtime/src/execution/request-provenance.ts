@@ -2995,6 +2995,7 @@ const matchContextExactOverflow = (
 
 const indexSharedPayloadBucketParts = (
   byPart: Map<string, BucketQueue>,
+  byPartKeys: Set<string>,
   bucket: AttachmentBucket,
   nonAttachCounts: ReadonlyMap<string, number>,
 ) => {
@@ -3006,20 +3007,24 @@ const indexSharedPayloadBucketParts = (
     }
     const byKeyParts = bucket.partCountsByKey.get(key)
     if (byKeyParts !== undefined && byKeyParts.size > 0) {
+      byPartKeys.add(key)
       indexGlobalBucketKeys(byPart, bucket, byKeyParts.keys())
     }
   }
 }
 
-const buildIdentityExactIndex = (identityBuckets: ReadonlySet<AttachmentBucket>): Map<string, BucketQueue> => {
+const buildIdentityExactIndex = (
+  identityBuckets: ReadonlySet<AttachmentBucket>,
+): { readonly byPart: Map<string, BucketQueue>; readonly byPartKeys: Set<string> } => {
   const byPart = new Map<string, BucketQueue>()
+  const byPartKeys = new Set<string>()
   for (const bucket of identityBuckets) {
     if (bucket.total <= 0 || bucket.nonAttach === undefined || bucket.nonAttach.counts.size === 0) {
       continue
     }
-    indexSharedPayloadBucketParts(byPart, bucket, bucket.nonAttach.counts)
+    indexSharedPayloadBucketParts(byPart, byPartKeys, bucket, bucket.nonAttach.counts)
   }
-  return byPart
+  return { byPart, byPartKeys }
 }
 
 const hasRemainingExact = (state: AttachmentState): boolean => state.remainingParts.size > 0 && state.remaining.size > 0
@@ -3098,28 +3103,33 @@ const availableContextPreviewReserve = (
 const destinationPreviewReserve = (
   knownEntry: KnownRowEntry | undefined,
   skipState: GlobalExactSkipState,
-  reservedPreviewByContext: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  pass: GlobalExactPassState,
   key: string,
+  preclaimedRowIndex?: number,
 ): number => {
   if (knownEntry !== undefined) {
     return knownEntry.row.nonAttach?.counts.get(key) ?? 0
   }
-  return availableContextPreviewReserve(skipState, reservedPreviewByContext, key)
+  const available = availableContextPreviewReserve(skipState, pass.reservedPreviewByContext, key)
+  const preclaimed =
+    preclaimedRowIndex === undefined ? 0 : (pass.preclaimedByRow.get(preclaimedRowIndex)?.get(key) ?? 0)
+  return preclaimed + available
 }
 
 const globalExactRowReserve = (
   candidate: ContextRowCandidate | undefined,
   knownEntry: KnownRowEntry | undefined,
   skipState: GlobalExactSkipState,
-  reservedPreviewByContext: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  pass: GlobalExactPassState,
   key: string,
+  preclaimedRowIndex?: number,
 ): { readonly reserve: number; readonly bucket: AttachmentBucket | undefined } => {
   const { reserve, bucket } = liveContextPayloadReserve(candidate, knownEntry, key)
   if (reserve > 0) {
     return { reserve, bucket }
   }
   return {
-    reserve: destinationPreviewReserve(knownEntry, skipState, reservedPreviewByContext, key),
+    reserve: destinationPreviewReserve(knownEntry, skipState, pass, key, preclaimedRowIndex),
     bucket: undefined,
   }
 }
@@ -3135,11 +3145,32 @@ const isDeferredExactCandidate = (
   deferredState.deferredKeys.has(key) &&
   hasExactRemaining(state, key, partKey)
 
+const addNestedCount = (outer: Map<string, Map<string, number>>, outerKey: string, innerKey: string) => {
+  let inner = outer.get(outerKey)
+  if (inner === undefined) {
+    inner = new Map()
+    outer.set(outerKey, inner)
+  }
+  addCount(inner, innerKey)
+}
+
+const addRowCount = (outer: Map<number, Map<string, number>>, rowIndex: number, key: string) => {
+  let inner = outer.get(rowIndex)
+  if (inner === undefined) {
+    inner = new Map()
+    outer.set(rowIndex, inner)
+  }
+  addCount(inner, key)
+}
+
 interface GlobalExactPassState {
   readonly hasContextNonAttach: boolean
   readonly skippedByContext: Map<string, Map<string, number>>
+  readonly exactClaimedByContext: Map<string, Map<string, number>>
   readonly reservedPreviewByContext: Map<string, Map<string, number>>
+  readonly preclaimedByRow: Map<number, Map<string, number>>
   readonly byPart: ReadonlyMap<string, BucketQueue>
+  readonly byPartKeys: ReadonlySet<string>
   readonly state: AttachmentState
   readonly globalExactPartsByMsg: Map<number, Set<string>>
   readonly isHandled: IsHandled
@@ -3181,7 +3212,8 @@ const commitDeferredPreviewReserves = (
     if (liveContextPayloadReserve(row.candidate, row.knownEntry, key).reserve > 0) {
       continue
     }
-    const remaining = deferredState.unhandledByKey.get(key) ?? 0
+    const preclaimed = pass.preclaimedByRow.get(row.msgIndex)?.get(key) ?? 0
+    const remaining = Math.max(0, (deferredState.unhandledByKey.get(key) ?? 0) - preclaimed)
     const available = availableContextPreviewReserve(skipState, pass.reservedPreviewByContext, key)
     const claimed = Math.min(available, remaining)
     if (claimed <= 0) {
@@ -3333,6 +3365,56 @@ const advanceDeferredPartCounts = (
   return { posInKey, remainingSamePart }
 }
 
+const isPreclaimedPreviewPart = (
+  partKey: string | undefined,
+  byPart: ReadonlyMap<string, BucketQueue>,
+  ctxPartCounts: Map<string, number> | undefined,
+  exactClaimed: Map<string, number> | undefined,
+): boolean => {
+  if (partKey === undefined || !byPart.has(partKey)) {
+    return true
+  }
+  return shouldSkipContextPart(ctxPartCounts, exactClaimed, partKey)
+}
+
+const tryPreclaimPreviewPart = (
+  msgIndex: number,
+  key: string,
+  partKey: string | undefined,
+  candidate: ContextRowCandidate | undefined,
+  matItem: Record<string, unknown>,
+  isKnown: boolean,
+  skipState: GlobalExactSkipState,
+  pass: GlobalExactPassState,
+): { readonly hasCtxPreview: boolean; readonly bucketReserve: number } => {
+  if (isKnown || !pass.hasContextNonAttach || !pass.byPartKeys.has(key)) {
+    return { hasCtxPreview: false, bucketReserve: 0 }
+  }
+  resolveGlobalExactContext(
+    matItem,
+    candidate,
+    false,
+    pass.hasContextNonAttach,
+    pass.skippedByContext,
+    skipState,
+    pass.state,
+  )
+  const { contextKey, ctxCounts, ctxPartCounts } = skipState
+  if (contextKey === undefined || ctxCounts === undefined || (ctxCounts.get(key) ?? 0) <= 0) {
+    return { hasCtxPreview: false, bucketReserve: 0 }
+  }
+  const bucketReserve = liveContextPayloadReserve(candidate, undefined, key).reserve
+  if (bucketReserve > 0) {
+    return { hasCtxPreview: false, bucketReserve }
+  }
+  const exactClaimed = sharedSkippedFor(pass.exactClaimedByContext, contextKey, ctxPartCounts)
+  if (isPreclaimedPreviewPart(partKey, pass.byPart, ctxPartCounts, exactClaimed)) {
+    addNestedCount(pass.reservedPreviewByContext, contextKey, key)
+    addRowCount(pass.preclaimedByRow, msgIndex, key)
+  }
+  return { hasCtxPreview: true, bucketReserve: 0 }
+}
+
 const markRowGlobalExactPart = (
   msgIndex: number,
   partIndex: number,
@@ -3348,13 +3430,20 @@ const markRowGlobalExactPart = (
     return { marked: false, deferredKey: undefined }
   }
   const key = imageKey(part)
+  if (key === undefined) {
+    return { marked: false, deferredKey: undefined }
+  }
   const partKey = imagePartKey(part)
+  const preclaim = tryPreclaimPreviewPart(msgIndex, key, partKey, candidate, matItem, isKnown, skipState, pass)
   if (!hasExactRemaining(pass.state, key, partKey) || partKey === undefined) {
     return { marked: false, deferredKey: undefined }
   }
   const queue = pass.byPart.get(partKey)
   if (queue === undefined) {
     return { marked: false, deferredKey: undefined }
+  }
+  if (preclaim.hasCtxPreview || preclaim.bucketReserve > 0) {
+    return { marked: false, deferredKey: key }
   }
   resolveGlobalExactContext(
     matItem,
@@ -3365,7 +3454,7 @@ const markRowGlobalExactPart = (
     skipState,
     pass.state,
   )
-  const { reserve } = globalExactRowReserve(candidate, knownEntry, skipState, pass.reservedPreviewByContext, key)
+  const { reserve } = globalExactRowReserve(candidate, knownEntry, skipState, pass, key)
   if (reserve > 0) {
     return { marked: false, deferredKey: key }
   }
@@ -3452,13 +3541,7 @@ const markDeferredGlobalExactPart = (
   if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
     return false
   }
-  const { reserve, bucket } = globalExactRowReserve(
-    row.candidate,
-    row.knownEntry,
-    skipState,
-    pass.reservedPreviewByContext,
-    key,
-  )
+  const { reserve, bucket } = globalExactRowReserve(row.candidate, row.knownEntry, skipState, pass, key, row.msgIndex)
   if ((deferredState.unhandledByKey.get(key) ?? 0) <= reserve) {
     return false
   }
@@ -3535,15 +3618,18 @@ const markGlobalExactAttachments = (
   if (!hasRemainingExact(state) || identityBuckets.size === 0) {
     return false
   }
-  const byPart = buildIdentityExactIndex(identityBuckets)
+  const { byPart, byPartKeys } = buildIdentityExactIndex(identityBuckets)
   if (byPart.size === 0) {
     return false
   }
   const pass: GlobalExactPassState = {
     hasContextNonAttach: state.nonAttachmentPartsByContext.size > 0 || state.nonAttachmentByContext.size > 0,
     skippedByContext: new Map(),
+    exactClaimedByContext: new Map(),
     reservedPreviewByContext: new Map(),
+    preclaimedByRow: new Map(),
     byPart,
+    byPartKeys,
     state,
     globalExactPartsByMsg,
     isHandled,

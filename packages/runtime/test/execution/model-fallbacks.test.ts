@@ -8242,4 +8242,360 @@ describe("model fallbacks", () => {
       })
     },
   )
+
+  it.effect(
+    "does not admit stored descriptors from unrelated-preview rows into global exact matching for newly added previews",
+    () => {
+      const prepareUnrelatedHook = defineHook({
+        id: "r27_prepare_unrelated_url_row",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "stored photo")) {
+              return row
+            }
+            const urlPreview = {
+              type: "image_url" as const,
+              image_url: { url: "https://example.com/unrelated.png" },
+            }
+            return { ...row, content: prependImagePart(row.content, "stored photo", urlPreview) }
+          }),
+      })
+      const makeEditTextOnlyHook = (rowBMode: "preserved_row" | "cloned_row") =>
+        defineHook({
+          id: `r27_edit_unrelated_and_add_preview_${rowBMode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.map((row) => {
+              if (hasUserText(row, "stored photo")) {
+                const stored = findRowImages(row).find((part) => part.detail === undefined)
+                const highStored =
+                  stored === undefined ? undefined : { ...structuredClone(stored), detail: "high" as const }
+                row.content =
+                  highStored === undefined
+                    ? "stored photo"
+                    : [{ type: "text" as const, text: "stored photo" }, highStored]
+                return row
+              }
+              if (hasUserText(row, "text only row")) {
+                const addedPreview = { type: "image" as const, mediaType: png.mimeType, data: png.data }
+                const nextContent = [{ type: "text" as const, text: "text only row" }, addedPreview]
+                if (rowBMode === "preserved_row") {
+                  row.content = nextContent
+                  return row
+                }
+                return { role: "user" as const, content: nextContent }
+              }
+              return row
+            }),
+        })
+      const runUnrelatedCase = (
+        hooks: Parameters<typeof makeLayer>[0]["hooks"],
+        withFallback: boolean,
+        blindFails: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [
+              { role: "user", content: "stored photo", attachments: [ref] },
+              { role: "user", content: "text only row" },
+            ])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const rowBMode of ["preserved_row", "cloned_row"] as const) {
+          const hooks = [prepareUnrelatedHook, makeEditTextOnlyHook(rowBMode)]
+          const solo = yield* runUnrelatedCase(hooks, false, false)
+          const paired = yield* runUnrelatedCase(hooks, true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          const rowAMsg = paired.blind.messages.find((msg) => hasUserText(msg, "stored photo"))
+          const rowBMsg = paired.blind.messages.find((msg) => hasUserText(msg, "text only row"))
+          expect([
+            countRequestImages(paired.blind.messages),
+            countRequestImages(rowAMsg === undefined ? [] : [rowAMsg]),
+            countRequestImages(rowBMsg === undefined ? [] : [rowBMsg]),
+            JSON.stringify(paired.blind.messages).includes('"detail":"high"'),
+            countRequestImages(paired.vision.messages),
+          ]).toEqual([1, 0, 1, false, 2])
+        }
+      })
+    },
+  )
+
+  it.effect(
+    "accounts for surviving previews across cloned same-context siblings before reserving an exact moved attachment",
+    () => {
+      const siblingPair = (
+        order: "preview_first" | "moved_first",
+        previewPart: Record<string, unknown> | undefined,
+        movedPart: Record<string, unknown> | undefined,
+      ): [LLMMessage, LLMMessage] => {
+        const previewSibling: LLMMessage = {
+          role: "user",
+          content:
+            previewPart === undefined ? "separate preview" : [{ type: "text", text: "separate preview" }, previewPart],
+        }
+        const movedSibling: LLMMessage = {
+          role: "user",
+          content:
+            movedPart === undefined ? "separate preview" : [{ type: "text", text: "separate preview" }, movedPart],
+        }
+        return order === "preview_first" ? [previewSibling, movedSibling] : [movedSibling, previewSibling]
+      }
+      const prepareAutoSplitHook = defineHook({
+        id: "r27_prepare_sibling_split_auto",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "stored photo") && !hasUserText(row, "separate preview")) {
+              return row
+            }
+            const label = hasUserText(row, "stored photo") ? "stored photo" : "separate preview"
+            const previewLow = {
+              type: "image" as const,
+              mediaType: png.mimeType,
+              data: png.data,
+              detail: "low" as const,
+            }
+            return { ...row, content: prependImagePart(row.content, label, previewLow) }
+          }),
+      })
+      const makeAutoSplitHook = (order: "preview_first" | "moved_first") =>
+        defineHook({
+          id: `r27_split_same_caption_auto_${order}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) =>
+            rows.flatMap((row): LLMMessage[] => {
+              if (hasUserText(row, "stored photo")) {
+                const imgs = findRowImages(row)
+                const lowPreview = imgs.find((part) => part.detail === "low")
+                const highPreview =
+                  lowPreview === undefined ? undefined : { ...structuredClone(lowPreview), detail: "high" as const }
+                return [
+                  {
+                    role: "user",
+                    content:
+                      highPreview === undefined
+                        ? "stored photo"
+                        : [{ type: "text", text: "stored photo" }, highPreview],
+                  },
+                ]
+              }
+              if (hasUserText(row, "separate preview")) {
+                const storedRow = rows.find((item) => hasUserText(item, "stored photo"))
+                const storedA = findRowImages(storedRow).find((part) => part.detail === undefined)
+                const [lowB] = findRowImages(row)
+                const autoB = lowB === undefined ? undefined : { ...structuredClone(lowB), detail: "auto" as const }
+                const movedA = storedA === undefined ? undefined : structuredClone(storedA)
+                return siblingPair(order, autoB, movedA)
+              }
+              return [row]
+            }),
+        })
+      const prepareExactStoredHook = defineHook({
+        id: "r27_prepare_sibling_stored_exact",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (!hasUserText(row, "stored photo")) {
+              return row
+            }
+            const [firstStored, secondStored] = findRowImages(row)
+            const lowStored = firstStored === undefined ? undefined : { ...firstStored, detail: "low" as const }
+            const parts = [lowStored, secondStored].filter((part) => part !== undefined)
+            return {
+              ...row,
+              content:
+                parts.length === 0 ? "stored photo" : [{ type: "text" as const, text: "stored photo" }, ...parts],
+            }
+          }),
+      })
+      const addExactPreviewsHook = defineHook({
+        id: "r27_add_sibling_previews_exact",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (hasUserText(row, "stored photo")) {
+              const previewAuto = {
+                type: "image" as const,
+                mediaType: png.mimeType,
+                data: png.data,
+                detail: "auto" as const,
+              }
+              return { ...row, content: prependImagePart(row.content, "stored photo", previewAuto) }
+            }
+            if (hasUserText(row, "separate preview")) {
+              const previewLow = {
+                type: "image" as const,
+                mediaType: png.mimeType,
+                data: png.data,
+                detail: "low" as const,
+              }
+              return { ...row, content: prependImagePart(row.content, "separate preview", previewLow) }
+            }
+            return row
+          }),
+      })
+      const makeExactSplitHook = (order: "preview_first" | "moved_first") =>
+        defineHook({
+          id: `r27_split_same_caption_exact_${order}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            const storedImgs = findRowImages(rows.find((row) => hasUserText(row, "stored photo")))
+            const autoPreview = storedImgs.find((part) => part.detail === "auto")
+            const lowStored = storedImgs.find((part) => part.detail === "low")
+            const defaultStored = storedImgs.find((part) => part.detail === undefined)
+            const mapped = rows.flatMap((row): LLMMessage[] => {
+              if (hasUserText(row, "stored photo")) {
+                const highPreview =
+                  autoPreview === undefined ? undefined : { ...structuredClone(autoPreview), detail: "high" as const }
+                return [
+                  {
+                    role: "user",
+                    content:
+                      highPreview === undefined
+                        ? "stored photo"
+                        : [{ type: "text", text: "stored photo" }, highPreview],
+                  },
+                ]
+              }
+              if (hasUserText(row, "separate preview")) {
+                const [lowB] = findRowImages(row)
+                const keptB = lowB === undefined ? undefined : structuredClone(lowB)
+                const movedDefault = defaultStored === undefined ? undefined : structuredClone(defaultStored)
+                return siblingPair(order, keptB, movedDefault)
+              }
+              return [row]
+            })
+            const movedLow = lowStored === undefined ? undefined : structuredClone(lowStored)
+            const movedLowRow: LLMMessage = {
+              role: "user",
+              content: movedLow === undefined ? "moved low" : [{ type: "text", text: "moved low" }, movedLow],
+            }
+            return [...mapped, movedLowRow]
+          },
+        })
+      const runSiblingCase = (
+        attachmentCount: 1 | 2,
+        hooks: Parameters<typeof makeLayer>[0]["hooks"],
+        withFallback: boolean,
+        blindFails: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const primary = new ScriptedProvider([
+            blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+          ])
+          const vision = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: vision.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            const attachments = attachmentCount === 1 ? [ref] : [ref, ref]
+            yield* appendMessages(id, [
+              { role: "user", content: "stored photo", attachments },
+              { role: "user", content: "separate preview" },
+            ])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider: primary,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks,
+                prompt: { hooks: hooks?.map((hook) => hook.id) ?? [], includeChat: true },
+              }),
+            ),
+          )
+          return { blind: primary.requests[0], vision: vision.requests[0] }
+        })
+
+      return Effect.gen(function* () {
+        for (const order of ["preview_first", "moved_first"] as const) {
+          const autoHooks = [prepareAutoSplitHook, makeAutoSplitHook(order)]
+          const soloAuto = yield* runSiblingCase(1, autoHooks, false, false)
+          const pairedAuto = yield* runSiblingCase(1, autoHooks, true, true)
+          expect.assert(soloAuto.blind && pairedAuto.blind && pairedAuto.vision)
+          expect(pairedAuto.blind.messages).toEqual(soloAuto.blind.messages)
+          const autoSeparate = pairedAuto.blind.messages.filter((msg) => hasUserText(msg, "separate preview"))
+          expect([
+            countRequestImages(pairedAuto.blind.messages),
+            countRequestImages(autoSeparate),
+            JSON.stringify(autoSeparate).includes('"detail":"auto"'),
+            countRequestImages(pairedAuto.vision.messages),
+          ]).toEqual([2, 1, true, 3])
+
+          const exactHooks = [prepareExactStoredHook, addExactPreviewsHook, makeExactSplitHook(order)]
+          const soloExact = yield* runSiblingCase(2, exactHooks, false, false)
+          const pairedExact = yield* runSiblingCase(2, exactHooks, true, true)
+          expect.assert(soloExact.blind && pairedExact.blind && pairedExact.vision)
+          expect(pairedExact.blind.messages).toEqual(soloExact.blind.messages)
+          const exactSeparate = pairedExact.blind.messages.filter((msg) => hasUserText(msg, "separate preview"))
+          const movedLowMsg = pairedExact.blind.messages.filter((msg) => hasUserText(msg, "moved low"))
+          expect([
+            countRequestImages(pairedExact.blind.messages),
+            countRequestImages(exactSeparate),
+            countRequestImages(movedLowMsg),
+            JSON.stringify(exactSeparate).includes('"detail":"low"'),
+            countRequestImages(pairedExact.vision.messages),
+          ]).toEqual([2, 1, 0, true, 4])
+        }
+      })
+    },
+  )
 })
