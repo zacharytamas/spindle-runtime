@@ -66,7 +66,8 @@ const metadataOf = (row: Row): SkillMetadata => {
   }
 }
 
-export const makeSkillStore = ({ sql, selectRun, fence }: Database) => {
+// The statements every operation shares.
+const queries = ({ sql, selectRun, fence }: Database) => {
   const own = (p: Principal) => sql`scope = ${p.scope} AND owner_id = ${p.ownerId}`
   // Rule 15: an owner also sees the shared library, where a private name, enabled or not, shadows the shared one.
   const visible = (p: Principal) =>
@@ -103,14 +104,66 @@ export const makeSkillStore = ({ sql, selectRun, fence }: Database) => {
         }),
       ),
     )
-  // Rule 17: a change reaches only the caller's own copy. A name only the shared library holds refuses, and a name the
-  // caller cannot see is false.
-  const change = (
-    p: Principal,
-    name: string,
-    guard: Fence | undefined,
-    write: (id: string) => Effect.Effect<unknown, SqlError>,
-  ) =>
+  return { sql, rows, ownId, fileOf, fenced }
+}
+type Queries = ReturnType<typeof queries>
+
+// Rule 18: a read of a missing skill or file is null, and every read sees one snapshot.
+const reads = ({ sql, rows, fileOf }: Queries) => ({
+  list: (p: Principal, includeDisabled: boolean) =>
+    Effect.map(rows(p), (found) => found.filter((row) => includeDisabled || row.enabled === 1).map(metadataOf)).pipe(
+      unyielding,
+    ),
+  get: (p: Principal, name: string) =>
+    Effect.gen(function* () {
+      const [row] = yield* rows(p, name)
+      if (row === undefined) {
+        return null
+      }
+      const skillMd = yield* fileOf(row.id, "SKILL.md")
+      return skillMd === null ? null : { metadata: metadataOf(row), skillMd }
+    }).pipe(sql.withTransaction, unyielding),
+  readFile: (p: Principal, name: string, path: string) =>
+    Effect.gen(function* () {
+      const [row] = yield* rows(p, name)
+      return row === undefined ? null : yield* fileOf(row.id, path)
+    }).pipe(sql.withTransaction, unyielding),
+})
+
+// Rules 16 and 20: one transaction screens the pack against the held secrets and replaces the principal's copy, so a
+// refusal leaves the prior files and enabled state as they were.
+const replace =
+  ({ sql, fenced }: Queries) =>
+  (p: Principal, pack: Pack, guard?: Fence) =>
+    fenced(
+      guard,
+      Effect.gen(function* () {
+        if (guard !== undefined) {
+          const items = pack.files.flatMap((file) => [file.path, file.content])
+          if (holdsSecret(guard.secrets, items)) {
+            return yield* new SecretInValue()
+          }
+          yield* refuseHeld(sql, guard.origin, Effect.succeed(items))
+        }
+        const updatedAt = Math.floor((yield* Clock.currentTimeMillis) / 1000)
+        const values = { scope: p.scope, owner_id: p.ownerId, name: pack.name, description: pack.description }
+        const [{ id } = { id: "" }] = yield* sql<{ id: string }>`INSERT INTO skills
+          ${sql.insert({ id: crypto.randomUUID(), ...values, version: pack.version ?? null, updated_at: updatedAt })}
+          ON CONFLICT (scope, owner_id, name) DO UPDATE SET description = excluded.description,
+            version = excluded.version, enabled = 1, updated_at = excluded.updated_at
+          RETURNING id`
+        yield* sql`DELETE FROM skill_files WHERE skill_id = ${id}`
+        yield* sql`INSERT INTO skill_files ${sql.insert(Arr.map(pack.files, (file) => ({ skill_id: id, ...file })))}`
+        const files = JSON.stringify(pack.files.map((file) => file.path))
+        return metadataOf({ id, ...values, version: pack.version ?? null, enabled: 1, updated_at: updatedAt, files })
+      }),
+    )
+
+// Rule 17: a change reaches only the caller's own copy. A name only the shared library holds refuses, and a name the
+// caller cannot see is false.
+const change =
+  ({ rows, ownId, fenced }: Queries) =>
+  (p: Principal, name: string, guard: Fence | undefined, write: (id: string) => Effect.Effect<unknown, SqlError>) =>
     fenced(
       guard,
       Effect.gen(function* () {
@@ -126,55 +179,17 @@ export const makeSkillStore = ({ sql, selectRun, fence }: Database) => {
       }),
     )
 
+export const makeSkillStore = (db: Database) => {
+  const { sql } = db
+  const statements = queries(db)
+  const ownCopy = change(statements)
   return {
-    list: (p: Principal, includeDisabled: boolean) =>
-      Effect.map(rows(p), (found) => found.filter((row) => includeDisabled || row.enabled === 1).map(metadataOf)).pipe(
-        unyielding,
-      ),
-    get: (p: Principal, name: string) =>
-      Effect.gen(function* () {
-        const [row] = yield* rows(p, name)
-        if (row === undefined) {
-          return null
-        }
-        const skillMd = yield* fileOf(row.id, "SKILL.md")
-        return skillMd === null ? null : { metadata: metadataOf(row), skillMd }
-      }).pipe(sql.withTransaction, unyielding),
-    readFile: (p: Principal, name: string, path: string) =>
-      Effect.gen(function* () {
-        const [row] = yield* rows(p, name)
-        return row === undefined ? null : yield* fileOf(row.id, path)
-      }).pipe(sql.withTransaction, unyielding),
-    // Rules 16 and 20: one transaction screens the pack against the held secrets and replaces the principal's copy, so a
-    // refusal leaves the prior files and enabled state as they were.
-    install: (p: Principal, pack: Pack, guard?: Fence) =>
-      fenced(
-        guard,
-        Effect.gen(function* () {
-          if (guard !== undefined) {
-            const items = pack.files.flatMap((file) => [file.path, file.content])
-            if (holdsSecret(guard.secrets, items)) {
-              return yield* new SecretInValue()
-            }
-            yield* refuseHeld(sql, guard.origin, Effect.succeed(items))
-          }
-          const updatedAt = Math.floor((yield* Clock.currentTimeMillis) / 1000)
-          const values = { scope: p.scope, owner_id: p.ownerId, name: pack.name, description: pack.description }
-          const [{ id } = { id: "" }] = yield* sql<{ id: string }>`INSERT INTO skills
-            ${sql.insert({ id: crypto.randomUUID(), ...values, version: pack.version ?? null, updated_at: updatedAt })}
-            ON CONFLICT (scope, owner_id, name) DO UPDATE SET description = excluded.description,
-              version = excluded.version, enabled = 1, updated_at = excluded.updated_at
-            RETURNING id`
-          yield* sql`DELETE FROM skill_files WHERE skill_id = ${id}`
-          yield* sql`INSERT INTO skill_files ${sql.insert(Arr.map(pack.files, (file) => ({ skill_id: id, ...file })))}`
-          const files = JSON.stringify(pack.files.map((file) => file.path))
-          return metadataOf({ id, ...values, version: pack.version ?? null, enabled: 1, updated_at: updatedAt, files })
-        }),
-      ),
+    ...reads(statements),
+    install: replace(statements),
     setEnabled: (p: Principal, name: string, enabled: boolean, guard?: Fence) =>
-      change(p, name, guard, (id) => sql`UPDATE skills SET enabled = ${Number(enabled)} WHERE id = ${id}`),
+      ownCopy(p, name, guard, (id) => sql`UPDATE skills SET enabled = ${Number(enabled)} WHERE id = ${id}`),
     remove: (p: Principal, name: string, guard?: Fence) =>
-      change(p, name, guard, (id) => sql`DELETE FROM skills WHERE id = ${id}`),
+      ownCopy(p, name, guard, (id) => sql`DELETE FROM skills WHERE id = ${id}`),
   }
 }
 
