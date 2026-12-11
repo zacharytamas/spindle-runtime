@@ -360,6 +360,7 @@ interface AttachmentBucket {
   readonly counts: Map<string, number>
   readonly partCounts: Map<string, number>
   readonly partCountsByKey: Map<string, Map<string, number>>
+  readonly leadingNonAttachByKey: Map<string, number>
   nonAttach: NonAttachmentMessageEntry | undefined
   total: number
 }
@@ -757,6 +758,14 @@ const indexMessageRow = (
   }
 }
 
+const pruneLeadingNonAttach = (leadingNonAttachByKey: Map<string, number>, counts: ReadonlyMap<string, number>) => {
+  for (const key of [...leadingNonAttachByKey.keys()]) {
+    if (!counts.has(key)) {
+      leadingNonAttachByKey.delete(key)
+    }
+  }
+}
+
 const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   const msgOrigin = originOf(message)
   state.knownMessages.add(msgOrigin)
@@ -766,6 +775,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   const counts = new Map<string, number>()
   const partCounts = new Map<string, number>()
   const partCountsByKey = new Map<string, Map<string, number>>()
+  const leadingNonAttachByKey = new Map<string, number>()
   const nonAttachImageKeys = new Map<string, number>()
   const nonAttachPartKeys = new Map<string, number>()
   const nonAttachPartCountsByKey = new Map<string, Map<string, number>>()
@@ -773,7 +783,15 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   const allImageKeys = new Map<string, number>()
   let total = 0
   const contextKey = messageContextKey(message)
-  const bucket: AttachmentBucket = { contextKey, counts, partCounts, partCountsByKey, nonAttach: undefined, total: 0 }
+  const bucket: AttachmentBucket = {
+    contextKey,
+    counts,
+    partCounts,
+    partCountsByKey,
+    leadingNonAttachByKey,
+    nonAttach: undefined,
+    total: 0,
+  }
   for (const [partIndex, part] of message.content.entries()) {
     if (!Predicate.isObject(part)) {
       continue
@@ -785,6 +803,9 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
       if (key !== undefined) {
         recordImagePart(nonAttachImageKeys, nonAttachPartKeys, nonAttachPartCountsByKey, allImageKeys, key, partKey)
         nonAttachIndices.add(partIndex)
+        if (!counts.has(key)) {
+          addCount(leadingNonAttachByKey, key)
+        }
       }
       continue
     }
@@ -798,6 +819,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   }
   if (total > 0) {
     bucket.total = total
+    pruneLeadingNonAttach(leadingNonAttachByKey, counts)
     indexBucketKeys(state.byContextAndImage, bucket, bucket.counts.keys())
     indexBucketKeys(state.byContextAndPart, bucket, bucket.partCounts.keys())
     indexGlobalBucketKeys(state.byPart, bucket, bucket.partCounts.keys())
@@ -1070,6 +1092,101 @@ const consumeBucketExact = (
   return consumed
 }
 
+interface LeadingNonAttachPlan {
+  readonly allowedByKey: Map<string, number>
+  readonly remainingByKey: Map<string, number>
+  readonly skippedByKey: Map<string, number>
+}
+
+const collectLeadingKeyCounts = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  leadingKeys: ReadonlyMap<string, number>,
+  nonAttach: NonAttachmentMessageEntry,
+  isHandled: IsHandled,
+) => {
+  const remainingByKey = new Map<string, number>()
+  const exactByPart = new Map<string, number>()
+  const exactByKey = new Map<string, number>()
+  for (const [partIndex, part] of matContent.entries()) {
+    if (isHandled(msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key === undefined || !leadingKeys.has(key)) {
+      continue
+    }
+    addCount(remainingByKey, key)
+    const partKey = imagePartKey(part)
+    if (partKey === undefined) {
+      continue
+    }
+    const limit = nonAttach.partCounts.get(partKey) ?? 0
+    const seen = exactByPart.get(partKey) ?? 0
+    if (seen < limit) {
+      exactByPart.set(partKey, seen + 1)
+      addCount(exactByKey, key)
+    }
+  }
+  return { remainingByKey, exactByKey }
+}
+
+const buildLeadingNonAttachPlan = (
+  msgIndex: number,
+  matContent: readonly unknown[],
+  bucket: AttachmentBucket,
+  isKnown: boolean,
+  isHandled: IsHandled,
+): LeadingNonAttachPlan | undefined => {
+  const { nonAttach } = bucket
+  if (isKnown || nonAttach === undefined || nonAttach.counts.size === 0 || bucket.leadingNonAttachByKey.size === 0) {
+    return undefined
+  }
+  const { remainingByKey, exactByKey } = collectLeadingKeyCounts(
+    msgIndex,
+    matContent,
+    bucket.leadingNonAttachByKey,
+    nonAttach,
+    isHandled,
+  )
+  const allowedByKey = new Map<string, number>()
+  for (const [key, leadingCount] of bucket.leadingNonAttachByKey) {
+    const unmatchedPreview = Math.max(0, (nonAttach.counts.get(key) ?? 0) - (exactByKey.get(key) ?? 0))
+    const allowed = Math.min(leadingCount, unmatchedPreview)
+    if (allowed > 0) {
+      allowedByKey.set(key, allowed)
+    }
+  }
+  return allowedByKey.size === 0 ? undefined : { allowedByKey, remainingByKey, skippedByKey: new Map() }
+}
+
+const shouldSkipLeadingNonAttach = (
+  plan: LeadingNonAttachPlan | undefined,
+  key: string,
+  bucketNeed: number,
+  skippedByExact: boolean,
+): boolean => {
+  if (plan === undefined) {
+    return false
+  }
+  const remainingBefore = plan.remainingByKey.get(key) ?? 0
+  if (remainingBefore <= 0) {
+    return false
+  }
+  const remainingAfter = remainingBefore - 1
+  plan.remainingByKey.set(key, remainingAfter)
+  if (skippedByExact) {
+    return false
+  }
+  const allowed = plan.allowedByKey.get(key) ?? 0
+  const skipped = plan.skippedByKey.get(key) ?? 0
+  if (skipped >= allowed || remainingAfter < bucketNeed) {
+    return false
+  }
+  plan.skippedByKey.set(key, skipped + 1)
+  return true
+}
+
 const consumeBucketByPayload = (
   msgIndex: number,
   matContent: readonly unknown[],
@@ -1079,6 +1196,7 @@ const consumeBucketByPayload = (
   mark: MarkAttachment,
   ctxPartCounts?: Map<string, number>,
   skipped: Map<string, number> | undefined = ctxPartCounts === undefined ? undefined : new Map(),
+  leadingPlan?: LeadingNonAttachPlan,
 ): boolean => {
   let consumed = false
   for (const [partIndex, part] of matContent.entries()) {
@@ -1089,11 +1207,13 @@ const consumeBucketByPayload = (
       continue
     }
     const key = imageKey(part)
-    if (key === undefined || (state.remaining.get(key) ?? 0) <= 0 || (bucket.counts.get(key) ?? 0) <= 0) {
+    const bucketNeed = key === undefined ? 0 : (bucket.counts.get(key) ?? 0)
+    if (key === undefined || (state.remaining.get(key) ?? 0) <= 0 || bucketNeed <= 0) {
       continue
     }
     const partKey = imagePartKey(part)
-    if (shouldSkipContextPart(ctxPartCounts, skipped, partKey)) {
+    const skippedByExact = shouldSkipContextPart(ctxPartCounts, skipped, partKey)
+    if (shouldSkipLeadingNonAttach(leadingPlan, key, bucketNeed, skippedByExact) || skippedByExact) {
       continue
     }
     mark(msgIndex, partIndex, key, partKey, bucket)
@@ -2161,58 +2281,174 @@ const buildIdentityExactIndex = (identityBuckets: ReadonlySet<AttachmentBucket>)
   return byPart
 }
 
-const liveContextPayloadReserve = (candidate: ContextRowCandidate | undefined, key: string): number => {
+const hasRemainingExact = (state: AttachmentState): boolean => state.remainingParts.size > 0 && state.remaining.size > 0
+
+const isImageMessageRow = (
+  matItem: unknown,
+): matItem is Record<string, unknown> & { readonly content: readonly unknown[] } =>
+  Predicate.isObject(matItem) && (matItem.role === "user" || matItem.role === "tool") && Array.isArray(matItem.content)
+
+const candidateReserveBucket = (
+  candidate: ContextRowCandidate | undefined,
+  key: string,
+): AttachmentBucket | undefined => {
   if (candidate === undefined || candidate.hasOwnBucket) {
-    return 0
+    return undefined
   }
   if (candidate.bucket !== undefined) {
-    return candidate.bucket.total > 0 ? (candidate.bucket.counts.get(key) ?? 0) : 0
+    return candidate.bucket.total > 0 ? candidate.bucket : undefined
   }
   const queue = candidate.byImage.get(key)
-  const head = queue === undefined ? undefined : liveHead(queue, key, false)
-  return head === undefined ? 0 : (head.bucket.counts.get(key) ?? 0)
-}
-
-const countUnhandledImageKeys = (
-  msgIndex: number,
-  content: readonly unknown[],
-  isHandled: IsHandled,
-): Map<string, number> => {
-  const counts = new Map<string, number>()
-  for (const [partIndex, part] of content.entries()) {
-    if (isHandled(msgIndex, partIndex)) {
-      continue
-    }
-    const key = imageKey(part)
-    if (key !== undefined) {
-      addCount(counts, key)
-    }
-  }
-  return counts
+  return queue === undefined ? undefined : liveHead(queue, key, false)?.bucket
 }
 
 interface GlobalExactSkipState {
   resolved: boolean
+  contextKey: string | undefined
   ctxPartCounts: Map<string, number> | undefined
   skipped: Map<string, number> | undefined
 }
 
-const shouldSkipGlobalExactPart = (
+const resolveGlobalExactContext = (
   matItem: Record<string, unknown>,
+  candidate: ContextRowCandidate | undefined,
   isKnown: boolean,
   hasContextNonAttach: boolean,
   skippedByContext: Map<string, Map<string, number>>,
   skipState: GlobalExactSkipState,
   state: AttachmentState,
-  partKey: string,
-): boolean => {
-  if (!isKnown && hasContextNonAttach && !skipState.resolved) {
-    skipState.resolved = true
-    const contextKey = messageContextKey(matItem)
-    skipState.ctxPartCounts = state.nonAttachmentPartsByContext.get(contextKey)
-    skipState.skipped = sharedSkippedFor(skippedByContext, contextKey, skipState.ctxPartCounts)
+) => {
+  if (skipState.resolved || isKnown || !hasContextNonAttach) {
+    return
   }
-  return shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)
+  skipState.resolved = true
+  const contextKey = candidate?.contextKey ?? messageContextKey(matItem)
+  skipState.contextKey = contextKey
+  skipState.ctxPartCounts = state.nonAttachmentPartsByContext.get(contextKey)
+  skipState.skipped = sharedSkippedFor(skippedByContext, contextKey, skipState.ctxPartCounts)
+}
+
+const liveContextPayloadReserve = (
+  candidate: ContextRowCandidate | undefined,
+  contextKey: string | undefined,
+  isKnown: boolean,
+  state: AttachmentState,
+  key: string,
+): { readonly reserve: number; readonly bucket: AttachmentBucket | undefined } => {
+  if (candidate !== undefined) {
+    if (candidate.hasOwnBucket) {
+      return { reserve: 0, bucket: undefined }
+    }
+    const bucket = candidateReserveBucket(candidate, key)
+    if (bucket !== undefined) {
+      const previewReserve = candidate.isKnown ? 0 : (bucket.nonAttach?.counts.get(key) ?? 0)
+      return { reserve: (bucket.counts.get(key) ?? 0) + previewReserve, bucket }
+    }
+    const fallbackPreview = candidate.isKnown
+      ? 0
+      : (state.nonAttachmentByContext.get(candidate.contextKey)?.get(key) ?? 0)
+    return { reserve: fallbackPreview, bucket: undefined }
+  }
+  if (isKnown || contextKey === undefined) {
+    return { reserve: 0, bucket: undefined }
+  }
+  return { reserve: state.nonAttachmentByContext.get(contextKey)?.get(key) ?? 0, bucket: undefined }
+}
+
+interface DeferredGlobalExactRow {
+  readonly msgIndex: number
+  readonly matItem: Record<string, unknown>
+  readonly content: readonly unknown[]
+  readonly candidate: ContextRowCandidate | undefined
+  readonly isKnown: boolean
+  readonly deferredKeys: Set<string>
+}
+
+interface DeferredRowState {
+  readonly deferredKeys: ReadonlySet<string>
+  readonly unhandledByKey: Map<string, number>
+  readonly unhandledByPart: Map<string, number>
+  readonly seenByKey: Map<string, number>
+  readonly leadingByBucket: Map<AttachmentBucket, Map<string, number>>
+}
+
+const countDeferredRowState = (row: DeferredGlobalExactRow, isHandled: IsHandled): DeferredRowState => {
+  const unhandledByKey = new Map<string, number>()
+  const unhandledByPart = new Map<string, number>()
+  for (const [partIndex, part] of row.content.entries()) {
+    if (isHandled(row.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    if (key !== undefined) {
+      addCount(unhandledByKey, key)
+    }
+    const partKey = imagePartKey(part)
+    if (partKey !== undefined) {
+      addCount(unhandledByPart, partKey)
+    }
+  }
+  return {
+    deferredKeys: row.deferredKeys,
+    unhandledByKey,
+    unhandledByPart,
+    seenByKey: new Map(),
+    leadingByBucket: new Map(),
+  }
+}
+
+const allowedLeadingForBucket = (
+  row: DeferredGlobalExactRow,
+  bucket: AttachmentBucket | undefined,
+  deferredState: DeferredRowState,
+  isHandled: IsHandled,
+  key: string,
+): number => {
+  if (bucket === undefined || row.isKnown) {
+    return 0
+  }
+  let cached = deferredState.leadingByBucket.get(bucket)
+  if (cached === undefined) {
+    cached =
+      buildLeadingNonAttachPlan(row.msgIndex, row.content, bucket, row.isKnown, isHandled)?.allowedByKey ?? new Map()
+    deferredState.leadingByBucket.set(bucket, cached)
+  }
+  return cached.get(key) ?? 0
+}
+
+const shouldDeferLeadingExact = (
+  deferredState: DeferredRowState,
+  row: DeferredGlobalExactRow,
+  bucket: AttachmentBucket | undefined,
+  key: string,
+  partKey: string,
+  reserve: number,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  posInKey: number,
+  remainingSamePart: number,
+): boolean => {
+  const allowed = allowedLeadingForBucket(row, bucket, deferredState, isHandled, key)
+  if (posInKey >= allowed) {
+    return false
+  }
+  const surplus = (deferredState.unhandledByKey.get(key) ?? 0) - reserve
+  const want = Math.min(state.remainingParts.get(partKey) ?? 0, surplus)
+  return want > 0 && remainingSamePart >= want
+}
+
+const advanceDeferredPartCounts = (
+  deferredState: DeferredRowState,
+  key: string | undefined,
+  partKey: string | undefined,
+): { readonly posInKey: number; readonly remainingSamePart: number } => {
+  const posInKey = key === undefined ? 0 : (deferredState.seenByKey.get(key) ?? 0)
+  if (key !== undefined) {
+    deferredState.seenByKey.set(key, posInKey + 1)
+  }
+  decrement(deferredState.unhandledByPart, partKey)
+  const remainingSamePart = partKey === undefined ? 0 : (deferredState.unhandledByPart.get(partKey) ?? 0)
+  return { posInKey, remainingSamePart }
 }
 
 const markRowGlobalExactAttachments = (
@@ -2227,14 +2463,18 @@ const markRowGlobalExactAttachments = (
   state: AttachmentState,
   isHandled: IsHandled,
   mark: MarkAttachment,
-  unhandledByKey: Map<string, number> | undefined,
-): { readonly marked: boolean; readonly deferred: boolean } => {
+): { readonly marked: boolean; readonly deferredKeys: Set<string> | undefined } => {
   let marked = false
-  let deferred = false
-  const skipState: GlobalExactSkipState = { resolved: false, ctxPartCounts: undefined, skipped: undefined }
+  let deferredKeys: Set<string> | undefined
+  const skipState: GlobalExactSkipState = {
+    resolved: false,
+    contextKey: undefined,
+    ctxPartCounts: undefined,
+    skipped: undefined,
+  }
   for (const [partIndex, part] of content.entries()) {
-    if (state.remainingParts.size === 0 || state.remaining.size === 0) {
-      return { marked, deferred }
+    if (!hasRemainingExact(state)) {
+      return { marked, deferredKeys }
     }
     if (isHandled(msgIndex, partIndex)) {
       continue
@@ -2245,31 +2485,132 @@ const markRowGlobalExactAttachments = (
       continue
     }
     const queue = byPart.get(partKey)
-    if (
-      queue === undefined ||
-      shouldSkipGlobalExactPart(matItem, isKnown, hasContextNonAttach, skippedByContext, skipState, state, partKey)
-    ) {
+    if (queue === undefined) {
       continue
     }
-    const reserve = liveContextPayloadReserve(candidate, key)
+    resolveGlobalExactContext(matItem, candidate, isKnown, hasContextNonAttach, skippedByContext, skipState, state)
+    const { reserve } = liveContextPayloadReserve(candidate, skipState.contextKey, isKnown, state, key)
     if (reserve > 0) {
-      if (unhandledByKey === undefined) {
-        deferred = true
-        continue
-      }
-      if ((unhandledByKey.get(key) ?? 0) <= reserve) {
-        continue
-      }
+      deferredKeys ??= new Set()
+      deferredKeys.add(key)
+      continue
+    }
+    if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
+      continue
     }
     const head = liveHead(queue, partKey, true)
     if (head === undefined) {
       continue
     }
     mark(msgIndex, partIndex, key, partKey, head.bucket)
-    decrement(unhandledByKey, key)
     marked = true
   }
-  return { marked, deferred }
+  return { marked, deferredKeys }
+}
+
+const markDeferredRowGlobalExactAttachments = (
+  row: DeferredGlobalExactRow,
+  hasContextNonAttach: boolean,
+  skippedByContext: Map<string, Map<string, number>>,
+  byPart: ReadonlyMap<string, BucketQueue>,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+): boolean => {
+  let marked = false
+  const deferredState = countDeferredRowState(row, isHandled)
+  const skipState: GlobalExactSkipState = {
+    resolved: false,
+    contextKey: undefined,
+    ctxPartCounts: undefined,
+    skipped: undefined,
+  }
+  for (const [partIndex, part] of row.content.entries()) {
+    if (!hasRemainingExact(state)) {
+      return marked
+    }
+    if (isHandled(row.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(part)
+    const partKey = imagePartKey(part)
+    const { posInKey, remainingSamePart } = advanceDeferredPartCounts(deferredState, key, partKey)
+    if (
+      key === undefined ||
+      partKey === undefined ||
+      !deferredState.deferredKeys.has(key) ||
+      !hasExactRemaining(state, key, partKey)
+    ) {
+      continue
+    }
+    const queue = byPart.get(partKey)
+    if (queue === undefined) {
+      continue
+    }
+    resolveGlobalExactContext(
+      row.matItem,
+      row.candidate,
+      row.isKnown,
+      hasContextNonAttach,
+      skippedByContext,
+      skipState,
+      state,
+    )
+    if (shouldSkipContextPart(skipState.ctxPartCounts, skipState.skipped, partKey)) {
+      continue
+    }
+    const { reserve, bucket } = liveContextPayloadReserve(row.candidate, skipState.contextKey, row.isKnown, state, key)
+    if ((deferredState.unhandledByKey.get(key) ?? 0) <= reserve) {
+      continue
+    }
+    if (
+      shouldDeferLeadingExact(
+        deferredState,
+        row,
+        bucket,
+        key,
+        partKey,
+        reserve,
+        state,
+        isHandled,
+        posInKey,
+        remainingSamePart,
+      )
+    ) {
+      continue
+    }
+    const head = liveHead(queue, partKey, true)
+    if (head === undefined) {
+      continue
+    }
+    mark(row.msgIndex, partIndex, key, partKey, head.bucket)
+    decrement(deferredState.unhandledByKey, key)
+    marked = true
+  }
+  return marked
+}
+
+const markDeferredGlobalExactRows = (
+  deferredRows: readonly DeferredGlobalExactRow[],
+  hasContextNonAttach: boolean,
+  skippedByContext: Map<string, Map<string, number>>,
+  byPart: ReadonlyMap<string, BucketQueue>,
+  state: AttachmentState,
+  isHandled: IsHandled,
+  mark: MarkAttachment,
+): boolean => {
+  let marked = false
+  for (const row of deferredRows) {
+    if (!hasRemainingExact(state)) {
+      return marked
+    }
+    if (
+      markDeferredRowGlobalExactAttachments(row, hasContextNonAttach, skippedByContext, byPart, state, isHandled, mark)
+    ) {
+      marked = true
+    }
+  }
+  return marked
 }
 
 const markGlobalExactAttachments = (
@@ -2281,7 +2622,7 @@ const markGlobalExactAttachments = (
   isHandled: IsHandled,
   mark: MarkAttachment,
 ): boolean => {
-  if (state.remainingParts.size === 0 || state.remaining.size === 0 || identityBuckets.size === 0) {
+  if (!hasRemainingExact(state) || identityBuckets.size === 0) {
     return false
   }
   const byPart = buildIdentityExactIndex(identityBuckets)
@@ -2289,24 +2630,14 @@ const markGlobalExactAttachments = (
     return false
   }
   const skippedByContext = new Map<string, Map<string, number>>()
-  const hasContextNonAttach = state.nonAttachmentPartsByContext.size > 0
-  const deferredRows: {
-    readonly msgIndex: number
-    readonly matItem: Record<string, unknown>
-    readonly content: readonly unknown[]
-    readonly candidate: ContextRowCandidate | undefined
-    readonly isKnown: boolean
-  }[] = []
+  const hasContextNonAttach = state.nonAttachmentPartsByContext.size > 0 || state.nonAttachmentByContext.size > 0
+  const deferredRows: DeferredGlobalExactRow[] = []
   let marked = false
   for (const [msgIndex, matItem] of materialized.entries()) {
-    if (state.remainingParts.size === 0 || state.remaining.size === 0) {
+    if (!hasRemainingExact(state)) {
       return marked
     }
-    if (
-      !Predicate.isObject(matItem) ||
-      (matItem.role !== "user" && matItem.role !== "tool") ||
-      !Array.isArray(matItem.content)
-    ) {
+    if (!isImageMessageRow(matItem)) {
       continue
     }
     const candidate = candidateByMsg.get(msgIndex)
@@ -2324,39 +2655,25 @@ const markGlobalExactAttachments = (
       state,
       isHandled,
       mark,
-      undefined,
     )
     if (result.marked) {
       marked = true
     }
-    if (result.deferred) {
-      deferredRows.push({ msgIndex, matItem, content: matItem.content, candidate, isKnown })
+    if (result.deferredKeys !== undefined) {
+      deferredRows.push({
+        msgIndex,
+        matItem,
+        content: matItem.content,
+        candidate,
+        isKnown,
+        deferredKeys: result.deferredKeys,
+      })
     }
   }
-  for (const row of deferredRows) {
-    if (state.remainingParts.size === 0 || state.remaining.size === 0) {
-      return marked
-    }
-    const unhandledByKey = countUnhandledImageKeys(row.msgIndex, row.content, isHandled)
-    const result = markRowGlobalExactAttachments(
-      row.msgIndex,
-      row.matItem,
-      row.content,
-      row.candidate,
-      row.isKnown,
-      hasContextNonAttach,
-      skippedByContext,
-      byPart,
-      state,
-      isHandled,
-      mark,
-      unhandledByKey,
-    )
-    if (result.marked) {
-      marked = true
-    }
-  }
-  return marked
+  return (
+    markDeferredGlobalExactRows(deferredRows, hasContextNonAttach, skippedByContext, byPart, state, isHandled, mark) ||
+    marked
+  )
 }
 
 const matchContextByPayload = (
@@ -2383,6 +2700,13 @@ const matchContextByPayload = (
       continue
     }
     const skipped = sharedSkippedFor(skippedByContext, candidate.contextKey, ctxPartCounts)
+    const leadingPlan = buildLeadingNonAttachPlan(
+      candidate.msgIndex,
+      candidate.content,
+      bucket,
+      candidate.isKnown,
+      isHandled,
+    )
     if (
       consumeBucketByPayload(
         candidate.msgIndex,
@@ -2393,6 +2717,7 @@ const matchContextByPayload = (
         mark,
         ctxPartCounts,
         skipped,
+        leadingPlan,
       )
     ) {
       if (identityBuckets.has(bucket)) {
