@@ -265,9 +265,17 @@ const exerciseSurface = async (handle: ThreadState, own: ThreadState) => {
     await expect(state.getScheduledEffects()).resolves.toStrictEqual([])
     await expect(state.removeScheduledEffect(crypto.randomUUID())).resolves.toBe(false)
   }
-  for (const method of ["list", "get", "readFile", "install", "setEnabled", "remove"] as const) {
+  // M7-3a: a read without arguments finds nothing, and a mutation without them refuses, through the handle as at home.
+  for (const [method, outcome] of [
+    ["list", "done"],
+    ["get", "done"],
+    ["readFile", "done"],
+    ["install", "InvalidArguments"],
+    ["setEnabled", "InvalidArguments"],
+    ["remove", "InvalidArguments"],
+  ] as const) {
     const local = await attempt(() => Reflect.apply(own.skills[method], own.skills, []))
-    expect(local).toContain("not available")
+    expect(local, method).toBe(outcome)
     await expect(attempt(() => Reflect.apply(handle.skills[method], handle.skills, []))).resolves.toBe(local)
   }
   await handle.setValue("k", "on target")
