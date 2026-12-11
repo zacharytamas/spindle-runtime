@@ -14,14 +14,15 @@ const MAX_BYTES = 4 * 1024 * 1024
 const DRIVE = /^[A-Za-z]:/u
 const encoder = new TextEncoder()
 
-// Rule 16: one optional leading ./ is dropped, and a path that is empty, absolute, drive-absolute, holds a backslash
-// or NUL, ends in /, or has an empty, . or .. segment is refused. A read with such a path finds nothing.
+// Rule 16: one optional leading ./ is dropped, and a path that is empty, absolute, drive-absolute, holds a backslash,
+// NUL, or lone surrogate, ends in /, or has an empty, . or .. segment is refused. A read with such a path finds nothing.
 export const normalizePath = (path: string) => {
   const relative = path.startsWith("./") ? path.slice(2) : path
   const refused =
     DRIVE.test(relative) ||
     relative.includes("\\") ||
     relative.includes("\0") ||
+    loneSurrogate.test(relative) ||
     someIndex(relative.split("/"), (segment) => segment === "" || segment === "." || segment === "..")
   return refused ? undefined : relative
 }
@@ -43,7 +44,7 @@ const copyFiles = (files: unknown): Pack["files"] | InvalidArguments => {
       return refuse("each skill file takes a string path and a string content")
     }
     const normalized = normalizePath(path)
-    if (normalized === undefined || loneSurrogate.test(path) || loneSurrogate.test(content)) {
+    if (normalized === undefined || loneSurrogate.test(content)) {
       return refuse(`the skill file path ${JSON.stringify(path)} is not a relative path of well-formed text`)
     }
     if (paths.has(normalized)) {
