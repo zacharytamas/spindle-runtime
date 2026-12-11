@@ -14,6 +14,7 @@ export const Serving = Context.Reference<boolean>("spindle/Serving", { defaultVa
 
 interface ServeAdmissionRequest {
   readonly holder: Holder
+  readonly shouldRelease?: () => boolean
   readonly onAcquired: (release: Effect.Effect<void>) => void
 }
 

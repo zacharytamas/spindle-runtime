@@ -175,32 +175,68 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
       return null
     }
   }
-  const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
-    const plain = redactLog(usage)
-    const pricing =
-      usage.pricing === undefined
-        ? undefined
-        : {
-            ...redactLog(usage.pricing),
-            ...(usage.pricing.inputPerMillion === undefined ? {} : { inputPerMillion: usage.pricing.inputPerMillion }),
-            ...(usage.pricing.cachedInputPerMillion === undefined
-              ? {}
-              : { cachedInputPerMillion: usage.pricing.cachedInputPerMillion }),
-            ...(usage.pricing.outputPerMillion === undefined
-              ? {}
-              : { outputPerMillion: usage.pricing.outputPerMillion }),
-          }
-    return {
-      ...plain,
-      promptTokens: usage.promptTokens,
-      completionTokens: usage.completionTokens,
-      totalTokens: usage.totalTokens,
-      ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
-      ...(usage.cachedTokens === undefined ? {} : { cachedTokens: usage.cachedTokens }),
-      ...(usage.cost === undefined ? {} : { cost: usage.cost }),
-      ...(usage.provider === undefined ? {} : { provider: redact(usage.provider) }),
-      ...(pricing === undefined ? {} : { pricing }),
+  const numeric = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined
+  const copyFields = (target: object, source: Record<string, unknown> | null) => {
+    if (source === null) {
+      return
     }
+    for (const key of Object.keys(source)) {
+      Object.defineProperty(target, key, {
+        value: source[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
+    let pricing: NonNullable<ModelCall["usage"]>["pricing"]
+    if (Predicate.isObject(usage.pricing)) {
+      const target: NonNullable<ModelCall["usage"]>["pricing"] = {}
+      copyFields(target, redactLog(usage.pricing))
+      const input = numeric(usage.pricing.inputPerMillion)
+      if (input !== undefined) {
+        target.inputPerMillion = input
+      }
+      const cached = numeric(usage.pricing.cachedInputPerMillion)
+      if (cached !== undefined) {
+        target.cachedInputPerMillion = cached
+      }
+      const output = numeric(usage.pricing.outputPerMillion)
+      if (output !== undefined) {
+        target.outputPerMillion = output
+      }
+      pricing = target
+    }
+    const out: NonNullable<ModelCall["usage"]> = {
+      promptTokens: numeric(usage.promptTokens) ?? 0,
+      completionTokens: numeric(usage.completionTokens) ?? 0,
+      totalTokens: numeric(usage.totalTokens) ?? 0,
+    }
+    copyFields(out, redactLog(usage))
+    out.promptTokens = numeric(usage.promptTokens) ?? 0
+    out.completionTokens = numeric(usage.completionTokens) ?? 0
+    out.totalTokens = numeric(usage.totalTokens) ?? 0
+    const reasoning = numeric(usage.reasoningTokens)
+    if (reasoning !== undefined) {
+      out.reasoningTokens = reasoning
+    }
+    const cached = numeric(usage.cachedTokens)
+    if (cached !== undefined) {
+      out.cachedTokens = cached
+    }
+    const cost = numeric(usage.cost)
+    if (cost !== undefined) {
+      out.cost = cost
+    }
+    if (typeof usage.provider === "string") {
+      out.provider = redact(usage.provider)
+    }
+    if (pricing !== undefined) {
+      out.pricing = pricing
+    }
+    return out
   }
   const counter = { step: 0, inFlight: 0 }
 

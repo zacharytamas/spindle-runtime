@@ -819,4 +819,38 @@ describe("model call store", () => {
       expect(JSON.stringify(row.providerTools)).not.toContain(toolSecret)
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
+
+  it.effect("does not restore raw provider text from malformed numeric usage or pricing fields in RunOutcome", () => {
+    const usageSecret = "malformed-usage-pricing-secret-9"
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "content-delta", delta: "ok" },
+          {
+            type: "finish",
+            finishReason: "stop",
+            usage: {
+              promptTokens: usageSecret as unknown as number,
+              completionTokens: 2,
+              totalTokens: 6,
+              pricing: {
+                inputPerMillion: usageSecret as unknown as number,
+                outputPerMillion: 5,
+              },
+            },
+          },
+        ],
+      },
+    ])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0, secrets: new Set([usageSecret]) })
+      expect(outcome?.status).toBe("idle")
+      expect(JSON.stringify(outcome)).not.toContain(usageSecret)
+      const [call] = outcome?.modelCalls ?? []
+      expect.assert(call)
+      expect(call.usage?.promptTokens).toBe(0)
+      expect(call.usage?.pricing).toMatchObject({ inputPerMillion: "[redacted]", outputPerMillion: 5 })
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

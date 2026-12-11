@@ -1,22 +1,24 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineModel, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import type { FetchLike, ProviderRequest } from "@standardagents/spec"
-import { Clock, Context, Effect, Exit, Fiber, FileSystem, Layer, Result } from "effect"
+import { Clock, ConfigProvider, Context, Effect, Exit, Fiber, FileSystem, Layer, Result } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { ConnectionError, LockTimeoutError, SqlError as SqlErrorClass, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
-import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
+import { gate, ok, project as harnessProject, stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { PlatformLive, processId, SqliteLive } from "#platform"
+import { openKeyedDatabase } from "#runtime/cli/shared.ts"
 import * as assembly from "#runtime/execution/assemble.ts"
 import { estimateRequestTokens } from "#runtime/execution/model-call.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
-import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
 import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
+import { ServeAdmission } from "#runtime/store/lease.ts"
 import { external } from "#runtime/store/model.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -25,7 +27,7 @@ import { query, queueFixtureArgs, setup, spindle, threadIn } from "#runtime/test
 import { seedChild } from "#runtime/test/execution/tree-fixtures.ts"
 import { liveServer, records, transcript } from "#runtime/test/server/live-frame-fixtures.ts"
 import { streamTest } from "#runtime/test/server/stream-fixtures.ts"
-import { makeLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer, registryOf } from "#runtime/test/spindle-driver.ts"
 import { inMemory, storeAt, storedMessages, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const send = (options: ExecutionOptions = {}) =>
@@ -1329,13 +1331,14 @@ describe("request provider options", () => {
     const enteredLookup = gate()
     const childDone = gate()
     let failWrites = true
-    const provider = new ScriptedProvider([
+    const parentProvider = new ScriptedProvider([reply])
+    const childProvider = new ScriptedProvider([
       () => {
         childDone.release()
         return { text: "child reply" }
       },
     ])
-    const discoveryProvider = Object.assign(provider, {
+    const discoveryProvider = Object.assign(parentProvider, {
       getTools: () => ({
         one: defineTool({
           description: "Secret tool",
@@ -1351,7 +1354,6 @@ describe("request provider options", () => {
         }),
       }),
     })
-    let waitForRoot: string | undefined
     const childStores = Layer.mergeAll(
       Layer.effect(
         ThreadStore,
@@ -1359,7 +1361,7 @@ describe("request provider options", () => {
           Effect.succeed({
             ...store,
             getEnv: (threadId, name, origin) =>
-              name === "WAIT_ROOT_CHILD" && threadId === waitForRoot
+              name === "WAIT_ROOT_CHILD"
                 ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
                 : store.getEnv(threadId, name, origin),
             classify: (threadId, values) =>
@@ -1386,8 +1388,7 @@ describe("request provider options", () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient
       const { id: rootId } = yield* createThread("assistant")
-      waitForRoot = rootId
-      const { id: childId } = yield* seedChild(rootId, "assistant")
+      const { id: childId } = yield* seedChild(rootId, "plain_child")
       yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${childId}`
 
       const runRoot = yield* Effect.forkChild(
@@ -1424,7 +1425,7 @@ describe("request provider options", () => {
       )
       yield* Effect.promise(() => childDone.opened)
       yield* (yield* ThreadSupervisor).awaitQuiet(childId)
-      const [childReq] = provider.requests
+      const [childReq] = childProvider.requests
       expect.assert(childReq)
       expect(JSON.stringify(childReq.messages)).toContain("[redacted]")
       expect(JSON.stringify(childReq.messages)).not.toContain(secret)
@@ -1439,11 +1440,345 @@ describe("request provider options", () => {
           {
             provider: discoveryProvider,
             model: { providerTools: ["one", "two"], capabilities: { supportsJsonMode: true } },
+            models: [
+              defineModel({
+                name: "plain_child_model",
+                model: "plain_child_model",
+                provider: childProvider.factory,
+                capabilities: { supportsJsonMode: true },
+              }),
+            ],
+            prompts: [
+              definePrompt({
+                name: "plain_child_prompt",
+                toolDescription: "Plain child",
+                model: "plain_child_model",
+                prompt: "Reply briefly.",
+              }),
+            ],
+            agents: [
+              defineAgent({
+                name: "plain_child",
+                title: "Plain Child",
+                toolDescription: "Plain child",
+                sideA: { prompt: "plain_child_prompt", stopOnResponse: true },
+                sideB: { human: true },
+              }),
+            ],
           },
           { instanceEnv: { ROOT_CHILD_SECRET: secret }, stores: childStores },
         ),
       ),
     )
+  })
+
+  it.live("publishes newly discovered parent classifications to a child admitted while parent setup is paused", () => {
+    const secret = "parent-mid-setup-secret-9"
+    const enteredLookup = gate()
+    const childDone = gate()
+    const parentProvider = new ScriptedProvider([reply])
+    const childProvider = new ScriptedProvider([
+      () => {
+        childDone.release()
+        return { text: "child reply" }
+      },
+    ])
+    const discoveryProvider = Object.assign(parentProvider, {
+      getTools: () => ({
+        one: defineTool({
+          description: "Secret tool",
+          variables: [{ name: "MID_SETUP_SECRET", required: true, type: "secret", description: "Secret" }],
+          executionMode: "provider",
+          execute: async () => ok("unused"),
+        }),
+        two: defineTool({
+          description: "Wait tool",
+          variables: [{ name: "WAIT_MID_SETUP", required: false, type: "text", description: "Waits" }],
+          executionMode: "provider",
+          execute: async () => ok("unused"),
+        }),
+      }),
+    })
+    const midStores = Layer.effect(
+      ThreadStore,
+      ThreadStore.use((store) =>
+        Effect.succeed({
+          ...store,
+          getEnv: (threadId, name, origin) =>
+            name === "WAIT_MID_SETUP"
+              ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+              : store.getEnv(threadId, name, origin),
+        }),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient
+      const { id: rootId } = yield* createThread("assistant")
+      const { id: childId } = yield* seedChild(rootId, "plain_child")
+      yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${childId}`
+
+      // Parent resolves tool "one" (learning secret) and pauses in tool "two" BEFORE resolveProviderTools returns.
+      const runRoot = yield* Effect.forkChild(sendMessage(rootId, "go", { retries: 0 }))
+      yield* Effect.raceFirst(
+        Effect.promise(() => enteredLookup.opened),
+        Fiber.join(runRoot),
+      )
+
+      const now = yield* Clock.monotonicTimeNanos
+      yield* (yield* ThreadSupervisor).sendClient(
+        childId,
+        {
+          kind: "message",
+          author: "client",
+          role: "user",
+          content: `child saw ${secret}`,
+          messageId: crypto.randomUUID(),
+          files: [],
+        },
+        {
+          deadline: { at: now + 5_000_000_000n, late: () => new UnknownError({ cause: "late" }) },
+          admitIf: Effect.succeed(true),
+        },
+      )
+      yield* Effect.promise(() => childDone.opened)
+      yield* (yield* ThreadSupervisor).settled(childId)
+      const [childReq] = childProvider.requests
+      expect.assert(childReq)
+      expect(JSON.stringify(childReq.messages)).toContain("[redacted]")
+      expect(JSON.stringify(childReq.messages)).not.toContain(secret)
+      expect(yield* (yield* ThreadStore).classified(childId)).toContain(secret)
+
+      expect(yield* (yield* ThreadSupervisor).abort(rootId)).toBeDefined()
+      yield* Effect.result(Fiber.join(runRoot))
+    }).pipe(
+      Effect.provide(
+        makeLayer(
+          {
+            provider: discoveryProvider,
+            model: { providerTools: ["one", "two"] },
+            models: [
+              defineModel({ name: "plain_child_model", model: "plain_child_model", provider: childProvider.factory }),
+            ],
+            prompts: [
+              definePrompt({
+                name: "plain_child_prompt",
+                toolDescription: "Plain child",
+                model: "plain_child_model",
+                prompt: "Reply briefly.",
+              }),
+            ],
+            agents: [
+              defineAgent({
+                name: "plain_child",
+                title: "Plain Child",
+                toolDescription: "Plain child",
+                sideA: { prompt: "plain_child_prompt", stopOnResponse: true },
+                sideB: { human: true },
+              }),
+            ],
+          },
+          { instanceEnv: { MID_SETUP_SECRET: secret }, stores: midStores },
+        ),
+      ),
+    )
+  })
+
+  it.live("retains holder and server_lease across both serve and database scopes on terminal close-flush failure", () =>
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const secret = "serve-scope-terminal-secret-9"
+        const enteredLookup = gate()
+        const discoveryProvider = Object.assign(new ScriptedProvider([reply]), {
+          getTools: () => ({
+            one: defineTool({
+              description: "Secret tool",
+              variables: [{ name: "SERVE_SCOPE_SECRET", required: true, type: "secret", description: "Secret" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+            two: defineTool({
+              description: "Wait tool",
+              variables: [{ name: "WAIT_SERVE_SCOPE", required: false, type: "text", description: "Waits" }],
+              executionMode: "provider",
+              execute: async () => ok("unused"),
+            }),
+          }),
+        })
+        const registryLayer = registryOf(
+          harnessProject({ provider: discoveryProvider, model: { providerTools: ["one", "two"] } }),
+        )
+        const holder = { id: crypto.randomUUID(), pid: processId }
+        const closeExit = yield* Effect.exit(
+          Effect.scoped(
+            Effect.gen(function* () {
+              let releaseLease: Effect.Effect<void> = Effect.void
+              let releaseFailed = false
+              const stores = yield* Layer.build(openKeyedDatabase(filename)).pipe(
+                Effect.provideService(ServeAdmission, {
+                  holder,
+                  shouldRelease: () => !releaseFailed,
+                  onAcquired: (release) => {
+                    releaseLease = release
+                  },
+                }),
+              )
+              const wrappedStores = Layer.mergeAll(
+                Layer.effect(
+                  ThreadStore,
+                  ThreadStore.use((store) =>
+                    Effect.succeed({
+                      ...store,
+                      getEnv: (threadId, name, origin) =>
+                        name === "WAIT_SERVE_SCOPE"
+                          ? Effect.andThen(Effect.sync(enteredLookup.release), Effect.never)
+                          : store.getEnv(threadId, name, origin),
+                    }),
+                  ),
+                ),
+              ).pipe(Layer.provideMerge(Layer.succeedContext(stores)))
+              const supervisor = supervisorLayer(
+                {},
+                {
+                  scanScope: "database",
+                  persistDefaultSettings: false,
+                  admittedHolder: holder,
+                  onCloseFailure: () => {
+                    releaseFailed = true
+                  },
+                },
+              )
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  yield* Effect.addFinalizer(() => (releaseFailed ? Effect.void : releaseLease))
+                  const services = yield* Layer.build(
+                    Layer.provideMerge(supervisor, wrappedStores).pipe(
+                      Layer.provideMerge(registryLayer),
+                      Layer.provideMerge(
+                        ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SERVE_SCOPE_SECRET: secret })),
+                      ),
+                    ),
+                  )
+                  yield* Effect.gen(function* () {
+                    const sql = yield* SqlClient
+                    const { id } = yield* createThread("assistant")
+                    const run = yield* Effect.forkChild(sendMessage(id, "go", { retries: 0 }))
+                    yield* Effect.raceFirst(
+                      Effect.promise(() => enteredLookup.opened),
+                      Fiber.join(run),
+                    )
+                    yield* sql.unsafe(
+                      "CREATE TRIGGER block_classified_update BEFORE UPDATE OF classified ON threads BEGIN SELECT RAISE(ABORT, 'classified blocked'); END",
+                    )
+                    expect(yield* (yield* ThreadSupervisor).abort(id)).toBeDefined()
+                    yield* Effect.result(Fiber.join(run))
+                  }).pipe(Effect.provide(services))
+                }),
+              )
+            }),
+          ).pipe(Effect.provide(PlatformLive)),
+        )
+        expect(Exit.isFailure(closeExit)).toBe(true)
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient
+          expect(yield* sql<{ id: string }>`SELECT id FROM holders`).toEqual([{ id: holder.id }])
+          expect(yield* sql<{ holder_id: string }>`SELECT holder_id FROM server_lease`).toEqual([
+            { holder_id: holder.id },
+          ])
+        }).pipe(Effect.provide(storeAt(filename)))
+      }),
+    ),
+  )
+
+  it.effect("enforces maxContextTokens against the final redacted request", () => {
+    const longSecret = "L".repeat(400)
+    const shortSecret = "abcd1234"
+    const makeSecretProvider = (envName: string) =>
+      Object.assign(new ScriptedProvider([reply, reply]), {
+        getTools: () => ({
+          secretTool: defineTool({
+            description: "Secret tool",
+            variables: [{ name: envName, required: true, type: "secret", description: "Secret" }],
+            executionMode: "provider",
+            execute: async () => ok("unused"),
+          }),
+        }),
+      })
+    return Effect.gen(function* () {
+      // 1. Measure exact post-redaction tokens for the long-secret prompt, then enforce that exact cap.
+      const measureProvider = makeSecretProvider("CTX_LONG_SECRET")
+      const { postTokens: longPostTokens } = yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, `note ${longSecret}`, { retries: 0 })
+        expect(outcome?.status).toBe("idle")
+        const [req] = measureProvider.requests
+        expect.assert(req)
+        return { postTokens: estimateRequestTokens(req) }
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            { provider: measureProvider, model: { providerTools: ["secretTool"] } },
+            { instanceEnv: { CTX_LONG_SECRET: longSecret } },
+          ),
+        ),
+      )
+
+      const longProvider = makeSecretProvider("CTX_LONG_SECRET")
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, `note ${longSecret}`, { retries: 0 })
+        expect(outcome?.status).toBe("idle")
+        expect(longProvider.requests).toHaveLength(1)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: longProvider,
+              model: { providerTools: ["secretTool"], capabilities: { maxContextTokens: longPostTokens } },
+            },
+            { instanceEnv: { CTX_LONG_SECRET: longSecret } },
+          ),
+        ),
+      )
+
+      // 2. Measure exact post-redaction tokens for an 8-char secret (which expands to 10 chars "[redacted]"),
+      // pushing "key is: abcd1234" (16 chars = 4 tokens) to "key is: [redacted]" (18 chars = 5 tokens).
+      const measureShort = makeSecretProvider("CTX_SHORT_SECRET")
+      const shortPostTokens = yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, `key is: ${shortSecret}`, { retries: 0 })
+        expect(outcome?.status).toBe("idle")
+        const [req] = measureShort.requests
+        expect.assert(req)
+        return estimateRequestTokens(req)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            { provider: measureShort, model: { providerTools: ["secretTool"] } },
+            { instanceEnv: { CTX_SHORT_SECRET: shortSecret } },
+          ),
+        ),
+      )
+
+      const shortProvider = makeSecretProvider("CTX_SHORT_SECRET")
+      yield* Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        const { outcome } = yield* sendMessage(id, `key is: ${shortSecret}`, { retries: 0 })
+        expect(outcome?.status).toBe("failed")
+        expect(outcome?.error?.message).toContain(`at least ${shortPostTokens} tokens, over the ${shortPostTokens - 1}`)
+        expect(shortProvider.requests).toHaveLength(0)
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider: shortProvider,
+              model: { providerTools: ["secretTool"], capabilities: { maxContextTokens: shortPostTokens - 1 } },
+            },
+            { instanceEnv: { CTX_SHORT_SECRET: shortSecret } },
+          ),
+        ),
+      )
+    })
   })
 
   it.live("retries retryable ConnectionError on close flush before releasing holder", () =>

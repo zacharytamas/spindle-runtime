@@ -145,7 +145,7 @@ const admitAndMigrate = (
   }
   let released = false
   const release = Effect.suspend(() => {
-    if (released) {
+    if (released || !(serveAdmission.shouldRelease?.() ?? true)) {
       return Effect.void
     }
     released = true

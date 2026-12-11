@@ -126,18 +126,19 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         yield* definitionErrors(root)
         const holder: Holder = { id: crypto.randomUUID(), pid: processId }
         let releaseLease: Effect.Effect<void> = Effect.void
+        let releaseFailed = false
         // M4-26: the open refuses a database another process serves or runs work on before it writes anything, and
         // otherwise commits migration, key/project checks, holder/lease admission, and project binding in one transaction.
         const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase)).pipe(
           Effect.provideService(ServeAdmission, {
             holder,
+            shouldRelease: () => !releaseFailed,
             onAcquired: (release) => {
               releaseLease = release
             },
           }),
         )
         const defaults = args.hookTimeout._tag === "Some" ? { hookLimit: millisOf(args.hookTimeout.value) } : {}
-        let releaseFailed = false
         const supervisor = supervisorLayer(defaults, {
           scanScope: "database",
           persistDefaultSettings: false,

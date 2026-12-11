@@ -11,6 +11,7 @@ import type { SqlError } from "effect/sql/SqlError"
 import { redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure, providerToolResultsOf } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
+import { observeSecrets } from "#runtime/execution/env.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
 import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectMessages } from "#runtime/execution/request-provenance.ts"
@@ -345,8 +346,7 @@ const projectRequest = (
     ...(responseFormat === undefined ? {} : { responseFormat }),
     ...(output === undefined ? {} : { maxOutputTokens: output }),
   }
-  const failure = overflow(request, model)
-  return failure === undefined ? Effect.succeed(request) : Effect.fail(failure)
+  return Effect.succeed(request)
 }
 
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null)
@@ -460,7 +460,13 @@ export const persistDiscoveredSecrets = <A, E, R>(
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const before = new Set(thread.secrets.values)
+      const unobserve = observeSecrets(thread.secrets.values, (value) => {
+        if (!before.has(value)) {
+          thread.run.pendingClassifications.add(value)
+        }
+      })
       const exit = yield* Effect.exit(restore(effect))
+      unobserve()
       for (const value of thread.secrets.values) {
         if (!before.has(value)) {
           thread.run.pendingClassifications.add(value)
@@ -523,6 +529,10 @@ const prepareCandidate = Effect.fnUntraced(function* (
         schema: mapStrings(request.responseFormat.schema, redact, redact),
       }
     }
+  }
+  const failure = overflow(request, turn.model)
+  if (failure !== undefined) {
+    return yield* failure
   }
   return { provider, request }
 })

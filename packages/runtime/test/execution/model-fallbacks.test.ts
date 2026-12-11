@@ -1437,6 +1437,8 @@ describe("model fallbacks", () => {
 
   it.effect("preserves attachment and reasoning provenance when hook returns enumerable one-shot getters", () => {
     const backupDetail = { type: "text" as const, data: "one-shot-backup-sig" }
+    let contentReads = 0
+    let detailReads = 0
     const oneShotHook = defineHook({
       id: "one_shot_getters",
       hook: "prefilter_llm_history",
@@ -1444,25 +1446,23 @@ describe("model fallbacks", () => {
         rows.map((row) => {
           if (row.role === "user" && Array.isArray(row.content)) {
             const snapshot = row.content
-            let contentReads = 0
             Object.defineProperty(row, "content", {
               enumerable: true,
               configurable: true,
               get: () => {
                 contentReads += 1
-                return contentReads === 1 ? snapshot : []
+                return contentReads === 1 ? snapshot : undefined
               },
             })
           }
           if (row.role === "assistant" && Array.isArray(row.reasoning_details)) {
             const details = row.reasoning_details
-            let detailReads = 0
             Object.defineProperty(row, "reasoning_details", {
               enumerable: true,
               configurable: true,
               get: () => {
                 detailReads += 1
-                return detailReads === 1 ? details : []
+                return detailReads === 1 ? details : undefined
               },
             })
           }
@@ -1488,6 +1488,8 @@ describe("model fallbacks", () => {
         },
       ])
       yield* sendMessage(id, "inspect", { retries: 0 })
+      expect(contentReads).toBe(1)
+      expect(detailReads).toBe(1)
       const [primaryReq] = primary.requests
       const [backupReq] = backup.requests
       expect.assert(primaryReq && backupReq)
@@ -1740,6 +1742,205 @@ describe("model fallbacks", () => {
           }),
         ),
       )
+    },
+  )
+
+  it.effect(
+    "strips copied stored image moved into an earlier text-only hook message while protecting co-located preview parts",
+    () => {
+      const addDestHook = defineHook({
+        id: "add_text_dest",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => [
+          ...rows,
+          { role: "user" as const, content: [{ type: "text" as const, text: "destination row" }] },
+        ],
+      })
+      const moveCloneHook = defineHook({
+        id: "move_clone_and_drop_source",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          let storedImg: (typeof rows)[number]["content"] extends infer C
+            ? C extends readonly (infer P)[]
+              ? P | undefined
+              : never
+            : never
+          const remaining: typeof rows = []
+          for (const row of rows) {
+            const isStored =
+              row.role === "user" &&
+              (typeof row.content === "string"
+                ? row.content.includes("stored photo")
+                : Array.isArray(row.content) &&
+                  row.content.some(
+                    (part) =>
+                      Predicate.isObject(part) &&
+                      part.type === "text" &&
+                      typeof part.text === "string" &&
+                      part.text.includes("stored photo"),
+                  ))
+            if (isStored) {
+              if (Array.isArray(row.content)) {
+                storedImg = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+              }
+              continue
+            }
+            remaining.push(row)
+          }
+          for (const row of remaining) {
+            if (
+              row.role === "user" &&
+              Array.isArray(row.content) &&
+              row.content.some(
+                (part) => Predicate.isObject(part) && part.type === "text" && part.text === "destination row",
+              ) &&
+              storedImg !== undefined
+            ) {
+              row.content.push(structuredClone(storedImg))
+            }
+          }
+          return remaining
+        },
+      })
+
+      const addPreviewHook = defineHook({
+        id: "add_colocated_preview",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => [
+          ...rows,
+          {
+            role: "user" as const,
+            content: [
+              { type: "text" as const, text: "preview row" },
+              { type: "image" as const, mediaType: png.mimeType, data: png.data },
+            ],
+          },
+        ],
+      })
+      const moveAlongsidePreviewHook = defineHook({
+        id: "move_clone_next_to_preview",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          let storedImg: (typeof rows)[number]["content"] extends infer C
+            ? C extends readonly (infer P)[]
+              ? P | undefined
+              : never
+            : never
+          const remaining: typeof rows = []
+          for (const row of rows) {
+            if (
+              row.role === "user" &&
+              Array.isArray(row.content) &&
+              row.content.some(
+                (part) =>
+                  Predicate.isObject(part) &&
+                  part.type === "text" &&
+                  typeof part.text === "string" &&
+                  part.text.includes("stored photo"),
+              )
+            ) {
+              storedImg = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+              continue
+            }
+            remaining.push(row)
+          }
+          for (const row of remaining) {
+            if (
+              row.role === "user" &&
+              Array.isArray(row.content) &&
+              row.content.some(
+                (part) => Predicate.isObject(part) && part.type === "text" && part.text === "preview row",
+              ) &&
+              storedImg !== undefined
+            ) {
+              row.content.push(structuredClone(storedImg))
+            }
+          }
+          return remaining
+        },
+      })
+
+      return Effect.gen(function* () {
+        // Case A: Destination was a text-only multipart hook row; copied stored image moved into it is stripped on blind primary.
+        const primaryA = new ScriptedProvider([{ reject: new ProviderError("blind", "auth_error") }])
+        const visionA = new ScriptedProvider([winner])
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const state = yield* stateAtRest(id)
+          yield* Effect.promise(() =>
+            state.writeFile(
+              "/photo.png",
+              Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+              png.mimeType,
+            ),
+          )
+          const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+          yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+          yield* sendMessage(id, "inspect", { retries: 0 })
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: primaryA,
+              model: { model: "blind", fallbacks: ["vision"] },
+              models: [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: visionA.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ],
+              hooks: [addDestHook, moveCloneHook],
+              prompt: { hooks: [addDestHook.id, moveCloneHook.id], includeChat: true },
+            }),
+          ),
+        )
+        const [reqBlindA] = primaryA.requests
+        const [reqVisionA] = visionA.requests
+        expect.assert(reqBlindA && reqVisionA)
+        expect(JSON.stringify(reqBlindA.messages)).not.toContain(png.data)
+        expect(JSON.stringify(reqVisionA.messages)).toContain(png.data)
+
+        // Case B: Co-located preview part on destination stays unstripped while moved stored copy is stripped on blind primary.
+        const primaryB = new ScriptedProvider([{ reject: new ProviderError("blind", "auth_error") }])
+        const visionB = new ScriptedProvider([winner])
+        yield* Effect.gen(function* () {
+          const { id } = yield* createThread("assistant")
+          const state = yield* stateAtRest(id)
+          yield* Effect.promise(() =>
+            state.writeFile(
+              "/photo.png",
+              Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+              png.mimeType,
+            ),
+          )
+          const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+          yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+          yield* sendMessage(id, "inspect", { retries: 0 })
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              provider: primaryB,
+              model: { model: "blind", fallbacks: ["vision"] },
+              models: [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: visionB.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ],
+              hooks: [addPreviewHook, moveAlongsidePreviewHook],
+              prompt: { hooks: [addPreviewHook.id, moveAlongsidePreviewHook.id], includeChat: true },
+            }),
+          ),
+        )
+        const [reqBlindB] = primaryB.requests
+        const [reqVisionB] = visionB.requests
+        expect.assert(reqBlindB && reqVisionB)
+        expect(JSON.stringify(reqBlindB.messages).split(png.data)).toHaveLength(2)
+        expect(JSON.stringify(reqVisionB.messages).split(png.data)).toHaveLength(3)
+      })
     },
   )
 })
