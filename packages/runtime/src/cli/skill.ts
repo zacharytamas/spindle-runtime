@@ -79,11 +79,11 @@ const readPack = Effect.fnUntraced(function* (dir: string) {
       return yield* fail(`${entry} is a ${type}, and a skill pack holds only folders and regular files`)
     }
     const bytes = yield* fs.readFile(full)
-    const content = yield* Effect.option(Effect.try(() => utf8.decode(bytes)))
-    if (Option.isNone(content)) {
-      return yield* fail(`${entry} is not valid UTF-8`)
-    }
-    files.push({ path: entry.split(path.sep).join("/"), content: content.value })
+    const content = yield* Effect.try({
+      try: () => utf8.decode(bytes),
+      catch: () => `${entry} is not valid UTF-8`,
+    }).pipe(Effect.catch((error) => fail(error)))
+    files.push({ path: entry.split(path.sep).join("/"), content })
   }
   return files
 })
