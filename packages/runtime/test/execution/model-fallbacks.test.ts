@@ -4073,4 +4073,377 @@ describe("model fallbacks", () => {
       expect(JSON.stringify(paired.vision.messages)).toContain('"detail":"low"')
     })
   })
+
+  it.effect(
+    "reserves an exact low-detail sibling preview before spending its count on a promoted combined row in either order",
+    () => {
+      const prepareRowsHook = defineHook({
+        id: "r16_prepare_two_shared_rows_split",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (hasUserText(row, "source a")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return {
+                ...row,
+                content:
+                  images.length === 0
+                    ? "shared caption"
+                    : [
+                        { type: "text" as const, text: "shared caption" },
+                        ...images.map((part) =>
+                          Predicate.isObject(part) ? { ...part, detail: "high" as const } : part,
+                        ),
+                      ],
+              }
+            }
+            if (hasUserText(row, "source b")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return {
+                ...row,
+                content:
+                  images.length === 0
+                    ? "shared caption"
+                    : [{ type: "text" as const, text: "shared caption" }, ...images],
+              }
+            }
+            return row
+          }),
+      })
+      const prependLowPreviewHook = defineHook({
+        id: "r16_prepend_low_preview_split",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          let prepended = false
+          return rows.map((row) => {
+            if (prepended || !hasUserText(row, "shared caption")) {
+              return row
+            }
+            prepended = true
+            const preview = {
+              type: "image" as const,
+              mediaType: png.mimeType,
+              data: png.data,
+              detail: "low" as const,
+            }
+            if (!Array.isArray(row.content)) {
+              return { ...row, content: [{ type: "text" as const, text: "shared caption" }, preview] }
+            }
+            const [first, ...rest] = row.content
+            return { ...row, content: first === undefined ? [preview] : [first, preview, ...rest] }
+          })
+        },
+      })
+      const splitAndCombine = (combinedFirst: boolean) =>
+        defineHook({
+          id: combinedFirst ? "r16_split_and_combine_first" : "r16_split_and_combine_second",
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            const sharedRows = rows.filter((row) => hasUserText(row, "shared caption"))
+            const [rowA, rowB] = sharedRows
+            const lowPreviewPart =
+              rowA !== undefined && Array.isArray(rowA.content)
+                ? rowA.content.find(
+                    (part) => Predicate.isObject(part) && part.type === "image" && part.detail === "low",
+                  )
+                : undefined
+            const highStoredFromA =
+              rowA !== undefined && Array.isArray(rowA.content)
+                ? rowA.content.filter(
+                    (part) => Predicate.isObject(part) && part.type === "image" && part.detail === "high",
+                  )
+                : []
+            const highStoredFromB =
+              rowB !== undefined && Array.isArray(rowB.content)
+                ? rowB.content
+                    .filter((part) => Predicate.isObject(part) && part.type === "image")
+                    .map((part) => (Predicate.isObject(part) ? { ...part, detail: "high" as const } : part))
+                : []
+            const highStoredParts = [...highStoredFromA, ...highStoredFromB]
+            const urlPart = { type: "image_url" as const, image_url: { url: "https://example.com/hook-added.png" } }
+            const siblingPreviewRow = structuredClone({
+              role: "user" as const,
+              content:
+                lowPreviewPart === undefined
+                  ? [{ type: "text" as const, text: "shared caption" }, urlPart]
+                  : [{ type: "text" as const, text: "shared caption" }, lowPreviewPart, urlPart],
+            })
+            const combinedRow = structuredClone({
+              role: "user" as const,
+              content:
+                highStoredParts.length === 0
+                  ? "shared caption"
+                  : [{ type: "text" as const, text: "shared caption" }, ...highStoredParts],
+            })
+            const pair = combinedFirst ? [combinedRow, siblingPreviewRow] : [siblingPreviewRow, combinedRow]
+            let inserted = false
+            return rows.flatMap((row) => {
+              if (!hasUserText(row, "shared caption")) {
+                return [row]
+              }
+              if (inserted) {
+                return []
+              }
+              inserted = true
+              return pair
+            })
+          },
+        })
+
+      return Effect.gen(function* () {
+        for (const combinedFirst of [true, false]) {
+          const combineHook = splitAndCombine(combinedFirst)
+          const runCase = (withFallback: boolean, blindFails: boolean) =>
+            Effect.gen(function* () {
+              const primary = new ScriptedProvider([
+                blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+              ])
+              const vision = new ScriptedProvider([winner])
+              const models = withFallback
+                ? [
+                    defineModel({
+                      name: "vision",
+                      model: "vision",
+                      provider: vision.factory,
+                      capabilities: { supportsImages: true },
+                    }),
+                  ]
+                : []
+              yield* Effect.gen(function* () {
+                const { id } = yield* createThread("assistant")
+                const state = yield* stateAtRest(id)
+                yield* Effect.promise(() =>
+                  state.writeFile(
+                    "/photo.png",
+                    Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                    png.mimeType,
+                  ),
+                )
+                const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+                yield* appendMessages(id, [
+                  { role: "user", content: "source a", attachments: [ref] },
+                  { role: "user", content: "source b", attachments: [ref] },
+                ])
+                yield* sendMessage(id, "inspect", { retries: 0 })
+              }).pipe(
+                Effect.provide(
+                  makeLayer({
+                    provider: primary,
+                    model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                    models,
+                    hooks: [prepareRowsHook, prependLowPreviewHook, combineHook],
+                    prompt: {
+                      hooks: [prepareRowsHook.id, prependLowPreviewHook.id, combineHook.id],
+                      includeChat: true,
+                    },
+                  }),
+                ),
+              )
+              return { blind: primary.requests[0], vision: vision.requests[0] }
+            })
+
+          const solo = yield* runCase(false, false)
+          const paired = yield* runCase(true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          expect(countRequestImages(paired.blind.messages)).toBe(2)
+          const serializedBlind = JSON.stringify(paired.blind.messages)
+          expect(serializedBlind).toContain('"detail":"low"')
+          expect(serializedBlind).not.toContain('"detail":"high"')
+          expect(countRequestImages(paired.vision.messages)).toBe(4)
+          expect(JSON.stringify(paired.vision.messages).split('"detail":"high"')).toHaveLength(3)
+        }
+      })
+    },
+  )
+
+  it.effect(
+    "reserves a paired preview when an identity-reused stored part enters a new row across default, reversed, and promoted modes",
+    () => {
+      const prepareRowsHook = defineHook({
+        id: "r16_prepare_three_shared_rows_reused",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (hasUserText(row, "source preview row")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return {
+                ...row,
+                content:
+                  images.length === 0
+                    ? "shared caption"
+                    : [
+                        { type: "text" as const, text: "shared caption" },
+                        ...images.map((part) =>
+                          Predicate.isObject(part) ? { ...part, detail: "low" as const } : part,
+                        ),
+                      ],
+              }
+            }
+            if (hasUserText(row, "source stored a") || hasUserText(row, "source stored b")) {
+              const images = Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : []
+              return {
+                ...row,
+                content:
+                  images.length === 0
+                    ? "shared caption"
+                    : [{ type: "text" as const, text: "shared caption" }, ...images],
+              }
+            }
+            return row
+          }),
+      })
+      const prependDefaultPreviewHook = defineHook({
+        id: "r16_prepend_default_preview_reused",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => {
+          let prepended = false
+          return rows.map((row) => {
+            if (prepended || !hasUserText(row, "shared caption")) {
+              return row
+            }
+            prepended = true
+            const preview = { type: "image" as const, mediaType: png.mimeType, data: png.data }
+            if (!Array.isArray(row.content)) {
+              return { ...row, content: [{ type: "text" as const, text: "shared caption" }, preview] }
+            }
+            const [first, ...rest] = row.content
+            return { ...row, content: first === undefined ? [preview] : [first, preview, ...rest] }
+          })
+        },
+      })
+      const combineWithReusedStored = (
+        mode: "default_combined_first" | "default_preview_first" | "promoted_combined_first",
+      ) =>
+        defineHook({
+          id: `r16_combine_reused_${mode}`,
+          hook: "prefilter_llm_history",
+          execute: async (_, rows) => {
+            const sharedRows = rows.filter((row) => hasUserText(row, "shared caption"))
+            const [previewSourceRow, storedSourceA, storedSourceB] = sharedRows
+            const storedParts = [storedSourceA, storedSourceB].flatMap((row) =>
+              row !== undefined && Array.isArray(row.content)
+                ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+                : [],
+            )
+            const sourceParts =
+              previewSourceRow !== undefined && Array.isArray(previewSourceRow.content) ? previewSourceRow.content : []
+            const defaultPreviewPart = sourceParts.find(
+              (part) => Predicate.isObject(part) && part.type === "image" && part.detail === undefined,
+            )
+            const lowStoredPart = sourceParts.find(
+              (part) => Predicate.isObject(part) && part.type === "image" && part.detail === "low",
+            )
+            const basePreview = Predicate.isObject(defaultPreviewPart) ? structuredClone(defaultPreviewPart) : undefined
+            const clonedPreview =
+              basePreview !== undefined && mode === "promoted_combined_first"
+                ? { ...basePreview, detail: "high" as const }
+                : basePreview
+            const urlPart = { type: "image_url" as const, image_url: { url: "https://example.com/hook-added.png" } }
+            const previewRow = {
+              role: "user" as const,
+              content: [
+                { type: "text" as const, text: "shared caption" },
+                ...(clonedPreview === undefined ? [] : [clonedPreview]),
+                ...(lowStoredPart === undefined ? [] : [lowStoredPart]),
+                urlPart,
+              ],
+            }
+            const combinedRow = structuredClone({
+              role: "user" as const,
+              content:
+                storedParts.length === 0
+                  ? "shared caption"
+                  : [{ type: "text" as const, text: "shared caption" }, ...storedParts],
+            })
+            const pair = mode === "default_preview_first" ? [previewRow, combinedRow] : [combinedRow, previewRow]
+            let inserted = false
+            return rows.flatMap((row) => {
+              if (!hasUserText(row, "shared caption")) {
+                return [row]
+              }
+              if (inserted) {
+                return []
+              }
+              inserted = true
+              return pair
+            })
+          },
+        })
+
+      return Effect.gen(function* () {
+        for (const mode of ["default_combined_first", "default_preview_first", "promoted_combined_first"] as const) {
+          const combineHook = combineWithReusedStored(mode)
+          const runCase = (withFallback: boolean, blindFails: boolean) =>
+            Effect.gen(function* () {
+              const primary = new ScriptedProvider([
+                blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+              ])
+              const vision = new ScriptedProvider([winner])
+              const models = withFallback
+                ? [
+                    defineModel({
+                      name: "vision",
+                      model: "vision",
+                      provider: vision.factory,
+                      capabilities: { supportsImages: true },
+                    }),
+                  ]
+                : []
+              yield* Effect.gen(function* () {
+                const { id } = yield* createThread("assistant")
+                const state = yield* stateAtRest(id)
+                yield* Effect.promise(() =>
+                  state.writeFile(
+                    "/photo.png",
+                    Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                    png.mimeType,
+                  ),
+                )
+                const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+                yield* appendMessages(id, [
+                  { role: "user", content: "source preview row", attachments: [ref] },
+                  { role: "user", content: "source stored a", attachments: [ref] },
+                  { role: "user", content: "source stored b", attachments: [ref] },
+                ])
+                yield* sendMessage(id, "inspect", { retries: 0 })
+              }).pipe(
+                Effect.provide(
+                  makeLayer({
+                    provider: primary,
+                    model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                    models,
+                    hooks: [prepareRowsHook, prependDefaultPreviewHook, combineHook],
+                    prompt: {
+                      hooks: [prepareRowsHook.id, prependDefaultPreviewHook.id, combineHook.id],
+                      includeChat: true,
+                    },
+                  }),
+                ),
+              )
+              return { blind: primary.requests[0], vision: vision.requests[0] }
+            })
+
+          const solo = yield* runCase(false, false)
+          const paired = yield* runCase(true, true)
+          expect.assert(solo.blind && paired.blind && paired.vision)
+          expect(paired.blind.messages).toEqual(solo.blind.messages)
+          expect(countRequestImages(paired.blind.messages)).toBe(2)
+          const serializedBlind = JSON.stringify(paired.blind.messages)
+          expect(serializedBlind).toContain("https://example.com/hook-added.png")
+          expect(serializedBlind.split(png.data)).toHaveLength(2)
+          expect(countRequestImages(paired.vision.messages)).toBe(5)
+          expect(JSON.stringify(paired.vision.messages)).toContain('"detail":"low"')
+        }
+      })
+    },
+  )
 })
