@@ -2936,7 +2936,10 @@ describe("model fallbacks", () => {
     expect(large.partVisits / small.partVisits).toBeLessThan(10)
   })
 
-  const runDispatchProbe = (hooks: ReturnType<typeof defineHook>[]) => {
+  const runDispatchProbe = (
+    hooks: ReturnType<typeof defineHook>[],
+    mode: "original" | "empty" | "twins" = "original",
+  ) => {
     const blind = new ScriptedProvider([{ reject: new ProviderError("advance", "auth_error") }])
     const vision = new ScriptedProvider([winner])
     return Effect.gen(function* () {
@@ -2948,10 +2951,20 @@ describe("model fallbacks", () => {
       const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/p.png"), external)
       yield* appendMessages(id, [
         { role: "user", content: "photo", attachments: [ref] },
+        ...(mode === "twins"
+          ? [
+              {
+                role: "assistant" as const,
+                content: "first response",
+                reasoning_details: JSON.stringify([{ type: "encrypted", data: "opaque-backup" }]),
+                metadata: { reasoning_source: { definition: "scripted", model: "blind" } },
+              },
+            ]
+          : []),
         {
           role: "assistant",
           content: "backup response",
-          reasoning_details: JSON.stringify([{ type: "encrypted", data: "opaque-backup" }]),
+          reasoning_details: JSON.stringify(mode === "empty" ? [] : [{ type: "encrypted", data: "opaque-backup" }]),
           metadata: { reasoning_source: { definition: "vision", model: "vision" } },
         },
       ])
@@ -2973,11 +2986,17 @@ describe("model fallbacks", () => {
               : [msg.content],
           )
           .filter((token) => token === "divider" || token === "image" || token === "high" || token === "low")
+      const rowsWithDetails = (req: ProviderRequest) =>
+        req.messages
+          .filter((msg) => msg.role === "assistant" && msg.reasoningDetails !== undefined)
+          .map((msg) => msg.content)
       return {
         blindParts: renderParts(blindReq),
         visionParts: renderParts(visionReq),
         blindDetails: blindReq.messages.find((msg) => msg.role === "assistant")?.reasoningDetails,
         visionDetails: visionReq.messages.find((msg) => msg.role === "assistant")?.reasoningDetails,
+        blindRowsWithDetails: rowsWithDetails(blindReq),
+        visionRowsWithDetails: rowsWithDetails(visionReq),
         blindImageCount: countRequestImages(blindReq.messages),
         visionImageCount: countRequestImages(visionReq.messages),
       }
@@ -3268,6 +3287,243 @@ describe("model fallbacks", () => {
       const exactSparse = yield* runDispatchProbe([addSparseExt, unmodifiedClone])
       expect(exactSparse.blindParts).toEqual(["divider"])
       expect(exactSparse.visionParts).toEqual(["divider", "image"])
+    })
+  })
+
+  it.effect("isolates moved or swapped preview references from unrelated message row records", () => {
+    const divider = { type: "text" as const, text: "divider" }
+    const setupMovedSource = defineHook({
+      id: "setup_moved_preview_source",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) => {
+          if (row.role !== "user" || !Array.isArray(row.content)) {
+            return row
+          }
+          const img = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+          if (img === undefined) {
+            return row
+          }
+          return Object.assign(row, {
+            content: [structuredClone(img), divider, img, { ...structuredClone(img), detail: "low" as const }],
+          })
+        }),
+    })
+    const copyWithMovedPreview = (anchorFirst: boolean) =>
+      defineHook({
+        id: anchorFirst ? "copy_with_moved_preview_first" : "copy_with_moved_preview_last",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.flatMap((row) => {
+            if (row.role !== "user" || !Array.isArray(row.content) || row.content.length < 4) {
+              return [row]
+            }
+            const copy = structuredClone(row)
+            const tail = row.content.at(3)
+            if (tail === undefined) {
+              return [row]
+            }
+            const moved = { role: "user" as const, content: [tail] }
+            return anchorFirst ? [moved, copy] : [copy, moved]
+          }),
+      })
+    const setupTwoRows = defineHook({
+      id: "setup_two_rows_for_preview_swap",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.flatMap((row) => {
+          if (row.role !== "user" || !Array.isArray(row.content)) {
+            return [row]
+          }
+          const img = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+          if (img === undefined) {
+            return [row]
+          }
+          const low = { ...structuredClone(img), detail: "low" as const }
+          return [
+            { ...row, content: [img, divider, structuredClone(img), low] },
+            { ...row, content: [structuredClone(img), divider, img, { ...low }] },
+          ]
+        }),
+    })
+    const swapPreviewsBetweenRows = defineHook({
+      id: "swap_previews_between_known_rows",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) => {
+        const users = rows.filter((row) => row.role === "user" && Array.isArray(row.content))
+        const [left, right] = users
+        if (!left || !right || !Array.isArray(left.content) || !Array.isArray(right.content)) {
+          return rows
+        }
+        const leftPreview = left.content.at(3)
+        const rightPreview = right.content.at(3)
+        if (leftPreview === undefined || rightPreview === undefined) {
+          return rows
+        }
+        Object.assign(left, { content: [...structuredClone(left.content.slice(0, 3)), rightPreview] })
+        Object.assign(right, { content: [...structuredClone(right.content.slice(0, 3)), leftPreview] })
+        return rows
+      },
+    })
+
+    return Effect.gen(function* () {
+      const movedFirst = yield* runDispatchProbe([setupMovedSource, copyWithMovedPreview(true)])
+      expect(movedFirst.visionParts).toEqual(["low", "image", "divider", "image", "low"])
+      expect(movedFirst.blindParts).toEqual(["low", "image", "divider", "low"])
+      const movedLast = yield* runDispatchProbe([setupMovedSource, copyWithMovedPreview(false)])
+      expect(movedLast.visionParts).toEqual(["image", "divider", "image", "low", "low"])
+      expect(movedLast.blindParts).toEqual(["image", "divider", "low", "low"])
+      const swapped = yield* runDispatchProbe([setupTwoRows, swapPreviewsBetweenRows])
+      expect(swapped.visionParts).toEqual(["image", "divider", "image", "low", "image", "divider", "image", "low"])
+      expect(swapped.blindParts).toEqual(["divider", "image", "low", "image", "divider", "low"])
+    })
+  })
+
+  it.effect("evaluates shared one-shot content element getters once across message and tool_calls arguments", () => {
+    const divider = { type: "text" as const, text: "divider" }
+    let reads = 0
+    const sharedGetterHook = defineHook({
+      id: "shared_content_one_shot_getter",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.flatMap((row) => {
+          if (row.role !== "user" || !Array.isArray(row.content)) {
+            return [row]
+          }
+          const img = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+          if (!Predicate.isObject(img) || img.type !== "image") {
+            return [row]
+          }
+          const preview = { ...img, detail: "high" as const }
+          const sharedContent = [divider, preview]
+          Object.defineProperty(sharedContent, "1", {
+            enumerable: true,
+            configurable: true,
+            get() {
+              reads += 1
+              if (reads > 1) {
+                throw new Error("unexpected second shared element read")
+              }
+              return preview
+            },
+          })
+          return [
+            { ...row, content: sharedContent },
+            {
+              role: "assistant" as const,
+              content: "shared",
+              tool_calls: [{ id: "call", function: { name: "inspect", arguments: { parts: sharedContent } } }],
+            },
+            { role: "tool" as const, tool_call_id: "call", name: "inspect", content: "done" },
+          ]
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const result = yield* runDispatchProbe([sharedGetterHook])
+      expect(reads).toBe(1)
+      expect(result.visionParts).toEqual(["divider", "high"])
+      expect(result.blindParts).toEqual(["divider", "high"])
+    })
+  })
+
+  it.effect("keeps independent provenance when identical image parts or reasoning details are interned", () => {
+    const divider = { type: "text" as const, text: "divider" }
+    const layout = defineHook({
+      id: "layout_for_interned_image",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) => {
+          if (row.role !== "user" || !Array.isArray(row.content)) {
+            return row
+          }
+          const img = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+          return img === undefined ? row : Object.assign(row, { content: [img, divider, { ...img }] })
+        }),
+    })
+    const internImage = defineHook({
+      id: "intern_identical_image_parts",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) => {
+          if (row.role !== "user" || !Array.isArray(row.content)) {
+            return row
+          }
+          const img = row.content.find((part) => Predicate.isObject(part) && part.type === "image")
+          if (img === undefined) {
+            return row
+          }
+          const interned = structuredClone(img)
+          return Object.assign(row, { content: [interned, divider, interned] })
+        }),
+    })
+    const internReasoning = defineHook({
+      id: "intern_identical_reasoning_twins",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) => {
+        const src = rows.find(
+          (row) => row.role === "assistant" && Array.isArray(row.reasoning_details) && row.reasoning_details.length > 0,
+        )
+        const first =
+          src?.role === "assistant" && Array.isArray(src.reasoning_details) ? src.reasoning_details[0] : undefined
+        if (first === undefined) {
+          return rows
+        }
+        const shared = structuredClone(first)
+        return rows.map((row) =>
+          row.role === "assistant" && row.reasoning_details !== undefined
+            ? Object.assign(row, { reasoning_details: [shared] })
+            : row,
+        )
+      },
+    })
+
+    return Effect.gen(function* () {
+      const internedImages = yield* runDispatchProbe([layout, internImage])
+      expect(internedImages.visionParts).toEqual(["image", "divider", "image"])
+      expect(internedImages.blindParts).toEqual(["divider", "image"])
+      const internedDetails = yield* runDispatchProbe([internReasoning], "twins")
+      expect(internedDetails.blindRowsWithDetails).toEqual(["first response"])
+      expect(internedDetails.visionRowsWithDetails).toEqual(["backup response"])
+    })
+  })
+
+  it.effect("preserves source on moved empty reasoning_details arrays including behind getters", () => {
+    const moveEmptyDirect = defineHook({
+      id: "move_empty_reasoning_array_direct",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) =>
+          row.role === "assistant"
+            ? { role: "assistant" as const, content: row.content ?? null, reasoning_details: row.reasoning_details }
+            : row,
+        ),
+    })
+    const moveEmptyViaGetter = defineHook({
+      id: "move_empty_reasoning_array_getter",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) => {
+          if (row.role !== "assistant") {
+            return row
+          }
+          return {
+            role: "assistant" as const,
+            content: row.content ?? null,
+            get reasoning_details() {
+              return row.reasoning_details
+            },
+          }
+        }),
+    })
+
+    return Effect.gen(function* () {
+      const direct = yield* runDispatchProbe([moveEmptyDirect], "empty")
+      expect(direct.blindDetails).toBeUndefined()
+      expect(direct.visionDetails).toEqual([])
+      const viaGetter = yield* runDispatchProbe([moveEmptyViaGetter], "empty")
+      expect(viaGetter.blindDetails).toBeUndefined()
+      expect(viaGetter.visionDetails).toEqual([])
     })
   })
 })

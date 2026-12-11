@@ -20,6 +20,7 @@ interface NonAttachEntry {
 }
 
 interface RowRecord {
+  readonly msgOrigin: object
   readonly bucket: Bucket | undefined
   readonly nonAttach: NonAttachEntry | undefined
   readonly attachIndices: readonly number[]
@@ -191,30 +192,22 @@ const adjustCount = (counts: Map<string, number> | undefined, key: string | unde
   }
 }
 
-const ensureMap = <V>(map: Map<string, V>, key: string, create: () => V): V => {
-  let value = map.get(key)
+interface Store<K, V> {
+  readonly get: (key: K) => V | undefined
+  readonly set: (key: K, value: V) => unknown
+}
+
+const ensure = <K, V>(store: Store<K, V>, key: K, create: () => V): V => {
+  let value = store.get(key)
   if (value === undefined) {
     value = create()
-    map.set(key, value)
+    store.set(key, value)
   }
   return value
 }
 
-const ensureWeakMap = <K extends object, V>(map: WeakMap<K, V>, key: K, create: () => V): V => {
-  let value = map.get(key)
-  if (value === undefined) {
-    value = create()
-    map.set(key, value)
-  }
-  return value
-}
-
-const pushQueue = <A>(queues: Map<string, Queue<A>>, key: string, item: A) => {
-  ensureMap(queues, key, () => ({ items: [], head: 0 })).items.push(item)
-}
-
-const pushWeakQueue = <A>(queues: WeakMap<object, Queue<A>>, key: object, item: A) => {
-  ensureWeakMap(queues, key, () => ({ items: [], head: 0 })).items.push(item)
+const pushQueue = <K, A>(queues: Store<K, Queue<A>>, key: K, item: A) => {
+  ensure(queues, key, () => ({ items: [], head: 0 })).items.push(item)
 }
 
 const nextInQueue = <A>(queue: Queue<A> | undefined, ok: (item: A) => boolean, consume: boolean): A | undefined => {
@@ -285,8 +278,9 @@ const indexRowParts = (
   identity: AttachmentIdentity,
   content: readonly unknown[],
   message: Record<string, unknown>,
-  contextKey: string,
+  msgOrigin: object,
 ): IndexedRow | undefined => {
+  const contextKey = rowContextKey(message)
   const attachIndices: number[] = []
   const nonAttachIndices: number[] = []
   const attachRefs: OriginRef[] = []
@@ -306,7 +300,7 @@ const indexRowParts = (
       adjustCount(state.remainingParts, partKey, 1)
     } else if (partKey !== undefined) {
       nonAttach ??= {
-        contextCounts: ensureMap(state.nonAttachPartsByContext, contextKey, () => new Map()),
+        contextCounts: ensure(state.nonAttachPartsByContext, contextKey, () => new Map()),
         partCounts: new Map(),
         detached: false,
       }
@@ -320,6 +314,7 @@ const indexRowParts = (
     return undefined
   }
   const record: RowRecord = {
+    msgOrigin,
     bucket,
     nonAttach,
     attachIndices,
@@ -338,19 +333,19 @@ const registerOccurrences = (
   { record, attachRefs, nonAttachRefs }: IndexedRow,
 ) => {
   if (record.bucket !== undefined) {
-    const rowAttach = ensureWeakMap(state.attachByRowAndPart, msgOrigin, () => new WeakMap())
+    const rowAttach = ensure(state.attachByRowAndPart, msgOrigin, () => new WeakMap())
     for (const ref of attachRefs) {
       const occ: AttachOccurrence = { bucket: record.bucket, partKey: ref.partKey, record, used: false }
-      pushWeakQueue(state.attachByPart, ref.origin, occ)
-      pushWeakQueue(rowAttach, ref.origin, occ)
+      pushQueue(state.attachByPart, ref.origin, occ)
+      pushQueue(rowAttach, ref.origin, occ)
     }
   }
   if (record.nonAttach !== undefined) {
-    const rowNonAttach = ensureWeakMap(state.nonAttachByRowAndPart, msgOrigin, () => new WeakMap())
+    const rowNonAttach = ensure(state.nonAttachByRowAndPart, msgOrigin, () => new WeakMap())
     for (const ref of nonAttachRefs) {
       const occ: NonAttachOccurrence = { nonAttach: record.nonAttach, partKey: ref.partKey, record, used: false }
-      pushWeakQueue(state.nonAttachByPart, ref.origin, occ)
-      pushWeakQueue(rowNonAttach, ref.origin, occ)
+      pushQueue(state.nonAttachByPart, ref.origin, occ)
+      pushQueue(rowNonAttach, ref.origin, occ)
     }
   }
 }
@@ -362,7 +357,7 @@ const indexCurrentMessage = (state: AttachmentState, identity: AttachmentIdentit
   const msgOrigin = identity.originOf(message)
   state.knownMessages.add(msgOrigin)
   const indexed = Array.isArray(message.content)
-    ? indexRowParts(state, identity, message.content, message, rowContextKey(message))
+    ? indexRowParts(state, identity, message.content, message, msgOrigin)
     : undefined
   if (indexed === undefined) {
     return
@@ -370,12 +365,12 @@ const indexCurrentMessage = (state: AttachmentState, identity: AttachmentIdentit
   registerOccurrences(state, msgOrigin, indexed)
   const { record } = indexed
   if (record.bucket !== undefined) {
-    const byPart = ensureMap(state.byContextAndPart, record.bucket.contextKey, () => new Map())
+    const byPart = ensure(state.byContextAndPart, record.bucket.contextKey, () => new Map())
     for (const partKey of record.bucket.partCounts.keys()) {
       pushQueue(byPart, partKey, record.bucket)
     }
   }
-  pushWeakQueue(state.rowsByMessage, msgOrigin, record)
+  pushQueue(state.rowsByMessage, msgOrigin, record)
   if (record.signature !== undefined) {
     pushQueue(state.rowsByOrderedSignature, record.signature, record)
   }
@@ -595,7 +590,9 @@ const applyOrderedRow = (ctx: CaptureCtx, msgIndex: number, content: readonly un
   const { nonAttach, bucket } = record
   if (nonAttach !== undefined) {
     applyOrderedIndices(ctx, msgIndex, content, record.nonAttachIndices, (partIndex, partKey) => {
-      tryProtect(ctx, msgIndex, partIndex, partKey, nonAttach.partCounts, nonAttach)
+      if (!tryProtect(ctx, msgIndex, partIndex, partKey, nonAttach.partCounts, nonAttach)) {
+        protect(ctx, msgIndex, partIndex)
+      }
     })
     detachNonAttach(nonAttach)
   }
@@ -635,12 +632,16 @@ const matchKnownRow = (
 }
 
 const takeKnownRecord = (ctx: CaptureCtx, msgIndex: number, msgOrigin: object): RowRecord | undefined => {
+  const queue = ctx.state.rowsByMessage.get(msgOrigin)
+  if (queue === undefined) {
+    return undefined
+  }
   const anchored = ctx.rowOriginRecord[msgIndex]
-  if (anchored !== undefined && anchored !== MULTIPLE && !anchored.used) {
+  if (anchored !== undefined && anchored !== MULTIPLE && !anchored.used && anchored.msgOrigin === msgOrigin) {
     anchored.used = true
     return anchored
   }
-  const queued = nextInQueue(ctx.state.rowsByMessage.get(msgOrigin), (rec) => !rec.used, true)
+  const queued = nextInQueue(queue, (rec) => !rec.used, true)
   if (queued !== undefined) {
     queued.used = true
   }
