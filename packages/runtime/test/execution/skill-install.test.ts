@@ -9,6 +9,9 @@ import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 const name = "review-guide"
 const extra = (path: string, content = "") => ({ path, content })
 const withPath = (path: string) => [...pack(name), extra(path)]
+// A SKILL.md whose YAML double-quoted scalars hold escapes, which only the parsed frontmatter decodes.
+const frontmatter = (description: string, version = "1.0") =>
+  extra("SKILL.md", `---\nname: ${name}\ndescription: "${description}"\nversion: "${version}"\n---\nBody`)
 
 const invalid: [string, () => SkillFileInput[]][] = [
   ["no root SKILL.md", () => [extra("nested/SKILL.md", pack(name)[0].content)]],
@@ -21,6 +24,9 @@ const invalid: [string, () => SkillFileInput[]][] = [
   ["duplicate normalized paths", () => withPath("./references/example.txt")],
   ["101 files", () => [...pack(name), ...Array.from({ length: 99 }, (_, i) => extra(`f${i}`))]],
   ["more than 4 MiB of UTF-8 text", () => [...pack(name), extra("large", "é".repeat(2 * 1024 * 1024))]],
+  ["a description of 1,025 code points", () => pack(name, "😀".repeat(1025))],
+  ["a lone surrogate decoded from the description", () => [frontmatter(String.raw`bad \uD800 text`)]],
+  ["a lone surrogate decoded from the version", () => [frontmatter("Plain", String.raw`1.0-\uDC00`)]],
 ]
 
 for (const [invalidity, files] of invalid) {
@@ -61,6 +67,31 @@ for (const field of ["path", "content"] as const) {
         await classify(root)
         await expect(attempt(() => target.skills.install(files))).resolves.toBe("SecretInValue")
         await expect((field === "path" ? root : own).skills.get(name)).resolves.toBeNull()
+      })
+    }).pipe(Effect.provide(treeSetup().layer)),
+  )
+}
+
+it.effect("accepts a description of 1,024 code points that takes 2,048 UTF-16 units", () =>
+  Effect.gen(function* () {
+    const skills = yield* library()
+    const description = "😀".repeat(1024)
+    yield* Effect.promise(() => expect(skills.install(pack(name, description))).resolves.toMatchObject({ description }))
+  }).pipe(Effect.provide(skillsLayer)),
+)
+
+for (const field of ["description", "version"] as const) {
+  it.effect(`refuses a held secret that only the parsed ${field} spells`, () =>
+    Effect.gen(function* () {
+      const { root, live, own } = yield* family
+      // The last character of the secret is written as a YAML escape, so no source file holds the secret.
+      const escaped = `${secret.slice(0, -1)}\\x${secret.codePointAt(secret.length - 1)?.toString(16)}`
+      const skillMd = field === "description" ? frontmatter(escaped) : frontmatter("Plain", escaped)
+      expect(skillMd.content).not.toContain(secret)
+      yield* Effect.promise(async () => {
+        await classify(root)
+        await expect(attempt(() => live.skills.install([skillMd]))).resolves.toBe("SecretInValue")
+        await expect(own.skills.get(name)).resolves.toBeNull()
       })
     }).pipe(Effect.provide(treeSetup().layer)),
   )

@@ -1,6 +1,7 @@
 import type { SkillFileInput, SkillsNamespace } from "@standardagents/spec"
-import { Array as Arr, Context, Effect, Predicate } from "effect"
+import { Array as Arr, Context, Effect, Predicate, Result, Schema } from "effect"
 import * as Skill from "effect/ai/Skill"
+import * as Yaml from "effect/encoding/Yaml"
 import { escapeXml, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { InvalidArguments, invalid, loneSurrogate } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
@@ -62,21 +63,48 @@ const copyFiles = (files: unknown): Pack["files"] | InvalidArguments => {
   return paths.has("SKILL.md") && Arr.isArrayNonEmpty(copied) ? copied : refuse("a skill needs a SKILL.md at its root")
 }
 
-// Rule 16: effect/ai/Skill parses the frontmatter with effect/encoding/Yaml and checks the name and description. The
-// description must hold more than white space, and a version must be a non-empty string. Identity is the name alone.
+// The block effect/ai/Skill reads: an optional byte order mark, then YAML between two --- lines.
+const FRONTMATTER = /^﻿?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u
+const MAX_DESCRIPTION = 1024
+const wellFormed = Schema.makeFilter((text: string) => !loneSurrogate.test(text) || "holds a lone surrogate")
+
+// Rule 16: Skill.Frontmatter checks the name and each other field it defines. The description holds more than white
+// space and at most 1,024 characters, counted in code points, and a version is a non-empty string. Neither holds a lone
+// surrogate, so what is stored is what was decoded.
+const Frontmatter = Schema.StructWithRest(
+  Schema.Struct({
+    ...Skill.Frontmatter.schema.fields,
+    description: Schema.String.check(
+      wellFormed,
+      Schema.makeFilter(
+        (text: string) =>
+          (text.trim() !== "" && [...text].length <= MAX_DESCRIPTION) ||
+          `holds only white space or more than ${MAX_DESCRIPTION} characters`,
+      ),
+    ),
+    version: Schema.optionalKey(Schema.NonEmptyString.check(wellFormed)),
+  }),
+  Skill.Frontmatter.records,
+)
+// Like effect/ai/Skill, only JSON values are kept, so .inf and .nan read as null.
+const decodeFrontmatter = Schema.decodeUnknownEffect(Schema.fromJsonString(Frontmatter))
+
+// Rule 16: effect/encoding/Yaml parses the frontmatter. Identity is the name alone.
 const parsePack = (files: Pack["files"]) =>
   Effect.gen(function* () {
     const skillMd = files.find((file) => file.path === "SKILL.md")?.content ?? ""
-    const { frontmatter } = yield* Effect.mapError(Skill.fromFiles({ "SKILL.md": skillMd }), (error) =>
+    const yaml = FRONTMATTER.exec(skillMd)?.groups?.["yaml"]
+    const parsed = yaml === undefined ? undefined : Yaml.parse(yaml)
+    if (parsed === undefined || Result.isFailure(parsed)) {
+      return yield* refuse("SKILL.md is missing valid YAML frontmatter")
+    }
+    const json = yield* Effect.try({
+      try: () => JSON.stringify(parsed.success),
+      catch: () => refuse("SKILL.md frontmatter does not hold JSON values"),
+    })
+    const { name, description, version } = yield* Effect.mapError(decodeFrontmatter(json), (error) =>
       refuse(`SKILL.md has no valid frontmatter: ${error.message}`),
     )
-    const { name, description, version } = frontmatter
-    if (description.trim() === "") {
-      return yield* refuse("the SKILL.md description holds only white space")
-    }
-    if (version !== undefined && (typeof version !== "string" || version === "")) {
-      return yield* refuse("the SKILL.md version must be a non-empty string")
-    }
     return { name, description, version, files } satisfies Pack
   })
 

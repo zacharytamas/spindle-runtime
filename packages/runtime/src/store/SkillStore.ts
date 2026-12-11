@@ -130,8 +130,8 @@ const reads = ({ sql, rows, fileOf }: Queries) => ({
     }).pipe(sql.withTransaction, unyielding),
 })
 
-// Rules 16 and 20: one transaction screens the pack against the held secrets and replaces the principal's copy, so a
-// refusal leaves the prior files and enabled state as they were.
+// Rules 16 and 20: one transaction screens every value it commits, the parsed metadata beside each path and content,
+// against the held secrets and replaces the principal's copy, so a refusal leaves the prior files and enabled state.
 const replace =
   ({ sql, fenced }: Queries) =>
   (p: Principal, pack: Pack, guard?: Fence) =>
@@ -139,7 +139,7 @@ const replace =
       guard,
       Effect.gen(function* () {
         if (guard !== undefined) {
-          const items = pack.files.flatMap((file) => [file.path, file.content])
+          const items = [pack.name, pack.description, pack.version, ...pack.files.flatMap((f) => [f.path, f.content])]
           if (holdsSecret(guard.secrets, items)) {
             return yield* new SecretInValue()
           }
