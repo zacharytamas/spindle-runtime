@@ -9,6 +9,7 @@ import { gate, ok, stubTool } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { RequestMessage } from "#runtime/execution/llm-history.ts"
 import { captureHistoryProvenance, markAttachmentPart } from "#runtime/execution/request-provenance.ts"
+import type { ProvenanceStats } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionEvent } from "#runtime/execution/step.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
@@ -2588,9 +2589,156 @@ describe("model fallbacks", () => {
         { type: "image" as const, mediaType: "image/png", data: "brandNewHookImage" },
       ],
     }))
-    const provenance = captureHistoryProvenance(returned, current)
+    const stats: ProvenanceStats = { queueVisits: 0, fitChecks: 0 }
+    const provenance = captureHistoryProvenance(returned, current, undefined, stats)
     expect.assert(provenance)
     expect(provenance).toHaveLength(256)
     expect(provenance.every((entry) => entry.attachments?.size === 1 && entry.attachments.has(1))).toBe(true)
+    expect(stats.queueVisits).toBe(767)
+  })
+
+  it.effect(
+    "strips a deep-cloned default-detail stored image when a dropped preview row had detail low with the same caption and bytes",
+    () => {
+      const addLowDetailPreviewHook = defineHook({
+        id: "add_low_detail_preview_row",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) => [
+          {
+            role: "user" as const,
+            content: [
+              { type: "text" as const, text: "same caption" },
+              { type: "image" as const, mediaType: png.mimeType, data: png.data, detail: "low" as const },
+            ],
+          },
+          ...rows.map((row) => {
+            if (!hasUserText(row, "stored photo")) {
+              return row
+            }
+            const images = Array.isArray(row.content)
+              ? row.content.filter((part) => Predicate.isObject(part) && part.type === "image")
+              : []
+            return {
+              ...row,
+              content:
+                images.length === 0 ? "same caption" : [{ type: "text" as const, text: "same caption" }, ...images],
+            }
+          }),
+        ],
+      })
+      const dropLowDetailAndCloneHook = defineHook({
+        id: "drop_low_detail_preview_and_clone",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          structuredClone(
+            rows.filter(
+              (row) =>
+                !(
+                  row.role === "user" &&
+                  Array.isArray(row.content) &&
+                  row.content.some((part) => Predicate.isObject(part) && part.detail === "low")
+                ),
+            ),
+          ),
+      })
+
+      return Effect.gen(function* () {
+        const runCase = (withFallback: boolean, blindFails: boolean) =>
+          Effect.gen(function* () {
+            const primary = new ScriptedProvider([
+              blindFails ? { reject: new ProviderError("blind", "auth_error") } : winner,
+            ])
+            const vision = new ScriptedProvider([winner])
+            const models = withFallback
+              ? [
+                  defineModel({
+                    name: "vision",
+                    model: "vision",
+                    provider: vision.factory,
+                    capabilities: { supportsImages: true },
+                  }),
+                ]
+              : []
+            yield* Effect.gen(function* () {
+              const { id } = yield* createThread("assistant")
+              const state = yield* stateAtRest(id)
+              yield* Effect.promise(() =>
+                state.writeFile(
+                  "/photo.png",
+                  Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                  png.mimeType,
+                ),
+              )
+              const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+              yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+              yield* sendMessage(id, "inspect", { retries: 0 })
+            }).pipe(
+              Effect.provide(
+                makeLayer({
+                  provider: primary,
+                  model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                  models,
+                  hooks: [addLowDetailPreviewHook, dropLowDetailAndCloneHook],
+                  prompt: { hooks: [addLowDetailPreviewHook.id, dropLowDetailAndCloneHook.id], includeChat: true },
+                }),
+              ),
+            )
+            return { blind: primary.requests[0], vision: vision.requests[0] }
+          })
+
+        const solo = yield* runCase(false, false)
+        const paired = yield* runCase(true, true)
+        expect.assert(solo.blind && paired.blind && paired.vision)
+        expect(paired.blind.messages).toEqual(solo.blind.messages)
+        expect(countRequestImages(paired.blind.messages)).toBe(0)
+        expect(countRequestImages(paired.vision.messages)).toBe(1)
+        expect(JSON.stringify(paired.vision.messages)).toContain(png.data)
+      })
+    },
+  )
+
+  it("caches per-row bucket fit checks and deletes exhausted bucket keys in linear work", () => {
+    const current: RequestMessage[] = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "same" },
+          ...Array.from({ length: 256 }, (_, index) =>
+            markAttachmentPart({ type: "image" as const, mediaType: "image/png", data: `img-${index}` }),
+          ),
+        ],
+      },
+    ]
+    const returned = [
+      {
+        role: "user" as const,
+        content: [
+          { type: "text" as const, text: "same" },
+          ...Array.from({ length: 255 }, (_, index) => ({
+            type: "image" as const,
+            mediaType: "image/png",
+            data: `img-${index}`,
+          })),
+          { type: "image" as const, mediaType: "image/png", data: "newImg" },
+        ],
+      },
+      {
+        role: "user" as const,
+        content: [
+          { type: "text" as const, text: "same" },
+          { type: "image" as const, mediaType: "image/png", data: "img-255" },
+          { type: "image" as const, mediaType: "image/png", data: "newImg" },
+        ],
+      },
+    ]
+    const stats: ProvenanceStats = { queueVisits: 0, fitChecks: 0 }
+    const provenance = captureHistoryProvenance(returned, current, undefined, stats)
+    expect.assert(provenance)
+    expect(provenance[0]?.attachments?.size).toBe(255)
+    expect(provenance[0]?.attachments?.has(256)).toBe(false)
+    expect(provenance[1]?.attachments?.size).toBe(1)
+    expect(provenance[1]?.attachments?.has(1)).toBe(true)
+    expect(provenance[1]?.attachments?.has(2)).toBe(false)
+    expect(stats.fitChecks).toBe(257)
   })
 })
