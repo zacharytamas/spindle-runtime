@@ -709,4 +709,37 @@ describe("model call store", () => {
       ])
     }).pipe(Effect.provide(makeLayer({ provider })), Effect.provideService(LiveFrames, sink))
   })
+
+  it.effect("keeps raw providerToolResults out of RunOutcome while redacting SQLite model_calls rows", () => {
+    const toolSecret = "provider-tool-secret-9"
+    const rawTool = {
+      name: "web_search",
+      id: "remote-secret-1",
+      status: "completed" as const,
+      result: { output: toolSecret },
+    }
+    const provider = new ScriptedProvider([
+      {
+        chunks: [
+          { type: "content-delta", delta: "done" },
+          { type: "provider-tool-done", tool: rawTool },
+          { type: "finish", finishReason: "stop", usage: { promptTokens: 5, completionTokens: 2, totalTokens: 7 } },
+        ],
+      },
+    ])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0, secrets: new Set([toolSecret]) })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      expect(JSON.stringify(outcome)).not.toContain(toolSecret)
+      const [firstCall] = outcome?.modelCalls ?? []
+      expect.assert(firstCall)
+      expect("providerToolResults" in firstCall).toBe(false)
+      const [row] = yield* (yield* ModelCallStore).listByThread(id)
+      expect.assert(row)
+      expect(row.providerToolsCount).toBe(1)
+      expect(JSON.stringify(row.providerTools)).toContain("[redacted]")
+      expect(JSON.stringify(row.providerTools)).not.toContain(toolSecret)
+    }).pipe(Effect.provide(makeLayer({ provider })))
+  })
 })

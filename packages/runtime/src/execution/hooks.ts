@@ -257,12 +257,15 @@ const transforms: { [K in keyof Values]: Transform<Values[K]> } = {
     where: "after the history becomes provider messages, before the request",
     clone: cloneHistoryWithProvenance,
     accept: (returned, current) => {
-      const provenance = captureHistoryProvenance(returned, current)
-      if (provenance === undefined) {
+      if (!Array.isArray(returned)) {
         return INVALID
       }
       const value: unknown = structuredClone(returned)
-      return isRequestHistory(value) ? restoreHistoryProvenance(value, provenance) : INVALID
+      if (!isRequestHistory(value)) {
+        return INVALID
+      }
+      const provenance = captureHistoryProvenance(returned, current, value)
+      return provenance === undefined ? INVALID : restoreHistoryProvenance(value, provenance)
     },
     expects: "an array of messages that provider messages can hold",
     kept: "kept the provider messages the hook was given",

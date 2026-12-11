@@ -512,10 +512,15 @@ export interface ModelCall {
   rejected?: string
   images?: number
   providerTools?: number
-  providerToolResults?: readonly ProviderExecutedToolResult[]
   metadata?: Record<string, unknown> | null
   metadataError?: string
 }
+
+// Keep raw providerToolResults scoped per ModelCall attempt so RunOutcome never exposes unredacted payloads.
+const capturedToolResults = new WeakMap<ModelCall, readonly ProviderExecutedToolResult[]>()
+
+export const providerToolResultsOf = (log: ModelCall): readonly ProviderExecutedToolResult[] | undefined =>
+  capturedToolResults.get(log)
 
 export interface CallContext<R = never> {
   readonly scope?: Scope.Scope
@@ -636,7 +641,7 @@ const attemptOnce = (
     }
     if (response.providerTools > 0) {
       log.providerTools = response.providerTools
-      log.providerToolResults = response.providerToolResults
+      capturedToolResults.set(log, response.providerToolResults)
     }
     const summary: ResponseSummary = {
       ...(response.responseId === undefined ? {} : { responseId: response.responseId }),

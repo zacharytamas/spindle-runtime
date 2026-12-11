@@ -256,6 +256,8 @@ export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): Reque
 
 const clonedMessages = new WeakMap<object, object>()
 const originOf = (item: object): object => clonedMessages.get(item) ?? item
+const clonedParts = new WeakMap<object, object>()
+const partOriginOf = (part: object): object => clonedParts.get(part) ?? part
 
 export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]): RequestMessage[] => {
   const cloned = structuredClone(messages) as RequestMessage[]
@@ -282,6 +284,7 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
         const targetPart = target.content[partIndex]
         if (Predicate.isObject(part) && Predicate.isObject(targetPart)) {
           carryAttachmentPart(part, targetPart)
+          clonedParts.set(targetPart, partOriginOf(part))
         }
       }
     }
@@ -396,7 +399,7 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
       if (!Predicate.isObject(part) || !attachmentParts.has(part)) {
         continue
       }
-      partBucket.set(part, bucket)
+      partBucket.set(partOriginOf(part), bucket)
       const key = imageKey(part)
       if (key !== undefined) {
         counts.set(key, (counts.get(key) ?? 0) + 1)
@@ -451,6 +454,7 @@ const consumeBucket = (
   msgIndex: number,
   content: readonly unknown[],
   bucket: AttachmentBucket,
+  remaining: ReadonlyMap<string, number>,
   isMarked: (msgIndex: number, partIndex: number) => boolean,
   mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
 ) => {
@@ -459,15 +463,19 @@ const consumeBucket = (
       continue
     }
     const key = imageKey(part)
-    if (key !== undefined && (bucket.counts.get(key) ?? 0) > 0) {
+    if (key !== undefined && (remaining.get(key) ?? 0) > 0 && (bucket.counts.get(key) ?? 0) > 0) {
       mark(msgIndex, partIndex, key, bucket)
     }
   }
 }
 
+const materializedContent = (matItem: unknown, fallback: readonly unknown[]) =>
+  Predicate.isObject(matItem) && Array.isArray(matItem.content) ? matItem.content : fallback
+
 const matchByMessageIdentity = (
   returned: readonly unknown[],
-  messageBucket: WeakMap<object, AttachmentBucket>,
+  materialized: readonly unknown[],
+  state: AttachmentState,
   isMarked: (msgIndex: number, partIndex: number) => boolean,
   mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
 ) => {
@@ -475,15 +483,23 @@ const matchByMessageIdentity = (
     if (!Predicate.isObject(item) || !Array.isArray(item.content)) {
       continue
     }
-    const bucket = messageBucket.get(originOf(item))
+    const bucket = state.messageBucket.get(originOf(item))
     if (bucket !== undefined && bucket.total > 0) {
-      consumeBucket(msgIndex, item.content, bucket, isMarked, mark)
+      consumeBucket(
+        msgIndex,
+        materializedContent(materialized[msgIndex], item.content),
+        bucket,
+        state.remaining,
+        isMarked,
+        mark,
+      )
     }
   }
 }
 
 const matchByMessageContext = (
   returned: readonly unknown[],
+  materialized: readonly unknown[],
   state: AttachmentState,
   isMarked: (msgIndex: number, partIndex: number) => boolean,
   mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
@@ -495,13 +511,16 @@ const matchByMessageContext = (
     if (state.messageBucket.has(originOf(item))) {
       continue
     }
-    const byImage = state.byContextAndImage.get(messageContextKey(item))
+    const rawMat = materialized[msgIndex]
+    const matItem = Predicate.isObject(rawMat) ? rawMat : item
+    const byImage = state.byContextAndImage.get(messageContextKey(matItem))
     if (byImage === undefined) {
       continue
     }
-    const bucket = pickContextBucket(item.content, byImage, msgIndex, isMarked)
+    const content = materializedContent(rawMat, item.content)
+    const bucket = pickContextBucket(content, byImage, msgIndex, isMarked)
     if (bucket !== undefined) {
-      consumeBucket(msgIndex, item.content, bucket, isMarked, mark)
+      consumeBucket(msgIndex, content, bucket, state.remaining, isMarked, mark)
     }
   }
 }
@@ -514,19 +533,25 @@ export interface CapturedProvenance {
 
 const forEachAttachmentCandidate = (
   returned: readonly unknown[],
-  visit: (msgIndex: number, partIndex: number, part: unknown) => void,
+  materialized: readonly unknown[],
+  visit: (msgIndex: number, partIndex: number, origPart: unknown, matPart: unknown) => void,
 ) => {
   for (const [msgIndex, item] of returned.entries()) {
     if (!Predicate.isObject(item) || (item.role !== "user" && item.role !== "tool") || !Array.isArray(item.content)) {
       continue
     }
+    const matParts = materializedContent(materialized[msgIndex], item.content)
     for (const [partIndex, part] of item.content.entries()) {
-      visit(msgIndex, partIndex, part)
+      visit(msgIndex, partIndex, part, matParts[partIndex])
     }
   }
 }
 
-const capturedAttachments = (returned: readonly unknown[], current: readonly RequestMessage[]) => {
+const capturedAttachments = (
+  returned: readonly unknown[],
+  current: readonly RequestMessage[],
+  materialized: readonly unknown[],
+) => {
   const state = buildAttachmentState(current)
   const attachmentsByMsg: (Set<number> | undefined)[] = returned.map(() => undefined)
   const isMarked = (msgIndex: number, partIndex: number) => attachmentsByMsg[msgIndex]?.has(partIndex) ?? false
@@ -543,22 +568,22 @@ const capturedAttachments = (returned: readonly unknown[], current: readonly Req
       bucket.total -= 1
     }
   }
-  // Pass 1: preserve direct object identity on surviving stored attachments.
-  forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
-    if (Predicate.isObject(part) && attachmentParts.has(part)) {
-      mark(msgIndex, partIndex, imageKey(part), state.partBucket.get(part))
+  // Pass 1: preserve direct object identity on surviving stored attachments and debit their originating buckets.
+  forEachAttachmentCandidate(returned, materialized, (msgIndex, partIndex, origPart, matPart) => {
+    if (Predicate.isObject(origPart) && attachmentParts.has(origPart)) {
+      mark(msgIndex, partIndex, imageKey(matPart), state.partBucket.get(partOriginOf(origPart)))
     }
   })
   // Pass 1.25: match surviving message objects before falling back to cloned context.
-  matchByMessageIdentity(returned, state.messageBucket, isMarked, mark)
+  matchByMessageIdentity(returned, materialized, state, isMarked, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
-  matchByMessageContext(returned, state, isMarked, mark)
+  matchByMessageContext(returned, materialized, state, isMarked, mark)
   // Pass 2: match copied attachment parts by image payload up to the remaining stored multiset count.
-  forEachAttachmentCandidate(returned, (msgIndex, partIndex, part) => {
+  forEachAttachmentCandidate(returned, materialized, (msgIndex, partIndex, _origPart, matPart) => {
     if (isMarked(msgIndex, partIndex)) {
       return
     }
-    const key = imageKey(part)
+    const key = imageKey(matPart)
     if (key !== undefined && (state.remaining.get(key) ?? 0) > 0) {
       mark(msgIndex, partIndex, key)
     }
@@ -566,21 +591,24 @@ const capturedAttachments = (returned: readonly unknown[], current: readonly Req
   return attachmentsByMsg
 }
 
-const capturedReasoning = (item: unknown, byElement: ReadonlyMap<string, unknown>) => {
+const capturedReasoning = (item: unknown, matItem: unknown, byElement: ReadonlyMap<string, unknown>) => {
   if (!Predicate.isObject(item) || item.role !== "assistant" || !Array.isArray(item.reasoning_details)) {
     return { elementSources: undefined, arraySource: undefined }
   }
   if (item.reasoning_details.length === 0) {
     return { elementSources: undefined, arraySource: detailSources.get(item.reasoning_details) }
   }
-  const elementSources = item.reasoning_details.map((el) => {
+  const matDetails =
+    Predicate.isObject(matItem) && Array.isArray(matItem.reasoning_details) ? matItem.reasoning_details : undefined
+  const elementSources = item.reasoning_details.map((el, elIndex) => {
     if (!Predicate.isObject(el)) {
       return undefined
     }
     if (detailSources.has(el)) {
       return detailSources.get(el)
     }
-    const signature = detailsSignature(el)
+    const matEl = matDetails === undefined ? el : matDetails[elIndex]
+    const signature = detailsSignature(matEl)
     const bySig = signature === undefined ? undefined : byElement.get(signature)
     return bySig === UNTRACKED ? undefined : bySig
   })
@@ -590,14 +618,16 @@ const capturedReasoning = (item: unknown, byElement: ReadonlyMap<string, unknown
 export const captureHistoryProvenance = (
   returned: unknown,
   current: readonly RequestMessage[],
+  materialized?: readonly unknown[],
 ): CapturedProvenance[] | undefined => {
   if (!Array.isArray(returned)) {
     return undefined
   }
+  const mat = materialized ?? returned
   const byElement = currentDetailsIndex(current)
-  const attachmentsByMsg = capturedAttachments(returned, current)
+  const attachmentsByMsg = capturedAttachments(returned, current, mat)
   return returned.map((item, index): CapturedProvenance => ({
-    ...capturedReasoning(item, byElement),
+    ...capturedReasoning(item, mat[index], byElement),
     attachments: attachmentsByMsg[index],
   }))
 }

@@ -9,7 +9,7 @@ import type {
 import { Cause, Context, Effect, Exit, Option, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { redactMessages } from "#runtime/execution/assemble.ts"
-import { callModel, ProviderFailure } from "#runtime/execution/call.ts"
+import { callModel, ProviderFailure, providerToolResultsOf } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
 import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
@@ -372,7 +372,7 @@ const settlement = (log: ModelCall, response: ModelResponse | undefined, model: 
     ...cost,
     pricing: usage?.pricing ?? null,
     providerToolsCount: response?.providerTools ?? log.providerTools ?? 0,
-    providerTools: response?.providerToolResults ?? log.providerToolResults ?? null,
+    providerTools: response?.providerToolResults ?? providerToolResultsOf(log) ?? null,
     imagesCount: log.images ?? 0,
     error: log.error ?? null,
     rejected: log.rejected ?? null,

@@ -543,10 +543,13 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
           target.add(value)
         }
       }
-      const flushClassifications = Effect.gen(function* () {
+      const flushOnce = Effect.gen(function* () {
+        let contended = false
         for (const [threadId, values] of [...pendingClassifications]) {
           if (values.size === 0) {
-            pendingClassifications.delete(threadId)
+            if (pendingClassifications.get(threadId) === values) {
+              pendingClassifications.delete(threadId)
+            }
             continue
           }
           const snapshot = new Set(values)
@@ -555,10 +558,23 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
             for (const value of snapshot) {
               values.delete(value)
             }
-            if (values.size === 0) {
+            if (values.size === 0 && pendingClassifications.get(threadId) === values) {
               pendingClassifications.delete(threadId)
             }
+          } else if (settled.failure.reason._tag === "LockTimeoutError") {
+            contended = true
           }
+        }
+        return contended
+      })
+      const flushClassifications = Effect.asVoid(flushOnce)
+      const flushClassificationsOnClose = Effect.gen(function* () {
+        while (pendingClassifications.size > 0) {
+          const contended = yield* flushOnce
+          if (!contended || pendingClassifications.size === 0) {
+            break
+          }
+          yield* Effect.sleep("10 millis")
         }
       })
 
@@ -686,8 +702,19 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
-          yield* flushClassifications
-          const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
+          const pendingEntry = pendingClassifications.get(threadId)
+          const pendingSnapshot =
+            pendingEntry !== undefined && pendingEntry.size > 0 ? new Set(pendingEntry) : undefined
+          const classify = (values: ReadonlySet<string>) => {
+            if (pendingSnapshot === undefined) {
+              return threadStore.classify(threadId, values)
+            }
+            const combined = new Set(values)
+            for (const value of pendingSnapshot) {
+              combined.add(value)
+            }
+            return threadStore.classify(threadId, combined)
+          }
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
           const validated = checkOptions({ ...defaults, ...send })
           if (validated instanceof InvalidOption) {
@@ -729,6 +756,14 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 ),
               ),
               (admitted) => {
+                if (pendingEntry !== undefined && pendingSnapshot !== undefined) {
+                  for (const value of pendingSnapshot) {
+                    pendingEntry.delete(value)
+                  }
+                  if (pendingEntry.size === 0 && pendingClassifications.get(threadId) === pendingEntry) {
+                    pendingClassifications.delete(threadId)
+                  }
+                }
                 seq = admitted.queued.seq
                 sent?.admitted()
                 if (waits && admitted.root !== undefined) {
@@ -827,7 +862,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         closing = true
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
         return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
-          Effect.andThen(flushClassifications),
+          Effect.andThen(flushClassificationsOnClose),
           Effect.ignoreCause,
         )
       })

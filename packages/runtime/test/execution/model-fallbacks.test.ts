@@ -1308,4 +1308,130 @@ describe("model fallbacks", () => {
       ),
     )
   })
+
+  it.effect("strips backup reasoning_details when a hook adds a prototype format getter dropped by clone", () => {
+    const backupDetail = { type: "text" as const, data: "backup-proto-getter-sig" }
+    const protoHook = defineHook({
+      id: "proto_format_getter_reasoning",
+      hook: "prefilter_llm_history",
+      execute: async (_, rows) =>
+        rows.map((row) =>
+          row.role === "assistant" && Array.isArray(row.reasoning_details)
+            ? {
+                ...row,
+                reasoning_details: row.reasoning_details.map((item) =>
+                  Object.setPrototypeOf(
+                    { type: item.type, data: item.data },
+                    {
+                      get format() {
+                        return "custom-fmt"
+                      },
+                    },
+                  ),
+                ),
+              }
+            : structuredClone(row),
+        ),
+    })
+    const primary = new ScriptedProvider([{ reject: new ProviderError("primary failed", "auth_error") }])
+    const backup = new ScriptedProvider([winner])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      yield* appendMessages(id, [
+        {
+          role: "assistant",
+          content: "backup turn",
+          reasoning_details: JSON.stringify([backupDetail]),
+          metadata: { reasoning_source: { definition: "backup", model: "backup-id" } },
+        },
+      ])
+      const { outcome } = yield* sendMessage(id, "go", { retries: 0 })
+      expect(outcome).toMatchObject({ status: "idle", steps: 1 })
+      const [primaryReq] = primary.requests
+      const [backupReq] = backup.requests
+      expect.assert(primaryReq && backupReq)
+      const primaryAssistant = primaryReq.messages.find((m) => m.role === "assistant")
+      const backupAssistant = backupReq.messages.find((m) => m.role === "assistant")
+      expect.assert(primaryAssistant && backupAssistant)
+      expect(primaryAssistant).not.toHaveProperty("reasoningDetails")
+      expect(backupAssistant).toMatchObject({ reasoningDetails: [backupDetail] })
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          provider: primary,
+          model: { model: "primary-id", fallbacks: ["backup"] },
+          models: [defineModel({ name: "backup", model: "backup-id", provider: backup.factory })],
+          hooks: [protoHook],
+          prompt: { hooks: [protoHook.id], includeChat: true },
+        }),
+      ),
+    )
+  })
+
+  it.effect(
+    "keeps appended hook image with identical bytes when surviving input message keeps its attachment part",
+    () => {
+      const keepAndAppendHook = defineHook({
+        id: "keep_and_append_identical_image",
+        hook: "prefilter_llm_history",
+        execute: async (_, rows) =>
+          rows.map((row) => {
+            if (row.role === "user" && Array.isArray(row.content)) {
+              row.content.push({ type: "image" as const, mediaType: png.mimeType, data: png.data })
+            }
+            return row
+          }),
+      })
+      const seenFor = (withFallback: boolean) =>
+        Effect.gen(function* () {
+          const provider = new ScriptedProvider([winner])
+          const models = withFallback
+            ? [
+                defineModel({
+                  name: "vision",
+                  model: "vision",
+                  provider: provider.factory,
+                  capabilities: { supportsImages: true },
+                }),
+              ]
+            : []
+          return yield* Effect.gen(function* () {
+            const { id } = yield* createThread("assistant")
+            const state = yield* stateAtRest(id)
+            yield* Effect.promise(() =>
+              state.writeFile(
+                "/photo.png",
+                Uint8Array.from(Result.getOrThrow(Base64.decode(png.data))).buffer,
+                png.mimeType,
+              ),
+            )
+            const ref = yield* (yield* FileStore).attachmentRef(id, parseFilePath("/photo.png"), external)
+            yield* appendMessages(id, [{ role: "user", content: "stored photo", attachments: [ref] }])
+            yield* sendMessage(id, "inspect", { retries: 0 })
+            return provider.requests[0]
+          }).pipe(
+            Effect.provide(
+              makeLayer({
+                provider,
+                model: { model: "blind", ...(withFallback ? { fallbacks: ["vision"] } : {}) },
+                models,
+                hooks: [keepAndAppendHook],
+                prompt: { hooks: [keepAndAppendHook.id], includeChat: true },
+              }),
+            ),
+          )
+        })
+      return Effect.gen(function* () {
+        const solo = yield* seenFor(false)
+        const paired = yield* seenFor(true)
+        expect.assert(solo && paired)
+        const userWithImage = paired.messages.find((m) => m.role === "user" && Array.isArray(m.content))
+        expect.assert(userWithImage)
+        expect(userWithImage.content).toEqual([
+          { type: "text", text: "stored photo\n[Attachment photo.png (image/png) at /photo.png]" },
+          { type: "image", mediaType: png.mimeType, data: png.data },
+        ])
+      })
+    },
+  )
 })
