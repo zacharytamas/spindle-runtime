@@ -59,7 +59,11 @@ const withLibrary = <A, E>(
     return yield* library.pipe(Effect.provide(openKeyedDatabase(filename)))
   }).pipe(commandErrors())
 
-// Every regular file under the directory, by its path relative to it. The directory's own name plays no part.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+// Every regular file under the directory, by its path relative to it, as strict UTF-8. The walk follows no link: a link
+// or any other kind of entry is refused, so the pack holds only what the folder holds. The folder's own name plays no
+// part.
 const readPack = Effect.fnUntraced(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -67,9 +71,19 @@ const readPack = Effect.fnUntraced(function* (dir: string) {
   const files: { path: string; content: string }[] = []
   for (const entry of (yield* fs.readDirectory(root, { recursive: true })).toSorted()) {
     const full = path.join(root, entry)
-    if ((yield* fs.stat(full)).type === "File") {
-      files.push({ path: entry.split(path.sep).join("/"), content: yield* fs.readFileString(full) })
+    const { type } = yield* fs.lstat(full)
+    if (type === "Directory") {
+      continue
     }
+    if (type !== "File") {
+      return yield* fail(`${entry} is a ${type}, and a skill pack holds only folders and regular files`)
+    }
+    const bytes = yield* fs.readFile(full)
+    const content = yield* Effect.option(Effect.try(() => utf8.decode(bytes)))
+    if (Option.isNone(content)) {
+      return yield* fail(`${entry} is not valid UTF-8`)
+    }
+    files.push({ path: entry.split(path.sep).join("/"), content: content.value })
   }
   return files
 })

@@ -52,3 +52,39 @@ it.live(
     }).pipe(Effect.timeout("40 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   45_000,
 )
+
+it.live(
+  "spindle skill install refuses invalid UTF-8 or a link in the pack and keeps the prior skill",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupWithPrefix("spindle-m73a-cli-refuse-")
+      const fs = yield* FileSystem.FileSystem
+      const dir = f.at("pack")
+      const [skillMd, example] = pack("review-guide")
+      yield* fs.makeDirectory(`${dir}/references`, { recursive: true })
+      for (const file of [skillMd, example]) {
+        yield* fs.writeFileString(`${dir}/${file.path}`, file.content)
+      }
+      const install = Effect.gen(function* () {
+        const cli = yield* spindle(f.gate, ["skill", "install", dir, "--shared", "--db", f.db])
+        const code = yield* cli.exit.pipe(Effect.timeout("5 seconds"))
+        return { code, said: [...cli.out, ...cli.err].join("\n") }
+      })
+      expect(yield* install).toMatchObject({ code: 0 })
+      const files = query(f.db, "SELECT path, content FROM skill_files ORDER BY path")
+      const before = yield* files
+      expect(before).toEqual([skillMd, example])
+      yield* fs.writeFile(`${dir}/${example.path}`, new Uint8Array([0x66, 0xff, 0x6f]))
+      const invalid = yield* install
+      expect(invalid.code, invalid.said).not.toBe(0)
+      expect(invalid.said).toContain("is not valid UTF-8")
+      expect(yield* files).toEqual(before)
+      yield* fs.writeFileString(`${dir}/${example.path}`, example.content)
+      yield* fs.symlink(`${dir}/SKILL.md`, `${dir}/references/link.md`)
+      const linked = yield* install
+      expect(linked.code, linked.said).not.toBe(0)
+      expect(linked.said).toContain("references/link.md is a SymbolicLink")
+      expect(yield* files).toEqual(before)
+    }).pipe(Effect.timeout("40 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  45_000,
+)
