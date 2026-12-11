@@ -82,6 +82,19 @@ const endEach = (entries: Iterable<Entry>, reason: string) => {
 const waitAll = (waits: readonly Effect.Effect<void>[]) =>
   Effect.all(waits, { concurrency: "unbounded", discard: true })
 
+const trackIn = (live: Map<string, Set<Entry>>) => (threadId: string, end: (reason: string) => void) => {
+  const entry: Entry = { end, freed: Latch.makeUnsafe() }
+  const entries = live.get(threadId) ?? new Set<Entry>()
+  live.set(threadId, entries.add(entry))
+  return () => {
+    entries.delete(entry)
+    if (entries.size === 0 && live.get(threadId) === entries) {
+      live.delete(threadId)
+    }
+    entry.freed.openUnsafe()
+  }
+}
+
 export const makeRuntimeStreams = (host: RuntimeStreamHost): RuntimeStreamRegistry => {
   let closed = false
   const live = new Map<string, Set<Entry>>()
@@ -97,18 +110,7 @@ export const makeRuntimeStreams = (host: RuntimeStreamHost): RuntimeStreamRegist
   }
   return {
     host,
-    track: (threadId, end) => {
-      const entry: Entry = { end, freed: Latch.makeUnsafe() }
-      const entries = live.get(threadId) ?? new Set()
-      live.set(threadId, entries.add(entry))
-      return () => {
-        entries.delete(entry)
-        if (entries.size === 0 && live.get(threadId) === entries) {
-          live.delete(threadId)
-        }
-        entry.freed.openUnsafe()
-      }
-    },
+    track: trackIn(live),
     refusal: (threadId) => {
       if (closed) {
         return SHUTTING_DOWN
@@ -434,15 +436,18 @@ const pendingOpen = (registry: RuntimeStreamRegistry, owner: StreamOwner, admitt
   const answer = Promise.withResolvers<RuntimeStreamResult>()
   const controller = new AbortController()
   let stopped: string | undefined
+  // Unset while linkOwner runs, so an owner that has already ended is unlinked by the settle below.
+  let unlink: () => void = Function.constVoid
   const stop = (code: RuntimeStreamErrorCode) => (error: string) => {
     if (stopped === undefined) {
       stopped = error
       controller.abort(error)
       answer.resolve({ ok: false, code, error })
+      unlink()
     }
   }
   const release = registry.track(owner.threadId, stop("refused"))
-  const unlink = linkOwner(owner, stop("refused"))
+  unlink = linkOwner(owner, stop("refused"))
   const timer = setTimeout(
     () => {
       stop("timeout")(`The execution host did not open the stream within ${admitted.timeoutMs} ms`)
