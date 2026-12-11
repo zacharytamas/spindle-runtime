@@ -30,8 +30,8 @@ const settleSet = (flows: ReadonlyMap<string, Flow>, members: readonly string[])
     .filter((flow) => set.has(flow.threadId))
     .map((flow) => {
       flow.stopped = true
-      flow.run?.cancel("hold")
       flow.deletion ??= Latch.makeUnsafe()
+      flow.run?.cancel("hold")
       return flow.deletion.await
     })
   wakeWaits()

@@ -9,7 +9,7 @@ import type { MessageCrossing } from "#runtime/execution/crossing-files.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { CLOSING, transition } from "#runtime/execution/run-status.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
-import { classifiedOf } from "#runtime/store/classified.ts"
+import { classify, classifiedOf } from "#runtime/store/classified.ts"
 import {
   authorize,
   crossingThreads,
@@ -362,7 +362,33 @@ const admissions = (db: Database) => {
         WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
     }
     if (human) {
-      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${human.settings},
+      let settings: string
+      if (typeof human.settings === "function") {
+        const secrets = new Set(human.secrets)
+        for (const value of yield* classifiedOf(sql, threadId)) {
+          secrets.add(value)
+        }
+        const [rootRow] = yield* sql<{ root_id: string }>`SELECT root_id FROM threads WHERE id = ${threadId}`
+        const ids = rootRow && rootRow.root_id !== threadId ? [threadId, rootRow.root_id] : [threadId]
+        const identities = human.declared ? yield* identitiesAt(sql, ids) : undefined
+        for (const id of ids) {
+          const identity = identities?.get(id)
+          const declared = identity && human.declared ? human.declared(identity) : undefined
+          for (const value of declared?.values ?? []) {
+            secrets.add(value)
+          }
+          for (const value of yield* classifiedAt(sql, id, {
+            values: new Set(),
+            names: declared?.names ?? new Set(),
+          })) {
+            secrets.add(value)
+          }
+        }
+        settings = human.settings(secrets)
+      } else {
+        settings = human.settings
+      }
+      return yield* sql<{ id: string }>`UPDATE threads SET work_held = 0, settings_json = ${settings},
         settings_seq = ${seq}, script_holder = ${human.scriptHolder}
         WHERE id = (SELECT root_id FROM threads WHERE id = ${threadId}) RETURNING id`
     }
@@ -839,8 +865,12 @@ export const makeRunStore = (db: Database) => {
           readonly settleOnly?: boolean
           readonly atCap?: boolean
           readonly closing: string
+          readonly classified?: ReadonlySet<string> | undefined
         } & SessionFacts,
       ) {
+        if (options.classified !== undefined && options.classified.size > 0) {
+          yield* classify(sql, threadId, options.classified)
+        }
         const [row] = yield* runRows(threadId)
         if (row === undefined || row.flow_id !== origin.flowId || row.run_state !== "running") {
           return yield* endedAs(threadId, origin.flowId, Predicate.isNotNullish(row?.terminated_at))
@@ -985,7 +1015,7 @@ export const makeRunStore = (db: Database) => {
     // Client API design note rule 1: a holder is written only in a transaction that finds no live lease of another
     // process. Under serve with Serving, that transaction also finds no live holder of another process and takes the lease.
     acquireHolder: Effect.fn("RunStore.acquireHolder")(
-      (holder: Holder) =>
+      (holder: Holder, shouldRelease?: () => boolean) =>
         Effect.flatMap(Serving, (serving) =>
           Effect.acquireRelease(
             Effect.gen(function* () {
@@ -1002,7 +1032,7 @@ export const makeRunStore = (db: Database) => {
                 localHolders.add(holder.id)
               }
             }),
-            () => releaseHolder(sql, holder),
+            () => ((shouldRelease?.() ?? true) ? releaseHolder(sql, holder) : Effect.void),
           ),
         ),
       unyielding,

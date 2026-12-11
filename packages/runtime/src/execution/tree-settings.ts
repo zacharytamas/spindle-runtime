@@ -1,22 +1,131 @@
-import type { LLMProviderInterface } from "@standardagents/spec"
-import { Console, Duration, Effect, Function, Logger } from "effect"
+import type { LLMProviderInterface, ProviderRequest } from "@standardagents/spec"
+import { Console, Duration, Effect, Function, Logger, Result } from "effect"
 import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { HookTimeout } from "#runtime/execution/hooks.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
-import type { RootFacts } from "#runtime/store/model.ts"
+import { toPlainObject } from "#runtime/store/json.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
+import type { HumanSend, RootFacts } from "#runtime/store/model.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 // Server rule 23 and design note rules C2 and C3: a tree's execution settings live on its root, stored by the human send
 // that sets them, so they outlive the process that set them. Every claim reads them as it commits.
-const DURABLE = ["stepCap", "turnCap", "retries", "toolLimits", "hookLimit"] as const
+// M7 rule 9: a send's request options outlive it too, so a claim after a restart sends what the send asked for.
+const DURABLE = [
+  "stepCap",
+  "turnCap",
+  "retries",
+  "toolLimits",
+  "hookLimit",
+  "providerOptions",
+  "responseFormat",
+] as const
 type Durable = Pick<ExecutionOptions, (typeof DURABLE)[number]>
 
+const findUndefined = (value: unknown, path: string, ancestors: Set<object>): string | undefined => {
+  if (value === undefined) {
+    return path
+  }
+  if (typeof value !== "object" || value === null || ancestors.has(value)) {
+    return undefined
+  }
+  ancestors.add(value)
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      const found = findUndefined(item, `${path}[${index}]`, ancestors)
+      if (found !== undefined) {
+        return found
+      }
+    }
+  } else {
+    for (const [key, item] of Object.entries(value)) {
+      const found = findUndefined(item, `${path}.${key}`, ancestors)
+      if (found !== undefined) {
+        return found
+      }
+    }
+  }
+  ancestors.delete(value)
+  return undefined
+}
+
+const strictPlainObject = (field: string, value: unknown): Result.Result<JsonObject, string> => {
+  const checked = toPlainObject(value)
+  if (Result.isFailure(checked)) {
+    return Result.fail(
+      `${field} holds ${checked.failure.found} at ${checked.failure.path}, which JSON cannot represent`,
+    )
+  }
+  const missing = findUndefined(value, "$", new Set())
+  return missing === undefined
+    ? Result.succeed(checked.success)
+    : Result.fail(`${field} holds undefined at ${missing}, which JSON cannot represent`)
+}
+
+const validatedResponseFormat = (
+  value: unknown,
+): Result.Result<NonNullable<ProviderRequest["responseFormat"]>, string> => {
+  const checked = strictPlainObject("responseFormat", value)
+  if (Result.isFailure(checked)) {
+    return Result.fail(checked.failure)
+  }
+  const object = checked.success
+  const keys = Object.keys(object)
+  if (object.type === "text") {
+    return keys.length === 1
+      ? Result.succeed({ type: "text" })
+      : Result.fail("responseFormat with type 'text' accepts no extra keys")
+  }
+  if (object.type !== "json") {
+    return Result.fail("responseFormat must have type 'text' or 'json'")
+  }
+  if (!everyIndex(keys, (key) => key === "type" || key === "schema")) {
+    return Result.fail("responseFormat with type 'json' accepts only 'type' and optional 'schema'")
+  }
+  if (!Object.hasOwn(object, "schema")) {
+    return Result.succeed({ type: "json" })
+  }
+  const schema = strictPlainObject("responseFormat.schema", object.schema)
+  return Result.map(schema, (plainSchema) => ({ type: "json" as const, schema: plainSchema }))
+}
+
+export const validateRequestOptions = (
+  options: ExecutionOptions,
+): Result.Result<Pick<ExecutionOptions, "providerOptions" | "responseFormat">, string> => {
+  let providerOptions: Record<string, unknown> | undefined
+  let responseFormat: ProviderRequest["responseFormat"] | undefined
+  if (options.providerOptions !== undefined) {
+    const checked = strictPlainObject("providerOptions", options.providerOptions)
+    if (Result.isFailure(checked)) {
+      return Result.fail(checked.failure)
+    }
+    providerOptions = checked.success
+  }
+  if (options.responseFormat !== undefined) {
+    const checked = validatedResponseFormat(options.responseFormat)
+    if (Result.isFailure(checked)) {
+      return Result.fail(checked.failure)
+    }
+    responseFormat = checked.success
+  }
+  return Result.succeed({
+    ...(providerOptions !== undefined && { providerOptions }),
+    ...(responseFormat !== undefined && { responseFormat }),
+  })
+}
+
 // What a send stores: its settings that a process can read back, and the token of a local provider it installed. A
-// provider, callbacks, loggers, and secrets stay in the process that holds them.
-const storedSettings = (settings: ExecutionOptions, local: string | undefined) => {
+// provider, callbacks, loggers, and secrets stay in the process that holds them. A request option is stored as plain
+// JSON with every known secret value redacted.
+const storedSettings = (settings: ExecutionOptions, local: string | undefined, secrets: ReadonlySet<string>) => {
   const stored: Record<string, unknown> = {}
+  const redact = secrets.size > 0 ? redactor(secrets) : undefined
   for (const key of DURABLE) {
-    if (settings[key] !== undefined) {
-      stored[key] = settings[key]
+    const value = settings[key]
+    if (value !== undefined) {
+      stored[key] =
+        redact && (key === "providerOptions" || key === "responseFormat") ? mapStrings(value, redact, redact) : value
     }
   }
   return JSON.stringify(local === undefined ? stored : { ...stored, local })
@@ -99,13 +208,26 @@ export const claimSelection = (defaults: ExecutionOptions, holderId: string, per
   const providers = localProviders()
   const printing = printingSets()
   return {
-    send: (options: ExecutionOptions) => {
+    send: (
+      options: ExecutionOptions,
+      admissionSecrets?: ReadonlySet<string>,
+      declared?: NonNullable<Exclude<HumanSend, "clearHold">["declared"]>,
+    ) => {
       const settings = { ...defaults, ...options }
       const local = settings.provider && providers.token(settings.provider)
-      const stored = storedSettings(persistDefaults ? settings : options, local?.token)
+      const persisted = persistDefaults ? settings : options
+      const baseSecrets = new Set(admissionSecrets ?? settings.secrets)
+      const needsClassified = persisted.providerOptions !== undefined || persisted.responseFormat !== undefined
       return {
         settings,
-        human: { settings: stored, scriptHolder: local ? holderId : null },
+        human: {
+          settings: needsClassified
+            ? (secrets: ReadonlySet<string>) => storedSettings(persisted, local?.token, secrets)
+            : storedSettings(persisted, local?.token, baseSecrets),
+          scriptHolder: local ? holderId : null,
+          ...(needsClassified && { secrets: baseSecrets }),
+          ...(needsClassified && declared ? { declared } : {}),
+        },
         admitted: local?.install ?? noRelease,
       }
     },

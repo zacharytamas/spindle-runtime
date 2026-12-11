@@ -39,6 +39,45 @@ export interface Secrets {
 const initialCallers = new WeakMap<Set<string>, ReadonlySet<string>>()
 const learnedByName = new WeakMap<Set<string>, Map<string, Set<string>>>()
 const linkedSets = new WeakMap<Set<string>, readonly Set<string>[]>()
+const observers = new WeakMap<Set<string>, Set<(value: string) => void>>()
+
+const notifyAdded = (set: Set<string>, value: string): void => {
+  const listeners = observers.get(set)
+  if (listeners !== undefined) {
+    for (const listener of listeners) {
+      listener(value)
+    }
+  }
+  const members = linkedSets.get(set)
+  if (members !== undefined) {
+    for (const member of members) {
+      notifyAdded(member, value)
+    }
+  }
+}
+
+const addValue = (set: Set<string>, value: string): void => {
+  const had = set.has(value)
+  set.add(value)
+  if (!had) {
+    notifyAdded(set, value)
+  }
+}
+
+export const observeSecrets = (set: Set<string>, onAdd: (value: string) => void): (() => void) => {
+  let listeners = observers.get(set)
+  if (listeners === undefined) {
+    listeners = new Set()
+    observers.set(set, listeners)
+  }
+  listeners.add(onAdd)
+  return () => {
+    listeners.delete(onAdd)
+    if (listeners.size === 0) {
+      observers.delete(set)
+    }
+  }
+}
 
 const recordLearned = (set: Set<string>, name: string, value: string): void => {
   const members = linkedSets.get(set)
@@ -62,7 +101,7 @@ const recordLearned = (set: Set<string>, name: string, value: string): void => {
 }
 
 export const recordSecret = (set: Set<string>, name: string, value: string): void => {
-  set.add(value)
+  addValue(set, value)
   recordLearned(set, name, value)
 }
 
@@ -236,14 +275,14 @@ export const learnValue = (secrets: Secrets, value: string, name?: string, insta
   if (name !== undefined && exempted(secrets, name, value, instance)) {
     return
   }
-  secrets.values.add(value)
+  addValue(secrets.values, value)
   sinks.get(secrets.values)?.push({ value, name, instance })
 }
 
 export const learnFacts = (values: Set<string>, learned: Iterable<Learned>, exempt?: SecretExemption) => {
   for (const item of learned) {
     if (!skips(exempt, item)) {
-      values.add(item.value)
+      addValue(values, item.value)
     }
   }
 }
@@ -270,11 +309,11 @@ export const learnRow = (secrets: Secrets, row: ThreadEnv, original = row.value)
     secrets.transferred.add(row.name)
   }
   if ((type === "secret" || row.transfer) && !exempted(secrets, row.name, row.value)) {
-    secrets.values.add(row.value)
+    addValue(secrets.values, row.value)
     recordLearned(secrets.values, row.name, row.value)
     // User code can still echo its original string after SQLite normalizes a lone surrogate.
     if (original !== row.value && !exempted(secrets, row.name, original)) {
-      secrets.values.add(original)
+      addValue(secrets.values, original)
       recordLearned(secrets.values, row.name, original)
     }
   }

@@ -126,11 +126,13 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
         yield* definitionErrors(root)
         const holder: Holder = { id: crypto.randomUUID(), pid: processId }
         let releaseLease: Effect.Effect<void> = Effect.void
+        let releaseFailed = false
         // M4-26: the open refuses a database another process serves or runs work on before it writes anything, and
         // otherwise commits migration, key/project checks, holder/lease admission, and project binding in one transaction.
         const stores = yield* Layer.build(registryDatabase(filename, root, openKeyedDatabase)).pipe(
           Effect.provideService(ServeAdmission, {
             holder,
+            shouldRelease: () => !releaseFailed,
             onAcquired: (release) => {
               releaseLease = release
             },
@@ -141,6 +143,9 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
           scanScope: "database",
           persistDefaultSettings: false,
           admittedHolder: holder,
+          onCloseFailure: () => {
+            releaseFailed = true
+          },
         })
         const unsettled: string[] = []
         // M5-2 fix round 2: run before releasing the server lease (LIFO order in the inner scope below). While the
@@ -161,7 +166,7 @@ export const serveCommand = Command.make("serve", serveFlags, (args) =>
           Effect.gen(function* () {
             // Register releaseLease first and checkUnsettled second so LIFO finalizers run checkUnsettled after all
             // supervisor settlements complete and just before releaseLease drops the holder and server_lease.
-            yield* Effect.addFinalizer(() => releaseLease)
+            yield* Effect.addFinalizer(() => (releaseFailed ? Effect.void : releaseLease))
             yield* Effect.addFinalizer(() => checkUnsettled)
             const services = yield* Layer.build(Layer.provideMerge(supervisor, Layer.succeedContext(stores)))
             yield* RunStore.use((store) => store.recoverLost()).pipe(Effect.provideContext(services))

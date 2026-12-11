@@ -304,7 +304,8 @@ export const makeThreadStore = (db: Database) => {
 
     // Follow-up items 10 and 16: an admission's classifications, written in its transaction, and the tree's, read by a
     // claim before its run starts.
-    classify: (threadId: string, values: ReadonlySet<string>) => unyielding(classify(sql, threadId, values)),
+    classify: (threadId: string, values: ReadonlySet<string>) =>
+      values.size === 0 ? Effect.void : unyielding(sql.withTransaction(classify(sql, threadId, values))),
     classified: (threadId: string) => unyielding(Effect.orDie(classifiedOf(sql, threadId))),
   }
 }

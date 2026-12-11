@@ -10,6 +10,7 @@ import type {
   TextPart,
 } from "@standardagents/spec"
 import { Function, Predicate, Schema } from "effect"
+import { carryAttachmentPart } from "#runtime/execution/request-provenance.ts"
 import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 
@@ -56,15 +57,20 @@ export function projectPart(part: ContentPart, redact = unchanged): ContentPart 
   }
   if (type === "image_url") {
     const { url, detail } = part.image_url
-    return {
+    return carryAttachmentPart(part, {
       type,
       image_url: { url: redactDataUrl(url, redact) ?? redact(url), ...(detail !== undefined && { detail }) },
-    }
+    })
   }
   const mediaType = redact(part.mediaType)
   const data = redactDataUrl(part.data, redact) ?? part.data
   if (type === "image") {
-    return { type, data, mediaType, ...(part.detail !== undefined && { detail: part.detail }) }
+    return carryAttachmentPart(part, {
+      type,
+      data,
+      mediaType,
+      ...(part.detail !== undefined && { detail: part.detail }),
+    })
   }
   return { type, data, mediaType, ...(part.filename !== undefined && { filename: redact(part.filename) }) }
 }

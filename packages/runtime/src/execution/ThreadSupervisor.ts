@@ -1,5 +1,5 @@
 import type { AttachmentRef, QueueMessageInput, ThreadStatus } from "@standardagents/spec"
-import { Context, Data, Effect, Function, Layer, Option, Predicate, Scope, Semaphore } from "effect"
+import { Clock, Context, Data, Effect, Function, Layer, Option, Predicate, Result, Scope, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { processId } from "#platform"
 import { announceTerminated, CONTROL_POLL, onChainAbort, pendingOn } from "#runtime/execution/abort-link.ts"
@@ -11,13 +11,16 @@ import { callOrigin, originOf, ownCall } from "#runtime/execution/call-context.t
 import { outputLabel, withInitialization } from "#runtime/execution/child-start.ts"
 import { makeCodeRuns } from "#runtime/execution/code-execution.ts"
 import { writerOf } from "#runtime/execution/crossing-files.ts"
+import { declarationsOf } from "#runtime/execution/definition-facts.ts"
 import { deleteTree } from "#runtime/execution/deletion.ts"
 import type { Deletion, DeletionError } from "#runtime/execution/deletion.ts"
 import { directExecution } from "#runtime/execution/direct.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
+import { newSecrets } from "#runtime/execution/env.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
 import type { ExecutionWork } from "#runtime/execution/Execution.ts"
 import { redactor } from "#runtime/execution/redact.ts"
+import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import {
   crossedLabel,
   crossingCall,
@@ -34,6 +37,7 @@ import {
   commandLogging,
   runSecrets,
   runSettings,
+  validateRequestOptions,
   withRunContext,
 } from "#runtime/execution/tree-settings.ts"
 import { claimedClassifications, dropFlow, settleOrphan, treeMethods } from "#runtime/execution/tree-work.ts"
@@ -146,7 +150,8 @@ const checkOptions = (options: ExecutionOptions) => {
   if (options.stepCap !== undefined && !(isCount(options.stepCap) && options.stepCap > 0)) {
     return new InvalidOption({ message: `stepCap must be a whole number above 0, got ${options.stepCap}` })
   }
-  return undefined
+  const validated = validateRequestOptions(options)
+  return Result.isFailure(validated) ? new InvalidOption({ message: validated.failure }) : validated.success
 }
 
 const sendOnly = ["interruptedWhileQueued", "onAdmitted", "onWaiting", "admitIf"] as const
@@ -224,6 +229,7 @@ const reserving =
       flows.set(flow.id, flow)
       const selected = (facts: RootFacts) => {
         root = facts.id
+        flow.rootId = facts.id
         if (send) {
           return
         }
@@ -262,9 +268,11 @@ const controlPoll = (deps: {
   readonly takeover: ReturnType<typeof treeMethods>["takeover"]
   readonly poll: Semaphore.Semaphore
   readonly expireRequests: SubagentStore["Service"]["expireRequests"]
+  readonly flushClassifications: Effect.Effect<void>
 }) =>
   Effect.gen(function* () {
     const { runStore, flows } = deps
+    yield* deps.flushClassifications
     const running = [...deps.live]
     const owned = yield* runStore.owned(deps.holderId)
     for (const [threadId, flowId] of owned) {
@@ -471,7 +479,12 @@ interface LayerOptions {
   readonly scanScope?: ScanScope
   readonly persistDefaultSettings?: boolean
   readonly admittedHolder?: Holder
+  readonly onCloseFailure?: () => void
 }
+
+const CLOSE_FLUSH_ATTEMPTS = 50
+const CLOSE_FLUSH_MIN_ATTEMPTS = 3
+const CLOSE_FLUSH_BUDGET_NANOS = 5_000_000_000n
 
 export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOptions = {}) =>
   Layer.effect(
@@ -480,9 +493,10 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const runStore = yield* RunStore
       const threadStore = yield* ThreadStore
       let closing = false
+      let classificationFlushFailed = false
       const holder = layerOptions.admittedHolder ?? { id: crypto.randomUUID(), pid: processId }
       if (layerOptions.admittedHolder === undefined) {
-        yield* runStore.acquireHolder(holder)
+        yield* runStore.acquireHolder(holder, () => !classificationFlushFailed)
       }
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
       // The threads that this process runs, and the flows it holds or is about to hold. A claim of this holder whose
@@ -522,14 +536,135 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
       const { startClaim } = tree
       const recover = recoverWaking(runStore, tree.wake)
 
+      const pendingClassifications = new Map<string, Set<string>>()
+      const retainClassifications = (rootId: string, values: ReadonlySet<string>) => {
+        if (values.size === 0) {
+          return
+        }
+        let target = pendingClassifications.get(rootId)
+        if (target === undefined) {
+          target = new Set()
+          pendingClassifications.set(rootId, target)
+        }
+        for (const value of values) {
+          target.add(value)
+        }
+      }
+      const pendingForTree = (rootId: string): readonly string[] => {
+        const result: string[] = []
+        const retained = pendingClassifications.get(rootId)
+        if (retained !== undefined) {
+          for (const value of retained) {
+            result.push(value)
+          }
+        }
+        for (const flow of flows.values()) {
+          if ((flow.rootId ?? flow.threadId) !== rootId || flow.run === undefined) {
+            continue
+          }
+          for (const value of flow.run.pendingClassifications) {
+            result.push(value)
+          }
+        }
+        return result
+      }
+      const hasPendingClassifications = (): boolean => {
+        if (pendingClassifications.size > 0) {
+          return true
+        }
+        for (const flow of flows.values()) {
+          if (flow.run !== undefined && flow.run.pendingClassifications.size > 0) {
+            return true
+          }
+        }
+        return false
+      }
+      const flushOnce = (skip?: ReadonlySet<string>) =>
+        Effect.gen(function* () {
+          let retryable = false
+          let terminal: SqlError | undefined
+          let lastRetryable: SqlError | undefined
+          const terminalRoots: string[] = []
+          for (const [rootId, values] of [...pendingClassifications]) {
+            if (skip?.has(rootId)) {
+              continue
+            }
+            if (values.size === 0) {
+              if (pendingClassifications.get(rootId) === values) {
+                pendingClassifications.delete(rootId)
+              }
+              continue
+            }
+            const snapshot = new Set(values)
+            const settled = yield* Effect.result(threadStore.classify(rootId, snapshot))
+            if (Result.isSuccess(settled)) {
+              for (const value of snapshot) {
+                values.delete(value)
+              }
+              if (values.size === 0 && pendingClassifications.get(rootId) === values) {
+                pendingClassifications.delete(rootId)
+              }
+            } else if (settled.failure.isRetryable) {
+              retryable = true
+              lastRetryable = settled.failure
+            } else {
+              terminal ??= settled.failure
+              terminalRoots.push(rootId)
+            }
+          }
+          return { retryable, terminal, lastRetryable, terminalRoots }
+        })
+      const flushClassifications = Effect.asVoid(flushOnce())
+      const markCloseFailure = () => {
+        classificationFlushFailed = true
+        layerOptions.onCloseFailure?.()
+      }
+      const flushClassificationsOnClose = Effect.gen(function* () {
+        const started = yield* Clock.monotonicTimeNanos
+        const failedRoots = new Set<string>()
+        let terminal: SqlError | undefined
+        let lastRetryable: SqlError | undefined
+        let attempt = 0
+        while (pendingClassifications.size > failedRoots.size) {
+          const result = yield* flushOnce(failedRoots)
+          for (const rootId of result.terminalRoots) {
+            failedRoots.add(rootId)
+          }
+          terminal ??= result.terminal
+          if (result.lastRetryable !== undefined) {
+            lastRetryable = result.lastRetryable
+          }
+          if (!result.retryable || pendingClassifications.size <= failedRoots.size) {
+            break
+          }
+          attempt += 1
+          const elapsed = (yield* Clock.monotonicTimeNanos) - started
+          if (
+            attempt >= CLOSE_FLUSH_ATTEMPTS ||
+            (attempt >= CLOSE_FLUSH_MIN_ATTEMPTS && elapsed >= CLOSE_FLUSH_BUDGET_NANOS)
+          ) {
+            break
+          }
+          if (attempt > 1) {
+            yield* Effect.sleep("10 millis")
+          }
+        }
+        if (terminal !== undefined || pendingClassifications.size > 0) {
+          markCloseFailure()
+          return yield* Effect.die(
+            terminal ?? lastRetryable ?? new Error("Pending classifications could not be persisted on close"),
+          )
+        }
+      }).pipe(Effect.onError(() => Effect.sync(markCloseFailure)))
+
       const statusOf = (threadId: string) =>
-        Effect.andThen(
-          runStore.recoverLost(threadId),
-          Effect.map(threadStore.getThread(threadId), (thread) => thread.status),
+        flushClassifications.pipe(
+          Effect.andThen(runStore.recoverLost(threadId)),
+          Effect.andThen(Effect.map(threadStore.getThread(threadId), (thread) => thread.status)),
         )
 
       const reserve = reserving(flows, holder.id, selection)
-      const classifiedFor = claimedClassifications(runStore, threadStore, flows)
+      const classifiedFor = claimedClassifications(runStore, threadStore, flows, pendingForTree)
 
       const attach = (
         flow: Flow,
@@ -583,6 +718,10 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               withInitialization(prepare)(threadId, run, threadControl(threadId), settings),
               resume,
               () => {
+                if (run.pendingClassifications.size > 0) {
+                  retainClassifications(flow.rootId ?? threadId, run.pendingClassifications)
+                  run.pendingClassifications.clear()
+                }
                 dropFlow(flows, flow.id)
                 if (live.get(threadId) === run) {
                   live.delete(threadId)
@@ -642,15 +781,54 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         deadline?: Deadline<L>,
       ) =>
         Effect.gen(function* () {
-          const classify = (values: ReadonlySet<string>) => threadStore.classify(threadId, values)
+          let drained:
+            | { readonly rootId: string; readonly entry: Set<string>; readonly snapshot: Set<string> }
+            | undefined
+          const classify = (values: ReadonlySet<string>) =>
+            Effect.gen(function* () {
+              drained = undefined
+              if (!hasPendingClassifications()) {
+                return yield* threadStore.classify(threadId, values)
+              }
+              const rootId = (yield* runStore.treeRoot(threadId)).id
+              const pendingEntry = pendingClassifications.get(rootId)
+              const combined = new Set(values)
+              if (pendingEntry !== undefined && pendingEntry.size > 0) {
+                const snapshot = new Set(pendingEntry)
+                drained = { rootId, entry: pendingEntry, snapshot }
+                for (const value of snapshot) {
+                  combined.add(value)
+                }
+              }
+              for (const flow of flows.values()) {
+                if ((flow.rootId ?? flow.threadId) !== rootId || flow.run === undefined) {
+                  continue
+                }
+                for (const value of flow.run.pendingClassifications) {
+                  combined.add(value)
+                }
+              }
+              return yield* threadStore.classify(threadId, combined)
+            })
           const policy = guarded(yield* admissionPolicy(admission, secrets), send?.admitIf, classify, secrets)
-          const invalid = checkOptions({ ...defaults, ...send })
-          if (invalid) {
-            return yield* invalid
+          const validated = checkOptions({ ...defaults, ...send })
+          if (validated instanceof InvalidOption) {
+            return yield* validated
           }
           const wakeRecovered = originFlow(origin) === null ? yield* recover(threadId, deadline) : Effect.void
           const waits = send !== undefined && !detached
-          const sent = waits ? selection.send(send) : undefined
+          let sent: ReturnType<typeof selection.send> | undefined
+          if (waits) {
+            const normalizedSend: SendOptions = { ...send, ...validated }
+            const admissionSecrets = new Set(secrets)
+            yield* learnRegistrySecrets(newSecrets(admissionSecrets))
+            const facts = yield* Registry.useSync((registry) => registry.facts)
+            sent = selection.send(
+              normalizedSend,
+              admissionSecrets,
+              (identity) => declarationsOf(facts, identity).secrets,
+            )
+          }
           const fallbackHuman = detached ? ("clearHold" as const) : undefined
           const human = sent?.human ?? fallbackHuman
           let seq = 0
@@ -673,6 +851,14 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
                 ),
               ),
               (admitted) => {
+                if (drained !== undefined) {
+                  for (const value of drained.snapshot) {
+                    drained.entry.delete(value)
+                  }
+                  if (drained.entry.size === 0 && pendingClassifications.get(drained.rootId) === drained.entry) {
+                    pendingClassifications.delete(drained.rootId)
+                  }
+                }
                 seq = admitted.queued.seq
                 sent?.admitted()
                 if (waits && admitted.root !== undefined) {
@@ -764,12 +950,16 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
         takeover: tree.takeover,
         poll,
         expireRequests,
+        flushClassifications,
       })
 
       yield* Effect.addFinalizer(() => {
         closing = true
         const settlements = [...live.values()].map((run) => run.cancel("displace").await)
-        return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true })
+        return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
+          Effect.ignoreCause,
+          Effect.andThen(flushClassificationsOnClose),
+        )
       })
       yield* Effect.forkScoped(
         Effect.forever(

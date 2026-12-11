@@ -9173,6 +9173,36 @@
 		"text": "When `capabilities` is not specified or a property is omitted: `supportsImages`: Defaults to `false`"
 	},
 	{
+		"id": "specification:models:dbb5f7ee",
+		"page": "specification:models",
+		"line": 110,
+		"section": "5.3 Default Capabilities",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `capabilities` is not specified or a property is omitted: `supportsToolCalls`: Defaults to `true`"
+	},
+	{
+		"id": "specification:models:b98d5841",
+		"page": "specification:models",
+		"line": 111,
+		"section": "5.3 Default Capabilities",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `capabilities` is not specified or a property is omitted: `supportsStreaming`: Defaults to `true`"
+	},
+	{
+		"id": "specification:models:e1c3f921",
+		"page": "specification:models",
+		"line": 112,
+		"section": "5.3 Default Capabilities",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "When `capabilities` is not specified or a property is omitted: `supportsJsonMode`: Defaults to `false`"
+	},
+	{
 		"id": "specification:subagents:ec6c8d61",
 		"page": "specification:subagents",
 		"line": 74,

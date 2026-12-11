@@ -14,6 +14,7 @@ import {
   lookupAssignedRaw,
   lookupCallable,
   lookupRaw,
+  modelChain,
   preparePrompt,
   prepareSideValue,
   requiredToolsProblem,
@@ -81,9 +82,10 @@ const learnPromptSecrets = Effect.fnUntraced(function* (
   entryEnv?: PromptSideValue["entryEnv"],
 ) {
   const scopes = prompts.flatMap((turn) => secretScopes(turn, secrets))
+  // Rule 7: every reachable fallback's provider config is learned too. A missing slot only fails that candidate later.
   for (const { model } of prompts) {
-    if (model) {
-      yield* resolveConfig(model, secrets, (name: string) => readable(instanceEnv(name)))
+    for (const candidate of model ? yield* modelChain(model, isDeclaredModel) : []) {
+      yield* resolveConfig(candidate, secrets, (name: string) => readable(instanceEnv(name)))
     }
   }
   if (!prompts.length) {

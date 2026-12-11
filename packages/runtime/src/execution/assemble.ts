@@ -34,6 +34,18 @@ import {
 import type { AssembledMessage, ErrorParts } from "#runtime/execution/llm-history.ts"
 import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
+import {
+  carryDetailSource,
+  carryLiftedLabel,
+  carryLiftedMessage,
+  carryFromLLM,
+  imageCapable,
+  markAttachmentPart,
+  markLiftedLabel,
+  markLiftedMessage,
+  noteReasoningSource,
+  tagLLMMessage,
+} from "#runtime/execution/request-provenance.ts"
 import { refreshTransferred, refuseTransferred } from "#runtime/execution/scoped-env.ts"
 import type { SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { assignedAgent, lookup, roleOf, SetupError } from "#runtime/execution/turn.ts"
@@ -261,18 +273,18 @@ const toolGroupDefect = (messages: readonly ProviderMessage[]) => {
   return answered.size === ids.size ? undefined : "missing tool result at end of history"
 }
 
-const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
-  const part = (value: ContentPart) => projectPart(value, redact)
+export const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
+  const part = (value: ContentPart) => carryLiftedLabel(value, projectPart(value, redact))
   const redactMessage = (message: ProviderMessage): ProviderMessage => {
     switch (message.role) {
       case "system": {
         return { ...message, content: redact(message.content) }
       }
       case "user": {
-        return {
+        return carryLiftedMessage(message, {
           ...message,
           content: typeof message.content === "string" ? redact(message.content) : message.content.map(part),
-        }
+        })
       }
       case "tool": {
         const { content } = message
@@ -297,7 +309,10 @@ const redactMessages = (messages: ProviderMessage[], redact: (text: string) => s
           ...(typeof message.reasoning === "string" ? { reasoning: redact(message.reasoning) } : {}),
           ...(message.reasoningDetails
             ? {
-                reasoningDetails: message.reasoningDetails.map((detail) => projectDetail(detail, redact)),
+                reasoningDetails: carryDetailSource(
+                  message.reasoningDetails,
+                  message.reasoningDetails.map((detail) => projectDetail(detail, redact)),
+                ),
               }
             : {}),
           ...(message.toolCalls
@@ -404,7 +419,14 @@ const reasoningOf = (message: Message, view: HistoryView): Partial<ProviderAssis
       : parseJson(message.reasoning_details)
   return {
     ...(Predicate.isNullish(message.reasoning_content) ? {} : { reasoning: message.reasoning_content }),
-    ...(Array.isArray(details) ? { reasoningDetails: details.filter(isDetail).map((d) => projectDetail(d)) } : {}),
+    ...(Array.isArray(details)
+      ? {
+          reasoningDetails: noteReasoningSource(
+            details.filter(isDetail).map((d) => projectDetail(d)),
+            message,
+          ),
+        }
+      : {}),
   }
 }
 
@@ -565,7 +587,7 @@ const sentImages = (
       const data = encoded.get(key) ?? Base64.encode(image.bytes)
       encoded.set(key, data)
       const sent = parts.get(index) ?? []
-      sent.push({ type: "image", data, mediaType: image.mediaType })
+      sent.push(markAttachmentPart({ type: "image", data, mediaType: image.mediaType }))
       parts.set(index, sent)
     }
   }
@@ -576,18 +598,18 @@ const sentImages = (
 const requestImages = Effect.fnUntraced(function* (
   rows: readonly RequestRow[],
   emitted: Pick<ReadonlySet<number>, "has">,
-  { turn, write }: SideScope,
+  side: SideScope,
   { services, thread }: ThreadScope,
 ) {
   const selected = selectImages(rows, emitted, {
-    supportsImages: turn.model.value.capabilities?.supportsImages === true,
-    recentImageThreshold: turn.prompt.value.recentImageThreshold ?? 10,
+    supportsImages: someIndex(side.candidates, imageCapable),
+    recentImageThreshold: side.turn.prompt.value.recentImageThreshold ?? 10,
   })
   if (selected.size === 0) {
     return NO_IMAGES
   }
   const slots = [...selected.values()].flat()
-  return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, write.origin))
+  return sentImages(selected, yield* Context.get(services, FileStore).imageBytes(thread.id, slots, side.write.origin))
 })
 
 interface Rendered {
@@ -825,7 +847,7 @@ export const liftToolImages = (messages: readonly AssembledMessage[]): ProviderM
   let images: ContentPart[] = []
   const endRun = () => {
     if (images.length > 0) {
-      lifted.push({ role: "user", content: images })
+      lifted.push(markLiftedMessage({ role: "user", content: images }))
     }
     images = []
   }
@@ -837,7 +859,9 @@ export const liftToolImages = (messages: readonly AssembledMessage[]): ProviderM
     }
     const result = liftResult(message.content)
     if (result.images.length > 0) {
-      images.push({ type: "text", text: `[Images from tool call ${message.toolCallId} (${message.toolName})]` })
+      images.push(
+        markLiftedLabel({ type: "text", text: `[Images from tool call ${message.toolCallId} (${message.toolName})]` }),
+      )
     }
     images.push(...result.images)
     lifted.push({ ...message, content: result.content })
@@ -961,7 +985,7 @@ const requestHistory = Effect.fnUntraced(
 export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, scope: ThreadScope) {
   const { turn, view } = side
   const { hooks, parent } = side.write
-  const { history, secrets, run, record, observe, thread } = scope
+  const { history, secrets, run, record, thread } = scope
   // Runtime section 4 orders the seven steps of an assembly. Creation arguments render only on a child's side prompts
   // (rule 30). A nested prompt tool, which has a parent message, renders its own call's inputs alone (rule 29).
   const args = yield* renderArguments(turn.prompt, parent ? { ...thread, creationArguments: null } : thread)
@@ -978,7 +1002,12 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   yield* record("assemble", `transform, ${transformed.length} provider messages`)
   const prefiltered =
     countHooks(hooks, "prefilter_llm_history") > 0
-      ? (yield* transformHooks(hooks, "prefilter_llm_history", [], transformed.map(toLLMMessage))).map(fromLLMMessage)
+      ? (yield* transformHooks(
+          hooks,
+          "prefilter_llm_history",
+          [],
+          transformed.map((message) => tagLLMMessage(message, toLLMMessage(message))),
+        )).map((message) => carryFromLLM(message, fromLLMMessage(message)))
       : transformed
   // Messages section 1.3: a prompt that sets reasoning.include to false sends no reasoning, whatever a hook
   // put back.
@@ -991,12 +1020,8 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   }
   // Rule 9: the lifecycle tools are read after the last hook that can change the parent's flags, and a required tool
   // choice counts this same list.
+  // Rule 10: each candidate checks a required tool choice against its own request, provider tools included.
   const lifecycle = yield* lifecycleDefinitions(turn, secrets)
-  if (turn.prompt.value.toolChoice === "required" && turn.tools.size + lifecycle.length === 0) {
-    return yield* new SetupError({
-      message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but its request offers no tools`,
-    })
-  }
   const request = buildRequest(turn, system, messages, run.signal, lifecycle)
   const defect = toolGroupDefect(request.messages)
   if (defect) {
@@ -1008,8 +1033,5 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
     request.messages = redactMessages(request.messages, redactor(secrets.values))
   }
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
-  // The observer gets its own messages, so that editing them cannot undo the redaction or the group check. The other
-  // fields pass through as they are, because providerOptions may hold values that cannot be cloned.
-  yield* observe({ type: "request", request: { ...request, messages: structuredClone(request.messages) } })
   return request
 })

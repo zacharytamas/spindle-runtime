@@ -100,6 +100,11 @@ interface SideIdentity {
   readonly role: ReturnType<typeof roleOf>
 }
 
+export interface ProviderToolEntry {
+  readonly name: string
+  readonly entry?: PromptToolConfig | undefined
+}
+
 export interface PromptSideValue extends SideIdentity {
   readonly kind: "prompt"
   readonly agent: Loaded<AgentDefinition>
@@ -108,6 +113,8 @@ export interface PromptSideValue extends SideIdentity {
   readonly prompt: Loaded<PromptDefinition>
   readonly model: Loaded<ModelDefinition>
   readonly tools: ReadonlyMap<string, ExposedTool>
+  // Rule 10: the listed entries no local definition answers, which a candidate's provider tools must.
+  readonly providerToolEntries?: readonly ProviderToolEntry[]
   // Brief section 9: the side a nested prompt runs on. A side's own prompt has none.
   readonly owner?: AutomatedSide
 }
@@ -367,23 +374,22 @@ const parametersOf = (args: ToolArgs | null): Record<string, unknown> => {
   return schema
 }
 
+export const undefinedToolMessage = (prompt: Definition, name: string) =>
+  `Prompt ${prompt.qualifiedName} lists tool ${name}, which is not a defined tool or prompt`
+
 const exposedTools = Effect.fn("exposedTools")(function* (
   prompt: Loaded<PromptDefinition>,
-  model: Loaded<ModelDefinition>,
   agent: Loaded<AgentDefinition>,
+  providerEntries: ProviderToolEntry[],
 ) {
   const tools = new Map<string, ExposedTool>()
   for (const entry of prompt.value.tools ?? []) {
     const name = typeof entry === "string" ? entry : entry.name
     const tool = yield* lookupCallable(name, prompt)
     if (!tool) {
-      const other = (model.value.providerTools ?? []).includes(name) ? "a provider tool" : undefined
-      return yield* new SetupError({
-        message:
-          other === undefined
-            ? `Prompt ${prompt.qualifiedName} lists tool ${name}, which is not a defined tool or prompt`
-            : `Prompt ${prompt.qualifiedName} lists ${name}, which is ${other}. Spindle does not run provider tools.`,
-      })
+      // Rule 10: a candidate's provider answers it, or that candidate fails before its request.
+      providerEntries.push(typeof entry === "string" ? { name } : { name, entry: entry as PromptToolConfig })
+      continue
     }
     if (tools.has(tool.name)) {
       return yield* new SetupError({
@@ -456,10 +462,48 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
 // The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at run
 // time, so its request checks them (assembleRequest). Callers check it after learning the prompt's secrets, so a
 // prompt that fails it still masks its secret defaults.
+// Rule 10: a provider tool, a deferred one, or a fallback's can satisfy it, so each candidate checks its own request.
 export const requiredToolsProblem = (turn: PromptSideValue) =>
-  turn.prompt.value.toolChoice === "required" && turn.tools.size === 0 && relationshipsOf(turn.config).length === 0
+  turn.prompt.value.toolChoice === "required" &&
+  turn.tools.size === 0 &&
+  relationshipsOf(turn.config).length === 0 &&
+  !turn.providerToolEntries?.length &&
+  !turn.model.value.providerTools?.length &&
+  !turn.model.value.fallbacks?.length
     ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
     : undefined
+
+const fallbackNames = (value: unknown): readonly string[] => {
+  const names = Predicate.isObject(value) ? value.fallbacks : undefined
+  return Array.isArray(names) ? names.filter(Predicate.isString) : []
+}
+
+// Rule 7: the primary model, then each fallback depth first in declared order, each name resolved from the model that
+// lists it. A repeated or cyclic reference is visited once.
+export const modelChain = Effect.fnUntraced(function* <M extends Definition>(
+  primary: M,
+  accept: (definition: Definition) => definition is M,
+): Effect.fn.Return<readonly M[], never, Registry> {
+  const registry = yield* Registry
+  const chain: M[] = []
+  const visited = new Set<string>()
+  const stack: M[] = [primary]
+  for (let model = stack.pop(); model !== undefined; model = stack.pop()) {
+    if (visited.has(model.qualifiedName)) {
+      continue
+    }
+    visited.add(model.qualifiedName)
+    chain.push(model)
+    const names = hasValue(model) ? fallbackNames(model.value) : []
+    for (let index = names.length - 1; index >= 0; index--) {
+      const found = resolveRaw(registry, "model", names[index] ?? "", model)
+      if (found !== undefined && accept(found)) {
+        stack.push(found)
+      }
+    }
+  }
+  return chain
+})
 
 export const prepareSideValue = Effect.fn("prepareSideValue")(function* (
   agent: Loaded<AgentDefinition>,
@@ -522,7 +566,8 @@ export const preparePrompt = Effect.fnUntraced(function* (
     })
   }
   const model = rawModel
-  const tools = yield* exposedTools(prompt, model, agent)
+  const providerToolEntries: ProviderToolEntry[] = []
+  const tools = yield* exposedTools(prompt, agent, providerToolEntries)
   return {
     agent,
     side,
@@ -533,5 +578,6 @@ export const preparePrompt = Effect.fnUntraced(function* (
     prompt,
     model,
     tools,
+    ...(providerToolEntries.length > 0 && { providerToolEntries }),
   } satisfies PromptSideValue
 })

@@ -38,6 +38,8 @@ import clientSend from "#runtime/store/migrations/0028_client_send.ts"
 import stop from "#runtime/store/migrations/0029_stop.ts"
 import deletion from "#runtime/store/migrations/0030_deletion.ts"
 import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
+import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
+import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
 import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -85,6 +87,7 @@ const migrate = Effect.suspend(() => {
       "0029_stop": stop,
       "0030_deletion": deletion,
       "0031_deletion_roots": deletionRoots,
+      "0032_model_calls": modelCalls,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.
@@ -142,7 +145,7 @@ const admitAndMigrate = (
   }
   let released = false
   const release = Effect.suspend(() => {
-    if (released) {
+    if (released || !(serveAdmission.shouldRelease?.() ?? true)) {
       return Effect.void
     }
     released = true
@@ -208,7 +211,7 @@ const walMode = (sql: SqlClient) =>
     )
   })
 
-export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore
+export type Stores = ThreadStore | MessageStore | RunStore | FileStore | SubagentStore | ModelCallStore
 
 const stores = (db: Database) =>
   Context.make(ThreadStore, makeThreadStore(db)).pipe(
@@ -216,6 +219,7 @@ const stores = (db: Database) =>
     Context.add(RunStore, makeRunStore(db)),
     Context.add(FileStore, makeFileStore(db)),
     Context.add(SubagentStore, makeSubagentStore(db)),
+    Context.add(ModelCallStore, makeModelCallStore(db)),
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so

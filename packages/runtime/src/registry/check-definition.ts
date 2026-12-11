@@ -157,8 +157,33 @@ export const site = (registry: Registry["Service"], issues: Issue[], definition:
     })
 
   const hasPackage = (id: string) => someIndex(registry.packages, (pkg) => pkg.signature.packageId === id)
+  // Rule 10: the provider tools the model and every fallback it reaches declare, each fallback resolved from the model
+  // that lists it. Validation reads the definitions only and never builds a provider.
+  const chainProviderTools = (model: Definition) => {
+    const names = new Set<string>()
+    const visited = new Set<string>()
+    const stack = [model]
+    for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+      const value: unknown = Object.hasOwn(next, "value") ? (next as { value: unknown }).value : undefined
+      if (visited.has(next.qualifiedName) || !Predicate.isObject(value)) {
+        continue
+      }
+      visited.add(next.qualifiedName)
+      for (const name of isStringArray(value.providerTools) ? value.providerTools : []) {
+        names.add(name)
+      }
+      for (const name of isStringArray(value.fallbacks) ? value.fallbacks : []) {
+        const found = registry.resolve("model", name, namespaceOf(next))
+        if (found._tag === "Found") {
+          stack.push(found.definition)
+        }
+      }
+    }
+    return names
+  }
   return {
     definition,
+    chainProviderTools,
     report,
     resolve,
     reference,
@@ -483,8 +508,8 @@ const checkPromptOptions = (at: Site, prompt: Shape) => {
   }
 }
 
-const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
-  const providerTools = Predicate.isObject(model) && isStringArray(model.providerTools) ? model.providerTools : []
+const checkPromptTools = (at: Site, prompt: Shape, model: Definition | undefined) => {
+  const providerTools = model === undefined ? new Set<string>() : at.chainProviderTools(model)
   if (prompt.tools !== undefined && !Array.isArray(prompt.tools)) {
     at.report("prompt_tool_undefined", "tools", "tools must be an array")
   }
@@ -527,7 +552,7 @@ const checkPromptTools = (at: Site, prompt: Shape, model: unknown) => {
         }
         continue
       }
-      if (providerTools.includes(name)) {
+      if (providerTools.has(name)) {
         continue
       }
       if (at.resolve("handler", name)._tag === "Found") {
@@ -554,9 +579,9 @@ const checkPrompt = (at: Site, prompt: unknown) => {
   if (!isNonEmptyString(prompt.toolDescription)) {
     at.report("prompt_tool_description_missing", "toolDescription", "toolDescription must be a non-empty string")
   }
-  let model: unknown
+  let model: Definition | undefined
   if (hasName(prompt, "model")) {
-    model = at.reference("model", () => prompt.model, "prompt_model_undefined", "model")?.value
+    model = at.reference("model", () => prompt.model, "prompt_model_undefined", "model")
   } else {
     at.report("prompt_model_undefined", "model", "model must name a defined model")
   }

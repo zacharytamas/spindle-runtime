@@ -16,7 +16,7 @@ import { nextDelivery } from "#runtime/execution/next-delivery.ts"
 import { agentParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { handoffEntryEnv, prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { initMessage, prepareSide, promptRunner, promptStep } from "#runtime/execution/prompt-tool.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { observedMessage, sessionResult, stopToolOutcome } from "#runtime/execution/response.ts"
 import { atRuntimeCap, stopReason } from "#runtime/execution/stop-rules.ts"
@@ -40,6 +40,21 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
+const USAGE_KNOWN_KEYS = new Set([
+  "promptTokens",
+  "completionTokens",
+  "totalTokens",
+  "reasoningTokens",
+  "cachedTokens",
+  "cost",
+  "provider",
+  "pricing",
+])
+const PRICING_KNOWN_KEYS = new Set(["inputPerMillion", "cachedInputPerMillion", "outputPerMillion"])
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value) && isPlain(value)
+
 export type ExecutionEvent =
   | { readonly type: "trace"; readonly entry: TraceEntry }
   | { readonly type: "message"; readonly message: Message; readonly handlerOutput?: boolean }
@@ -53,7 +68,10 @@ export interface ToolScope<T extends AutomatedSide = AutomatedSide> {
 
 export interface SideScope extends ToolScope<PromptSideValue> {
   readonly view: HistoryView
-  readonly provider: CallContext["provider"]
+  // Rule 7: the primary model and its fallbacks in order, and the provider each one builds when it is tried.
+  readonly candidates: readonly PromptSideValue["model"][]
+  // The outer effect resolves the model's config, and the inner one yields the provider for each request.
+  readonly providerOf: (model: PromptSideValue["model"]) => Effect.Effect<CallContext["provider"], SetupError>
   readonly streamed: CallContext["streamed"]
 }
 
@@ -97,6 +115,8 @@ export interface ExecutionOptions {
   readonly turnCap?: number
   readonly stepCap?: number
   readonly provider?: LLMProviderInterface
+  readonly providerOptions?: Readonly<Record<string, unknown>>
+  readonly responseFormat?: ProviderRequest["responseFormat"]
   // The execution adds each secret value it resolves, so that a caller can redact what it prints.
   readonly secrets?: Set<string>
   readonly observe?: (event: ExecutionEvent) => Effect.Effect<void>
@@ -149,23 +169,102 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
         : event,
     ) ?? Effect.void
   // Only the text a tool, a provider, or a model wrote is redacted, never a field that the runtime reads back.
-  const redactError = <E extends { readonly message: string; readonly upstream?: string }>(error: E): E => ({
+  const redactError = <E extends { readonly message: string; readonly origin?: string; readonly upstream?: string }>(
+    error: E,
+  ): E => ({
     ...error,
     message: redact(error.message),
+    ...(error.origin === undefined ? {} : { origin: redact(error.origin) }),
     ...(error.upstream === undefined ? {} : { upstream: redact(error.upstream) }),
   })
   // A log keeps no secret in its keys either, and data that cannot be walked is left out.
-  const redactLog = (data: Record<string, unknown>) => {
+  const redactLog = (data: object): Record<string, unknown> | null => {
     try {
       const encoded = toJson(data)
       if (typeof encoded !== "string") {
         return null
       }
-      const plain: Record<string, unknown> = JSON.parse(encoded)
-      return mapStrings(plain, redact, redact)
+      const plain: unknown = JSON.parse(encoded)
+      return Predicate.isObject(plain) ? mapStrings(plain, redact, redact) : null
     } catch {
       return null
     }
+  }
+  const numeric = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined
+  const copyExtraFields = (target: object, data: object, skip: ReadonlySet<string>) => {
+    const extras: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(data)) {
+      if (!skip.has(key)) {
+        Object.defineProperty(extras, key, {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
+    }
+    const redacted = redactLog(extras)
+    if (redacted === null) {
+      return
+    }
+    for (const [key, value] of Object.entries(redacted)) {
+      if (!skip.has(key)) {
+        Object.defineProperty(target, key, {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
+    }
+  }
+  const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
+    let pricing: NonNullable<ModelCall["usage"]>["pricing"]
+    if (isPlainRecord(usage.pricing)) {
+      const target: NonNullable<ModelCall["usage"]>["pricing"] = {}
+      copyExtraFields(target, usage.pricing, PRICING_KNOWN_KEYS)
+      const input = numeric(usage.pricing.inputPerMillion)
+      if (input !== undefined) {
+        target.inputPerMillion = input
+      }
+      const cached = numeric(usage.pricing.cachedInputPerMillion)
+      if (cached !== undefined) {
+        target.cachedInputPerMillion = cached
+      }
+      const output = numeric(usage.pricing.outputPerMillion)
+      if (output !== undefined) {
+        target.outputPerMillion = output
+      }
+      pricing = target
+    }
+    const out: NonNullable<ModelCall["usage"]> = {
+      promptTokens: numeric(usage.promptTokens) ?? 0,
+      completionTokens: numeric(usage.completionTokens) ?? 0,
+      totalTokens: numeric(usage.totalTokens) ?? 0,
+    }
+    if (isPlainRecord(usage)) {
+      copyExtraFields(out, usage, USAGE_KNOWN_KEYS)
+    }
+    const reasoning = numeric(usage.reasoningTokens)
+    if (reasoning !== undefined) {
+      out.reasoningTokens = reasoning
+    }
+    const cached = numeric(usage.cachedTokens)
+    if (cached !== undefined) {
+      out.cachedTokens = cached
+    }
+    const cost = numeric(usage.cost)
+    if (cost !== undefined) {
+      out.cost = cost
+    }
+    if (typeof usage.provider === "string") {
+      out.provider = redact(usage.provider)
+    }
+    if (pricing !== undefined) {
+      out.pricing = pricing
+    }
+    return out
   }
   const counter = { step: 0, inFlight: 0 }
 
@@ -184,7 +283,10 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
         ? []
         : modelCalls.map((call) => ({
             ...call,
+            model: redact(call.model),
+            ...(call.usage === undefined ? {} : { usage: redactUsage(call.usage) }),
             ...(call.error === undefined ? {} : { error: redactError(call.error) }),
+            ...(call.rejected === undefined ? {} : { rejected: redact(call.rejected) }),
             ...(call.metadataError === undefined ? {} : { metadataError: redact(call.metadataError) }),
             ...(Predicate.isNullish(call.metadata) ? {} : { metadata: redactLog(call.metadata) }),
           }))
