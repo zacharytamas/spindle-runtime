@@ -822,6 +822,21 @@ describe("model call store", () => {
 
   it.effect("does not restore raw provider text from malformed numeric usage or pricing fields in RunOutcome", () => {
     const usageSecret = "malformed-usage-pricing-secret-9"
+    const malformedUsage = {
+      promptTokens: usageSecret,
+      completionTokens: 2,
+      totalTokens: 6,
+      reasoningTokens: "unavailable",
+      cachedTokens: usageSecret,
+      cost: "unavailable",
+      note: usageSecret,
+      pricing: {
+        inputPerMillion: "unavailable",
+        cachedInputPerMillion: usageSecret,
+        outputPerMillion: 5,
+        currency: usageSecret,
+      },
+    } as unknown as ProviderUsage
     const provider = new ScriptedProvider([
       {
         chunks: [
@@ -829,15 +844,7 @@ describe("model call store", () => {
           {
             type: "finish",
             finishReason: "stop",
-            usage: {
-              promptTokens: usageSecret as unknown as number,
-              completionTokens: 2,
-              totalTokens: 6,
-              pricing: {
-                inputPerMillion: usageSecret as unknown as number,
-                outputPerMillion: 5,
-              },
-            },
+            usage: malformedUsage,
           },
         ],
       },
@@ -847,10 +854,24 @@ describe("model call store", () => {
       const { outcome } = yield* sendMessage(id, "go", { retries: 0, secrets: new Set([usageSecret]) })
       expect(outcome?.status).toBe("idle")
       expect(JSON.stringify(outcome)).not.toContain(usageSecret)
+      expect(JSON.stringify(outcome)).not.toContain("unavailable")
       const [call] = outcome?.modelCalls ?? []
-      expect.assert(call)
-      expect(call.usage?.promptTokens).toBe(0)
-      expect(call.usage?.pricing).toMatchObject({ inputPerMillion: "[redacted]", outputPerMillion: 5 })
+      expect.assert(call?.usage)
+      expect(call.usage).toEqual({
+        promptTokens: 0,
+        completionTokens: 2,
+        totalTokens: 6,
+        note: "[redacted]",
+        pricing: { outputPerMillion: 5, currency: "[redacted]" },
+      })
+      expect(Object.keys(call.usage).toSorted()).toEqual([
+        "completionTokens",
+        "note",
+        "pricing",
+        "promptTokens",
+        "totalTokens",
+      ])
+      expect(Object.keys(call.usage.pricing ?? {}).toSorted()).toEqual(["currency", "outputPerMillion"])
     }).pipe(Effect.provide(makeLayer({ provider })))
   })
 })

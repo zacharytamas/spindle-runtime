@@ -377,7 +377,7 @@ interface NonAttachmentPartMeta {
 }
 
 interface NonAttachmentMessageEntry {
-  readonly contextCounts: Map<string, number> | undefined
+  readonly contextCounts: Map<string, number>
   readonly counts: Map<string, number>
 }
 
@@ -484,10 +484,8 @@ const buildAttachmentState = (current: readonly RequestMessage[]): AttachmentSta
       bucket.total = total
       indexBucket(byContextAndImage, bucket)
       messageBucket.set(msgOrigin, bucket)
-      if (nonAttachImageKeys.size > 0) {
-        nonAttachmentByMessage.set(msgOrigin, { contextCounts: undefined, counts: nonAttachImageKeys })
-      }
-    } else if (nonAttachImageKeys.size > 0) {
+    }
+    if (nonAttachImageKeys.size > 0) {
       let contextCounts = nonAttachmentByContext.get(contextKey)
       if (contextCounts === undefined) {
         contextCounts = new Map()
@@ -527,7 +525,9 @@ const pickContextBucket = (
   byImage: ReadonlyMap<string, BucketQueue>,
   msgIndex: number,
   isHandled: (msgIndex: number, partIndex: number) => boolean,
+  ctxCounts: ReadonlyMap<string, number> | undefined,
 ) => {
+  let fallback: AttachmentBucket | undefined
   for (const [partIndex, part] of matContent.entries()) {
     if (isHandled(msgIndex, partIndex)) {
       continue
@@ -538,11 +538,15 @@ const pickContextBucket = (
       continue
     }
     const bucket = nextBucket(queue, key)
-    if (bucket !== undefined) {
+    if (bucket === undefined) {
+      continue
+    }
+    if ((ctxCounts?.get(key) ?? 0) === 0) {
       return bucket
     }
+    fallback ??= bucket
   }
-  return undefined
+  return fallback
 }
 
 const consumeBucket = (
@@ -584,6 +588,29 @@ const protectMessageNonAttachments = (
   }
 }
 
+const protectKnownMessageNonAttachments = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  state: AttachmentState,
+  isHandled: (msgIndex: number, partIndex: number) => boolean,
+  protectOnly: (msgIndex: number, partIndex: number) => void,
+) => {
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    if (
+      !Predicate.isObject(matItem) ||
+      (matItem.role !== "user" && matItem.role !== "tool") ||
+      !Array.isArray(matItem.content)
+    ) {
+      continue
+    }
+    const origItem = ownValue(returned, msgIndex)
+    const msgEntry = Predicate.isObject(origItem) ? state.nonAttachmentByMessage.get(originOf(origItem)) : undefined
+    if (msgEntry !== undefined) {
+      protectMessageNonAttachments(msgIndex, matItem.content, msgEntry, isHandled, protectOnly)
+    }
+  }
+}
+
 const matchByMessageIdentity = (
   returned: unknown,
   materialized: readonly unknown[],
@@ -608,7 +635,6 @@ const matchByMessageContext = (
   materialized: readonly unknown[],
   state: AttachmentState,
   isHandled: (msgIndex: number, partIndex: number) => boolean,
-  protectOnly: (msgIndex: number, partIndex: number) => void,
   mark: (msgIndex: number, partIndex: number, key: string | undefined, bucket?: AttachmentBucket) => void,
 ) => {
   for (const [msgIndex, matItem] of materialized.entries()) {
@@ -624,15 +650,16 @@ const matchByMessageContext = (
     if (msgOrigin !== undefined && state.messageBucket.has(msgOrigin)) {
       continue
     }
-    const byImage = state.byContextAndImage.get(messageContextKey(matItem))
+    const contextKey = messageContextKey(matItem)
+    const byImage = state.byContextAndImage.get(contextKey)
     if (byImage === undefined) {
       continue
     }
-    const msgEntry = msgOrigin === undefined ? undefined : state.nonAttachmentByMessage.get(msgOrigin)
-    if (msgEntry !== undefined) {
-      protectMessageNonAttachments(msgIndex, matItem.content, msgEntry, isHandled, protectOnly)
-    }
-    const bucket = pickContextBucket(matItem.content, byImage, msgIndex, isHandled)
+    const ctxCounts =
+      msgOrigin !== undefined && state.knownMessages.has(msgOrigin)
+        ? undefined
+        : state.nonAttachmentByContext.get(contextKey)
+    const bucket = pickContextBucket(matItem.content, byImage, msgIndex, isHandled, ctxCounts)
     if (bucket !== undefined) {
       consumeBucket(msgIndex, matItem.content, bucket, state, isHandled, mark)
     }
@@ -679,7 +706,6 @@ const addIndex = (slots: (Set<number> | undefined)[], msgIndex: number, partInde
 const matchRemainingParts = (
   msgIndex: number,
   content: readonly unknown[],
-  msgEntry: NonAttachmentMessageEntry | undefined,
   ctxCounts: Map<string, number> | undefined,
   state: AttachmentState,
   isHandled: (msgIndex: number, partIndex: number) => boolean,
@@ -692,12 +718,6 @@ const matchRemainingParts = (
     }
     const key = imageKey(matPart)
     if (key === undefined) {
-      continue
-    }
-    if (msgEntry !== undefined && (msgEntry.counts.get(key) ?? 0) > 0) {
-      decrement(msgEntry.counts, key)
-      decrement(msgEntry.contextCounts, key)
-      protectOnly(msgIndex, partIndex)
       continue
     }
     if (ctxCounts !== undefined && (ctxCounts.get(key) ?? 0) > 0) {
@@ -729,12 +749,11 @@ const matchRemainingAttachments = (
     }
     const origItem = ownValue(returned, msgIndex)
     const isKnown = Predicate.isObject(origItem) && state.knownMessages.has(originOf(origItem))
-    const msgEntry = isKnown ? state.nonAttachmentByMessage.get(originOf(origItem)) : undefined
     const ctxCounts =
       !isKnown && state.nonAttachmentByContext.size > 0
         ? state.nonAttachmentByContext.get(messageContextKey(matItem))
         : undefined
-    matchRemainingParts(msgIndex, matItem.content, msgEntry, ctxCounts, state, isHandled, protectOnly, mark)
+    matchRemainingParts(msgIndex, matItem.content, ctxCounts, state, isHandled, protectOnly, mark)
   }
 }
 
@@ -794,10 +813,12 @@ const capturedAttachments = (
       decrement(msgEntry?.contextCounts, meta.key)
     }
   })
+  // Pass 1.1: reserve surviving known messages' preview parts before any context matching runs.
+  protectKnownMessageNonAttachments(returned, materialized, state, isHandled, protectOnly)
   // Pass 1.25: match surviving message objects before falling back to cloned context.
   matchByMessageIdentity(returned, materialized, state, isHandled, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
-  matchByMessageContext(returned, materialized, state, isHandled, protectOnly, mark)
+  matchByMessageContext(returned, materialized, state, isHandled, mark)
   // Pass 2: match copied attachment parts by image payload, protecting individual preview parts rather than whole rows.
   matchRemainingAttachments(returned, materialized, state, isHandled, protectOnly, mark)
   return attachmentsByMsg

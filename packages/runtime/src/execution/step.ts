@@ -40,6 +40,18 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 
+const USAGE_KNOWN_KEYS = new Set([
+  "promptTokens",
+  "completionTokens",
+  "totalTokens",
+  "reasoningTokens",
+  "cachedTokens",
+  "cost",
+  "provider",
+  "pricing",
+])
+const PRICING_KNOWN_KEYS = new Set(["inputPerMillion", "cachedInputPerMillion", "outputPerMillion"])
+
 export type ExecutionEvent =
   | { readonly type: "trace"; readonly entry: TraceEntry }
   | { readonly type: "message"; readonly message: Message; readonly handlerOutput?: boolean }
@@ -177,24 +189,38 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
   }
   const numeric = (value: unknown): number | undefined =>
     typeof value === "number" && Number.isFinite(value) ? value : undefined
-  const copyFields = (target: object, source: Record<string, unknown> | null) => {
-    if (source === null) {
+  const copyExtraFields = (target: object, data: object, skip: ReadonlySet<string>) => {
+    const extras: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(data)) {
+      if (!skip.has(key)) {
+        Object.defineProperty(extras, key, {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
+    }
+    const redacted = redactLog(extras)
+    if (redacted === null) {
       return
     }
-    for (const key of Object.keys(source)) {
-      Object.defineProperty(target, key, {
-        value: source[key],
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
+    for (const [key, value] of Object.entries(redacted)) {
+      if (!skip.has(key)) {
+        Object.defineProperty(target, key, {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
     }
   }
   const redactUsage = (usage: NonNullable<ModelCall["usage"]>): NonNullable<ModelCall["usage"]> => {
     let pricing: NonNullable<ModelCall["usage"]>["pricing"]
-    if (Predicate.isObject(usage.pricing)) {
+    if (Predicate.isObject(usage.pricing) && !Array.isArray(usage.pricing)) {
       const target: NonNullable<ModelCall["usage"]>["pricing"] = {}
-      copyFields(target, redactLog(usage.pricing))
+      copyExtraFields(target, usage.pricing, PRICING_KNOWN_KEYS)
       const input = numeric(usage.pricing.inputPerMillion)
       if (input !== undefined) {
         target.inputPerMillion = input
@@ -214,10 +240,7 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
       completionTokens: numeric(usage.completionTokens) ?? 0,
       totalTokens: numeric(usage.totalTokens) ?? 0,
     }
-    copyFields(out, redactLog(usage))
-    out.promptTokens = numeric(usage.promptTokens) ?? 0
-    out.completionTokens = numeric(usage.completionTokens) ?? 0
-    out.totalTokens = numeric(usage.totalTokens) ?? 0
+    copyExtraFields(out, usage, USAGE_KNOWN_KEYS)
     const reasoning = numeric(usage.reasoningTokens)
     if (reasoning !== undefined) {
       out.reasoningTokens = reasoning
