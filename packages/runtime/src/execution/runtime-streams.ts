@@ -225,12 +225,14 @@ interface Outcome {
 
 interface Sides {
   read?: ReadableStreamDefaultController<Uint8Array>
-  write?: WritableStreamDefaultController
+  write?: WritableStreamDefaultController | undefined
   outcome?: Outcome
   readDone?: true
   writeDone?: true
   // The caller's read in flight. The host's EOF closes the readable after it, so the chunk it carries arrives first.
   reading: Promise<void>
+  // The write or close in flight on the host. The stream leaves its registry only once that settles.
+  writing: Promise<void>
 }
 
 // Fix round 1, finding 6: a reader taken before getWriter throws is released, so the host's readable can be cancelled.
@@ -251,7 +253,7 @@ const lock = (hosted: RuntimeStreamHostStream) => {
 const settlement = (hosted: RuntimeStreamHostStream, ended: () => void) => {
   const { reader, writer } = lock(hosted)
   const closed = Promise.withResolvers<Outcome>()
-  const sides: Sides = { reading: Promise.resolve() }
+  const sides: Sides = { reading: Promise.resolve(), writing: Promise.resolve() }
   const settle = (outcome: Outcome) => {
     sides.outcome = outcome
     closed.resolve(outcome)
@@ -339,35 +341,53 @@ const readableOf = (link: Settlement) =>
   )
 
 // Writes reach the host one at a time, in order. close() half-closes: the host's writable closes and the readable keeps
-// delivering.
-const writableOf = ({ writer, sides, fail, finish }: Settlement) =>
-  new WritableStream<Uint8Array>({
+// delivering. Fix round 1, finding 4: an abort settles the stream at once, even while a write or the half-close waits on
+// the host, and a write or close that the host finishes after the stream failed fails too.
+const writableOf = ({ writer, sides, fail, finish }: Settlement) => {
+  const onHost = (operation: () => Promise<void>, failed: string) => {
+    const run = async () => {
+      try {
+        await operation()
+      } catch (error) {
+        fail(error, failed)
+        throw error
+      }
+      if (sides.outcome !== undefined) {
+        throw new Error(sides.outcome.error)
+      }
+    }
+    sides.writing = run()
+    return sides.writing
+  }
+  return new WritableStream<Uint8Array>({
     start: (controller) => {
       sides.write = controller
+      // Node's and Bun's controllers have the abort signal that their types omit. It aborts as abort() is called. The
+      // abort errors the wrapper itself, and Node fails an assertion when the controller is errored inside it.
+      const signal: unknown = Reflect.get(controller, "signal")
+      const aborted = () => {
+        sides.write = undefined
+        fail(signal instanceof AbortSignal ? signal.reason : undefined, "The writable side was aborted")
+      }
+      if (signal instanceof AbortSignal) {
+        signal.addEventListener("abort", aborted, { once: true })
+      }
     },
-    write: async (chunk) => {
-      try {
+    write: (chunk) =>
+      onHost(async () => {
         if (!(chunk instanceof Uint8Array)) {
           throw new TypeError("A runtime stream's writable takes Uint8Array chunks")
         }
         await writer.write(chunk)
-      } catch (error) {
-        fail(error, "A write to the execution host failed")
-        throw error
-      }
-    },
+      }, "A write to the execution host failed"),
     close: async () => {
-      try {
-        await writer.close()
-      } catch (error) {
-        fail(error, "The execution host's writable failed to close")
-        throw error
-      }
+      await onHost(() => writer.close(), "The execution host's writable failed to close")
       sides.writeDone = true
       finish()
     },
     abort: (reason) => fail(reason, "The writable side was aborted"),
   })
+}
 
 const listen = (hosted: RuntimeStreamHostStream, close: (reason: string) => void) => {
   const unsubscribe = hosted.onDisconnect?.((reason) => close(reasonOf(reason, "The execution host disconnected")))
@@ -375,7 +395,8 @@ const listen = (hosted: RuntimeStreamHostStream, close: (reason: string) => void
 }
 
 // Rule 23: an open stream is tracked under its thread, linked to its owner, and listens for its host's disconnect until
-// it settles. Each of those ends it at once.
+// it settles. Each of those ends it at once. Fix round 1, finding 4: it stays tracked until the host's write or close in
+// flight settles, so a deletion or shutdown waits for it.
 const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted: RuntimeStreamHostStream) => {
   const cleanups: (() => void)[] = []
   let settled = false
@@ -399,7 +420,8 @@ const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted:
       cleanups.push(cleanup)
     }
   }
-  add(registry.track(owner.threadId, close))
+  const release = registry.track(owner.threadId, close)
+  add(() => link.sides.writing.then(release, release))
   add(linkOwner(owner, close))
   try {
     add(listen(hosted, close))

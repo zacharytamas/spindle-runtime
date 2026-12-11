@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { vi } from "vitest"
+import { gate, sleep } from "#conformance/scenarios/harness.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { atRest } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -10,6 +11,7 @@ import {
   configured,
   connect,
   peer,
+  removeThread,
   settledSoon,
   streamRuntime,
 } from "#runtime/test/execution/runtime-stream-fixtures.ts"
@@ -102,6 +104,88 @@ describe("runtime stream host events", () => {
     await stream.writable.close()
     await expect(settledSoon(stream.closed)).resolves.toEqual({ ok: true })
     await expect(settledSoon(reader.closed)).resolves.toBeUndefined()
+  })
+})
+
+describe("runtime stream aborts and writes in flight", () => {
+  it("settles at once on an abort during a blocked write and fails that write", async ({ onTestFinished }) => {
+    const entered = gate()
+    const release = gate()
+    const remote = peer({
+      write: async () => {
+        entered.release()
+        await release.opened
+      },
+    })
+    const rt = streamRuntime(remote.host)
+    onTestFinished(() => rt.dispose())
+    const stream = await connect(await rt.runPromise(freshState))
+    const writer = stream.writable.getWriter()
+    const written = writer.write(Uint8Array.of(1)).then(
+      () => "fulfilled",
+      () => "rejected",
+    )
+    await entered.opened
+    const aborting = writer.abort("stop")
+    await expect(settledSoon(stream.closed)).resolves.toEqual({ ok: false, error: "stop" })
+    release.release()
+    await expect(written).resolves.toBe("rejected")
+    await aborting
+  })
+
+  it("never settles ok when the half-close after remote EOF is aborted", async ({ onTestFinished }) => {
+    const entered = gate()
+    const release = gate()
+    const remote = peer({
+      close: async () => {
+        entered.release()
+        await release.opened
+      },
+    })
+    const rt = streamRuntime(remote.host)
+    onTestFinished(() => rt.dispose())
+    const stream = await connect(await rt.runPromise(freshState))
+    ;(await remote.source).close()
+    await expect(stream.readable.getReader().read()).resolves.toMatchObject({ done: true })
+    const writer = stream.writable.getWriter()
+    const closing = writer.close()
+    await entered.opened
+    const aborting = writer.abort("stop")
+    await expect(settledSoon(stream.closed)).resolves.toEqual({ ok: false, error: "stop" })
+    release.release()
+    const [closed] = await Promise.allSettled([closing, aborting])
+    expect(closed.status).toBe("rejected")
+    await expect(stream.closed).resolves.toEqual({ ok: false, error: "stop" })
+  })
+
+  it("holds a deletion until the host's write in flight settles", async ({ onTestFinished }) => {
+    const entered = gate()
+    const release = gate()
+    const remote = peer({
+      write: async () => {
+        entered.release()
+        await release.opened
+      },
+    })
+    const rt = streamRuntime(remote.host)
+    onTestFinished(() => rt.dispose())
+    const state = await rt.runPromise(freshState)
+    const stream = await connect(state)
+    const writer = stream.writable.getWriter()
+    const written = writer.write(Uint8Array.of(42)).then(
+      () => "fulfilled",
+      () => "rejected",
+    )
+    await entered.opened
+    const deletion = rt.runPromise(removeThread(state.threadId))
+    try {
+      await expect(settledSoon(stream.closed)).resolves.toMatchObject({ ok: false })
+      await expect(Promise.race([deletion, sleep(50).then(() => "waiting")])).resolves.toBe("waiting")
+    } finally {
+      release.release()
+    }
+    await expect(deletion).resolves.toEqual([state.threadId])
+    await expect(written).resolves.toBe("rejected")
   })
 })
 
