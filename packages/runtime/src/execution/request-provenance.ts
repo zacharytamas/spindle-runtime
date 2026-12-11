@@ -1,6 +1,5 @@
 import type { ContentPart, Message, ModelDefinition, ProviderMessage } from "@standardagents/spec"
 import { Predicate } from "effect"
-import { canonicalJson, captureAttachments, ownValue } from "#runtime/execution/attachment-provenance.ts"
 import type { AssembledMessage, RequestMessage } from "#runtime/execution/llm-history.ts"
 import type { Loaded } from "#runtime/execution/turn.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -19,13 +18,25 @@ const sameSource = (stored: unknown, model: Model) =>
 export const acceptsDetailsOf = (candidates: readonly Model[]) => (message: Message) =>
   someIndex(candidates, (model) => sameSource(message.metadata?.reasoning_source, model))
 
-// Rule 7: WeakMap/WeakSet provenance carried across hook clones and redaction without relying on content hashes.
+// Rule 7: WeakMap/WeakSet provenance carried across hook clones and redaction, with an exact-key fallback for clones.
 const AMBIGUOUS = Symbol("ambiguous reasoning source")
 const UNTRACKED = Symbol("untracked reasoning source")
 const detailSources = new WeakMap<object, unknown>()
 const attachmentParts = new WeakSet<object>()
 const liftedUserMessages = new WeakSet<object>()
 const liftedLabels = new WeakSet<object>()
+const clonedMessages = new WeakMap<object, object>()
+const originOf = (item: object): object => clonedMessages.get(item) ?? item
+const clonedParts = new WeakMap<object, object>()
+const partOriginOf = (part: object): object => clonedParts.get(part) ?? part
+
+const ownValue = (target: unknown, key: string | number): unknown => {
+  if (typeof target !== "object" || target === null) {
+    return undefined
+  }
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  return desc !== undefined && "value" in desc ? desc.value : undefined
+}
 
 const setReasoningElements = (details: object, source: unknown) => {
   if (!Array.isArray(details) || details.length === 0) {
@@ -89,7 +100,7 @@ export const carryLiftedMessage = <A extends object>(from: object, to: A): A => 
 export const markLiftedLabel = <A extends object>(part: A): A => markIn(liftedLabels, part)
 export const carryLiftedLabel = <A extends object>(from: object, to: A): A => carryIn(liftedLabels, from, to)
 
-const sourceKey = (source: unknown) => {
+const sourceKey = (source: unknown): string => {
   if (source === AMBIGUOUS) {
     return "__AMBIGUOUS__"
   }
@@ -97,7 +108,7 @@ const sourceKey = (source: unknown) => {
     return "__UNTRACKED__"
   }
   try {
-    return canonicalJson(source) ?? ""
+    return Predicate.isObject(source) ? JSON.stringify([source.definition ?? null, source.model ?? null]) : ""
   } catch {
     return ""
   }
@@ -141,7 +152,7 @@ const sourceOfDetails = (details: unknown): unknown => {
   return combineElementSources(details.map((item) => (Predicate.isObject(item) ? detailSources.get(item) : undefined)))
 }
 
-const detailsSignature = (details: unknown) => {
+const detailsSignature = (details: unknown): string | undefined => {
   if (!Predicate.isObject(details)) {
     return undefined
   }
@@ -186,11 +197,6 @@ export const tagLLMMessage = (from: AssembledMessage, to: RequestMessage): Reque
   return to
 }
 
-const clonedMessages = new WeakMap<object, object>()
-const originOf = (item: object): object => clonedMessages.get(item) ?? item
-const clonedParts = new WeakMap<object, object>()
-const partOriginOf = (part: object): object => clonedParts.get(part) ?? part
-
 export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]): RequestMessage[] => {
   const cloned = structuredClone(messages) as RequestMessage[]
   for (const [index, source] of messages.entries()) {
@@ -209,185 +215,159 @@ export const cloneHistoryWithProvenance = (messages: readonly RequestMessage[]):
   return cloned
 }
 
-const defineOwnData = (target: object, key: string | number, value: unknown) => {
-  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+const hasImageParts = (
+  item: unknown,
+): item is { readonly role: "user" | "tool"; readonly content: readonly unknown[] } =>
+  Predicate.isObject(item) && (item.role === "user" || item.role === "tool") && Array.isArray(item.content)
+
+const imagePartKey = (part: unknown): string | undefined => {
+  if (!Predicate.isObject(part)) {
+    return undefined
+  }
+  if (part.type === "image" && typeof part.mediaType === "string" && typeof part.data === "string") {
+    const detail = typeof part.detail === "string" ? part.detail : null
+    return JSON.stringify(["image", part.mediaType, part.data, detail])
+  }
+  if (part.type === "image_url" && Predicate.isObject(part.image_url) && typeof part.image_url.url === "string") {
+    const detail = typeof part.image_url.detail === "string" ? part.image_url.detail : null
+    return JSON.stringify(["image_url", part.image_url.url, detail])
+  }
+  return undefined
 }
 
-const isSnapshotRecord = (value: unknown): value is Record<string, unknown> => {
-  if (!Predicate.isObject(value)) {
+const debitKey = (remaining: Map<string, number>, key: string | undefined): boolean => {
+  if (key === undefined) {
     return false
   }
-  const proto: unknown = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null || Object.prototype.toString.call(value) === "[object Object]"
-}
-
-const makeSnapshotTarget = (source: object): object => {
-  if (!Array.isArray(source)) {
-    return {}
+  const count = remaining.get(key) ?? 0
+  if (count <= 0) {
+    return false
   }
-  const copy: unknown[] = []
-  copy.length = source.length
-  return copy
+  if (count === 1) {
+    remaining.delete(key)
+  } else {
+    remaining.set(key, count - 1)
+  }
+  return true
 }
 
-type SnapshotFrame =
-  | {
-      readonly kind: "object"
-      readonly source: object
-      readonly target: object
-      readonly keys: readonly string[]
-      index: number
+const indexCurrentAttachments = (current: readonly RequestMessage[]) => {
+  const remaining = new Map<string, number>()
+  const origKeyByPart = new WeakMap<object, string>()
+  for (const message of current) {
+    if (!hasImageParts(message)) {
+      continue
     }
-  | {
-      readonly kind: "map"
-      readonly target: Map<unknown, unknown>
-      readonly entries: Iterator<[unknown, unknown]>
-      pending?: { readonly key: unknown; readonly rawValue: unknown } | undefined
+    for (const part of message.content) {
+      if (!Predicate.isObject(part) || !attachmentParts.has(part)) {
+        continue
+      }
+      const key = imagePartKey(part)
+      if (key !== undefined) {
+        remaining.set(key, (remaining.get(key) ?? 0) + 1)
+        origKeyByPart.set(partOriginOf(part), key)
+      }
     }
-  | { readonly kind: "set"; readonly target: Set<unknown>; readonly values: Iterator<unknown> }
-
-interface SnapshotState {
-  readonly seen: Map<object, object>
-  readonly buffers: Map<ArrayBufferLike, ArrayBufferLike>
-  readonly stack: SnapshotFrame[]
+  }
+  return { remaining, origKeyByPart }
 }
 
-const cloneTypedView = (view: ArrayBufferView, buffers: Map<ArrayBufferLike, ArrayBufferLike>): ArrayBufferView => {
-  if (!(view.buffer instanceof ArrayBuffer)) {
-    return structuredClone(view)
+const markAttachmentIndex = (byMsg: (Set<number> | undefined)[], msgIndex: number, partIndex: number) => {
+  let set = byMsg[msgIndex]
+  if (set === undefined) {
+    set = new Set()
+    byMsg[msgIndex] = set
   }
-  const existing = buffers.get(view.buffer)
-  const sample = structuredClone(view)
-  if (existing === undefined) {
-    buffers.set(view.buffer, sample.buffer)
-    return sample
-  }
-  const ctor: unknown = Object.getPrototypeOf(sample)?.constructor
-  if (typeof ctor !== "function") {
-    return sample
-  }
-  if (sample instanceof DataView) {
-    return Reflect.construct(ctor, [existing, view.byteOffset, view.byteLength])
-  }
-  const bpe =
-    "BYTES_PER_ELEMENT" in sample && typeof sample.BYTES_PER_ELEMENT === "number" ? sample.BYTES_PER_ELEMENT : 1
-  return Reflect.construct(ctor, [existing, view.byteOffset, view.byteLength / bpe])
+  set.add(partIndex)
 }
 
-const cloneBuiltInLeaf = (value: object, buffers: Map<ArrayBufferLike, ArrayBufferLike>): object | undefined => {
-  if (value instanceof Date || value instanceof RegExp) {
-    return structuredClone(value)
-  }
-  if (value instanceof ArrayBuffer) {
-    const existing = buffers.get(value)
-    if (existing !== undefined) {
-      return existing
-    }
-    const copy = structuredClone(value)
-    buffers.set(value, copy)
-    return copy
-  }
-  return ArrayBuffer.isView(value) ? cloneTypedView(value, buffers) : undefined
-}
-
-const snapshotChild = (value: unknown, state: SnapshotState): unknown => {
-  if (typeof value !== "object" || value === null) {
-    return value
-  }
-  if (state.seen.has(value)) {
-    return state.seen.get(value)
-  }
-  if (value instanceof Map) {
-    const target = new Map()
-    state.seen.set(value, target)
-    state.stack.push({ kind: "map", target, entries: value.entries() })
-    return target
-  }
-  if (value instanceof Set) {
-    const target = new Set()
-    state.seen.set(value, target)
-    state.stack.push({ kind: "set", target, values: value.values() })
-    return target
-  }
-  if (Array.isArray(value) || isSnapshotRecord(value)) {
-    const next = makeSnapshotTarget(value)
-    state.seen.set(value, next)
-    clonedMessages.set(next, originOf(value))
-    carryAttachmentPart(value, next)
-    clonedParts.set(next, partOriginOf(value))
-    if (detailSources.has(value)) {
-      detailSources.set(next, detailSources.get(value))
-    }
-    state.stack.push({ kind: "object", source: value, target: next, keys: Object.keys(value), index: 0 })
-    return next
-  }
-  const builtIn = cloneBuiltInLeaf(value, state.buffers)
-  if (builtIn !== undefined) {
-    state.seen.set(value, builtIn)
-    return builtIn
-  }
-  return value
-}
-
-const stepObjectFrame = (frame: Extract<SnapshotFrame, { readonly kind: "object" }>, state: SnapshotState) => {
-  if (frame.index >= frame.keys.length) {
-    state.stack.pop()
+const matchIdentityRow = (
+  origContent: unknown,
+  matLength: number,
+  msgIndex: number,
+  byMsg: (Set<number> | undefined)[],
+  remaining: Map<string, number>,
+  origKeyByPart: WeakMap<object, string>,
+) => {
+  if (!Array.isArray(origContent)) {
     return
   }
-  const key = frame.keys[frame.index]
-  frame.index += 1
-  if (key !== undefined && Object.prototype.propertyIsEnumerable.call(frame.source, key)) {
-    defineOwnData(frame.target, key, snapshotChild(Reflect.get(frame.source, key, frame.source), state))
-  }
-}
-
-const stepMapFrame = (frame: Extract<SnapshotFrame, { readonly kind: "map" }>, state: SnapshotState) => {
-  if (frame.pending !== undefined) {
-    const { key, rawValue } = frame.pending
-    frame.pending = undefined
-    frame.target.set(key, snapshotChild(rawValue, state))
-    return
-  }
-  const next = frame.entries.next()
-  if (next.done) {
-    state.stack.pop()
-    return
-  }
-  const [rawKey, rawValue] = next.value
-  frame.pending = { key: snapshotChild(rawKey, state), rawValue }
-}
-
-const stepSetFrame = (frame: Extract<SnapshotFrame, { readonly kind: "set" }>, state: SnapshotState) => {
-  const next = frame.values.next()
-  if (next.done) {
-    state.stack.pop()
-    return
-  }
-  frame.target.add(snapshotChild(next.value, state))
-}
-
-export const snapshotHistoryForClone = (returned: readonly unknown[]): unknown[] => {
-  const root: unknown[] = []
-  root.length = returned.length
-  const state: SnapshotState = {
-    seen: new Map([[returned, root]]),
-    buffers: new Map(),
-    stack: [{ kind: "object", source: returned, target: root, keys: Object.keys(returned), index: 0 }],
-  }
-  while (state.stack.length > 0) {
-    const frame = state.stack.at(-1)
-    if (frame === undefined) {
-      break
-    }
-    if (frame.kind === "object") {
-      stepObjectFrame(frame, state)
-    } else if (frame.kind === "map") {
-      stepMapFrame(frame, state)
-    } else {
-      stepSetFrame(frame, state)
+  const limit = Math.min(origContent.length, matLength)
+  for (let partIndex = 0; partIndex < limit; partIndex += 1) {
+    const origPart = ownValue(origContent, partIndex)
+    if (Predicate.isObject(origPart) && attachmentParts.has(origPart)) {
+      markAttachmentIndex(byMsg, msgIndex, partIndex)
+      debitKey(remaining, origKeyByPart.get(partOriginOf(origPart)))
     }
   }
-  return root
+}
+
+const matchIdentityAttachments = (
+  returned: unknown,
+  materialized: readonly unknown[],
+  byMsg: (Set<number> | undefined)[],
+  remaining: Map<string, number>,
+  origKeyByPart: WeakMap<object, string>,
+) => {
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    if (!hasImageParts(matItem)) {
+      continue
+    }
+    matchIdentityRow(
+      ownValue(ownValue(returned, msgIndex), "content"),
+      matItem.content.length,
+      msgIndex,
+      byMsg,
+      remaining,
+      origKeyByPart,
+    )
+  }
+}
+
+const matchClonedRow = (
+  content: readonly unknown[],
+  msgIndex: number,
+  byMsg: (Set<number> | undefined)[],
+  remaining: Map<string, number>,
+) => {
+  const marked = byMsg[msgIndex]
+  for (const [partIndex, matPart] of content.entries()) {
+    if (!marked?.has(partIndex) && debitKey(remaining, imagePartKey(matPart))) {
+      markAttachmentIndex(byMsg, msgIndex, partIndex)
+      if (remaining.size === 0) {
+        return
+      }
+    }
+  }
+}
+
+const matchClonedAttachments = (
+  materialized: readonly unknown[],
+  byMsg: (Set<number> | undefined)[],
+  remaining: Map<string, number>,
+) => {
+  for (const [msgIndex, matItem] of materialized.entries()) {
+    if (remaining.size === 0) {
+      return
+    }
+    if (hasImageParts(matItem)) {
+      matchClonedRow(matItem.content, msgIndex, byMsg, remaining)
+    }
+  }
+}
+
+const captureAttachments = (
+  returned: unknown,
+  current: readonly RequestMessage[],
+  materialized: readonly unknown[],
+): (ReadonlySet<number> | undefined)[] => {
+  const { remaining, origKeyByPart } = indexCurrentAttachments(current)
+  const byMsg: (Set<number> | undefined)[] = Array.from({ length: materialized.length }, () => undefined)
+  matchIdentityAttachments(returned, materialized, byMsg, remaining, origKeyByPart)
+  if (remaining.size > 0) {
+    matchClonedAttachments(materialized, byMsg, remaining)
+  }
+  return byMsg
 }
 
 interface DetailsIndex {
@@ -399,11 +379,7 @@ interface DetailsIndex {
 
 const assistantRowSignature = (item: Record<string, unknown>): string | undefined => {
   try {
-    return canonicalJson({
-      content: item.content ?? null,
-      tool_calls: item.tool_calls ?? null,
-      reasoning_content: item.reasoning_content ?? null,
-    })
+    return JSON.stringify([item.content ?? null, item.tool_calls ?? null, item.reasoning_content ?? null])
   } catch {
     return undefined
   }
@@ -544,194 +520,58 @@ export const captureHistoryProvenance = (
     return undefined
   }
   const index = currentDetailsIndex(current)
-  const attachmentsByMsg = captureAttachments(returned, current, mat, {
-    isAttachment: (part) => attachmentParts.has(part),
-    originOf,
-    partOriginOf,
-  })
+  const attachmentsByMsg = captureAttachments(returned, current, mat)
   return mat.map((matItem, msgIndex): CapturedProvenance => ({
     ...capturedReasoning(ownValue(returned, msgIndex), matItem, index),
     attachments: attachmentsByMsg[msgIndex],
   }))
 }
 
-const reasoningTagKey = (source: unknown) => (source === undefined ? "__NONE__" : sourceKey(source))
-
-const noteTagConflict = <T>(seen: Map<object, T>, conflicts: Set<object>, target: object, tag: T) => {
-  if (!seen.has(target)) {
-    seen.set(target, tag)
-  } else if (seen.get(target) !== tag) {
-    conflicts.add(target)
-  }
-}
-
-interface ConflictScan {
-  readonly seenAttachments: Map<object, boolean>
-  readonly attachments: Set<object>
-  readonly seenReasoning: Map<object, string>
-  readonly reasoning: Set<object>
-}
-
-const scanTaggedItems = <T>(
-  items: readonly unknown[],
-  seen: Map<object, T>,
-  conflicts: Set<object>,
-  tagAt: (index: number) => T,
-) => {
-  for (const [index, item] of items.entries()) {
-    if (Predicate.isObject(item)) {
-      noteTagConflict(seen, conflicts, item, tagAt(index))
-    }
-  }
-}
-
-const scanMessageConflicts = (scan: ConflictScan, message: RequestMessage, entry: CapturedProvenance | undefined) => {
-  if ((message.role === "user" || message.role === "tool") && Array.isArray(message.content)) {
-    scanTaggedItems(message.content, scan.seenAttachments, scan.attachments, (i) => entry?.attachments?.has(i) === true)
-    return
-  }
-  if (message.role !== "assistant" || !Array.isArray(message.reasoning_details)) {
-    return
-  }
-  if (message.reasoning_details.length === 0) {
-    noteTagConflict(scan.seenReasoning, scan.reasoning, message.reasoning_details, reasoningTagKey(entry?.arraySource))
-    return
-  }
-  scanTaggedItems(message.reasoning_details, scan.seenReasoning, scan.reasoning, (i) =>
-    reasoningTagKey(entry?.elementSources?.[i]),
-  )
-}
-
-const collectRestoreConflicts = (
-  cloned: readonly RequestMessage[],
-  provenance: readonly CapturedProvenance[],
-): ConflictScan => {
-  const scan: ConflictScan = {
-    seenAttachments: new Map(),
-    attachments: new Set(),
-    seenReasoning: new Map(),
-    reasoning: new Set(),
-  }
-  for (const [index, message] of cloned.entries()) {
-    scanMessageConflicts(scan, message, provenance[index])
-  }
-  return scan
-}
-
-const dealiasArray = <A>(
-  items: readonly A[],
-  shouldTag: (index: number) => boolean,
-  conflicts: ReadonlySet<object>,
-  applyTag: (target: object, index: number) => void,
-): A[] | undefined => {
-  let changed = false
-  const next = items.map((item, index) => {
-    if (!Predicate.isObject(item) || !shouldTag(index)) {
-      return item
-    }
-    const target = conflicts.has(item) ? structuredClone(item) : item
-    if (target !== item) {
-      changed = true
-    }
-    applyTag(target, index)
-    return target
-  })
-  return changed ? next : undefined
-}
-
-const restoreEmptyReasoning = (
-  message: Extract<RequestMessage, { readonly role: "assistant" }>,
-  details: NonNullable<Extract<RequestMessage, { readonly role: "assistant" }>["reasoning_details"]>,
-  arraySource: unknown,
-  conflicts: ReadonlySet<object>,
-): RequestMessage => {
-  if (arraySource === undefined) {
-    return message
-  }
-  if (!conflicts.has(details)) {
-    detailSources.set(details, arraySource)
-    return message
-  }
-  const detached: typeof details = []
-  detailSources.set(detached, arraySource)
-  return { ...message, reasoning_details: detached }
-}
-
-const restoreMessageReasoning = (
-  message: RequestMessage,
-  entry: CapturedProvenance,
-  conflicts: ReadonlySet<object>,
-): RequestMessage => {
-  if (message.role !== "assistant" || !Array.isArray(message.reasoning_details)) {
-    return message
-  }
-  const details = message.reasoning_details
+const restoreMessageReasoning = (details: unknown[], entry: CapturedProvenance) => {
   if (details.length === 0) {
-    return restoreEmptyReasoning(message, details, entry.arraySource, conflicts)
+    if (entry.arraySource !== undefined) {
+      detailSources.set(details, entry.arraySource)
+    }
+    return
   }
   const { elementSources } = entry
   if (elementSources === undefined) {
-    return message
+    return
   }
-  const next = dealiasArray(
-    details,
-    (i) => elementSources[i] !== undefined,
-    conflicts,
-    (target, i) => {
-      detailSources.set(target, elementSources[i])
-    },
-  )
-  return next === undefined ? message : { ...message, reasoning_details: next }
+  for (const [elIndex, el] of details.entries()) {
+    const source = elementSources[elIndex]
+    if (Predicate.isObject(el) && source !== undefined) {
+      detailSources.set(el, source)
+    }
+  }
 }
 
-const restoreParts = <P extends ContentPart>(
-  parts: readonly P[],
-  marked: ReadonlySet<number>,
-  conflicts: ReadonlySet<object>,
-): P[] | undefined =>
-  dealiasArray(
-    parts,
-    (i) => marked.has(i),
-    conflicts,
-    (target) => attachmentParts.add(target),
-  )
-
-const restoreMessageAttachments = (
-  message: RequestMessage,
-  entry: CapturedProvenance,
-  conflicts: ReadonlySet<object>,
-): RequestMessage => {
-  if (entry.attachments === undefined) {
-    return message
-  }
-  if (message.role === "user" && Array.isArray(message.content)) {
-    const next = restoreParts(message.content, entry.attachments, conflicts)
-    return next === undefined ? message : { ...message, content: next }
-  }
-  if (message.role === "tool" && Array.isArray(message.content)) {
-    if (message.tool_status === "error") {
-      const next = restoreParts(message.content, entry.attachments, conflicts)
-      return next === undefined ? message : { ...message, content: next }
+const restoreMessageAttachments = (content: readonly unknown[], attachments: ReadonlySet<number>) => {
+  for (const partIndex of attachments) {
+    const part = content[partIndex]
+    if (Predicate.isObject(part)) {
+      attachmentParts.add(part)
     }
-    const next = restoreParts(message.content, entry.attachments, conflicts)
-    return next === undefined ? message : { ...message, content: next }
   }
-  return message
 }
 
 export const restoreHistoryProvenance = (
   cloned: RequestMessage[],
   provenance: readonly CapturedProvenance[],
 ): RequestMessage[] => {
-  const conflicts = collectRestoreConflicts(cloned, provenance)
   for (const [index, message] of cloned.entries()) {
     const entry = provenance[index]
-    if (entry !== undefined) {
-      cloned[index] = restoreMessageAttachments(
-        restoreMessageReasoning(message, entry, conflicts.reasoning),
-        entry,
-        conflicts.attachments,
-      )
+    if (entry === undefined) {
+      continue
+    }
+    if (message.role === "assistant" && Array.isArray(message.reasoning_details)) {
+      restoreMessageReasoning(message.reasoning_details, entry)
+    } else if (
+      (message.role === "user" || message.role === "tool") &&
+      Array.isArray(message.content) &&
+      entry.attachments !== undefined
+    ) {
+      restoreMessageAttachments(message.content, entry.attachments)
     }
   }
   return cloned
