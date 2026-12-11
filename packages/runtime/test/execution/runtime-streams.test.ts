@@ -22,7 +22,9 @@ const remove = (id: string) =>
 
 describe("RuntimeStreams.open", () => {
   it("distinguishes an omitted capability from an unavailable host", async ({ onTestFinished }) => {
-    const state = await Effect.runPromise(freshState.pipe(Effect.provide(treeSetup().layer)))
+    const defaults = ManagedRuntime.make(treeSetup().layer)
+    onTestFinished(() => defaults.dispose())
+    const state = await defaults.runPromise(freshState)
     expect("runtimeStreams" in state).toBe(false)
     expect(state.runtimeStreams).toBeUndefined()
 
@@ -106,9 +108,16 @@ describe("RuntimeStreams.open", () => {
       await expect(Promise.race([entered.opened, pending])).resolves.toBeUndefined()
       const deletion = rt.runPromise(remove(state.threadId))
       await expect(Promise.race([fenced.opened, deletion])).resolves.toBeUndefined()
+      const marked = await rt.runPromise(store.getThread(state.threadId))
+      expect(marked.deletingAt).toEqual(expect.any(Number))
       expect(atPurge).toEqual([])
       release.release()
-      await expect(pending).resolves.toMatchObject({ ok: false, error: expect.any(String) })
+      const result = await pending
+      expect(result).toEqual({
+        ok: false,
+        code: expect.stringMatching(/^(?:refused|unavailable|timeout)$/u),
+        error: expect.any(String),
+      })
       await expect(deletion).resolves.toEqual([state.threadId])
       expect(atPurge).toEqual([1])
       expect(remote.close).toHaveBeenCalledOnce()
