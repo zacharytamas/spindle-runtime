@@ -10,7 +10,7 @@ import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigg
 import { addKey } from "#runtime/store/keys.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { conformanceModules } from "#runtime/test/cli/chat-process.ts"
-import { setupWithPrefix, spindle } from "#runtime/test/cli/processes.ts"
+import { setupWithPrefix, spindle, until } from "#runtime/test/cli/processes.ts"
 import { appLayer, json, open } from "#runtime/test/server/app.ts"
 import { receipt } from "#runtime/test/server/client-send-fixtures.ts"
 import { writeBody } from "#runtime/test/server/client-write-fixtures.ts"
@@ -293,10 +293,16 @@ streamTest(
       { model: "claude-backup", tools: [{ name: "web_search", type: "web_search_20250305" }] },
     ])
     expect(state).toBe("idle")
-    expect(backend.metadata).toEqual(["/receipt"])
     expect(backend.posts.at(-1)).not.toHaveProperty("stream", true)
     const adminPath = `admin/${path}/model-calls`
-    const calls = yield* responseBody(yield* request(adminPath, { headers: bearer(keys.admin) }), 200)
+    const readCalls = Effect.flatMap(request(adminPath, { headers: bearer(keys.admin) }), (r) => responseBody(r, 200))
+    // The receipt is asynchronous: the run settles before getResponseMetadata answers and its row is updated.
+    yield* until(
+      "the backup call's receipt",
+      Effect.map(readCalls, (body) => JSON.stringify(body).includes('"source":"receipt"')),
+    )
+    expect(backend.metadata).toEqual(["/receipt"])
+    const calls = yield* readCalls
     const error = { modelId: "claude-primary", status: "error", error: { statusCode: 500 } }
     expect(calls).toMatchObject({
       calls: [

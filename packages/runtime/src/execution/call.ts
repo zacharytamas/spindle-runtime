@@ -567,7 +567,7 @@ const violation = (response: ModelResponse, toolChoice: CallContext["toolChoice"
   return undefined
 }
 
-// getResponseMetadata runs beside the loop. The execution joins the fiber before it settles.
+// getResponseMetadata runs beside the loop. The execution settles first, then joins the fiber before it reports.
 const fetchMetadata = (
   provider: LLMProviderInterface,
   summary: ResponseSummary,
