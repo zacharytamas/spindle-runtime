@@ -118,6 +118,10 @@ const told = (gate: StoreGate) => async (call: () => unknown) => {
   }
 }
 
+// M7-4a fix round 1, finding 1: what a relayed handle's runtime stream passes a host's reason through before its caller
+// sees it in closed. It fails when the text would show a value classified on the crossing.
+export const screenText = (gate: StoreGate) => (text: string) => screen(gate, text)
+
 // M7-4a fix round 1, finding 1: a member that answers a failure as a result, such as runtimeStreams.open, tells its
 // diagnostic as a rejection's text is told. A successful result's payload, such as a stream, is not read.
 const toldResult = (gate: StoreGate) => {

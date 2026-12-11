@@ -36,6 +36,50 @@ describe("runtime stream fences", () => {
     expect(open).toHaveBeenCalledTimes(3)
   })
 
+  it.for(["disconnect", "close"] as const)(
+    "screens the host's %s reason that a relayed stream would show its caller",
+    async (edge, { onTestFinished }) => {
+      const value = "stream-reason-48211"
+      const reason = (text: string) => `${edge} near ${text}`
+      const hostOf = (text: string) =>
+        peer({
+          close: () => {
+            if (edge === "close") {
+              throw new Error(reason(text))
+            }
+          },
+        })
+      const plain = hostOf("plain")
+      const secret = hostOf(value)
+      const open = vi
+        .fn<() => Promise<typeof plain.connection>>()
+        .mockResolvedValueOnce(plain.connection)
+        .mockResolvedValueOnce(secret.connection)
+      const rt = streamRuntime({ open })
+      onTestFinished(() => rt.dispose())
+      const { live, own } = await rt.runPromise(family)
+      const end = async (remote: ReturnType<typeof peer>, text: string) => {
+        const stream = await connect(live)
+        const writer = stream.writable.getWriter()
+        const ending = [stream.readable.getReader().read(), edge === "close" ? writer.close() : writer.closed]
+        if (edge === "disconnect") {
+          remote.disconnect(reason(text))
+        }
+        return { closed: await stream.closed, rejections: await Promise.allSettled(ending) }
+      }
+      const shown = { status: "rejected", reason: { message: "The execution host ended the stream" } }
+      await expect(end(plain, "plain")).resolves.toMatchObject({
+        closed: { ok: false, error: reason("plain") },
+        rejections: [shown, shown],
+      })
+      await classify(own, value)
+      await expect(end(secret, value)).resolves.toMatchObject({
+        closed: { ok: false, error: "The execution host ended the stream with a reason this handle may not see" },
+        rejections: [shown, shown],
+      })
+    },
+  )
+
   it("ends a thread's streams at the deletion mark, before any wait", async ({ onTestFinished }) => {
     const remote = peer()
     const rt = streamRuntime(remote.host)

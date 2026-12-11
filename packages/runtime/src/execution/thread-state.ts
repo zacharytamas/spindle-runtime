@@ -40,7 +40,7 @@ import { isPlain } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { agentDeclares, callerSide, declaresRelationships } from "#runtime/execution/relationships.ts"
 import type { DirectCrossing, Runner, relayedInject, relayedUpdate } from "#runtime/execution/relayed-code.ts"
-import { gateFirst } from "#runtime/execution/relayed-gate.ts"
+import { gateFirst, screenText } from "#runtime/execution/relayed-gate.ts"
 import { relayedAgent, relayedQueueTool, relayedValue } from "#runtime/execution/relayed-writes.ts"
 import { runtimeStreamsOf } from "#runtime/execution/runtime-streams.ts"
 import type { RuntimeStreamRegistry } from "#runtime/execution/runtime-streams.ts"
@@ -1128,7 +1128,13 @@ export const makeThreadState = (state: StateContext): ThreadState => {
     ...toolMethods(state, bridge),
     ...unavailableMethods(check),
     runCode: codeRunner(state.control.code, check, owner),
-    ...(streams && { runtimeStreams: runtimeStreamsOf(streams, check, { ...owner, owner: state.thread.owner }) }),
+    ...(streams && {
+      runtimeStreams: runtimeStreamsOf(streams, check, {
+        ...owner,
+        owner: state.thread.owner,
+        ...(state.authority && { screen: screenText(bridge) }),
+      }),
+    }),
     ...effectMethods(state, bridge),
     decide: decideOn(state, decisionCaller(bridge)),
     ...fileMethods(state, bridge),

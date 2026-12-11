@@ -21,6 +21,8 @@ const DELETING = "The thread is being deleted"
 const DELETED = "The thread was deleted"
 const TERMINATED = "The thread was terminated"
 const SHUTTING_DOWN = "Spindle is shutting down"
+const HOST_ENDED = "The execution host ended the stream"
+const WITHHELD = "The execution host ended the stream with a reason this handle may not see"
 
 // M7 design note rules 21 and 22: what Spindle hands the execution host, which owns authorization. capability and
 // metadata are the caller's, passed on as they came.
@@ -174,6 +176,9 @@ export interface StreamOwner {
   readonly callbacks: readonly (Callback | undefined)[]
   readonly signal?: AbortSignal | undefined
   readonly chain?: Chain | undefined
+  // Fix round 1, finding 1: set on a relayed handle. It fails when a host's reason would show a value classified on the
+  // crossing.
+  readonly screen?: ((text: string) => Promise<void>) | undefined
 }
 
 const linkOwner = (owner: StreamOwner, end: (reason: string) => void) => {
@@ -235,6 +240,19 @@ interface Sides {
   writing: Promise<void>
 }
 
+// Fix round 1, finding 1: what closed tells a relayed caller of a host's reason, once the crossing's screen passed it. A
+// screen that refuses or fails withholds it.
+const screenedOutcome = (screen: (text: string) => Promise<void>, error: string): Promise<Outcome> =>
+  Promise.resolve()
+    .then(() => screen(error))
+    .then(
+      () => ({ ok: false, error }),
+      () => ({ ok: false, error: WITHHELD }),
+    )
+
+// Where a failure's text came from. A host's text crosses a relayed handle only through screenedOutcome.
+type Source = "host" | "own"
+
 // Fix round 1, finding 6: a reader taken before getWriter throws is released, so the host's readable can be cancelled.
 const lock = (hosted: RuntimeStreamHostStream) => {
   const reader = hosted.readable.getReader()
@@ -249,32 +267,34 @@ const lock = (hosted: RuntimeStreamHostStream) => {
 // Rule 23: closed settles once. It is ok only after the readable reached EOF and the writable closed, both cleanly. Any
 // failure errors both wrappers at once, even under a held lock, cancels and aborts the host's sides, and settles it.
 // Fix round 1, findings 3 and 6: the host's EOF and its errors settle it with no read or write waiting on them, and a
-// settled stream releases the host's locks.
-const settlement = (hosted: RuntimeStreamHostStream, ended: () => void) => {
+// settled stream releases the host's locks. Fix round 1, finding 1: on a screened stream, a host's failure errors the
+// wrappers with the runtime's own text, and closed carries the host's text once screened.
+const settlement = (hosted: RuntimeStreamHostStream, ended: () => void, screen?: (text: string) => Promise<void>) => {
   const { reader, writer } = lock(hosted)
   const closed = Promise.withResolvers<Outcome>()
   const sides: Sides = { reading: Promise.resolve(), writing: Promise.resolve() }
-  const settle = (outcome: Outcome) => {
+  const settle = (outcome: Outcome, reason = outcome.error, told: Outcome | Promise<Outcome> = outcome) => {
     sides.outcome = outcome
-    closed.resolve(outcome)
-    quietly(() => hosted.close?.(outcome.error))
+    closed.resolve(told)
+    quietly(() => hosted.close?.(reason))
     quietly(() => reader.releaseLock())
     quietly(() => writer.releaseLock())
     ended()
   }
-  const fail = (cause: unknown, fallback: string) => {
+  const fail = (cause: unknown, fallback: string, source: Source = "own") => {
     if (sides.outcome !== undefined) {
       return
     }
     const error = reasonOf(cause, fallback)
+    const told = source === "host" && screen ? screenedOutcome(screen, error) : undefined
     // Marked first, so a host callback that the teardown below reaches finds the stream settled.
-    sides.outcome = { ok: false, error }
-    const failure = new Error(error)
+    sides.outcome = { ok: false, error: told ? HOST_ENDED : error }
+    const failure = new Error(sides.outcome.error)
     sides.read?.error(failure)
     sides.write?.error(failure)
     quietly(() => reader.cancel(error))
     quietly(() => writer.abort(error))
-    settle(sides.outcome)
+    settle(sides.outcome, error, told)
   }
   const finish = () => {
     if (sides.readDone && sides.writeDone && sides.outcome === undefined) {
@@ -292,15 +312,15 @@ const settlement = (hosted: RuntimeStreamHostStream, ended: () => void) => {
     try {
       await reader.closed
     } catch (error) {
-      fail(error, "The execution host's readable failed")
+      fail(error, "The execution host's readable failed", "host")
       return
     }
     await sides.reading.catch(Function.constVoid)
     endRead()
   }
   void watchRead()
-  void writer.closed.catch((error: unknown) => fail(error, "The execution host's writable failed"))
-  return { reader, writer, closed: closed.promise, sides, fail, finish, endRead }
+  void writer.closed.catch((error: unknown) => fail(error, "The execution host's writable failed", "host"))
+  return { reader, writer, closed: closed.promise, sides, fail, finish, endRead, screened: screen !== undefined }
 }
 
 type Settlement = ReturnType<typeof settlement>
@@ -310,7 +330,7 @@ const pullFrom = async (
   controller: ReadableStreamDefaultController<Uint8Array>,
 ) => {
   const next = await reader.read().catch((error: unknown) => {
-    fail(error, "The execution host's readable failed")
+    fail(error, "The execution host's readable failed", "host")
   })
   if (next === undefined || sides.outcome !== undefined) {
     return
@@ -343,14 +363,15 @@ const readableOf = (link: Settlement) =>
 // Writes reach the host one at a time, in order. close() half-closes: the host's writable closes and the readable keeps
 // delivering. Fix round 1, finding 4: an abort settles the stream at once, even while a write or the half-close waits on
 // the host, and a write or close that the host finishes after the stream failed fails too.
-const writableOf = ({ writer, sides, fail, finish }: Settlement) => {
+const writableOf = ({ writer, sides, fail, finish, screened }: Settlement) => {
   const onHost = (operation: () => Promise<void>, failed: string) => {
     const run = async () => {
       try {
         await operation()
       } catch (error) {
-        fail(error, failed)
-        throw error
+        fail(error, failed, "host")
+        // Fix round 1, finding 1: a screened stream's caller gets the stream's failure, never the host's own error.
+        throw screened && sides.outcome ? new Error(sides.outcome.error) : error
       }
       if (sides.outcome !== undefined) {
         throw new Error(sides.outcome.error)
@@ -389,8 +410,8 @@ const writableOf = ({ writer, sides, fail, finish }: Settlement) => {
   })
 }
 
-const listen = (hosted: RuntimeStreamHostStream, close: (reason: string) => void) => {
-  const unsubscribe = hosted.onDisconnect?.((reason) => close(reasonOf(reason, "The execution host disconnected")))
+const listen = (hosted: RuntimeStreamHostStream, disconnect: (reason: unknown) => void) => {
+  const unsubscribe = hosted.onDisconnect?.(disconnect)
   return typeof unsubscribe === "function" ? unsubscribe : Function.constVoid
 }
 
@@ -400,12 +421,16 @@ const listen = (hosted: RuntimeStreamHostStream, close: (reason: string) => void
 const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted: RuntimeStreamHostStream) => {
   const cleanups: (() => void)[] = []
   let settled = false
-  const link = settlement(hosted, () => {
-    settled = true
-    for (const cleanup of cleanups.splice(0)) {
-      quietly(cleanup)
-    }
-  })
+  const link = settlement(
+    hosted,
+    () => {
+      settled = true
+      for (const cleanup of cleanups.splice(0)) {
+        quietly(cleanup)
+      }
+    },
+    owner.screen,
+  )
   const stream: RuntimeByteStream = {
     readable: readableOf(link),
     writable: writableOf(link),
@@ -424,9 +449,9 @@ const openStream = (registry: RuntimeStreamRegistry, owner: StreamOwner, hosted:
   add(() => link.sides.writing.then(release, release))
   add(linkOwner(owner, close))
   try {
-    add(listen(hosted, close))
+    add(listen(hosted, (reason) => link.fail(reason, "The execution host disconnected", "host")))
   } catch (error) {
-    link.fail(error, "The execution host's onDisconnect failed")
+    link.fail(error, "The execution host's onDisconnect failed", "host")
   }
   return stream
 }
