@@ -95,33 +95,48 @@ export interface StoreGate {
   readonly authority: Authority | undefined
 }
 
+// Fails with SecretInValue when the data would show a value classified on any thread of the crossing.
+const screen = ({ origin, runPromise, authority }: StoreGate, ...data: readonly unknown[]) => {
+  const refusal = RunStore.use((store) => store.refuseHeld(origin, ...data))
+  return runPromise(authority ? freshly(authority, refusal) : refusal)
+}
+
 // Fix round 2, R5: what a member tells its caller is checked like what it stores. An error's text and fields reach the
 // caller only after they are checked against the full set, a failure taken at the call included, so one that would show
 // a value classified on any thread of the crossing is refused with SecretInValue.
-const told =
-  ({ origin, runPromise, authority }: StoreGate) =>
-  async (call: () => unknown) => {
-    try {
-      return await call()
-    } catch (error) {
-      // M3b-7: HandleExpired's text is the runtime's own and carries no data, so a value classified as part of it
-      // cannot turn the expiry into SecretInValue.
-      if (error instanceof HandleExpired) {
-        throw error
-      }
-      const fields = Predicate.isObject(error) ? { ...error } : undefined
-      const screen = RunStore.use((store) => store.refuseHeld(origin, describeCause(error), fields))
-      await runPromise(authority ? freshly(authority, screen) : screen)
+const told = (gate: StoreGate) => async (call: () => unknown) => {
+  try {
+    return await call()
+  } catch (error) {
+    // M3b-7: HandleExpired's text is the runtime's own and carries no data, so a value classified as part of it
+    // cannot turn the expiry into SecretInValue.
+    if (error instanceof HandleExpired) {
       throw error
     }
+    await screen(gate, describeCause(error), Predicate.isObject(error) ? { ...error } : undefined)
+    throw error
   }
+}
+
+// M7-4a fix round 1, finding 1: a member that answers a failure as a result, such as runtimeStreams.open, tells its
+// diagnostic as a rejection's text is told. A successful result's payload, such as a stream, is not read.
+const toldResult = (gate: StoreGate) => {
+  const reply = told(gate)
+  return async (call: () => unknown) => {
+    const result = await reply(call)
+    if (Predicate.isObject(result) && result["ok"] === false) {
+      await screen(gate, describeCause(result["error"]))
+    }
+    return result
+  }
+}
 
 const signalOf = (options: unknown) => {
   const signal = Predicate.isObject(options) ? Reflect.get(options, "signal") : undefined
   return signal instanceof AbortSignal ? signal : undefined
 }
 
-type Kind = "taking" | "sync" | "async"
+type Kind = "taking" | "sync" | "async" | "result"
 
 // M7 design note rule 18: the skills namespace is a member object, so its methods are gated by name here. Each takes its
 // arguments at the call and passes the gate in its own bridge.read or bridge.run, as a taking method does.
@@ -135,20 +150,20 @@ const skillGate: Readonly<Record<keyof SkillsNamespace, "taking">> = {
 }
 
 // M7 design note rule 23: a relayed handle's runtimeStreams, present only with an execution host, passes the gate before
-// it reads its request, as an async member does.
-const streamGate: Readonly<Record<keyof RuntimeStreams, "async">> = {
-  open: "async",
+// it reads its request, as an async member does, and its failed result is screened.
+const streamGate: Readonly<Record<keyof RuntimeStreams, "result">> = {
+  open: "result",
 }
 
 const gatedMethod = (gate: StoreGate, key: string, kind: Kind, invoke: (...args: readonly unknown[]) => unknown) => {
-  const reply = told(gate)
+  const reply = kind === "result" ? toldResult(gate) : told(gate)
   if (kind === "sync") {
     return (...args: readonly unknown[]) => {
       gate.gateNow()
       return invoke(...args)
     }
   }
-  if (kind === "async") {
+  if (kind === "async" || kind === "result") {
     return async (...args: readonly unknown[]) => {
       await gate.awaitGate()
       return reply(() => invoke(...args))
