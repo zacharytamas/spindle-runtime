@@ -360,6 +360,7 @@ interface AttachmentBucket {
   readonly counts: Map<string, number>
   readonly partCounts: Map<string, number>
   readonly partCountsByKey: Map<string, Map<string, number>>
+  nonAttach: NonAttachmentMessageEntry | undefined
   total: number
 }
 
@@ -711,7 +712,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
   const allImageKeys = new Map<string, number>()
   let total = 0
   const contextKey = messageContextKey(message)
-  const bucket: AttachmentBucket = { contextKey, counts, partCounts, partCountsByKey, total: 0 }
+  const bucket: AttachmentBucket = { contextKey, counts, partCounts, partCountsByKey, nonAttach: undefined, total: 0 }
   for (const [partIndex, part] of message.content.entries()) {
     if (!Predicate.isObject(part)) {
       continue
@@ -747,6 +748,7 @@ const addMessageState = (state: AttachmentState, message: RequestMessage) => {
     nonAttachPartKeys,
     nonAttachPartCountsByKey,
   )
+  bucket.nonAttach = nonAttach
   const rowBucket = total > 0 ? bucket : undefined
   if (rowBucket !== undefined || nonAttach !== undefined) {
     const record: OriginalRowRecord = { bucket: rowBucket, nonAttach, nonAttachIndices, used: false }
@@ -977,10 +979,11 @@ const consumeBucketExact = (
   state: AttachmentState,
   isHandled: IsHandled,
   mark: MarkAttachment,
-) => {
+): boolean => {
+  let consumed = false
   for (const [partIndex, part] of matContent.entries()) {
     if (bucket.total <= 0) {
-      return
+      return consumed
     }
     if (isHandled(msgIndex, partIndex)) {
       continue
@@ -996,8 +999,10 @@ const consumeBucketExact = (
       (bucket.partCounts.get(partKey) ?? 0) > 0
     ) {
       mark(msgIndex, partIndex, key, partKey, bucket)
+      consumed = true
     }
   }
+  return consumed
 }
 
 const consumeBucketByPayload = (
@@ -1009,10 +1014,11 @@ const consumeBucketByPayload = (
   mark: MarkAttachment,
   ctxPartCounts?: Map<string, number>,
   skipped: Map<string, number> | undefined = ctxPartCounts === undefined ? undefined : new Map(),
-) => {
+): boolean => {
+  let consumed = false
   for (const [partIndex, part] of matContent.entries()) {
     if (bucket.total <= 0) {
-      return
+      return consumed
     }
     if (isHandled(msgIndex, partIndex)) {
       continue
@@ -1026,7 +1032,9 @@ const consumeBucketByPayload = (
       continue
     }
     mark(msgIndex, partIndex, key, partKey, bucket)
+    consumed = true
   }
+  return consumed
 }
 
 const consumeBucket = (
@@ -1378,10 +1386,65 @@ const collectContextCandidates = (
   return candidates
 }
 
+const hasLivePartBucket = (
+  byPart: ReadonlyMap<string, BucketQueue> | undefined,
+  partKey: string | undefined,
+): boolean => {
+  if (byPart === undefined || partKey === undefined) {
+    return false
+  }
+  const queue = byPart.get(partKey)
+  return queue !== undefined && liveHead(queue, partKey, true) !== undefined
+}
+
+const protectBucketNonAttachmentsByPayload = (
+  candidate: ContextRowCandidate,
+  bucket: AttachmentBucket,
+  msgEntry: NonAttachmentMessageEntry,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+) => {
+  for (const [partIndex, matPart] of candidate.content.entries()) {
+    if (msgEntry.counts.size === 0) {
+      return
+    }
+    if (isHandled(candidate.msgIndex, partIndex)) {
+      continue
+    }
+    const key = imageKey(matPart)
+    if (key === undefined || (msgEntry.counts.get(key) ?? 0) <= 0 || (bucket.counts.get(key) ?? 0) > 0) {
+      continue
+    }
+    const partKey = imagePartKey(matPart)
+    if (hasLivePartBucket(candidate.byPart, partKey)) {
+      continue
+    }
+    debitNonAttachment(msgEntry, key, partKey)
+    protectOnly(candidate.msgIndex, partIndex)
+  }
+}
+
+const protectBucketNonAttachments = (
+  candidate: ContextRowCandidate,
+  bucket: AttachmentBucket,
+  isHandled: IsHandled,
+  protectOnly: ProtectOnly,
+) => {
+  const msgEntry = bucket.nonAttach
+  if (candidate.isKnown || msgEntry === undefined || msgEntry.counts.size === 0) {
+    return
+  }
+  protectMessageNonAttachmentsExact(candidate.msgIndex, candidate.content, msgEntry, isHandled, protectOnly)
+  if (msgEntry.counts.size > 0) {
+    protectBucketNonAttachmentsByPayload(candidate, bucket, msgEntry, isHandled, protectOnly)
+  }
+}
+
 const matchContextExact = (
   candidates: readonly ContextRowCandidate[],
   state: AttachmentState,
   isHandled: IsHandled,
+  protectOnly: ProtectOnly,
   mark: MarkAttachment,
   stats?: ProvenanceStats,
 ) => {
@@ -1401,7 +1464,9 @@ const matchContextExact = (
     )
     if (bucket !== undefined) {
       candidate.bucket = bucket
-      consumeBucketExact(candidate.msgIndex, candidate.content, bucket, state, isHandled, mark)
+      if (consumeBucketExact(candidate.msgIndex, candidate.content, bucket, state, isHandled, mark)) {
+        protectBucketNonAttachments(candidate, bucket, isHandled, protectOnly)
+      }
     }
   }
 }
@@ -1491,6 +1556,7 @@ const matchContextByPayload = (
   candidates: readonly ContextRowCandidate[],
   state: AttachmentState,
   isHandled: IsHandled,
+  protectOnly: ProtectOnly,
   mark: MarkAttachment,
   stats?: ProvenanceStats,
 ) => {
@@ -1508,16 +1574,20 @@ const matchContextByPayload = (
       continue
     }
     const skipped = sharedSkippedFor(skippedByContext, candidate.contextKey, ctxPartCounts)
-    consumeBucketByPayload(
-      candidate.msgIndex,
-      candidate.content,
-      bucket,
-      state,
-      isHandled,
-      mark,
-      ctxPartCounts,
-      skipped,
-    )
+    if (
+      consumeBucketByPayload(
+        candidate.msgIndex,
+        candidate.content,
+        bucket,
+        state,
+        isHandled,
+        mark,
+        ctxPartCounts,
+        skipped,
+      )
+    ) {
+      protectBucketNonAttachments(candidate, bucket, isHandled, protectOnly)
+    }
   }
 }
 
@@ -1526,6 +1596,7 @@ const matchByMessageContext = (
   materialized: readonly unknown[],
   state: AttachmentState,
   isHandled: IsHandled,
+  protectOnly: ProtectOnly,
   mark: MarkAttachment,
   stats?: ProvenanceStats,
 ) => {
@@ -1536,9 +1607,9 @@ const matchByMessageContext = (
   if (candidates.length === 0) {
     return
   }
-  matchContextExact(candidates, state, isHandled, mark, stats)
+  matchContextExact(candidates, state, isHandled, protectOnly, mark, stats)
   matchContextExactOverflow(candidates, state, isHandled, mark, stats)
-  matchContextByPayload(candidates, state, isHandled, mark, stats)
+  matchContextByPayload(candidates, state, isHandled, protectOnly, mark, stats)
 }
 
 export interface CapturedProvenance {
@@ -1798,7 +1869,7 @@ const capturedAttachments = (
   // Pass 1.4: match exact deep-cloned rows by caption + complete image multiset before falling back to partial context.
   matchByExactRow(returned, materialized, state, isHandled, protectOnly, mark)
   // Pass 1.5: match cloned stored messages by role, tool link, and non-image content before global fallback.
-  matchByMessageContext(returned, materialized, state, isHandled, mark, stats)
+  matchByMessageContext(returned, materialized, state, isHandled, protectOnly, mark, stats)
   // Pass 2: match copied attachment parts by exact canonical part first, then payload fallback.
   matchRemainingAttachments(returned, materialized, state, isHandled, protectOnly, mark)
   return attachmentsByMsg
