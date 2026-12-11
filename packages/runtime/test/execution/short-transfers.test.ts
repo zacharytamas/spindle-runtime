@@ -175,6 +175,47 @@ it.effect("only the designated child name and description show their short trans
   )
 })
 
+// M7-3b fix round 1, finding 7: a root's own row was never transferred, so its short value keeps the eight-code-point
+// floor in an immediate child's fields.
+it.effect("an immediate child's title keeps a root's own short secret that no scopedEnv transfers", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant", { env: { REGION: "us" } })
+    const sql = yield* SqlClient
+    expect
+      .soft(yield* sql`SELECT name, transfer FROM thread_env WHERE thread_id=${id}`)
+      .toEqual([{ name: "REGION", transfer: 0 }])
+    expect(
+      yield* sql`SELECT s.title FROM subagents s JOIN threads t ON t.id = s.reference WHERE t.parent_id=${id}`,
+    ).toEqual([{ title: "Worker us" }])
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        provider: new ScriptedProvider([]),
+        agents: [{ ...worker, title: "Worker us" }],
+        side: { subagents: [{ agent: "worker", immediate: true, scopedEnv: [] }] },
+      }),
+    ),
+  ),
+)
+
+// The designated field's own redaction set also takes a root row of another name as the root holds it, untransferred.
+it.effect("a designated child name shows a transferred short value that a root's own row of another name shares", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant", { env: { REGION: "us", LABEL: "us" } })
+    const sql = yield* SqlClient
+    const rows = sql`SELECT s.thread_name FROM subagents s JOIN threads t ON t.id = s.reference WHERE t.parent_id=${id}`
+    expect(yield* rows).toEqual([{ thread_name: "us" }])
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        provider: new ScriptedProvider([]),
+        agents: [worker],
+        side: { subagents: [{ agent: "worker", scopedEnv: ["LABEL"], immediate: { nameEnv: "LABEL" } }] },
+      }),
+    ),
+  ),
+)
+
 for (const field of ["path", "content"] as const) {
   it.effect(`a short transfer in a skill file's ${field} refuses installation with SecretInValue`, () =>
     Effect.gen(function* () {

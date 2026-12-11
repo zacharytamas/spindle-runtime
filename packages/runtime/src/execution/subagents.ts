@@ -22,7 +22,13 @@ import {
   modelView,
   sideASchema,
 } from "#runtime/execution/relationships.ts"
-import { newGaps, presentTransfers, resolveTransfers, SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
+import {
+  asTransferred,
+  newGaps,
+  presentTransfers,
+  resolveTransfers,
+  SubagentEnvRequired,
+} from "#runtime/execution/scoped-env.ts"
 import type { Gaps, Transfer } from "#runtime/execution/scoped-env.ts"
 import { describe, scopeFor, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
@@ -292,7 +298,7 @@ const immediateTree = (
     return spawnImmediate(sql, {
       id: born.id,
       agent: born.child,
-      env: born.transfers,
+      env: asTransferred(born.transfers),
       ancestors: [born.child.qualifiedName],
       known: born.secrets,
       caller: frame.callerSecrets,

@@ -88,8 +88,9 @@ export const createThread = (
             spawnImmediate(sql, {
               id,
               agent,
-              // Rule 14: scoped transfers resolve the root's env rows, which the same transaction wrote.
-              env: env.map(([name, value]) => ({ name, value, type: "secret" as const, origin: id })),
+              // Rule 14: scoped transfers resolve the root's env rows, which the same transaction wrote. No parent
+              // transferred them (M7-3b fix round 1, finding 7).
+              env: env.map(([name, value]) => ({ name, value, type: "secret" as const, transfer: false, origin: id })),
               ancestors: [agent.qualifiedName],
               known: known.values,
               caller: new Set(secrets),
