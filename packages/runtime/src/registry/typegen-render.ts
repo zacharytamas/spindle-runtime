@@ -50,8 +50,27 @@ const schemaOf = (registry: Registry["Service"], definition: Definition) => {
     : undefined
 }
 
+// The sorted required fields one definition gives its PromptSchemaRegistry name.
+interface FieldList {
+  readonly kind: Kind
+  readonly fields: readonly string[]
+}
+
+// JSON string syntax is TypeScript string literal syntax, so every name stays one quoted, escaped line.
+const quote = (text: string) => JSON.stringify(text)
+
+const listed = (fields: readonly string[]) => (fields.length === 0 ? "no fields" : fields.map(quote).join(", "))
+
+// PromptSchemaRegistry holds one field list per name, so a prompt and an agent that share a name must agree on it.
+const clash = (name: string, earlier: FieldList, later: FieldList) => {
+  const [first, second] = earlier.kind === "prompt" ? [earlier, later] : [later, earlier]
+  return `the ${first.kind} ${name} requires ${listed(first.fields)} and the ${second.kind} ${name} requires ${listed(second.fields)}, but StandardAgentSpec.PromptSchemaRegistry holds one field list per name. Rename the prompt or the agent, or give the agent's side A prompt the same required fields.`
+}
+
 const collect = (registry: Registry["Service"]) => {
   const names = new Map(REGISTRIES.map((name) => [name, new Map<string, Set<string>>()]))
+  const schemas = new Map<string, FieldList>()
+  const conflicts: string[] = []
   const add = (name: RegistryName, key: string, values: readonly string[] = []) => {
     const entries = names.get(name)
     const known = entries?.get(key) ?? new Set<string>()
@@ -70,17 +89,21 @@ const collect = (registry: Registry["Service"]) => {
       add("CallableRegistry", definition.qualifiedName)
     }
     const fields = schemaOf(registry, definition)
-    if (fields !== undefined) {
-      add("PromptSchemaRegistry", definition.qualifiedName, fields)
+    if (fields === undefined) {
+      continue
     }
+    const schema = { kind: definition.kind, fields: [...new Set(fields)].toSorted() }
+    const earlier = schemas.get(definition.qualifiedName)
+    if (earlier !== undefined && JSON.stringify(earlier.fields) !== JSON.stringify(schema.fields)) {
+      conflicts.push(clash(definition.qualifiedName, earlier, schema))
+    }
+    schemas.set(definition.qualifiedName, schema)
+    add("PromptSchemaRegistry", definition.qualifiedName, fields)
   }
-  return names
+  return { names, conflicts }
 }
 
-// JSON string syntax is TypeScript string literal syntax, so every name stays one quoted, escaped line.
-const quote = (text: string) => JSON.stringify(text)
-
-const render = (names: ReturnType<typeof collect>) => {
+const render = (names: ReturnType<typeof collect>["names"]) => {
   const lines = [HEADER, "declare global {", "  namespace StandardAgentSpec {"]
   for (const registry of REGISTRIES) {
     const entries = [...(names.get(registry) ?? new Map<string, Set<string>>())].toSorted(([a], [b]) =>
@@ -121,5 +144,10 @@ export const renderTypes = (root: string, seconds: number) =>
       const message = `the definitions did not load, so the type registry was left as it was:\n${errors.join("\n")}`
       return yield* new TypeRegistryError({ message })
     }
-    return render(collect(registry))
+    const { names, conflicts } = collect(registry)
+    if (conflicts.length > 0) {
+      const message = `two definitions give one name different schema fields, so the type registry was left as it was:\n${conflicts.join("\n")}`
+      return yield* new TypeRegistryError({ message })
+    }
+    return render(names)
   })

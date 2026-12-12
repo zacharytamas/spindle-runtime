@@ -288,3 +288,37 @@ describe("generateTypes fresh loads", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })
+
+// M7-4b Audit 1: PromptSchemaRegistry has one entry per name, so a prompt and an agent of one name must agree on fields.
+describe("generateTypes schema collisions", () => {
+  const prompt = (name: string, field: string) =>
+    `import { z } from "zod"
+    export default { name: ${JSON.stringify(name)}, model: "m", toolDescription: "Ask", prompt: "Ask", requiredSchema: z.object({ ${field}: z.string() }) }`
+
+  it.live("refuses a prompt and an agent that give one name different fields and accepts identical fields", () =>
+    Effect.gen(function* () {
+      const { root, fs, output, write } = yield* project
+      yield* write("agents/prompts/shared.ts", prompt("shared", "promptOnly"))
+      yield* write("agents/prompts/child.ts", prompt("child", "agentOnly"))
+      yield* generateTypes({ root })
+      const before = yield* fs.readFileString(output)
+      const { ino } = yield* fs.stat(output)
+      yield* write(
+        "agents/agents/shared.ts",
+        'export default { name: "shared", sideA: { prompt: "child" }, sideB: { human: true } }',
+      )
+      const written = yield* Effect.flip(generateTypes({ root }))
+      expect(written.message).toMatch(/the prompt shared .*"promptOnly".* the agent shared .*"agentOnly"/su)
+      expect(written.message).toMatch(/PromptSchemaRegistry/u)
+      expect(written.message).toMatch(/Rename/u)
+      const checked = yield* Effect.flip(generateTypes({ root, check: true }))
+      expect(checked.message).toBe(written.message)
+      expect(yield* fs.readFileString(output)).toBe(before)
+      expect(yield* fs.stat(output)).toMatchObject({ ino })
+      yield* write("agents/prompts/shared.ts", prompt("shared", "agentOnly"))
+      yield* generateTypes({ root })
+      expect(yield* fs.readFileString(output)).toMatch(/interface PromptSchemaRegistry \{[^}]*"shared": "agentOnly";/u)
+      yield* generateTypes({ root, check: true })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+})
