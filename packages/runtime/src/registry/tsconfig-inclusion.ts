@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Option, Path, Predicate } from "effect"
+import { Data, Effect, FileSystem, Path, Predicate } from "effect"
 import { Json5 } from "effect/encoding"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -283,31 +283,21 @@ const problemOf = Effect.fn(function* (scope: Scope, target: string) {
     : `${config} compiles ${shadow} in place of ${target}, because tsc skips a declaration file beside an included source of the same name. Rename one of them or list ${target} in "files".`
 })
 
-// The real path of a file whose directory may not exist yet: its nearest existing ancestor's real path, then the rest.
-const realOf = (file: string): Effect.Effect<string, never, Path.Path | FileSystem.FileSystem> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const found = yield* Effect.option(fs.realPath(file))
-    if (Option.isSome(found)) {
-      return found.value
-    }
-    const parent = path.dirname(file)
-    return parent === file ? file : path.join(yield* realOf(parent), path.basename(file))
-  })
-
-// Undefined when the config compiles target, otherwise why it does not.
-export const inclusionProblem = (configFile: string, targetFile: string) =>
+// Match the configured root files. Source imports and triple-slash references can add more files to a program.
+export const inclusionProblem = (configFile: string, targetFile: string, projectRoot?: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     if (!TYPESCRIPT.test(targetFile)) {
       return `${targetFile} is not a TypeScript file, so tsc does not compile it. Give it a .d.ts name.`
     }
-    // tsc sees real paths, and a shell's working directory can be the real path of a symlinked root.
-    const config = yield* fs.realPath(configFile).pipe(Effect.orElseSucceed(() => configFile))
-    const target = path.join(yield* realOf(path.dirname(targetFile)), path.basename(targetFile))
-    return yield* problemOf(yield* scopeOf(config), target)
+    // A shell can give us the physical working directory and a symlinked project argument.
+    // Rebase both paths at the project directory, keeping symlinks below it as written in the globs.
+    const dir = projectRoot ?? path.dirname(configFile)
+    const root = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => dir))
+    const rebase = (file: string) =>
+      file.startsWith(`${dir}${path.sep}`) ? path.join(root, path.relative(dir, file)) : file
+    return yield* problemOf(yield* scopeOf(rebase(configFile)), rebase(targetFile))
   }).pipe(
     Effect.catchTag("ConfigUnreadable", (error) =>
       Effect.succeed(`${error.message}, so ${targetFile} cannot be checked against it`),

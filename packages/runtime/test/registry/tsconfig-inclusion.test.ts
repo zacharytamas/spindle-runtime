@@ -45,6 +45,26 @@ describe("inclusionProblem", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.live("matches a symlinked output by the path in the config, including exclusions", () =>
+    Effect.gen(function* () {
+      const { at, fs, write } = yield* project
+      yield* write("shared/types.d.ts", "export {}")
+      yield* write("project/consumer.ts", "export {}")
+      yield* fs.symlink(at("shared"), at("project/generated"))
+      const config = at("project/tsconfig.json")
+      const target = at("project/generated/types.d.ts")
+      yield* write("project/tsconfig.json", '{"include":["generated/**/*.d.ts"]}')
+      const listed = yield* tsc(at("project"), "--listFilesOnly", "-p", "tsconfig.json")
+      expect(listed.text.split("\n")).toContain(target)
+      expect(yield* inclusionProblem(config, target)).toBeUndefined()
+      yield* write("project/tsconfig.json", '{"include":["generated/**/*.d.ts","consumer.ts"],"exclude":["generated"]}')
+      const excluded = yield* tsc(at("project"), "--listFilesOnly", "-p", "tsconfig.json")
+      expect(excluded.text.split("\n")).toContain(at("project/consumer.ts"))
+      expect(excluded.text.split("\n")).not.toContain(target)
+      expect(yield* inclusionProblem(config, target)).toMatch(/excludes/u)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   // M7-4b Audit 1: the first write through a symlinked root has no output directory yet to take the real path of.
   it.live("resolves a target under a symlinked root before its directory exists", () =>
     Effect.gen(function* () {

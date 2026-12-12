@@ -18,7 +18,9 @@ export const typesCommand = Command.make(
       Flag.optional,
     ),
     check: Flag.Boolean("check").pipe(
-      Flag.withDescription("Fail when the file is missing, out of date, or outside tsconfig.json, and write nothing"),
+      Flag.withDescription(
+        "Check without writing. Require current output selected by tsconfig root-file rules. Imports and triple-slash references alone do not count.",
+      ),
       Flag.withDefault(false),
     ),
   },

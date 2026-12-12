@@ -76,7 +76,7 @@ export const generateTypes = (options: GenerateTypesOptions) =>
     const root = path.resolve(options.root)
     const file = path.resolve(root, options.out ?? ".agents/types.d.ts")
     const content = yield* loadNames(root)
-    const excluded = yield* inclusionProblem(path.resolve(root, options.projectConfig ?? "tsconfig.json"), file)
+    const excluded = yield* inclusionProblem(path.resolve(root, options.projectConfig ?? "tsconfig.json"), file, root)
     if (options.check === true) {
       yield* check(file, content, excluded)
       return { file, changed: false, warnings: [] } satisfies GeneratedTypes
