@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, FileSystem } from "effect"
+import { Deferred, Effect, Exit, Fiber, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { generateTypes } from "#runtime/index.ts"
 import { compile, populated, project, tool } from "#runtime/test/registry/typegen-fixture.ts"
@@ -350,8 +350,15 @@ describe("generateTypes fresh loads", () => {
         setInterval(() => appendFileSync(${JSON.stringify(beat)}, "."), 10)
         await new Promise(() => {})`,
         )
-        const started = yield* Effect.timeoutOption(generateTypes({ root }), "1500 millis")
-        expect(started._tag).toBe("None")
+        const loading = yield* Effect.forkChild(generateTypes({ root }))
+        // Interrupt a running definition even when a busy runner takes longer to start the Worker.
+        yield* Effect.gen(function* () {
+          while ((yield* fs.readFileString(beat)) === "") {
+            yield* Effect.sleep("20 millis")
+          }
+        }).pipe(Effect.timeout("10 seconds"))
+        yield* Fiber.interrupt(loading)
+        expect(Exit.hasInterrupts(yield* Fiber.await(loading))).toBe(true)
         const beats = (yield* fs.readFileString(beat)).length
         expect(beats).toBeGreaterThan(0)
         yield* Effect.sleep("300 millis")
