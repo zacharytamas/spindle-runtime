@@ -53,13 +53,18 @@ const schemaOf = (registry: Registry["Service"], definition: Definition) => {
 // The sorted required fields one definition gives its PromptSchemaRegistry name.
 interface FieldList {
   readonly kind: Kind
-  readonly fields: readonly string[]
+  readonly fields: readonly string[] | undefined
 }
 
 // JSON string syntax is TypeScript string literal syntax, so every name stays one quoted, escaped line.
 const quote = (text: string) => JSON.stringify(text)
 
-const listed = (fields: readonly string[]) => (fields.length === 0 ? "no fields" : fields.map(quote).join(", "))
+const listed = (fields: FieldList["fields"]) => {
+  if (fields === undefined) {
+    return "the unrestricted string fallback"
+  }
+  return fields.length === 0 ? "no fields" : fields.map(quote).join(", ")
+}
 
 // PromptSchemaRegistry holds one field list per name, so a prompt and an agent that share a name must agree on it.
 const clash = (name: string, earlier: FieldList, later: FieldList) => {
@@ -88,17 +93,19 @@ const collect = (registry: Registry["Service"]) => {
     if (CALLABLE.has(definition.kind)) {
       add("CallableRegistry", definition.qualifiedName)
     }
-    const fields = schemaOf(registry, definition)
-    if (fields === undefined) {
+    if (definition.kind !== "agent" && definition.kind !== "prompt") {
       continue
     }
-    const schema = { kind: definition.kind, fields: [...new Set(fields)].toSorted() }
+    const fields = schemaOf(registry, definition)?.toSorted()
+    const schema = { kind: definition.kind, fields }
     const earlier = schemas.get(definition.qualifiedName)
     if (earlier !== undefined && JSON.stringify(earlier.fields) !== JSON.stringify(schema.fields)) {
       conflicts.push(clash(definition.qualifiedName, earlier, schema))
     }
     schemas.set(definition.qualifiedName, schema)
-    add("PromptSchemaRegistry", definition.qualifiedName, fields)
+    if (fields !== undefined) {
+      add("PromptSchemaRegistry", definition.qualifiedName, fields)
+    }
   }
   return { names, conflicts }
 }

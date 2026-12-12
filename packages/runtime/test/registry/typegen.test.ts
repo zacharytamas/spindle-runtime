@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
+import { Deferred, Effect, Fiber, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { generateTypes } from "#runtime/index.ts"
 import { compile, populated, project, tool } from "#runtime/test/registry/typegen-fixture.ts"
@@ -169,6 +169,27 @@ describe("generateTypes replacement", () => {
 })
 
 describe("generateTypes output", () => {
+  it.live(
+    "removes the staged declaration when interrupted before rename",
+    () =>
+      Effect.gen(function* () {
+        const { root, output, fs, at, write } = yield* project
+        yield* write(".agents/types.d.ts", "// previous")
+        const ready = yield* Deferred.make<string>()
+        const rename = (from: string) => Deferred.succeed(ready, from).pipe(Effect.andThen(Effect.never))
+        const fiber = yield* generateTypes({ root }).pipe(
+          Effect.provideService(FileSystem.FileSystem, { ...fs, rename }),
+          Effect.forkChild,
+        )
+        const staged = yield* Deferred.await(ready)
+        expect(yield* fs.readFileString(staged)).toContain("declare global")
+        yield* Fiber.interrupt(fiber)
+        expect(yield* fs.readFileString(output)).toBe("// previous")
+        expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
+  )
+
   it.live(
     "keeps the old file visible up to a failed rename and cleans up the staged replacement",
     () =>
@@ -345,6 +366,36 @@ describe("generateTypes schema collisions", () => {
   const prompt = (name: string, field: string) =>
     `import { z } from "zod"
     export default { name: ${JSON.stringify(name)}, model: "m", toolDescription: "Ask", prompt: "Ask", requiredSchema: z.object({ ${field}: z.string() }) }`
+
+  it.live(
+    "distinguishes the string fallback from a named field list on either side of a collision",
+    () =>
+      Effect.gen(function* () {
+        const { root, output, fs, write } = yield* project
+        const plain = (name: string) =>
+          `export default { name: "${name}", model: "m", toolDescription: "Ask", prompt: "Ask" }`
+        yield* write(
+          "agents/agents/shared.ts",
+          'export default { name: "shared", sideA: { prompt: "child" }, sideB: { human: true } }',
+        )
+        yield* write("agents/prompts/shared.ts", plain("shared"))
+        yield* write("agents/prompts/child.ts", plain("child"))
+        yield* generateTypes({ root })
+        const before = yield* fs.readFileString(output)
+        expect(before).toContain("interface PromptSchemaRegistry {}")
+        for (const name of ["child", "shared"]) {
+          const file = `agents/prompts/${name}.ts`
+          yield* write(file, prompt(name, "only"))
+          for (const check of [false, true]) {
+            const failure = yield* Effect.flip(generateTypes({ root, check }))
+            expect(failure.message).toMatch(/PromptSchemaRegistry/u)
+          }
+          expect(yield* fs.readFileString(output)).toBe(before)
+          yield* write(file, plain(name))
+        }
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
 
   it.live(
     "refuses a prompt and an agent that give one name different fields and accepts identical fields",

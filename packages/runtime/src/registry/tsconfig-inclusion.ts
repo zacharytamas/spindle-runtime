@@ -27,6 +27,7 @@ interface Scope {
   readonly exclude: readonly string[]
   // True when the exclusions are the outDir and declarationDir tsc adds because no config declares exclude.
   readonly outputsExcluded: boolean
+  readonly globPath: (file: string) => string
   readonly flags: string
   readonly key: (file: string) => string
 }
@@ -116,7 +117,6 @@ const packageConfig = Effect.fn(function* (dir: string) {
 
 // A relative or absolute extends names a file. A bare one names a file or a package under a node_modules directory.
 const locate = Effect.fn(function* (specifier: string, from: string) {
-  const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const bare = !path.isAbsolute(specifier) && !specifier.startsWith("./") && !specifier.startsWith("../")
   const searched = [from]
@@ -134,8 +134,7 @@ const locate = Effect.fn(function* (specifier: string, from: string) {
       : [path.resolve(from, specifier), path.resolve(from, `${specifier}.json`)]
     for (const candidate of candidates) {
       if (yield* isFile(candidate)) {
-        // A real path, so a symlinked config cannot hide an extends cycle from effectiveOf.
-        return yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate))
+        return candidate
       }
     }
   }
@@ -163,8 +162,8 @@ const ownSettings = (config: Readonly<Record<string, unknown>>, dir: string): Ef
   return { lists, outputs }
 }
 
-// A config's settings after its bases, each base whole and in order, so a later base overrides an earlier one. A base
-// that several configs share is read once; active holds the configs being read, which catches a cycle.
+// A base inherits relative to the path used to reach it. Two aliases of one file can therefore have different
+// effective settings. Only cycle detection needs to recognize a directory reached through another symlink.
 const effectiveOf = (
   file: string,
   active: ReadonlySet<string>,
@@ -172,7 +171,11 @@ const effectiveOf = (
 ): Effect.Effect<Effective, ConfigUnreadable, Path.Path | FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const path = yield* Path.Path
-    if (active.has(file)) {
+    const fs = yield* FileSystem.FileSystem
+    const dir = path.dirname(file)
+    const physicalDir = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => dir))
+    const identity = path.join(physicalDir, path.basename(file))
+    if (active.has(identity)) {
       return yield* new ConfigUnreadable({ message: `${file} extends itself` })
     }
     const known = memo.get(file)
@@ -182,7 +185,7 @@ const effectiveOf = (
     const config = yield* readConfig(file)
     const parents: unknown[] = Array.isArray(config.extends) ? config.extends : [config.extends]
     const effective = { lists: {}, outputs: {} }
-    const within = new Set([...active, file])
+    const within = new Set([...active, identity])
     for (const parent of parents) {
       if (parent === undefined) {
         continue
@@ -190,11 +193,11 @@ const effectiveOf = (
       if (typeof parent !== "string") {
         return yield* new ConfigUnreadable({ message: `${file} has an extends that is not a string` })
       }
-      const inherited = yield* effectiveOf(yield* locate(parent, path.dirname(file)), within, memo)
+      const inherited = yield* effectiveOf(yield* locate(parent, dir), within, memo)
       Object.assign(effective.lists, inherited.lists)
       Object.assign(effective.outputs, inherited.outputs)
     }
-    const own = ownSettings(config, path.dirname(file))
+    const own = ownSettings(config, dir)
     Object.assign(effective.lists, own.lists)
     Object.assign(effective.outputs, own.outputs)
     memo.set(file, effective)
@@ -215,6 +218,7 @@ const caseInsensitive = Effect.fn(function* (file: string) {
 const scopeOf = Effect.fn(function* (config: string) {
   const path = yield* Path.Path
   const top = path.dirname(config)
+  const globPath = (file: string) => file.replaceAll(path.sep, "/")
   const { lists, outputs } = yield* effectiveOf(config, new Set(), new Map())
   const resolve = ({ dir, value }: Declared<string>) =>
     path.resolve(
@@ -230,8 +234,9 @@ const scopeOf = Effect.fn(function* (config: string) {
   return {
     config,
     files,
-    include: all(lists.include) ?? defaultInclude,
-    exclude: all(lists.exclude) ?? outputDirs,
+    globPath,
+    include: (all(lists.include) ?? defaultInclude).map(globPath),
+    exclude: (all(lists.exclude) ?? outputDirs).map(globPath),
     outputsExcluded: lists.exclude === undefined,
     flags: insensitive ? "iu" : "u",
     key: insensitive ? (file: string) => file.toLowerCase() : (file: string) => file,
@@ -245,10 +250,11 @@ const standing = (scope: Scope, file: string) => {
   if (scope.files !== undefined && someIndex(scope.files, (listed) => scope.key(listed) === scope.key(file))) {
     return "listed"
   }
-  if (!matches(file, scope.include, false, scope.flags)) {
+  const target = scope.globPath(file)
+  if (!matches(target, scope.include, false, scope.flags)) {
     return "unmatched"
   }
-  return matches(file, scope.exclude, true, scope.flags) ? "excluded" : "matched"
+  return matches(target, scope.exclude, true, scope.flags) ? "excluded" : "matched"
 }
 
 // The included file with a higher-priority extension that makes tsc skip a wildcard-matched target, if there is one.

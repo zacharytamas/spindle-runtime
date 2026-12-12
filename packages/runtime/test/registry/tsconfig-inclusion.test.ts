@@ -45,6 +45,47 @@ describe("inclusionProblem", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.live("resolves nested bases and globs separately for each alias of one config", () =>
+    Effect.gen(function* () {
+      const { fs, at, write } = yield* project
+      yield* write("shared/base.json", '{"extends":"./paths.json"}')
+      for (const dir of ["shared", "a", "b"]) {
+        yield* write(`${dir}/paths.json`, '{"include":["generated/**/*.d.ts"]}')
+        yield* write(`${dir}/generated/types.d.ts`, "export {}")
+      }
+      for (const dir of ["a", "b"]) {
+        yield* fs.symlink(at("shared/base.json"), at(`${dir}/base.json`))
+      }
+      for (const bases of [["a"], ["a", "b"], ["b", "a"]]) {
+        yield* write("tsconfig.json", JSON.stringify({ extends: bases.map((dir) => `./${dir}/base.json`) }))
+        const listed = yield* tsc(at("."), "--listFilesOnly", "-p", "tsconfig.json")
+        for (const dir of ["shared", "a", "b"]) {
+          const target = at(`${dir}/generated/types.d.ts`)
+          const expected = dir === bases.at(-1)
+          expect(listed.text.split("\n").includes(target)).toBe(expected)
+          expect((yield* inclusionProblem(at("tsconfig.json"), target)) === undefined).toBe(expected)
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.live("matches native Windows separators in resolved include and exclude globs", () =>
+    Effect.gen(function* () {
+      const { at, write } = yield* project
+      const path = yield* Path.Path
+      yield* write("tsconfig.json", '{"include":["generated/**/*.ts"],"exclude":["generated/private"]}')
+      const windows = Path.make({
+        ...path,
+        sep: "\\",
+        resolve: (_dir, name) => `C:\\project\\${name.replaceAll("/", "\\")}`,
+      })
+      const check = (target: string) =>
+        inclusionProblem(at("tsconfig.json"), target).pipe(Effect.provideService(Path.Path, windows))
+      expect(yield* check("C:\\project\\generated\\types.d.ts")).toBeUndefined()
+      expect(yield* check("C:\\project\\generated\\private\\types.d.ts")).toMatch(/excludes/u)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.live("matches a symlinked output by the path in the config, including exclusions", () =>
     Effect.gen(function* () {
       const { at, fs, write } = yield* project
