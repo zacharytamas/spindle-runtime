@@ -188,6 +188,15 @@ for (const [title, rows, steps, expected] of [
   )
 }
 
+it.effect("released leading whitespace leaves a buffered value eligible for whole-value screening", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const live = liveOf(id, [transfer("OLD", "zz"), transfer("CODE", "2")])
+    const released = yield* streamed(id, live, [`${gap}1`, rotated])
+    expect(released.trimStart()).toBe("[redacted]")
+  }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
 // Counts the positions a scan reads.
 class Counted extends Set<number | undefined> {
   reads = 0

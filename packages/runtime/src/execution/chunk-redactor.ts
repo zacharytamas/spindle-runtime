@@ -280,11 +280,11 @@ const remember = (memory: Memory, released: string, limit: number) => {
   memory.text = joined.slice(cut)
 }
 
-// Rule 19's stage of a stream, which reads the view's text from where it last released. While nothing has left and the
+// Rule 19's stage of a stream, which reads the view's text from where it last released. While only whitespace has left and the
 // text so far could still be one whole short value, it is all held. After that the scan releases all but its lookahead
 // and carries its state across releases, so the stream ends as redactShort ends the whole text. Returns what leaves and
 // how many units of the view's text it covers. M7 cleanup fix round 1, findings 2 and 3: a whole value stays possible
-// until text leaves, and short rules that change start the scan again at the kept end of what left, under the new
+// until non-whitespace leaves, and short rules that change start the scan again at the kept end of what left, under the new
 // rules, and return only what has not left. So a name that left under rules without it still anchors its value.
 const shortStage = () => {
   const state = shortState()
@@ -323,8 +323,9 @@ const shortStage = () => {
     }
     const { out, used } = scan(short, text, final)
     if (used > 0) {
-      whole = false
-      remember(memory, text.slice(0, used), rules.context)
+      const released = text.slice(0, used)
+      whole &&= !NON_SPACE.test(released)
+      remember(memory, released, rules.context)
     }
     return { out, used }
   }
