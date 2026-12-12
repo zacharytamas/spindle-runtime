@@ -126,6 +126,7 @@ export const makeLayer = (
     readonly toolTimeout?: (name: string) => Duration.Duration | undefined
     // Server rule 23: the supervisor's own settings, such as the process's printing set.
     readonly defaults?: ExecutionOptions
+    readonly supervisor?: Parameters<typeof supervisorLayer>[1]
     // Quality review, finding 6: false builds the supervisor with no registry, which each call then supplies.
     readonly ambientRegistry?: false
   } = {},
@@ -138,7 +139,10 @@ export const makeLayer = (
         )
   const registry = registryOf(buildProject(setup))
   const supervisor = Layer.provideMerge(
-    supervisorLayer({ ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) }),
+    supervisorLayer(
+      { ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) },
+      options.supervisor,
+    ),
     db,
   )
   return Layer.mergeAll(

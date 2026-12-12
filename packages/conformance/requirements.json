@@ -10141,5 +10141,85 @@
 		"rfc2119": false,
 		"curated": true,
 		"text": "`runCode` is a method on `ThreadState`. It runs on behalf of a thread, but the sandbox does not receive `state` implicitly."
+	},
+	{
+		"id": "infrastructure:runtime:8118436e",
+		"page": "infrastructure:runtime",
+		"line": 15,
+		"section": "1. Overview",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Runtimes may additionally expose [Runtime Streams](/0.2.0/specification/threads/runtime-streams) through `ThreadState.runtimeStreams`. This capability is optional and does not change conformance for runtimes that omit it."
+	},
+	{
+		"id": "specification:threads:ff4b33d5",
+		"page": "specification:threads",
+		"line": 47,
+		"section": "1.2.1 Properties",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `runtimeStreams` | `RuntimeStreams \\| undefined` | Optional live runtime byte streams. Feature-detect before use. See [Runtime Streams](/0.2.0/specification/threads/runtime-streams) |"
+	},
+	{
+		"id": "specification:threads/runtime-streams:e0490edc",
+		"page": "specification:threads/runtime-streams",
+		"line": 55,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`readable` carries bytes from the execution host to the runtime."
+	},
+	{
+		"id": "specification:threads/runtime-streams:8ff55b9f",
+		"page": "specification:threads/runtime-streams",
+		"line": 56,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`writable` carries bytes from the runtime to the execution host."
+	},
+	{
+		"id": "specification:threads/runtime-streams:9c352571",
+		"page": "specification:threads/runtime-streams",
+		"line": 57,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Streams are live, non-durable resources. They never park and do not survive an execution-host disconnect."
+	},
+	{
+		"id": "specification:threads/runtime-streams:60d134ac",
+		"page": "specification:threads/runtime-streams",
+		"line": 59,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "Closing the writable side is a graceful half-close: the host may continue sending bytes through `readable`."
+	},
+	{
+		"id": "specification:threads/runtime-streams:34cc5628",
+		"page": "specification:threads/runtime-streams",
+		"line": 61,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`close(reason?)` aborts the complete stream and is idempotent."
+	},
+	{
+		"id": "specification:threads/runtime-streams:1b7e3dd2",
+		"page": "specification:threads/runtime-streams",
+		"line": 62,
+		"section": "3. Direction and Lifetime",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "`closed` settles exactly once with the final stream outcome."
 	}
 ]

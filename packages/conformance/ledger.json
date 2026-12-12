@@ -932,9 +932,22 @@
 		"reason": ""
 	},
 	"infrastructure:runtime:f891d849": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on host disconnect",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > passes opaque fields to the host and returns its refusal without a stream",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > fences a pending open and disposes its late stream before deleteTree purges",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on DELETE /threads/{id}"
+		],
+		"reason": ""
+	},
+	"infrastructure:runtime:8118436e": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host"
+		],
 		"reason": ""
 	},
 	"infrastructure:runtime:0b96b66a": {
@@ -3523,6 +3536,14 @@
 		],
 		"reason": ""
 	},
+	"specification:threads:ff4b33d5": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host"
+		],
+		"reason": ""
+	},
 	"specification:threads:28e54701": {
 		"status": "covered",
 		"milestone": "M1c",
@@ -5496,21 +5517,100 @@
 		"reason": ""
 	},
 	"specification:threads/runtime-streams:3a404735": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on POST /stop"
+		],
 		"reason": ""
 	},
 	"specification:threads/runtime-streams:167c7d1d": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > passes opaque fields to the host and returns its refusal without a stream",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host"
+		],
 		"reason": ""
 	},
 	"specification:threads/runtime-streams:ad523cec": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > settles concurrent closes once with the first reason",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > reports failure and cancels the peer on writable abort",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > passes opaque fields to the host and returns its refusal without a stream",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > distinguishes an omitted capability from an unavailable host",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeStreams.open > times out a pending open and disposes the late stream once",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > settles ok after a half-close and an empty remote EOF with no read after it",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream aborts and writes in flight > settles at once on an abort during a blocked write and fails that write",
+			"packages/runtime/test/execution/runtime-stream-admission.test.ts > runtime stream open deadlines > times out a host that answers after the deadline without yielding"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:e0490edc": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on POST /stop"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:8ff55b9f": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on POST /stop"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:9c352571": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on host disconnect",
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on termination",
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on deletion",
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on callback expiry",
+			"packages/runtime/test/execution/runtime-streams.test.ts > locked runtime streams > aborts both idle locks immediately on relayed chain abort",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on POST /stop"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:60d134ac": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on POST /stop",
+			"packages/runtime/test/server/runtime-streams-live.test.ts > live runtime streams > echoes ordered bytes after half-close and aborts the tool stream on DELETE /threads/{id}"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:34cc5628": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > settles concurrent closes once with the first reason",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close"
+		],
+		"reason": ""
+	},
+	"specification:threads/runtime-streams:1b7e3dd2": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > settles concurrent closes once with the first reason",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > reports a failed final write after remote EOF",
+			"packages/runtime/test/execution/runtime-streams.test.ts > RuntimeByteStream > preserves byte order both ways and waits for EOF after writable half-close",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > settles a host readable error while both locks are idle and unlinks the owner",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream host events > delivers the final chunk and settles ok with no read after it",
+			"packages/runtime/test/execution/runtime-stream-settlement.test.ts > runtime stream aborts and writes in flight > never settles ok when the half-close after remote EOF is aborted"
+		],
 		"reason": ""
 	},
 	"specification:tools:3a5a790d": {

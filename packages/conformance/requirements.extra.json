@@ -2543,5 +2543,53 @@
     "section": "9. Interaction With Thread State",
     "level": "MUST",
     "text": "`runCode` is a method on `ThreadState`. It runs on behalf of a thread, but the sandbox does not receive `state` implicitly."
+  },
+  {
+    "page": "infrastructure:runtime",
+    "section": "1. Overview",
+    "level": "MUST",
+    "text": "Runtimes may additionally expose [Runtime Streams](/0.2.0/specification/threads/runtime-streams) through `ThreadState.runtimeStreams`. This capability is optional and does not change conformance for runtimes that omit it."
+  },
+  {
+    "page": "specification:threads",
+    "section": "1.2.1 Properties",
+    "level": "MUST",
+    "text": "| `runtimeStreams` | `RuntimeStreams \\| undefined` | Optional live runtime byte streams. Feature-detect before use. See [Runtime Streams](/0.2.0/specification/threads/runtime-streams) |"
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "`readable` carries bytes from the execution host to the runtime."
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "`writable` carries bytes from the runtime to the execution host."
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "Streams are live, non-durable resources. They never park and do not survive an execution-host disconnect."
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "Closing the writable side is a graceful half-close: the host may continue sending bytes through `readable`."
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "`close(reason?)` aborts the complete stream and is idempotent."
+  },
+  {
+    "page": "specification:threads/runtime-streams",
+    "section": "3. Direction and Lifetime",
+    "level": "MUST",
+    "text": "`closed` settles exactly once with the final stream outcome."
   }
 ]

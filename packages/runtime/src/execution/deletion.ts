@@ -38,6 +38,12 @@ const settleSet = (flows: ReadonlyMap<string, Flow>, members: readonly string[])
   return Effect.all(dropped, { concurrency: "unbounded", discard: true })
 }
 
+// The supervisor's live work that a deletion fences at its mark and waits for: sandbox runs and runtime streams.
+type Fenced = Quiescing & {
+  readonly fence?: (threadIds: ReadonlySet<string> | readonly string[]) => void
+  readonly forget?: (threadIds: readonly string[]) => void
+}
+
 export interface DeletionOptions<L> {
   readonly streams: Quiescing
   readonly deadline?: Deadline<L>
@@ -54,10 +60,7 @@ export const deleteTree = (
   runStore: RunStore["Service"],
   threadStore: ThreadStore["Service"],
   flows: ReadonlyMap<string, Flow>,
-  codeRuns: Quiescing & {
-    readonly fence?: (threadIds: ReadonlySet<string> | readonly string[]) => void
-    readonly forget?: (threadIds: readonly string[]) => void
-  },
+  fenced: readonly Fenced[],
 ) => {
   const locked = makeDeletionLocks()
   const bounded = <A, E, R, L>(effect: Effect.Effect<A, E, R>, deadline: Deadline<L> | undefined) =>
@@ -80,7 +83,9 @@ export const deleteTree = (
           for (const [id, at] of ended) {
             announceTerminated(runStore, id, at)
           }
-          codeRuns.fence?.(marked)
+          for (const live of fenced) {
+            live.fence?.(marked)
+          }
           return marked
         }),
       )
@@ -89,8 +94,8 @@ export const deleteTree = (
       // turns into a timeout response (Client API §10 items 8-9).
       const set = new Set(members)
       yield* bounded(
-        Effect.all([settleSet(flows, members), codeRuns.quiesce(set), streams.quiesce(set)], {
-          concurrency: 3,
+        Effect.all([settleSet(flows, members), streams.quiesce(set), ...fenced.map((live) => live.quiesce(set))], {
+          concurrency: "unbounded",
           discard: true,
         }),
         deadline,
@@ -106,7 +111,11 @@ export const deleteTree = (
       run(threadId, options, (members) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.tap(restore(threadStore.purgeDeletion(threadId, members, options.deadline)), () =>
-            Effect.sync(() => codeRuns.forget?.(members)),
+            Effect.sync(() => {
+              for (const live of fenced) {
+                live.forget?.(members)
+              }
+            }),
           ),
         ),
       ),
