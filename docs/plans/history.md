@@ -119,6 +119,17 @@ M6 was planned as its design note and plan (#125) and four feature pull requests
 - GPT-6.2 Astra wrote each slice's tests first, and Claude Opus 5.5 built each slice.
 - M6-4 joined runs to the thread lifecycle without touching `assemble.ts` and with two lines in `thread-state.ts`. Deleting a thread now stops its runs and waits until each Worker has left its slot before the purge, a run started after a deletion's mark stops before it starts, and an abort anywhere on a relayed handle's chain stops its runs. `Callback.onEnd` now delivers once when a callback's end and its signal's abort race.
 
+## What M7 cost
+
+M7 was planned as its design note and plan (#137) and four feature pull requests, and it took six: #139 (M7-1), #140 (M7-2), #141 (M7-3a), #143 (M7-3b), #144 (M7-4a), and M7-4b, which closes the milestone. M7-3 split into Agent Skills and short transferred redaction, and M7-4 into runtime streams and the type registry. #137 and #139 merged on 2026-12-10, and #140, #141 and #143 on 2026-12-11. M7-4a and M7-4b were built stacked on 2026-12-11, and M7 closes when both merge.
+
+- Tests went from 2803 (in 248 files) to 3166 (in 275 files) on Node and Bun. The ledger grew from 1070 to 1092 statements (22 curated statements without RFC 2119 keywords added across M7, the last three on the Type Registry page), and covered statements went from 893 to 977. M7 tags 84 statements covered, with 0 partial and 0 planned.
+- Three statements M7 planned moved to no milestone: a synchronous provider override that returns `null` or `undefined`, and falsy `providerOptions` at the `defineModel` call. `@standardagents/spec` 0.45.13 decides both, and `DIVERGENCES.md` records them.
+- Two SQLite migrations landed, `0032_model_calls` in M7-2 and `0033_skills` in M7-3a.
+- Astra wrote each slice's tests first, and Claude Opus 5.5 built each slice.
+- Performance was reported and not gated. The built `spindle types` on M7-4b's test project, two packs and ten definitions, took 455 ms on Node and 227 ms on Bun including process startup, in one run each on the build machine.
+- The follow-up list ends M7 with nine open M7 notes, M7-1 to M7-9. Triage at the close kept all nine and named M7-5 and M7-6 for the next cleanup.
+
 ## The list as revised on 2026-11-27
 
 This is the table the operator accepted on 2026-11-27. Its statement counts were estimates. `docs/plans/milestones.md` has the current counts.
