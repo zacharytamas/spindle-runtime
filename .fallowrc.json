@@ -7,6 +7,7 @@
     "packages/runtime/scripts/raw-http.ts",
     "packages/runtime/scripts/recording-endpoint.ts",
     "packages/runtime/src/platform/code-worker.ts",
+    "packages/runtime/src/platform/typegen-worker.ts",
     "packages/runtime/test/store/sealed-peer.ts",
     "packages/conformance/fixtures/generate-large.mjs",
     "scripts/seed-ledger.mjs"

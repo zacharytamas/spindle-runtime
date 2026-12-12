@@ -20,6 +20,7 @@ export {
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
+export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"
 
 export const processId = process.pid
 

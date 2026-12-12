@@ -5787,45 +5787,146 @@
 		"reason": ""
 	},
 	"specification:type-registry:67c0cc66": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc",
+			"packages/runtime/test/cli/types.test.ts > spindle types > builds the CLI and generates the default declaration in the working directory for a real tsc consumer"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:e41adae7": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:0fbc793c": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc",
+			"packages/runtime/test/cli/types.test.ts > spindle types > builds the CLI and generates the default declaration in the working directory for a real tsc consumer"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:4a7f2525": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:51f127a9": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:8ab7a139": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes output > checks a custom output against the selected project config without writing",
+			"packages/runtime/test/cli/types.test.ts > spindle types --out > warns on generation and rejects a current custom output excluded by an inherited JSON5 config",
+			"packages/runtime/test/cli/types.test.ts > spindle types config inheritance > resolves inherited JSON5 include and files from each declaring config and honors child overrides",
+			"packages/runtime/test/registry/tsconfig-inclusion.test.ts > inclusionProblem against tsc > agrees with tsc --listFilesOnly on outDir, globs, extends and package configs written as JSONC"
+		],
 		"reason": ""
 	},
 	"specification:type-registry:f4cc29da": {
-		"status": "planned",
+		"status": "covered",
 		"milestone": "M7",
-		"tests": [],
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes replacement > makes tsc reject a deleted tool and callable while retaining a peer, then replaces the last entries with empty registries",
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes fresh loads > drops an entry agent removed in place from a pack while its peer stays, so tsc rejects the stale name"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:2a8e8493": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes replacement > makes tsc reject a deleted tool and callable while retaining a peer, then replaces the last entries with empty registries"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:ccb5a55d": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:bfbd8155": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:27495115": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:b1411694": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:209c37dc": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:4f0901f9": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:4990b80e": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes computed types > narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:de381b5b": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc",
+			"packages/runtime/test/cli/types.test.ts > spindle types > builds the CLI and generates the default declaration in the working directory for a real tsc consumer"
+		],
+		"reason": ""
+	},
+	"specification:type-registry:2fabeb8e": {
+		"status": "covered",
+		"milestone": "M7",
+		"tests": [
+			"packages/runtime/test/registry/typegen.test.ts > generateTypes > augments all seven registries with exact public names and resolves side A schemas in their own packages under tsc"
+		],
 		"reason": ""
 	},
 	"specification:users:23be9a3b": {
