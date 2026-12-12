@@ -36,6 +36,12 @@ const finish = {
 // null rotates CODE to 1 between the deltas around it.
 for (const [title, env, parts, expected] of [
   ["a long value split before an assignment", marker, ["12345678", " CODE=1."], "[redacted] CODE=[redacted]."],
+  [
+    "a short transfer beside a marker",
+    { TOKEN: "12345678", LABEL: "]CODE", CODE: "1" },
+    ["12345678", "CODE=1."],
+    "[redacted]CODE=[redacted].",
+  ],
   ["a whole value", older, ["1", null], "[redacted]"],
   ["a trimmed whole value", older, [" 1 ", null], "[redacted]"],
   ["an assignment whose name left", anchor, ["CODE=1. ", null], "CODE=[redacted]. "],
@@ -121,10 +127,28 @@ const liveOf = (id: string, rows: readonly Row[]) => {
 
 for (const [title, rows, input, expected] of [
   [
+    "a short token that starts at the closing bracket",
+    [transfer("LABEL", "]CODE"), transfer("CODE", "1"), secret("12345678")],
+    "12345678CODE=1.",
+    "[redacted]CODE=[redacted].",
+  ],
+  [
+    "a short token that ends at the opening bracket",
+    [transfer("LABEL", "ok["), secret("12345678")],
+    "ok12345678",
+    "ok[redacted]",
+  ],
+  [
     "an assignment after a long value",
     [transfer("CODE", "1"), secret("12345678"), secret("cted] CODE")],
     "12345678 CODE=1.",
     "[redacted] CODE=[redacted].",
+  ],
+  [
+    "an equal-length pattern crossing the assignment",
+    [transfer("CODE", "1"), secret("12345678"), secret("cted]COD")],
+    "12345678CODE=1.",
+    "[redacted]CODE=[redacted].",
   ],
   [
     "an independent long value",
@@ -139,7 +163,7 @@ for (const [title, rows, input, expected] of [
     "[redacted].",
   ],
 ] as const) {
-  it.effect(`the rest of a split marker never joins ${title} in a longer value's match`, () =>
+  it.effect(`the rest of a split marker never joins ${title} in a match`, () =>
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const live = liveOf(id, rows)

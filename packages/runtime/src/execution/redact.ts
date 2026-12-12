@@ -264,14 +264,24 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
-// Values of eight code points or more wherever they appear, then the three layers over what that left.
+// Only original spans are searchable. A replacement is a boundary for every later pattern and short rule.
+// Splitting preserves the longest-first priority and the empty spans between adjacent matches.
 export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  let text = input
+  let spans: string[] | undefined
   for (const pattern of secretPatterns(secrets)) {
-    text = text.replaceAll(pattern, REDACTED)
+    if (input.includes(pattern)) {
+      spans = spans === undefined ? input.split(pattern) : spans.flatMap((span) => span.split(pattern))
+    }
   }
   const short = shortRules(secrets)
-  return short === undefined ? text : redactShort(short, text)
+  if (spans === undefined) {
+    return short === undefined ? input : redactShort(short, input)
+  }
+  if (short === undefined) {
+    return spans.join(REDACTED)
+  }
+  // No single span is the whole message once a long value has matched.
+  return spans.map((span) => scanShort(short, shortState(), span, true).out).join(REDACTED)
 }
 
 export const isPlain = (value: object) => {

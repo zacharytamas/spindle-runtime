@@ -160,37 +160,28 @@ const mayBeWhole = (rules: ShortRules, text: string, { lead, span, core }: Bound
   )
 }
 
-// What the stage of longer values decided over the pending input under one classification: the text it leaves, how many
-// input units that covers and the input past them, where each match's marker starts in the text and where the match ends
-// in the input, and layer A's reading of the text.
+// Both parts are original input. The tail in rest could still grow into a longer match.
 interface View {
   readonly rules: Rules
   text: string
-  used: number
   rest: string
-  readonly marks: { readonly at: number; readonly end: number }[]
   readonly bounds: Bounds
 }
 
-// M7 cleanup fix round 1, finding 1: the rest of a marker whose start has left begins the text as decided. It stands
-// for no input of its own, so no pattern reads it again.
-const viewOf = (rules: Rules, carry: string, input: string): View => ({
+const viewOf = (rules: Rules, input: string): View => ({
   rules,
-  text: carry,
-  used: 0,
+  text: "",
   rest: input,
-  marks: carry === "" ? [] : [{ at: carry.length - REDACTED.length, end: 0 }],
   bounds: { lead: -1, end: 0, span: "", core: undefined },
 })
 
-// Decides the view's rest and returns the text that adds. A tail that a pattern could still grow from is held back, so a
-// value split across deltas never leaves in parts, and no decision reads text that has not arrived. A final scan decides
-// everything.
-const extend = (view: View, final: boolean) => {
+// A long match ends the preceding span. Finish its short scan and emit the entire marker before starting
+// another span, so neither the marker nor any part of it ever enters either matcher.
+const extend = (view: View, final: boolean, finish: (text: string) => string) => {
   const { rules, rest } = view
   const { patterns } = rules
   const longest = patterns[0]?.length ?? 0
-  let added = ""
+  let out = ""
   let copied = 0
   let at = 0
   while (at < rest.length && patterns.length > 0) {
@@ -201,38 +192,17 @@ const extend = (view: View, final: boolean) => {
     if (hit === undefined) {
       at += 1
     } else {
-      added += rest.slice(copied, at)
-      view.marks.push({ at: view.text.length + added.length, end: view.used + at + hit.length })
-      added += REDACTED
+      out += finish(view.text + rest.slice(copied, at)) + REDACTED
+      view.text = ""
       at += hit.length
       copied = at
     }
   }
   at = patterns.length > 0 ? at : rest.length
-  added += rest.slice(copied, at)
+  const added = rest.slice(copied, at)
   view.text += added
-  view.used += at
   view.rest = rest.slice(at)
-  return added
-}
-
-// Where the input resumes once the short stage has released the view's text up to stop. A stop inside a marker leaves
-// the rest of the marker to come first, as plain text.
-const resume = (view: View, stop: number) => {
-  let input = 0
-  let from = 0
-  for (const mark of view.marks) {
-    if (mark.at >= stop) {
-      break
-    }
-    const after = mark.at + REDACTED.length
-    if (stop < after) {
-      return { at: mark.end, carry: REDACTED.slice(stop - mark.at) }
-    }
-    input = mark.end
-    from = after
-  }
-  return { at: input + stop - from, carry: "" }
+  return { out, added }
 }
 
 // M7 cleanup fix round 1, finding 3: the end of what the short stage released, and the code point before it.
@@ -309,7 +279,17 @@ const shortStage = () => {
     held = held.slice(passed)
     return { out: next.out, used: Math.max(0, passed - skip) }
   }
-  return (rules: Rules, view: View, added: string, final: boolean) => {
+  const finish = (rules: Rules, text: string) => {
+    const { out } = scan(rules.short, text, true)
+    whole = false
+    held = ""
+    memory.text = ""
+    memory.before = undefined
+    state.prev = undefined
+    state.zone = undefined
+    return out
+  }
+  const release = (rules: Rules, view: View, added: string, final: boolean) => {
     const { short } = rules
     const { text } = view
     if (whole && short !== undefined && text !== "") {
@@ -329,36 +309,28 @@ const shortStage = () => {
     }
     return { out, used }
   }
+  return { release, finish }
 }
 
 // Rule 37: one online redactor per attempt and channel, with the literal, JSON-escaped, and sanitized forms of
 // execution/redact.ts. The input it has not released is kept as it arrived, and every release decides it afresh under
 // the classification current when it leaves, longer values first and then rule 19 over what they leave, as redactor
 // does. Only while nothing leaves and the classification holds still does a release extend the last one's decisions.
-// M7 cleanup fix round 1, finding 1: the rest of a marker whose start left is kept apart from that input.
 export const onlineRedactor = (screen: Screen) => {
-  let carry = ""
-  let input = ""
   let view: View | undefined
   const short = shortStage()
   const release = (delta: string, final: boolean) =>
     Effect.map(screen.rules, (rules) => {
-      input += delta
-      let current = view
-      if (current?.rules === rules) {
-        current.rest += delta
-      } else {
-        current = viewOf(rules, carry, input)
+      if (view?.rules !== rules) {
+        view = viewOf(rules, view === undefined ? "" : view.text + view.rest)
       }
-      const added = extend(current, final)
-      const { out, used } = short(rules, current, added, final)
-      view = used === 0 ? current : undefined
-      if (used > 0) {
-        const next = resume(current, used)
-        carry = next.carry
-        input = input.slice(next.at)
+      view.rest += delta
+      const { out, added } = extend(view, final, (text) => short.finish(rules, text))
+      const tail = short.release(rules, view, added, final)
+      if (tail.used > 0) {
+        view = viewOf(rules, view.text.slice(tail.used) + view.rest)
       }
-      return out
+      return out + tail.out
     })
   return {
     push: (delta: string) => Effect.suspend(() => release(delta, false)),
