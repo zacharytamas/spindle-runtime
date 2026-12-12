@@ -66,6 +66,8 @@ The [M7 cleanup](https://github.com/zacharytamas/spindle-runtime/pull/147) addre
 
 **Package declarations.** The rehearsal at `e45050e2` found TS7016 when importing `generateTypes` and `openaiCompatible` from the tarball. The build now emits declarations from source. A strict consumer test unpacks a fresh tarball, checks valid and invalid calls and runs a JavaScript import. Internal modules export types referenced by inferred signatures so the compiler can name them. Only the package entry point is public.
 
+**QuickJS cleanup.** On Bun 1.4.5 host stack exhaustion interrupted WebAssembly before QuickJS could unwind. Disposing the interrupted runtime then triggered a `JS_FreeRuntime` assertion. The Worker now replaces the engine on host range errors and still disposes normally on guest range errors. A subprocess regression checks the diagnostic and a second call on the same Worker.
+
 **Hold public release.** Choose a release version before publishing. The current package reports `0.0.0`.
 
 ### Later, users
@@ -128,7 +130,6 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 ### M6
 
 - **Compiler configuration.** The witness for `e48717f9` exercises syntax and import rewriting. Add a negative control with a host-only `paths` or `baseUrl` alias to check resolution independently.
-- **QuickJS cleanup.** On Bun 1.4.5 the stack exhaustion case in `code-limits.test.ts` prints a `JS_FreeRuntime` assertion about `gc_obj_list`. The expected error and a subsequent successful call both pass. Determine whether cleanup leaves resources behind before claiming clean disposal. Node 22.22.3 did not print the diagnostic.
 
 ### M7
 
