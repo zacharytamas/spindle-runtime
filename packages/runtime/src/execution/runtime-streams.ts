@@ -184,7 +184,8 @@ export const makeRuntimeStreams = (
     close: Effect.asVoid(close),
     // The race's fibers are interruptible, so the grace period ends the wait inside an uninterruptible finalizer too.
     dispose: Effect.gen(function* () {
-      yield* Effect.raceFirst(waitAll(ending), sleepUntil(yield* close))
+      const until = yield* close
+      yield* Effect.raceFirst(waitAll(ending), sleepUntil(until))
       for (const entries of live.values()) {
         for (const entry of entries) {
           entry.unhold()

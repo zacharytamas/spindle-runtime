@@ -153,6 +153,22 @@ it.effect("deletion still waits for an in-flight host write after the shutdown g
 const available = () => Promise.resolve({ terminated: null, deletingAt: null, purgedAt: null })
 const owner = { threadId: "thread", owner: null, callbacks: [] }
 
+it.effect("direct disposal waits for tracked work even without an earlier close", () =>
+  Effect.gen(function* () {
+    const registry = makeRuntimeStreams({ open: () => Promise.withResolvers<never>().promise }, available)
+    const release = registry.track("thread", Function.constVoid)
+    const shutdown = yield* Effect.forkChild(registry.dispose)
+    try {
+      yield* TestClock.adjust(4999)
+      expect(shutdown.pollUnsafe()).toBeUndefined()
+    } finally {
+      release()
+    }
+    yield* TestClock.adjust(0)
+    expect(shutdown.pollUnsafe()).toEqual(Exit.void)
+  }),
+)
+
 it.effect("the shutdown grace period ends on the monotonic clock when the wall clock is set back", () =>
   Effect.gen(function* () {
     const registry = makeRuntimeStreams({ open: () => Promise.withResolvers<never>().promise }, available)
