@@ -4,7 +4,7 @@ import type {
   RuntimeStreamResult,
   RuntimeStreams,
 } from "@standardagents/spec"
-import { Effect, Function, Latch, Predicate } from "effect"
+import { Clock, Effect, Function, Latch, Predicate } from "effect"
 import { onChainAbort } from "#runtime/execution/abort-link.ts"
 import type { Callback } from "#runtime/execution/callback.ts"
 import type { Quiescing } from "#runtime/execution/deletion.ts"
@@ -16,6 +16,8 @@ import { describeCause, someIndex } from "#runtime/untrusted.ts"
 const DEFAULT_OPEN_TIMEOUT_MS = 30_000
 // setTimeout fires at once for a delay above 2^31 - 1 ms, so a longer deadline waits this long.
 const MAX_TIMER_MS = 2_147_483_647
+// M7-7 and DIVERGENCES.md: how long a supervisor's shutdown waits for the host's work in flight, a Spindle policy.
+const SHUTDOWN_GRACE_MS = 5000
 const CODES: ReadonlySet<unknown> = new Set(["unsupported", "unavailable", "refused", "timeout"])
 const DELETING = "The thread is being deleted"
 const DELETED = "The thread was deleted"
@@ -73,6 +75,10 @@ export interface RuntimeStreamRegistry extends Quiescing {
   readonly fence: (threadIds: Iterable<string>) => void
   readonly end: (threadIds: Iterable<string>, reason: string) => void
   readonly forget: (threadIds: readonly string[]) => void
+  // M7-7: refuses every later open and ends every open and stream at once, which starts the shutdown's grace period.
+  readonly close: Effect.Effect<void>
+  // Closes, then waits for the host's work in flight until the grace period ends. Host code may still be running after
+  // that, and a stream it returns late is disposed when it does.
   readonly dispose: Effect.Effect<void>
 }
 
@@ -120,7 +126,9 @@ export const makeRuntimeStreams = (
   host: RuntimeStreamHost,
   read: (threadId: string) => Promise<StoredThread>,
 ): RuntimeStreamRegistry => {
-  let closed = false
+  // When the grace period of the supervisor's shutdown ends, set as it starts, and what it waits for.
+  let deadline: number | undefined
+  let ending: readonly Effect.Effect<void>[] = []
   const live = new Map<string, Set<Entry>>()
   const deleting = new Set<string>()
   const endThreads = (threadIds: Iterable<string>, reason: string) =>
@@ -132,11 +140,21 @@ export const makeRuntimeStreams = (
     }
     return endThreads(ids, DELETING)
   }
+  // Fenced before anything ends, so an open that the host's cleanup starts is refused.
+  const close = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.sync(() => {
+      if (deadline === undefined) {
+        deadline = now + SHUTDOWN_GRACE_MS
+        ending = endThreads([...live.keys()], SHUTTING_DOWN)
+      }
+      return deadline
+    }),
+  )
   return {
     host,
     track: trackIn(live),
     refusal: (threadId) => {
-      if (closed) {
+      if (deadline !== undefined) {
         return SHUTTING_DOWN
       }
       return deleting.has(threadId) ? DELETING : undefined
@@ -154,14 +172,11 @@ export const makeRuntimeStreams = (
       }
     },
     quiesce: (threadIds) => Effect.suspend(() => waitAll(fence(threadIds))),
-    dispose: Effect.suspend(() => {
-      closed = true
-      return waitAll(
-        endEach(
-          [...live.values()].flatMap((entries) => [...entries]),
-          SHUTTING_DOWN,
-        ),
-      )
+    close: Effect.asVoid(close),
+    // The race's fibers are interruptible, so the grace period ends the wait inside an uninterruptible finalizer too.
+    dispose: Effect.gen(function* () {
+      const left = (yield* close) - (yield* Clock.currentTimeMillis)
+      yield* Effect.timeoutOption(waitAll(ending), Math.max(0, left))
     }),
   }
 }
