@@ -1,7 +1,7 @@
 import { defineProvider, providerEnv } from "@standardagents/spec"
 import { openaiCompatible } from "spindle-runtime"
 
-// Spindle ships no OpenRouter provider. This extension points the example's model at the endpoint of the live lanes.
+// This fixture uses the OpenAI-compatible endpoint configured for live tests.
 export default defineProvider({
   name: "spindle_test",
   baseProvider: openaiCompatible,
