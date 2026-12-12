@@ -348,6 +348,28 @@ describe("inclusionProblem against tsc", () => {
     )
   }
 
+  // tsc drops an exclude with a parent directory after a recursive wildcard, but keeps one that ends in one.
+  for (const [pattern, selected] of [
+    ["generated/**/../types.d.ts", true],
+    ["generated/**/types.d.ts", false],
+    ["generated/**", false],
+  ] as const) {
+    it.live(`agrees with tsc on the exclude ${pattern}`, () =>
+      Effect.gen(function* () {
+        const { at, write } = yield* project
+        const target = at("generated/types.d.ts")
+        yield* write("src/consumer.ts", "export {}")
+        yield* write("generated/types.d.ts", "export {}")
+        yield* write("tsconfig.json", JSON.stringify({ include: ["src/**/*", "generated/**/*"], exclude: [pattern] }))
+        const files = (yield* tsc(at("."), "--listFilesOnly", "-p", "tsconfig.json")).text.split("\n")
+        expect(files).toContain(at("src/consumer.ts"))
+        expect(files.includes(target)).toBe(selected)
+        const problem = yield* inclusionProblem(at("tsconfig.json"), target)
+        expect(problem).toEqual(selected ? undefined : expect.stringMatching(/excludes/u))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    )
+  }
+
   it.live(
     "agrees with tsc --listFilesOnly on outDir, globs, extends and package configs written as JSONC",
     () =>
