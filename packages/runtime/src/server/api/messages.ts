@@ -64,3 +64,6 @@ export const messageDelete = Effect.fnUntraced(function* (threadId: string, mess
   }
   return HttpServerResponse.jsonUnsafe({ success: true }, { status: 200 })
 })
+
+/** @internal */
+export type { MessageRefused, Unpublishable }

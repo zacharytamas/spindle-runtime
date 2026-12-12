@@ -80,6 +80,8 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 
 ### Check generated types
 
+The built `spindle-runtime` package includes TypeScript declarations for its JavaScript exports and host interfaces. Use a package-aware module resolution mode such as `NodeNext` or `Bundler`. The `types` command separately describes the agents, prompts and other definitions in your project.
+
 Run `node "$cli" types ./my-project` after changing definitions. Include the declaration explicitly in the project's `tsconfig.json`. For example, merge these entries into an existing include list.
 
 ```json

@@ -299,3 +299,6 @@ export const bindProject = (sql: SqlClient, root: string) =>
       }
     }),
   )
+
+/** @internal */
+export type { InvalidSealedEnv, InvalidEncryptionKey, EncryptionKeyMismatch, ProjectMismatch }

@@ -71,7 +71,8 @@ export interface Delivery {
 
 export type WaitingHolder = { kind: "remote"; pid: number } | { kind: "local"; pid: number; operation?: string }
 
-interface SendOptions extends ExecutionOptions {
+/** @internal */
+export interface SendOptions extends ExecutionOptions {
   // References to files the thread already holds, which the human's message carries.
   readonly attachments?: readonly AttachmentRef[]
   readonly interruptedWhileQueued?: Effect.Effect<void>

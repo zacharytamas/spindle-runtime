@@ -313,3 +313,6 @@ export const startImmediate = Effect.fnUntraced(function* (
     spawned.flatMap((child) => (child.parentId === ownerId ? [child.reference] : [])),
   ).pipe(Effect.ensuring(wake))
 })
+
+/** @internal */
+export type { ImmediateCycle }
