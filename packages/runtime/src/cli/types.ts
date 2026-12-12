@@ -12,7 +12,9 @@ export const typesCommand = Command.make(
       Argument.withDefault("."),
     ),
     out: Flag.String("out").pipe(
-      Flag.withDescription("The declaration file to write. The default is .agents/types.d.ts in the project."),
+      Flag.withDescription(
+        "The declaration file to write, relative to the working directory. The default is .agents/types.d.ts in the project.",
+      ),
       Flag.optional,
     ),
     check: Flag.Boolean("check").pipe(

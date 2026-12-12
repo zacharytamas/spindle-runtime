@@ -1,34 +1,68 @@
-import { Data, Effect, FileSystem, Path, Predicate } from "effect"
+import { Data, Effect, FileSystem, Option, Path, Predicate } from "effect"
 import { Json5 } from "effect/encoding"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // M7 design note rule 25: whether a project's tsconfig.json compiles a file, decided the way tsc decides it but without
-// TypeScript at runtime. shortcut: paths match case-sensitively and the outDir default exclusion is not applied; upgrade
-// if a project on a case-insensitive disk or with a generated file inside outDir reports a false exclusion.
+// TypeScript at runtime. shortcut: a bare extends is found through a package's tsconfig field and file names, not its
+// exports, and project references are not followed; upgrade if a project's base config sits behind exports.
 
 class ConfigUnreadable extends Data.TaggedError("ConfigUnreadable")<{ readonly message: string }> {}
 
-type Patterns = Partial<Record<"files" | "include" | "exclude", readonly string[]>>
-interface Layer {
-  readonly file: string
-  readonly config: Readonly<Record<string, unknown>>
+const LISTS = ["files", "include", "exclude"] as const
+const OUTPUTS = ["outDir", "declarationDir"] as const
+// A setting with the directory of the config that declared it, which its relative paths start from.
+interface Declared<A> {
+  readonly dir: string
+  readonly value: A
+}
+interface Effective {
+  readonly lists: Partial<Record<(typeof LISTS)[number], Declared<readonly string[]>>>
+  // undefined where a config cleared an inherited directory with null.
+  readonly outputs: Partial<Record<(typeof OUTPUTS)[number], Declared<string> | undefined>>
+}
+interface Scope {
+  readonly config: string
+  readonly files: readonly string[] | undefined
+  readonly include: readonly string[]
+  readonly exclude: readonly string[]
+  // True when the exclusions are the outDir and declarationDir tsc adds because no config declares exclude.
+  readonly outputsExcluded: boolean
+  readonly flags: string
+  readonly key: (file: string) => string
 }
 
-// tsc's implicit exclusions inside a recursive wildcard, and its default exclude list.
+// tsc's implicit exclusions inside a wildcard.
 const IMPLICIT = ["node_modules", "bower_components", "jspm_packages"]
 const UNMATCHED_DIRECTORY = `(?!(${IMPLICIT.join("|")})(/|$))`
 const WILDCARD: Readonly<Record<string, string>> = { "*": "[^/]*", "?": "[^/]" }
+// A wildcard at the start of an include component never matches a name that starts with a dot.
+const LEADING: Readonly<Record<string, string>> = { "*": "([^./][^/]*)?", "?": "[^./]" }
 const SPECIAL = /[$()*+.?[\\\]^{|}]/gu
+const HAS_WILDCARD = /[*?]/u
 const IMPLICIT_GLOB = /[*.?]/u
 const CONFIG_DIR = /\$\{configDir\}/gu
 // tsc reads a config that starts with a byte order mark.
-const BOM = /^\uFEFF/u
+const BOM = /^﻿/u
+const TYPESCRIPT = /\.(?:tsx|[cm]?ts)$/u
+// tsc drops a wildcard match when an included file of the same name with a higher-priority extension sits beside it.
+const HIGHER: readonly (readonly [string, readonly string[]])[] = [
+  [".d.ts", [".ts", ".tsx"]],
+  [".tsx", [".ts"]],
+  [".d.mts", [".mts"]],
+  [".d.cts", [".cts"]],
+]
 
 const componentSource = (component: string) => component.replaceAll(SPECIAL, (c) => WILDCARD[c] ?? `\\${c}`)
 
-// As in tsc: an include ending in a directory name matches the files below it, and a wildcard at the start of an
-// include component, or a recursive one, never matches a name that starts with a dot.
-const patternRegex = (pattern: string, exclude: boolean) => {
+// As in tsc, an include component with a wildcard never matches node_modules or its kin.
+const includeComponent = (component: string) => {
+  const lead = Object.hasOwn(LEADING, component.charAt(0)) ? LEADING[component.charAt(0)] : undefined
+  const rest = componentSource(lead === undefined ? component : component.slice(1))
+  return `${HAS_WILDCARD.test(component) ? UNMATCHED_DIRECTORY : ""}${lead ?? ""}${rest}`
+}
+
+// As in tsc: an include ending in a directory name matches the files below it, and a recursive wildcard skips dot names.
+const patternRegex = (pattern: string, exclude: boolean, flags: string) => {
   const components = pattern.split("/")
   if (!exclude && !IMPLICIT_GLOB.test(components.at(-1) ?? "")) {
     components.push("**", "*")
@@ -40,13 +74,12 @@ const patternRegex = (pattern: string, exclude: boolean) => {
       continue
     }
     source += index === 0 ? "" : "/"
-    const hidden = !exclude && component.startsWith("*")
-    source += hidden ? `([^./][^/]*)?${componentSource(component.slice(1))}` : componentSource(component)
+    source += exclude ? componentSource(component) : includeComponent(component)
   }
-  return new RegExp(`^${source}${exclude ? "($|/)" : "$"}`, "u")
+  return new RegExp(`^${source}${exclude ? "($|/)" : "$"}`, flags)
 }
 
-const readLayer = Effect.fn(function* (file: string) {
+const readConfig = Effect.fn(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   const text = yield* fs
     .readFileString(file)
@@ -57,27 +90,51 @@ const readLayer = Effect.fn(function* (file: string) {
   if (!Predicate.isObject(config)) {
     return yield* new ConfigUnreadable({ message: `${file} does not hold a JSON object` })
   }
-  return { file, config }
+  return config
 })
 
-// A relative or absolute extends names a file; a bare one names a file in a package under a node_modules directory.
+const isFile = (file: string) =>
+  FileSystem.FileSystem.use((fs) => fs.stat(file)).pipe(
+    Effect.map((info) => info.type === "File"),
+    Effect.orElseSucceed(() => false),
+  )
+
+// The config a package directory's package.json names in its tsconfig field, as tsc's lookup of a bare extends reads it.
+const packageConfig = Effect.fn(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const manifest = yield* fs.readFileString(path.join(dir, "package.json")).pipe(
+    Effect.flatMap((text) => Effect.try({ try: (): unknown => JSON.parse(text), catch: () => undefined })),
+    Effect.orElseSucceed(() => undefined),
+  )
+  if (!Predicate.isObject(manifest) || typeof manifest.tsconfig !== "string") {
+    return []
+  }
+  const named = path.resolve(dir, manifest.tsconfig)
+  return [named.endsWith(".json") ? named : `${named}.json`]
+})
+
+// A relative or absolute extends names a file. A bare one names a file or a package under a node_modules directory.
 const locate = Effect.fn(function* (specifier: string, from: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const bare = !path.isAbsolute(specifier) && !specifier.startsWith("./") && !specifier.startsWith("../")
-  const bases = [from]
-  if (bare) {
-    for (let dir = from; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
-      bases.push(path.dirname(dir))
-    }
+  const searched = [from]
+  for (let dir = from; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    searched.push(path.dirname(dir))
   }
-  const names = bare ? [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`] : [specifier, `${specifier}.json`]
-  for (const base of bases) {
-    for (const name of names) {
-      const candidate = path.resolve(base, bare ? "node_modules" : "", name)
-      const info = yield* fs.stat(candidate).pipe(Effect.option)
-      if (info._tag === "Some" && info.value.type === "File") {
-        // A real path, so a symlinked config cannot hide an extends cycle from chainOf.
+  for (const dir of bare ? searched : [from]) {
+    const named = path.join(dir, "node_modules", specifier)
+    const candidates = bare
+      ? [
+          specifier.endsWith(".json") ? named : `${named}.json`,
+          ...(yield* packageConfig(named)),
+          `${named}/tsconfig.json`,
+        ]
+      : [path.resolve(from, specifier), path.resolve(from, `${specifier}.json`)]
+    for (const candidate of candidates) {
+      if (yield* isFile(candidate)) {
+        // A real path, so a symlinked config cannot hide an extends cycle from effectiveOf.
         return yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate))
       }
     }
@@ -87,19 +144,45 @@ const locate = Effect.fn(function* (specifier: string, from: string) {
   })
 })
 
-// Every config of the chain, bases first, so a later one overrides an earlier one.
-const chainOf = (
+const ownSettings = (config: Readonly<Record<string, unknown>>, dir: string): Effective => {
+  const lists: Effective["lists"] = {}
+  for (const key of LISTS) {
+    const list = config[key]
+    if (Array.isArray(list)) {
+      lists[key] = { dir, value: list.filter((entry): entry is string => typeof entry === "string") }
+    }
+  }
+  const outputs: Effective["outputs"] = {}
+  const options = Predicate.isObject(config.compilerOptions) ? config.compilerOptions : {}
+  for (const key of OUTPUTS) {
+    const value = options[key]
+    if (typeof value === "string" || value === null) {
+      outputs[key] = typeof value === "string" ? { dir, value } : undefined
+    }
+  }
+  return { lists, outputs }
+}
+
+// A config's settings after its bases, each base whole and in order, so a later base overrides an earlier one. A base
+// that several configs share is read once; active holds the configs being read, which catches a cycle.
+const effectiveOf = (
   file: string,
-  seen: ReadonlySet<string>,
-): Effect.Effect<Layer[], ConfigUnreadable, Path.Path | FileSystem.FileSystem> =>
+  active: ReadonlySet<string>,
+  memo: Map<string, Effective>,
+): Effect.Effect<Effective, ConfigUnreadable, Path.Path | FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const path = yield* Path.Path
-    if (seen.has(file)) {
+    if (active.has(file)) {
       return yield* new ConfigUnreadable({ message: `${file} extends itself` })
     }
-    const layer = yield* readLayer(file)
-    const parents: unknown[] = Array.isArray(layer.config.extends) ? layer.config.extends : [layer.config.extends]
-    const layers: Layer[] = []
+    const known = memo.get(file)
+    if (known !== undefined) {
+      return known
+    }
+    const config = yield* readConfig(file)
+    const parents: unknown[] = Array.isArray(config.extends) ? config.extends : [config.extends]
+    const effective = { lists: {}, outputs: {} }
+    const within = new Set([...active, file])
     for (const parent of parents) {
       if (parent === undefined) {
         continue
@@ -107,59 +190,124 @@ const chainOf = (
       if (typeof parent !== "string") {
         return yield* new ConfigUnreadable({ message: `${file} has an extends that is not a string` })
       }
-      const base = yield* locate(parent, path.dirname(file))
-      layers.push(...(yield* chainOf(base, new Set([...seen, file]))))
+      const inherited = yield* effectiveOf(yield* locate(parent, path.dirname(file)), within, memo)
+      Object.assign(effective.lists, inherited.lists)
+      Object.assign(effective.outputs, inherited.outputs)
     }
-    layers.push(layer)
-    return layers
+    const own = ownSettings(config, path.dirname(file))
+    Object.assign(effective.lists, own.lists)
+    Object.assign(effective.outputs, own.outputs)
+    memo.set(file, effective)
+    return effective
   })
 
+const swapCase = (text: string) =>
+  text.replaceAll(/[A-Za-z]/gu, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
+
+// tsc compares names without case where the disk does, which it learns by looking up a known path in swapped case.
+const caseInsensitive = Effect.fn(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const swapped = swapCase(file)
+  return swapped !== file && (yield* fs.exists(swapped).pipe(Effect.orElseSucceed(() => false)))
+})
+
 // Each list comes from the last config that declares it and is relative to that config.
-const patternsOf = (layers: readonly Layer[], top: string, path: Path.Path): Patterns => {
-  const patterns: Patterns = {}
-  for (const { file, config } of layers) {
-    for (const key of ["files", "include", "exclude"] as const) {
-      const list = config[key]
-      if (Array.isArray(list)) {
-        patterns[key] = list
-          .filter((entry): entry is string => typeof entry === "string")
-          .map((entry) =>
-            path.resolve(
-              path.dirname(file),
-              entry.replaceAll(CONFIG_DIR, () => top),
-            ),
-          )
-      }
-    }
+const scopeOf = Effect.fn(function* (config: string) {
+  const path = yield* Path.Path
+  const top = path.dirname(config)
+  const { lists, outputs } = yield* effectiveOf(config, new Set(), new Map())
+  const resolve = ({ dir, value }: Declared<string>) =>
+    path.resolve(
+      dir,
+      value.replaceAll(CONFIG_DIR, () => top),
+    )
+  const all = (declared: Declared<readonly string[]> | undefined) =>
+    declared?.value.map((value) => resolve({ dir: declared.dir, value }))
+  const files = all(lists.files)
+  const defaultInclude = files === undefined ? [path.join(top, "**/*")] : []
+  const outputDirs = OUTPUTS.flatMap((key) => (outputs[key] === undefined ? [] : [resolve(outputs[key])]))
+  const insensitive = yield* caseInsensitive(config)
+  return {
+    config,
+    files,
+    include: all(lists.include) ?? defaultInclude,
+    exclude: all(lists.exclude) ?? outputDirs,
+    outputsExcluded: lists.exclude === undefined,
+    flags: insensitive ? "iu" : "u",
+    key: insensitive ? (file: string) => file.toLowerCase() : (file: string) => file,
+  } satisfies Scope
+})
+
+const matches = (target: string, patterns: readonly string[], exclude: boolean, flags: string) =>
+  someIndex(patterns, (pattern) => patternRegex(pattern, exclude, flags).test(target))
+
+const standing = (scope: Scope, file: string) => {
+  if (scope.files !== undefined && someIndex(scope.files, (listed) => scope.key(listed) === scope.key(file))) {
+    return "listed"
   }
-  return patterns
+  if (!matches(file, scope.include, false, scope.flags)) {
+    return "unmatched"
+  }
+  return matches(file, scope.exclude, true, scope.flags) ? "excluded" : "matched"
 }
 
-const matches = (target: string, patterns: readonly string[], exclude: boolean) =>
-  someIndex(patterns, (pattern) => patternRegex(pattern, exclude).test(target))
+// The included file with a higher-priority extension that makes tsc skip a wildcard-matched target, if there is one.
+const shadowOf = Effect.fn(function* (scope: Scope, target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const [suffix, higher] = HIGHER.find(([extension]) => target.endsWith(extension)) ?? ["", []]
+  for (const extension of higher) {
+    const sibling = `${target.slice(0, -suffix.length)}${extension}`
+    const state = standing(scope, sibling)
+    const included = state === "listed" || state === "matched"
+    if (included && (yield* fs.exists(sibling).pipe(Effect.orElseSucceed(() => false)))) {
+      return sibling
+    }
+  }
+  return undefined
+})
+
+const problemOf = Effect.fn(function* (scope: Scope, target: string) {
+  const { config } = scope
+  const state = standing(scope, target)
+  if (state === "unmatched") {
+    return `${config} does not include ${target}. Add it to the config's "include" or "files".`
+  }
+  if (state === "excluded") {
+    return scope.outputsExcluded
+      ? `${config} excludes ${target}, because tsc leaves out the outDir and declarationDir of a config without "exclude". Move the file, list it in "files", or set "exclude".`
+      : `${config} excludes ${target}. Remove it from the config's "exclude" or list it in "files".`
+  }
+  const shadow = state === "matched" ? yield* shadowOf(scope, target) : undefined
+  return shadow === undefined
+    ? undefined
+    : `${config} compiles ${shadow} in place of ${target}, because tsc skips a declaration file beside an included source of the same name. Rename one of them or list ${target} in "files".`
+})
+
+// The real path of a file whose directory may not exist yet: its nearest existing ancestor's real path, then the rest.
+const realOf = (file: string): Effect.Effect<string, never, Path.Path | FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const found = yield* Effect.option(fs.realPath(file))
+    if (Option.isSome(found)) {
+      return found.value
+    }
+    const parent = path.dirname(file)
+    return parent === file ? file : path.join(yield* realOf(parent), path.basename(file))
+  })
 
 // Undefined when the config compiles target, otherwise why it does not.
 export const inclusionProblem = (configFile: string, targetFile: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    if (!TYPESCRIPT.test(targetFile)) {
+      return `${targetFile} is not a TypeScript file, so tsc does not compile it. Give it a .d.ts name.`
+    }
     // tsc sees real paths, and a shell's working directory can be the real path of a symlinked root.
-    const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file))
-    const config = yield* real(configFile)
-    const target = path.join(yield* real(path.dirname(targetFile)), path.basename(targetFile))
-    const top = path.dirname(config)
-    const { files, include, exclude } = patternsOf(yield* chainOf(config, new Set()), top, path)
-    if (files?.includes(target)) {
-      return undefined
-    }
-    const includes = include ?? (files === undefined ? [path.join(top, "**/*")] : [])
-    const excludes = exclude ?? IMPLICIT.map((name) => path.join(top, name))
-    if (!matches(target, includes, false)) {
-      return `${config} does not include ${target}. Add it to the config's "include" or "files".`
-    }
-    return matches(target, excludes, true)
-      ? `${config} excludes ${target}. Remove it from the config's "exclude" or list it in "files".`
-      : undefined
+    const config = yield* fs.realPath(configFile).pipe(Effect.orElseSucceed(() => configFile))
+    const target = path.join(yield* realOf(path.dirname(targetFile)), path.basename(targetFile))
+    return yield* problemOf(yield* scopeOf(config), target)
   }).pipe(
     Effect.catchTag("ConfigUnreadable", (error) =>
       Effect.succeed(`${error.message}, so ${targetFile} cannot be checked against it`),
