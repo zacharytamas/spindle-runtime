@@ -1,123 +1,94 @@
 # Spindle
 
-Spindle is a self-hosted runtime for [Standard Agent Specification](https://standardagentspec.org/) 0.2.0, written in TypeScript on Effect v4. It runs on Node and on Bun.
+Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
 
-## What works today
+## Run an agent without a model key
 
-Spindle runs Standard Agents projects from an `agents/` directory and stores threads in SQLite. Milestones M1, M1c, M2a, M2b, and M3a have shipped. Five parts of M3b, subagents, have landed. So has its cleanup. M3b-6, which lets a handle on another thread do everything the spec allows, is next.
-
-- Project loading and validation for local `agents/` definitions and packed packages.
-- Durable SQLite storage for threads, messages, queues, key-value data, thread environment values, and per-thread file trees.
-- Process-bound execution claims, cross-process message queueing, and lost-execution recovery.
-- Single-prompt and two-prompt agents, handler sides, session turns with `maxSessionTurns`, `forceTurn`, `stopSession`, and direct `invokeTool` and `runAgent` calls.
-- Function tools, prompt tools, handoff tools, session tools, and lifecycle hooks with configurable timeouts.
-- Typed thread environment values (`setEnv`), validated thread arguments in prompt interpolation, and secret redaction across tool output, hooks, and model requests.
-- Per-thread file storage through `ThreadState`, new file attachments from tools and queued messages, and recent PNG, JPEG, GIF, and WebP image attachments sent to vision models.
-- Subagents: child threads with a registry and lifecycle tools, a child's session close delivered to its parent, blocking waits, files and scoped values copied across threads, `setEnv` propagation to descendants, immediate children, and the parent hooks a child requires.
-- An OpenAI-compatible provider (`openaiCompatible`) and a JSON-scripted provider (`--script`) for local testing.
-- CLI commands for validating projects, running agents, chatting, sending messages, checking status, and recovering threads.
-
-## Requirements
-
-- Node 22.19.0 or later, or Bun 1.4.5 or later.
-- pnpm 12 (`package.json` pins `pnpm@12.23.0`).
-
-## Install, build, and check
+From the repository root, use Node 22.19.0 or later and pnpm 12. The workspace pins pnpm 12.23.0. Build once, then run the compiled CLI with Node or Bun 1.4.5.
 
 ```sh
 pnpm install
 pnpm build
-pnpm check
-```
-
-`pnpm build` writes the compiled output to `packages/runtime/dist`. `pnpm check` runs oxfmt, oxlint, `effect-tsgo`, Vitest, the requirement check, and the ledger check. To run the same checks under Bun, run `bun --bun run check`.
-
-## CLI
-
-Run the compiled CLI with `node packages/runtime/dist/cli/main.js` or `bun packages/runtime/dist/cli/main.js`. Pass `--version` to print the version, spec version, and active platform. Pass `--help` to any command to see all flags.
-
-```sh
-node packages/runtime/dist/cli/main.js --version
-node packages/runtime/dist/cli/main.js validate ./my-project
-node packages/runtime/dist/cli/main.js run my-agent --dir ./my-project --db ./threads.sqlite -m "Hello"
-node packages/runtime/dist/cli/main.js chat my-agent --dir ./my-project --db ./threads.sqlite
-```
-
-Subcommands:
-
-- `validate [<dir>]` loads definitions in a project directory (default `.`) and reports issues. Flags are `--list`, `--json`, and `--load-timeout`.
-- `run <agent>` sends one message to an agent and prints its replies. Without `--db`, the thread lives in memory and ends with the run. Flags are `--message` (`-m`), `--dir`, `--db`, `--script`, `--trace`, `--dump-requests`, `--tool-timeout`, `--hook-timeout`, and `--load-timeout`.
-- `chat <agent>` opens an interactive chat on one thread until end of input or Ctrl-C. Pass `--thread` with `--db` to resume an existing thread. Flags are `--dir`, `--db`, `--thread`, `--script`, `--tool-timeout`, `--load-timeout`, `--full-results`, `--trace`, and `--dump-requests`.
-- `send <thread>` sends one message to an existing thread in `--db`. An idle thread runs in this process, and a running thread queues the message before its next model call. Flags are `--message` (`-m`), `--dir`, `--db`, `--script`, `--trace`, `--dump-requests`, `--tool-timeout`, `--hook-timeout`, and `--load-timeout`.
-- `status <thread>` prints a thread's run status (`idle`, `running`, or `failed`), reason, timestamp, and queue count. Flag is `--db`.
-- `recover <thread>` settles a thread whose execution was lost. Flags are `--db`, `--discard-failed`, and `--force`.
-
-Global flags on every command are `--help` (`-h`), `--version` (`-v`), `--wizard`, `--completions`, and `--log-level`.
-
-## Examples
-
-After running `pnpm install && pnpm build`, you can exercise the runtime against the conformance fixtures under `packages/conformance/fixtures/`. Every command below also works with `bun` in place of `node`.
-
-### Validate a project
-
-Inspect all definitions in a valid fixture project, or see validation errors on an invalid one:
-
-```sh
-node packages/runtime/dist/cli/main.js validate packages/conformance/fixtures/agents-basic --list
-node packages/runtime/dist/cli/main.js validate packages/conformance/fixtures/invalid/both-sides-human
-```
-
-### Run an agent with tools (no API key required)
-
-Pass `--script` to drive the model side from a JSON script instead of calling a live provider. The `step-loop` fixture's `two-tools.json` script calls `write_note` and `read_note` through `ThreadState` key-value storage and then returns a final reply:
-
-```sh
-node packages/runtime/dist/cli/main.js run assistant \
-  --dir packages/conformance/fixtures/step-loop \
-  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
+cli=packages/runtime/dist/cli/main.js
+project=packages/conformance/fixtures/step-loop
+node "$cli" --version
+node "$cli" validate "$project" --list
+node "$cli" run assistant --dir "$project" \
+  --script "$project/scripts/two-tools.json" \
   -m "Save color as blue and read it back"
 ```
 
-Add `--trace` to print each phase of the step loop and `--dump-requests` to print the JSON requests sent to the provider (with secrets redacted and binary payloads summarized by byte count):
+The script supplies the model responses. Spindle executes the real `write_note` and `read_note` tools, prints `color is blue` in the read result, and finishes after two steps. Without `--db` this thread lives only in memory. Try `--trace` to follow execution or `--dump-requests` to inspect the provider requests. Treat diagnostic output as sensitive.
+
+The examples below use the same shell variables in a POSIX shell. Start with neither Spindle encryption variable set for these disposable examples. Replace `node` with `bun` to run the compiled CLI under Bun.
+
+## Keep a conversation in SQLite
+
+A file database needs a stable encryption key for thread environment values and secret classifications. This example uses OpenSSL to make a temporary key for a **new disposable database**. Keep the same shell open. For a durable deployment, store the key separately and back it up. Losing the key makes the database unusable.
 
 ```sh
-node packages/runtime/dist/cli/main.js run assistant \
-  --dir packages/conformance/fixtures/step-loop \
-  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
-  --trace \
-  --dump-requests \
-  -m "Save color as blue and read it back"
+demo=$(mktemp -d)
+db="$demo/threads.sqlite"
+export SPINDLE_ENCRYPTION_KEY_FILE="$demo/key"
+(umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+node "$cli" run assistant --dir "$project" --db "$db" \
+  --script "$project/scripts/two-tools.json" -m "Save color as blue" 2>"$demo/run.log"
+thread=$(awk '/^spindle: thread / {print $3}' "$demo/run.log")
+node "$cli" status "$thread" --db "$db"
+node "$cli" send "$thread" --dir "$project" --db "$db" \
+  --script "$project/scripts/text-reply.json" -m "Anything else?"
 ```
 
-### Persist a thread in SQLite, check status, and continue
+The log contains the thread ID and any startup errors. To resume interactively, run `node "$cli" chat assistant --dir "$project" --db "$db" --thread "$thread" --script "$project/scripts/text-reply.json"`. The script has one reply. Use Ctrl-C or end of input to leave chat.
 
-Pass `--db` to persist the thread. `run` prints `spindle: thread <thread-id>` on stderr:
+Set exactly one of `SPINDLE_ENCRYPTION_KEY_FILE` and `SPINDLE_ENCRYPTION_KEY`. The key is 32 bytes encoded as padded base64. Protect the database and its backups too. Message content and files can contain sensitive data. See the [server storage rules](docs/design/server.md).
+
+## Serve a project
+
+Create an owner key in a separate demo database using the encryption settings above. The command prints the API key only once. This example saves it in the temporary directory.
 
 ```sh
-node packages/runtime/dist/cli/main.js run assistant \
-  --dir packages/conformance/fixtures/step-loop \
-  --script packages/conformance/fixtures/step-loop/scripts/two-tools.json \
-  --db /tmp/spindle.sqlite \
-  -m "Save color as blue"
+server_db="$demo/server.sqlite"
+(umask 077 && node "$cli" key add demo --db "$server_db" > "$demo/api-key")
+node "$cli" serve "$project" --db "$server_db" --host 127.0.0.1 --port 3000
 ```
 
-Inspect the thread's status, send a follow-up message, or resume it in an interactive chat session:
+The server holds an exclusive lease and runs scheduled work. Stop it with Ctrl-C. It serves plain HTTP. Terminate TLS at a reverse proxy before exposing it beyond loopback. Use the API key as a bearer token for `GET /threads`. An owner sees its own threads. An admin key can reach every thread. The server uses the project's configured providers for live model calls. The scripted responses above apply only to the CLI examples.
 
-```sh
-node packages/runtime/dist/cli/main.js status <thread-id> --db /tmp/spindle.sqlite
+After stopping the demo, run `unset SPINDLE_ENCRYPTION_KEY_FILE` before working with another database.
 
-node packages/runtime/dist/cli/main.js send <thread-id> \
-  --dir packages/conformance/fixtures/step-loop \
-  --script packages/conformance/fixtures/step-loop/scripts/text-reply.json \
-  --db /tmp/spindle.sqlite \
-  -m "Anything else?"
+See the [Thread Client API](docs/design/client-api.md) for messaging, attachments, endpoint routing and WebSocket subscriptions, and the [server design](docs/design/server.md) for authentication, leases and recovery.
 
-node packages/runtime/dist/cli/main.js chat assistant \
-  --dir packages/conformance/fixtures/step-loop \
-  --script packages/conformance/fixtures/step-loop/scripts/text-reply.json \
-  --db /tmp/spindle.sqlite \
-  --thread <thread-id>
+## CLI reference
+
+Run `node "$cli" --help` for the full list or append `--help` to any command for current flags.
+
+| Command | Use |
+| --- | --- |
+| `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. |
+| `types [dir]` | Generate `.agents/types.d.ts` or select a path relative to the working directory with `--out`. |
+| `run <agent>` | Start a thread with `-m`. Use `--provider-options` for a JSON object or repeat `--provider-option KEY=JSON`. |
+| `chat <agent>` | Chat interactively or resume with `--thread` and `--db`. Pipe long input to avoid terminal line limits. |
+| `send <thread>` | Send to an existing thread. A running thread takes queued messages before its next model call. |
+| `status <thread>` | Inspect status, reason, timestamp and queue count in `--db`. |
+| `recover <thread>` | Settle a lost execution. Confirm the holder has stopped before considering `--force`. |
+| `key add`, `key revoke` | Manage server API keys by name. |
+| `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner or shared library. |
+| `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
+
+### Check generated types
+
+Run `node "$cli" types ./my-project` after changing definitions. Include the declaration explicitly in the project's `tsconfig.json`. For example, merge these entries into an existing include list.
+
+```json
+{
+  "include": ["agents/**/*.ts", ".agents/types.d.ts"]
+}
 ```
+
+Run `node "$cli" types ./my-project --check` in CI. The check makes no writes and fails for missing, stale or excluded output. It checks root-file selection. Imports alone do not satisfy it. See [the type registry notes](packages/conformance/DIVERGENCES.md) for limits of the config matcher.
+
+## More examples
 
 ### Two-prompt agents and per-thread files
 
@@ -156,43 +127,31 @@ See [packages/conformance/fixtures/subagents/README.md](packages/conformance/fix
 
 ### Chat with a live OpenAI-compatible model
 
-The `hello-world` fixture configures `openaiCompatible` from `SPINDLE_TEST_BASE_URL`, `SPINDLE_TEST_API_KEY`, and `SPINDLE_TEST_MODEL`:
+The [hello-world fixture](packages/conformance/fixtures/hello-world/agents/providers/spindle_test.ts) uses `openaiCompatible`. Set `SPINDLE_TEST_BASE_URL`, `SPINDLE_TEST_MODEL` and the provider's `SPINDLE_TEST_API_KEY` in your environment. Live requests may incur charges.
 
 ```sh
-SPINDLE_TEST_BASE_URL=https://api.openai.com/v1 \
-SPINDLE_TEST_API_KEY=sk-... \
-SPINDLE_TEST_MODEL=gpt-4o-mini \
-node packages/runtime/dist/cli/main.js chat assistant \
-  --dir packages/conformance/fixtures/hello-world
+node "$cli" chat assistant --dir packages/conformance/fixtures/hello-world
 ```
 
-## Roadmap
+## Runtime guide
 
-[docs/plans/milestones.md](docs/plans/milestones.md) says where the work stands, what each remaining milestone owes, and what no milestone owes. Version 1 covers M1 through M4.
+- [Sides and turns](docs/design/sides-and-turns.md) covers prompt and handler sides, session limits, handoffs and direct calls. [Subagents](docs/design/subagents.md) covers child registries, relayed handles, blocking waits and scoped values. [Thread files](docs/design/thread-files.md) describes storage and attachments.
+- [Code execution](docs/design/code-execution.md) explains how `ThreadState.runCode` runs JavaScript or TypeScript in QuickJS with explicitly supplied capabilities. Project definitions, hooks and tools run in the host process. Load only trusted projects. See [the trust boundary](docs/design/user-code-at-the-edge.md).
+- [Models and runtime services](docs/design/models-and-the-rest.md) covers `anthropic`, `openrouter` and `openaiCompatible`, model fallback and pricing, provider tools, model-call history, skills and type generation. Runtime streams require a host supplied by the embedding application. They are separate from WebSocket message updates.
 
-- M3b closes with M3b-6, which widens handles on other threads to match the spec. [docs/design/subagents.md](docs/design/subagents.md) describes subagents as built.
-- M4 adds a long-lived HTTP server on Node and Bun, scheduled effects, `decide()`, thread endpoints, and encryption at rest for thread environment values.
-- M5 adds the Thread Client API over HTTP and WebSocket.
-- M6 adds sandboxed `runCode` execution.
-- M7 adds model fallbacks and pricing, provider tools, type registry generation, agent skills, and runtime streams.
-- Users support waits until the Users page leaves Draft.
+## Conformance and development
 
-## Conformance
+The [original roadmap](docs/plans/history.md) through M7 is complete. The [milestone tracker](docs/plans/milestones.md) lists follow-ups and outstanding requirements. Users support waits for the draft specification.
 
-`packages/conformance/requirements.json` holds 1006 normative statements extracted from the spec commit pinned in `packages/conformance/spec.lock.json`. `packages/conformance/ledger.json` maps each statement to a status and to the passing tests that cover it. A statement counts as implemented only when the ledger names a passing test for it.
+The [ledger](packages/conformance/ledger.json) tracks 1,099 [statements](packages/conformance/requirements.json) from the [pinned specification](packages/conformance/spec.lock.json). Of these, 984 are covered, 18 partial, 58 deferred, 39 not testable and none planned. Each covered claim names a passing runtime test. See [DIVERGENCES.md](packages/conformance/DIVERGENCES.md) for differences and limits.
 
-Current ledger counts:
+```sh
+pnpm check
+bun --bun run check
+```
 
-- 595 covered
-- 29 partial
-- 295 planned
-- 61 deferred
-- 26 not-testable
-
-[packages/conformance/DIVERGENCES.md](packages/conformance/DIVERGENCES.md) documents disagreements between the spec text and `@standardagents/spec`, along with runtime limits.
-
-To check `requirements.json` against the pinned spec, run `node scripts/spec-requirements.mjs --refresh --check`. To rewrite it after updating the pinned commit, run `node scripts/spec-requirements.mjs --refresh` and then `node scripts/seed-ledger.mjs` to add ledger entries for new ids.
+Install both Node and Bun for the cross-runtime tests. Run these checks sequentially because they share a Vitest report. Both check formatting, lint, types, tests, requirements, the ledger and dead code. To compare the extracted requirements against a fresh copy of the pinned spec, run `node scripts/spec-requirements.mjs --refresh --check`. See [AGENTS.md](AGENTS.md) for clean-room and contribution rules.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE).

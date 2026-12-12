@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M7's work is complete on its branches. M7 closes when M7-4a (#144) and M7-4b, which stacks on it, merge to `main`; until then the M7 row below describes those branches, not `main`. The ledger has 1099 statements: 984 covered, 18 partial, 0 planned, 58 deferred, and 39 not testable. Over M7's six feature pull requests covered statements went from 893 to 984: clean-room `openrouter` and `anthropic` providers with catalogs, model fallbacks, capabilities, provider tools, durable model-call logs and an admin cost API, Agent Skills, hybrid short transferred `scopedEnv` redaction, optional pluggable runtime streams, and build-time type registry generation with `spindle types`. M7 tags 91 statements covered and none planned or partial. Three statements it planned moved to no milestone because they wait on `@standardagents/spec`. M7 added two SQLite migrations, `0032_model_calls` and `0033_skills`. `docs/plans/history.md` records what M7 cost. Across 275 files, Node passed 3180 tests. Bun passed 3179 and skipped the Node-only TCP keepalive test.
+M7 closed on 2026-12-12 when #144 and #145 merged to `main`. All numbered milestones in the accepted plan are complete. The ledger has 1099 statements: 984 covered, 18 partial, 0 planned, 58 deferred, and 39 not testable. Over M7's six feature pull requests covered statements went from 893 to 984: clean-room `openrouter` and `anthropic` providers with catalogs, model fallbacks, capabilities, provider tools, durable model-call logs and an admin cost API, Agent Skills, hybrid short transferred `scopedEnv` redaction, optional pluggable runtime streams, and build-time type registry generation with `spindle types`. M7 tags 91 statements covered and none planned or partial. Three statements it planned moved to no milestone because they wait on `@standardagents/spec`. M7 added two SQLite migrations, `0032_model_calls` and `0033_skills`. `docs/plans/history.md` records what M7 cost. At M7 close, across 275 files, Node passed 3180 tests. Bun passed 3179 and skipped the Node-only TCP keepalive test.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -32,7 +32,7 @@ M7's work is complete on its branches. M7 closes when M7-4a (#144) and M7-4b, wh
 | M4, a server | Closed on 2026-12-08, ending version 1 | 56 | none |
 | M5, the client API | Closed on 2026-12-09 | 175 | none |
 | M6, code execution | Closed on 2026-12-10 | 63 | none |
-| M7, models and the rest | Closes when #144 and M7-4b merge | 91 | none |
+| M7, models and the rest | Closed on 2026-12-12 | 91 | none |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
 | No milestone | See "Owed by no milestone" | 0 | 16 partial |
 
@@ -42,7 +42,7 @@ Not-testable entries are left out of the last column.
 
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
-- **The order held.** M1c, M2a, M2b, M3a, M3b, M4, M5 and M6 closed in the accepted order, and M7 finishes last. No milestone was dropped, reordered or added after 2026-11-27.
+- **The order held.** M1c, M2a, M2b, M3a, M3b, M4, M5 and M6 closed in the accepted order, and M7 closed last. No milestone was dropped, reordered or added after 2026-11-27.
 - **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, 1052 when M5 closed, 1070 when M6 closed, and 1099 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
@@ -55,6 +55,10 @@ This section checks the work against the list the operator accepted on 2026-11-2
 - **Two things Spindle did less of than the spec, on purpose, had no milestone.** These were the items that could drift without anyone noticing. On 2026-12-04 the operator gave both a milestone. M3b-6 widens relayed handles, and M4 adds encryption at rest. The operator's rule is to match the spec as closely as possible. "Owed by no milestone" now lists only what the spec or its package keeps Spindle from doing.
 
 ## What is left
+
+### Stabilization
+
+The [M7 cleanup](https://github.com/zacharytamas/spindle-runtime/pull/147) addresses buffered redaction, normalized transfer values, stream shutdown and type registry selection. The next checks are a whole-runtime audit of the covered statements and a release rehearsal covering installation, fresh projects, upgrades and recovery. The follow-up list below tracks remaining behavior differences.
 
 ### Later, users
 
@@ -139,7 +143,7 @@ Triage at M7's close, 2026-12-11: M7-4b closed none of these notes and all nine 
    - Batch automated bot comments (Codex, Copilot) into Fix Round 1 or Fix Round 2. A pull request that still fails after two fix rounds goes to the operator instead of another round; do not chase sequential bot comments after Round 2 unless a finding is a normal-path secret leak or data loss.
 5. **Scenarios are written before the build**, from the spec text, by a different model than the one that builds.
 6. **Performance is reported and not gated.** One guard stays: the cost of a step must not grow with the length of the thread.
-7. **Local checks stay light.** One test file while iterating and the full check once at the end. The full check takes about 31 seconds.
+7. **Local checks stay light.** One test file while iterating and the full check once at the end.
 8. **Keep plan artifacts light.** Keep `docs/design/*.md`, `packages/conformance/ledger.json`, `packages/conformance/DIVERGENCES.md`, the status and follow-up list in this file, and milestone cost summaries in `docs/plans/history.md`. Keep owner briefs to about one page (files, invariants, ledger ids). Do not maintain unchecked box lists or commit raw review dumps and terminal transcripts (`docs/plans/media/`, `docs/plans/trail/reviews/`); put verdicts and live-lane summaries in the pull request description.
    - Keep a `show-me-your-work` decision log local, and leave it out of git. Write a two-way-door decision, with its undo cost and what would change it, in the brief's decisions section and the pull request's `## Why`. Add a follow-up to the follow-up list in this file when you find it. Agents wrote the committed logs of M1 to M3b 153 times and looked something up in them about 10 times, so #77 deleted them. `.gitignore` names `*.tsv`, `docs/plans/trail/reviews/`, and `docs/plans/media/`, and `pnpm check` fails when a file that `.gitignore` names is tracked.
 
