@@ -64,7 +64,9 @@ The [M7 cleanup](https://github.com/zacharytamas/spindle-runtime/pull/147) addre
 
 **Release rehearsal, 2026-12-12.** Installed local tarballs in fresh projects on Node 22.22.3 and Bun 1.4.5. Both passed validation, type generation and checking, local skill management, and the [upgrade and recovery rehearsal](../operations.md). Upgrading from `2aecc99e` in both engine directions preserved thread history and added model-call and skill storage. Ordinary recovery settled an interrupted run as `execution_lost`. A new send succeeded, and the old build could continue from the backup.
 
-**Hold public release.** The packed JavaScript exports load, but a strict TypeScript consumer importing `generateTypes` and `openaiCompatible` gets TS7016. Ship public declarations and test a strict consumer against the installed tarball. Verify that valid calls compile and invalid arguments fail. Project registry generation does not declare the runtime API. Choose a release version before publishing. The current package reports `0.0.0`.
+**Package declarations.** The rehearsal at `e45050e2` found TS7016 when importing `generateTypes` and `openaiCompatible` from the tarball. The build now emits declarations from source. A strict consumer test unpacks a fresh tarball, checks valid and invalid calls and runs a JavaScript import. Internal modules export types referenced by inferred signatures so the compiler can name them. Only the package entry point is public.
+
+**Hold public release.** Choose a release version before publishing. The current package reports `0.0.0`.
 
 ### Later, users
 
