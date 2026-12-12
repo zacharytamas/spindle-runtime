@@ -322,6 +322,12 @@ const jsonc = (value: object | string, name: string) => {
 describe("inclusionProblem against tsc", () => {
   for (const [pattern, selected] of [
     ["generated/**", false],
+    ["generated/**//", false],
+    ["generated/**/.", false],
+    ["generated\\**", false],
+    ["generated\\**\\..\\types.d.ts", true],
+    ["generated\\**/../types.d.ts", true],
+    ["generated\\**\\types.d.ts", true],
     ["generated/**/../types.d.ts", false],
     ["generated/**/nested/../types.d.ts", false],
     ["generated/**/*.d.ts", true],
@@ -351,6 +357,9 @@ describe("inclusionProblem against tsc", () => {
   // tsc drops an exclude with a parent directory after a recursive wildcard, but keeps one that ends in one.
   for (const [pattern, selected] of [
     ["generated/**/../types.d.ts", true],
+    ["generated\\**\\..\\types.d.ts", false],
+    ["generated\\**/../types.d.ts", false],
+    ["generated\\**\\types.d.ts", false],
     ["generated/**/types.d.ts", false],
     ["generated/**", false],
   ] as const) {

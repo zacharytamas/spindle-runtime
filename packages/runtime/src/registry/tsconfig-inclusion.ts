@@ -236,7 +236,8 @@ const scopeOf = Effect.fn(function* (config: string) {
       value.replaceAll(CONFIG_DIR, () => top),
     )
   const all = (declared: Declared<readonly string[]> | undefined, valid: (spec: string) => boolean = () => true) =>
-    declared?.value.filter(valid).map((value) => resolve({ dir: declared.dir, value }))
+    // TypeScript 7 checks the written spec for TS5065 before treating backslashes as path separators.
+    declared?.value.filter(valid).map((value) => resolve({ dir: declared.dir, value: value.replaceAll("\\", "/") }))
   const files = all(lists.files)
   const defaultInclude = files === undefined ? [path.join(top, "**/*")] : []
   const outputDirs = OUTPUTS.flatMap((key) => (outputs[key] === undefined ? [] : [resolve(outputs[key])]))
@@ -245,7 +246,10 @@ const scopeOf = Effect.fn(function* (config: string) {
     config,
     files,
     globPath,
-    include: (all(lists.include, validInclude) ?? defaultInclude).map(globPath),
+    // A final ** selects directories only, even if normalization exposed it after validation.
+    include: (all(lists.include, validInclude) ?? defaultInclude)
+      .map(globPath)
+      .filter((glob) => !TRAILING_RECURSION.test(glob)),
     exclude: (all(lists.exclude, validExclude) ?? outputDirs).map(globPath),
     outputsExcluded: lists.exclude === undefined,
     flags: insensitive ? "iu" : "u",
