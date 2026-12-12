@@ -3,8 +3,8 @@ import { defineAgent } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
-import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
+import { onlineRedactor, rulesFor, screenFor } from "#runtime/execution/chunk-redactor.ts"
+import type { Rules, ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import { learnRow, newSecrets } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
@@ -26,6 +26,7 @@ const worker = defineAgent({
 
 const marker = { TOKEN: "12345678", LABEL: "cted] CODE", CODE: "1" }
 const older = { OLD: "zz", CODE: "2" }
+const anchor = { OLD: "zz", CODE: "secret-long-before" }
 const finish = {
   type: "finish",
   finishReason: "stop",
@@ -37,6 +38,14 @@ for (const [title, env, parts, expected] of [
   ["a long value split before an assignment", marker, ["12345678", " CODE=1."], "[redacted] CODE=[redacted]."],
   ["a whole value", older, ["1", null], "[redacted]"],
   ["a trimmed whole value", older, [" 1 ", null], "[redacted]"],
+  ["an assignment whose name left", anchor, ["CODE=1. ", null], "CODE=[redacted]. "],
+  ["an assignment whose name left in part", anchor, ["CODE=1", null, ". and 1."], "CODE=[redacted]. and 1."],
+  [
+    "an assignment spaced around its separator",
+    anchor,
+    ["CODE     =    1", null, ". and 1."],
+    "CODE     =    [redacted]. and 1.",
+  ],
 ] as const) {
   it.effect(`an immediate child's LiveFrames screen ${title} as batch redaction does`, () => {
     const frames: string[] = []
@@ -142,11 +151,30 @@ for (const [title, rows, input, expected] of [
   )
 }
 
+const gap = " ".repeat(1024)
 const rotated = transfer("CODE", "1")
+const longCode = [transfer("OLD", "zz"), transfer("CODE", "secret-long-before")]
 
 for (const [title, rows, steps, expected] of [
   ["a held whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], ["1", rotated], "[redacted]"],
   ["a held trimmed whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], [" 1 ", rotated], "[redacted]"],
+  ["a value whose name left", longCode, ["CODE=1. ", rotated], "CODE=[redacted]. "],
+  ["a value whose name left in part", longCode, ["CODE=1", rotated, ". and 1."], "CODE=[redacted]. and 1."],
+  [
+    "a value after long whitespace",
+    longCode,
+    [`CODE${gap}=${gap}1`, rotated, ". and 1."],
+    `CODE${gap}=${gap}[redacted]. and 1.`,
+  ],
+  ["a quoted value", longCode, ['CODE="1" a', rotated, "nd 1."], 'CODE="[redacted]" and 1.'],
+  ["a JSON value", longCode, ['{"CODE": "1"} ', rotated, "and 1."], '{"CODE": "[redacted]"} and 1.'],
+  [
+    "a value whose name left with no short transfer",
+    [transfer("CODE", "secret-long-before"), secret("1-long-secret")],
+    ["CODE=1", rotated],
+    "CODE=[redacted]",
+  ],
+  ["a one-character value alone in prose", longCode, ["We have 1", rotated, " here."], "We have 1 here."],
 ] as const) {
   it.effect(`a transfer that rotates short before flush screens ${title} as batch redaction does`, () =>
     Effect.gen(function* () {
@@ -159,3 +187,34 @@ for (const [title, rows, steps, expected] of [
     }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
   )
 }
+
+// Counts the positions a scan reads.
+class Counted extends Set<number | undefined> {
+  reads = 0
+  override has(point: number | undefined) {
+    this.reads += 1
+    return super.has(point)
+  }
+}
+
+it.effect("rules that change read back a bounded end of the released text, however long it was", () =>
+  Effect.gen(function* () {
+    const before = liveOf("thread", longCode)
+    const after = liveOf("thread", [...longCode, rotated])
+    const rules = rulesFor(after.values)
+    const { short } = rules
+    expect.assert(short)
+    const starts = new Counted(short.starts)
+    let current: Rules = rulesFor(before.values)
+    const stream = onlineRedactor({ rules: Effect.sync(() => current) })
+    const prose = `${"word ".repeat(40_000)}CODE${" ".repeat(100_000)}=`
+    const released = yield* stream.push(`${prose}1. `)
+    expect(released.length).toBeGreaterThan(prose.length - 8)
+    current = { ...rules, short: { ...short, starts } }
+    const all = released + (yield* stream.flush)
+    // Compared in two parts, so a failure does not diff the whole text.
+    expect(all.startsWith(prose.slice(0, -1))).toBe(true)
+    expect(all.slice(prose.length - 8)).toBe(`${prose.slice(-8)}[redacted]. `)
+    expect(starts.reads).toBeLessThan(64)
+  }),
+)

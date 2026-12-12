@@ -1,7 +1,15 @@
 import { Effect } from "effect"
 import type { Context } from "effect"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
-import { REDACTED, scanShort, secretPatterns, shortRules, shortState } from "#runtime/execution/redact.ts"
+import {
+  pointBefore,
+  REDACTED,
+  scanShort,
+  secretPatterns,
+  shortRules,
+  shortState,
+  transferOf,
+} from "#runtime/execution/redact.ts"
 import type { ShortRules } from "#runtime/execution/redact.ts"
 import { classificationEpoch } from "#runtime/store/sealed.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -19,6 +27,8 @@ export const effectiveSet = (threadId: string, live: ReadonlySet<string>) =>
 export interface Rules {
   readonly patterns: readonly string[]
   readonly short: ShortRules | undefined
+  // M7 cleanup fix round 1, finding 3: how many units of released text a stream keeps for later rules to read again.
+  readonly context: number
 }
 
 export interface Screen {
@@ -29,13 +39,47 @@ export interface Screen {
 
 export type ScreenServices = Effect.Services<ReturnType<typeof currentSecrets>>
 
+// The code point before a name, two units, and what can stand between the name and its value when each run of
+// whitespace is one unit: a quote, whitespace, a separator, whitespace and a quote.
+const ASSIGNMENT = 7
+
+// Enough released text for the longest name the set transfers, whatever its value's length, so the assignment of a long
+// value that later turns short still anchors that value.
+const contextOf = (set: ReadonlySet<string>) => {
+  let longest = 0
+  for (const member of set) {
+    longest = Math.max(longest, transferOf(member)?.[0].length ?? 0)
+  }
+  return longest + ASSIGNMENT
+}
+
+export const rulesFor = (set: ReadonlySet<string>): Rules => ({
+  patterns: secretPatterns(set),
+  short: shortRules(set),
+  context: contextOf(set),
+})
+
+// Short rules with the same names and spellings as before. A stream keeps its scan across a version that changed neither.
+const sameShort = (before: ShortRules | undefined, after: ShortRules | undefined) => {
+  if (before === undefined || after === undefined || before.anchors.size !== after.anchors.size) {
+    return before === after
+  }
+  for (const [name, spellings] of before.anchors) {
+    const others = after.anchors.get(name)
+    if (others?.length !== spellings.length || someIndex(spellings, (spelling, at) => others[at] !== spelling)) {
+      return false
+    }
+  }
+  return true
+}
+
 export const screenFor = (
   threadId: string,
   live: ReadonlySet<string>,
   context: Context.Context<ScreenServices>,
 ): Screen => {
   let screened: string | undefined
-  let current: Rules = { patterns: [], short: undefined }
+  let current: Rules = { patterns: [], short: undefined, context: 0 }
   const reload = Effect.provideContext(effectiveSet(threadId, live), context)
   const rules = Effect.gen(function* () {
     let now = versionOf(live)
@@ -43,7 +87,8 @@ export const screenFor = (
       const set = yield* reload
       const after = versionOf(live)
       if (after === now) {
-        current = { patterns: secretPatterns(set), short: shortRules(set) }
+        const next = rulesFor(set)
+        current = sameShort(current.short, next.short) ? { ...next, short: current.short } : next
         screened = now
       }
       now = after
@@ -190,38 +235,98 @@ const resume = (view: View, stop: number) => {
   return { at: input + stop - from, carry: "" }
 }
 
+// M7 cleanup fix round 1, finding 3: the end of what the short stage released, and the code point before it.
+interface Memory {
+  text: string
+  before: number | undefined
+}
+
+const BMP = 0xff_ff
+const PRINTABLE_ASCII = { first: 0x21, last: 0x7e }
+
+// SPACE's test of one unit, which skips the regex for printable ASCII, never whitespace.
+const isSpace = (text: string, at: number) => {
+  const code = text.codePointAt(at) ?? 0
+  return !(code >= PRINTABLE_ASCII.first && code <= PRINTABLE_ASCII.last) && SPACE.test(text[at] ?? "")
+}
+
+// Keeps at most limit units of the released text's end, each run of whitespace as its first unit, since the text
+// between a name and its value reads every unit of a run alike. So a long run is read once and never again.
+const remember = (memory: Memory, released: string, limit: number) => {
+  let from = released.length
+  let runs = false
+  for (let units = 0; from > 0 && units < limit; units += 1) {
+    from -= 1
+    while (from > 0 && isSpace(released, from) && isSpace(released, from - 1)) {
+      from -= 1
+      runs = true
+    }
+  }
+  if (from > 0 && (released.codePointAt(from - 1) ?? 0) > BMP) {
+    from -= 1
+  }
+  // A run can also span the kept text and the released text.
+  const kept = from === 0 ? memory.text + released : released.slice(from)
+  const joined = runs || from === 0 ? kept.replaceAll(/(?<unit>\s)\s+/gu, "$<unit>") : kept
+  let cut = Math.max(0, joined.length - limit)
+  if (cut > 0 && (joined.codePointAt(cut - 1) ?? 0) > BMP) {
+    cut += 1
+  }
+  if (cut > 0) {
+    memory.before = pointBefore(joined, cut)
+  } else if (from > 0) {
+    memory.before = pointBefore(released, from)
+  }
+  memory.text = joined.slice(cut)
+}
+
 // Rule 19's stage of a stream, which reads the view's text from where it last released. While nothing has left and the
 // text so far could still be one whole short value, it is all held. After that the scan releases all but its lookahead
 // and carries its state across releases, so the stream ends as redactShort ends the whole text. Returns what leaves and
-// how many units of the view's text it covers. M7 cleanup fix round 1, finding 2: a whole value stays possible until
-// text leaves.
+// how many units of the view's text it covers. M7 cleanup fix round 1, findings 2 and 3: a whole value stays possible
+// until text leaves, and short rules that change start the scan again at the kept end of what left, under the new
+// rules, and return only what has not left. So a name that left under rules without it still anchors its value.
 const shortStage = () => {
   const state = shortState()
+  const memory: Memory = { text: "", before: undefined }
   let whole = true
-  const scan = (rules: ShortRules | undefined, text: string, final: boolean) => {
-    if (rules === undefined) {
-      // The last code point, a surrogate pair read whole.
-      state.prev = [...text.slice(-2)].at(-1)?.codePointAt(0) ?? state.prev
+  let basis: ShortRules | undefined
+  // The end of memory that the scan has not passed under basis.
+  let held = ""
+  const scan = (short: ShortRules | undefined, text: string, final: boolean) => {
+    if (short !== basis) {
+      basis = short
+      held = short === undefined ? "" : memory.text
+      state.prev = memory.before
       state.zone = undefined
+    }
+    if (short === undefined) {
       return { out: text, used: text.length }
     }
-    const next = scanShort(rules, state, text, final)
-    return { out: next.out, used: text.length - next.rest.length }
+    const skip = held.length
+    const next = scanShort(short, state, held + text, final, skip)
+    const passed = skip + text.length - next.rest.length
+    held = held.slice(passed)
+    return { out: next.out, used: Math.max(0, passed - skip) }
   }
-  return (rules: ShortRules | undefined, view: View, added: string, final: boolean) => {
+  return (rules: Rules, view: View, added: string, final: boolean) => {
+    const { short } = rules
     const { text } = view
-    if (whole && rules !== undefined && text !== "") {
-      note(view.bounds, added, text.length - added.length, rules.longestWhole)
-      if (!final && mayBeWhole(rules, text, view.bounds)) {
+    if (whole && short !== undefined && text !== "") {
+      note(view.bounds, added, text.length - added.length, short.longestWhole)
+      if (!final && mayBeWhole(short, text, view.bounds)) {
         return { out: "", used: 0 }
       }
-      if (final && (rules.whole.has(text) || rules.whole.has(text.trim()))) {
+      if (final && (short.whole.has(text) || short.whole.has(text.trim()))) {
         return { out: REDACTED, used: text.length }
       }
     }
-    const result = scan(rules, text, final)
-    whole &&= result.used === 0
-    return result
+    const { out, used } = scan(short, text, final)
+    if (used > 0) {
+      whole = false
+      remember(memory, text.slice(0, used), rules.context)
+    }
+    return { out, used }
   }
 }
 
@@ -245,7 +350,7 @@ export const onlineRedactor = (screen: Screen) => {
         current = viewOf(rules, carry, input)
       }
       const added = extend(current, final)
-      const { out, used } = short(rules.short, current, added, final)
+      const { out, used } = short(rules, current, added, final)
       view = used === 0 ? current : undefined
       if (used > 0) {
         const next = resume(current, used)
