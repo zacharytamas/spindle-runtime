@@ -5,7 +5,7 @@ import type { SqlClient } from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import type { AttachmentRefused } from "#runtime/execution/crossing-files.ts"
 import type { ImmediateRefused } from "#runtime/execution/immediate.ts"
-import { redactor, transferMarker } from "#runtime/execution/redact.ts"
+import { redactor, transferMarker, transferOf } from "#runtime/execution/redact.ts"
 import type { SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
 import { fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
@@ -435,11 +435,17 @@ export const classifiedAt = (sql: SqlClient, threadId: string, { values, names }
     const classified = rows.filter((row) => row.type === "secret" || row.transfer || names.has(row.name))
     // Fix round 2: each value also in the form the store keeps, which the written text is normalized to first.
     const set = new Set([...values, ...classified.map((row) => row.value)].flatMap((value) => [value, stored(value)]))
-    // M7-3b fix round 1, finding 1: a transferred row keeps its name, so its short value is redacted by rule 19.
-    for (const row of rows) {
-      if (row.transfer) {
-        set.add(transferMarker(row.name, row.value))
+    // M7-3b fix round 1, finding 1: a transferred row keeps its name, so its short value is redacted by rule 19. M7-6:
+    // a transfer the live set holds keeps it too, and both keep it in the stored form.
+    const transfers = rows.filter((row) => row.transfer).map((row) => [row.name, row.value] as const)
+    for (const member of values) {
+      const pair = transferOf(member)
+      if (pair !== undefined) {
+        transfers.push(pair)
       }
+    }
+    for (const [name, value] of transfers) {
+      set.add(transferMarker(name, value)).add(transferMarker(name, stored(value)))
     }
     return set
   })

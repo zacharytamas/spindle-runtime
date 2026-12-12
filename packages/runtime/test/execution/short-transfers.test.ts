@@ -8,8 +8,11 @@ import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { onlineRedactor, screenFor } from "#runtime/execution/chunk-redactor.ts"
 import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
 import { learnRow, newSecrets } from "#runtime/execution/env.ts"
+import { redactor } from "#runtime/execution/redact.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { external, loneSurrogate } from "#runtime/store/model.ts"
+import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { answer, optionsFor } from "#runtime/test/execution/decide-fixtures.ts"
 import { family } from "#runtime/test/execution/relayed-write-fixtures.ts"
 import { pack } from "#runtime/test/execution/skill-fixtures.ts"
@@ -161,6 +164,75 @@ it.effect("text the short stage holds is screened again when a long secret is cl
     parts.push(yield* split.push("xxxxxxxxxx"), yield* split.flush)
     expect(parts.join("")).toBe("[redacted]xxxxxxxxxx")
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
+for (const [prefix, value, expected] of [
+  ["us. ", "us", "[redacted]. "],
+  ["CODE=1. ", "1", "CODE=[redacted]. "],
+] as const) {
+  it.effect(`screens a buffered ${JSON.stringify(prefix)} with the transfer learned just before flush`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const live = newSecrets()
+      const transfer = { origin: id, type: "text", transfer: true } as const
+      learnRow(live, { ...transfer, name: "API_TOKEN_NAME", value: "zz" })
+      const stream = onlineRedactor(screenFor(id, live.values, yield* Effect.context<ScreenServices>()))
+      expect(yield* stream.push(prefix)).toBe("")
+      const long = `${prefix}${"x".repeat(33)}Z`
+      learnRow(live, { name: "TOKEN", value: long, type: "secret", transfer: false, origin: id })
+      const tail = "x".repeat(20)
+      expect(yield* stream.push(tail)).toBe("")
+      learnRow(live, { ...transfer, name: "CODE", value })
+      const batch = redactor(live.values)(prefix + tail)
+      expect(batch).toBe(expected + tail)
+      expect(yield* stream.flush).toBe(batch)
+    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+  )
+}
+
+it.effect("streams mixed matches incrementally across astral boundaries and long assignment whitespace", () =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const live = newSecrets()
+    const transfer = { origin: id, type: "text", transfer: true } as const
+    learnRow(live, { ...transfer, name: "REGION", value: "us" })
+    learnRow(live, { ...transfer, name: "CODE", value: "1" })
+    learnRow(live, { ...transfer, name: "TOKEN", value: "long-secret" })
+    const screen = screenFor(id, live.values, yield* Effect.context<ScreenServices>())
+    const gap = " ".repeat(1024)
+    const input = `𐐀us us𐐀 focus us. long-secret CODE${gap}=${gap}"1" and 1.`
+    const batch = redactor(live.values)(input)
+    expect(batch).toBe(`𐐀us us𐐀 focus [redacted]. [redacted] CODE${gap}=${gap}"[redacted]" and 1.`)
+    for (const width of [1, 7, 31, input.length]) {
+      const stream = onlineRedactor(screen)
+      const parts: string[] = []
+      for (let at = 0; at < input.length; at += width) {
+        parts.push(yield* stream.push(input.slice(at, at + width)))
+      }
+      const released = parts.join("")
+      expect(released).toContain("[redacted] CODE")
+      expect(parts.filter((part) => loneSurrogate.test(part))).toEqual([])
+      expect(released + (yield* stream.flush)).toBe(batch)
+    }
+  }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
+it.effect("a status transaction keeps the transfer name when it replaces a lone surrogate", () =>
+  Effect.gen(function* () {
+    const { id, child } = yield* createFamily
+    // Sealing a row already replaces lone surrogates. Supply the original spelling through the live
+    // classification and leave a different transfer under the same name in the database.
+    const live = newSecrets()
+    learnRow(live, { name: "CODE", value: "\uD800", type: "text", transfer: true, origin: id })
+    learnRow(live, { name: "ZONE", value: "a\uD800", type: "text", transfer: true, origin: id })
+    learnRow(live, { name: "OTHER", value: "b\uD800", type: "secret", transfer: false, origin: child })
+    const status = "CODE=\uD800 and \uD800. CODE=\\ud800 CODE=2 region a\uD800 OTHER=b\uD800"
+    yield* (yield* SubagentStore).setStatusText(child, status, external, live)
+    const sql = yield* SqlClient
+    expect(yield* sql`SELECT status_text FROM subagents WHERE reference=${child}`).toEqual([
+      { status_text: "CODE=[redacted] and \uFFFD. CODE=[redacted] CODE=[redacted] region [redacted] OTHER=b\uFFFD" },
+    ])
+  }).pipe(Effect.provide(makeLayer({ ...transferSetup({ CODE: "2" }), provider: new ScriptedProvider([]) }))),
 )
 
 it.effect("only the designated child name and description show their short transferred values", () => {

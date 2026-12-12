@@ -975,11 +975,14 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
 
       yield* Effect.addFinalizer(() => {
         closing = true
-        const settlements = [...live.values()].map((run) => run.cancel("displace").await)
-        return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
-          Effect.ignoreCause,
-          Effect.andThen(flushClassificationsOnClose),
-        )
+        // M7-7: runtime streams end as shutdown starts, and their grace period runs while the runs settle.
+        return Effect.andThen(runtimeStreams ? runtimeStreams.close : Effect.void, () => {
+          const settlements = [...live.values()].map((run) => run.cancel("displace").await)
+          return Effect.forEach(settlements, Effect.exit, { concurrency: 1, discard: true }).pipe(
+            Effect.ignoreCause,
+            Effect.andThen(flushClassificationsOnClose),
+          )
+        })
       })
       yield* Effect.forkScoped(
         Effect.forever(

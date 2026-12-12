@@ -42,6 +42,7 @@ const SPECIAL = /[$()*+.?[\\\]^{|}]/gu
 const HAS_WILDCARD = /[*?]/u
 const IMPLICIT_GLOB = /[*.?]/u
 const CONFIG_DIR = /\$\{configDir\}/gu
+const TRAILING_RECURSION = /(?:^|\/)\*\*\/?$/u
 // tsc reads a config that starts with a byte order mark.
 const BOM = /^﻿/u
 const TYPESCRIPT = /\.(?:tsx|[cm]?ts)$/u
@@ -214,6 +215,15 @@ const caseInsensitive = Effect.fn(function* (file: string) {
   return swapped !== file && (yield* fs.exists(swapped).pipe(Effect.orElseSucceed(() => false)))
 })
 
+// As in tsc, which drops an include or exclude with a parent directory after a recursive wildcard, and an include that
+// ends in one. Each reads the spec as written, before resolving it erases the parent directory.
+const validExclude = (spec: string) => {
+  const wildcard = spec.startsWith("**/") ? 0 : spec.indexOf("/**/")
+  const parent = spec.endsWith("/..") ? spec.length : spec.lastIndexOf("/../")
+  return wildcard < 0 || parent <= wildcard
+}
+const validInclude = (spec: string) => validExclude(spec) && !TRAILING_RECURSION.test(spec)
+
 // Each list comes from the last config that declares it and is relative to that config.
 const scopeOf = Effect.fn(function* (config: string) {
   const path = yield* Path.Path
@@ -225,8 +235,9 @@ const scopeOf = Effect.fn(function* (config: string) {
       dir,
       value.replaceAll(CONFIG_DIR, () => top),
     )
-  const all = (declared: Declared<readonly string[]> | undefined) =>
-    declared?.value.map((value) => resolve({ dir: declared.dir, value }))
+  const all = (declared: Declared<readonly string[]> | undefined, valid: (spec: string) => boolean = () => true) =>
+    // TypeScript 7 checks the written spec for TS5065 before treating backslashes as path separators.
+    declared?.value.filter(valid).map((value) => resolve({ dir: declared.dir, value: value.replaceAll("\\", "/") }))
   const files = all(lists.files)
   const defaultInclude = files === undefined ? [path.join(top, "**/*")] : []
   const outputDirs = OUTPUTS.flatMap((key) => (outputs[key] === undefined ? [] : [resolve(outputs[key])]))
@@ -235,8 +246,11 @@ const scopeOf = Effect.fn(function* (config: string) {
     config,
     files,
     globPath,
-    include: (all(lists.include) ?? defaultInclude).map(globPath),
-    exclude: (all(lists.exclude) ?? outputDirs).map(globPath),
+    // A final ** selects directories only, even if normalization exposed it after validation.
+    include: (all(lists.include, validInclude) ?? defaultInclude)
+      .map(globPath)
+      .filter((glob) => !TRAILING_RECURSION.test(glob)),
+    exclude: (all(lists.exclude, validExclude) ?? outputDirs).map(globPath),
     outputsExcluded: lists.exclude === undefined,
     flags: insensitive ? "iu" : "u",
     key: insensitive ? (file: string) => file.toLowerCase() : (file: string) => file,

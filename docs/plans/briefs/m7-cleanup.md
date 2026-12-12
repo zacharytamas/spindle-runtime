@@ -1,0 +1,16 @@
+# M7 cleanup · buffered redaction, host shutdown and config inclusion
+
+Base `main` at `ee571a93` after #144 and #145. Read AGENTS.md, the M7 follow-ups in `docs/plans/milestones.md`, `docs/design/models-and-the-rest.md` rules 19, 21–25, Client API rule 37, DIVERGENCES.md and the pinned 0.2.0 spec. Preserve the one-character prose exception. No new dependency, migration or public API.
+
+## Behavior and failing witnesses
+
+1. **M7-5.** Every still-buffered original character must be screened under the classification current at release. The old pipeline assumes earlier decisions remain valid. With a short transfer API_TOKEN_NAME=zz, push `us. `, classify that prefix plus 33 x characters and Z as a long secret, then push 20 x characters. Both pushes returned empty. Add CODE=us before flush. The result leaked us. Repeat with `CODE=1. ` and CODE=1. Expect the current batch result in both cases. Keep prior split-long regressions. Use one pending input and shared matching rules, no extra rescan stage. Preserve incremental delivery, boundary context, astral pairs, long whitespace, different chunk splits, and batch equivalence for static classifications. Measure Node and Bun throughput before and after on the same input.
+2. **M7-6.** Exercise a real transaction that normalizes text before redaction. A transferred short value's stored spelling must retain its name and transfer rules. Cover a control character or lone surrogate with a distinct nonblank stored form and an ordinary non-transferred control. Preserve all existing classifications.
+3. **M7-7.** Immediately fence and end all streams and pending opens on supervisor shutdown. Bound the remaining wait with one shared five-second grace period, including hung host writes or closes. The grace period is a Spindle policy. Use Effect TestClock and gated host operations to show normal draining, bounded shutdown, late cleanup exactly once and no admission after shutdown. Leave deletion quiescence intact. Arbitrary host code may still be running after the grace period.
+4. **M7-9, partial.** TypeScript omits invalid include patterns ending in a recursive wildcard or containing a parent traversal after one. Compare with real tsc using a valid sibling root, an existing declaration and positive controls. Reject false passes before normalization erases the traversal. Preserve first-write prediction and the root-file contract. Record remaining compiler differences. Do not require an installed compiler for runtime generation.
+
+## Boundaries and delivery
+
+Keep changes to execution redaction, runtime streams and focused helpers, store classification, registry config inclusion and their tests. Update follow-up and behavior notes only for verified changes. Leave other follow-ups open. The README refresh, broader conformance audit and release checks follow separately.
+
+GPT-6.3 Astra writes failing tests first. Claude Opus 5.5 builds, self-audits all five invariant classes and runs both full checks. Astra performs one independent behavior audit before opening. Apply rule 4. Follow clean room and installed Effect v4 declarations, package paths, platform rules and the 60-line function limit. Bound subprocesses, iterate one test file at a time, commit locally only.

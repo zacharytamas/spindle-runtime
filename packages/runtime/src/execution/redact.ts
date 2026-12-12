@@ -74,7 +74,7 @@ const isWord = (point: number | undefined) => point !== undefined && WORD.test(S
 const BMP = 0xff_ff
 
 // The code point that ends at end, a surrogate pair read whole.
-const pointBefore = (text: string, end: number) => {
+export const pointBefore = (text: string, end: number) => {
   const pair = text.codePointAt(end - 2)
   return pair !== undefined && pair > BMP ? pair : text.codePointAt(end - 1)
 }
@@ -239,19 +239,21 @@ const moveAt = (rules: ShortRules, state: ShortState, text: string, at: number):
 }
 
 // Layers B and C over text that follows what left state. Short of the end, a position is decided only once the
-// lookahead its rules read has arrived, so a stream split anywhere decides each position as the whole text does.
-export const scanShort = (rules: ShortRules, state: ShortState, text: string, final: boolean) => {
+// lookahead its rules read has arrived, so a stream split anywhere decides each position as the whole text does. The
+// text before skip has already left, so it is read but not returned, and a match that ends past it redacts the rest.
+export const scanShort = (rules: ShortRules, state: ShortState, text: string, final: boolean, skip = 0) => {
   let out = ""
-  let copied = 0
+  let copied = skip
   let at = 0
   const stop = final ? text.length : text.length - rules.lookahead + 1
   while (at < stop) {
     const move = moveAt(rules, state, text, at)
-    if (move.redact) {
+    const end = at + move.length
+    if (move.redact && end > skip) {
       out += `${text.slice(copied, at)}${REDACTED}`
-      copied = at + move.length
+      copied = end
     }
-    at += move.length
+    at = end
     state.zone = move.zone
     state.prev = pointBefore(text, at)
   }
@@ -262,14 +264,24 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
-// Values of eight code points or more wherever they appear, then the three layers over what that left.
+// Only original spans are searchable. A replacement is a boundary for every later pattern and short rule.
+// Splitting preserves the longest-first priority and the empty spans between adjacent matches.
 export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  let text = input
+  let spans: string[] | undefined
   for (const pattern of secretPatterns(secrets)) {
-    text = text.replaceAll(pattern, REDACTED)
+    if (input.includes(pattern)) {
+      spans = spans === undefined ? input.split(pattern) : spans.flatMap((span) => span.split(pattern))
+    }
   }
   const short = shortRules(secrets)
-  return short === undefined ? text : redactShort(short, text)
+  if (spans === undefined) {
+    return short === undefined ? input : redactShort(short, input)
+  }
+  if (short === undefined) {
+    return spans.join(REDACTED)
+  }
+  // No single span is the whole message once a long value has matched.
+  return spans.map((span) => scanShort(short, shortState(), span, true).out).join(REDACTED)
 }
 
 export const isPlain = (value: object) => {
