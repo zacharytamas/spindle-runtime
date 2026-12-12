@@ -320,6 +320,34 @@ const jsonc = (value: object | string, name: string) => {
 }
 
 describe("inclusionProblem against tsc", () => {
+  for (const [pattern, selected] of [
+    ["generated/**", false],
+    ["generated/**/../types.d.ts", false],
+    ["generated/**/nested/../types.d.ts", false],
+    ["generated/**/*.d.ts", true],
+    ["src/../generated/**/*.d.ts", true],
+  ] as const) {
+    it.live(`predicts root selection before and after writing the declaration for ${pattern}`, () =>
+      Effect.gen(function* () {
+        const { at, write } = yield* project
+        const config = at("tsconfig.json")
+        const target = at("generated/types.d.ts")
+        yield* write("src/consumer.ts", "export {}")
+        yield* write("tsconfig.json", JSON.stringify({ include: ["src/consumer.ts", pattern] }))
+        const prediction = yield* inclusionProblem(config, target)
+        yield* write("generated/types.d.ts", "export {}")
+        const listed = yield* tsc(at("."), "--listFilesOnly", "-p", "tsconfig.json")
+        const files = listed.text.split("\n")
+        expect(files).toContain(at("src/consumer.ts"))
+        expect(yield* inclusionProblem(config, at("src/consumer.ts"))).toBeUndefined()
+        expect(files.includes(target)).toBe(selected)
+        const problem = yield* inclusionProblem(config, target)
+        const expected = selected ? undefined : expect.stringMatching(/does not include/u)
+        expect({ prediction, problem }).toEqual({ prediction: expected, problem: expected })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    )
+  }
+
   it.live(
     "agrees with tsc --listFilesOnly on outDir, globs, extends and package configs written as JSONC",
     () =>
