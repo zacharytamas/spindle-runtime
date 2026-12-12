@@ -69,6 +69,8 @@ export interface Platform {
   // Code execution design note rule 3: a supervisor's sandbox Workers. The pool's module and the WebAssembly its Workers
   // load stay unloaded until a command runs code. A test passes faults to start misbehaving Workers first.
   readonly lazyCodeWorker: (faults?: readonly URL[]) => Promise<CodeWorkerPool>
+  // M7-4b fix round 1: one type registry load in a Worker of its own, so no module from an earlier load is reused.
+  readonly renderTypesInWorker: typeof import("#runtime/platform/typegen-host.ts").renderTypesInWorker
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.

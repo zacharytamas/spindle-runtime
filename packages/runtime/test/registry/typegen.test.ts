@@ -169,3 +169,122 @@ describe("generateTypes output", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })
+
+// M7-4b Audit 1: an ESM module stays cached for the life of a process, so a second call in the same process must load
+// the definitions and every module they import again.
+describe("generateTypes fresh loads", () => {
+  const prompt = (body: string) =>
+    `import { schema } from "../../schema.ts"
+    export default { name: "ask", model: "x", toolDescription: "Ask", prompt: "Ask", requiredSchema: schema }${body}`
+
+  it.live(
+    "reads an edited schema module that a prompt imports on the next call in the same process",
+    () =>
+      Effect.gen(function* () {
+        const { root, fs, output, write } = yield* project
+        yield* write("schema.ts", 'import { z } from "zod"\nexport const schema = z.object({ old: z.string() })')
+        yield* write("agents/prompts/ask.ts", prompt(""))
+        yield* write(
+          "consumer.ts",
+          'import "@standardagents/spec"\nconst field: StandardAgentSpec.SchemaFields<"ask"> = "old"',
+        )
+        yield* generateTypes({ root })
+        expect(yield* fs.readFileString(output)).toContain('"ask": "old";')
+        yield* write("schema.ts", 'import { z } from "zod"\nexport const schema = z.object({ current: z.string() })')
+        const stale = yield* Effect.flip(generateTypes({ root, check: true }))
+        expect(stale.message).toMatch(/does not match the definitions/u)
+        expect((yield* generateTypes({ root })).changed).toBe(true)
+        expect(yield* fs.readFileString(output)).toContain('"ask": "current";')
+        const checked = yield* compile(root)
+        expect(checked.text).toMatch(/consumer\.ts\(2,\d+\): error TS2322: .*"old"/u)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "drops an entry agent removed in place from a pack while its peer stays, so tsc rejects the stale name",
+    () =>
+      Effect.gen(function* () {
+        const { root, fs, output, write } = yield* project
+        const pack = Effect.fn(function* (entryAgents: readonly string[]) {
+          const agents = JSON.stringify(entryAgents)
+          yield* write(
+            "agents/packed/local/package.json",
+            JSON.stringify({
+              name: "standardagent-local",
+              type: "module",
+              keywords: ["standardagent"],
+              standardagent: { entryAgents },
+            }),
+          )
+          yield* write(
+            "agents/packed/local/index.js",
+            `export const __meta = { packageId: "local", version: "1.0.0", entryAgents: ${agents}, packedAt: 0 }
+            export const models = { m: async () => ({ name: "m", model: "m", provider: () => {} }) }
+            export const prompts = { ask: async () => ({ name: "ask", model: "m", toolDescription: "Ask", prompt: "Ask" }) }
+            export const tools = {}, hooks = {}, handlers = {}
+            export const agents = Object.fromEntries(${agents}.map((name) => [name, async () => ({ name, sideA: { prompt: "ask" }, sideB: { human: true } })]))`,
+          )
+        })
+        yield* write(
+          "consumer.ts",
+          `import "@standardagents/spec"
+          const stale: StandardAgentSpec.Agents = "local/gone"
+          const staleCall: StandardAgentSpec.Callables = "local/gone"
+          const kept: StandardAgentSpec.Agents = "local/peer"`,
+        )
+        yield* pack(["gone", "peer"])
+        yield* generateTypes({ root })
+        const before = yield* compile(root)
+        expect(before.code, before.text).toBe(0)
+        yield* pack(["peer"])
+        expect(yield* Effect.isFailure(generateTypes({ root, check: true }))).toBe(true)
+        yield* generateTypes({ root })
+        expect(yield* fs.readFileString(output)).not.toContain("local/gone")
+        const after = yield* compile(root)
+        expect(after.text.trim().split("\n")).toEqual([
+          expect.stringMatching(/consumer\.ts\(2,\d+\): error TS2322: .*"local\/gone"/u),
+          expect.stringMatching(/consumer\.ts\(3,\d+\): error TS2322: .*"local\/gone"/u),
+        ])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live("fails and keeps the previous file when a prompt loaded by an earlier call now throws", () =>
+    Effect.gen(function* () {
+      const { root, at, fs, output, write } = yield* project
+      yield* write("schema.ts", 'import { z } from "zod"\nexport const schema = z.object({ old: z.string() })')
+      yield* write("agents/prompts/ask.ts", prompt(""))
+      yield* generateTypes({ root })
+      const before = yield* fs.readFileString(output)
+      const { ino } = yield* fs.stat(output)
+      yield* write("agents/prompts/ask.ts", prompt('\nthrow new Error("load failed")'))
+      const failure = yield* Effect.flip(generateTypes({ root }))
+      expect(failure.message).toMatch(/agents\/prompts\/ask\.ts.*load failed/u)
+      expect(yield* Effect.isFailure(generateTypes({ root, check: true }))).toBe(true)
+      expect(yield* fs.readFileString(output)).toBe(before)
+      expect(yield* fs.stat(output)).toMatchObject({ ino })
+      expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.live("stops loading the definitions when the call is interrupted", () =>
+    Effect.gen(function* () {
+      const { root, at, fs, write } = yield* project
+      const beat = at("beat.txt")
+      yield* write("beat.txt", "")
+      yield* write(
+        "agents/tools/hang.ts",
+        `import { appendFileSync } from "node:fs"
+        setInterval(() => appendFileSync(${JSON.stringify(beat)}, "."), 10)
+        await new Promise(() => {})`,
+      )
+      const started = yield* Effect.timeoutOption(generateTypes({ root }), "1500 millis")
+      expect(started._tag).toBe("None")
+      const beats = (yield* fs.readFileString(beat)).length
+      expect(beats).toBeGreaterThan(0)
+      yield* Effect.sleep("300 millis")
+      expect(yield* fs.readFileString(beat)).toHaveLength(beats)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+})
