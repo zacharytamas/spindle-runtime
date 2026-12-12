@@ -71,6 +71,8 @@ export interface Platform {
   readonly lazyCodeWorker: (faults?: readonly URL[]) => Promise<CodeWorkerPool>
   // M7-4b fix round 1: one type registry load in a Worker of its own, so no module from an earlier load is reused.
   readonly renderTypesInWorker: typeof import("#runtime/platform/typegen-host.ts").renderTypesInWorker
+  // M7 cleanup fix round 1: the process may exit while the timer waits. The timer still fires while the process runs.
+  readonly unrefTimer: (timer: ReturnType<typeof setTimeout>) => void
 }
 
 // Loading node:sqlite prints a warning on Node 22. Load the driver only when a command opens a database.

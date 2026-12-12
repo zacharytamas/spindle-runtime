@@ -24,6 +24,10 @@ export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"
 
 export const processId = process.pid
 
+export const unrefTimer: Platform["unrefTimer"] = (timer) => {
+  timer.unref()
+}
+
 export const lazyCodeWorker: Platform["lazyCodeWorker"] = async (faults) => {
   const { codeWorkerPool } = await import("#runtime/platform/code-worker-host.ts")
   return codeWorkerPool(faults)

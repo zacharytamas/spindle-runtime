@@ -1,10 +1,12 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, Function, Layer, Scope } from "effect"
+import { Effect, Exit, Fiber, Function, Layer, Scope, Stream } from "effect"
+import { ChildProcess } from "effect/process"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { makeRuntimeStreams } from "#runtime/execution/runtime-streams.ts"
-import type { RuntimeStreamHost } from "#runtime/execution/runtime-streams.ts"
+import { PlatformLive, platformName } from "#platform"
+import { makeRuntimeStreams, runtimeStreamsOf } from "#runtime/execution/runtime-streams.ts"
+import type { RuntimeStreamHost, RuntimeStreamHostOpenResult } from "#runtime/execution/runtime-streams.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { freshState } from "#runtime/test/execution/code-fixtures.ts"
 import {
@@ -149,6 +151,7 @@ it.effect("deletion still waits for an in-flight host write after the shutdown g
 })
 
 const available = () => Promise.resolve({ terminated: null, deletingAt: null, purgedAt: null })
+const owner = { threadId: "thread", owner: null, callbacks: [] }
 
 it.effect("the shutdown grace period ends on the monotonic clock when the wall clock is set back", () =>
   Effect.gen(function* () {
@@ -168,4 +171,58 @@ it.effect("the shutdown grace period ends on the monotonic clock when the wall c
       release()
     }
   }),
+)
+
+it.effect("a deletion still waits for an unanswered open until its deadline after the grace period ends", () => {
+  const remote = peer()
+  const entered = gate()
+  const answer = Promise.withResolvers<RuntimeStreamHostOpenResult>()
+  const registry = makeRuntimeStreams(
+    {
+      open: () => {
+        entered.release()
+        return answer.promise
+      },
+    },
+    available,
+  )
+  return Effect.gen(function* () {
+    const opening = runtimeStreamsOf(registry, Function.constVoid, owner).open({ capability: "slow", timeoutMs: 1000 })
+    yield* Effect.promise(() => entered.opened)
+    const deletion = yield* Effect.forkChild(registry.quiesce(new Set(["thread"])))
+    expect(yield* Effect.promise(() => opening)).toMatchObject({ ok: false, code: "refused" })
+    const shutdown = yield* Effect.forkChild(Effect.uninterruptible(registry.dispose))
+    yield* TestClock.adjust("5 seconds")
+    expect(shutdown.pollUnsafe()).toEqual(Exit.void)
+    expect(deletion.pollUnsafe()).toBeUndefined()
+    yield* TestClock.withLive(Effect.timeout(Fiber.join(deletion), "3 seconds"))
+    answer.resolve(remote.connection)
+    yield* Effect.promise(() => vi.waitFor(() => expect(remote.close).toHaveBeenCalledOnce()))
+    expect(remote.cancel).toHaveBeenCalledOnce()
+    expect(remote.abort).toHaveBeenCalledOnce()
+  }).pipe(Effect.ensuring(Effect.sync(() => answer.resolve({ ok: false, error: "ended" }))))
+})
+
+const exitPeer = new URL("stream-exit-peer.ts", import.meta.url).pathname
+
+it.live(
+  "a process whose only work left is an unanswered open exits when the shutdown grace period ends",
+  () =>
+    Effect.gen(function* () {
+      const child = yield* ChildProcess.make(platformName, ["--conditions=spindle-source", exitPeer], {
+        extendEnv: true,
+        env: { NODE_NO_WARNINGS: "1" },
+      })
+      const result = yield* Effect.all(
+        {
+          code: child.exitCode.pipe(Effect.map(Number)),
+          out: Stream.mkString(Stream.decodeText(child.stdout)),
+          err: Stream.mkString(Stream.decodeText(child.stderr)),
+        },
+        { concurrency: 3 },
+      ).pipe(Effect.timeout("15 seconds"))
+      expect(result.code, result.err).toBe(0)
+      expect(JSON.parse(result.out)).toEqual({ ok: false, code: "refused", error: "Spindle is shutting down" })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  30_000,
 )
