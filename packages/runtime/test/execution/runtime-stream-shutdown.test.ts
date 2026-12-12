@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { Effect, Exit, Fiber, Function, Layer, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { gate } from "#conformance/scenarios/harness.ts"
+import { makeRuntimeStreams } from "#runtime/execution/runtime-streams.ts"
 import type { RuntimeStreamHost } from "#runtime/execution/runtime-streams.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { freshState } from "#runtime/test/execution/code-fixtures.ts"
@@ -146,3 +147,25 @@ it.effect("deletion still waits for an in-flight host write after the shutdown g
     }
   }).pipe(Effect.provide(makeLayer(treeSetup().setup, streamOptions(remote.host))))
 })
+
+const available = () => Promise.resolve({ terminated: null, deletingAt: null, purgedAt: null })
+
+it.effect("the shutdown grace period ends on the monotonic clock when the wall clock is set back", () =>
+  Effect.gen(function* () {
+    const registry = makeRuntimeStreams({ open: () => Promise.withResolvers<never>().promise }, available)
+    const release = registry.track("thread", Function.constVoid)
+    try {
+      yield* registry.close
+      yield* TestClock.adjust("1 second")
+      // The wall clock goes back ten seconds, and the monotonic clock does not.
+      yield* TestClock.setTime(-9000)
+      const shutdown = yield* Effect.forkChild(Effect.uninterruptible(registry.dispose))
+      yield* TestClock.adjust(3999)
+      expect(shutdown.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust(1)
+      expect(shutdown.pollUnsafe()).toEqual(Exit.void)
+    } finally {
+      release()
+    }
+  }),
+)
