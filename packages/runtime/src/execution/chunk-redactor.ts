@@ -127,12 +127,14 @@ interface View {
   readonly bounds: Bounds
 }
 
-const viewOf = (rules: Rules, input: string): View => ({
+// M7 cleanup fix round 1, finding 1: the rest of a marker whose start has left begins the text as decided. It stands
+// for no input of its own, so no pattern reads it again.
+const viewOf = (rules: Rules, carry: string, input: string): View => ({
   rules,
-  text: "",
+  text: carry,
   used: 0,
   rest: input,
-  marks: [],
+  marks: carry === "" ? [] : [{ at: carry.length - REDACTED.length, end: 0 }],
   bounds: { lead: -1, end: 0, span: "", core: undefined },
 })
 
@@ -222,29 +224,29 @@ const shortStage = () => {
 // execution/redact.ts. The input it has not released is kept as it arrived, and every release decides it afresh under
 // the classification current when it leaves, longer values first and then rule 19 over what they leave, as redactor
 // does. Only while nothing leaves and the classification holds still does a release extend the last one's decisions.
+// M7 cleanup fix round 1, finding 1: the rest of a marker whose start left is kept apart from that input.
 export const onlineRedactor = (screen: Screen) => {
-  let pending = ""
+  let carry = ""
+  let input = ""
   let view: View | undefined
   const short = shortStage()
   const release = (delta: string, final: boolean) =>
     Effect.map(screen.rules, (rules) => {
-      const input = pending + delta
+      input += delta
       let current = view
       if (current?.rules === rules) {
         current.rest += delta
       } else {
-        current = viewOf(rules, input)
+        current = viewOf(rules, carry, input)
       }
       const added = extend(current, final)
       const { out, used } = short(rules.short, current, added, final)
-      if (used === 0) {
-        pending = input
-        view = current
-        return out
+      view = used === 0 ? current : undefined
+      if (used > 0) {
+        const next = resume(current, used)
+        carry = next.carry
+        input = input.slice(next.at)
       }
-      const { at, carry } = resume(current, used)
-      pending = carry + input.slice(at)
-      view = undefined
       return out
     })
   return {
