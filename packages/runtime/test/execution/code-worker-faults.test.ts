@@ -124,6 +124,40 @@ describe("runCode Worker faults", () => {
   )
 
   it.live(
+    "settles stack exhaustion without a QuickJS cleanup assertion and runs again on the same Worker",
+    () =>
+      Effect.gen(function* () {
+        const script = `
+          import { Worker } from "node:worker_threads"
+          import { once } from "node:events"
+          const worker = new Worker(new URL(import.meta.resolve("#runtime/platform/code-worker.ts")), {
+            execArgv: ["--conditions=spindle-source"],
+          })
+          try {
+            for (const source of ["function recurse(n) { return 1 + recurse(n+1) } export default recurse(0)", "export default 42"]) {
+              const next = once(worker, "message")
+              worker.postMessage({ source, language: "javascript", filename: "<runCode>",
+                memoryLimitBytes: 8388608, ctrl: new SharedArrayBuffer(8) })
+              console.log(JSON.stringify((await next)[0]))
+            }
+          } finally {
+            await worker.terminate()
+          }
+        `
+        const child = yield* spawn("", "--input-type=module", ["-e", script], {
+          cwd: new URL("../..", import.meta.url).pathname,
+        })
+        expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        expect(child.out.map((line) => JSON.parse(line))).toMatchObject([
+          { status: "error", error: { message: expect.stringMatching(/stack|recursion/iu) } },
+          { status: "success", result: 42 },
+        ])
+        expect(child.err.join("\n")).not.toMatch(/JS_FreeRuntime|Assertion failed/u)
+      }).pipe(Effect.timeout("10 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
+  )
+
+  it.live(
     "replaces the WASM engine when inspection or disposal traps while preserving non-success replies",
     () =>
       Effect.gen(function* () {
@@ -136,7 +170,7 @@ describe("runCode Worker faults", () => {
               'const mode = ' + JSON.stringify(mode),
               'const engines = new Set()',
               'let disposals = 0',
-              'let trapDump = mode === "dump"',
+              'let trapDump = mode === "dump" || mode === "host-range"',
               'let trapDispose = mode.startsWith("dispose-")',
               'const newRuntime = QuickJSWASMModule.prototype.newRuntime',
               'QuickJSWASMModule.prototype.newRuntime = function (...args) {',
@@ -151,7 +185,7 @@ describe("runCode Worker faults", () => {
               '}',
               'const dump = QuickJSContext.prototype.dump',
               'QuickJSContext.prototype.dump = function (...args) {',
-              '  if (trapDump) { trapDump = false; throw new WebAssembly.RuntimeError("synthetic dump trap") }',
+              '  if (trapDump) { trapDump = false; throw new (mode === "host-range" ? RangeError : WebAssembly.RuntimeError)("synthetic dump trap") }',
               '  return dump.apply(this, args)',
               '}',
               'await import("#runtime/platform/code-worker.ts")',
@@ -189,7 +223,7 @@ describe("runCode Worker faults", () => {
             worker.on("error", reject)
           })
           const results = []
-          for (const mode of ["dump", "dispose-success", "dispose-error"]) {
+          for (const mode of ["dump", "host-range", "dispose-success", "dispose-error", "guest-range"]) {
             results.push(await probe(mode))
           }
           console.log(JSON.stringify(results))
@@ -199,6 +233,10 @@ describe("runCode Worker faults", () => {
         })
         expect(yield* child.exit, child.err.join("\n")).toBe(0)
         expect(JSON.parse(child.out.join(""))).toMatchObject([
+          [
+            { reply: { status: "error", error: { message: "synthetic dump trap" } }, engines: 1, disposals: 0 },
+            { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
+          ],
           [
             { reply: { status: "error", error: { message: "synthetic dump trap" } }, engines: 1, disposals: 0 },
             { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
@@ -214,6 +252,14 @@ describe("runCode Worker faults", () => {
               disposals: 0,
             },
             { reply: { status: "success", result: 42 }, engines: 2, disposals: 1 },
+          ],
+          [
+            {
+              reply: { status: "error", error: { name: "RangeError", message: "original" } },
+              engines: 1,
+              disposals: 1,
+            },
+            { reply: { status: "success", result: 42 }, engines: 1, disposals: 2 },
           ],
         ])
       }).pipe(Effect.timeout("10 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
