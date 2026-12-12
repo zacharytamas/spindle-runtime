@@ -232,13 +232,18 @@ const engineOutOfMemory = (dumped: unknown) =>
     Reflect.get(dumped, "name") === "InternalError" &&
     Reflect.get(dumped, "message") === "out of memory")
 
-// Runs body on handle, marking the sandbox tainted on a WebAssembly trap and disposing handle only while untainted.
+// Bun can exhaust the host stack inside WASM before QuickJS hits its own stack limit. The host throws
+// RangeError and unwinds past QuickJS cleanup. Never re-enter that engine, even to release a handle.
+// A guest RangeError arrives as a QuickJS handle and still follows normal disposal.
+const engineInterrupted = (error: unknown) => error instanceof WebAssembly.RuntimeError || error instanceof RangeError
+
+// Dispose the handle only while its engine remains usable.
 const withHandle = <A>(sandbox: Sandbox, handle: QuickJSHandle, body: (handle: QuickJSHandle) => A): A => {
   let result: A
   try {
     result = body(handle)
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) {
+    if (engineInterrupted(error)) {
       sandbox.tainted = true
     } else if (!sandbox.tainted) {
       handle.dispose()
@@ -294,7 +299,7 @@ const failure = (sandbox: Sandbox, handle: QuickJSHandle): WireReply =>
       dumped = ctx.dump(handle)
       memory = outOfMemory(sandbox, handle, dumped)
     } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError) {
+      if (engineInterrupted(error)) {
         throw error
       }
       dumped = { name: "Error", message: describeCause(error) }
@@ -574,7 +579,7 @@ const execute = async (request: RunRequest): Promise<WireReply> => {
     reply = Atomics.load(ctrl, 0) === 0 ? evaluate(sandbox, request) : failed("Terminated before start")
   } catch (error) {
     // Heap exhaustion settles through the lockdown's check, so a trap is an engine fault, not a memory limit.
-    trapped = error instanceof WebAssembly.RuntimeError
+    trapped = engineInterrupted(error)
     reply = failed(describeCause(error))
   }
   disposed = true
