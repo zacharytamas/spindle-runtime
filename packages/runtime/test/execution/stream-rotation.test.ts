@@ -25,6 +25,7 @@ const worker = defineAgent({
 })
 
 const marker = { TOKEN: "12345678", LABEL: "cted] CODE", CODE: "1" }
+const older = { OLD: "zz", CODE: "2" }
 const finish = {
   type: "finish",
   finishReason: "stop",
@@ -34,6 +35,8 @@ const finish = {
 // null rotates CODE to 1 between the deltas around it.
 for (const [title, env, parts, expected] of [
   ["a long value split before an assignment", marker, ["12345678", " CODE=1."], "[redacted] CODE=[redacted]."],
+  ["a whole value", older, ["1", null], "[redacted]"],
+  ["a trimmed whole value", older, [" 1 ", null], "[redacted]"],
 ] as const) {
   it.effect(`an immediate child's LiveFrames screen ${title} as batch redaction does`, () => {
     const frames: string[] = []
@@ -135,6 +138,24 @@ for (const [title, rows, input, expected] of [
       for (let at = 0; at <= input.length; at += 1) {
         expect(yield* streamed(id, live, [input.slice(0, at), input.slice(at)]), `split at ${at}`).toBe(expected)
       }
+    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+  )
+}
+
+const rotated = transfer("CODE", "1")
+
+for (const [title, rows, steps, expected] of [
+  ["a held whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], ["1", rotated], "[redacted]"],
+  ["a held trimmed whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], [" 1 ", rotated], "[redacted]"],
+] as const) {
+  it.effect(`a transfer that rotates short before flush screens ${title} as batch redaction does`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const live = liveOf(id, rows)
+      const released = yield* streamed(id, live, steps)
+      const input = steps.filter((step) => typeof step === "string").join("")
+      expect(redactor(live.values)(input)).toBe(expected)
+      expect(released).toBe(expected)
     }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
   )
 }

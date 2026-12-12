@@ -190,13 +190,24 @@ const resume = (view: View, stop: number) => {
   return { at: input + stop - from, carry: "" }
 }
 
-// Rule 19's stage of a stream, which reads the view's text from where it last released. While the text so far could
-// still be one whole short value it is all held. After that the scan releases all but its lookahead and carries its
-// state across releases, so the stream ends as redactShort ends the whole text. Returns what leaves and how many units
-// of the view's text it covers.
+// Rule 19's stage of a stream, which reads the view's text from where it last released. While nothing has left and the
+// text so far could still be one whole short value, it is all held. After that the scan releases all but its lookahead
+// and carries its state across releases, so the stream ends as redactShort ends the whole text. Returns what leaves and
+// how many units of the view's text it covers. M7 cleanup fix round 1, finding 2: a whole value stays possible until
+// text leaves.
 const shortStage = () => {
   const state = shortState()
   let whole = true
+  const scan = (rules: ShortRules | undefined, text: string, final: boolean) => {
+    if (rules === undefined) {
+      // The last code point, a surrogate pair read whole.
+      state.prev = [...text.slice(-2)].at(-1)?.codePointAt(0) ?? state.prev
+      state.zone = undefined
+      return { out: text, used: text.length }
+    }
+    const next = scanShort(rules, state, text, final)
+    return { out: next.out, used: text.length - next.rest.length }
+  }
   return (rules: ShortRules | undefined, view: View, added: string, final: boolean) => {
     const { text } = view
     if (whole && rules !== undefined && text !== "") {
@@ -208,15 +219,9 @@ const shortStage = () => {
         return { out: REDACTED, used: text.length }
       }
     }
-    whole &&= text === ""
-    if (rules === undefined) {
-      // The last code point, a surrogate pair read whole.
-      state.prev = [...text.slice(-2)].at(-1)?.codePointAt(0) ?? state.prev
-      state.zone = undefined
-      return { out: text, used: text.length }
-    }
-    const next = scanShort(rules, state, text, final)
-    return { out: next.out, used: text.length - next.rest.length }
+    const result = scan(rules, text, final)
+    whole &&= result.used === 0
+    return result
   }
 }
 
