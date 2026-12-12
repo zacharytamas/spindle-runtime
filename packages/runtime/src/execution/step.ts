@@ -724,3 +724,6 @@ export const prepareSteps = Effect.fnUntraced(function* (
   })
   return { advance: dispatch, report: log.report, stepCap }
 })
+
+/** @internal */
+export type { RunError }

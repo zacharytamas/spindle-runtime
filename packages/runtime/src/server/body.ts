@@ -22,3 +22,6 @@ export const queryCount = (text: string) => {
   const count = /^[0-9]+$/u.test(text) ? Number(text) : Number.NaN
   return Number.isSafeInteger(count) ? Effect.succeed(count) : Effect.fail(new InvalidBody())
 }
+
+/** @internal */
+export type { InvalidBody }

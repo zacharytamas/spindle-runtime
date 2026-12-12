@@ -1058,3 +1058,6 @@ export const makeRunStore = (db: Database) => {
 }
 
 export class RunStore extends Context.Service<RunStore, ReturnType<typeof makeRunStore>>()("spindle/RunStore") {}
+
+/** @internal */
+export type { DirectSettlement }

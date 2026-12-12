@@ -776,3 +776,6 @@ export const callModel = Effect.fn("callModel")(function* <R>(context: CallConte
     ),
   )
 })
+
+/** @internal */
+export type { ResponseRejected, StreamedCall, Finish }

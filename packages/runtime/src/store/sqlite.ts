@@ -264,3 +264,6 @@ export const sealedLayer = (key: Uint8Array, projectRoot?: string) =>
 
 // A database opened without settings, as a :memory: database is, seals with the process's own key (rule 33).
 export const layer = sealedLayer(processKey)
+
+/** @internal */
+export type { ScrubUnfinished }

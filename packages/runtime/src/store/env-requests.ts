@@ -303,3 +303,6 @@ export const makeRequestStore = (db: Database, create: CreateChild) => ({
   bootRequest: bootRequest(db, create),
   expireRequests: expireRequests(db),
 })
+
+/** @internal */
+export type { InvalidValues }

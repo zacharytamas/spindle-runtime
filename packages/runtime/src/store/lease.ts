@@ -186,3 +186,6 @@ export const writeLease = (sql: SqlClient, holder: Holder) =>
     const lease = { slot: 1, holder_id: holder.id, pid: holder.pid, started_at: yield* nowMicros }
     yield* sql`INSERT INTO server_lease ${sql.insert(lease)}`
   })
+
+/** @internal */
+export type { ServerLeased, DatabaseHeld }

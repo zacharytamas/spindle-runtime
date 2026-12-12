@@ -313,3 +313,6 @@ export const makeThreadStore = (db: Database) => {
 export class ThreadStore extends Context.Service<ThreadStore, ReturnType<typeof makeThreadStore>>()(
   "spindle/ThreadStore",
 ) {}
+
+/** @internal */
+export type { EnvNotInherited, CreateLate }

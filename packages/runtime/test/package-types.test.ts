@@ -4,6 +4,7 @@ import { PlatformLive, platformName } from "#platform"
 import { command, compile, project, tsc } from "#runtime/test/registry/typegen-fixture.ts"
 
 const consumer = `
+import type { Effect } from "effect"
 import {
   anthropic, generateTypes, inspectModelRequest, openaiCompatible, openrouter,
   providerIdentity, publicMessages, queryProviderCatalog, TypeRegistryError,
@@ -14,11 +15,13 @@ import {
 
 const options: GenerateTypesOptions = { root: ".", check: true }
 const generation = generateTypes(options)
-const result: GeneratedTypes = { file: "types.d.ts", changed: false, warnings: [] }
+declare const generated: Effect.Success<typeof generation>
+const result: GeneratedTypes = generated
 const tag: "TypeRegistryError" = new TypeRegistryError({ message: "stale" })._tag
 const names: string[] = [anthropic, openaiCompatible, openrouter].map(factory => providerIdentity(factory))
 const catalog = queryProviderCatalog(openaiCompatible)
-declare const client: ProviderCatalogClient
+declare const resolved: Effect.Success<typeof catalog>
+const client: ProviderCatalogClient = resolved
 client.getModelsPage()
 declare const stream: RuntimeStreamHostStream
 const host: RuntimeStreamHost = {
@@ -26,6 +29,10 @@ const host: RuntimeStreamHost = {
     return request.signal.aborted ? { ok: false, error: "closed" } : stream
   }
 }
+type AnthropicOptions = NonNullable<typeof anthropic.providerOptions>["_output"]
+const validOptions: AnthropicOptions = { service_tier: "auto" }
+// @ts-expect-error The provider schema narrows the service tier.
+const invalidOptions: AnthropicOptions = { service_tier: "invalid" }
 // @ts-expect-error The project root is required.
 generateTypes({ check: true })
 // @ts-expect-error The result is an Effect, not a synchronous declaration.
@@ -62,6 +69,7 @@ it.live(
       expect(unpacked.code, unpacked.text).toBe(0)
       // Reuse locked dependencies offline. Only the tarball supplies Spindle itself.
       yield* fs.symlink(`${runtime}/node_modules`, `${installed}/node_modules`)
+      yield* fs.symlink(`${runtime}/node_modules/effect`, `${root}/node_modules/effect`)
       yield* write("consumer.ts", consumer)
       const checked = yield* compile(root)
       expect(checked.code, checked.text).toBe(0)
