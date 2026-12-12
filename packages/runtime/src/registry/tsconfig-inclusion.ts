@@ -21,6 +21,8 @@ const WILDCARD: Readonly<Record<string, string>> = { "*": "[^/]*", "?": "[^/]" }
 const SPECIAL = /[$()*+.?[\\\]^{|}]/gu
 const IMPLICIT_GLOB = /[*.?]/u
 const CONFIG_DIR = /\$\{configDir\}/gu
+// tsc reads a config that starts with a byte order mark.
+const BOM = /^\uFEFF/u
 
 const componentSource = (component: string) => component.replaceAll(SPECIAL, (c) => WILDCARD[c] ?? `\\${c}`)
 
@@ -49,7 +51,7 @@ const readLayer = Effect.fn(function* (file: string) {
   const text = yield* fs
     .readFileString(file)
     .pipe(Effect.mapError((error) => new ConfigUnreadable({ message: `cannot read ${file}: ${error.message}` })))
-  const config = yield* Effect.fromResult(Json5.parse(text)).pipe(
+  const config = yield* Effect.fromResult(Json5.parse(text.replace(BOM, ""))).pipe(
     Effect.mapError((error) => new ConfigUnreadable({ message: `${file} is not valid JSON5: ${error.message}` })),
   )
   if (!Predicate.isObject(config)) {
@@ -75,7 +77,8 @@ const locate = Effect.fn(function* (specifier: string, from: string) {
       const candidate = path.resolve(base, bare ? "node_modules" : "", name)
       const info = yield* fs.stat(candidate).pipe(Effect.option)
       if (info._tag === "Some" && info.value.type === "File") {
-        return candidate
+        // A real path, so a symlinked config cannot hide an extends cycle from chainOf.
+        return yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate))
       }
     }
   }
