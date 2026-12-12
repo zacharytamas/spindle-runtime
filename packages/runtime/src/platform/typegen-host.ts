@@ -3,10 +3,12 @@ import { Duration, Effect } from "effect"
 import { describeCause } from "#runtime/untrusted.ts"
 
 // M7-4b fix round 1: an ES module stays cached for the life of its thread, so each call loads the definitions in a new
-// Worker and reads every edited file and every module those files import. Under the spindle-source condition the entry
-// resolves to TypeScript, which a Worker loads only with that condition. A built package resolves to dist.
+// Worker and reads every edited file and every module those files import. A built package resolves the entry to dist,
+// and its Worker keeps this thread's Node flags, such as a loader the definitions need. Under the spindle-source
+// condition the entry resolves to TypeScript, which a Worker loads with that condition alone: a test runner's own
+// conditions and preloads would change what it resolves.
 const entry = new URL(import.meta.resolve("#runtime/platform/typegen-worker.ts"))
-const execArgv = entry.pathname.endsWith(".ts") ? ["--conditions=spindle-source"] : []
+const execArgv = entry.pathname.endsWith(".ts") ? ["--conditions=spindle-source"] : undefined
 
 export type Rendered = { readonly content: string } | { readonly failure: string }
 

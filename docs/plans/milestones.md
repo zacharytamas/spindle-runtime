@@ -19,7 +19,7 @@ The `partial` and `deferred` entries follow this rule since 2026-12-04. Before t
 
 ## Where the work stands
 
-M7's work is complete on its branches. M7 closes when M7-4a (#144) and M7-4b, which stacks on it, merge to `main`; until then the M7 row below describes those branches, not `main`. The ledger has 1092 statements: 977 covered, 18 partial, 0 planned, 58 deferred, and 39 not testable. Over M7's six feature pull requests covered statements went from 893 to 977: clean-room `openrouter` and `anthropic` providers with catalogs, model fallbacks, capabilities, provider tools, durable model-call logs and an admin cost API, Agent Skills, hybrid short transferred `scopedEnv` redaction, optional pluggable runtime streams, and build-time type registry generation with `spindle types`. M7 tags 84 statements covered and none planned or partial. Three statements it planned moved to no milestone because they wait on `@standardagents/spec`. M7 added two SQLite migrations, `0032_model_calls` and `0033_skills`. `docs/plans/history.md` records what M7 cost. 3166 tests in 275 files run on Node and on Bun, and all pass.
+M7's work is complete on its branches. M7 closes when M7-4a (#144) and M7-4b, which stacks on it, merge to `main`; until then the M7 row below describes those branches, not `main`. The ledger has 1099 statements: 984 covered, 18 partial, 0 planned, 58 deferred, and 39 not testable. Over M7's six feature pull requests covered statements went from 893 to 984: clean-room `openrouter` and `anthropic` providers with catalogs, model fallbacks, capabilities, provider tools, durable model-call logs and an admin cost API, Agent Skills, hybrid short transferred `scopedEnv` redaction, optional pluggable runtime streams, and build-time type registry generation with `spindle types`. M7 tags 91 statements covered and none planned or partial. Three statements it planned moved to no milestone because they wait on `@standardagents/spec`. M7 added two SQLite migrations, `0032_model_calls` and `0033_skills`. `docs/plans/history.md` records what M7 cost. Across 275 files, Node passed 3175 tests. Bun passed 3174 and skipped the Node-only TCP keepalive test.
 
 | Milestone | State | Covered | Still owed |
 |---|---|---|---|
@@ -32,7 +32,7 @@ M7's work is complete on its branches. M7 closes when M7-4a (#144) and M7-4b, wh
 | M4, a server | Closed on 2026-12-08, ending version 1 | 56 | none |
 | M5, the client API | Closed on 2026-12-09 | 175 | none |
 | M6, code execution | Closed on 2026-12-10 | 63 | none |
-| M7, models and the rest | Closes when #144 and M7-4b merge | 84 | none |
+| M7, models and the rest | Closes when #144 and M7-4b merge | 91 | none |
 | Later, users | Waits on the Users page | 0 | 2 partial, 58 deferred |
 | No milestone | See "Owed by no milestone" | 0 | 16 partial |
 
@@ -43,7 +43,7 @@ Not-testable entries are left out of the last column.
 This section checks the work against the list the operator accepted on 2026-11-27, which `docs/plans/history.md` keeps.
 
 - **The order held.** M1c, M2a, M2b, M3a, M3b, M4, M5 and M6 closed in the accepted order, and M7 finishes last. No milestone was dropped, reordered or added after 2026-11-27.
-- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, 1052 when M5 closed, 1070 when M6 closed, and 1092 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
+- **Scope grew from reading the spec, not from new goals.** The ledger had 777 statements at M1-1, 984 when M3a closed, 1011 when M3b closed, 1024 when M4 closed, 1052 when M5 closed, 1070 when M6 closed, and 1099 now. Each milestone reads its pages for statements that carry no keyword and adds them. M3b was guessed at 50 statements and took 118.
 - **Work moved between milestones only in these cases:**
   - Direct execution, which is `invokeTool` from a hook, and `invokeTool` and `runAgent` on a handle at rest, moved from M1c to M2a. The operator decided it on 2026-11-27, and M2a built it.
   - Provider hardening moved from M7 to M1c. The operator decided it on 2026-11-27, and M1c built it.
@@ -115,7 +115,7 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 
 ### M7
 
-Triage at M7's close, 2026-12-11: M7-4b closed none of these notes and all nine stay open. None is a normal-path secret leak or data loss. M7-5 and M7-6 can leave a short transferred value visible, but only for a transfer learned mid-stream or a value with a control character or lone surrogate, so a cleanup pull request should take them first. M7-1 to M7-4 over-redact or need a marker string nothing emits. M7-7 and M7-8 need a host that never settles or concurrent configured hosts. M7-9 can only misreport inclusion for unusual tsconfigs.
+Triage at M7's close, 2026-12-11: M7-4b closed none of these notes and all nine stay open. Its fix round 1 narrowed M7-9. None is a normal-path secret leak or data loss. M7-5 and M7-6 can leave a short transferred value visible, but only for a transfer learned mid-stream or a value with a control character or lone surrogate, so a cleanup pull request should take them first. M7-1 to M7-4 over-redact or need a marker string nothing emits. M7-7 and M7-8 need a host that never settles or concurrent configured hosts. M7-9 can only misreport inclusion for unusual tsconfigs.
 
 - **M7-1.** A transferred value that is also another transferred variable's name, such as `LABEL=ID` with `ID=1`: a layer-C mask of `ID` stops the layer-B anchor, so `ID=1` becomes `[redacted]=1` in batch and online redaction alike (M7-3b audit, finding 5).
 - **M7-2.** A transferred pair is a marker string inside the secret set. An ordinary secret that equals a valid marker string is not redacted and is resealed as a pair. No renderer emits a marker, so nothing reaches it today. Separate `values` and `transfers`, as rule 19 of `docs/design/models-and-the-rest.md` describes, would remove the collision (M7-3b audit, finding 6).
@@ -125,7 +125,7 @@ Triage at M7's close, 2026-12-11: M7-4b closed none of these notes and all nine 
 - **M7-6.** `classifiedAt` adds a transfer marker for `row.value` but not for `stored(row.value)`, so a short transferred value whose stored spelling differs (a control character or a lone surrogate) gets no short rules on text normalized before redaction (#143, Bugbot).
 - **M7-7.** A configured `RuntimeStreamHost` whose write or close never settles holds `deleteTree` until that open's deadline and holds supervisor shutdown indefinitely, because teardown waits for an operation in flight. Bounding the shutdown wait on its own deadline would end it (M7-4a audit and fix round 1).
 - **M7-8.** A deletion or termination committed by another process does not tear down that thread's open runtime streams, which `runCode` handles with a polled recheck. The server's exclusive lease rules this out in supported serving, so it matters only before concurrent configured hosts are supported (M7-4a audit).
-- **M7-9.** The tsconfig inclusion check that `spindle types` runs is close to tsc's but not the same. It compares paths case-sensitively, so a case-insensitive disk can report a false exclusion. It does not add `outDir` to the default exclusions, so it can call a file inside `outDir` included. A bare `extends` is found by file name under `node_modules`, not through a package's `exports` or `tsconfig` field, and project `references` are not followed (M7-4b build).
+- **M7-9.** The tsconfig inclusion check that `spindle types` runs agrees with tsc on every case of M7-4b's real-tsc matrix, but it does not resolve everything tsc resolves. A bare `extends` is found by file name and by a package's `tsconfig` field, not through its `exports`, and project `references` are not followed. An `include` that tsc drops as invalid, one that ends in `**` or has `..` after `**`, still matches here. Spindle learns whether names fold case by looking up the config's path in swapped case, where tsc looks up its own install path, so a project and a tsc on disks that differ in case sensitivity can disagree (M7-4b build, narrowed in fix round 1).
 
 ## Rules for the next milestones
 

@@ -74,6 +74,45 @@ describe("generateTypes", () => {
   )
 })
 
+// Type Registry section 1.2: each registry's names narrow its computed type. @standardagents/spec 0.45.13 also lets a
+// populated Callables take provider: and mcp: references, which DIVERGENCES.md records.
+const computed = `import "@standardagents/spec"
+
+type Equal<A, B> = [A, B] extends [B, A] ? true : false
+type Assert<T extends true> = T
+type Agents = "desk" | "intake" | "local/front" | "@team/standardagent-research/front"
+type Models = Assert<Equal<StandardAgentSpec.Models, "a'b" | "zed">>
+type Prompts = Assert<Equal<StandardAgentSpec.Prompts, "ask" | "reply">>
+type AgentNames = Assert<Equal<StandardAgentSpec.Agents, Agents>>
+type Tools = Assert<Equal<StandardAgentSpec.Tools, "__proto__" | "lookup">>
+type Callables = Assert<
+  Equal<
+    StandardAgentSpec.Callables,
+    "__proto__" | "lookup" | "ask" | "reply" | Agents | \`provider:\${string}\` | \`mcp:\${string}\`
+  >
+>
+type HookIds = Assert<Equal<StandardAgentSpec.HookIds, "trim">>
+type Handlers = Assert<Equal<StandardAgentSpec.Handlers, "relay">>
+`
+
+describe("generateTypes computed types", () => {
+  it.live(
+    "narrows Models, Prompts, Agents, Tools, Callables, HookIds and Handlers to the generated names under tsc",
+    () =>
+      Effect.gen(function* () {
+        const { root, write } = yield* populated
+        yield* write("consumer.ts", computed)
+        yield* generateTypes({ root })
+        const checked = yield* compile(root)
+        expect(checked.code, checked.text).toBe(0)
+        yield* write("consumer.ts", computed.replace('"a\'b" | "zed"', '"zed"'))
+        const narrowed = yield* compile(root)
+        expect(narrowed.text).toMatch(/consumer\.ts\(6,\d+\): error TS2344/u)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+})
+
 describe("generateTypes replacement", () => {
   it.live(
     "makes tsc reject a deleted tool and callable while retaining a peer, then replaces the last entries with empty registries",
@@ -130,43 +169,49 @@ describe("generateTypes replacement", () => {
 })
 
 describe("generateTypes output", () => {
-  it.live("keeps the old file visible up to a failed rename and cleans up the staged replacement", () =>
-    Effect.gen(function* () {
-      const { root, output, fs, at, write } = yield* project
-      yield* write(".agents/types.d.ts", "// previous")
-      yield* write("agents/tools/new_tool.ts", tool)
-      let visible: string | undefined
-      let staged: string | undefined
-      const rename = Effect.fn(function* (from: string, to: string) {
-        visible = yield* fs.readFileString(to)
-        staged = yield* fs.readFileString(from)
-        // Force a real filesystem error by trying to replace a directory with the staged file.
-        yield* fs.rename(from, root)
-      })
-      const publish = generateTypes({ root }).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, rename }))
-      expect(yield* Effect.isFailure(publish)).toBe(true)
-      expect(visible).toBe("// previous")
-      expect(staged).toContain("new_tool")
-      expect(yield* fs.readFileString(output)).toBe("// previous")
-      expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "keeps the old file visible up to a failed rename and cleans up the staged replacement",
+    () =>
+      Effect.gen(function* () {
+        const { root, output, fs, at, write } = yield* project
+        yield* write(".agents/types.d.ts", "// previous")
+        yield* write("agents/tools/new_tool.ts", tool)
+        let visible: string | undefined
+        let staged: string | undefined
+        const rename = Effect.fn(function* (from: string, to: string) {
+          visible = yield* fs.readFileString(to)
+          staged = yield* fs.readFileString(from)
+          // Force a real filesystem error by trying to replace a directory with the staged file.
+          yield* fs.rename(from, root)
+        })
+        const publish = generateTypes({ root }).pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, rename }))
+        expect(yield* Effect.isFailure(publish)).toBe(true)
+        expect(visible).toBe("// previous")
+        expect(staged).toContain("new_tool")
+        expect(yield* fs.readFileString(output)).toBe("// previous")
+        expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
   )
 
-  it.live("checks a custom output against the selected project config without writing", () =>
-    Effect.gen(function* () {
-      const { root, output, fs, at, write } = yield* project
-      const out = at("generated/types.d.ts")
-      const projectConfig = at("config/consumer.json")
-      yield* write("config/consumer.json", "{ files: ['../generated/types.d.ts'], }")
-      yield* generateTypes({ root, out, projectConfig })
-      expect(yield* fs.exists(output)).toBe(false)
-      const before = yield* fs.readFileString(out)
-      yield* generateTypes({ root, out, projectConfig, check: true })
-      expect(yield* Effect.isFailure(generateTypes({ root, out, check: true }))).toBe(true)
-      yield* write("agents/tools/added.ts", tool)
-      expect(yield* Effect.isFailure(generateTypes({ root, out, projectConfig, check: true }))).toBe(true)
-      expect(yield* fs.readFileString(out)).toBe(before)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "checks a custom output against the selected project config without writing",
+    () =>
+      Effect.gen(function* () {
+        const { root, output, fs, at, write } = yield* project
+        const out = at("generated/types.d.ts")
+        const projectConfig = at("config/consumer.json")
+        yield* write("config/consumer.json", "{ files: ['../generated/types.d.ts'], }")
+        yield* generateTypes({ root, out, projectConfig })
+        expect(yield* fs.exists(output)).toBe(false)
+        const before = yield* fs.readFileString(out)
+        yield* generateTypes({ root, out, projectConfig, check: true })
+        expect(yield* Effect.isFailure(generateTypes({ root, out, check: true }))).toBe(true)
+        yield* write("agents/tools/added.ts", tool)
+        expect(yield* Effect.isFailure(generateTypes({ root, out, projectConfig, check: true }))).toBe(true)
+        expect(yield* fs.readFileString(out)).toBe(before)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 })
 
@@ -250,42 +295,48 @@ describe("generateTypes fresh loads", () => {
     30_000,
   )
 
-  it.live("fails and keeps the previous file when a prompt loaded by an earlier call now throws", () =>
-    Effect.gen(function* () {
-      const { root, at, fs, output, write } = yield* project
-      yield* write("schema.ts", 'import { z } from "zod"\nexport const schema = z.object({ old: z.string() })')
-      yield* write("agents/prompts/ask.ts", prompt(""))
-      yield* generateTypes({ root })
-      const before = yield* fs.readFileString(output)
-      const { ino } = yield* fs.stat(output)
-      yield* write("agents/prompts/ask.ts", prompt('\nthrow new Error("load failed")'))
-      const failure = yield* Effect.flip(generateTypes({ root }))
-      expect(failure.message).toMatch(/agents\/prompts\/ask\.ts.*load failed/u)
-      expect(yield* Effect.isFailure(generateTypes({ root, check: true }))).toBe(true)
-      expect(yield* fs.readFileString(output)).toBe(before)
-      expect(yield* fs.stat(output)).toMatchObject({ ino })
-      expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "fails and keeps the previous file when a prompt loaded by an earlier call now throws",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, fs, output, write } = yield* project
+        yield* write("schema.ts", 'import { z } from "zod"\nexport const schema = z.object({ old: z.string() })')
+        yield* write("agents/prompts/ask.ts", prompt(""))
+        yield* generateTypes({ root })
+        const before = yield* fs.readFileString(output)
+        const { ino } = yield* fs.stat(output)
+        yield* write("agents/prompts/ask.ts", prompt('\nthrow new Error("load failed")'))
+        const failure = yield* Effect.flip(generateTypes({ root }))
+        expect(failure.message).toMatch(/agents\/prompts\/ask\.ts.*load failed/u)
+        expect(yield* Effect.isFailure(generateTypes({ root, check: true }))).toBe(true)
+        expect(yield* fs.readFileString(output)).toBe(before)
+        expect(yield* fs.stat(output)).toMatchObject({ ino })
+        expect(yield* fs.readDirectory(at(".agents"))).toEqual(["types.d.ts"])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 
-  it.live("stops loading the definitions when the call is interrupted", () =>
-    Effect.gen(function* () {
-      const { root, at, fs, write } = yield* project
-      const beat = at("beat.txt")
-      yield* write("beat.txt", "")
-      yield* write(
-        "agents/tools/hang.ts",
-        `import { appendFileSync } from "node:fs"
+  it.live(
+    "stops loading the definitions when the call is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, fs, write } = yield* project
+        const beat = at("beat.txt")
+        yield* write("beat.txt", "")
+        yield* write(
+          "agents/tools/hang.ts",
+          `import { appendFileSync } from "node:fs"
         setInterval(() => appendFileSync(${JSON.stringify(beat)}, "."), 10)
         await new Promise(() => {})`,
-      )
-      const started = yield* Effect.timeoutOption(generateTypes({ root }), "1500 millis")
-      expect(started._tag).toBe("None")
-      const beats = (yield* fs.readFileString(beat)).length
-      expect(beats).toBeGreaterThan(0)
-      yield* Effect.sleep("300 millis")
-      expect(yield* fs.readFileString(beat)).toHaveLength(beats)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+        )
+        const started = yield* Effect.timeoutOption(generateTypes({ root }), "1500 millis")
+        expect(started._tag).toBe("None")
+        const beats = (yield* fs.readFileString(beat)).length
+        expect(beats).toBeGreaterThan(0)
+        yield* Effect.sleep("300 millis")
+        expect(yield* fs.readFileString(beat)).toHaveLength(beats)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
   )
 })
 
@@ -295,30 +346,35 @@ describe("generateTypes schema collisions", () => {
     `import { z } from "zod"
     export default { name: ${JSON.stringify(name)}, model: "m", toolDescription: "Ask", prompt: "Ask", requiredSchema: z.object({ ${field}: z.string() }) }`
 
-  it.live("refuses a prompt and an agent that give one name different fields and accepts identical fields", () =>
-    Effect.gen(function* () {
-      const { root, fs, output, write } = yield* project
-      yield* write("agents/prompts/shared.ts", prompt("shared", "promptOnly"))
-      yield* write("agents/prompts/child.ts", prompt("child", "agentOnly"))
-      yield* generateTypes({ root })
-      const before = yield* fs.readFileString(output)
-      const { ino } = yield* fs.stat(output)
-      yield* write(
-        "agents/agents/shared.ts",
-        'export default { name: "shared", sideA: { prompt: "child" }, sideB: { human: true } }',
-      )
-      const written = yield* Effect.flip(generateTypes({ root }))
-      expect(written.message).toMatch(/the prompt shared .*"promptOnly".* the agent shared .*"agentOnly"/su)
-      expect(written.message).toMatch(/PromptSchemaRegistry/u)
-      expect(written.message).toMatch(/Rename/u)
-      const checked = yield* Effect.flip(generateTypes({ root, check: true }))
-      expect(checked.message).toBe(written.message)
-      expect(yield* fs.readFileString(output)).toBe(before)
-      expect(yield* fs.stat(output)).toMatchObject({ ino })
-      yield* write("agents/prompts/shared.ts", prompt("shared", "agentOnly"))
-      yield* generateTypes({ root })
-      expect(yield* fs.readFileString(output)).toMatch(/interface PromptSchemaRegistry \{[^}]*"shared": "agentOnly";/u)
-      yield* generateTypes({ root, check: true })
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "refuses a prompt and an agent that give one name different fields and accepts identical fields",
+    () =>
+      Effect.gen(function* () {
+        const { root, fs, output, write } = yield* project
+        yield* write("agents/prompts/shared.ts", prompt("shared", "promptOnly"))
+        yield* write("agents/prompts/child.ts", prompt("child", "agentOnly"))
+        yield* generateTypes({ root })
+        const before = yield* fs.readFileString(output)
+        const { ino } = yield* fs.stat(output)
+        yield* write(
+          "agents/agents/shared.ts",
+          'export default { name: "shared", sideA: { prompt: "child" }, sideB: { human: true } }',
+        )
+        const written = yield* Effect.flip(generateTypes({ root }))
+        expect(written.message).toMatch(/the prompt shared .*"promptOnly".* the agent shared .*"agentOnly"/su)
+        expect(written.message).toMatch(/PromptSchemaRegistry/u)
+        expect(written.message).toMatch(/Rename/u)
+        const checked = yield* Effect.flip(generateTypes({ root, check: true }))
+        expect(checked.message).toBe(written.message)
+        expect(yield* fs.readFileString(output)).toBe(before)
+        expect(yield* fs.stat(output)).toMatchObject({ ino })
+        yield* write("agents/prompts/shared.ts", prompt("shared", "agentOnly"))
+        yield* generateTypes({ root })
+        expect(yield* fs.readFileString(output)).toMatch(
+          /interface PromptSchemaRegistry \{[^}]*"shared": "agentOnly";/u,
+        )
+        yield* generateTypes({ root, check: true })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 })

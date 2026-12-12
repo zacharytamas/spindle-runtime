@@ -10233,6 +10233,76 @@
 		"text": "When registries are empty, types fall back to `string` for flexibility. When populated, types narrow to specific values."
 	},
 	{
+		"id": "specification:type-registry:ccb5a55d",
+		"page": "specification:type-registry",
+		"line": 37,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `ModelRegistry` | Model definition names | `StandardAgentSpec.Models` |"
+	},
+	{
+		"id": "specification:type-registry:bfbd8155",
+		"page": "specification:type-registry",
+		"line": 38,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `PromptRegistry` | Prompt definition names | `StandardAgentSpec.Prompts` |"
+	},
+	{
+		"id": "specification:type-registry:27495115",
+		"page": "specification:type-registry",
+		"line": 39,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `AgentRegistry` | Agent definition names | `StandardAgentSpec.Agents` |"
+	},
+	{
+		"id": "specification:type-registry:b1411694",
+		"page": "specification:type-registry",
+		"line": 40,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `ToolRegistry` | Tool definition names | `StandardAgentSpec.Tools` |"
+	},
+	{
+		"id": "specification:type-registry:209c37dc",
+		"page": "specification:type-registry",
+		"line": 41,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `CallableRegistry` | All callable items (prompts, agents, tools) | `StandardAgentSpec.Callables` |"
+	},
+	{
+		"id": "specification:type-registry:4f0901f9",
+		"page": "specification:type-registry",
+		"line": 42,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `HookIdRegistry` | Hook IDs from `defineHook()` | `StandardAgentSpec.HookIds` |"
+	},
+	{
+		"id": "specification:type-registry:4990b80e",
+		"page": "specification:type-registry",
+		"line": 43,
+		"section": "1.2 Registries",
+		"level": "MUST",
+		"rfc2119": false,
+		"curated": true,
+		"text": "| `HandlerRegistry` | Handler names from `defineHandler()` | `StandardAgentSpec.Handlers` |"
+	},
+	{
 		"id": "specification:type-registry:de381b5b",
 		"page": "specification:type-registry",
 		"line": 45,

@@ -2602,6 +2602,48 @@
     "page": "specification:type-registry",
     "section": "1.2 Registries",
     "level": "MUST",
+    "text": "| `ModelRegistry` | Model definition names | `StandardAgentSpec.Models` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `PromptRegistry` | Prompt definition names | `StandardAgentSpec.Prompts` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `AgentRegistry` | Agent definition names | `StandardAgentSpec.Agents` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `ToolRegistry` | Tool definition names | `StandardAgentSpec.Tools` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `CallableRegistry` | All callable items (prompts, agents, tools) | `StandardAgentSpec.Callables` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `HookIdRegistry` | Hook IDs from `defineHook()` | `StandardAgentSpec.HookIds` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
+    "text": "| `HandlerRegistry` | Handler names from `defineHandler()` | `StandardAgentSpec.Handlers` |"
+  },
+  {
+    "page": "specification:type-registry",
+    "section": "1.2 Registries",
+    "level": "MUST",
     "text": "Registries include the [qualified names](/0.2.0/distribution/packaging#qualified-names) of packed entry agents. They do not include internal package definitions."
   },
   {
