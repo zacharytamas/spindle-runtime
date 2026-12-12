@@ -58,7 +58,13 @@ This section checks the work against the list the operator accepted on 2026-11-2
 
 ### Stabilization
 
-The [M7 cleanup](https://github.com/zacharytamas/spindle-runtime/pull/147) addresses buffered redaction, normalized transfer values, stream shutdown and type registry selection. The next checks are a whole-runtime audit of the covered statements and a release rehearsal covering installation, fresh projects, upgrades and recovery. The follow-up list below tracks remaining behavior differences.
+The [M7 cleanup](https://github.com/zacharytamas/spindle-runtime/pull/147) addresses buffered redaction, normalized transfer values, stream shutdown and type registry selection. The follow-up list below tracks remaining behavior differences.
+
+**Conformance audit, 2026-12-12.** At `e45050e2`, all 984 covered statements matched the pinned text. Their 2,146 ledger links led to 960 passing tests on both Node and Bun. Instrumentation observed the same assertion sites per test on both engines. A separate Node run replayed selected synchronous matchers with changed or missing results. At least one matcher rejected a substitution in 916 tests. The other 44 include asynchronous and throwing assertions outside that probe. These checks establish which tests ran and whether selected assertions detect a changed result. A shared test can still miss part of a statement. The audit sampled those relationships manually and left the ledger unchanged.
+
+**Release rehearsal, 2026-12-12.** Installed local tarballs in fresh projects on Node 22.22.3 and Bun 1.4.5. Both passed validation, type generation and checking, local skill management, and the [upgrade and recovery rehearsal](../operations.md). Upgrading from `2aecc99e` in both engine directions preserved thread history and added model-call and skill storage. Ordinary recovery settled an interrupted run as `execution_lost`. A new send succeeded, and the old build could continue from the backup.
+
+**Hold public release.** The packed JavaScript exports load, but a strict TypeScript consumer importing `generateTypes` and `openaiCompatible` gets TS7016. Ship public declarations and test a strict consumer against the installed tarball. Verify that valid calls compile and invalid arguments fail. Project registry generation does not declare the runtime API. Choose a release version before publishing. The current package reports `0.0.0`.
 
 ### Later, users
 
@@ -116,6 +122,11 @@ Until 2026-12-04 these notes went to chat, so the notes from M3b-1 to M3b-4b tha
 ### M5
 
 - **M5-1.** In `server/hub.ts`, synchronous `state.emit` flushes from the event queue before the hub fiber drains `temp.frames`, so a row committed just before a synchronous `emit` can still arrive after that event. Ordering them requires sequence watermarks on captured rows (#122, fix round 1 / Bugbot).
+
+### M6
+
+- **Compiler configuration.** The witness for `e48717f9` exercises syntax and import rewriting. Add a negative control with a host-only `paths` or `baseUrl` alias to check resolution independently.
+- **QuickJS cleanup.** On Bun 1.4.5 the stack exhaustion case in `code-limits.test.ts` prints a `JS_FreeRuntime` assertion about `gc_obj_list`. The expected error and a subsequent successful call both pass. Determine whether cleanup leaves resources behind before claiming clean disposal. Node 22.22.3 did not print the diagnostic.
 
 ### M7
 

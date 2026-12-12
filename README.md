@@ -57,6 +57,8 @@ The server holds an exclusive lease and runs scheduled work. Stop it with Ctrl-C
 
 After stopping the demo, run `unset SPINDLE_ENCRYPTION_KEY_FILE` before working with another database.
 
+For backup, upgrades, rollback and lost runs, see [Operating Spindle](docs/operations.md).
+
 See the [Thread Client API](docs/design/client-api.md) for messaging, attachments, endpoint routing and WebSocket subscriptions, and the [server design](docs/design/server.md) for authentication, leases and recovery.
 
 ## CLI reference
