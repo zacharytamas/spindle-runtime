@@ -4,6 +4,8 @@ export { inspectModelRequest, providerIdentity, queryProviderCatalog } from "#ru
 export type { ProviderCatalogClient } from "#runtime/providers/catalog.ts"
 export { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
 export { openrouter } from "#runtime/providers/openrouter.ts"
+export { generateTypes, TypeRegistryError } from "#runtime/registry/typegen.ts"
+export type { GeneratedTypes, GenerateTypesOptions } from "#runtime/registry/typegen.ts"
 export type {
   RuntimeStreamHost,
   RuntimeStreamHostOpenRequest,
