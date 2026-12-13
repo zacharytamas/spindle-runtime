@@ -67,6 +67,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 
 | Command | Use |
 | --- | --- |
+| `init [dir]` | Scaffold a new project with `package.json`, `tsconfig.json`, a model, a tool, a prompt, an agent, and a sample script. |
 | `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. |
 | `types [dir]` | Generate `.agents/types.d.ts` or select a path relative to the working directory with `--out`. |
 | `run <agent>` | Start a thread with `-m`. Use `--provider-options` for a JSON object or repeat `--provider-option KEY=JSON`. |

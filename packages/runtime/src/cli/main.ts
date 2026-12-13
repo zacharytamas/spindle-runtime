@@ -4,6 +4,7 @@ import { ConfigProvider, Effect, FileSystem, Path, Schema } from "effect"
 import { Command } from "effect/cli"
 import { isMain, PlatformLive, platformName, runMain } from "#platform"
 import { chatCommand } from "#runtime/cli/chat.ts"
+import { initCommand } from "#runtime/cli/init.ts"
 import { keyCommand } from "#runtime/cli/key.ts"
 import { runCommand } from "#runtime/cli/run.ts"
 import { sendCommand } from "#runtime/cli/send.ts"
@@ -26,6 +27,7 @@ const packageVersion = Effect.gen(function* () {
 
 export const spindle = Command.make("spindle").pipe(
   Command.withSubcommands([
+    initCommand,
     validateCommand,
     runCommand,
     chatCommand,
