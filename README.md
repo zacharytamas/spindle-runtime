@@ -140,6 +140,7 @@ node "$cli" chat assistant --dir packages/conformance/fixtures/hello-world
 
 ## Runtime guide
 
+- [Build and evaluate a refund triage agent](docs/guides/build-and-eval-an-agent.md) walks through writing a conforming agent with prompts, tools, offline scripted tests, and a SQLite-backed model evaluation to pick the cheapest passing model.
 - [Sides and turns](docs/design/sides-and-turns.md) covers prompt and handler sides, session limits, handoffs and direct calls. [Subagents](docs/design/subagents.md) covers child registries, relayed handles, blocking waits and scoped values. [Thread files](docs/design/thread-files.md) describes storage and attachments.
 - [Code execution](docs/design/code-execution.md) explains how `ThreadState.runCode` runs JavaScript or TypeScript in QuickJS with explicitly supplied capabilities. Project definitions, hooks and tools run in the host process. Load only trusted projects. See [the trust boundary](docs/design/user-code-at-the-edge.md).
 - [Models and runtime services](docs/design/models-and-the-rest.md) covers `anthropic`, `openrouter` and `openaiCompatible`, model fallback and pricing, provider tools, model-call history, skills and type generation. Runtime streams require a host supplied by the embedding application. They are separate from WebSocket message updates.
