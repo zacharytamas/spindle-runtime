@@ -11,6 +11,16 @@ const cli = (cwd: string, args: readonly string[]) =>
   }).pipe(Effect.timeout("15 seconds"), Effect.scoped)
 
 describe("spindle init", () => {
+  it.live("quotes the next-step directory for the shell", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-init-" })
+      const init = yield* cli(parent, ["init", `${parent}/Sam's $projects`, "--name", "triage"])
+      expect(init.code, init.text).toBe(0)
+      expect(init.text).toContain(`  cd '${parent}/Sam'\\''s $projects'`)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.live(
     "scaffolds a valid project that passes validate, types, and a scripted run",
     () =>
