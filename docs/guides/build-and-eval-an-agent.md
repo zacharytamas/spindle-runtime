@@ -377,7 +377,7 @@ Create `eval/models.json` ordered from smallest and cheapest to larger models. Y
 Create `eval/run.mjs`. In live mode, the script fetches `https://models.dev/api.json` once to populate missing per-token prices (preferring `openrouter` for `provider/model` IDs and first-party labs `openai`, `anthropic`, and `google` for bare IDs). For each candidate model and test case, it runs `spindle run`, captures the thread ID from stderr, and reads three SQLite tables directly through Node's built-in `node:sqlite` module:
 
 - `kv` to check `action`, `orderId`, and `amountCents`.
-- `messages` to check that the model requested `record_decision` after it received the `lookup_order` result. Two calls in one response fail this check.
+- `messages` to check that the model requested `record_decision` after it received a `lookup_order` result for the expected order. Match each result to its request by `caller_seq` and `tool_call_id` so a missing order also counts as a lookup. A lookup in the same response as the decision comes too late.
 - `model_calls` to sum calls, tokens, and `cost_usd`. If any call lacks a price, the table shows `n/a` for the candidate's total cost.
 
 ```js
@@ -507,19 +507,32 @@ const runCase = (candidate, testCase) => {
 const gradeThread = (db, threadId, expected) => {
   const kvRow = db.prepare("SELECT value FROM kv WHERE thread_id = ? AND key = 'decision'").get(threadId)
   const decision = kvRow ? JSON.parse(kvRow.value) : null
-  const { lookupResult, decisionRequest } = db
+  const lookups = db
     .prepare(
-      `SELECT
-        MIN(CASE WHEN name = 'lookup_order' THEN seq END) AS lookupResult,
-        MIN(CASE WHEN name = 'record_decision' THEN caller_seq END) AS decisionRequest
-      FROM messages
-      WHERE thread_id = ? AND role = 'tool'`,
+      `SELECT json_extract(call.value, '$.function.arguments') AS args
+      FROM messages AS result
+      JOIN messages AS request ON request.seq = result.caller_seq AND request.thread_id = result.thread_id
+      JOIN json_each(request.tool_calls) AS call ON json_extract(call.value, '$.id') = result.tool_call_id
+      WHERE result.thread_id = ? AND result.role = 'tool' AND result.name = 'lookup_order'
+        AND request.role = 'assistant' AND json_extract(call.value, '$.function.name') = 'lookup_order'
+        AND result.seq < (
+          SELECT MIN(caller_seq) FROM messages
+          WHERE thread_id = ? AND role = 'tool' AND name = 'record_decision'
+        )`,
     )
-    .get(threadId)
+    .all(threadId, threadId)
+  const lookedUpOrder = lookups.some(({ args }) => {
+    try {
+      const orderId = JSON.parse(args)?.orderId
+      return typeof orderId === "string" && orderId.trim().toUpperCase() === expected.orderId
+    } catch {
+      return false
+    }
+  })
   const reasons = []
 
-  if (lookupResult === null || decisionRequest === null || decisionRequest <= lookupResult) {
-    reasons.push("expected a lookup_order result before the model requested record_decision")
+  if (!lookedUpOrder) {
+    reasons.push(`expected a lookup_order result for ${expected.orderId} before the model requested record_decision`)
   }
   if (decision === null) {
     reasons.push("missing decision value")
@@ -646,6 +659,8 @@ EVAL_SCRIPT=scripts/approve-ord-1001.json node eval/run.mjs .
 ```
 
 You should see a table with `scripted-dry-run` passing `1/1` in `2` calls and `Cheapest passing model: scripted-dry-run (1/1)`.
+
+To check the grader, change only the `lookup_order` argument in the script to `ORD-1003`. Leave the decision for `ORD-1001` unchanged. Run the same command again. It should report `0/1` and a missing lookup for `ORD-1001`. Restore the original argument.
 
 Now run the live ladder across `eval/models.json`. Live requests incur provider charges.
 
