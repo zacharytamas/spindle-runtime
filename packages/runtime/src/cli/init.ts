@@ -286,7 +286,7 @@ export const initCommand = Command.make(
       yield* Console.log("")
       yield* Console.log("Next steps:")
       if (dir !== ".") {
-        yield* Console.log(`  cd ${dir}`)
+        yield* Console.log(`  cd '${root.replaceAll("'", "'\\''")}'`)
       }
       yield* Console.log("  pnpm install")
       yield* Console.log("  spindle validate . --list")
