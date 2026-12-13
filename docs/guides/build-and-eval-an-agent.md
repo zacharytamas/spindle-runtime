@@ -1,6 +1,6 @@
 # Build and evaluate a refund triage agent
 
-In this tutorial, you build a conforming Standard Agent Specification 0.2.0 agent with Spindle, verify it offline without an API key, and benchmark candidate models to find the smallest and cheapest model that passes every test case.
+In this tutorial, you build a conforming Standard Agent Specification 0.2.0 agent with Spindle, verify it offline without an API key, and benchmark candidate models to find the cheapest model that passes every test case.
 
 The agent is `refund_triage`. It reads a customer support message, looks up the order with `lookup_order`, applies a written refund policy, and finishes by calling `record_decision`. Because `record_decision` is a stop tool with a Zod schema, Spindle enforces structured output and persists the decision in SQLite. You grade each run deterministically from SQLite and read recorded token counts and USD costs from Spindle's `model_calls` table.
 
@@ -322,7 +322,7 @@ unset SPINDLE_ENCRYPTION_KEY_FILE
 
 The `kv` query prints the `decision` JSON for `ORD-1001`, and `model_calls` shows two succeeded steps.
 
-## 8. Evaluate models to find the smallest passing option
+## 8. Compare pass rates and costs
 
 A useful model evaluation grades behavior you can verify automatically and compares pass rate against cost and latency across a ladder of candidate models.
 
@@ -611,12 +611,7 @@ try {
     })
   }
 
-  summary.sort((a, b) => {
-    if (b.passRate !== a.passRate) {
-      return b.passRate - a.passRate
-    }
-    return (a.costUsd ?? Number.POSITIVE_INFINITY) - (b.costUsd ?? Number.POSITIVE_INFINITY)
-  })
+  summary.sort((a, b) => b.passRate - a.passRate)
 
   console.table(
     summary.map((row) => ({
@@ -629,12 +624,15 @@ try {
     })),
   )
 
-  const winner = summary.find((row) => row.passRate === 1)
-  if (winner) {
-    console.log(`Smallest passing model: ${winner.model} (${winner.passed})`)
-  } else {
+  const passing = summary.filter((row) => row.passRate === 1)
+  if (passing.length === 0) {
     console.log("No candidate reached 100% pass rate.")
     process.exitCode = 1
+  } else if (passing.some((row) => row.costUsd === null)) {
+    console.log("Cannot compare costs. At least one passing model has an unknown total.")
+  } else {
+    const [winner] = passing.sort((a, b) => a.costUsd - b.costUsd)
+    console.log(`Cheapest passing model: ${winner.model} (${winner.passed})`)
   }
 } finally {
   rmSync(workDir, { recursive: true, force: true })
@@ -647,7 +645,7 @@ First, test the runner itself offline against the scripted response.
 EVAL_SCRIPT=scripts/approve-ord-1001.json node eval/run.mjs .
 ```
 
-You should see a table with `scripted-dry-run` passing `1/1` in `2` calls and `Smallest passing model: scripted-dry-run (1/1)`.
+You should see a table with `scripted-dry-run` passing `1/1` in `2` calls and `Cheapest passing model: scripted-dry-run (1/1)`.
 
 Now run the live ladder across `eval/models.json`. Live requests incur provider charges.
 
@@ -656,7 +654,9 @@ export OPENROUTER_API_KEY="your-key-here"
 node eval/run.mjs .
 ```
 
-The script sorts candidates by pass rate first and total `cost_usd` second, then prints the cheapest model that passed every case. When a small model fails a case, inspect the `FAIL` line and decide whether tightening `agents/prompts/refund_policy.ts` fixes the failure before moving up a model tier.
+The table sorts candidates by pass rate and keeps ties in the order you listed them. The script names the cheapest passing model only when every passing model has a known total. A failed attempt can incur a charge even if the provider returns no usage data. If a retry succeeds after an unpriced attempt, the total stays `n/a`. Check the provider's billing records before you compare costs.
+
+When a small model fails a case, inspect the `FAIL` line and decide whether tightening `agents/prompts/refund_policy.ts` fixes the failure before moving up a model tier.
 
 If you run the agent behind `spindle serve` instead of the CLI, you can read the same `model_calls` data over HTTP with an admin API key created via `spindle key add --admin` at `GET /admin/threads/{threadId}/model-calls`.
 
