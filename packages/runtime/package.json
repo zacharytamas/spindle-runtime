@@ -38,7 +38,8 @@
     "#conformance/*.ts": "spindle-conformance/*.ts"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then((fs) => fs.chmodSync('dist/cli/main.js', 0o755))\"",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
