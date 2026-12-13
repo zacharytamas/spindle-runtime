@@ -2,7 +2,7 @@
 
 In this tutorial, you build a conforming Standard Agent Specification 0.2.0 agent with Spindle, verify it offline without an API key, and benchmark candidate models to find the smallest and cheapest model that passes every test case.
 
-The agent is `refund_triage`. It reads a customer support message, looks up the order with `lookup_order`, applies a written refund policy, and finishes by calling `record_decision`. Because `record_decision` is a stop tool with a Zod schema, Spindle enforces structured output and persists the decision in SQLite. You grade each run deterministically from SQLite and read exact token counts and USD costs from Spindle's `model_calls` table.
+The agent is `refund_triage`. It reads a customer support message, looks up the order with `lookup_order`, applies a written refund policy, and finishes by calling `record_decision`. Because `record_decision` is a stop tool with a Zod schema, Spindle enforces structured output and persists the decision in SQLite. You grade each run deterministically from SQLite and read recorded token counts and USD costs from Spindle's `model_calls` table.
 
 ## Prerequisites
 
@@ -377,8 +377,8 @@ Create `eval/models.json` ordered from smallest and cheapest to larger models. Y
 Create `eval/run.mjs`. In live mode, the script fetches `https://models.dev/api.json` once to populate missing per-token prices (preferring `openrouter` for `provider/model` IDs and first-party labs `openai`, `anthropic`, and `google` for bare IDs). For each candidate model and test case, it runs `spindle run`, captures the thread ID from stderr, and reads three SQLite tables directly through Node's built-in `node:sqlite` module:
 
 - `kv` to check `action`, `orderId`, and `amountCents`.
-- `messages` to verify `lookup_order` ran before `record_decision`.
-- `model_calls` to sum calls, tokens, and `cost_usd`.
+- `messages` to check that the model requested `record_decision` after it received the `lookup_order` result. Two calls in one response fail this check.
+- `model_calls` to sum calls, tokens, and `cost_usd`. If any call lacks a price, the table shows `n/a` for the candidate's total cost.
 
 ```js
 import { spawnSync } from "node:child_process"
@@ -507,17 +507,19 @@ const runCase = (candidate, testCase) => {
 const gradeThread = (db, threadId, expected) => {
   const kvRow = db.prepare("SELECT value FROM kv WHERE thread_id = ? AND key = 'decision'").get(threadId)
   const decision = kvRow ? JSON.parse(kvRow.value) : null
-  const tools = db
-    .prepare("SELECT name FROM messages WHERE thread_id = ? AND role = 'tool' ORDER BY seq ASC")
-    .all(threadId)
-    .map((row) => row.name)
-
-  const lookupIndex = tools.indexOf("lookup_order")
-  const decisionIndex = tools.indexOf("record_decision")
+  const { lookupResult, decisionRequest } = db
+    .prepare(
+      `SELECT
+        MIN(CASE WHEN name = 'lookup_order' THEN seq END) AS lookupResult,
+        MIN(CASE WHEN name = 'record_decision' THEN caller_seq END) AS decisionRequest
+      FROM messages
+      WHERE thread_id = ? AND role = 'tool'`,
+    )
+    .get(threadId)
   const reasons = []
 
-  if (lookupIndex === -1 || decisionIndex === -1 || lookupIndex > decisionIndex) {
-    reasons.push(`tool order was [${tools.join(", ")}]`)
+  if (lookupResult === null || decisionRequest === null || decisionRequest <= lookupResult) {
+    reasons.push("expected a lookup_order result before the model requested record_decision")
   }
   if (decision === null) {
     reasons.push("missing decision value")
@@ -539,7 +541,7 @@ const gradeThread = (db, threadId, expected) => {
         COUNT(*) AS calls,
         COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
         COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-        SUM(cost_usd) AS cost_usd
+        CASE WHEN COUNT(cost_usd) = COUNT(*) THEN SUM(cost_usd) END AS cost_usd
       FROM model_calls
       WHERE thread_id = ?`,
     )
