@@ -1,10 +1,12 @@
 import { Result } from "effect"
 import { describe, expect, it } from "vitest"
 import {
+  checkDivergences,
   checkLedger,
   decodeLedger,
   duplicateKeys,
   MAX_REQUIREMENTS_PER_TEST,
+  requirementIdsInText,
   testStatuses,
 } from "#conformance/ledger.ts"
 import type { Ledger } from "#conformance/ledger.ts"
@@ -175,5 +177,30 @@ describe("testStatuses", () => {
       ],
     }
     expect(testStatuses(report, "C:\\repo")).toStrictEqual(passing)
+  })
+})
+
+describe("checkDivergences", () => {
+  it("collects unique specification and infrastructure requirement ids", () => {
+    expect(
+      requirementIdsInText(
+        "See `specification:hooks:de7e582d` and specification:hooks:de7e582d again, plus `infrastructure:runtime:aa3bc01f`.",
+      ),
+    ).toStrictEqual(["specification:hooks:de7e582d", "infrastructure:runtime:aa3bc01f"])
+  })
+
+  it("accepts every cited id that requirements.json knows", () => {
+    expect(
+      checkDivergences("`specification:hooks:de7e582d`", [
+        "specification:hooks:de7e582d",
+        "specification:tools:a403d2a5",
+      ]),
+    ).toStrictEqual([])
+  })
+
+  it("fails when DIVERGENCES.md cites an id absent from requirements.json", () => {
+    expect(checkDivergences("`specification:hooks:deadbeef`", ["specification:hooks:de7e582d"])).toStrictEqual([
+      "specification:hooks:deadbeef is cited in DIVERGENCES.md but requirements.json does not contain it",
+    ])
   })
 })

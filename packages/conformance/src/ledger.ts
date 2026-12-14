@@ -145,6 +145,20 @@ export const checkLedger = (
   return problems
 }
 
+const REQUIREMENT_ID = /(?:specification|infrastructure):[a-z0-9_./-]+:[a-f0-9]{8}/gu
+
+export const requirementIdsInText = (text: string): readonly string[] => {
+  const found = text.match(REQUIREMENT_ID)
+  return found === null ? [] : [...new Set(found)]
+}
+
+export const checkDivergences = (markdown: string, requirementIds: readonly string[]): string[] => {
+  const known = new Set(requirementIds)
+  return requirementIdsInText(markdown)
+    .filter((id) => !known.has(id))
+    .map((id) => `${id} is cited in DIVERGENCES.md but requirements.json does not contain it`)
+}
+
 if (import.meta.main) {
   const [reportFile] = process.argv.slice(2)
   if (reportFile === undefined) {
@@ -161,6 +175,7 @@ if (import.meta.main) {
     process.exit(1)
   }
   const ledgerText = read(path.join(conformance, "ledger.json"))
+  const divergencesText = read(path.join(conformance, "DIVERGENCES.md"))
   const requirementIds = orExit(
     decode(Requirements, "requirements.json")(JSON.parse(read(path.join(conformance, "requirements.json")))),
   ).map((requirement) => requirement.id)
@@ -172,6 +187,7 @@ if (import.meta.main) {
   const problems = [
     ...duplicateKeys(ledgerText).map((key) => `${key} appears more than once in ledger.json`),
     ...checkLedger(requirementIds, ledger, tests),
+    ...checkDivergences(divergencesText, requirementIds),
   ]
   if (problems.length > 0) {
     for (const problem of problems) {
