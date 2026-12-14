@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   checkDivergences,
   checkLedger,
+  citedTestsInText,
   decodeLedger,
   duplicateKeys,
   MAX_REQUIREMENTS_PER_TEST,
@@ -181,12 +182,21 @@ describe("testStatuses", () => {
 })
 
 describe("checkDivergences", () => {
+  const alive =
+    "packages/runtime/test/store/messages.test.ts > ThreadStore > messages > appendMessages returns the stored records and getMessage reads each one back"
+  const dead =
+    "packages/runtime/test/store/contract.test.ts > ThreadStore > messages > appendMessages returns the stored records and getMessage reads each one back"
+
   it("collects unique specification and infrastructure requirement ids", () => {
     expect(
       requirementIdsInText(
         "See `specification:hooks:de7e582d` and specification:hooks:de7e582d again, plus `infrastructure:runtime:aa3bc01f`.",
       ),
     ).toStrictEqual(["specification:hooks:de7e582d", "infrastructure:runtime:aa3bc01f"])
+  })
+
+  it("collects unique cited Vitest names", () => {
+    expect(citedTestsInText(`See \`${alive}\` and \`${alive}\` again.`)).toStrictEqual([alive])
   })
 
   it("accepts every cited id that requirements.json knows", () => {
@@ -201,6 +211,21 @@ describe("checkDivergences", () => {
   it("fails when DIVERGENCES.md cites an id absent from requirements.json", () => {
     expect(checkDivergences("`specification:hooks:deadbeef`", ["specification:hooks:de7e582d"])).toStrictEqual([
       "specification:hooks:deadbeef is cited in DIVERGENCES.md but requirements.json does not contain it",
+    ])
+  })
+
+  it("fails when DIVERGENCES.md cites a deleted test file path", () => {
+    expect(
+      checkDivergences(`\`${dead}\``, [], new Map([[alive, ["passed"]]]), (file) => file === alive.split(" > ")[0]),
+    ).toStrictEqual([
+      "packages/runtime/test/store/contract.test.ts is cited in DIVERGENCES.md but does not exist",
+      `${dead} is cited in DIVERGENCES.md but does not exist in the Vitest report`,
+    ])
+  })
+
+  it("fails when DIVERGENCES.md cites a Vitest name absent from the report", () => {
+    expect(checkDivergences(`\`${dead}\``, [], new Map([[alive, ["passed"]]]), () => true)).toStrictEqual([
+      `${dead} is cited in DIVERGENCES.md but does not exist in the Vitest report`,
     ])
   })
 })

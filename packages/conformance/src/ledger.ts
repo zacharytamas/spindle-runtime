@@ -146,17 +146,52 @@ export const checkLedger = (
 }
 
 const REQUIREMENT_ID = /(?:specification|infrastructure):[a-z0-9_./-]+:[a-f0-9]{8}/gu
+const CITED_TEST = /`(?<citation>packages\/[^`\n]+\.test\.ts(?:\s+>\s+[^`\n]+)?)`/gu
 
 export const requirementIdsInText = (text: string): readonly string[] => {
   const found = text.match(REQUIREMENT_ID)
   return found === null ? [] : [...new Set(found)]
 }
 
-export const checkDivergences = (markdown: string, requirementIds: readonly string[]): string[] => {
+export const citedTestsInText = (text: string): readonly string[] => {
+  const found: string[] = []
+  for (const match of text.matchAll(CITED_TEST)) {
+    const citation = match.groups?.citation
+    if (citation !== undefined) {
+      found.push(citation)
+    }
+  }
+  return [...new Set(found)]
+}
+
+export const checkDivergences = (
+  markdown: string,
+  requirementIds: readonly string[],
+  tests?: ReadonlyMap<string, readonly string[]>,
+  fileExists?: (relative: string) => boolean,
+): string[] => {
   const known = new Set(requirementIds)
-  return requirementIdsInText(markdown)
+  const problems = requirementIdsInText(markdown)
     .filter((id) => !known.has(id))
     .map((id) => `${id} is cited in DIVERGENCES.md but requirements.json does not contain it`)
+  for (const citation of citedTestsInText(markdown)) {
+    const [file] = citation.split(" > ")
+    if (file === undefined) {
+      continue
+    }
+    if (fileExists !== undefined && !fileExists(file)) {
+      problems.push(`${file} is cited in DIVERGENCES.md but does not exist`)
+    }
+    if (tests !== undefined && citation.includes(" > ")) {
+      const statuses = tests.get(citation)
+      if (statuses === undefined) {
+        problems.push(`${citation} is cited in DIVERGENCES.md but does not exist in the Vitest report`)
+      } else if (statuses.some((status) => status !== "passed")) {
+        problems.push(`${citation} is cited in DIVERGENCES.md but did not pass (${statuses.join(", ")})`)
+      }
+    }
+  }
+  return problems
 }
 
 if (import.meta.main) {
@@ -184,10 +219,11 @@ if (import.meta.main) {
     orExit(decode(VitestReport, reportFile)(JSON.parse(read(reportFile)))),
     path.join(conformance, "../.."),
   )
+  const root = path.join(conformance, "../..")
   const problems = [
     ...duplicateKeys(ledgerText).map((key) => `${key} appears more than once in ledger.json`),
     ...checkLedger(requirementIds, ledger, tests),
-    ...checkDivergences(divergencesText, requirementIds),
+    ...checkDivergences(divergencesText, requirementIds, tests, (relative) => fs.existsSync(path.join(root, relative))),
   ]
   if (problems.length > 0) {
     for (const problem of problems) {
