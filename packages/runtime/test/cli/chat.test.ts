@@ -32,8 +32,7 @@ import {
 } from "#runtime/test/cli/processes.ts"
 import { sealedAt } from "#runtime/test/store/env-rows.ts"
 
-// Each test runs the real command and reads what it prints. docs/plans/briefs/m1-7.md names the lines (O) and the
-// failures (F) that the titles cite.
+// The titles identify expected output (O) and failure cases (F) for the real command.
 const queue = fixture("queue")
 const stepLoop = fixture("step-loop")
 const hooks = fixture("hooks")

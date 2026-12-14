@@ -1,8 +1,6 @@
 # Sides, turns, and direct execution
 
-**Status.** Settled for milestone M2a on 2026-11-27. Written from Standard Agent Specification 0.2.0, `@standardagents/spec` 0.45.13, and Spindle at `a98fb70`. The section "Decisions the spec leaves open" separates operator choices from implementation details.
-
-Milestone 1 runs one prompt side against one human side. Milestone M2a removes that assumption so Spindle runs every legal 0.2.0 side pairing, counts turns across backings, supports `forceTurn`, and supports direct execution outside a calling tool.
+Spindle runs human, prompt, and handler sides. A turn belongs to one side. An execution can span multiple turns.
 
 ## 1. Sides, turns, and routing
 
@@ -49,7 +47,7 @@ interface AgentSides {
 
 A `TurnController` on the execution owns the active agent name, the active side, any pending `forceTurn` target, and the side-scope cache keyed by `(agentQualifiedName, side)`. Each prompt side builds its `SideScope` (`hooks`, `write`, `toolContext`, `view`, `provider`, `streamed`) lazily on its first turn in the execution. A handler side builds its scope from `agentHooks(agent)` and the agent environment, with no prompt and no provider.
 
-This structure prepares M2b handoffs without changing the loop. When an M2b handoff tool transfers the thread to another agent, it updates `threads.agent_id` in storage and writes the target agent and side onto `TurnController`. The loop never inspects tool kind. At the next turn boundary it reads `TurnController`, loads the new `AgentSides` into the cache, and dispatches the new active `SideValue`.
+When a handoff tool transfers the thread to another agent, it updates `threads.agent_id` in storage and writes the target agent and side onto `TurnController`. The loop never inspects tool kind. At the next turn boundary it reads `TurnController`, loads the new `AgentSides` into the cache, and dispatches the new active `SideValue`.
 
 ### 1.2 Rules for sides, perspectives, and execution state
 
@@ -70,28 +68,28 @@ A turn is one side's unit of work in an exchange.
 - A **prompt turn** is one or more model steps by a prompt-backed side until a turn-ending condition, a session-ending condition, `forceTurn`, `stop()`, or a failure ends it. A five-step prompt turn counts as five steps toward `maxSteps` and `stepCount`, and as one turn toward `maxSessionTurns`.
 - A **handler turn** is one invocation of `handler.execute(state, message)` for one persisted inbound message (`specification:agents:3df00a7e`). It runs zero model steps, builds no provider request, and counts as one turn toward `maxSessionTurns` (`specification:agents:b3f24116`).
 
-Turn counts are durable on the thread row in a new integer column `threads.session_turns` (default `0`). Durability lets `maxSessionTurns` work uniformly on `prompt x human` and `handler x human` threads whose exchanges span separate executions and separate CLI commands, and preserves the count across cooperative `state.execution.stop()`.
+Turn counts are durable on the thread row in `threads.session_turns` (default `0`). Durability lets `maxSessionTurns` work uniformly on `prompt x human` and `handler x human` threads whose exchanges span separate executions and separate CLI commands, and preserves the count across cooperative `state.execution.stop()`.
 
 9. Completing a prompt turn or a handler turn increments `threads.session_turns` by 1 in SQLite under the owning flow fence (`specification:agents:b3f24116`, `specification:agents:47d9e86c`). Persisting a human message does not increment `threads.session_turns`.
 10. When `agent.maxSessionTurns` is set and `session_turns >= maxSessionTurns` at the end of a turn, the runtime ends the session, resets `threads.session_turns` to `0` in the settlement transaction, leaves the thread open (not terminated), and settles `idle` with reason `max_session_turns` (`specification:agents:47d9e86c`, `specification:agents:35afe886`, `infrastructure:runtime:bc5ba253`).
 11. A settlement with `max_session_turns` sets `continueIfQueued` to `false`. Queued work stays pending for a waiting sender or the next trigger, which starts a new session with `session_turns` at `0` and history intact.
-12. `threads.session_turns` resets to `0` only on a session-ending settlement (`max_session_turns`, `state_stop_session`, M2b `session_stop` and `session_fail`, or a run settling `failed` with `step_error`, `fatal_error`, or `execution_lost`). Settlements that pause or stop execution without ending the session (`stop_on_response`, `stop_tool`, `max_side_steps`, `awaiting_human`, `forced_human_turn`, `handler_idle`, `aborted`, `aborted_by_user`, `max_total_steps`, `max_total_turns`) and a throwing handler (`handler_error`) preserve `threads.session_turns`.
+12. `threads.session_turns` resets to `0` only on a session-ending settlement (`max_session_turns`, `state_stop_session`, `session_stop`, `session_fail`, or a run settling `failed` with `step_error`, `fatal_error`, or `execution_lost`). Settlements that pause or stop execution without ending the session (`stop_on_response`, `stop_tool`, `max_side_steps`, `awaiting_human`, `forced_human_turn`, `handler_idle`, `aborted`, `aborted_by_user`, `max_total_steps`, `max_total_turns`) and a throwing handler (`handler_error`) preserve `threads.session_turns`.
 13. When `maxSessionTurns` is omitted, a runtime hard cap `turnCap` (default `1000`, configurable like `stepCap`) bounds total turns in one execution. Reaching `turnCap` settles `idle` with reason `max_total_turns` and leaves queued work pending, preventing an unbounded `handler x handler` livelock that takes zero model steps.
 
 ### 1.4 Stop evaluation order and `forceTurn`
 
 `state.execution.forceTurn(side)` validates that `side` is `"a"` or `"b"` and throws `InvalidArguments` otherwise. It checks handle expiration first. Calling `forceTurn` does not abort sibling tool calls in the current model response. It records the requested target side on `TurnController`, with last write winning during a step or handler turn.
 
-14. After all tool calls of a prompt step finish and commit, the loop evaluates boundaries in this exact order.
+14. After all tool calls of a prompt step finish and commit, the loop evaluates boundaries in this exact order:
     1. External or cooperative stop (`stop()` or abort) ends the run `idle` (`aborted` or `aborted_by_user`) and ignores `forceTurn`.
-    2. Session-terminal actions (`state.stopSession()`, and M2b `sessionStop` or `sessionFail`) end the session, reset `session_turns` to `0`, and ignore `forceTurn`.
+    2. Session-terminal actions (`state.stopSession()`, `sessionStop`, or `sessionFail`) end the session, reset `session_turns` to `0`, and ignore `forceTurn`.
     3. If `forceTurn(target)` was called during the step, the current side's turn ends immediately, `session_turns` increments by 1, and `maxSessionTurns` and `turnCap` are checked. If neither cap fired, control moves to `target`.
     4. Otherwise, evaluate `stopTool`, then `stopOnResponse`, then `maxSteps` (`max_side_steps`). If none fires, the current prompt side takes another step. If one fires, `session_turns` increments by 1, `maxSessionTurns` and `turnCap` are checked, and if neither cap fired, control moves to `otherSide(currentSide)`.
-    5. Runtime `stepCap` is checked last, as a safety limit (`infrastructure/runtime.md` section 6), and follows the step-cap decision of `docs/design/thread-ownership.md`. When `run.steps >= stepCap` and nothing would follow the turn, because control passes to a human side and the queue holds no work the execution would take, the reason from items 2 to 4 stands. When the execution would otherwise go on to another step, another automated side, or queued work, it ends `idle` with `max_total_steps`, which tells the operator why that work did not run. `max_session_turns` wins over `max_total_steps`.
+    5. Runtime `stepCap` is checked last as a safety limit (`infrastructure/runtime.md` section 6), following [thread ownership](thread-ownership.md). When `run.steps >= stepCap` and nothing would follow the turn (control passes to a human side and the queue holds no work the execution would take), the reason from items 2 to 4 stands. When the execution would otherwise continue to another step, another automated side, or queued work, it ends `idle` with `max_total_steps` so the operator sees why that work did not run. `max_session_turns` wins over `max_total_steps`.
 15. When control moves to a human-backed side because of `forceTurn`, the run settles `idle` with reason `forced_human_turn`. When control moves to a human-backed side on ordinary prompt turn completion, the run settles `idle` with that prompt turn's reason (`stop_tool`, `stop_on_response`, or `max_side_steps`). When a prompt-backed side wakes with no prompt work and control belongs to a human side, the run settles `idle` with `awaiting_human`.
 16. When `forceTurn` targets a prompt-backed side (including the same side that just ran), that side starts a fresh turn with `sideSteps` reset to `0` and runs a model step even if no new message arrived.
 17. When `forceTurn` targets a handler-backed side, the runtime delivers the next undelivered inbound message on that side's perspective (such as the message the opposite side just wrote or the next pending queued message for that side). If no undelivered inbound message exists, the runtime never fabricates a message and never redelivers a prior message. It settles `idle` with reason `handler_idle`.
-18. On a root thread, calling `state.stopSession(options?)` during an active execution marks the session stopped, stops the execution at the next boundary (giving any remaining sibling tool calls in the same model response `notRun`), resets `threads.session_turns` to `0`, keeps the thread open (not terminated), and settles `idle` with reason `state_stop_session` (`specification:handlers:00d791ec`). Calling `state.stopSession()` when `state.execution` is `null` rejects with an error. Parent `notifyParent` and `status` options remain no-ops on root threads until M3b.
+18. On a root thread, calling `state.stopSession(options?)` during an active execution marks the session stopped, stops the execution at the next boundary (giving any remaining sibling tool calls in the same model response `notRun`), resets `threads.session_turns` to `0`, keeps the thread open (not terminated), and settles `idle` with reason `state_stop_session` (`specification:handlers:00d791ec`). Calling `state.stopSession()` when `state.execution` is `null` rejects with an error. Parent `notifyParent` and `status` options remain no-ops on root threads.
 
 ### 1.5 Handler delivery model
 
@@ -110,45 +108,38 @@ Two nullable integer columns on `threads`, `side_a_delivered_seq` and `side_b_de
 
 ### 1.6 Message and queued tool ownership across sides
 
-The `queue` payload for `kind = "tool"` gains an optional `side: "a" | "b" | null` field.
+The `queue` payload for `kind = "tool"` includes an optional `side: "a" | "b" | null` field.
 
 27. When `queueTool` is called inside an active execution, the queue entry records `side: currentSide`. When `queueTool` is called at rest, the queue entry records `side: null`.
-28. When draining a queued tool entry, the runtime picks its owning side `S` as follows. If `entry.side` is non-null, `S` is `entry.side`. Otherwise, if exactly one side is prompt-backed, `S` is that side. Otherwise, if both sides are prompt-backed, `S` is `"a"`. Otherwise, if one side is handler-backed, `S` is that side. Otherwise (`handler x handler`), `S` is `"a"`.
+28. When draining a queued tool entry, the runtime picks its owning side `S` in order: `entry.side` when non-null; else the sole prompt-backed side; else `"a"` if both sides are prompt-backed; else the sole handler-backed side; else `"a"` for `handler x handler`.
 29. When owning side `S` is prompt-backed, the drain stores the synthetic caller message (`role: roleOf(S)`, `content: null`, `tool_calls: [...]`, `prompt: null`, `metadata: { queued: true }`, `result_prompt: S.prompt.qualifiedName`), runs `S`'s tool hooks and tool execution, stores the `role: "tool"` result (`prompt: S.prompt.qualifiedName`), and marks `S` prompted for a model step.
-30. When owning side `S` is handler-backed, the drain stores the synthetic caller message (`role: roleOf(S)`, `content: null`, `tool_calls: [...]`, `prompt: null`, `metadata: { queued: true }`, `result_prompt: null`), runs agent-level tool hooks (`tool_call_started`, `after_tool_call_success`/`failure`, `before_store_tool_result`, `tool_call_done`) and tool execution with agent environment scope, and stores the `role: "tool"` result (`prompt: null`). It does not invoke `handler.execute` and does not trigger the opposite side. After draining, if the queue is empty, the run settles `idle` with reason `handler_idle`.
+30. When owning side `S` is handler-backed, the drain stores the synthetic caller message (`role: roleOf(S)`, `content: null`, `tool_calls: [...]`, `prompt: null`, `metadata: { queued: true }`, `result_prompt: null`), runs agent-level tool hooks (`tool_call_started`, `after_tool_call_success` or `after_tool_call_failure`, `before_store_tool_result`, `tool_call_done`) and tool execution with agent environment scope, and stores the `role: "tool"` result (`prompt: null`). It does not invoke `handler.execute` and does not trigger the opposite side. After draining, if the queue is empty, the run settles `idle` with reason `handler_idle`.
 31. While a prompt side `S` drains before a model call, it dequeues consecutive pending entries belonging to `S` (messages targeting `S`, tools owned by `S`, and messages targeting a human opposite side). It stops draining without consuming a queue head that targets an opposite automated side (`prompt` or `handler`) or a `kind = "agent"` entry, leaving that entry at the head for after `S`'s turn ends.
 32. `ThreadSupervisor.send` sends with `roleOf(human)` when the agent has a human side, and with `"user"` (side B perspective, targeting side A) when the agent has no human side.
 
-### 1.7 Current modules and functions that assume one prompt side
+<a id="17-current-modules-and-functions-that-assume-one-prompt-side"></a>
 
-Every assumption below changes in M2a.
+### 1.7 Module layout for multi-side execution
 
-| Module | Symbol | Single-prompt assumption |
-|---|---|---|
-| `execution/turn.ts` | `Turn`, `sidesOf`, `prepareTurn` | Rejects any pairing except `prompt x human` and `human x prompt`. Loads only one prompt side. |
-| `execution/step.ts` | `SideScope`, `prepareSide`, `advance`, `prepareSteps`, `learnSecrets` | Builds one `SideScope` with a per-side `context: {}`, one delivery hook scope hardcoded to `turn.side`, and a single-side loop that always returns on stop instead of switching sides. |
-| `execution/drain.ts` | `runQueuedTool`, `drainQueue` | Requires a prompt `SideScope` (`turn.prompt.qualifiedName`, `turn.tools`), drains all queued rows at once, and cannot attribute queued tools by side or run `agent` entries. |
-| `execution/Execution.ts` | `Execution` | Tracks only one `#steps` counter, no per-side step counts, no mutable active side, no `forceTurn` target, no handler call log, and no direct-tool watermark. |
-| `execution/thread-state.ts` | `ExecutionRecord`, `executionState`, `toolMethods`, `unavailableMethods`, `agentHookScope` | Computes `sideAStepCount`/`sideBStepCount` from one side, throws `notYet` for `forceTurn` and `runAgent`, refuses `invokeTool` outside a calling tool, omits `side` on `queueTool`, and leaves `context` unshared in delivery hooks. |
-| `execution/tools.ts` | `ToolContext`, `scopeFor`, `invokeTool`, `storedResult` | Requires `Turn` (with a prompt) and a calling `FunctionTool`. |
-| `execution/tool-lifecycle.ts` | `completeCall` | Takes `SideScope` and requires `turn.prompt.qualifiedName` for `storedResult`. |
-| `execution/assemble.ts` | `toProviderMessages`, `pastOf` | Emits `{ role: "user", content: "" }` for opposite-side tool-call-only messages, and builds an O(N) `Set<string>` on every turn start. |
-| `execution/stop-rules.ts` | `STOP_RULES`, `stopReason` | Evaluates only single-side prompt rules with no turn-boundary or `maxSessionTurns` stage. |
-| `execution/ThreadSupervisor.ts` | `ThreadSupervisor`, `send`, `claimWith` | Calls `sidesOf` to require a `human` side in `send`, and has no direct-execution claim path or `runAgent` admission. |
-| `execution/trigger.ts` | `atRest` | Calls `prepareTurn` for secrets only on single-prompt agents, and wires neither at-rest `invokeTool` nor `runAgent`. |
-| `store/` (`model.ts`, `schema.ts`, `RunStore.ts`, migrations) | `QueueEntry`, `RunStore.claim`, `threads` table | Supports only `message` and `tool` queue kinds, requires pending queue rows to claim, and has no `session_turns` or handler delivery cursor columns. |
-| `cli/shared.ts`, `cli/run.ts`, `cli/chat.ts` | `withProject`, `printer`, `messageLines` | Calls `sidesOf` for a single model role and filters printed output to one role. |
+Multi-side execution is split across focused modules under `packages/runtime/src/execution/`:
 
-`execution/call.ts` and `execution/run-status.ts` are already side-agnostic. `call.ts` needs no structural change, and `run-status.ts` already recognizes `forced_human_turn`, `max_session_turns`, and `handler_idle`.
+| Module | Responsibility |
+| --- | --- |
+| `prepare-sides.ts`, `turn.ts` | Resolve `sideA` and `sideB` into tagged `SideValue` entries (`human`, `prompt`, or `handler`) and build per-side tool and prompt scopes. |
+| `step.ts`, `handler.ts`, `handoff.ts` | Run the multi-turn loop, handler turn dispatch, side switching, and handoff transitions on `TurnController`. |
+| `drain.ts`, `next-delivery.ts` | Dequeue side-owned messages, queued tools, and `agent` entries, and select the next eligible peer or queue delivery. |
+| `Execution.ts`, `stop-rules.ts`, `run-status.ts` | Track per-side step counts, active side, `forceTurn` target, handler failure records, turn boundaries, and stop precedence. |
+| `assemble.ts`, `history.ts` | Project messages from the active side's perspective with an O(1) `turnStartSeq` past-history boundary and one shared history cache per execution. |
+| `direct.ts`, `ThreadSupervisor.ts`, `trigger.ts` | Manage direct-execution claims (`invokeTool` at rest, effects), `runAgent` admissions, and at-rest handles. |
+| `tools.ts`, `tool-lifecycle.ts`, `tool-scope.ts` | Resolve tool targets, enforce `uses`, run tool hooks, and persist tool results independently of side backing. |
+| `call.ts`, `model-call.ts` | Execute side-agnostic provider requests and candidate fallbacks. |
 
 ### 1.8 Where a turn starts, and a waiting sender
 
-Added after the review of pull request 36. Two fixes built from cases each broke other cases, so these rules define both behaviors directly.
-
-61. A side's turn starts at the first message stored by the current execution after the end of that side's own previous turn in the same execution. If the side has had no turn yet in this execution, the turn starts at the first message the execution stores. Every message from that point on is current for the side: a peer's hand-off message, a message a tool or hook injected during the run, a preamble a `before_create_message` hook injected while a queue entry was drained, and the drained entry itself. Every message stored before the execution started is past, including a message injected at rest. This keeps milestone 1's behavior at an execution boundary (scenario S04), as `specification/prompts.md` describes for `includeChat: false`, where a prompt receives its system prompt and the initial user message.
-62. The runtime records the next `seq` when the execution starts, and the `seq` that ends each side's turn when that turn ends. A turn's start is the later of the two for that side. Both are kept in memory on the execution and cost no statement per step. The runtime never derives the boundary from the latest message of a role.
-63. A sender whose message is still `pending` when the run it claimed or waited on settles reclaims the thread only if that run took at least one queue entry, and the settlement was not an operator abort (`aborted_by_user`), `execution_lost`, or termination. Each reclaim therefore consumes an entry, and a sender cannot reclaim without end.
-64. When rule 63 does not allow a reclaim, `send()` returns that run's outcome with `stillQueued: true`. The one exception is a terminated thread. There `send()` rejects with `ThreadTerminated`, as it did before M2a and as scenario Q34 requires.
+61. A side's turn starts at the first message stored by the current execution after the end of that side's own previous turn in the same execution. If the side has had no turn yet in this execution, the turn starts at the first message the execution stores. Every message from that point on is current for the side: a peer's hand-off message, a message a tool or hook injected during the run, a preamble a `before_create_message` hook injected while draining a queue entry, and the drained entry itself. Every message stored before the execution started is past, including messages injected at rest, matching `specification/prompts.md` for `includeChat: false` where a prompt receives its system prompt and the initial user message.
+62. The runtime records the next `seq` when the execution starts, and the `seq` ending each side's turn when that turn ends. A turn's start is the later of the two for that side. Both live in memory on the execution and cost no SQL statement per step. The runtime never derives the boundary from the latest message of a role.
+63. A sender whose message is still `pending` when the run it claimed or waited on settles reclaims the thread only if that run took at least one queue entry and the settlement was not an operator abort (`aborted_by_user`), `execution_lost`, or termination. Each reclaim therefore consumes an entry, so a sender cannot reclaim indefinitely.
+64. When rule 63 does not allow a reclaim, `send()` returns that run's outcome with `stillQueued: true`. The one exception is a terminated thread, where `send()` rejects with `ThreadTerminated`.
 65. When a sender waits on another run that takes its message, `send()` returns the outcome of the run that took the message, not the outcome of the run it first claimed.
 
 ---
@@ -167,7 +158,7 @@ All three paths obey the single-flow-per-thread invariant and commit fencing of 
 
 33. Calling `state.invokeTool(toolName, args)` from a hook inside an active execution runs inside the hook's owning flow without acquiring a new claim and without changing `run_state` (`specification:threads:39260b1a`, `specification:threads:a1ac0a36`).
 34. Parameter checks run first. Non-string `toolName` or non-object `args` rejects with `InvalidArguments`. An expired hook handle rejects with `HookExpired` before lookup or tracking.
-35. The call registers as pending on `owner.track("tool " + toolName)` in the same synchronous step before lookup, variable checks, or argument validation, matching `thread-ownership.md` M1c-4 rule 3.
+35. The call registers as pending on `owner.track("tool " + toolName)` in the same synchronous step before lookup, variable checks, or argument validation, matching [thread ownership](thread-ownership.md) callback-lifetime rule 3.
 36. Because a hook has no calling tool and no `uses` list, `uses` does not restrict the hook's target. The target name resolves in the hook definition's namespace (`state.from`), so a packed hook resolves tools inside its own package and entry points.
 37. The invoked tool runs with the active prompt's environment scope when the hook ran during a prompt turn, or the agent's environment scope when the hook ran during inbound delivery or a handler turn.
 38. The invoked tool receives a fresh `ThreadState` with its own `Callback` (bounded by `--tool-timeout` when configured), sharing the owning flow's `Execution`, `context`, `secrets`, `hooks`, and `abortSignal`, with `caller` set to the target tool so its own `uses` list governs further nested calls.
@@ -198,7 +189,7 @@ All three paths obey the single-flow-per-thread invariant and commit fencing of 
 55. `runAgent` admits a durable queue entry `{ kind: "agent", agentName: resolved.qualifiedName }` through `RunStore.admit`, passing the handle's `WriteOrigin`. On a terminated thread, `RunStore.admit` rejects with `ThreadTerminated` without inserting a queue row or claiming the thread (`specification:threads:9090af10`, `infrastructure:runtime:dc7d7df0`).
 56. When the thread is at rest (`idle` or `failed`), `RunStore.admit` inserts the queue row and atomically claims the thread (`run_state = "running"`, `run_reason = null`, `holder_id`, `flow_id`). The supervisor forks the background execution and `runAgent` resolves `Promise<void>` immediately after commit without waiting for the execution to finish.
 57. When another execution (normal run, handler turn, `runAgent`, or `invokeTool` at rest) already holds the thread, `RunStore.admit` appends the `agent` queue row and returns `claimed: false`. `runAgent` resolves `Promise<void>` after commit without starting a concurrent flow. The queued entry runs in FIFO order when the active flow drains it or when a successor claims it after settlement.
-58. Dequeuing an `agent` entry runs `RunStore.consumeQueued(threadId, seq, { flowId })` in one fenced SQLite transaction. It switches `TurnController` to the named agent as a run-scoped override without modifying `threads.agent_id`. It runs only after the target's scope and the prompt side rule 59 names, provider included, are prepared, so a setup failure settles the run as one and leaves the entry pending for the next trigger (M3b cleanup D2 and fix rule F1).
+58. Dequeuing an `agent` entry runs `RunStore.consumeQueued(threadId, seq, { flowId })` in one fenced SQLite transaction. It switches `TurnController` to the named agent as a run-scoped override without modifying `threads.agent_id`. It runs only after the target's scope and the prompt side named in rule 59 (provider included) are prepared, so a setup failure settles the run cleanly and leaves the entry pending for the next trigger.
 59. The target agent's entry side is side A if side A is prompt-backed, else side B if side B is prompt-backed. That prompt side immediately runs a turn over the thread's existing history without requiring a new inbound message. If the target agent has no prompt-backed side, the override stays active for any following queued message in the same flow, or settles `idle` (`handler_idle`) if the queue is empty.
 60. `stop()`, `abort()`, and `terminate()` govern a `runAgent` execution identically to any other execution. A crash before `consumeQueued` leaves the entry pending for the next trigger. A crash after `consumeQueued` settles `failed` (`execution_lost`), closes any open tool calls, and never auto-replays the lost run.
 
@@ -245,15 +236,13 @@ Every write inside a direct `invokeTool` or `runAgent` execution carries a non-n
 
 ### Decided on 2026-11-27
 
-The operator chose decisions 4 and 5. The root took the recommendation on 1, 3, 6 and 7, and decision 2 follows the spec text, which are readings of the spec or implementation choices. Each decision below is the rule.
-
-1. **Durable `session_turns` and whether human turns count.** Recommend storing `session_turns` durably on `threads` and counting only completed prompt turns and handler turns (not human messages), resetting to `0` on session end. Alternative is an ephemeral per-execution counter (which makes `maxSessionTurns` inert on `prompt x human`), or counting human messages too (which causes odd `maxSessionTurns` values to stop before the agent answers).
-2. **Messages delivered from a multi-step prompt turn to an opposite handler side.** Every message the prompt turn persisted in its own role is delivered, one invocation each, in persistence order (rule 21). Handlers section 4 requires one invocation for each inbound message on the side's perspective, and a tool-call message in the prompt side's role is one. A handler that wants only replies with text checks `message.tool_calls` itself. Each invocation is a handler turn, so a five-step prompt turn opposite a handler can use up to five handler turns of `maxSessionTurns`. An earlier draft delivered only the final message. Review on pull request 34 showed that it breaks `specification:handlers:0747a620`.
-3. **Second caller to `stateAtRest.invokeTool` while the thread is running.** Recommend failing fast with typed `ThreadBusy` (after checking `recoverLost`), matching `queueTool` as the async alternative and avoiding self-reentry deadlocks. Alternative is waiting in memory until the thread settles and then claiming.
-4. **Effect of `runAgent(otherAgent)` on `threads.agent_id`.** Recommend a run-scoped agent override that leaves `threads.agent_id` unchanged so background finalizers without a human side do not permanently break a human-facing thread. Alternative is permanently reassigning `threads.agent_id` like a handoff.
-5. **Run status when a throwing handler is the final turn of an execution and the queue is empty.** Recommend settling `failed` (`handler_error`) while preserving `threads.session_turns` (and still continuing through any queued messages before settling), so `spindle run` and `status()` distinguish handler errors from model `step_error` and surface them loudly without ending the session. Alternative is always settling `idle` (`handler_idle`) and surfacing the failure only in the execution log.
-6. **Root-thread `state.stopSession()` in M2a.** `specification/handlers.md` (including M2a ledger id `specification:handlers:00d791ec`) requires handlers to end sessions via `state.stopSession()`, whereas `docs/plans/milestones.md` placed session tools in M2b and `ledger.json` placed `specification:threads:6a8e34ca` in M3b. Recommend shipping root-thread `state.stopSession()` in M2a (deferring parent `notifyParent`/`status` to M3b) so `00d791ec` closes cleanly. Alternative is leaving `stopSession()` unavailable in M2a and keeping `00d791ec` partial until M2b/M3b.
-7. **Optional handler timeout flag.** Recommend no new `--handler-timeout` flag in M2a (keep `abort()`, `terminate()`, and `spindle recover --force` as the escapes, matching the spec's omission of a handler deadline). Alternative is adding an opt-in `--handler-timeout` flag alongside `--tool-timeout`.
+1. **Durable `session_turns` and whether human turns count.** Spindle stores `session_turns` durably on `threads` and counts only completed prompt turns and handler turns (not human messages), resetting to `0` on session end. An ephemeral per-execution counter would make `maxSessionTurns` inert on `prompt x human`, and counting human messages would cause odd `maxSessionTurns` values to stop before the agent answers.
+2. **Messages delivered from a multi-step prompt turn to an opposite handler side.** Every message the prompt turn persisted in its own role is delivered, one invocation each, in persistence order (rule 21). Handlers section 4 requires one invocation for each inbound message on the side's perspective (`specification:handlers:0747a620`), and a tool-call message in the prompt side's role counts as one. A handler that wants only replies with text checks `message.tool_calls` itself. Each invocation is a handler turn, so a five-step prompt turn opposite a handler uses up to five handler turns of `maxSessionTurns`.
+3. **Second caller to `stateAtRest.invokeTool` while the thread is running.** Spindle fails fast with typed `ThreadBusy` (after checking `recoverLost`), matching `queueTool` as the async alternative and avoiding self-reentry deadlocks.
+4. **Effect of `runAgent(otherAgent)` on `threads.agent_id`.** Spindle uses a run-scoped agent override that leaves `threads.agent_id` unchanged so background finalizers without a human side do not permanently break a human-facing thread.
+5. **Run status when a throwing handler is the final turn of an execution and the queue is empty.** Spindle settles `failed` (`handler_error`) while preserving `threads.session_turns` (after continuing through any remaining peer messages or queued entries), so `spindle run` and `status()` distinguish handler errors from model `step_error` and surface them loudly without ending the session.
+6. **Root sessions.** A handler can end a root session with `state.stopSession()`. For a child session, see [child-to-parent delivery](subagents.md#8-child-to-parent).
+7. **Optional handler timeout flag.** Spindle has no `--handler-timeout` flag, keeping `abort()`, `terminate()`, and `spindle recover --force` as the escapes and matching the spec's omission of a handler deadline.
 
 ### Implementation details decided by this note
 
@@ -275,48 +264,3 @@ The project keeps one performance guard. The cost of a step (and a turn) must no
 4. **O(1) turn counters and delivery cursors.** `threads.session_turns`, `threads.side_a_delivered_seq`, and `threads.side_b_delivered_seq` are integer columns on `threads`, read and updated by primary key. Spindle never counts turns or scans delivered messages with a query over `messages`.
 5. **Direct `invokeTool` reads zero history.** `claimDirect` reads the `threads` row and `max(seq)` on the indexed `queue_by_thread` index. It never reads `messages` unless the invoked tool asks for history.
 6. **Bounded SQL statements per step and per turn.** Every prompt step, handler turn, side switch, and direct tool execution performs a constant number of SQL statements independent of thread length.
-
----
-
-## 6. To record in `DIVERGENCES.md` during the build
-
-Do not edit `packages/conformance/DIVERGENCES.md` in this design PR. Record these entries when the build PRs land.
-
-1. **`ThreadState.runAgent` exists only in `@standardagents/spec`.** `@standardagents/spec` 0.45.13 declares `runAgent(agentName: string): Promise<void>`. Standard Agent Specification 0.2.0 text never mentions `runAgent`. Record Spindle's durable queue admission and run-scoped agent behavior.
-2. **`ThreadState.invokeTool` at rest (update existing entry).** Replace the M1 deferral note with the M2a `claimDirect` / `direct_tool` / `ThreadBusy` / watermark behavior once M2a-3 lands.
-3. **Queued tool ownership on non-prompt sides (update existing entry).** Update "A queued tool call is a call of the prompt side" to describe side-attributed queued tools and handler-side queued tools with `prompt: null` once M2a-2 lands.
-4. **Runtime reason codes `max_total_turns`, `direct_tool`, and `handler_error`.** Document all three runtime-defined reason codes under "Limits that Spindle sets where the spec allows one".
-
----
-
-## 7. Ledger mapping
-
-### M2a ledger statements (all 20 owed by M2a)
-
-| Requirement ID | Status before M2a | Design section and rules |
-|---|---|---|
-| `specification:handlers:0747a620` | planned | §1.5 rules 19, 20 |
-| `specification:handlers:ab2038a6` | planned | §1.5 rule 19, §3 |
-| `specification:handlers:78f43349` | planned | §1.5 rule 26, §3 |
-| `specification:handlers:dea03971` | planned | §3 (hung handler and cross-thread isolation) |
-| `specification:handlers:2c8bc235` | planned | §1.5 rule 26, §3 |
-| `specification:handlers:00d791ec` | planned | §1.4 rule 18, §1.5 rule 26 |
-| `specification:handlers:ea88514a` | planned | §1.5 rule 25 |
-| `specification:threads:2ea40632` | planned | §1.2 rule 6 |
-| `specification:threads:c487ef3f` | planned | §1.2 rule 7 |
-| `specification:threads:357c07d0` | planned | §1.2 rule 6 |
-| `specification:threads:c2a80b35` | planned | §1.2 rule 7 |
-| `specification:threads:d4e23481` | planned | §1.2 rule 7 |
-| `specification:threads:39260b1a` | partial | §2.1 rule 33, §2.2 rule 49 |
-| `specification:threads:a1ac0a36` | partial | §2.1 rule 33, §2.2 rule 49 |
-| `specification:threads:9090af10` | partial | §2.2 rule 43, §2.3 rule 55 |
-| `specification:agents:b3f24116` | planned | §1.3 rule 9 |
-| `specification:agents:47d9e86c` | planned | §1.3 rules 9, 10 |
-| `specification:agents:3df00a7e` | planned | §1.3, §1.5 rules 22, 23 |
-| `infrastructure:runtime:dc7d7df0` | partial | §2.2 rule 43, §2.3 rule 55 |
-| `infrastructure:runtime:853d2427` | planned | §1.2 rule 3, §3 |
-
-### M1 partial statements closed or advanced by M2a
-
-- Closed by M2a. `specification:agents:35afe886`, `infrastructure:runtime:bc5ba253`, `specification:handlers:cdfccc99`, `specification:handlers:6ce44191`, `specification:threads/messages:b8f7cd7e`.
-- Advanced by M2a (remain partial for M2b or M5). `infrastructure:runtime:d80e4c71` (waits on M2b session tools), `infrastructure:runtime:7b5d1f06` (waits on M2b session tools), `specification:threads/execution-state:1a0354bc` (adds `forced_human_turn`, `max_session_turns`, `handler_idle`, `state_stop_session`; waits on M2b `session_stop` and M5 client handling).
