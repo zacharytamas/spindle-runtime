@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
+import { DEFAULT_STEP_CAP, DEFAULT_TURN_CAP } from "#runtime/execution/step.ts"
 
 const magicCap = /\b(?:turnCap|stepCap)\s*\?\?\s*1000\b/u
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
@@ -31,6 +32,11 @@ const magicSites = (source: string): readonly number[] =>
   source.split("\n").flatMap((line, index) => (magicCap.test(line) ? [index + 1] : []))
 
 describe("default turnCap and stepCap", () => {
+  it("names the shared defaults that prepareSteps must use", () => {
+    expect(DEFAULT_TURN_CAP).toBe(1000)
+    expect(DEFAULT_STEP_CAP).toBe(1000)
+  })
+
   it("detects a magic turnCap or stepCap default of 1000", () => {
     expect(magicSites("options.turnCap ?? 1000")).toStrictEqual([1])
     expect(magicSites("options.stepCap ?? 1000")).toStrictEqual([1])
