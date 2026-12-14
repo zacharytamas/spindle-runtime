@@ -288,7 +288,7 @@ export const initCommand = Command.make(
       if (dir !== ".") {
         yield* Console.log(`  cd '${root.replaceAll("'", "'\\''")}'`)
       }
-      yield* Console.log("  pnpm install")
+      yield* Console.log("  npm install")
       yield* Console.log("  spindle validate . --list")
       yield* Console.log("  spindle types .")
       yield* Console.log(`  spindle run ${agentName} --script scripts/sample.json -m "Save status as ready"`)
