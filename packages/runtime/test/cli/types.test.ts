@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { PlatformLive, platformName } from "#platform"
 import { spindle } from "#runtime/test/cli/processes.ts"
-import { command, compile, populated, project, tool, tsc } from "#runtime/test/registry/typegen-fixture.ts"
+import { buildRuntime, command, compile, populated, project, tool } from "#runtime/test/registry/typegen-fixture.ts"
 
 const types = (root: string, ...args: string[]) =>
   Effect.gen(function* () {
@@ -17,12 +17,8 @@ describe("spindle types", () => {
     () =>
       Effect.gen(function* () {
         const { root, fs, runtime, write } = yield* populated
-        // Build outside the checkout so the test cannot use stale dist files or race another build.
-        const pkg = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-built-" })
-        yield* fs.copy(`${runtime}/package.json`, `${pkg}/package.json`)
+        const pkg = yield* buildRuntime(runtime, "--noCheck")
         yield* fs.symlink(`${runtime}/node_modules`, `${pkg}/node_modules`)
-        const built = yield* tsc(runtime, "-p", "tsconfig.build.json", "--outDir", `${pkg}/dist`, "--noCheck")
-        expect(built.code, built.text).toBe(0)
         const cli = [platformName, `${pkg}/dist/cli/main.js`, "types"]
         const [elapsed, result] = yield* Effect.timed(command(root, cli))
         expect(result.code, result.text).toBe(0)

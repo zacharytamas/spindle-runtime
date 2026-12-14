@@ -7,22 +7,50 @@ const cli = (cwd: string, args: readonly string[]) =>
   Effect.gen(function* () {
     const child = yield* spindle(cwd, args, { cwd })
     const code = yield* child.exit
-    return { code, text: [...child.out, ...child.err].join("\n") }
+    return { code, out: child.out, text: [...child.out, ...child.err].join("\n") }
   }).pipe(Effect.timeout("15 seconds"), Effect.scoped)
 
+const linkDependencies = Effect.fn(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const runtime = path.resolve(yield* path.fromFileUrl(new URL("../../", import.meta.url)))
+  const nodeModules = path.join(dir, "node_modules")
+  yield* fs.makeDirectory(nodeModules, { recursive: true })
+  yield* fs.symlink(path.join(runtime, "node_modules/@standardagents"), path.join(nodeModules, "@standardagents"))
+  yield* fs.symlink(path.join(runtime, "node_modules/zod"), path.join(nodeModules, "zod"))
+  yield* fs.symlink(runtime, path.join(nodeModules, "spindle-runtime"))
+})
+
 describe("spindle init", () => {
-  it.live("prints a shell-quoted directory and next steps for the selected agent", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-init-" })
-      const init = yield* cli(parent, ["init", `${parent}/Sam's $projects`, "--name", "triage"])
-      expect(init.code, init.text).toBe(0)
-      expect(init.text).toContain(`  cd '${parent}/Sam'\\''s $projects'`)
-      expect(init.text).toContain(`  npm install
+  it.live(
+    "quotes the project directory and validates the default scaffold",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const parent = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-init-" })
+        const dir = `${parent}/Sam's $projects`
+        const init = yield* cli(parent, ["init", dir, "--name", "triage"])
+        expect(init.code, init.text).toBe(0)
+        expect(init.text).toContain(`  cd '${parent}/Sam'\\''s $projects'`)
+        expect(init.text).toContain(`  npm install
   spindle validate . --list
   spindle types .
   spindle run triage --script scripts/sample.json -m "Save status as ready"`)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+        expect(init.out.join("\n")).toContain("OPENROUTER_API_KEY")
+        yield* linkDependencies(dir)
+        const listed = yield* cli(dir, ["validate", dir, "--list"])
+        expect(listed.code, listed.text).toBe(0)
+        expect(listed.out).toContainEqual(expect.stringMatching(/^agent\s+triage\s+-\s+triage\s+global$/u))
+        expect(listed.out).toContainEqual(expect.stringMatching(/^tool\s+save_note\s+-\s+save_note\s+global$/u))
+
+        yield* fs.writeFileString(`${dir}/agents/agents/triage.ts`, 'throw new Error("Missing refund policy")')
+        const broken = yield* cli(dir, ["validate", dir])
+        expect(broken.code, broken.text).toBeGreaterThan(0)
+        expect(broken.out).toContainEqual(
+          expect.stringMatching(/^definition_load_failed error agents\/agents\/triage\.ts .*Missing refund policy/u),
+        )
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   it.live(
@@ -33,18 +61,12 @@ describe("spindle init", () => {
         const path = yield* Path.Path
         const parent = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-init-" })
         const dir = path.join(parent, "refund-helper")
-        const runtime = path.resolve(yield* path.fromFileUrl(new URL("../../", import.meta.url)))
 
         const init = yield* cli(parent, ["init", dir, "--provider", "openai-compatible", "--model", "gpt-4.1-nano"])
         expect(init.code, init.text).toBe(0)
         expect(init.text).toContain("OPENAI_BASE_URL and OPENAI_API_KEY")
 
-        // Link workspace dependencies so validate and run resolve spindle-runtime and @standardagents/spec offline.
-        const nodeModules = path.join(dir, "node_modules")
-        yield* fs.makeDirectory(nodeModules, { recursive: true })
-        yield* fs.symlink(path.join(runtime, "node_modules/@standardagents"), path.join(nodeModules, "@standardagents"))
-        yield* fs.symlink(path.join(runtime, "node_modules/zod"), path.join(nodeModules, "zod"))
-        yield* fs.symlink(runtime, path.join(nodeModules, "spindle-runtime"))
+        yield* linkDependencies(dir)
 
         const modelSource = yield* fs.readFileString(path.join(dir, "agents/models/default.ts"))
         expect(modelSource).toContain("openaiCompatible")
@@ -63,15 +85,13 @@ describe("spindle init", () => {
         const ran = yield* cli(dir, [
           "run",
           "refund_helper",
-          "--dir",
-          dir,
           "--script",
           path.join(dir, "scripts/sample.json"),
           "-m",
           "Save status as ready",
         ])
         expect(ran.code, ran.text).toBe(0)
-        expect(ran.text).toContain("Saved status as ready.")
+        expect(ran.out).toContain("Saved status as ready.")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
   )
