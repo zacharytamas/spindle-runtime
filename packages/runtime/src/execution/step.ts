@@ -75,6 +75,9 @@ export interface SideScope extends ToolScope<PromptSideValue> {
   readonly streamed: CallContext["streamed"]
 }
 
+export const DEFAULT_TURN_CAP = 1000
+export const DEFAULT_STEP_CAP = 1000
+
 export interface ThreadScope {
   readonly promptCallback?: import("#runtime/execution/callback.ts").Callback
   // Decision D7 and fix rule F1: the composition refusal that ends this nested prompt, wherever it surfaced.
@@ -96,6 +99,7 @@ export interface ThreadScope {
   readonly delivery: WriteContext
   readonly counter: { step: number; inFlight: number }
   readonly stepCap: number
+  readonly turnCap: number
   readonly modelCalls: ModelCall[]
   readonly pending: Fiber.Fiber<void>[]
   readonly redact: (text: string) => string
@@ -316,7 +320,6 @@ const afterStep = Effect.fnUntraced(function* (
   thread: ThreadScope,
   step: Exclude<Effect.Success<ReturnType<typeof promptStep>>, undefined | string>,
   sideSteps: number,
-  options: ExecutionOptions,
 ) {
   const { run, sides, stepCap } = thread
   const { calls, results, response } = step
@@ -347,7 +350,7 @@ const afterStep = Effect.fnUntraced(function* (
     thread.thread.id,
     side.view,
     sides.agent.value.maxSessionTurns,
-    options.turnCap ?? 1000,
+    thread.turnCap,
   )
   if (sessionEnd) {
     return sessionEnd
@@ -402,7 +405,7 @@ const promptTurn = Effect.fnUntraced(function* (
     if (!step) {
       return run.abortEnd
     }
-    const boundary = yield* afterStep(side, thread, step, steps, options)
+    const boundary = yield* afterStep(side, thread, step, steps)
     if (boundary) {
       return boundary
     }
@@ -413,7 +416,7 @@ const promptTurn = Effect.fnUntraced(function* (
       thread.thread.id,
       side.view,
       thread.sides.agent.value.maxSessionTurns,
-      options.turnCap ?? 1000,
+      thread.turnCap,
     )
     if (end) {
       return end
@@ -469,7 +472,7 @@ const takeTurn = Effect.fnUntraced(function* (
   }
   if (active.kind === "handler") {
     const side = yield* prepareHandler(thread, active, options)
-    return yield* handlerTurn(side, thread, reason === "force_turn", options.turnCap ?? 1000)
+    return yield* handlerTurn(side, thread, reason === "force_turn", thread.turnCap)
   }
   const scoped = { ...thread, secrets: promptSecrets(active, thread.secrets) }
   const side = yield* preparedSide(scoped, active, options)
@@ -661,7 +664,8 @@ export const prepareSteps = Effect.fnUntraced(function* (
 ) {
   const secrets = newSecrets(run.secrets)
   const log = stepLog(threadId, run, secrets, options)
-  const stepCap = options.stepCap ?? 1000
+  const stepCap = options.stepCap ?? DEFAULT_STEP_CAP
+  const turnCap = options.turnCap ?? DEFAULT_TURN_CAP
   const setup = yield* Effect.cached(
     Effect.gen(function* () {
       const executionStartSeq = (yield* (yield* MessageStore).latestMessageSeq(threadId)) + 1
@@ -687,6 +691,7 @@ export const prepareSteps = Effect.fnUntraced(function* (
         run,
         context: run.context,
         stepCap,
+        turnCap,
         ...log,
         deliveries,
         executionStartSeq,
