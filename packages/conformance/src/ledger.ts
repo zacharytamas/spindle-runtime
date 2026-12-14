@@ -145,7 +145,7 @@ export const checkLedger = (
   return problems
 }
 
-const REQUIREMENT_ID = /(?:specification|infrastructure):[a-z0-9_./-]+:[a-f0-9]{8}/gu
+const REQUIREMENT_ID = /(?:specification|infrastructure|distribution|getting-started):[a-z0-9_./-]+:[a-f0-9]{8}/gu
 const CITED_TEST = /`(?<citation>packages\/[^`\n]+\.test\.ts(?:\s+>\s+[^`\n]+)?)`/gu
 
 export const requirementIdsInText = (text: string): readonly string[] => {
@@ -162,6 +162,24 @@ export const citedTestsInText = (text: string): readonly string[] => {
     }
   }
   return [...new Set(found)]
+}
+
+const statusesForCitation = (
+  citation: string,
+  tests: ReadonlyMap<string, readonly string[]>,
+): readonly string[] | undefined => {
+  const exact = tests.get(citation)
+  if (exact !== undefined) {
+    return exact
+  }
+  const prefix = `${citation} > `
+  const underSuite: string[] = []
+  for (const [name, statuses] of tests) {
+    if (name.startsWith(prefix)) {
+      underSuite.push(...statuses)
+    }
+  }
+  return underSuite.length === 0 ? undefined : underSuite
 }
 
 export const checkDivergences = (
@@ -183,7 +201,7 @@ export const checkDivergences = (
       problems.push(`${file} is cited in DIVERGENCES.md but does not exist`)
     }
     if (tests !== undefined && citation.includes(" > ")) {
-      const statuses = tests.get(citation)
+      const statuses = statusesForCitation(citation, tests)
       if (statuses === undefined) {
         problems.push(`${citation} is cited in DIVERGENCES.md but does not exist in the Vitest report`)
       } else if (statuses.some((status) => status !== "passed")) {

@@ -187,12 +187,17 @@ describe("checkDivergences", () => {
   const dead =
     "packages/runtime/test/store/contract.test.ts > ThreadStore > messages > appendMessages returns the stored records and getMessage reads each one back"
 
-  it("collects unique specification and infrastructure requirement ids", () => {
+  it("collects unique requirement ids across every requirements.json namespace", () => {
     expect(
       requirementIdsInText(
-        "See `specification:hooks:de7e582d` and specification:hooks:de7e582d again, plus `infrastructure:runtime:aa3bc01f`.",
+        "See `specification:hooks:de7e582d` and specification:hooks:de7e582d again, plus `infrastructure:runtime:aa3bc01f`, `distribution:packaging:e20305eb`, and `getting-started:quickstart:abcd1234`.",
       ),
-    ).toStrictEqual(["specification:hooks:de7e582d", "infrastructure:runtime:aa3bc01f"])
+    ).toStrictEqual([
+      "specification:hooks:de7e582d",
+      "infrastructure:runtime:aa3bc01f",
+      "distribution:packaging:e20305eb",
+      "getting-started:quickstart:abcd1234",
+    ])
   })
 
   it("collects unique cited Vitest names", () => {
@@ -201,16 +206,23 @@ describe("checkDivergences", () => {
 
   it("accepts every cited id that requirements.json knows", () => {
     expect(
-      checkDivergences("`specification:hooks:de7e582d`", [
+      checkDivergences("`specification:hooks:de7e582d` and `distribution:packaging:e20305eb`", [
         "specification:hooks:de7e582d",
         "specification:tools:a403d2a5",
+        "distribution:packaging:e20305eb",
       ]),
     ).toStrictEqual([])
   })
 
   it("fails when DIVERGENCES.md cites an id absent from requirements.json", () => {
-    expect(checkDivergences("`specification:hooks:deadbeef`", ["specification:hooks:de7e582d"])).toStrictEqual([
+    expect(
+      checkDivergences("`specification:hooks:deadbeef` and `distribution:packaging:deadbeef`", [
+        "specification:hooks:de7e582d",
+        "distribution:packaging:e20305eb",
+      ]),
+    ).toStrictEqual([
       "specification:hooks:deadbeef is cited in DIVERGENCES.md but requirements.json does not contain it",
+      "distribution:packaging:deadbeef is cited in DIVERGENCES.md but requirements.json does not contain it",
     ])
   })
 
@@ -226,6 +238,20 @@ describe("checkDivergences", () => {
   it("fails when DIVERGENCES.md cites a Vitest name absent from the report", () => {
     expect(checkDivergences(`\`${dead}\``, [], new Map([[alive, ["passed"]]]), () => true)).toStrictEqual([
       `${dead} is cited in DIVERGENCES.md but does not exist in the Vitest report`,
+    ])
+  })
+
+  it("accepts a suite citation when every child assertion under it passed", () => {
+    const suite = "packages/runtime/test/server/routes.test.ts > thread routing"
+    const child = `${suite} > routes root index`
+    expect(checkDivergences(`\`${suite}\``, [], new Map([[child, ["passed"]]]), () => true)).toStrictEqual([])
+  })
+
+  it("fails a suite citation when a child assertion did not pass", () => {
+    const suite = "packages/runtime/test/server/routes.test.ts > thread routing"
+    const child = `${suite} > routes root index`
+    expect(checkDivergences(`\`${suite}\``, [], new Map([[child, ["failed"]]]), () => true)).toStrictEqual([
+      `${suite} is cited in DIVERGENCES.md but did not pass (failed)`,
     ])
   })
 })
