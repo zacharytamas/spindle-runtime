@@ -288,10 +288,12 @@ export const initCommand = Command.make(
       if (dir !== ".") {
         yield* Console.log(`  cd '${root.replaceAll("'", "'\\''")}'`)
       }
-      yield* Console.log("  pnpm install")
-      yield* Console.log("  spindle validate . --list")
-      yield* Console.log("  spindle types .")
-      yield* Console.log(`  spindle run ${agentName} --script scripts/sample.json -m "Save status as ready"`)
+      yield* Console.log("  npm install")
+      yield* Console.log("  npx spindle-runtime validate . --list")
+      yield* Console.log("  npx spindle-runtime types .")
+      yield* Console.log(
+        `  npx spindle-runtime run ${agentName} --script scripts/sample.json -m "Save status as ready"`,
+      )
       yield* Console.log(`  # For live runs, set ${preset.envHint} and omit --script`)
     }).pipe(commandErrors()),
 ).pipe(Command.withDescription("Scaffold a new Standard Agent Specification project"))
