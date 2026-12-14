@@ -1,8 +1,23 @@
 {
   "name": "spindle-runtime",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A self-hosted runtime for Standard Agent Specification 0.2.0",
+  "author": "zacharytamas",
   "license": "MIT",
+  "homepage": "https://github.com/zacharytamas/spindle-runtime#readme",
+  "bugs": "https://github.com/zacharytamas/spindle-runtime/issues",
+  "keywords": [
+    "standard-agents",
+    "agent-runtime",
+    "cli",
+    "sqlite",
+    "effect"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zacharytamas/spindle-runtime.git",
+    "directory": "packages/runtime"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.19.0"

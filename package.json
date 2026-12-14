@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "pnpm --filter spindle-runtime build",
+    "changeset": "changeset",
     "fallow": "DO_NOT_TRACK=1 FALLOW_TELEMETRY_DISABLED=1 FALLOW_UPDATE_CHECK=off fallow dead-code",
     "lint": "oxfmt --check && oxlint",
     "typecheck": "effect-tsgo tsc --noEmit -p tsconfig.json",
@@ -20,6 +21,7 @@
     "fix": "ultracite fix"
   },
   "devDependencies": {
+    "@changesets/cli": "3.1.0",
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
     "@types/bun": "1.4.5",

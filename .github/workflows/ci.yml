@@ -1,8 +1,7 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
 
 jobs:
@@ -33,6 +32,10 @@ jobs:
           while IFS= read -r -d '' file; do
             case "$file" in
               packages/conformance/fixtures/*|*.tsv|docs/plans/trail/reviews/*|docs/plans/media/*)
+                run=true
+                break
+                ;;
+              packages/runtime/README.md|.changeset/*.md)
                 run=true
                 break
                 ;;
@@ -81,7 +84,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.check }}
       - run: pnpm build
-      - run: ${{ matrix.platform }} packages/runtime/dist/cli/main.js --version | tee /dev/stderr | grep -q "platform ${{ matrix.platform }}"
+      - run: ${{ matrix.platform }} packages/runtime/dist/cli/main.js --version | grep -F "platform ${{ matrix.platform }}"
+
+      - name: Test the installed npm package
+        if: matrix.runtime == 'node 22.19.0'
+        run: |
+          archive=$(cd packages/runtime && npm pack --silent --pack-destination "$RUNNER_TEMP")
+          bash scripts/check-package.sh "$RUNNER_TEMP/$archive"
 
   fallow:
     name: dead code
