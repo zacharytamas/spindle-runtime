@@ -28,17 +28,15 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 - `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the runtime, as in `|bun|`.
 - `pnpm build` writes `packages/runtime/dist`. `node packages/runtime/dist/cli/main.js --version` prints the platform.
 
-## Trust boundary and review discipline
+## Making changes
 
-- **In-process code is trusted, bug-tolerant.** Definitions, tools, hooks, and handlers run in the runtime process. Handle crashes, timeouts, bad return shapes, expired handles, and normal-path secret redaction, but do not add defensive cloning or hostile-JS armor for throwing getters, proxies, or prototype tricks. Adversarial hardening belongs at external boundaries (HTTP/WS in M4–M5, `runCode` in M6). See `docs/design/user-code-at-the-edge.md`.
+- **In-process code is trusted, bug-tolerant.** Definitions, tools, hooks, and handlers run in the runtime process. Handle crashes, timeouts, bad return shapes, expired handles, and normal-path secret redaction, but do not add defensive cloning or hostile-JS armor for throwing getters, proxies, or prototype tricks. Adversarial hardening belongs at external boundaries (HTTP, WebSockets, and `runCode`). See `docs/design/user-code-at-the-edge.md`.
 - **Keep hotspots from growing.** Do not add new responsibilities to `packages/runtime/src/execution/thread-state.ts` or `packages/runtime/src/execution/assemble.ts`; place new feature logic in dedicated modules under `packages/runtime/src/execution/` and keep wiring thin.
-- **Follow Rule 4 on reviews and bots.** Before opening a pull request, run local Audit 1, complete Fix Round 1, and self-audit every diff written during Fix Round 1 so automated bots review clean code. After a PR is open, batch automated bot comments (Codex, Copilot, Cursor Bugbot) into Fix Round 1 or Fix Round 2, self-auditing every fix commit before push. After two fix rounds, hand the pull request to the operator instead of chasing sequential bot commits unless a finding is a normal-path secret leak or data loss.
-- **Check five invariant classes on every build and fix round.** Before declaring an implementation or fix round ready, audit changed code against the five patterns behind late review findings:
-  1. *State, counter, timer, and lock conservation*: keep allocations, slots, locks, and timers balanced across errors, timeouts, interruption, and retries (never consume capacity on a dropped operation or cancel a hard-kill timer during a soft settle).
-  2. *Await, yield, and dual-channel ordering*: inspect interleavings across `await`, `yield*`, locks, and concurrent signal/callback listeners; never trust pre-yield state after resuming or assume termination-channel arrival order.
-  3. *Edge JS/TS encodings and fallback diagnostics*: check `__proto__` own-property preservation, UTF-16/astral offsets, byte-offset vs. whole-buffer `TypedArray` views, source-map gaps, and native-vs-synthetic error classification.
-  4. *At-budget scale behavior*: ensure valid inputs near configured caps avoid spread stack overflows (`fn(...arr)`), repeated `.shift()` O(N^2) loops, or quadratic accumulators.
-  5. *Secondary boundaries and failure propagation*: check dynamic imports, re-export aliases, disposal/inspection traps, and late-registered listeners so secondary paths preserve diagnostics and surface failures.
+- **Follow nearby examples.** Read a similar implementation and its tests first. Keep the change local. Explain a new pattern when the existing one cannot express the behavior.
+- **Check the change.** Run focused tests while working and read the final diff. Use the full Node and Bun checks for changes that span the runtime. For documentation alone, verify the claims and links you changed.
+- **Match review depth to risk.** Self-review is usually enough. Seek an independent review when a change puts data, isolation, or correctness at risk and a specific question remains. Batch useful feedback and recheck what changed.
+- **Check relevant failure modes.** For concurrent work, check resource cleanup, cancellation, and ordering across waits. For data boundaries, check encoding, configured limits, and error propagation through alternate paths. Keep per-step work independent of thread length where the operation permits it.
+- **Resolve material findings.** Fix incorrect behavior, data loss, secret exposure, broken durability or isolation, and unsupported conformance claims before merging. Record actionable deferred work in [open work](docs/follow-ups.md) with the scenario and what would settle it. Keep raw review logs local.
 
 ## Keep the ledger true
 

@@ -6,7 +6,6 @@ import type { Child } from "#runtime/test/cli/processes.ts"
 
 // The chat tests run the real command in a child process, type into its standard input, and read what it prints.
 // A test orders events with the gate files of the queue fixture and with the lines the command has printed so far.
-// docs/plans/briefs/m1-7.md holds the output contract that the lines below repeat.
 const source = (relative: string) => new URL(relative, import.meta.url).pathname
 const terminal = source("./terminal.py")
 const fixtures = source("../../../conformance/fixtures")
