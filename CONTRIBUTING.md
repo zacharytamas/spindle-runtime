@@ -1,0 +1,37 @@
+# Contributing to Spindle
+
+Run `pnpm install --frozen-lockfile` and `pnpm check` from the repository root. For runtime changes, also run `bun --bun run check`.
+
+## Describe a release
+
+Run `pnpm changeset` when a change affects users of the CLI or library. Select `spindle-runtime`, choose a version bump, and describe what users can do after the change. Include migration steps for breaking changes. Commit the generated Markdown file with the change.
+
+Skip the changeset for internal refactors, tests, and documentation that leave runtime behavior unchanged. The workspace root and conformance package stay private.
+
+## Test the npm package
+
+From the repository root, build a tarball and test it outside the workspace.
+
+```sh
+out=$(mktemp -d)
+archive=$(cd packages/runtime && npm pack --silent --pack-destination "$out")
+bash scripts/check-package.sh "$out/$archive"
+```
+
+The check installs the tarball, imports the library, checks both CLI platforms, and runs a generated project without a model key.
+
+## Publish the first release
+
+1. In GitHub Actions settings, allow GitHub Actions to create pull requests. Leave the repository variable `NPM_PUBLISH_ENABLED` unset.
+2. Merge the release setup and wait for the Release workflow on `main`. Check the commit and download its `changeset-pack-*` artifact. Extract it and open the directory containing `publish-plan.json`.
+3. Check that the plan lists only `spindle-runtime@0.1.0` with public access and the `latest` tag. Run `npm publish --dry-run --json ./packages/spindle-runtime-0.1.0.tgz` and review the files.
+4. Sign in with `npm login`. Run `npm publish --access public ./packages/spindle-runtime-0.1.0.tgz` and complete the two-factor prompt.
+5. Verify `npm view spindle-runtime@0.1.0 version dist.integrity` against the dry run. Create the GitHub release at the tested commit with tag `spindle-runtime@0.1.0` and the [changelog](packages/runtime/CHANGELOG.md) entry.
+
+## Automate later releases
+
+Changesets opens or updates the **Version Packages** PR after CI passes on `main`. If GitHub prompts you, select **Approve workflows to run** on that PR. Review the version and changelog before merging.
+
+When the next release PR is ready, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, owner `zacharytamas`, repository `spindle-runtime`, and workflow `release.yml`. Allow direct publishing. Set the GitHub Actions repository variable `NPM_PUBLISH_ENABLED` to `true`. Complete the first automated publish within two days of configuring trust.
+
+After the merge, the Release workflow runs CI, tests the packed artifact, and publishes it with npm provenance for a public repository. Changesets creates the tag and GitHub release. Clear the variable to pause future publishes. While enabled, any push to `main` can publish an unpublished version when no changesets remain.
