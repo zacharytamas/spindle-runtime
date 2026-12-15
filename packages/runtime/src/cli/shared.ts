@@ -40,6 +40,7 @@ import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
 import { loadRoutes } from "#runtime/providers/routes.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
+import type { PublicationTarget } from "#runtime/registry/load-packages.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { ThreadTerminated } from "#runtime/store/model.ts"
@@ -267,11 +268,15 @@ export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
   Flag.withDefault(30),
 )
 
-export const commandRegistry = (root: string, seconds: number) =>
+export const commandRegistry = (root: string, seconds: number, publicationTarget?: PublicationTarget) =>
   Layer.effect(
     Registry,
     Effect.flatMap(loadRoutes, (routes) =>
-      isolateDefinitionLoads(seconds, Effect.provide(Registry, Registry.layer(root, routes)), describeCause),
+      isolateDefinitionLoads(
+        seconds,
+        Effect.provide(Registry, Registry.layer(root, routes, publicationTarget)),
+        describeCause,
+      ),
     ).pipe(
       Effect.map(({ value, faults }) => ({
         ...value,

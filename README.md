@@ -109,6 +109,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | --- | --- |
 | `init [dir]` | Scaffold a new project with `package.json`, `tsconfig.json`, a model, a tool, a prompt, an agent, and a sample script. |
 | `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. Add `--routes` to inspect provider connections. |
+| `validate --package [path]` | Check a built agent package directory or an npm tarball before publication. |
 | `types [dir]` | Generate `.agents/types.d.ts` or select a path relative to the working directory with `--out`. |
 | `run <agent>` | Start a thread with `-m`. Use `--provider-options` for a JSON object or repeat `--provider-option KEY=JSON`. |
 | `chat <agent>` | Chat interactively or resume with `--thread` and `--db`. Pipe long input to avoid terminal line limits. |
@@ -118,6 +119,18 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `key add`, `key revoke` | Manage server API keys by name. |
 | `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner, or shared library. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
+
+### Check an agent package before publication
+
+Build your [agent package](https://standardagentspec.org/0.2.0/distribution/packaging/) first. From the package directory, run `spindle validate --package --list` to see which definitions Spindle can load after installation. To check an existing archive in CI, run `spindle validate --package ./standardagent-demo-1.0.0.tgz --json`. Validation errors cause a nonzero exit.
+
+For a directory, Spindle runs `npm pack`. Spindle installs the archive in a temporary project and checks the installed package. This catches missing files that local imports can hide. npm must be on your PATH and may need network access to fetch dependencies.
+
+Bundle required local dependencies in the archive or replace their paths with published versions. Spindle checks the archive for local dependencies of bundled packages, too. Required peers must use portable references. Peers marked optional in `peerDependenciesMeta` are exempt.
+
+The target package must declare `standardagent.entryAgents` in `package.json`. Its names must match `__meta.entryAgents`. A mismatch fails `--package` validation and remains a warning during ordinary project validation.
+
+Spindle disables npm lifecycle scripts during packing and installation. It uses `/usr/bin/true` as the npm script shell because some npm versions run `prepare` even with `--ignore-scripts`. Validation still imports the package and runs its definition loaders. Check only packages you trust. A successful check does not guarantee that every agent behavior is portable across runtimes.
 
 ### Check generated types
 

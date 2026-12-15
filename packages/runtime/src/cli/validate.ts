@@ -1,8 +1,9 @@
-import { Console, Effect, Path } from "effect"
+import { Console, Effect, Path, Result } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { routeReport } from "#runtime/cli/route-report.ts"
 import type { RouteRow } from "#runtime/cli/route-report.ts"
 import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "#runtime/cli/shared.ts"
+import { preparePackage } from "#runtime/cli/validate-package.ts"
 import { issue as makeIssue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
 import type { Definition, Issue } from "#runtime/registry/definition.ts"
 import { counts, validate } from "#runtime/registry/validate.ts"
@@ -88,7 +89,9 @@ export const validateCommand = Command.make(
   {
     loadTimeout: loadTimeoutFlag,
     dir: Argument.String("dir").pipe(
-      Argument.withDescription("The project directory that holds agents/"),
+      Argument.withDescription(
+        "The project directory that holds agents/, or with --package a package directory or .tgz",
+      ),
       Argument.withDefault("."),
     ),
     json: Flag.Boolean("json").pipe(Flag.withDescription("Print the issues as JSON"), Flag.withDefault(false)),
@@ -100,17 +103,34 @@ export const validateCommand = Command.make(
       Flag.withDescription("Print every definition by kind and qualified name"),
       Flag.withDefault(false),
     ),
+    package: Flag.Boolean("package").pipe(
+      Flag.withDescription(
+        "Pack the directory, or take the .tgz, install it in a clean project, and validate it there",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  ({ dir, json, list, routes, loadTimeout }) =>
+  ({ dir, json, list, routes, loadTimeout, package: packaged }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path
-      const load = Effect.gen(function* () {
+      const inspect = Effect.gen(function* () {
         const validation = yield* validate
         const report =
           routes && !someIndex(validation.issues, (item) => item.severity === "error") ? yield* routeReport : undefined
         return { validation, report }
+      })
+      const load = Effect.gen(function* () {
+        if (!packaged) {
+          return yield* inspect.pipe(Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)))
+        }
+        const prepared = yield* Effect.result(preparePackage(dir))
+        if (Result.isFailure(prepared)) {
+          return { validation: { definitions: [], issues: [prepared.failure] }, report: undefined }
+        }
+        const { root, publicationTarget } = prepared.success
+        return yield* inspect.pipe(Effect.provide(commandRegistry(root, loadTimeout, publicationTarget)))
       }).pipe(
-        Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)),
+        Effect.scoped,
         Effect.catchIf(
           () => json,
           (message) =>
