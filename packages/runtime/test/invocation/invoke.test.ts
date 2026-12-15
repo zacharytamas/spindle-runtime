@@ -18,7 +18,7 @@ const hostFor = Effect.fnUntraced(function* (setup: Setup, completion: "session"
   const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
   return {
     alias: "ask",
-    tool: { agent: "assistant", project: path.resolve("memory"), completion },
+    tool: { agent: "assistant", project: path.resolve("memory"), input: "message" as const, completion },
     registry: registryOf(project(setup)),
     workspace: yield* resolveWorkspace(dir),
     deadline: (yield* Clock.monotonicTimeNanos) + 10_000_000_000n,
@@ -129,6 +129,8 @@ describe("invoke a registered agent", () => {
     Effect.gen(function* () {
       const provider = new ScriptedProvider([{ reject: new ProviderError("private failure", "auth_error") }])
       const host = yield* hostFor({ provider }, "reply")
+      const structured = { ...host, tool: { ...host.tool, input: "structured" as const } }
+      expect(yield* invoke(structured, input)).toMatchObject({ ok: false, code: "invalid_config" })
       for (const payload of [null, {}, { message: "  " }, { message: 1 }, { ...input, workspace: "elsewhere" }]) {
         expect(yield* invoke(host, payload)).toMatchObject({ ok: false, code: "invalid_input" })
       }

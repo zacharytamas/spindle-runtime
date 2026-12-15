@@ -251,12 +251,14 @@ describe("operator tool registrations", () => {
         `${VALID}
 ${TOOL}
 config_id = "acme.expert"
+input = "message"
 
 [tools."ask.more"]
 project = "/opt/other"
 agent = "helpers/expert"
 config_id = "acme.expert"
 description = "Check an API"
+input = "structured"
 completion = "reply"`,
       )
       assert(result._tag === "Success")
@@ -266,6 +268,7 @@ completion = "reply"`,
         project: "/opt/agents/Package Expert",
         agent: "package_api_expert",
         configId: "acme.expert",
+        input: "message",
         completion: "session",
       })
       expect(tools.get("ask.more")).toStrictEqual({
@@ -273,6 +276,7 @@ completion = "reply"`,
         agent: "helpers/expert",
         configId: "acme.expert",
         description: "Check an API",
+        input: "structured",
         completion: "reply",
       })
     }),
@@ -286,6 +290,7 @@ completion = "reply"`,
       expect(result.success.tools.get("ask")).toStrictEqual({
         project: "/opt/agents/Package Expert",
         agent: "package_api_expert",
+        input: "message",
         completion: "session",
       })
     }),
@@ -308,6 +313,7 @@ completion = "reply"`,
     ["a blank agent", TOOL.replace("package_api_expert", " "), /agent must be/u],
     ["a blank description", `${TOOL}\ndescription = " "`, /description must be/u],
     ["a malformed ID", `${TOOL}\nconfig_id = 42`, /config_id must be/u],
+    ["an unknown input mode", `${TOOL}\ninput = "sk-hidden"`, /input must be/u],
     ["an unknown completion", `${TOOL}\ncompletion = "sk-hidden"`, /completion must be/u],
     ["an unknown field", `${TOOL}\napi_key = "sk-hidden"`, /unknown field "api_key"/u],
   ] as const)("rejects %s without echoing registration values", ([, text, pattern]) =>

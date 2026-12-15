@@ -241,7 +241,7 @@ const isLoadedHandler = (definition: Loaded<unknown, "handler">): definition is 
   isHandler(definition.value) && Predicate.isFunction(definition.value.execute)
 
 const resolveRaw = <K extends Kind>(
-  registry: Registry["Service"],
+  registry: Pick<Registry["Service"], "resolve">,
   kind: K,
   name: string,
   from: Definition | undefined,
@@ -258,13 +258,22 @@ export const lookupRaw = Effect.fn("lookupRaw")(function* <K extends Kind>(
   return resolveRaw(yield* Registry, kind, name, from)
 })
 
+export const resolveLoaded = <K extends Kind>(
+  registry: Pick<Registry["Service"], "resolve">,
+  kind: K,
+  name: string,
+  from: Definition | undefined,
+) => {
+  const found = resolveRaw(registry, kind, name, from)
+  return found !== undefined && isLoaded(found, kind) ? found : undefined
+}
+
 export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   kind: K,
   name: string,
   from: Definition | undefined,
 ): Effect.fn.Return<Loaded<Values[K], K> | undefined, never, Registry> {
-  const found = resolveRaw(yield* Registry, kind, name, from)
-  return found !== undefined && isLoaded(found, kind) ? found : undefined
+  return resolveLoaded(yield* Registry, kind, name, from)
 })
 
 export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {

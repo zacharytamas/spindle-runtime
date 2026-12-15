@@ -20,6 +20,7 @@ const fixture = Effect.gen(function* () {
   const plain = {
     agent: "assistant",
     project: path.resolve("memory"),
+    input: "message",
     completion: "session",
   } satisfies ToolRegistration
   const tool = { ...plain, configId: "acme.expert" }
