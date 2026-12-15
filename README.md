@@ -1,4 +1,9 @@
-# Spindle
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spindle-dark.svg">
+    <img src="docs/assets/spindle.svg" alt="Spindle" width="320">
+  </picture>
+</h1>
 
 Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
 
