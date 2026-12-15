@@ -13,6 +13,7 @@ export const probe = source("../../scripts/queue-probe.ts")
 export const storeProbe = source("../../scripts/store-probe.ts")
 const fixture = source("../../../conformance/fixtures/queue")
 const shiftClock = source("../../../conformance/fixtures/queue/shift-clock.mjs")
+export const shortBusy = source("../../../conformance/fixtures/queue/short-busy.mjs")
 
 export const queueFixtureArgs = ["--dir", fixture]
 
@@ -26,9 +27,11 @@ export interface Child {
 }
 
 export interface SpawnOptions {
-  readonly preload?: string
+  readonly preload?: string | readonly string[]
   // Moves the wall clock of the process by this many milliseconds.
   readonly clockShiftMs?: number
+  // Shortens SQLite's default 5s busy_timeout in lock-contention tests.
+  readonly busyTimeoutMs?: number
   // Overrides the environment the command gets, SPINDLE_GATE_DIR included, and its working directory.
   readonly env?: Record<string, string>
   readonly cwd?: string
@@ -70,20 +73,34 @@ export const startCommand = (
     } satisfies Pick<Child, "pid" | "exit" | "signal">
   })
 
+const preloadArgs = (preload: SpawnOptions["preload"]) => {
+  if (preload === undefined) {
+    return []
+  }
+  const files = typeof preload === "string" ? [preload] : preload
+  return files.flatMap((file) => ["--import", file])
+}
+
 export const spawn = (gate: string, script: string, args: readonly string[], options: SpawnOptions = {}) =>
   Effect.gen(function* () {
     const shifted = options.clockShiftMs !== undefined
+    const short = options.busyTimeoutMs !== undefined
     const words = [
       platformName,
       ...(shifted ? ["--import", shiftClock] : []),
-      ...(options.preload ? ["--import", options.preload] : []),
+      ...(short ? ["--import", shortBusy] : []),
+      ...preloadArgs(options.preload),
       "--conditions=spindle-source",
       script,
       ...args,
     ]
     const output: { out: string[]; err: string[] } = { out: [], err: [] }
     const child = yield* startCommand(gate, words, (channel, text) => collectLines(text, output[channel]), {
-      env: { ...(shifted && { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) }), ...options.env },
+      env: {
+        ...(shifted && { SPINDLE_CLOCK_SHIFT_MS: String(options.clockShiftMs) }),
+        ...(short && { SPINDLE_BUSY_TIMEOUT_MS: String(options.busyTimeoutMs) }),
+        ...options.env,
+      },
       ...(options.cwd && { cwd: options.cwd }),
     })
     return { ...child, ...output } satisfies Child

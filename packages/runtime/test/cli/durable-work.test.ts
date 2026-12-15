@@ -246,15 +246,11 @@ describe("first Ctrl-C under a held write lock", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
-        const run = yield* spindle(gate, [
-          "run",
-          "assistant",
-          "-m",
-          call("hold", { name: "locked" }),
-          ...queueFixtureArgs,
-          "--db",
-          db,
-        ])
+        const run = yield* spindle(
+          gate,
+          ["run", "assistant", "-m", call("hold", { name: "locked" }), ...queueFixtureArgs, "--db", db],
+          { busyTimeoutMs: 200 },
+        )
         const id = yield* threadIn(run)
         yield* until("the tool to enter", exists(at("tool-entered-locked")))
         const first = yield* Effect.gen(function* () {
