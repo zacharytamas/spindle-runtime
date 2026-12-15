@@ -664,6 +664,8 @@ const webSearch = defineTool({
   },
 })
 
+export const anthropicTools = () => ({ web_search: webSearch })
+
 const MAX_MODEL_PAGES = 1000
 
 // The model list is paged. Each page names the last model on it, after which the next page starts. Guard against
@@ -729,7 +731,7 @@ const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface 
     },
     supportsModel: (modelId) => typeof modelId === "string" && /^claude-/iu.test(modelId),
     getIcon: () => ICON,
-    getTools: () => ({ web_search: webSearch }),
+    getTools: anthropicTools,
     getModels,
     getModelsPage: async (query) => modelsPage(getModels, query),
     inspectRequest: async (request) => inspection(endpoint(request), "/messages", requestBody(request, false)),

@@ -78,6 +78,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     ["incompatible", "does not support JSON mode"],
     ["absent", "TEAM_KEY"],
     ["tool-less", "no tools"],
+    ["limited to a hidden child", "no tools"],
     ["missing a named tool", "lists tool web_search"],
   ] as const) {
     it.effect(`checks a missing routed key before handoff when the fallback is ${fallback}`, () => {
@@ -89,7 +90,11 @@ describe("Agent handoff tools (M2b-4)", () => {
       const backup = new ScriptedProvider([{ text: reply }])
       const viable = problem === undefined
       const namedTool = fallback === "missing a named tool"
-      const requiresTool = fallback === "tool-less" || namedTool
+      const hidden = fallback === "limited to a hidden child"
+      const requiresTool = fallback === "tool-less" || namedTool || hidden
+      const recipient = hidden
+        ? defineAgent({ ...target, sideA: { prompt: "worker", subagents: [{ agent: "assistant", hidden: true }] } })
+        : target
       const capabilities = { supportsJsonMode: true }
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -109,7 +114,7 @@ describe("Agent handoff tools (M2b-4)", () => {
             {
               provider,
               model: { capabilities },
-              agents: [target],
+              agents: [recipient],
               prompt: { tools: ["target"] },
               prompts: [
                 {
@@ -140,6 +145,60 @@ describe("Agent handoff tools (M2b-4)", () => {
           ),
         ),
       )
+    })
+  }
+
+  for (const source of ["prompt", "model"] as const) {
+    it.effect(`rejects an Anthropic fallback when the ${source} names an unavailable provider tool`, () => {
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "transfer", name: "target", arguments: {} }] },
+        { text: "still here" },
+      ])
+      const layer = makeLayer(
+        {
+          provider,
+          agents: [target],
+          prompt: { tools: ["target"] },
+          prompts: [
+            {
+              ...worker,
+              model: "primary",
+              toolChoice: "required",
+              tools: source === "prompt" ? ["lookup"] : [],
+            },
+          ],
+          models: [
+            defineModel({
+              name: "primary",
+              model: "first",
+              provider: openaiCompatible,
+              providerTools: ["lookup"],
+              fallbacks: ["backup"],
+            }),
+            defineModel({
+              name: "backup",
+              model: "claude-test",
+              provider: anthropic,
+              providerTools: source === "model" ? ["lookup"] : [],
+            }),
+          ],
+        },
+        {
+          instanceEnv: { ANTHROPIC_API_KEY: "fixture-key" },
+          routes: [{ provider: "openai_compatible", model: "first", via: "team", apiKeyEnv: "TEAM_KEY" }],
+        },
+      )
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "transfer", { retries: 0 })
+        expect((yield* (yield* ThreadStore).getThread(id)).agentId).toBe("assistant")
+        const { messages } = yield* storedMessages(id)
+        expect(messages.find((m) => m.tool_call_id === "transfer")).toMatchObject({
+          tool_status: "error",
+          content: expect.stringContaining("lookup"),
+        })
+        expect(messages.at(-1)?.content).toBe("still here")
+      }).pipe(Effect.provide(layer))
     })
   }
 

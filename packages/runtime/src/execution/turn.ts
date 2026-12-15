@@ -20,7 +20,7 @@ import { pastSpan } from "#runtime/execution/abort-link.ts"
 import { namespaceOf } from "#runtime/registry/definition.ts"
 import type { Definition, Kind } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { describeCause } from "#runtime/untrusted.ts"
+import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
 export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
 
@@ -467,7 +467,7 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
 export const requiredToolsProblem = (turn: PromptSideValue, candidate?: PromptSideValue["model"]) =>
   turn.prompt.value.toolChoice === "required" &&
   turn.tools.size === 0 &&
-  relationshipsOf(turn.config).length === 0 &&
+  !someIndex(relationshipsOf(turn.config), ({ declared }) => candidate === undefined || declared.hidden !== true) &&
   !turn.providerToolEntries?.length &&
   !(candidate ?? turn.model).value.providerTools?.length &&
   (candidate !== undefined || !turn.model.value.fallbacks?.length)

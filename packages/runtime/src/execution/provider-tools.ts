@@ -5,6 +5,7 @@ import type { Secrets } from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import { SetupError, undefinedToolMessage } from "#runtime/execution/turn.ts"
 import type { PromptSideValue } from "#runtime/execution/turn.ts"
+import { anthropicTools } from "#runtime/providers/anthropic.ts"
 import { builtinName } from "#runtime/providers/connection.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -90,20 +91,32 @@ const providerTool = Effect.fnUntraced(function* (
   } satisfies ProviderTool
 })
 
-// Only the recipient can build its providers. Reject an undeclared prompt tool here only when
-// we know the provider cannot discover it at request time.
+// Only the recipient can build its providers. Check fixed catalogs and providers without
+// discovery here, leaving dynamic catalogs to resolveProviderTools.
 export const handoffToolProblem = (
   turn: PromptSideValue,
   model: PromptSideValue["model"],
   override: LLMProviderInterface | undefined,
 ) => {
-  const missing = turn.providerToolEntries?.find(({ name }) => !model.value.providerTools?.includes(name))
-  if (!missing) {
+  const declared = model.value.providerTools ?? []
+  const entries = turn.providerToolEntries ?? []
+  const provider = override ? undefined : builtinName(model.value.provider)
+  if (provider === "anthropic") {
+    const catalog = anthropicTools()
+    const name =
+      declared.find((tool) => !Object.hasOwn(catalog, tool)) ??
+      entries.find((entry) => !Object.hasOwn(catalog, entry.name))?.name
+    return name === undefined
+      ? undefined
+      : new SetupError({
+          message: `Provider ${provider} does not offer tool ${name} for model ${model.qualifiedName}`,
+        })
+  }
+  if (override?.getTools || (!override && !provider)) {
     return undefined
   }
-  const provider = builtinName(model.value.provider)
-  const declaredOnly = override ? !override.getTools : provider === "openai_compatible" || provider === "openrouter"
-  return declaredOnly ? new SetupError({ message: undefinedToolMessage(turn.prompt, missing.name) }) : undefined
+  const missing = entries.find(({ name }) => !declared.includes(name))
+  return missing ? new SetupError({ message: undefinedToolMessage(turn.prompt, missing.name) }) : undefined
 }
 
 const catalogOf = (turn: PromptSideValue, provider: LLMProviderInterface) => {
