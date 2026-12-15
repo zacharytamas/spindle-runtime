@@ -13,6 +13,7 @@ import type * as NodePlatform from "#runtime/platform/node.ts"
 export interface Platform {
   readonly isolateDefinitionLoads: typeof import("#runtime/platform/definition-load.ts").isolateDefinitionLoads
   readonly readDefinition: typeof import("#runtime/platform/definition-load.ts").readDefinition
+  readonly readRegularFile: typeof import("#runtime/platform/regular-file.ts").readRegularFile
   readonly isMain: (meta: ImportMeta) => boolean
   readonly openChatTerminal: typeof import("#runtime/platform/chat-terminal.ts").openChatTerminal
   readonly platformName: "node" | "bun"
