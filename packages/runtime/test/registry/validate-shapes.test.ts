@@ -147,6 +147,23 @@ describe("validate shapes", () => {
     )
   }
 
+  it.effect("keeps an entry agent mismatch in a dependency at warning severity during publication", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const root = yield* fs.makeTempDirectoryScoped()
+      yield* fs.makeDirectory(path.join(root, "agents"))
+      yield* fs.copy(yield* fixture("invalid/entry-agents-disagree/agents/packed"), path.join(root, "node_modules"))
+      const target = path.join(root, "node_modules", "standardagent-reordered")
+      const { issues } = yield* validate.pipe(
+        Effect.provide(Registry.layer(root, undefined, { directory: target, bundled: new Set() })),
+      )
+      expect(located(issues)).toStrictEqual([
+        "node_modules/standardagent-disagree/package.json:standardagent.entryAgents warning",
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   // packaging.md:168, 180, and 199-200 give package.json and __meta each a list of the callable entry agents. No
   // sentence makes a disagreement an error, so the test asks only that it be reported at the field and leaves the
   // severity to the build. Neighbor: the same two agents in another order, which declares the same set.

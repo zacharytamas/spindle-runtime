@@ -4,6 +4,7 @@ import { Command } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { PlatformLive, platformName } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
+import { packageArchive } from "#runtime/cli/validate-package.ts"
 import { spindle as startSpindle } from "#runtime/test/cli/processes.ts"
 import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
@@ -69,6 +70,17 @@ const multilineLoader = Effect.gen(function* () {
   )
   return root
 })
+
+// A copy of a fixture package whose package.json the edit rewrites.
+const editedPackage = (fixture: string, edit: (manifest: Record<string, unknown>) => Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const dir = yield* copyFixture(fixture)
+    const file = path.join(dir, "package.json")
+    yield* fs.writeFileString(file, JSON.stringify(edit(JSON.parse(yield* fs.readFileString(file)))))
+    return dir
+  })
 
 describe("spindle validate", () => {
   it.live("inspects XDG routes without reading project overrides or printing credentials", () =>
@@ -358,5 +370,243 @@ via = "direct"`,
         "model   packed-b/fast        packed-b  fast        internal",
       ])
     }),
+  )
+
+  it.effect("validates a scoped package directory as npm installs it with --package", () =>
+    Effect.gen(function* () {
+      const { exit, lines } = yield* run("--package", "--list", "@scoped-pkg")
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(lines).toStrictEqual([
+        "KIND    QUALIFIED NAME     PACKAGE     NAME    VISIBILITY",
+        "agent   @scope/pkg/agent   @scope/pkg  agent   entry",
+        "prompt  @scope/pkg/agent   @scope/pkg  agent   internal",
+        "tool    @scope/pkg/lookup  @scope/pkg  lookup  internal",
+        "model   @scope/pkg/fast    @scope/pkg  fast    internal",
+        "package_name_prefix warning node_modules/@scope/pkg/package.json @scope/pkg should have a name that starts with standardagent-",
+        "agents 1, prompts 1, tools 1, models 1, hooks 0, handlers 0, effects 0",
+        "0 errors, 1 warning",
+      ])
+    }),
+  )
+
+  it.effect("validates a package tarball with --package", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const fixtures = yield* path.fromFileUrl(new URL("../../../conformance/fixtures/", import.meta.url))
+      const { tarball } = yield* packageArchive(path.join(fixtures, "packed-a"))
+      const { exit, lines } = yield* run("--package", "--json", tarball)
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({ code: "package_name_prefix", file: "node_modules/packed-a/package.json" }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("reports an entry that the package files leave out of the tarball with --package", () =>
+    Effect.gen(function* () {
+      const dir = yield* editedPackage("scoped-pkg", ({ main: _, ...manifest }) => ({
+        ...manifest,
+        exports: "./index.js",
+        files: ["README.md"],
+      }))
+      const { exit, lines } = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({
+          code: "package_invalid",
+          file: "node_modules/@scope/pkg/package.json",
+          message: "@scope/pkg names the entry ./index.js, which does not exist",
+        }),
+        expect.objectContaining({ code: "package_name_prefix" }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("skips lifecycle scripts when packing and installing a directory", () =>
+    Effect.gen(function* () {
+      const dir = yield* editedPackage("scoped-pkg", (manifest) => ({
+        ...manifest,
+        scripts: { prepare: "exit 37", prepack: "exit 38", postinstall: "exit 39" },
+      }))
+      const { exit, lines } = yield* run("--package", "--list", dir)
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(lines.join("\n")).toContain("@scope/pkg/agent")
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("finds the installed target even when npm defaults to save-dev", () =>
+    Effect.gen(function* () {
+      const dir = yield* copyFixture("scoped-pkg")
+      const child = yield* startSpindle(dir, ["validate", "--package", "--list", dir], {
+        env: { npm_config_save_dev: "true" },
+      })
+      expect(yield* child.exit).toBe(0)
+      expect(child.out.join("\n")).toContain("@scope/pkg/agent")
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("keeps the package out of the configured global npm prefix", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const prefix = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-global-" })
+      const dir = yield* copyFixture("scoped-pkg")
+      const child = yield* startSpindle(dir, ["validate", "--package", dir], {
+        env: { npm_config_global: "true", npm_config_location: "global", npm_config_prefix: prefix },
+      })
+      const code = yield* child.exit
+      expect(yield* fs.readDirectory(prefix)).toStrictEqual([])
+      expect(code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("rejects a local tarball dependency until its contents are bundled", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dependency = yield* copyFixture("scoped-pkg")
+      const { tarball: archive } = yield* packageArchive(dependency)
+      const dir = yield* editedPackage("packed-a", (manifest) => ({
+        ...manifest,
+        name: "standardagent-demo",
+        dependencies: { "@scope/pkg": `file:${archive}` },
+        bundleDependencies: ["@scope/pkg"],
+      }))
+      const missing = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(missing.exit)).toBe(true)
+      expect(JSON.parse(missing.lines.join("\n"))).toContainEqual(
+        expect.objectContaining({ code: "package_invalid", path: "dependencies.@scope/pkg" }),
+      )
+      yield* fs.makeDirectory(path.join(dir, "node_modules", "@scope"), { recursive: true })
+      yield* fs.copy(dependency, path.join(dir, "node_modules", "@scope", "pkg"))
+      const { tarball: bundled } = yield* packageArchive(dir)
+      yield* fs.remove(archive)
+      const included = yield* run("--package", "--json", bundled)
+      expect(Exit.isSuccess(included.exit), included.lines.join("")).toBe(true)
+      expect(JSON.parse(included.lines.join("\n"))).toStrictEqual([])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("rejects a required local peer even when npm can install it, but skips optional peers", () =>
+    Effect.gen(function* () {
+      const peer = yield* editedPackage("scoped-pkg", () => ({ name: "@scope/pkg", version: "1.0.0" }))
+      const { tarball } = yield* packageArchive(peer)
+      const dir = yield* editedPackage("packed-a", (manifest) => ({
+        ...manifest,
+        name: "standardagent-demo",
+        peerDependencies: { "@scope/pkg": `file:${tarball}`, optional: "file:/absent.tgz" },
+        peerDependenciesMeta: { optional: { optional: true } },
+      }))
+      const { exit, lines } = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({ code: "package_invalid", path: "peerDependencies.@scope/pkg", severity: "error" }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("requires a bundled package's local dependency to ship in the archive", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = yield* editedPackage("packed-a", (manifest) => ({
+        ...manifest,
+        name: "standardagent-demo",
+        dependencies: { middle: "1.0.0" },
+        bundleDependencies: ["middle"],
+      }))
+      const middle = path.join(dir, "node_modules", "middle")
+      yield* fs.makeDirectory(middle, { recursive: true })
+      yield* fs.writeFileString(
+        path.join(middle, "package.json"),
+        JSON.stringify({
+          name: "middle",
+          version: "1.0.0",
+          dependencies: { "@scope/pkg": "file:/absent.tgz" },
+        }),
+      )
+      const missing = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(missing.exit)).toBe(true)
+      expect(JSON.parse(missing.lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({
+          code: "package_invalid",
+          file: "node_modules/standardagent-demo/node_modules/middle/package.json",
+          path: "dependencies.@scope/pkg",
+        }),
+      ])
+      yield* fs.makeDirectory(path.join(middle, "node_modules", "@scope"), { recursive: true })
+      yield* fs.copy(yield* copyFixture("scoped-pkg"), path.join(middle, "node_modules", "@scope", "pkg"))
+      const included = yield* run("--package", "--json", dir)
+      expect(Exit.isSuccess(included.exit), included.lines.join("")).toBe(true)
+      expect(JSON.parse(included.lines.join("\n"))).toStrictEqual([])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("reports a missing pack artifact before trying to install it", () =>
+    Effect.gen(function* () {
+      const dir = yield* copyFixture("scoped-pkg")
+      const child = yield* startSpindle(dir, ["validate", "--package", "--json", dir], {
+        env: { npm_config_dry_run: "true" },
+      })
+      expect(yield* child.exit).toBe(1)
+      expect(JSON.parse(child.out.join("\n"))).toStrictEqual([
+        expect.objectContaining({
+          code: "package_invalid",
+          message: expect.stringContaining("one .tgz archive, found 0"),
+        }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("fails publication when the manifest advertises a different entry agent", () =>
+    Effect.gen(function* () {
+      const dir = yield* editedPackage("scoped-pkg", (manifest) => ({
+        ...manifest,
+        name: "standardagent-demo",
+        standardagent: { entryAgents: ["ghost"] },
+      }))
+      const { exit, lines } = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({ code: "package_entry_agents_mismatch", severity: "error" }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("rejects a null standardagent field in a package manifest", () =>
+    Effect.gen(function* () {
+      const dir = yield* editedPackage("scoped-pkg", (manifest) => ({ ...manifest, standardagent: null }))
+      const { exit, lines } = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        expect.objectContaining({ code: "package_invalid", path: "standardagent.entryAgents" }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("rejects a package without its own standardagent field even when a dependency has one", () =>
+    Effect.gen(function* () {
+      const { tarball: dependency } = yield* packageArchive(
+        yield* editedPackage("scoped-pkg", (manifest) => ({
+          ...manifest,
+          name: "@scope/standardagent-dep",
+        })),
+      )
+      const dir = yield* editedPackage("scoped-pkg", ({ standardagent: _, ...manifest }) => ({
+        ...manifest,
+        name: "standardagent-unmarked",
+        dependencies: { "@scope/standardagent-dep": `file:${dependency}` },
+      }))
+      const { exit, lines } = yield* run("--package", "--json", dir)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toStrictEqual([
+        {
+          code: "package_invalid",
+          severity: "error",
+          message: "node_modules/standardagent-unmarked/package.json has no standardagent field",
+          file: "node_modules/standardagent-unmarked/package.json",
+          path: "",
+        },
+      ])
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 })

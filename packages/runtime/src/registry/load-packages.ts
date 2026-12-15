@@ -50,7 +50,7 @@ const declaredEntries = (name: string, manifest: Record<string, unknown>) => {
   return isStringArray(listed) ? listed.map((agent) => `${name}/${agent}`) : []
 }
 
-const checkEntryAgents = (pkg: Package, issues: Issue[]) => {
+const checkEntryAgents = (pkg: Package, issues: Issue[], severity: Issue["severity"]) => {
   const manifest = pkg.manifest.standardagent
   if (!Predicate.isObject(manifest) || !isStringArray(manifest.entryAgents)) {
     return
@@ -64,7 +64,7 @@ const checkEntryAgents = (pkg: Package, issues: Issue[]) => {
         pkg.manifestFile,
         "standardagent.entryAgents",
         "The package.json entryAgents and __meta.entryAgents lists name different agents",
-        "warning",
+        severity,
       ),
     )
   }
@@ -203,10 +203,77 @@ export const packageDirs = Effect.fn(function* (root: string, source: Source) {
   return { directories, issues }
 })
 
+export interface PublicationTarget {
+  readonly directory: string
+  readonly bundled: ReadonlySet<string>
+}
+
+const localPath = /^(?:file:|link:|git\+file:|[a-z]:|[.\\/]|~[\\/])/iu
+const localArchive = /^[^:/\\]+\.(?:tgz|tar|tar\.gz)$/iu
+
+// npm treats owner/repo as a GitHub shorthand and deeper bare paths as directories.
+const localDependency = (spec: string) => {
+  const value = spec.trim()
+  if (localPath.test(value) || localArchive.test(value)) {
+    return true
+  }
+  const [source = ""] = value.split("#", 1)
+  return !source.includes(":") && source.split("/").length > 2
+}
+
+// npm can place a dependency beside its parent or higher in the archive.
+const bundledDependency = (bundled: ReadonlySet<string>, owner: string, name: string) => {
+  let directory = owner
+  while (directory) {
+    if (bundled.has(`${directory}/node_modules/${name}`)) {
+      return true
+    }
+    directory = directory.slice(0, Math.max(0, directory.lastIndexOf("/node_modules/")))
+  }
+  return bundled.has(`node_modules/${name}`)
+}
+
+const optionalDependency = (manifest: Record<string, unknown>, field: string, name: string) => {
+  if (field === "dependencies") {
+    return Predicate.isObject(manifest.optionalDependencies) && Object.hasOwn(manifest.optionalDependencies, name)
+  }
+  const meta = Predicate.isObject(manifest.peerDependenciesMeta) ? manifest.peerDependenciesMeta[name] : undefined
+  return Predicate.isObject(meta) && meta.optional === true
+}
+
+const checkLocalDependencies = (
+  manifest: Record<string, unknown>,
+  file: string,
+  bundled: ReadonlySet<string>,
+  owner: string,
+  issues: Issue[],
+) => {
+  for (const field of ["dependencies", "peerDependencies"]) {
+    const dependencies = manifest[field]
+    if (!Predicate.isObject(dependencies)) {
+      continue
+    }
+    for (const [name, spec] of Object.entries(dependencies)) {
+      if (typeof spec !== "string" || !localDependency(spec) || optionalDependency(manifest, field, name)) {
+        continue
+      }
+      if (field === "dependencies" && bundledDependency(bundled, owner, name)) {
+        continue
+      }
+      const message =
+        field === "peerDependencies"
+          ? `Replace the local peer path for ${name} with a published version.`
+          : `Bundle ${name} or replace its local path with a published dependency.`
+      issues.push(issue("package_invalid", file, `${field}.${name}`, message))
+    }
+  }
+}
+
 export const loadPackages = Effect.fn("loadPackages")(function* (
   root: string,
   importFile: ImportFile,
   npm: readonly string[],
+  publicationTarget?: PublicationTarget,
 ) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -221,11 +288,11 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   // A failed check counts as present, so the read that follows reports the cause as an issue.
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => true))
 
-  const readManifest = Effect.fn(function* (dir: string, source: Source) {
+  const readPackageJson = Effect.fn(function* (dir: string, required: boolean) {
     const manifestFile = path.join(dir, "package.json")
     const relativeManifest = path.relative(root, manifestFile)
     if (!(yield* exists(manifestFile))) {
-      if (source === "local") {
+      if (required) {
         report("package_invalid", relativeManifest, `${relativeManifest} does not exist`)
       }
       return
@@ -241,16 +308,45 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
         "package_invalid",
         relativeManifest,
         `${relativeManifest} is not a JSON object. ${reason}`,
-        source === "local" ? "error" : "warning",
+        required ? "error" : "warning",
       )
       return
     }
-    const manifest = read.success
+    return { manifest: read.success, relativeManifest }
+  })
+
+  const readManifest = Effect.fn(function* (dir: string, source: Source, target: PublicationTarget | undefined) {
+    const required = source === "local" || target !== undefined
+    const info = yield* readPackageJson(dir, required)
+    if (!info) {
+      return
+    }
+    const { manifest, relativeManifest } = info
     if (manifest.standardagent === undefined) {
-      if (source === "local") {
+      if (required) {
         report("package_invalid", relativeManifest, `${relativeManifest} has no standardagent field`)
       }
       return
+    }
+    if (target) {
+      if (!Predicate.isObject(manifest.standardagent) || !isStringArray(manifest.standardagent.entryAgents)) {
+        issues.push(
+          issue(
+            "package_invalid",
+            relativeManifest,
+            "standardagent.entryAgents",
+            "Expected an array of entry agent names",
+          ),
+        )
+        return
+      }
+      checkLocalDependencies(manifest, relativeManifest, target.bundled, "", issues)
+      for (const owner of target.bundled) {
+        const child = yield* readPackageJson(path.join(dir, owner), true)
+        if (child) {
+          checkLocalDependencies(child.manifest, child.relativeManifest, target.bundled, owner, issues)
+        }
+      }
     }
     const name = typeof manifest.name === "string" ? manifest.name : path.relative(root, dir)
     if (!isStringArray(manifest.keywords) || !manifest.keywords.includes("standardagent")) {
@@ -272,7 +368,8 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
   })
 
   const loadPackage = Effect.fn(function* (dir: string, source: Source) {
-    const info = yield* readManifest(dir, source)
+    const target = dir === publicationTarget?.directory ? publicationTarget : undefined
+    const info = yield* readManifest(dir, source, target)
     if (!info) {
       return
     }
@@ -312,7 +409,7 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
       packedAt: Number(meta.packedAt),
     })
     const pkg: Package = { signature, entryAgents, file, manifestFile: relativeManifest, manifest, meta }
-    checkEntryAgents(pkg, issues)
+    checkEntryAgents(pkg, issues, target ? "error" : "warning")
     if (Result.isFailure(SemVer.parse(signature.version))) {
       issues.push(issue("package_meta_invalid", file, "version", "__meta.version must be a semantic version"))
     }
@@ -334,6 +431,13 @@ export const loadPackages = Effect.fn("loadPackages")(function* (
       ),
     )
 
+  if (publicationTarget !== undefined && !npm.includes(publicationTarget.directory)) {
+    report(
+      "package_invalid",
+      path.relative(root, publicationTarget.directory),
+      "npm did not install the requested package",
+    )
+  }
   for (const dir of npm) {
     yield* inspect(dir, "npm")
   }

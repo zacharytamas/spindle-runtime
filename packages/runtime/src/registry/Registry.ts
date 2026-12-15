@@ -9,6 +9,7 @@ import { discoverEndpoints, endpointTable } from "#runtime/registry/endpoints.ts
 import { loadDirectory } from "#runtime/registry/load-directory.ts"
 import { describeImportFailure, loadFailure, loadValue } from "#runtime/registry/load-error.ts"
 import type { ImportFile, LoadError } from "#runtime/registry/load-error.ts"
+import type { PublicationTarget } from "#runtime/registry/load-packages.ts"
 import { loadPackages, packageDirs } from "#runtime/registry/load-packages.ts"
 import { definitionIndex, indexName } from "#runtime/registry/resolve.ts"
 import { Registry as Service } from "#runtime/registry/service.ts"
@@ -19,6 +20,7 @@ export class Registry extends Service {
   static readonly layer = (
     root: string,
     routes: Routes = new Map(),
+    publicationTarget?: PublicationTarget,
   ): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,
@@ -27,7 +29,7 @@ export class Registry extends Service {
           [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
           { concurrency: 3 },
         )
-        const packed = yield* loadPackages(root, importFile, npm.directories)
+        const packed = yield* loadPackages(root, importFile, npm.directories, publicationTarget)
         const found = [...local.definitions, ...packed.definitions]
         const issues = [...local.issues, ...npm.issues, ...api.issues, ...packed.issues]
         const endpoints = yield* endpointTable([...api.endpoints, ...packed.endpoints], issues)
