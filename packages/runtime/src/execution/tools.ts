@@ -1,8 +1,10 @@
 import type {
   AttachmentRef,
+  LLMProviderInterface,
   Message,
   PromptDefinition,
   PromptToolConfig,
+  ProviderRequest,
   ThreadState,
   ToolResult,
 } from "@standardagents/spec"
@@ -64,7 +66,8 @@ export interface ToolContext<T extends ToolEnvironment = ToolEnvironment> {
   readonly thread: import("#runtime/store/model.ts").Thread
   readonly handoff: typeof executeHandoff
   readonly subagents: SubagentTools
-  readonly providerOverride: boolean
+  readonly providerOverride: LLMProviderInterface | undefined
+  readonly responseFormat: ProviderRequest["responseFormat"]
   readonly generation: Execution["turns"]["generation"]
   readonly expired?: () => boolean
   // Review N3: called when the tool is entered, past its validation and the stop check. Nothing else reads it.

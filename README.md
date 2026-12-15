@@ -66,6 +66,41 @@ For backup, upgrades, rollback, and lost runs, see [Operating Spindle](docs/oper
 
 See the [Thread Client API](docs/design/client-api.md) for messaging, attachments, endpoint routing, and WebSocket subscriptions, and the [server design](docs/design/server.md) for authentication, leases, and recovery.
 
+## Configure provider connections
+
+To use your own endpoint without editing an agent, create `~/.config/spindle/config.toml`. If you set `XDG_CONFIG_HOME` to an absolute path, use `$XDG_CONFIG_HOME/spindle/config.toml` instead. Spindle uses `USERPROFILE` as the home directory when `HOME` is unset.
+
+For example, to send requests for one Anthropic model through a gateway that accepts Anthropic Messages, set `WORK_LLM_API_KEY` in the environment and replace the example URL below.
+
+```toml
+[providers.work]
+type = "anthropic"
+base_url = "https://gateway.example.com/v1"
+api_key_env = "WORK_LLM_API_KEY"
+
+[[routes]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+via = "work"
+```
+
+Run `spindle validate ./my-project --routes` to inspect each model's connection, origin, and credential status without calling a provider. Use `--trace` on a live run to see the connection used for each attempt.
+
+Add `--json` for an object with `issues` and `routes` arrays. Check each row's `kind` to distinguish a model using its own settings (`direct`, with `connection: null`), a model using a named connection (`routed`), and a route with no matching model (`unmatched`, with `definition: null`). For example, a connection named `direct` still produces a `routed` row. Project validation errors and unreadable or invalid operator configuration skip inspection, leave `routes` empty, and exit with status 1.
+
+| Source provider in `[[routes]]` | Connection `type` | Default key variable |
+| --- | --- | --- |
+| `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` |
+| `openrouter` | `openrouter` | `OPENROUTER_API_KEY` |
+| `openai_compatible` | `openai-compatible` | `OPENAI_API_KEY` (optional) |
+
+A route matches the built-in provider and exact model ID, including any slashes. It preserves the protocol and model ID. Each fallback matches independently. Custom providers, extensions, and older copies of Spindle without routing support keep their own settings. Unmatched models still use their declared connections.
+
+- Omit `base_url` to use the provider's built-in URL, even when its usual base URL environment variable is set. Omit `api_key_env` there to use the default key variable.
+- For custom endpoints, use HTTPS or loopback HTTP. Supply the **name** of the key variable. Only OpenAI-compatible custom endpoints may omit it. They then receive no API key. Routed calls refuse redirects.
+- A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
+- To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
+
 ## CLI reference
 
 Run `node "$cli" --help` for the full list or append `--help` to any command for current flags.
@@ -73,7 +108,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | Command | Use |
 | --- | --- |
 | `init [dir]` | Scaffold a new project with `package.json`, `tsconfig.json`, a model, a tool, a prompt, an agent, and a sample script. |
-| `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. |
+| `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. Add `--routes` to inspect provider connections. |
 | `types [dir]` | Generate `.agents/types.d.ts` or select a path relative to the working directory with `--out`. |
 | `run <agent>` | Start a thread with `-m`. Use `--provider-options` for a JSON object or repeat `--provider-option KEY=JSON`. |
 | `chat <agent>` | Chat interactively or resume with `--thread` and `--db`. Pipe long input to avoid terminal line limits. |

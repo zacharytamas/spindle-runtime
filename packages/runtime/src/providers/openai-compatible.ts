@@ -17,6 +17,7 @@ import type {
   ProviderUsage,
 } from "@standardagents/spec"
 import { Function, Predicate } from "effect"
+import { identifyBuiltin } from "#runtime/providers/connection.ts"
 import {
   bodyOf,
   closingChunks,
@@ -624,3 +625,5 @@ export const openaiCompatible: ProviderFactoryWithOptions = Object.assign(
     ),
   },
 )
+
+identifyBuiltin(openaiCompatible, NAME)

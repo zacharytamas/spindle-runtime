@@ -8,6 +8,7 @@ export const pluralKind = (kind: Kind) => `${kind}s` as const
 type IssueCode =
   | DefinitionIssueCode
   | "agents_directory_missing"
+  | "provider_config_invalid"
   | "definition_load_failed"
   | "definition_export_missing"
   | "definition_name_mismatch"

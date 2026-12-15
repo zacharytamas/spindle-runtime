@@ -2,6 +2,7 @@ import { Effect, Layer, Result } from "effect"
 import type { FileSystem, Path } from "effect"
 import { readDefinition } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
+import type { Routes } from "#runtime/providers/routes.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import type { Definition, Issue, Kind } from "#runtime/registry/definition.ts"
 import { discoverEndpoints, endpointTable } from "#runtime/registry/endpoints.ts"
@@ -15,7 +16,10 @@ import { describeCause } from "#runtime/untrusted.ts"
 
 // The registry service with the layer that loads it from a project directory.
 export class Registry extends Service {
-  static readonly layer = (root: string): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
+  static readonly layer = (
+    root: string,
+    routes: Routes = new Map(),
+  ): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,
       Effect.gen(function* () {
@@ -39,14 +43,17 @@ export class Registry extends Service {
           }
           return definition
         })
-        return yield* configured({
-          root,
-          definitions,
-          issues,
-          packages: packed.packages,
-          endpoints,
-          ...definitionIndex(definitions, packed.packages, issues, packed.declared),
-        })
+        return yield* configured(
+          {
+            root,
+            definitions,
+            issues,
+            packages: packed.packages,
+            endpoints,
+            ...definitionIndex(definitions, packed.packages, issues, packed.declared),
+          },
+          routes,
+        )
       }),
     )
 }

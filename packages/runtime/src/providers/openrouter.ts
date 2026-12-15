@@ -13,6 +13,7 @@ import type {
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { z } from "zod"
+import { identifyBuiltin } from "#runtime/providers/connection.ts"
 import {
   connectionSlots,
   endpointOf,
@@ -307,3 +308,5 @@ export const openrouter: ProviderFactoryWithOptions<typeof options> = Object.ass
     },
   } satisfies ProviderConfigSlots,
 })
+
+identifyBuiltin(openrouter, NAME)

@@ -15,6 +15,7 @@ import {
   resolveAssignedRaw,
 } from "#runtime/execution/turn.ts"
 import type { DeclaredAgent, DeclaredPrompt, DeclaredTurn, Loaded, ToolEntry } from "#runtime/execution/turn.ts"
+import type { Routes } from "#runtime/providers/routes.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { Identity } from "#runtime/store/database.ts"
 
@@ -133,8 +134,9 @@ const identityFacts = Effect.fnUntraced(function* () {
 // spent running definition code, which nothing limits.
 export const configured = Effect.fn("configured")(function* (
   base: Omit<Registry["Service"], "configuration" | "facts">,
+  routes: Routes = new Map(),
 ) {
-  const configuration = yield* takeSnapshot(base.definitions)
+  const configuration = yield* takeSnapshot(base.definitions, routes)
   const assigned = (kind: "agent" | "prompt", name: string) =>
     resolveAssignedRaw(base, kind, name)?.qualifiedName ?? name
   const startup = {

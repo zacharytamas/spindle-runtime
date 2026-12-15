@@ -6,7 +6,7 @@ import type {
   ThreadState,
   ToolResult,
 } from "@standardagents/spec"
-import { Cause, Context, Deferred, Duration, Effect, Exit, Option, Predicate, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
 import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
@@ -17,7 +17,8 @@ import { observeHooks } from "#runtime/execution/hooks.ts"
 import type { Progress } from "#runtime/execution/hooks.ts"
 import { openDraft } from "#runtime/execution/live.ts"
 import { commitMessage, draftRecord } from "#runtime/execution/messages.ts"
-import { callCandidates, persistDiscoveredSecrets, staticCapabilityProblem } from "#runtime/execution/model-call.ts"
+import { callCandidates, persistDiscoveredSecrets } from "#runtime/execution/model-call.ts"
+import { preflightModels } from "#runtime/execution/model-preflight.ts"
 import { promptParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { preparePromptTool } from "#runtime/execution/prepare-sides.ts"
 import { mapStrings } from "#runtime/execution/redact.ts"
@@ -35,7 +36,7 @@ import { completeCall, doneEvent, hookCall, streamedHooks } from "#runtime/execu
 import { makeToolScope } from "#runtime/execution/tool-scope.ts"
 import { failed, resultOf, runToolCall, storedResult, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolCall, ToolContext } from "#runtime/execution/tools.ts"
-import { isLoaded, modelChain, otherSide, roleOf, SetupError } from "#runtime/execution/turn.ts"
+import { otherSide, roleOf, SetupError } from "#runtime/execution/turn.ts"
 import type { AutomatedSide, PromptSideValue } from "#runtime/execution/turn.ts"
 import { providerFor } from "#runtime/providers/config.ts"
 import { parseJson } from "#runtime/store/json.ts"
@@ -326,39 +327,6 @@ const candidateProviders = Effect.fnUntraced(function* (
   }
 })
 
-// A side whose every compatible candidate fails setup fails before the drain takes its input, reporting the final refusal.
-const firstViable = Effect.fnUntraced(function* (
-  turn: PromptSideValue,
-  candidates: SideScope["candidates"],
-  providerOf: SideScope["providerOf"],
-  options: ExecutionOptions,
-  initialFailures: Map<PromptSideValue["model"], SetupError>,
-) {
-  let refusal: SetupError | undefined
-  let checked = false
-  for (const model of candidates) {
-    const problem = staticCapabilityProblem(turn, model, options.responseFormat)
-    if (problem !== undefined) {
-      refusal = new SetupError({ message: problem })
-      continue
-    }
-    checked = true
-    const exit = yield* Effect.exit(providerOf(model))
-    if (Exit.isSuccess(exit)) {
-      return
-    }
-    const found = Option.getOrUndefined(Cause.findErrorOption(exit.cause))
-    if (found === undefined) {
-      return yield* Effect.failCause(exit.cause)
-    }
-    refusal = found
-    initialFailures.set(model, found)
-  }
-  if (checked && refusal !== undefined) {
-    return yield* refusal
-  }
-})
-
 export const prepareSide = Effect.fnUntraced(function* (
   thread: ThreadScope,
   turn: PromptSideValue,
@@ -389,10 +357,10 @@ export const prepareSide = Effect.fnUntraced(function* (
   })
   const initialFailures = new Map<PromptSideValue["model"], SetupError>()
   const providerOf = yield* candidateProviders(promptState, secrets, options, initialFailures)
-  const candidates = yield* modelChain(turn.model, (definition): definition is PromptSideValue["model"] =>
-    isLoaded(definition, "model"),
+  const candidates = yield* persistDiscoveredSecrets(
+    thread,
+    preflightModels(turn, options.responseFormat, providerOf, initialFailures),
   )
-  yield* persistDiscoveredSecrets(thread, firstViable(turn, candidates, providerOf, options, initialFailures))
   const scope = {
     turn,
     write,

@@ -19,6 +19,7 @@ import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import type { CostSource, SettleModelCallAttempt, UpdateModelCallMetadata } from "#runtime/store/ModelCallStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -700,9 +701,14 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
           ...(request.responseFormat !== undefined && { responseFormat: safeClone(request.responseFormat) }),
         },
       })
+      const route =
+        options.provider === undefined
+          ? Context.get(thread.services, Registry).configuration.routeFor(model)
+          : undefined
       return yield* callModel(
         {
           ...context,
+          record: route ? (detail) => context.record(`${detail} via ${route.via}`) : context.record,
           provider,
           streaming: model.value.capabilities?.supportsStreaming !== false,
           attempts: durableAttempts(thread, model, index),

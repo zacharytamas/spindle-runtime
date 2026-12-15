@@ -16,6 +16,8 @@ import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { routeKey } from "#runtime/providers/connection.ts"
+import type { Route } from "#runtime/providers/routes.ts"
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
@@ -61,7 +63,7 @@ const collectDefinitions = (
 ]
 
 // The scenarios define a project in memory, so this registry holds the values without a directory.
-export const registryOf = (project: Project) => {
+export const registryOf = (project: Project, routes?: readonly Route[]) => {
   const extended = project as Project & {
     readonly effects?: Readonly<Record<string, unknown>>
     readonly handlers?: Readonly<Record<string, unknown>>
@@ -81,21 +83,29 @@ export const registryOf = (project: Project) => {
     packages.push(pkg)
     definitions.push(...collectDefinitions(pack, pkg))
   }
-  return registryLayer(definitions, packages)
+  return registryLayer(definitions, packages, "memory", routes)
 }
 
 // Design note rules 27 and 28: an in-memory registry reads its configuration and facts as Registry.layer does.
-export const registryLayer = (definitions: readonly Definition[], packages: readonly Package[] = [], root = "memory") =>
+export const registryLayer = (
+  definitions: readonly Definition[],
+  packages: readonly Package[] = [],
+  root = "memory",
+  routes: readonly Route[] = [],
+) =>
   Layer.effect(
     Registry,
-    configured({
-      root,
-      definitions,
-      packages,
-      endpoints: [],
-      issues: [],
-      ...definitionIndex(definitions, packages, []),
-    }),
+    configured(
+      {
+        root,
+        definitions,
+        packages,
+        endpoints: [],
+        issues: [],
+        ...definitionIndex(definitions, packages, []),
+      },
+      new Map(routes.map((route) => [routeKey(route.provider, route.model), route])),
+    ),
   )
 
 export type ExtendedSetup = Setup & {
@@ -119,6 +129,7 @@ export const makeLayer = (
   setup: ExtendedSetup,
   options: {
     readonly instanceEnv?: Readonly<Record<string, string>>
+    readonly routes?: readonly Route[]
     readonly configProvider?: ConfigProvider.ConfigProvider
     readonly logs?: string[]
     readonly stores?: typeof inMemory
@@ -137,7 +148,7 @@ export const makeLayer = (
       : Layer.fresh(
           settingsStores(options.filename).pipe(Layer.provideMerge(SqliteLive({ filename: options.filename }))),
         )
-  const registry = registryOf(buildProject(setup))
+  const registry = registryOf(buildProject(setup), options.routes)
   const supervisor = Layer.provideMerge(
     supervisorLayer(
       { ...options.defaults, ...(options.toolTimeout && { toolTimeout: options.toolTimeout }) },

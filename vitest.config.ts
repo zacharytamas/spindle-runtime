@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import path from "node:path"
 import { defaultServerConditions } from "vite"
 import { defineConfig } from "vitest/config"
 
@@ -23,6 +24,12 @@ export default defineConfig({
     include: ["packages/*/test/**/*.test.ts"],
     // Design note rule 33: a file database needs a key. The suite makes one per run, and every command and probe it starts
     // inherits it. A test that needs another key, or none, sets the variable on the process it starts.
-    env: { SPINDLE_ENCRYPTION_KEY: randomBytes(32).toString("base64") },
+    env: {
+      SPINDLE_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      // Effect treats an empty setting as absent. A fresh absolute XDG path keeps workers and their children
+      // from falling back to the user's routes under HOME. Route fixtures can override either setting.
+      SPINDLE_CONFIG: "",
+      XDG_CONFIG_HOME: path.resolve("node_modules/.cache/spindle", randomBytes(16).toString("hex")),
+    },
   },
 })

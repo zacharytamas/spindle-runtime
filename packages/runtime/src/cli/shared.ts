@@ -37,6 +37,7 @@ import {
   senderSide,
 } from "#runtime/execution/turn.ts"
 import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
+import { loadRoutes } from "#runtime/providers/routes.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -269,7 +270,9 @@ export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
 export const commandRegistry = (root: string, seconds: number) =>
   Layer.effect(
     Registry,
-    isolateDefinitionLoads(seconds, Effect.provide(Registry, Registry.layer(root)), describeCause).pipe(
+    Effect.flatMap(loadRoutes, (routes) =>
+      isolateDefinitionLoads(seconds, Effect.provide(Registry, Registry.layer(root, routes)), describeCause),
+    ).pipe(
       Effect.map(({ value, faults }) => ({
         ...value,
         issues: [
