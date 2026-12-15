@@ -5,6 +5,7 @@ import type { Secrets } from "#runtime/execution/env.ts"
 import { scopeFor } from "#runtime/execution/tools.ts"
 import { SetupError, undefinedToolMessage } from "#runtime/execution/turn.ts"
 import type { PromptSideValue } from "#runtime/execution/turn.ts"
+import { builtinName } from "#runtime/providers/connection.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 interface Requirement {
@@ -88,6 +89,22 @@ const providerTool = Effect.fnUntraced(function* (
     executionProvider: typeof executionProvider === "string" ? executionProvider : provider.name,
   } satisfies ProviderTool
 })
+
+// Only the recipient can build its providers. Reject an undeclared prompt tool here only when
+// we know the provider cannot discover it at request time.
+export const handoffToolProblem = (
+  turn: PromptSideValue,
+  model: PromptSideValue["model"],
+  override: LLMProviderInterface | undefined,
+) => {
+  const missing = turn.providerToolEntries?.find(({ name }) => !model.value.providerTools?.includes(name))
+  if (!missing) {
+    return undefined
+  }
+  const provider = builtinName(model.value.provider)
+  const declaredOnly = override ? !override.getTools : provider === "openai_compatible" || provider === "openrouter"
+  return declaredOnly ? new SetupError({ message: undefinedToolMessage(turn.prompt, missing.name) }) : undefined
+}
 
 const catalogOf = (turn: PromptSideValue, provider: LLMProviderInterface) => {
   const getTools = provider.getTools?.bind(provider)

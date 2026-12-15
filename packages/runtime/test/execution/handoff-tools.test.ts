@@ -17,6 +17,7 @@ import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { notRun } from "#runtime/execution/tools.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { anthropic } from "#runtime/providers/anthropic.ts"
+import { openaiCompatible } from "#runtime/providers/openai-compatible.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -77,6 +78,7 @@ describe("Agent handoff tools (M2b-4)", () => {
     ["incompatible", "does not support JSON mode"],
     ["absent", "TEAM_KEY"],
     ["tool-less", "no tools"],
+    ["missing a named tool", "lists tool web_search"],
   ] as const) {
     it.effect(`checks a missing routed key before handoff when the fallback is ${fallback}`, () => {
       const provider = new ScriptedProvider([
@@ -86,7 +88,8 @@ describe("Agent handoff tools (M2b-4)", () => {
       const reply = '{"from":"backup"}'
       const backup = new ScriptedProvider([{ text: reply }])
       const viable = problem === undefined
-      const requiresTool = fallback === "tool-less"
+      const namedTool = fallback === "missing a named tool"
+      const requiresTool = fallback === "tool-less" || namedTool
       const capabilities = { supportsJsonMode: true }
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -108,7 +111,14 @@ describe("Agent handoff tools (M2b-4)", () => {
               model: { capabilities },
               agents: [target],
               prompt: { tools: ["target"] },
-              prompts: [{ ...worker, model: "primary", ...(requiresTool && { toolChoice: "required" }) }],
+              prompts: [
+                {
+                  ...worker,
+                  model: "primary",
+                  ...(requiresTool && { toolChoice: "required" }),
+                  ...(namedTool && { tools: ["web_search"] }),
+                },
+              ],
               models: [
                 defineModel({
                   name: "primary",
@@ -121,7 +131,7 @@ describe("Agent handoff tools (M2b-4)", () => {
                 defineModel({
                   name: "backup",
                   model: "backup",
-                  provider: backup.factory,
+                  provider: namedTool ? openaiCompatible : backup.factory,
                   capabilities: { supportsJsonMode: fallback !== "incompatible" },
                 }),
               ],

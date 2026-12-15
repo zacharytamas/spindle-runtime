@@ -8,6 +8,7 @@ import { agentHooks, turnHooks } from "#runtime/execution/hooks.ts"
 import { preflightModels } from "#runtime/execution/model-preflight.ts"
 import { preflightParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
+import { handoffToolProblem } from "#runtime/execution/provider-tools.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { contextOrigin, toolFailure } from "#runtime/execution/tools.ts"
 import type { ToolContext, ToolOutcome } from "#runtime/execution/tools.ts"
@@ -104,9 +105,13 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
         : undefined
     if (active.kind === "prompt") {
       // An injected provider bypasses credential lookup. The recipient still needs a compatible model.
-      yield* preflightModels(active, context.responseFormat, (model) =>
-        context.providerOverride ? Effect.void : providerConfig(model, secrets),
-      )
+      yield* preflightModels(active, context.responseFormat, (model) => {
+        const unavailable = handoffToolProblem(active, model, context.providerOverride)
+        if (unavailable) {
+          return Effect.fail(unavailable)
+        }
+        return context.providerOverride ? Effect.void : providerConfig(model, secrets)
+      })
       yield* turnHooks(active)
       const creation = context.thread.creationArguments
       yield* renderSystemPrompt(
