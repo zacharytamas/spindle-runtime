@@ -214,6 +214,24 @@ via = "direct"`,
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.effect("reports a tool registration error separately from provider errors and skips route inspection", () =>
+    Effect.gen(function* () {
+      const { at, root, write } = yield* project
+      yield* write("config.toml", '[tools.ask]\nproject = "private-path"\nagent = "assistant"')
+      const environment = ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SPINDLE_CONFIG: at("config.toml") }))
+      const { exit, lines } = yield* run("--routes", "--json", root).pipe(Effect.provide(environment))
+      expect(Exit.isFailure(exit)).toBe(true)
+      const output = lines.join("\n")
+      expect(output).not.toContain("private-path")
+      expect(JSON.parse(output)).toStrictEqual({
+        issues: [
+          expect.objectContaining({ code: "tool_config_invalid", message: expect.stringContaining("tools.ask") }),
+        ],
+        routes: [],
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.effect("prints the count of each kind and exits 0 for a valid directory", () =>
     Effect.gen(function* () {
       const { exit, lines } = yield* run("@agents-basic")

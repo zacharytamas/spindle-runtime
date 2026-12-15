@@ -1,8 +1,9 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
+import { loadOperatorConfig } from "#runtime/operator/config.ts"
 import { routeKey } from "#runtime/providers/connection.ts"
-import { loadRoutes } from "#runtime/providers/routes.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 const VALID = `
 [providers.work]
@@ -33,7 +34,7 @@ model = "claude-haiku-4-5"
 via = "direct"
 `
 
-// Writes `text` (when given) to `<dir>/<relative>` and loads routes with only `env(dir)` in the environment.
+// Writes `text` (when given) to `<dir>/<relative>` and loads the operator file with only `env(dir)` in the environment.
 const load = (
   env: (dir: string) => Record<string, string>,
   text?: string | Uint8Array,
@@ -48,7 +49,8 @@ const load = (
       yield* fs.makeDirectory(path.dirname(file), { recursive: true })
       yield* fs.writeFile(file, typeof text === "string" ? new TextEncoder().encode(text) : text)
     }
-    return yield* loadRoutes.pipe(
+    return yield* loadOperatorConfig.pipe(
+      Effect.mapError((error) => describeCause(error)),
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env(dir)))),
       Effect.result,
     )
@@ -70,7 +72,7 @@ describe("operator routes", () => {
       const config = VALID.replace("org/local-model", "org/café")
       const utf8 = yield* load(xdg, config)
       assert(utf8._tag === "Success")
-      expect(utf8.success.get(routeKey("openai_compatible", "org/café"))?.via).toBe("local")
+      expect(utf8.success.routes.get(routeKey("openai_compatible", "org/café"))?.via).toBe("local")
       const latin1 = yield* load(
         xdg,
         Uint8Array.from(config, (character) => character.codePointAt(0) ?? 0),
@@ -84,7 +86,7 @@ describe("operator routes", () => {
     Effect.gen(function* () {
       const result = yield* load(xdg, VALID)
       assert(result._tag === "Success")
-      const routes = result.success
+      const { routes } = result.success
       expect(routes.get(routeKey("openai_compatible", "gpt-4.1-mini"))).toStrictEqual({
         provider: "openai_compatible",
         model: "gpt-4.1-mini",
@@ -110,7 +112,7 @@ describe("operator routes", () => {
     Effect.gen(function* () {
       for (const result of [yield* load(xdg), yield* load(() => ({}))]) {
         assert(result._tag === "Success")
-        expect(result.success.size).toBe(0)
+        expect(result.success).toStrictEqual({ routes: new Map(), tools: new Map() })
       }
     }),
   )
@@ -122,15 +124,15 @@ describe("operator routes", () => {
         VALID,
         "elsewhere.toml",
       )
-      expect(explicit._tag === "Success" ? explicit.success.size : 0).toBe(3)
+      expect(explicit._tag === "Success" ? explicit.success.routes.size : 0).toBe(3)
       const home = yield* load(
         (dir) => ({ HOME: dir, XDG_CONFIG_HOME: "relative" }),
         VALID,
         ".config/spindle/config.toml",
       )
-      expect(home._tag === "Success" ? home.success.size : 0).toBe(3)
+      expect(home._tag === "Success" ? home.success.routes.size : 0).toBe(3)
       const profile = yield* load((dir) => ({ USERPROFILE: dir }), VALID, ".config/spindle/config.toml")
-      expect(profile._tag === "Success" ? profile.success.size : 0).toBe(3)
+      expect(profile._tag === "Success" ? profile.success.routes.size : 0).toBe(3)
     }),
   )
 
@@ -231,6 +233,86 @@ describe("operator routes", () => {
     Effect.gen(function* () {
       const message = yield* failure(text)
       expect(message).toMatch(/^Invalid Spindle configuration /u)
+      expect(message).toMatch(pattern)
+      expect(message).not.toContain("sk-hidden")
+    }),
+  )
+})
+
+const TOOL = `[tools.ask]
+project = "/opt/agents/Package Expert"
+agent = "package_api_expert"`
+
+describe("operator tool registrations", () => {
+  it.effect("reads tools and routes together, preserving aliases separately from shared settings IDs", () =>
+    Effect.gen(function* () {
+      const result = yield* load(
+        xdg,
+        `${VALID}
+${TOOL}
+config_id = "acme.expert"
+
+[tools."ask.more"]
+project = "/opt/other"
+agent = "helpers/expert"
+config_id = "acme.expert"
+description = "Check an API"
+completion = "reply"`,
+      )
+      assert(result._tag === "Success")
+      const { tools, routes } = result.success
+      expect(routes.size).toBe(3)
+      expect(tools.get("ask")).toStrictEqual({
+        project: "/opt/agents/Package Expert",
+        agent: "package_api_expert",
+        configId: "acme.expert",
+        completion: "session",
+      })
+      expect(tools.get("ask.more")).toStrictEqual({
+        project: "/opt/other",
+        agent: "helpers/expert",
+        configId: "acme.expert",
+        description: "Check an API",
+        completion: "reply",
+      })
+    }),
+  )
+
+  it.effect("accepts a tools-only file and leaves omitted settings absent", () =>
+    Effect.gen(function* () {
+      const result = yield* load(xdg, TOOL)
+      assert(result._tag === "Success")
+      expect(result.success.routes.size).toBe(0)
+      expect(result.success.tools.get("ask")).toStrictEqual({
+        project: "/opt/agents/Package Expert",
+        agent: "package_api_expert",
+        completion: "session",
+      })
+    }),
+  )
+
+  it.effect("rejects duplicate aliases without replacing a registration", () =>
+    Effect.gen(function* () {
+      expect(yield* failure(`${TOOL}\n${TOOL}`)).toMatch(/Malformed TOML/u)
+    }),
+  )
+
+  it.effect.each([
+    ["a scalar tools section", 'tools = "sk-hidden"', /tools must be a table/u],
+    ["a non-table registration", "tools.ask = 12", /tools.ask must be a table/u],
+    ["a blank alias", TOOL.replace("tools.ask", 'tools.""'), /alias/u],
+    ["a malformed alias", TOOL.replace("tools.ask", 'tools."two words"'), /alias/u],
+    ["a missing project", '[tools.ask]\nagent = "a"', /project must be an absolute path/u],
+    ["a relative path", TOOL.replace("/opt/agents/Package Expert", "./sk-hidden"), /project must be an absolute path/u],
+    ["a missing agent", '[tools.ask]\nproject = "/opt"', /agent must be/u],
+    ["a blank agent", TOOL.replace("package_api_expert", " "), /agent must be/u],
+    ["a blank description", `${TOOL}\ndescription = " "`, /description must be/u],
+    ["a malformed ID", `${TOOL}\nconfig_id = 42`, /config_id must be/u],
+    ["an unknown completion", `${TOOL}\ncompletion = "sk-hidden"`, /completion must be/u],
+    ["an unknown field", `${TOOL}\napi_key = "sk-hidden"`, /unknown field "api_key"/u],
+  ] as const)("rejects %s without echoing registration values", ([, text, pattern]) =>
+    Effect.gen(function* () {
+      const message = yield* failure(`${text}\n${VALID}`)
       expect(message).toMatch(pattern)
       expect(message).not.toContain("sk-hidden")
     }),

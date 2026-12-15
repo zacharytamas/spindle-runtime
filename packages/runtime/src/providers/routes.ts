@@ -1,5 +1,5 @@
-import { Config, Effect, FileSystem, Option, Path, Predicate } from "effect"
-import { parse, TomlError } from "smol-toml"
+import { Effect } from "effect"
+import { isTable, unknownField } from "#runtime/operator/table.ts"
 import { routeKey } from "#runtime/providers/connection.ts"
 import type { SourceProvider } from "#runtime/providers/connection.ts"
 
@@ -30,7 +30,6 @@ const RESERVED: ReadonlySet<string> = new Set([
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
 const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "[::1]"])
 const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u
-const TOP_FIELDS: ReadonlySet<string> = new Set(["providers", "routes"])
 const CONNECTION_FIELDS: ReadonlySet<string> = new Set(["type", "base_url", "api_key_env"])
 const ROUTE_FIELDS: ReadonlySet<string> = new Set(["provider", "model", "via"])
 
@@ -38,23 +37,6 @@ interface Connection {
   readonly protocol: SourceProvider
   readonly baseUrl?: string
   readonly apiKeyEnv?: string
-}
-
-const isTable = (value: unknown): value is Record<string, unknown> =>
-  Predicate.isObject(value) && !Array.isArray(value) && !(value instanceof Date)
-
-const env = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.mapError(() => `Could not read ${name} from the environment`),
-  )
-
-const unknownField = (where: string, table: Record<string, unknown>, allowed: ReadonlySet<string>) => {
-  const extra = Object.keys(table).find((key) => !allowed.has(key))
-  if (extra === "remote_model") {
-    return Effect.fail(`${where}: remote_model is not supported; a route keeps the declared model ID`)
-  }
-  return extra === undefined ? Effect.void : Effect.fail(`${where}: unknown field ${JSON.stringify(extra)}`)
 }
 
 // Keep endpoint URLs and credential values out of configuration errors.
@@ -110,8 +92,7 @@ const connectionOf = Effect.fnUntraced(function* (name: string, raw: unknown) {
   return connection
 })
 
-const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>) {
-  yield* unknownField("config", document, TOP_FIELDS)
+export const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>) {
   const providers = document.providers ?? {}
   if (!isTable(providers)) {
     return yield* Effect.fail("providers must be a table")
@@ -129,6 +110,9 @@ const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>)
     const where = `routes[${index}]`
     if (!isTable(row)) {
       return yield* Effect.fail(`${where} must be a table`)
+    }
+    if (Object.hasOwn(row, "remote_model")) {
+      return yield* Effect.fail(`${where}: remote_model is not supported; a route keeps the declared model ID`)
     }
     yield* unknownField(where, row, ROUTE_FIELDS)
     const { provider, model, via } = row
@@ -153,63 +137,4 @@ const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>)
     routes.set(key, { provider: connection.protocol, model, via, ...settings })
   }
   return routes
-})
-
-// An explicit absolute SPINDLE_CONFIG, then an absolute XDG_CONFIG_HOME, then the home directory. Never the project.
-const locate = Effect.fnUntraced(function* (path: Path.Path) {
-  const explicit = yield* env("SPINDLE_CONFIG")
-  if (explicit !== undefined) {
-    if (!path.isAbsolute(explicit)) {
-      return yield* Effect.fail("SPINDLE_CONFIG must be an absolute path")
-    }
-    return { file: explicit, required: true }
-  }
-  const xdg = yield* env("XDG_CONFIG_HOME")
-  if (xdg !== undefined && path.isAbsolute(xdg)) {
-    return { file: path.join(xdg, "spindle", "config.toml"), required: false }
-  }
-  const home = (yield* env("HOME")) ?? (yield* env("USERPROFILE"))
-  if (home !== undefined && path.isAbsolute(home)) {
-    return { file: path.join(home, ".config", "spindle", "config.toml"), required: false }
-  }
-  return undefined
-})
-
-const parseToml = (text: string, file: string) =>
-  Effect.try({
-    try: () => parse(text),
-    catch: (cause) =>
-      cause instanceof TomlError
-        ? `Malformed TOML in ${file} at line ${cause.line}, column ${cause.column}`
-        : `Malformed TOML in ${file}`,
-  })
-
-export const loadRoutes: Effect.Effect<Routes, string, FileSystem.FileSystem | Path.Path> = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const location = yield* locate(path)
-  if (location === undefined) {
-    return new Map<string, Route>()
-  }
-  const { file, required } = location
-  const bytes = yield* fs
-    .readFile(file)
-    .pipe(
-      Effect.catchTag("PlatformError", (error) =>
-        !required && error.reason._tag === "NotFound"
-          ? Effect.undefined
-          : Effect.fail(`Could not read the Spindle configuration ${file}`),
-      ),
-    )
-  if (bytes === undefined) {
-    return new Map<string, Route>()
-  }
-  const text = yield* Effect.try({
-    try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    catch: () => `Spindle configuration ${file} is not valid UTF-8`,
-  })
-  const document = yield* parseToml(text, file)
-  return yield* routesOf(document).pipe(
-    Effect.mapError((message) => `Invalid Spindle configuration ${file}: ${message}`),
-  )
 })

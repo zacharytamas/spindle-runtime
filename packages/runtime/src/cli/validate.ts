@@ -4,6 +4,7 @@ import { routeReport } from "#runtime/cli/route-report.ts"
 import type { RouteRow } from "#runtime/cli/route-report.ts"
 import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "#runtime/cli/shared.ts"
 import { preparePackage } from "#runtime/cli/validate-package.ts"
+import { ToolConfigError } from "#runtime/operator/config.ts"
 import { issue as makeIssue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
 import type { Definition, Issue } from "#runtime/registry/definition.ts"
 import { counts, validate } from "#runtime/registry/validate.ts"
@@ -133,11 +134,13 @@ export const validateCommand = Command.make(
         Effect.scoped,
         Effect.catchIf(
           () => json,
-          (message) =>
-            Effect.succeed({
-              validation: { definitions: [], issues: [makeIssue("provider_config_invalid", "", "", message)] },
-              report: undefined,
-            }),
+          (error) => {
+            const issue =
+              error instanceof ToolConfigError
+                ? makeIssue("tool_config_invalid", "", "", error.message)
+                : makeIssue("provider_config_invalid", "", "", error)
+            return Effect.succeed({ validation: { definitions: [], issues: [issue] }, report: undefined })
+          },
         ),
       )
       const { validation: result, report } = yield* json
