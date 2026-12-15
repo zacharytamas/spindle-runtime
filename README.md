@@ -121,7 +121,31 @@ Run `spindle tools list` to print the registered aliases in sorted order, one pe
 - `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
 - `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default) or `reply` for a final assistant reply.
 
-This release supports registration and listing only. Invocation and workspace settings are still planned. Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory does not. Older versions that only understand provider routes reject the `tools` table.
+Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you invoke its tool. Older versions that only understand provider routes reject the `tools` table.
+
+## Invoke a registered agent
+
+Run the installed agent from the current directory or select another workspace explicitly.
+
+```sh
+spindle invoke ask_package -m "How do I define a service?"
+spindle invoke ask_package --workspace /work/tutorial -m "How do I define a service?" --json
+```
+
+For an agent that accepts a `format` setting, commit an `agents.toml` like this in the workspace root.
+
+```toml
+[agents."acme.package_api_expert"]
+format = "brief"
+```
+
+The quoted ID must match the registration's `config_id`. Spindle reads only that workspace's file, without searching parent directories. It passes the canonical directory and selected settings as `workspace` and `config` to the agent. Omit `config_id` for a message-only agent. Spindle then skips the file entirely. See [workspace settings](docs/design/workspace-settings.md) for the schema and validation rules.
+
+Each call starts fresh. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
+
+On success the command writes the answer to stdout and exits 0. On invocation failure it writes a diagnostic to stderr and exits 1. With `--json`, stdout contains one object in either case, such as `{"ok":true,"text":"…"}` or `{"ok":false,"code":"no_result","message":"The agent stopped without the requested result."}`. See [all failure codes](docs/design/workspace-settings.md#invoking-a-registered-agent).
+
+Use `--timeout SECONDS` to change the 300-second limit, including worker startup and loading. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
 
 ## CLI reference
 
@@ -141,6 +165,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `key add`, `key revoke` | Manage server API keys by name. |
 | `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner, or shared library. |
 | `tools list` | List registered agent tool aliases without loading their projects. |
+| `invoke <alias> -m <message>` | [Run a registered agent](#invoke-a-registered-agent) once. Accepts `--workspace`, `--timeout` and `--json`. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 
 ### Check an agent package before publication

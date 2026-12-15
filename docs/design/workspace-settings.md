@@ -2,7 +2,7 @@
 
 [Tool registrations](../../README.md#register-agent-tools) belong to the operator. The registration's `project` points to installed agent code. The workspace is the directory the caller wants that agent to work on. Keeping them separate lets one installation use different settings in different repositories.
 
-[Workspace discovery](../../packages/runtime/src/invocation/workspace.ts) and [root creation](../../packages/runtime/src/invocation/root.ts) are internal. Existing CLI commands, including `spindle tools list`, do not read workspace settings.
+[`spindle invoke`](../../README.md#invoke-a-registered-agent) uses [workspace discovery](../../packages/runtime/src/invocation/workspace.ts) and [root creation](../../packages/runtime/src/invocation/root.ts). Other CLI commands, including `spindle tools list`, do not read workspace settings.
 
 ## Example
 
@@ -104,4 +104,12 @@ Success returns `{ ok: true, text }`. The final text is screened against the liv
 | `failed` | Delivery, execution or screening failed, another execution took over, or the tree retained queued work. |
 | `cancelled`, `timeout` | The optional abort signal fired or the absolute monotonic deadline in nanoseconds elapsed before publication. |
 
-The host can cancel through cleanup. Spindle discards late answers and closes the private store. It cannot undo external effects. This in-process operation relies on the event loop for interruption. A transport that must stop synchronous agent code needs process isolation. There is no public invocation command or MCP transport yet.
+A reply is identified by its stored sequence number. Spindle reads that row after the supervisor closes, so an edit by a message hook changes the answer and a deletion leaves no result.
+
+## CLI lifetime
+
+The [CLI](../../packages/runtime/src/cli/invoke.ts) starts a [worker process](../../packages/runtime/src/platform/invocation-worker.ts) for each call. It ignores the worker's standard streams. A private request ID distinguishes the worker's result from incidental process messages. The worker reads the operator file once, binds the workspace and runs the selected registration with the operator's routes.
+
+The parent enforces one deadline across startup, execution and cleanup. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
+
+A forced stop can skip agent cleanup. External changes and separate processes started by tools may outlive the worker. The workspace selects inputs and does not restrict access to files, environment variables or the network.

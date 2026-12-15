@@ -25,6 +25,7 @@ export interface Platform {
     readonly filename: string
     readonly disableWAL?: boolean
   }) => Layer.Layer<SqlClient, SqlError>
+  readonly invokeInWorker: typeof import("#runtime/platform/invocation-host.ts").invokeInWorker
   readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
   // The holder record names the process that runs an execution, so that a person can find it.
