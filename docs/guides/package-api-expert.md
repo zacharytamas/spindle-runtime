@@ -185,18 +185,14 @@ export const snippetImportsPackage = (code: string, packageName: string): boolea
 }
 ```
 
-Create `lib/typecheck.ts`. It compiles a virtual TypeScript file rooted at `TARGET_REPO` using the `typescript` package already installed by `spindle init`. It rejects suppression comments and `any` casts so a model cannot silence real type errors.
+Create `lib/typecheck.ts`. It compiles a virtual `.mts` file rooted at `TARGET_REPO` using the `typescript` package already installed by `spindle init`. Using `.mts` forces ES module resolution under `NodeNext` even when `TARGET_REPO` is a CommonJS repository. It also rejects TypeScript suppression comments and any AST `AnyKeyword` node (`: any`, `as any`, `Array<any>`, `type X = any`) without false positives in comments or strings.
 
 ```ts
 import { join, normalize } from "node:path"
 import ts from "typescript"
 import { getTargetRepo, hashSnippet } from "./package-fs.ts"
 
-const BYPASS_PATTERNS: readonly { readonly re: RegExp; readonly reason: string }[] = [
-  { re: /@ts-(?:ignore|expect-error|nocheck)\b/u, reason: "TypeScript suppression comments are not allowed." },
-  { re: /\bas\s+any\b/u, reason: "Casting with `as any` is not allowed." },
-  { re: /:\s*any\b/u, reason: "Annotating with `any` is not allowed." },
-]
+const SUPPRESSION_RE = /@ts-(?:ignore|expect-error|nocheck)\b/u
 
 export interface TypecheckDiagnostic {
   readonly line: number
@@ -211,21 +207,51 @@ export interface TypecheckResult {
   readonly diagnostics: readonly TypecheckDiagnostic[]
 }
 
+const findAnyKeyword = (sourceFile: ts.SourceFile): TypecheckDiagnostic | null => {
+  let found: TypecheckDiagnostic | null = null
+  const visit = (node: ts.Node): void => {
+    if (found !== null) {
+      return
+    }
+    if (node.kind === ts.SyntaxKind.AnyKeyword) {
+      const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
+      found = {
+        line: pos.line + 1,
+        column: pos.character + 1,
+        code: 0,
+        message: "Explicit `any` types are not allowed.",
+      }
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return found
+}
+
 export const typecheckSnippet = (code: string): TypecheckResult => {
   const snippetHash = hashSnippet(code)
 
-  for (const rule of BYPASS_PATTERNS) {
-    if (rule.re.test(code)) {
-      return {
-        ok: false,
-        snippetHash,
-        diagnostics: [{ line: 1, column: 1, code: 0, message: rule.reason }],
-      }
+  if (SUPPRESSION_RE.test(code)) {
+    return {
+      ok: false,
+      snippetHash,
+      diagnostics: [{ line: 1, column: 1, code: 0, message: "TypeScript suppression comments are not allowed." }],
     }
   }
 
   const targetRepo = getTargetRepo()
-  const virtualFile = normalize(join(targetRepo, "__spindle_api_check__.ts"))
+  const virtualFile = normalize(join(targetRepo, "__spindle_api_check__.mts"))
+  const parsedSource = ts.createSourceFile(virtualFile, code, ts.ScriptTarget.ES2022, true)
+  const anyDiagnostic = findAnyKeyword(parsedSource)
+  if (anyDiagnostic !== null) {
+    return {
+      ok: false,
+      snippetHash,
+      diagnostics: [anyDiagnostic],
+    }
+  }
+
   const compilerOptions: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.NodeNext,
@@ -246,7 +272,7 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
   host.readFile = (fileName) => (normalize(fileName) === virtualFile ? code : originalReadFile(fileName))
   host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
     if (normalize(fileName) === virtualFile) {
-      return ts.createSourceFile(fileName, code, languageVersion, true)
+      return parsedSource
     }
     return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
   }
@@ -362,9 +388,10 @@ export default defineTool({
 
     const exportMatches: MatchEntry[] = []
     const otherMatches: MatchEntry[] = []
+    let dropped = false
 
     for (const file of files) {
-      if (exportMatches.length >= MAX_MATCHES) {
+      if (exportMatches.length >= MAX_MATCHES && dropped) {
         break
       }
       const lines = readFileSync(join(pkg.rootDir, file), "utf8").split("\n")
@@ -384,16 +411,20 @@ export default defineTool({
           if (fileExports < perFileCap && exportMatches.length < MAX_MATCHES) {
             exportMatches.push(entry)
             fileExports += 1
+          } else {
+            dropped = true
           }
         } else if (fileOthers < perFileCap && otherMatches.length < MAX_MATCHES) {
           otherMatches.push(entry)
           fileOthers += 1
+        } else {
+          dropped = true
         }
       }
     }
 
     const combined = [...exportMatches, ...otherMatches].slice(0, MAX_MATCHES)
-    const truncated = exportMatches.length + otherMatches.length > MAX_MATCHES
+    const truncated = dropped || exportMatches.length + otherMatches.length > MAX_MATCHES
     const payload = JSON.stringify({
       packageName: pkg.name,
       version: pkg.version,
@@ -889,7 +920,7 @@ const keyFile = join(workDir, "key")
 const dbPath = join(workDir, "ask.sqlite")
 writeFileSync(keyFile, `${randomBytes(32).toString("base64")}\n`, { mode: 0o600 })
 
-try {
+const runAsk = () => {
   const cliArgs = ["run", agentName, "--dir", projectDir, "--db", dbPath, "-m", question]
   if (scriptPath) {
     cliArgs.push("--script", scriptPath)
@@ -905,20 +936,29 @@ try {
   const threadMatch = /^spindle: thread (\S+)/m.exec(proc.stderr ?? "")
   if (proc.status !== 0 || !threadMatch) {
     console.error(proc.stderr?.trim() || "spindle run failed")
-    process.exit(proc.status ?? 1)
+    return proc.status || 1
   }
 
+  let row
   const db = new DatabaseSync(dbPath, { readOnly: true })
-  const row = db.prepare("SELECT value FROM kv WHERE thread_id = ? AND key = 'answer'").get(threadMatch[1])
-  db.close()
+  try {
+    row = db.prepare("SELECT value FROM kv WHERE thread_id = ? AND key = 'answer'").get(threadMatch[1])
+  } finally {
+    db.close()
+  }
 
   if (!row) {
     console.error("Agent finished without producing a verified answer.")
-    process.exit(1)
+    return 1
   }
 
   const answer = JSON.parse(row.value)
   process.stdout.write(`${answer.brief}\n`)
+  return 0
+}
+
+try {
+  process.exitCode = runAsk()
 } finally {
   rmSync(workDir, { recursive: true, force: true })
 }
