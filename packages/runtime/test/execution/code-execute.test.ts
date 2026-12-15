@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { sleep } from "#conformance/scenarios/harness.ts"
-import { withCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 // Long enough for a run that could settle on its own to have done so.
 const SETTLE_WINDOW_MS = 100

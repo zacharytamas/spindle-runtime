@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { CodeExecution } from "@standardagents/spec"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 const observeBindings = `[π, label, typeof report, typeof console,
   ...["π", "label", "report", "console"].map(k => [k in globalThis, Object.keys(globalThis).includes(k)])]`

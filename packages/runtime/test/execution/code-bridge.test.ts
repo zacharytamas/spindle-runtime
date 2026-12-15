@@ -3,7 +3,9 @@ import { SANDBOX_CODEC } from "#runtime/execution/code-codec-guest.ts"
 import { openHostBridge } from "#runtime/execution/code-host.ts"
 import { encode } from "#runtime/execution/code-marshal.ts"
 import type { HostMessage } from "#runtime/execution/code-protocol.ts"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 type SandboxCallback = (value: unknown) => Promise<unknown>
 const errorName = (error: unknown) => (error instanceof Error ? error.name : undefined)
