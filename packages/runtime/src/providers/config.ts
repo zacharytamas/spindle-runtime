@@ -16,6 +16,8 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
 import type { Route } from "#runtime/providers/routes.ts"
+
+import { builtinName } from "#runtime/providers/connection.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
@@ -115,20 +117,22 @@ const fromSource = (
 const isProvider = (value: unknown): value is LLMProviderInterface =>
   Predicate.isObject(value) && typeof value.stream === "function" && typeof value.generate === "function"
 
-const routedKey = Effect.fnUntraced(function* (
-  route: Route,
+const builtinKey = Effect.fnUntraced(function* (
+  route: Route | undefined,
   originalSlot: ProviderConfigSlot | undefined,
   found: Resolution,
 ) {
   let slot = originalSlot
-  if (route.apiKeyEnv) {
+  if (route?.apiKeyEnv) {
     slot = { type: "secret", required: true, defaultEnv: route.apiKeyEnv }
-  } else if (route.baseUrl || !slot) {
+  } else if (route?.baseUrl || !slot) {
     return undefined
   }
   const value = yield* fromSlot("apiKey", slot, found)
-  if (slot.required && typeof value === "string" && value.trim() === "") {
-    found.missing.push(slot.defaultEnv ?? "apiKey")
+  if (typeof value === "string" && value.trim() === "") {
+    if (slot.required) {
+      found.missing.push(slot.defaultEnv ?? "apiKey")
+    }
     return undefined
   }
   return value
@@ -150,8 +154,8 @@ export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* 
     let value: unknown
     if (route && key === "baseUrl") {
       value = route.baseUrl ?? slot?.default
-    } else if (route && key === "apiKey") {
-      value = yield* routedKey(route, slot, found)
+    } else if (key === "apiKey" && (route || builtinName(factory))) {
+      value = yield* builtinKey(route, slot, found)
     } else if (sources[key] !== undefined) {
       value = yield* fromSource(sources[key], slot, found)
     } else if (slot !== undefined) {

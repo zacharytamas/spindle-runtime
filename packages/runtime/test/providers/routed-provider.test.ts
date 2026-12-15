@@ -176,6 +176,22 @@ describe("operator connections", () => {
     }).pipe(Effect.provide(registry(original))),
   )
 
+  it.effect("treats blank default keys as absent for direct and routed built-ins", () => {
+    const model = selected(openaiCompatible, "other")
+    const env = { ANTHROPIC_API_KEY: "   ", OPENAI_API_KEY: "   " }
+    const optional: Route = { provider: "openai_compatible", model: model.value.model, via: "work" }
+    return Effect.gen(function* () {
+      for (const routes of [[], [optional]]) {
+        const layer = registry(env, routes)
+        const rows = yield* routeReport.pipe(Effect.provide(layer))
+        expect(rows.map((row) => row.credentials)).toEqual(["missing", "optional"])
+        const resolved = yield* resolveConfig(model, newSecrets()).pipe(Effect.provide(layer))
+        expect(resolved.config.apiKey).toBeUndefined()
+        expect(resolved.missing).toEqual([])
+      }
+    })
+  })
+
   it.effect("reports a matched route only once when its credential cannot be read", () => {
     const config = ConfigProvider.make(([name]) =>
       name === "TEAM_KEY" ? Effect.fail(new ConfigProvider.SourceError({ message: "offline" })) : Effect.undefined,
