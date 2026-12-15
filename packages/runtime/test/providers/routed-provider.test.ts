@@ -89,7 +89,7 @@ describe("operator connections", () => {
       const custom = yield* resolveConfig(selected(extension), secrets)
       expect(custom.config.baseUrl).toBe("https://custom.test")
       expect((yield* routeReport).slice(0, 1)).toEqual([
-        ["chosen", "anthropic", "claude-test", "team", "https://team.test", "missing"],
+        ["chosen", "anthropic", "claude-test", "team", "https://team.test", "missing", "claude-test"],
       ])
     }).pipe(Effect.provide(registry(original))),
   )
@@ -113,9 +113,92 @@ describe("operator connections", () => {
         "local",
         "http://localhost:9000",
         "none",
+        "claude-test",
       ])
       expect((yield* resolve([local])).config).toEqual({ baseUrl: local.baseUrl })
       expect((yield* resolve([])).config).toEqual({ baseUrl: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY })
     }),
   )
+})
+
+const haiku = selected(anthropic, "haiku", "claude-haiku-4-5")
+const gateway: Route = {
+  provider: "anthropic",
+  model: haiku.value.model,
+  via: "router",
+  remoteModel: "anthropic/claude-haiku-4.5",
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKeyEnv: "OPENROUTER_API_KEY",
+}
+
+it.effect("inspects and sends the same Messages body using only OpenRouter bearer auth", () =>
+  Effect.gen(function* () {
+    const sent: Request[] = []
+    const fetch: FetchLike = async (input, init) => {
+      sent.push(input instanceof Request ? new Request(input, init) : new Request(String(input), init))
+      return Response.json({
+        id: "msg",
+        type: "message",
+        role: "assistant",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: "done" }],
+        usage: { input_tokens: 7, output_tokens: 3 },
+      })
+    }
+    const setup = yield* providerFor(haiku, {} as never, newSecrets()).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
+    )
+    assert(setup.lifetime === "shared")
+    const { provider } = setup
+    const request: ProviderRequest = {
+      model: haiku.value.model,
+      messages: [
+        { role: "user", content: "look up" },
+        { role: "assistant", toolCalls: [{ id: "t", name: "lookup", arguments: { q: "pdf" } }] },
+        { role: "tool", toolCallId: "t", toolName: "lookup", content: "found" },
+      ],
+    }
+    yield* Effect.promise(async () => {
+      const inspected = await provider.inspectRequest?.(request)
+      expect(inspected).toMatchObject({
+        metadata: { endpoint: "https://openrouter.ai/api/v1/messages" },
+        body: {
+          model: gateway.remoteModel,
+          messages: [
+            { role: "user" },
+            { role: "assistant" },
+            { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "found" }] },
+          ],
+        },
+      })
+      expect(JSON.stringify(inspected)).not.toContain("secret")
+      await expect(provider.generate(request)).resolves.toMatchObject({
+        content: "done",
+        usage: { completionTokens: 3 },
+      })
+      expect(request.model).toBe("claude-haiku-4-5")
+      expect(sent).toHaveLength(1)
+      const [call] = sent
+      expect.assert(call)
+      expect(call.url).toBe("https://openrouter.ai/api/v1/messages")
+      expect(call.headers.get("authorization")).toBe("Bearer router-secret")
+      expect(call.headers.has("x-api-key")).toBe(false)
+      expect(call.redirect).toBe("error")
+      await expect(call.json()).resolves.toEqual(inspected?.body)
+    })
+  }).pipe(Effect.provide(registry({ ...original, OPENROUTER_API_KEY: "router-secret" }, [gateway]))),
+)
+
+it.effect("keeps the matching wire ID when the destination credential cannot be read", () => {
+  const config = ConfigProvider.make(([name]) =>
+    name === "OPENROUTER_API_KEY"
+      ? Effect.fail(new ConfigProvider.SourceError({ message: "offline" }))
+      : Effect.undefined,
+  )
+  const layer = registryLayer([haiku], [], "memory", [gateway]).pipe(Layer.provide(ConfigProvider.layer(config)))
+  return Effect.gen(function* () {
+    expect(yield* routeReport).toEqual([
+      ["haiku", "anthropic", haiku.value.model, "router", "https://openrouter.ai", "unreadable", gateway.remoteModel],
+    ])
+  }).pipe(Effect.provide(layer))
 })

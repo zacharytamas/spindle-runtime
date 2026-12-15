@@ -1,10 +1,14 @@
 import { Config, Effect, FileSystem, Option, Path, Predicate } from "effect"
 import { parse, TomlError } from "smol-toml"
+import { OPENROUTER_URL, OPENROUTER_KEY_ENV } from "#runtime/providers/connection.ts"
 
 // Keep endpoint URLs and credential values out of configuration errors.
 type SourceProvider = "openai_compatible" | "anthropic" | "openrouter"
 
+const HAIKU = "anthropic/claude-haiku-4.5"
+
 export interface Route {
+  readonly remoteModel?: typeof HAIKU
   readonly provider: SourceProvider
   readonly model: string
   readonly via: string
@@ -31,7 +35,7 @@ const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "[::1]"])
 const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u
 const TOP_FIELDS: ReadonlySet<string> = new Set(["providers", "routes"])
 const CONNECTION_FIELDS: ReadonlySet<string> = new Set(["type", "base_url", "api_key_env"])
-const ROUTE_FIELDS: ReadonlySet<string> = new Set(["provider", "model", "via"])
+const ROUTE_FIELDS: ReadonlySet<string> = new Set(["provider", "model", "via", "remote_model"])
 
 interface Connection {
   readonly protocol: SourceProvider
@@ -50,9 +54,6 @@ const env = (name: string) =>
 
 const unknownField = (where: string, table: Record<string, unknown>, allowed: ReadonlySet<string>) => {
   const extra = Object.keys(table).find((key) => !allowed.has(key))
-  if (extra === "remote_model") {
-    return Effect.fail(`${where}: remote_model is not supported; a route keeps the declared model ID`)
-  }
   return extra === undefined ? Effect.void : Effect.fail(`${where}: unknown field ${JSON.stringify(extra)}`)
 }
 
@@ -108,6 +109,37 @@ const connectionOf = Effect.fnUntraced(function* (name: string, raw: unknown) {
   return connection
 })
 
+const bindRoute = Effect.fnUntraced(function* (
+  where: string,
+  provider: string,
+  model: string,
+  via: string,
+  connection: Connection,
+  remoteModel: unknown,
+) {
+  const { protocol: _, ...settings } = connection
+  if (provider === "anthropic" && connection.protocol === "openrouter" && model === "claude-haiku-4-5") {
+    if (remoteModel !== HAIKU) {
+      return yield* Effect.fail(`${where}: OpenRouter requires remote_model = "${HAIKU}" for claude-haiku-4-5`)
+    }
+    return {
+      provider,
+      model,
+      via,
+      remoteModel: HAIKU,
+      baseUrl: settings.baseUrl ?? OPENROUTER_URL,
+      apiKeyEnv: settings.apiKeyEnv ?? OPENROUTER_KEY_ENV,
+    } as const
+  }
+  if (remoteModel !== undefined) {
+    return yield* Effect.fail(`${where}: remote_model is not supported for this route`)
+  }
+  if (connection.protocol !== provider) {
+    return yield* Effect.fail(`${where}: providers.${via} does not speak the ${provider} protocol`)
+  }
+  return { provider: connection.protocol, model, via, ...settings }
+})
+
 const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>) {
   yield* unknownField("config", document, TOP_FIELDS)
   const providers = document.providers ?? {}
@@ -141,16 +173,12 @@ const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>)
     if (typeof via !== "string" || connection === undefined) {
       return yield* Effect.fail(`${where}: via must name a table under providers`)
     }
-    if (connection.protocol !== provider) {
-      return yield* Effect.fail(`${where}: providers.${via} does not speak the ${provider} protocol`)
-    }
     const pair = JSON.stringify([provider, model])
     if (seen.has(pair)) {
       return yield* Effect.fail(`${where}: a route for ${provider} model ${JSON.stringify(model)} already exists`)
     }
     seen.add(pair)
-    const { protocol: _, ...settings } = connection
-    routes.push({ provider: connection.protocol, model, via, ...settings })
+    routes.push(yield* bindRoute(where, provider, model, via, connection, row.remote_model))
   }
   return routes
 })

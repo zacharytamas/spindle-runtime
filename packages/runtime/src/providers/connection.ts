@@ -1,6 +1,9 @@
 import type { ProviderFactoryWithOptions } from "@standardagents/spec"
 import type { Route } from "#runtime/providers/routes.ts"
 
+export const OPENROUTER_URL = "https://openrouter.ai/api/v1"
+export const OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"
+
 // An installed agent can import a different copy of spindle-runtime than the CLI.
 // Non-enumerable so copying a factory's public options does not opt another provider in.
 const identity = Symbol.for("spindle-runtime/builtin-provider/v1")

@@ -713,7 +713,10 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
       return yield* callModel(
         {
           ...context,
-          record: route ? (detail) => context.record(`${detail} via ${route.via}`) : context.record,
+          record: route
+            ? (detail) =>
+                context.record(`${detail} via ${route.via}${route.remoteModel ? ` (${route.remoteModel})` : ""}`)
+            : context.record,
           provider,
           streaming: model.value.capabilities?.supportsStreaming !== false,
           attempts: durableAttempts(thread, model, index),

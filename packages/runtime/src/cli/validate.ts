@@ -69,13 +69,14 @@ const formatJson = (
   report: string[][] | undefined,
 ) => {
   const plain = issues.map(({ code, severity, message, file, path }) => ({ code, severity, message, file, path }))
-  const routes = report?.map(([definition, provider, model, connection, origin, credentials]) => ({
+  const routes = report?.map(([definition, provider, model, connection, origin, credentials, wireModel]) => ({
     definition,
     provider,
     model,
     connection,
     origin,
     credentials,
+    wireModel,
   }))
   if (!options.list) {
     return JSON.stringify(routes ? { issues: plain, routes } : plain, null, 2)
@@ -139,7 +140,7 @@ export const validateCommand = Command.make(
         if (report) {
           yield* Console.log("Provider configuration (connectivity not tested)")
           for (const line of table([
-            ["DEFINITION", "PROVIDER", "MODEL", "CONNECTION", "ORIGIN", "CREDENTIALS"],
+            ["DEFINITION", "PROVIDER", "MODEL", "CONNECTION", "ORIGIN", "CREDENTIALS", "WIRE MODEL"],
             ...report.map((row) => row.map(oneLine)),
           ])) {
             yield* Console.log(line)

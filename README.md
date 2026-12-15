@@ -87,12 +87,31 @@ Run `spindle validate ./my-project --routes` to see each model's connection, ori
 | `openrouter` | `openrouter` | `OPENROUTER_API_KEY` |
 | `openai_compatible` | `openai-compatible` | `OPENAI_API_KEY` (optional) |
 
-A route matches the built-in provider and exact model ID, including any slashes. It preserves the protocol and model ID. Each fallback matches independently. Custom providers, extensions, and older copies of Spindle without routing support keep their own settings. Unmatched models still use their declared connections.
+A route matches the built-in provider and exact model ID, including any slashes. By default, the connection must match the provider type in the table and Spindle sends the declared model ID unchanged. Each fallback matches independently. Custom providers, extensions, and older copies of Spindle without routing support keep their own settings. Unmatched models still use their declared connections.
 
 - Omit `base_url` to use the provider's built-in URL, even when its usual base URL environment variable is set. Omit `api_key_env` there to use the default key variable.
 - For custom endpoints, use HTTPS or loopback HTTP. Supply the **name** of the key variable. Only OpenAI-compatible custom endpoints may omit it. They then receive no API key. Routed calls refuse redirects.
 - A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
 - To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
+
+### Claude Haiku 4.5 through OpenRouter
+
+For an agent that declares Anthropic’s `claude-haiku-4-5`, you can use [OpenRouter Messages](https://openrouter.ai/docs/api/api-reference/anthropic-messages/create-messages) with only `OPENROUTER_API_KEY` set. Use this route in place of the earlier Haiku route.
+
+```toml
+[providers.personal]
+type = "openrouter"
+
+[[routes]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+via = "personal"
+remote_model = "anthropic/claude-haiku-4.5"
+```
+
+Spindle sends a bearer token to `https://openrouter.ai/api/v1/messages`. The normal `base_url` and `api_key_env` overrides apply. This is the only supported `remote_model` mapping. It targets [OpenRouter’s Haiku 4.5 listing](https://openrouter.ai/anthropic/claude-haiku-4.5) and does not pin an upstream host or revision.
+
+Use text and locally executed tools, with or without streaming. Spindle rejects attachments, reasoning, JSON response formats, provider-executed tools and provider options before sending the request. A declared fallback can still run. Check `spindle validate --routes --json` for the declared `model` and outgoing `wireModel`. Traces show both IDs. Usage history retains the declared model.
 
 ## CLI reference
 

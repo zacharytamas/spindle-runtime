@@ -13,7 +13,7 @@ import type {
 } from "@standardagents/spec"
 import { Predicate } from "effect"
 import { z } from "zod"
-import { identifyBuiltin } from "#runtime/providers/connection.ts"
+import { identifyBuiltin, OPENROUTER_URL, OPENROUTER_KEY_ENV } from "#runtime/providers/connection.ts"
 import {
   connectionSlots,
   endpointOf,
@@ -38,7 +38,6 @@ import type { ChatDialect } from "#runtime/providers/openai-compatible.ts"
 
 const NAME = "openrouter"
 const ORIGIN = `provider:${NAME}` as const
-const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 const strings = z.array(z.string())
 
@@ -232,7 +231,7 @@ const iconFor = (modelId?: string) => {
 const ROUTER: ChatDialect = {
   name: NAME,
   origin: ORIGIN,
-  defaultBaseUrl: DEFAULT_BASE_URL,
+  defaultBaseUrl: OPENROUTER_URL,
   headers: (config) =>
     mergeHeaders(
       { ...optional("HTTP-Referer", config.httpReferer), ...optional("X-Title", config.appTitle) },
@@ -267,7 +266,7 @@ const generationLookup =
   }
 
 const routerProvider = (config: ProviderFactoryConfig): LLMProviderInterface => {
-  const endpoint = endpointOf(config, ORIGIN, DEFAULT_BASE_URL, ROUTER.headers(config))
+  const endpoint = endpointOf(config, ORIGIN, OPENROUTER_URL, ROUTER.headers(config))
   const getModels = async (filter?: string) =>
     filterModels(listOf(await getJson(endpoint, "/models")).flatMap(routerModel), filter)
   return {
@@ -287,9 +286,9 @@ export const openrouter: ProviderFactoryWithOptions<typeof options> = Object.ass
   providerOptions: options,
   configSlots: {
     ...connectionSlots(
-      { env: "OPENROUTER_API_KEY", required: true, description: "OpenRouter API key, sent as a bearer token." },
+      { env: OPENROUTER_KEY_ENV, required: true, description: "OpenRouter API key, sent as a bearer token." },
       {
-        url: DEFAULT_BASE_URL,
+        url: OPENROUTER_URL,
         env: "OPENROUTER_BASE_URL",
         description: "Base URL of the OpenRouter API, without /chat/completions.",
       },

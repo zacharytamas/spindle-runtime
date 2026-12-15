@@ -22,7 +22,7 @@ import type {
 import { Predicate } from "effect"
 import { Base64 } from "effect/encoding"
 import { z } from "zod"
-import { identifyBuiltin } from "#runtime/providers/connection.ts"
+import { identifyBuiltin, OPENROUTER_URL } from "#runtime/providers/connection.ts"
 import {
   bodyOf,
   closingChunks,
@@ -46,6 +46,8 @@ import {
 } from "#runtime/providers/http.ts"
 import type { Endpoint, Json } from "#runtime/providers/http.ts"
 import { reasoningEffort } from "#runtime/providers/openai-compatible.ts"
+import type { Route } from "#runtime/providers/routes.ts"
+import { someIndex } from "#runtime/untrusted.ts"
 
 const NAME = "anthropic"
 const ORIGIN = `provider:${NAME}` as const
@@ -707,9 +709,39 @@ const listModels = async (
   return items
 }
 
-const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface => {
+const messagesProvider = (config: ProviderFactoryConfig, remoteModel?: Route["remoteModel"]): LLMProviderInterface => {
+  const bodyFor = (request: ProviderRequest, stream: boolean) => {
+    if (!remoteModel) {
+      return requestBody(request, stream)
+    }
+    if (
+      request.reasoning !== undefined ||
+      request.responseFormat?.type === "json" ||
+      Object.keys(request.providerOptions ?? {}).length > 0 ||
+      someIndex(request.tools ?? [], (tool) => tool.executionMode === "provider") ||
+      someIndex(request.messages, (message) =>
+        message.role === "assistant"
+          ? Boolean(message.reasoning || message.reasoningDetails?.length)
+          : Array.isArray(message.content) && someIndex(message.content, (part) => part.type !== "text"),
+      )
+    ) {
+      throw new ProviderError(
+        "OpenRouter Messages supports text and local tools only, without reasoning, structured output or provider options",
+        "invalid_request",
+        undefined,
+        undefined,
+        { origin: ORIGIN },
+      )
+    }
+    return requestBody({ ...request, model: remoteModel }, stream)
+  }
   const endpoint = (request?: ProviderRequest) =>
-    endpointOf(config, ORIGIN, DEFAULT_BASE_URL, headersOf(config, request))
+    endpointOf(
+      config,
+      ORIGIN,
+      remoteModel ? OPENROUTER_URL : DEFAULT_BASE_URL,
+      remoteModel ? { Authorization: `Bearer ${config.apiKey}` } : headersOf(config, request),
+    )
   const getModels = async (filter?: string) => {
     const items = await listModels(endpoint())
     return filterModels(listedModels(items, "display_name"), filter)
@@ -718,11 +750,11 @@ const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface 
     name: NAME,
     specificationVersion: "1",
     generate: async (request) => {
-      const sent = await postJson(endpoint(request), "/messages", requestBody(request, false), request.signal)
+      const sent = await postJson(endpoint(request), "/messages", bodyFor(request, false), request.signal)
       return responseOf(await readJson(sent), request.reasoning?.exclude === true)
     },
     stream: async (request) => {
-      const sent = await postJson(endpoint(request), "/messages", requestBody(request, true), request.signal)
+      const sent = await postJson(endpoint(request), "/messages", bodyFor(request, true), request.signal)
       const body = bodyOf(sent, ORIGIN)
       const exclude = request.reasoning?.exclude === true
       return guardedStream((capture) => streamChunks(body, exclude, capture), sent.fail, request)
@@ -732,9 +764,15 @@ const anthropicProvider = (config: ProviderFactoryConfig): LLMProviderInterface 
     getTools: () => ({ web_search: webSearch }),
     getModels,
     getModelsPage: async (query) => modelsPage(getModels, query),
-    inspectRequest: async (request) => inspection(endpoint(request), "/messages", requestBody(request, false)),
+    inspectRequest: async (request) => inspection(endpoint(request), "/messages", bodyFor(request, false)),
   }
 }
+
+// Keep the declared factory and its capability checks separate from the routed wire format.
+export const openRouterMessages = (remoteModel: NonNullable<Route["remoteModel"]>) => (config: ProviderFactoryConfig) =>
+  messagesProvider(config, remoteModel)
+
+const anthropicProvider = (config: ProviderFactoryConfig) => messagesProvider(config)
 
 export const anthropic: ProviderFactoryWithOptions<typeof options> = Object.assign(anthropicProvider, {
   providerOptions: options,

@@ -5,6 +5,7 @@ import { Effect, Exit } from "effect"
 import { callModel } from "#runtime/execution/call.ts"
 import type { CallContext } from "#runtime/execution/call.ts"
 import { anthropic } from "#runtime/index.ts"
+import { openRouterMessages } from "#runtime/providers/anthropic.ts"
 import { sseEvents } from "#runtime/providers/http.ts"
 import { validate } from "#runtime/registry/validate.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
@@ -649,5 +650,83 @@ describe("Anthropic Messages", () => {
         },
       ],
     })
+  })
+})
+
+describe("OpenRouter Messages", () => {
+  const gateway = openRouterMessages("anthropic/claude-haiku-4.5")
+  const haiku = { ...request, model: "claude-haiku-4-5" }
+
+  it("rejects unsupported OpenRouter semantics before dispatch", async () => {
+    const sent: unknown[] = []
+    const provider = gateway({
+      apiKey: "test",
+      baseUrl,
+      fetch: async (input) => {
+        sent.push(input)
+        return Response.json(message)
+      },
+    })
+    await expect(provider.generate({ ...haiku, providerOptions: { betas: ["beta"] } })).rejects.toMatchObject({
+      code: "invalid_request",
+    })
+    await expect(
+      provider.stream({
+        ...haiku,
+        tools: [
+          { type: "function", executionMode: "provider", function: { name: "web_search", description: "Search" } },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" })
+    expect(sent).toHaveLength(0)
+  })
+
+  it("retries OpenRouter Messages once and accounts for the split tool call under the declared ID", async () => {
+    const sent: Request[] = []
+    const events =
+      start +
+      block(
+        0,
+        { type: "tool_use", id: "t", name: "lookup", input: {} },
+        { type: "input_json_delta", partial_json: '{"q":' },
+        { type: "input_json_delta", partial_json: '"pdf"}' },
+      ) +
+      end("tool_use")
+    const provider = gateway({
+      apiKey: "test",
+      baseUrl,
+      fetch: async (input, init) => {
+        sent.push(input instanceof Request ? new Request(input, init) : new Request(String(input), init))
+        return sent.length === 1
+          ? Response.json({ error: { message: "busy", code: 429 } }, { status: 429, headers: { "retry-after": "0" } })
+          : sse(events)
+      },
+    })
+    const calls: CallContext["calls"] = []
+    const run = callModel<never>(
+      {
+        provider: Effect.succeed(provider),
+        step: 1,
+        calls,
+        pending: [],
+        record: () => Effect.void,
+        stopped: () => false,
+        waitForStop: Effect.never,
+        toolChoice: "required",
+        retries: 1,
+      },
+      haiku,
+    )
+    const result = await Effect.runPromise(run)
+    expect(sent).toHaveLength(2)
+    for (const attempt of sent) {
+      await expect(attempt.json()).resolves.toMatchObject({ model: "anthropic/claude-haiku-4.5", stream: true })
+    }
+    expect(result?.calls.get("t")).toMatchObject({ arguments: { q: "pdf" } })
+    expect(calls).toMatchObject([
+      { model: haiku.model, error: { code: "rate_limit" } },
+      { model: haiku.model, usage: { completionTokens: 3 } },
+    ])
+    expect(calls[0]?.usage).toBeUndefined()
   })
 })

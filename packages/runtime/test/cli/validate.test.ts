@@ -80,6 +80,11 @@ describe("spindle validate", () => {
         `import { anthropic } from "spindle-runtime"
 export default { name: "main", provider: anthropic, model: "claude-test" }`,
       )
+      yield* write(
+        "agents/models/second.ts",
+        `import { anthropic } from "spindle-runtime"
+export default { name: "second", provider: anthropic, model: "claude-haiku-4-5" }`,
+      )
       yield* write("spindle.toml", "invalid project file")
       yield* write(
         "config/spindle/config.toml",
@@ -94,15 +99,28 @@ via = "work"
 [[routes]]
 provider = "anthropic"
 model = "other"
-via = "work"`,
+via = "work"
+[providers.router]
+type = "openrouter"
+[[routes]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+via = "router"
+remote_model = "anthropic/claude-haiku-4.5"`,
       )
       const child = yield* startSpindle(root, ["validate", "--routes", "--json"], {
         cwd: root,
-        env: { SPINDLE_CONFIG: "", XDG_CONFIG_HOME: at("config"), WORK_TOKEN: "test-only-key" },
+        env: {
+          SPINDLE_CONFIG: "",
+          XDG_CONFIG_HOME: at("config"),
+          WORK_TOKEN: "test-only-key",
+          OPENROUTER_API_KEY: "test-router-key",
+        },
       })
       expect(yield* child.exit, child.err.join("\n")).toBe(0)
       const output = child.out.join("\n")
       expect(output).not.toContain("test-only-key")
+      expect(output).not.toContain("test-router-key")
       expect(JSON.parse(output)).toMatchObject({
         routes: [
           {
@@ -111,6 +129,15 @@ via = "work"`,
             model: "claude-test",
             connection: "work",
             origin: "https://team.test",
+            credentials: "configured",
+          },
+          {
+            definition: "second",
+            provider: "anthropic",
+            model: "claude-haiku-4-5",
+            wireModel: "anthropic/claude-haiku-4.5",
+            origin: "https://openrouter.ai",
+            connection: "router",
             credentials: "configured",
           },
           { definition: "(unmatched)", model: "other" },

@@ -15,6 +15,7 @@ import type { Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
+import { openRouterMessages } from "#runtime/providers/anthropic.ts"
 import { routeFor } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
 import { Registry } from "#runtime/registry/service.ts"
@@ -245,7 +246,8 @@ export const providerFor = Effect.fn("providerFor")(function* (
   const config = yield* completeConfig(`model ${model.qualifiedName}`, resolved)
   const fetch = yield* FetchHttpClient.Fetch
   const transport: FetchLike = resolved.route ? (input, init) => fetch(input, { ...init, redirect: "error" }) : fetch
-  const build = instantiate(factory, config, transport, state, `model ${model.qualifiedName}`, secrets)
+  const selected = resolved.route?.remoteModel ? openRouterMessages(resolved.route.remoteModel) : factory
+  const build = instantiate(selected, config, transport, state, `model ${model.qualifiedName}`, secrets)
   return factory.providerDefinition?.createFetch === undefined
     ? { lifetime: "shared" as const, provider: yield* build }
     : { lifetime: "perRequest" as const, build }

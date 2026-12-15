@@ -206,3 +206,32 @@ describe("operator routes", () => {
     }),
   )
 })
+
+const gateway = `[providers.personal]
+type = "openrouter"
+[[routes]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+via = "personal"
+remote_model = "anthropic/claude-haiku-4.5"`
+
+it.effect("binds only the explicit Haiku pair to OpenRouter Messages and its own defaults", () =>
+  Effect.gen(function* () {
+    expect(yield* load(xdg, gateway)).toMatchObject({
+      _tag: "Success",
+      success: [
+        {
+          provider: "anthropic",
+          model: "claude-haiku-4-5",
+          via: "personal",
+          remoteModel: "anthropic/claude-haiku-4.5",
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKeyEnv: "OPENROUTER_API_KEY",
+        },
+      ],
+    })
+    expect(yield* failure(gateway.replace("claude-haiku-4-5", "claude-other"))).toContain("remote_model")
+    expect(yield* failure(gateway.replace("haiku-4.5", "opus-4.5"))).toContain("remote_model")
+    expect(yield* failure(gateway.split("remote_model")[0] ?? "")).toContain("remote_model")
+  }),
+)
