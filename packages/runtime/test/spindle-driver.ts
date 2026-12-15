@@ -216,6 +216,8 @@ const inspectThread = (threadId: string) =>
 
 const store = (filename: string) => Layer.fresh(settingsStores(filename).pipe(Layer.provide(SqliteLive({ filename }))))
 
+const makeRowsRuntime = (filename: string) => ManagedRuntime.make(Layer.fresh(SqliteLive({ filename })))
+
 // Each session owns a connection and a distinct holder in this test process.
 const openSession = (
   registry: ReturnType<typeof registryOf>,
@@ -234,15 +236,18 @@ const openSession = (
         : Layer.succeed(HookTimeout, Duration.millis(options.hookTimeoutMs)),
     ).pipe(Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.instanceEnv ?? {})))),
   )
-  const reader = ManagedRuntime.make(store(filename))
-  // A connection without the store, for the rows themselves.
-  const rows = ManagedRuntime.make(Layer.fresh(SqliteLive({ filename })))
-  const withSql = <A, E>(use: (sql: SqlClient) => Effect.Effect<A, E>) =>
-    rows.runPromise(
+  // A connection without the store, allocated lazily for raw row reads, seeding, and fault triggers.
+  let rows: ReturnType<typeof makeRowsRuntime> | undefined
+  const withSql = <A, E>(use: (sql: SqlClient) => Effect.Effect<A, E>) => {
+    if (rows === undefined) {
+      rows = makeRowsRuntime(filename)
+    }
+    return rows.runPromise(
       Effect.gen(function* () {
         return yield* use(yield* SqlClient)
       }),
     )
+  }
   return {
     createThread: (agent) => runtime.runPromise(Effect.map(createThread(agent), (thread) => thread.id)),
     state: (threadId) => runtime.runPromise(stateAtRest(threadId)),
@@ -273,10 +278,10 @@ const openSession = (
       ),
     peer: async () => openSession(registry, filename, options, () => Promise.resolve()),
     messages: (threadId) =>
-      reader
+      runtime
         .runPromise(MessageStore.use((s) => s.getMessages(threadId, { order: "asc", includeSilent: true })))
         .then((result) => result.messages),
-    seed: (threadId, messages) => reader.runPromise(appendMessages(threadId, messages)).then(() => undefined),
+    seed: (threadId, messages) => runtime.runPromise(appendMessages(threadId, messages)).then(() => undefined),
     abort: (threadId) =>
       runtime.runPromise(
         Effect.gen(function* () {
@@ -284,9 +289,9 @@ const openSession = (
           return (yield* supervisor.abort(threadId)) !== undefined
         }),
       ),
-    inspect: (threadId) => rows.runPromise(inspectThread(threadId)),
+    inspect: (threadId) => withSql((sql) => inspectThread(threadId).pipe(Effect.provideService(SqlClient, sql))),
     forceRecover: (threadId) =>
-      reader.runPromise(RunStore.use((s) => s.recoverThread(threadId, true))).then(() => undefined),
+      runtime.runPromise(RunStore.use((s) => s.recoverThread(threadId, true))).then(() => undefined),
     queueRaw: (threadId, kind, payload) =>
       withSql((sql) =>
         sql.unsafe("INSERT INTO queue (thread_id, kind, payload, queued_at) VALUES (?, ?, ?, 0)", [
@@ -308,8 +313,9 @@ const openSession = (
         : Promise.reject(new Error(`${threadId} is not a thread id`)),
     close: async () => {
       await runtime.dispose()
-      await reader.dispose()
-      await rows.dispose()
+      if (rows !== undefined) {
+        await rows.dispose()
+      }
       await cleanup()
     },
   }
