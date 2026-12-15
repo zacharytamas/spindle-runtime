@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Console, Effect, Exit, FileSystem, Path } from "effect"
+import { ConfigProvider, Console, Effect, Exit, FileSystem, Path } from "effect"
 import { Command } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { PlatformLive, platformName } from "#platform"
@@ -75,46 +75,116 @@ describe("spindle validate", () => {
     Effect.gen(function* () {
       const { fs, root, runtime, write, at } = yield* project
       yield* fs.symlink(runtime, at("node_modules/spindle-runtime"))
-      yield* write(
-        "agents/models/main.ts",
-        `import { anthropic } from "spindle-runtime"
-export default { name: "main", provider: anthropic, model: "claude-test" }`,
-      )
+      for (const [name, model] of [
+        ["main", "claude-test"],
+        ["plain", "claude-plain"],
+      ] as const) {
+        yield* write(
+          `agents/models/${name}.ts`,
+          `import { anthropic } from "spindle-runtime"
+export default { name: "${name}", provider: anthropic, model: "${model}" }`,
+        )
+      }
       yield* write("spindle.toml", "invalid project file")
       yield* write(
         "config/spindle/config.toml",
-        `[providers.work]
+        `[providers.direct]
 type = "anthropic"
 base_url = "https://team.test/api"
 api_key_env = "WORK_TOKEN"
 [[routes]]
 provider = "anthropic"
 model = "claude-test"
-via = "work"
+via = "direct"
 [[routes]]
 provider = "anthropic"
-model = "other"
-via = "work"`,
+model = "other-test-only-key"
+via = "direct"`,
       )
-      const child = yield* startSpindle(root, ["validate", "--routes", "--json"], {
+      const options = {
         cwd: root,
-        env: { SPINDLE_CONFIG: "", XDG_CONFIG_HOME: at("config"), WORK_TOKEN: "test-only-key" },
-      })
+        env: {
+          SPINDLE_CONFIG: "",
+          XDG_CONFIG_HOME: at("config"),
+          WORK_TOKEN: "test-only-key",
+          ANTHROPIC_API_KEY: "test-only-key-direct",
+          ANTHROPIC_BASE_URL: "https://team.test/other",
+        },
+      }
+      const child = yield* startSpindle(root, ["validate", "--routes", "--json"], options)
       expect(yield* child.exit, child.err.join("\n")).toBe(0)
       const output = child.out.join("\n")
       expect(output).not.toContain("test-only-key")
       expect(JSON.parse(output)).toMatchObject({
         routes: [
           {
+            kind: "routed",
             definition: "main",
             provider: "anthropic",
             model: "claude-test",
-            connection: "work",
+            connection: "direct",
             origin: "https://team.test",
             credentials: "configured",
           },
-          { definition: "(unmatched)", model: "other" },
+          {
+            kind: "direct",
+            definition: "plain",
+            connection: null,
+            origin: "https://team.test",
+            credentials: "configured",
+          },
+          {
+            kind: "unmatched",
+            definition: null,
+            model: "other-[redacted]",
+            connection: "direct",
+            origin: null,
+            credentials: null,
+          },
         ],
+      })
+      const text = yield* startSpindle(root, ["validate", "--routes"], options)
+      expect(yield* text.exit, text.err.join("\n")).toBe(0)
+      const table = text.out.join("\n")
+      expect(table).not.toContain("test-only-key")
+      expect(table).toMatch(/^routed +main +anthropic +claude-test +direct /mu)
+      expect(table).toMatch(/^direct +plain +anthropic +claude-plain +- /mu)
+      expect(table).toMatch(/^unmatched +- +anthropic +other-\[redacted\] +direct /mu)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("keeps JSON issues and routes when operator configuration cannot load", () =>
+    Effect.gen(function* () {
+      const { at, root, write } = yield* project
+      const config = at("config.toml")
+      const environment = ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SPINDLE_CONFIG: config }))
+      const missing = yield* run("--routes", "--json", root).pipe(Effect.provide(environment))
+      expect(Exit.isFailure(missing.exit)).toBe(true)
+      expect(JSON.parse(missing.lines.join("\n"))).toStrictEqual({
+        issues: [
+          expect.objectContaining({
+            code: "provider_config_invalid",
+            severity: "error",
+            message: expect.stringContaining(config),
+          }),
+        ],
+        routes: [],
+      })
+      yield* write("config.toml", 'api_key = "secret-not-for-output')
+      const malformed = yield* run("--routes", "--json", "--list", root).pipe(Effect.provide(environment))
+      expect(Exit.isFailure(malformed.exit)).toBe(true)
+      const output = malformed.lines.join("\n")
+      expect(output).not.toContain("secret-not-for-output")
+      expect(JSON.parse(output)).toStrictEqual({
+        definitions: [],
+        issues: [
+          expect.objectContaining({
+            code: "provider_config_invalid",
+            severity: "error",
+            message: expect.stringContaining("Malformed TOML"),
+          }),
+        ],
+        routes: [],
       })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )

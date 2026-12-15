@@ -2,7 +2,7 @@ import { Effect, Layer, Result } from "effect"
 import type { FileSystem, Path } from "effect"
 import { readDefinition } from "#platform"
 import { configured } from "#runtime/execution/definition-facts.ts"
-import type { Route } from "#runtime/providers/routes.ts"
+import type { Routes } from "#runtime/providers/routes.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import type { Definition, Issue, Kind } from "#runtime/registry/definition.ts"
 import { discoverEndpoints, endpointTable } from "#runtime/registry/endpoints.ts"
@@ -18,7 +18,7 @@ import { describeCause } from "#runtime/untrusted.ts"
 export class Registry extends Service {
   static readonly layer = (
     root: string,
-    routes: readonly Route[] = [],
+    routes: Routes = new Map(),
   ): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,

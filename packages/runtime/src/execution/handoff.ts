@@ -5,6 +5,7 @@ import { declareFor, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { agentHooks, turnHooks } from "#runtime/execution/hooks.ts"
+import { preflightModels } from "#runtime/execution/model-preflight.ts"
 import { preflightParentHooks } from "#runtime/execution/parent-hooks.ts"
 import { prepareSides, promptSecrets } from "#runtime/execution/prepare-sides.ts"
 import { redactor } from "#runtime/execution/redact.ts"
@@ -103,7 +104,8 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
         : undefined
     if (active.kind === "prompt") {
       if (!context.providerOverride) {
-        yield* providerConfig(active.model, secrets)
+        // Check configuration before committing the transfer. Only the recipient can build its providers.
+        yield* preflightModels(active, context.responseFormat, (model) => providerConfig(model, secrets))
       }
       yield* turnHooks(active)
       const creation = context.thread.creationArguments

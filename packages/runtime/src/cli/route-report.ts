@@ -1,9 +1,9 @@
 import { Effect, Result } from "effect"
 import { newSecrets } from "#runtime/execution/env.ts"
-import { redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { isDeclaredModel } from "#runtime/execution/turn.ts"
 import { resolveConfig } from "#runtime/providers/config.ts"
-import { builtinName, routeFor } from "#runtime/providers/connection.ts"
+import { builtinName } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
 import { Registry } from "#runtime/registry/service.ts"
 
@@ -11,7 +11,7 @@ const origin = (value: unknown) => {
   if (typeof value === "string" && URL.canParse(value)) {
     return new URL(value).origin
   }
-  return "-"
+  return null
 }
 
 const credentialStatus = (config: Record<string, unknown>, missing: readonly string[], route: Route | undefined) => {
@@ -24,12 +24,22 @@ const credentialStatus = (config: Record<string, unknown>, missing: readonly str
   return config.apiKey ? "configured" : "optional"
 }
 
+export interface RouteRow {
+  readonly kind: "direct" | "routed" | "unmatched"
+  readonly definition: string | null
+  readonly provider: string
+  readonly model: string
+  readonly connection: string | null
+  readonly origin: string | null
+  readonly credentials: "configured" | "optional" | "missing" | "none" | "provider-defined" | "unreadable" | null
+}
+
 // Resolve slots without constructing providers, invoking hooks or querying a catalog.
 export const routeReport = Effect.gen(function* () {
   const { definitions, configuration } = yield* Registry
   const unused = new Set(configuration.routes.values())
   const secrets = newSecrets()
-  const rows: string[][] = []
+  const rows: RouteRow[] = []
   for (const definition of definitions) {
     if (!isDeclaredModel(definition) || typeof definition.value.model !== "string") {
       continue
@@ -38,27 +48,44 @@ export const routeReport = Effect.gen(function* () {
     const name = builtinName(provider)
     const label = definition.qualifiedName
     if (!name) {
-      rows.push([label, provider.providerDefinition?.name ?? "unrecognized", model, "direct", "-", "provider-defined"])
+      rows.push({
+        kind: "direct",
+        definition: label,
+        provider: provider.providerDefinition?.name ?? "unrecognized",
+        model,
+        connection: null,
+        origin: null,
+        credentials: "provider-defined",
+      })
       continue
     }
     const result = yield* Effect.result(resolveConfig(definition, secrets))
     const resolved = Result.isFailure(result) ? undefined : result.success
-    const route = resolved ? resolved.route : routeFor(configuration.routes, provider, model)
+    const route = configuration.routeFor(definition)
     if (route) {
       unused.delete(route)
     }
-    rows.push([
-      label,
-      name,
+    rows.push({
+      kind: route ? "routed" : "direct",
+      definition: label,
+      provider: name,
       model,
-      route?.via ?? "direct",
-      origin(resolved ? resolved.config.baseUrl : route?.baseUrl),
-      resolved ? credentialStatus(resolved.config, resolved.missing, route) : "unreadable",
-    ])
+      connection: route?.via ?? null,
+      origin: origin(resolved ? resolved.config.baseUrl : route?.baseUrl),
+      credentials: resolved ? credentialStatus(resolved.config, resolved.missing, route) : "unreadable",
+    })
   }
   for (const route of unused) {
-    rows.push(["(unmatched)", route.provider, route.model, route.via, "-", "-"])
+    rows.push({
+      kind: "unmatched",
+      definition: null,
+      provider: route.provider,
+      model: route.model,
+      connection: route.via,
+      origin: null,
+      credentials: null,
+    })
   }
   const clean = redactor(secrets.values)
-  return rows.map((row) => row.map(clean))
+  return rows.map(({ kind, credentials, ...fields }): RouteRow => ({ kind, ...mapStrings(fields, clean), credentials }))
 })

@@ -79,7 +79,9 @@ model = "claude-haiku-4-5"
 via = "work"
 ```
 
-Run `spindle validate ./my-project --routes` to see each model's connection, origin, credential status, and any unmatched routes. Add `--json` for an object with `issues` and `routes` arrays. Project validation errors skip inspection and leave `routes` empty. This checks configuration without calling the provider. Use `--trace` on a live run to see the connection used for each attempt.
+Run `spindle validate ./my-project --routes` to inspect each model's connection, origin, and credential status without calling a provider. Use `--trace` on a live run to see the connection used for each attempt.
+
+Add `--json` for an object with `issues` and `routes` arrays. Check each row's `kind` to distinguish a model using its own settings (`direct`, with `connection: null`), a model using a named connection (`routed`), and a route with no matching model (`unmatched`, with `definition: null`). For example, a connection named `direct` still produces a `routed` row. Project validation errors and unreadable or invalid operator configuration skip inspection, leave `routes` empty, and exit with status 1.
 
 | Source provider in `[[routes]]` | Connection `type` | Default key variable |
 | --- | --- | --- |
