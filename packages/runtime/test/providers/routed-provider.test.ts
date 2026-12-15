@@ -94,6 +94,18 @@ describe("operator connections", () => {
     }).pipe(Effect.provide(registry(original))),
   )
 
+  it.effect("reports a matched route only once when its credential cannot be read", () => {
+    const config = ConfigProvider.make(([name]) =>
+      name === "TEAM_KEY" ? Effect.fail(new ConfigProvider.SourceError({ message: "offline" })) : Effect.undefined,
+    )
+    const layer = registryLayer([primary], [], "memory", [route]).pipe(Layer.provide(ConfigProvider.layer(config)))
+    return Effect.gen(function* () {
+      const rows = yield* routeReport
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toEqual(expect.arrayContaining(["chosen", "team", "https://team.test", "unreadable"]))
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("keeps a keyless local endpoint and a second registry independent", () =>
     Effect.gen(function* () {
       const model = selected(openaiCompatible)
