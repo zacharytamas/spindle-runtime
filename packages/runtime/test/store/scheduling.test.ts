@@ -111,6 +111,7 @@ it.effect("every store operation prevents scheduler yields while using the conne
         pruneHolders: runs.pruneHolders(),
         recoverLost: runs.recoverLost(id),
         treeRoot: runs.treeRoot(id),
+        treeHasQueue: runs.treeHasQueue(id),
         recoverThread: runs.recoverThread(id, true),
         terminate: runs.terminate(id, external),
         claimStart: runs.claimStart(id, claim),

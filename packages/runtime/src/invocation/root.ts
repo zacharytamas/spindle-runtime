@@ -1,5 +1,6 @@
 import { Effect, Path } from "effect"
 import { ZodDefault, ZodNever, ZodObject, ZodOptional, ZodString } from "zod"
+import type { RootOptions } from "#runtime/execution/trigger.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import { loadAgent, lookup, SetupError } from "#runtime/execution/turn.ts"
 import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
@@ -91,10 +92,15 @@ const argumentsFor = Effect.fnUntraced(function* (tool: ToolRegistration, worksp
 
 // The host supplies the registered project's registry and a fresh store. Normal root creation
 // validates the original arguments before it creates any rows, runs hooks or spawns children.
-export const createInvocationRoot = (alias: string, tool: ToolRegistration, workspace: Workspace) =>
+export const createInvocationRoot = (
+  alias: string,
+  tool: ToolRegistration,
+  workspace: Workspace,
+  lifecycle: Pick<RootOptions, "deadline" | "secrets"> = {},
+) =>
   Effect.gen(function* () {
     const options = yield* argumentsFor(tool, workspace)
-    return yield* createThread(tool.agent, options)
+    return yield* createThread(tool.agent, { ...options, ...lifecycle })
   }).pipe(
     Effect.catchTag("SetupError", (error) =>
       Effect.fail(new SetupError({ message: `Tool ${alias}: ${error.message}` })),

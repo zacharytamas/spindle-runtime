@@ -497,7 +497,8 @@ const storeResponse = Effect.fnUntraced(function* (side: SideScope, thread: Thre
         }
       }
     }
-    return { calls, results }
+    const reply = assistant.role === "assistant" && assistant.status === "completed" ? assistant.content : null
+    return { calls, results, reply }
   })
   // M5-11 fix round 1, finding 4: every call that started and never completed announces its end as an error, whether
   // a deadline's cleanup stores its result or an abort leaves that to the run's settlement.

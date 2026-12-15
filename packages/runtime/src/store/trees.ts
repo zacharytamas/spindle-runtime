@@ -167,6 +167,18 @@ export const treeQueries = ({ sql }: Database) => {
     holdTrees: holdTrees(sql),
     treeRoot: treeRoot(sql),
 
+    // A quiet tree can still have non-waking entries or failed deliveries. A one-shot
+    // invocation cannot leave either for another sender to recover.
+    treeHasQueue: Effect.fn("RunStore.treeHasQueue")(
+      (rootId: string) =>
+        Effect.map(
+          sql`SELECT 1 FROM queue q JOIN threads t ON t.id = q.thread_id
+          WHERE t.root_id = ${rootId} AND t.terminated_at IS NULL LIMIT 1`,
+          (rows) => rows.length > 0,
+        ),
+      unyielding,
+    ),
+
     // The threads that hold a start obligation and no live run, in the tree that holds threadId, or with null in the
     // whole file (server rule 22). The file's read starts from the partial indexes of pending woken entries and of
     // unstarted children, so it costs what is pending. Neither returns a held tree, nor another holder's scripted one.

@@ -32,6 +32,8 @@ export interface ExecutionWork {
 type Work = Effect.Effect<ExecutionWork, never, Registry | Stores | Scope.Scope>
 
 export interface End extends Pick<RunOutcome, "status" | "reason" | "error" | "stopTool"> {
+  // Only the assistant text of this proposed end. A continuation discards the proposal.
+  readonly reply?: string
   readonly continueIfQueued?: boolean
   // The human-backed side whose turn is next, when the end knows it better than its reason does.
   readonly due?: Side | null
@@ -537,7 +539,7 @@ export class Execution {
           continue
         }
         yield* flushEvents(threadId)
-        const result = settlement === "settled" ? end : settledAs[settlement]
+        const result: End = settlement === "settled" ? end : settledAs[settlement]
         // A run that ended at the step cap leaves queued work for the next trigger, whatever ended its wait.
         const restart = settlement === "settled" && this.#shouldRestart(phase, end)
         const brief = interrupted || phase === "holding" || phase === "dropping"
@@ -551,7 +553,8 @@ export class Execution {
                   return report(result, true)
                 }),
               )
-        return { outcome, restart, settlement }
+        const text = result.reason === "state_stop_session" ? this.#stopSession?.upward.result : result.reply
+        return { outcome, restart, settlement, text }
       }
     })
   }
@@ -564,10 +567,14 @@ export class Execution {
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
     reclaim: Effect.Effect<void, never, R> = Effect.void,
+    capture?: (text: string) => void,
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
     const publish = Effect.gen({ self: this }, function* () {
-      const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
+      const { outcome, restart, settlement, text } = yield* this.#finish(threadId, steps, onHold)
+      if (settlement === "settled" && outcome.status === "idle" && text !== undefined) {
+        capture?.(text)
+      }
       // Ownership decision 6: work left behind with a wake starts the thread again.
       if (restart) {
         yield* resume

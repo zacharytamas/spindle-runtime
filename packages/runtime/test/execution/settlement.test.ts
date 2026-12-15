@@ -16,24 +16,29 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
-it.effect("a refused idle settlement reaches the sender without a second settlement as failed", () =>
-  Effect.gen(function* () {
+it.effect("a refused idle settlement reaches the sender without a second settlement as failed", () => {
+  const captured: string[] = []
+  return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const sql = yield* SqlClient
     yield* sql`CREATE TRIGGER refuse_idle BEFORE UPDATE OF run_state ON threads WHEN NEW.run_state = 'idle'
       BEGIN SELECT RAISE(ABORT, 'idle settlement refused'); END`
     const result = yield* Effect.result(sendMessage(thread.id, "go"))
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlError" } })
+    expect(captured).toStrictEqual([])
     expect((yield* ThreadStore.use((s) => s.getThread(thread.id))).status.state).toBe("running")
   }).pipe(
     Effect.provide(
       Layer.merge(
         registryOf(project({ provider: new ScriptedProvider([{ text: "done" }]) })),
-        Layer.provideMerge(supervisorLayer(), layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" })))),
+        Layer.provideMerge(
+          supervisorLayer({}, { onRootRun: () => (text) => captured.push(text) }),
+          layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))),
+        ),
       ),
     ),
-  ),
-)
+  )
+})
 
 it.effect("refuses a stop during an abort hold and runs queued work when the tool returns", () => {
   const entered = gate()
