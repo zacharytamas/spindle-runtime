@@ -7,6 +7,7 @@ import { localWaits } from "#runtime/execution/blocking.ts"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import { beforeDeadline } from "#runtime/execution/deadline.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
+import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -14,6 +15,7 @@ import { createInvocationRoot } from "#runtime/invocation/root.ts"
 import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer as stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
@@ -64,7 +66,7 @@ const blocked = Effect.gen(function* () {
 interface Candidate {
   readonly threadId: string
   readonly flowId: string
-  text?: string
+  answer?: RootAnswer
 }
 
 const deliver = Effect.fnUntraced(function* (host: Invocation, message: string, secrets: Set<string>) {
@@ -101,8 +103,8 @@ const execute = Effect.fnUntraced(function* (host: Invocation, message: string) 
         // A successor invalidates the old slot even if the old flow finishes reporting later.
         const slot: Candidate = { threadId, flowId }
         latest = slot
-        return (text) => {
-          slot.text = text
+        return (answer) => {
+          slot.answer = answer
         }
       },
       onCloseFailure: () => {
@@ -130,11 +132,25 @@ const execute = Effect.fnUntraced(function* (host: Invocation, message: string) 
     return failure("failed")
   }
   const reason = host.tool.completion === "session" ? "state_stop_session" : "stop_on_response"
-  if (result.reason !== reason || !latest.text?.trim()) {
+  if (result.reason !== reason || !latest.answer) {
+    return failure("no_result")
+  }
+  // An after_create_message hook can revise or delete the inserted reply before settlement.
+  const { answer } = latest
+  let value: string | undefined
+  if ("replySeq" in answer) {
+    const reply = yield* (yield* MessageStore).messageAt(result.id, answer.replySeq)
+    if (reply?.role === "assistant" && reply.status === "completed") {
+      value = reply.content ?? undefined
+    }
+  } else {
+    value = answer.session
+  }
+  if (!value?.trim()) {
     return failure("no_result")
   }
   const current = yield* currentSecrets(result.id)
-  const text = redactor(new Set([...secrets, ...current]))(latest.text)
+  const text = redactor(new Set([...secrets, ...current]))(value)
   return { ok: true as const, text }
 })
 

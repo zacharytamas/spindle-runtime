@@ -17,7 +17,7 @@ import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 it.effect("a refused idle settlement reaches the sender without a second settlement as failed", () => {
-  const captured: string[] = []
+  const captured: unknown[] = []
   return Effect.gen(function* () {
     const thread = yield* createThread("assistant")
     const sql = yield* SqlClient
@@ -32,7 +32,7 @@ it.effect("a refused idle settlement reaches the sender without a second settlem
       Layer.merge(
         registryOf(project({ provider: new ScriptedProvider([{ text: "done" }]) })),
         Layer.provideMerge(
-          supervisorLayer({}, { onRootRun: () => (text) => captured.push(text) }),
+          supervisorLayer({}, { onRootRun: () => (answer) => captured.push(answer) }),
           layer.pipe(Layer.provideMerge(SqliteLive({ filename: ":memory:" }))),
         ),
       ),

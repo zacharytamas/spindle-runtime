@@ -104,6 +104,27 @@ describe("invoke a registered agent", () => {
     }).pipe(Effect.provide(PlatformLive)),
   )
 
+  it.effect("reads the final reply after hooks edit or delete the inserted message", () =>
+    Effect.gen(function* () {
+      const provider = new ScriptedProvider([{ text: "draft" }, { text: "withdrawn" }])
+      const hook = defineHook({
+        id: "revise",
+        hook: "after_create_message",
+        execute: async (state, message) => {
+          if (message.content === "draft") {
+            await state.updateMessage(message.id, { content: "corrected" })
+          }
+          if (message.content === "withdrawn") {
+            await state.deleteMessage(message.id)
+          }
+        },
+      })
+      const host = yield* hostFor({ provider, hooks: [hook], agent: { hooks: ["revise"] } }, "reply")
+      expect(yield* invoke(host, input)).toStrictEqual({ ok: true, text: "corrected" })
+      expect(yield* invoke(host, input)).toMatchObject({ ok: false, code: "no_result" })
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
   it.effect("validates caller input and settings before inference, and hides provider errors", () =>
     Effect.gen(function* () {
       const provider = new ScriptedProvider([{ reject: new ProviderError("private failure", "auth_error") }])
