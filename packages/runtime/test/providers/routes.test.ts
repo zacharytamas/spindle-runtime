@@ -1,6 +1,7 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Effect, FileSystem, Path } from "effect"
 import { PlatformLive } from "#platform"
+import { routeKey } from "#runtime/providers/connection.ts"
 import { loadRoutes } from "#runtime/providers/routes.ts"
 
 const VALID = `
@@ -63,25 +64,35 @@ describe("operator routes", () => {
   it.effect("reads routes from XDG_CONFIG_HOME and keeps a keyless custom endpoint keyless", () =>
     Effect.gen(function* () {
       const result = yield* load(xdg, VALID)
-      expect(result._tag).toBe("Success")
-      expect(result._tag === "Success" ? result.success : []).toStrictEqual([
-        {
-          provider: "openai_compatible",
-          model: "gpt-4.1-mini",
-          via: "work",
-          baseUrl: "https://gateway.example.com/v1",
-          apiKeyEnv: "WORK_LLM_API_KEY",
-        },
-        { provider: "openai_compatible", model: "org/local-model", via: "local", baseUrl: "http://127.0.0.1:8317/v1" },
-        { provider: "anthropic", model: "claude-haiku-4-5", via: "direct" },
-      ])
+      assert(result._tag === "Success")
+      const routes = result.success
+      expect(routes.get(routeKey("openai_compatible", "gpt-4.1-mini"))).toStrictEqual({
+        provider: "openai_compatible",
+        model: "gpt-4.1-mini",
+        via: "work",
+        baseUrl: "https://gateway.example.com/v1",
+        apiKeyEnv: "WORK_LLM_API_KEY",
+      })
+      expect(routes.get(routeKey("openai_compatible", "org/local-model"))).toStrictEqual({
+        provider: "openai_compatible",
+        model: "org/local-model",
+        via: "local",
+        baseUrl: "http://127.0.0.1:8317/v1",
+      })
+      expect(routes.get(routeKey("anthropic", "claude-haiku-4-5"))).toStrictEqual({
+        provider: "anthropic",
+        model: "claude-haiku-4-5",
+        via: "direct",
+      })
     }),
   )
 
   it.effect("returns no routes when no default file exists, and never reads the working directory", () =>
     Effect.gen(function* () {
-      expect(yield* load(xdg)).toMatchObject({ _tag: "Success", success: [] })
-      expect(yield* load(() => ({}))).toMatchObject({ _tag: "Success", success: [] })
+      for (const result of [yield* load(xdg), yield* load(() => ({}))]) {
+        assert(result._tag === "Success")
+        expect(result.success.size).toBe(0)
+      }
     }),
   )
 
@@ -92,15 +103,15 @@ describe("operator routes", () => {
         VALID,
         "elsewhere.toml",
       )
-      expect(explicit._tag === "Success" ? explicit.success.length : 0).toBe(3)
+      expect(explicit._tag === "Success" ? explicit.success.size : 0).toBe(3)
       const home = yield* load(
         (dir) => ({ HOME: dir, XDG_CONFIG_HOME: "relative" }),
         VALID,
         ".config/spindle/config.toml",
       )
-      expect(home._tag === "Success" ? home.success.length : 0).toBe(3)
+      expect(home._tag === "Success" ? home.success.size : 0).toBe(3)
       const profile = yield* load((dir) => ({ USERPROFILE: dir }), VALID, ".config/spindle/config.toml")
-      expect(profile._tag === "Success" ? profile.success.length : 0).toBe(3)
+      expect(profile._tag === "Success" ? profile.success.size : 0).toBe(3)
     }),
   )
 
@@ -217,18 +228,15 @@ remote_model = "anthropic/claude-haiku-4.5"`
 
 it.effect("binds only the explicit Haiku pair to OpenRouter Messages and its own defaults", () =>
   Effect.gen(function* () {
-    expect(yield* load(xdg, gateway)).toMatchObject({
-      _tag: "Success",
-      success: [
-        {
-          provider: "anthropic",
-          model: "claude-haiku-4-5",
-          via: "personal",
-          remoteModel: "anthropic/claude-haiku-4.5",
-          baseUrl: "https://openrouter.ai/api/v1",
-          apiKeyEnv: "OPENROUTER_API_KEY",
-        },
-      ],
+    const result = yield* load(xdg, gateway)
+    assert(result._tag === "Success")
+    expect(result.success.get(routeKey("anthropic", "claude-haiku-4-5"))).toStrictEqual({
+      provider: "anthropic",
+      model: "claude-haiku-4-5",
+      via: "personal",
+      remoteModel: "anthropic/claude-haiku-4.5",
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKeyEnv: "OPENROUTER_API_KEY",
     })
     expect(yield* failure(gateway.replace("claude-haiku-4-5", "claude-other"))).toContain("remote_model")
     expect(yield* failure(gateway.replace("haiku-4.5", "opus-4.5"))).toContain("remote_model")

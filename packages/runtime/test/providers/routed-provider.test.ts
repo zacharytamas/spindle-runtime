@@ -4,9 +4,11 @@ import type { FetchLike, ProviderFactory, ProviderRequest } from "@standardagent
 import { ConfigProvider, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { routeReport } from "#runtime/cli/route-report.ts"
+import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { anthropic, openaiCompatible } from "#runtime/index.ts"
 import { providerFor, resolveConfig } from "#runtime/providers/config.ts"
+import { routeKey } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
 import { registryLayer } from "#runtime/test/spindle-driver.ts"
 
@@ -34,6 +36,22 @@ const registry = (env: Record<string, string>, routes: readonly Route[] = [route
   )
 
 describe("operator connections", () => {
+  it.effect("binds routed and direct models when the registry takes its snapshot", () =>
+    Effect.gen(function* () {
+      const backup = selected(anthropic, "backup", "claude-other")
+      const routes = new Map([[routeKey(route.provider, route.model), route]])
+      const first = yield* takeSnapshot([primary, backup], routes)
+      routes.clear()
+      const replacement = { ...route, model: backup.value.model }
+      routes.set(routeKey(replacement.provider, replacement.model), replacement)
+      const second = yield* takeSnapshot([primary, backup], routes)
+      expect(first.routeFor(primary)).toBe(route)
+      expect(first.routeFor(backup)).toBeUndefined()
+      expect(second.routeFor(primary)).toBeUndefined()
+      expect(second.routeFor(backup)).toBe(replacement)
+    }),
+  )
+
   it.effect("sends the declared model with only the destination credential and refuses redirects", () =>
     Effect.gen(function* () {
       const sent: Request[] = []
@@ -88,9 +106,13 @@ describe("operator connections", () => {
       })
       const custom = yield* resolveConfig(selected(extension), secrets)
       expect(custom.config.baseUrl).toBe("https://custom.test")
-      expect((yield* routeReport).slice(0, 1)).toEqual([
-        ["chosen", "anthropic", "claude-test", "team", "https://team.test", "missing", "claude-test"],
-      ])
+      expect((yield* routeReport)[0]).toMatchObject({
+        kind: "routed",
+        definition: "chosen",
+        connection: "team",
+        origin: "https://team.test",
+        credentials: "missing",
+      })
     }).pipe(Effect.provide(registry(original))),
   )
 
@@ -102,7 +124,13 @@ describe("operator connections", () => {
     return Effect.gen(function* () {
       const rows = yield* routeReport
       expect(rows).toHaveLength(1)
-      expect(rows[0]).toEqual(expect.arrayContaining(["chosen", "team", "https://team.test", "unreadable"]))
+      expect(rows[0]).toMatchObject({
+        kind: "routed",
+        definition: "chosen",
+        connection: "team",
+        origin: "https://team.test",
+        credentials: "unreadable",
+      })
     }).pipe(Effect.provide(layer))
   })
 
@@ -118,15 +146,16 @@ describe("operator connections", () => {
       }
       const resolve = (routes: readonly Route[]) =>
         resolveConfig(model, newSecrets()).pipe(Effect.provide(registry(env, routes)))
-      expect(yield* routeReport.pipe(Effect.provide(registry(env, [local])))).toContainEqual([
-        "other",
-        "openai_compatible",
-        "claude-test",
-        "local",
-        "http://localhost:9000",
-        "none",
-        "claude-test",
-      ])
+      expect(yield* routeReport.pipe(Effect.provide(registry(env, [local])))).toContainEqual({
+        kind: "routed",
+        definition: "other",
+        provider: "openai_compatible",
+        model: "claude-test",
+        wireModel: "claude-test",
+        connection: "local",
+        origin: "http://localhost:9000",
+        credentials: "none",
+      })
       expect((yield* resolve([local])).config).toEqual({ baseUrl: local.baseUrl })
       expect((yield* resolve([])).config).toEqual({ baseUrl: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY })
     }),
@@ -210,7 +239,16 @@ it.effect("keeps the matching wire ID when the destination credential cannot be 
   const layer = registryLayer([haiku], [], "memory", [gateway]).pipe(Layer.provide(ConfigProvider.layer(config)))
   return Effect.gen(function* () {
     expect(yield* routeReport).toEqual([
-      ["haiku", "anthropic", haiku.value.model, "router", "https://openrouter.ai", "unreadable", gateway.remoteModel],
+      {
+        kind: "routed",
+        definition: "haiku",
+        provider: "anthropic",
+        model: haiku.value.model,
+        connection: "router",
+        origin: "https://openrouter.ai",
+        credentials: "unreadable",
+        wireModel: gateway.remoteModel,
+      },
     ])
   }).pipe(Effect.provide(layer))
 })

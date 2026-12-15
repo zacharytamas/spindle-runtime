@@ -19,7 +19,6 @@ import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
-import { routeFor } from "#runtime/providers/connection.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import type { CostSource, SettleModelCallAttempt, UpdateModelCallMetadata } from "#runtime/store/ModelCallStore.ts"
@@ -704,11 +703,7 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
       })
       const route =
         options.provider === undefined
-          ? routeFor(
-              Context.get(thread.services, Registry).configuration.routes,
-              model.value.provider,
-              model.value.model,
-            )
+          ? Context.get(thread.services, Registry).configuration.routeFor(model)
           : undefined
       return yield* callModel(
         {

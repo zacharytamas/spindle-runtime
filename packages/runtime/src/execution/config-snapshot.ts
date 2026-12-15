@@ -1,8 +1,9 @@
 import { Config, ConfigProvider, Effect, Metric, Option, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
-import { isAgentTool, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
-import { routeKey } from "#runtime/providers/connection.ts"
-import type { Route } from "#runtime/providers/routes.ts"
+import { isAgentTool, isDeclaredModel, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
+import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
+import { builtinName, routeKey } from "#runtime/providers/connection.ts"
+import type { Route, Routes } from "#runtime/providers/routes.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { inStoreTransaction } from "#runtime/store/database.ts"
@@ -28,7 +29,8 @@ export const commandEnvironment = ConfigProvider.make((path) =>
 type Answer = Result.Result<string | undefined, SetupError>
 
 export interface Configuration {
-  readonly routes: ReadonlyMap<string, Route>
+  readonly routes: Routes
+  readonly routeFor: (model: Loaded<DeclaredModel>) => Route | undefined
   // Rule 26: the private record of the runtime settings, which M4-2 consumes.
   readonly settings: ReadonlyMap<string, Answer>
   // Rule 27: the answer to every name a definition can make the runtime read.
@@ -113,19 +115,38 @@ const namesIn = (definitions: readonly Definition[]) => {
   return names
 }
 
+// Bind each model before reading credentials. Request inspection can also supply a model outside the registry.
+const selectRoutes = (definitions: readonly Definition[], routes: Routes): Configuration["routeFor"] => {
+  if (routes.size === 0) {
+    return () => undefined
+  }
+  const selected = new WeakMap<Loaded<DeclaredModel>, Route | undefined>()
+  const routeFor = (definition: Loaded<DeclaredModel>) => {
+    if (!selected.has(definition)) {
+      const { provider, model } = definition.value
+      const name = builtinName(provider)
+      selected.set(definition, name && typeof model === "string" ? routes.get(routeKey(name, model)) : undefined)
+    }
+    return selected.get(definition)
+  }
+  for (const definition of definitions) {
+    tolerant(() => (isDeclaredModel(definition) ? routeFor(definition) : undefined), undefined)
+  }
+  return routeFor
+}
+
 export const takeSnapshot = Effect.fnUntraced(function* (
   definitions: readonly Definition[],
-  connections: readonly Route[] = [],
+  routes: Routes = new Map(),
 ) {
   const settings = new Map<string, Answer>()
   for (const name of RUNTIME_SETTINGS) {
     settings.set(name, yield* read(name))
   }
   const snapshot = new Map<string, Answer>()
-  const routes = new Map<string, Route>()
+  const routeFor = selectRoutes(definitions, routes)
   const names = namesIn(definitions)
-  for (const route of connections) {
-    routes.set(routeKey(route.provider, route.model), route)
+  for (const route of routes.values()) {
     if (route.apiKeyEnv !== undefined) {
       names.add(route.apiKeyEnv)
     }
@@ -133,7 +154,7 @@ export const takeSnapshot = Effect.fnUntraced(function* (
   for (const name of names) {
     snapshot.set(name, yield* live(name))
   }
-  return { settings, snapshot, routes, recording: true } satisfies Configuration
+  return { settings, snapshot, routes, routeFor, recording: true } satisfies Configuration
 })
 
 const misses = Metric.counter("spindle.config.snapshot_misses")

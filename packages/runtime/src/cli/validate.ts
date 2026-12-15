@@ -1,8 +1,9 @@
 import { Console, Effect, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { routeReport } from "#runtime/cli/route-report.ts"
+import type { RouteRow } from "#runtime/cli/route-report.ts"
 import { CommandFailed, commandErrors, commandRegistry, loadTimeoutFlag, plural } from "#runtime/cli/shared.ts"
-import { KINDS, pluralKind } from "#runtime/registry/definition.ts"
+import { issue as makeIssue, KINDS, pluralKind } from "#runtime/registry/definition.ts"
 import type { Definition, Issue } from "#runtime/registry/definition.ts"
 import { counts, validate } from "#runtime/registry/validate.ts"
 import type { Validation } from "#runtime/registry/validate.ts"
@@ -29,6 +30,9 @@ const listRow = (definition: Definition) => [
   definition.name,
   visibilityOf(definition),
 ]
+
+const routeRow = ({ kind, definition, provider, model, connection, origin, credentials, wireModel }: RouteRow) =>
+  [kind, definition, provider, model, connection, origin, credentials, wireModel].map((cell) => oneLine(cell ?? "-"))
 
 const table = (rows: readonly (readonly string[])[]) => {
   const widths: number[] = []
@@ -66,18 +70,9 @@ const formatText = ({ definitions, issues }: Validation, options: { readonly lis
 const formatJson = (
   { definitions, issues }: Validation,
   options: { readonly list: boolean },
-  report: string[][] | undefined,
+  routes: readonly RouteRow[] | undefined,
 ) => {
   const plain = issues.map(({ code, severity, message, file, path }) => ({ code, severity, message, file, path }))
-  const routes = report?.map(([definition, provider, model, connection, origin, credentials, wireModel]) => ({
-    definition,
-    provider,
-    model,
-    connection,
-    origin,
-    credentials,
-    wireModel,
-  }))
   if (!options.list) {
     return JSON.stringify(routes ? { issues: plain, routes } : plain, null, 2)
   }
@@ -114,7 +109,17 @@ export const validateCommand = Command.make(
         const report =
           routes && !someIndex(validation.issues, (item) => item.severity === "error") ? yield* routeReport : undefined
         return { validation, report }
-      }).pipe(Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)))
+      }).pipe(
+        Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)),
+        Effect.catchIf(
+          () => json && routes,
+          (message) =>
+            Effect.succeed({
+              validation: { definitions: [], issues: [makeIssue("provider_config_invalid", "", "", message)] },
+              report: [],
+            }),
+        ),
+      )
       const { validation: result, report } = yield* json
         ? Effect.acquireUseRelease(
             Effect.sync(() => {
@@ -140,8 +145,8 @@ export const validateCommand = Command.make(
         if (report) {
           yield* Console.log("Provider configuration (connectivity not tested)")
           for (const line of table([
-            ["DEFINITION", "PROVIDER", "MODEL", "CONNECTION", "ORIGIN", "CREDENTIALS", "WIRE MODEL"],
-            ...report.map((row) => row.map(oneLine)),
+            ["KIND", "DEFINITION", "PROVIDER", "MODEL", "CONNECTION", "ORIGIN", "CREDENTIALS", "WIRE MODEL"],
+            ...report.map(routeRow),
           ])) {
             yield* Console.log(line)
           }

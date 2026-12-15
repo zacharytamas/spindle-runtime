@@ -16,6 +16,7 @@ import { observedMessage } from "#runtime/execution/response.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { notRun } from "#runtime/execution/tools.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import { anthropic } from "#runtime/providers/anthropic.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -34,6 +35,60 @@ describe("Agent handoff tools (M2b-4)", () => {
     sideB: { human: true },
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
+
+  for (const fallback of ["compatible", "incompatible", "absent"] as const) {
+    it.effect(`checks a missing routed key before handoff when the fallback is ${fallback}`, () => {
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "transfer", name: "target", arguments: {} }] },
+        { text: "{}" },
+      ])
+      const reply = '{"from":"backup"}'
+      const backup = new ScriptedProvider([{ text: reply }])
+      const viable = fallback === "compatible"
+      const capabilities = { supportsJsonMode: true }
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "transfer", { responseFormat: { type: "json" }, retries: 0 })
+        expect((yield* (yield* ThreadStore).getThread(id)).agentId).toBe(viable ? "target" : "assistant")
+        const { messages } = yield* storedMessages(id)
+        const result = messages.find((m) => m.tool_call_id === "transfer")
+        expect(result?.tool_status).toBe(viable ? "success" : "error")
+        if (!viable) {
+          expect(result?.content).toContain(fallback === "absent" ? "TEAM_KEY" : "does not support JSON mode")
+        }
+        expect(backup.configs).toHaveLength(viable ? 1 : 0)
+        expect(messages.at(-1)?.content).toBe(viable ? reply : "{}")
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            {
+              provider,
+              model: { capabilities },
+              agents: [target],
+              prompt: { tools: ["target"] },
+              prompts: [{ ...worker, model: "primary" }],
+              models: [
+                defineModel({
+                  name: "primary",
+                  model: "claude-test",
+                  provider: anthropic,
+                  capabilities,
+                  fallbacks: fallback === "absent" ? [] : ["backup"],
+                }),
+                defineModel({
+                  name: "backup",
+                  model: "backup",
+                  provider: backup.factory,
+                  capabilities: { supportsJsonMode: viable },
+                }),
+              ],
+            },
+            { routes: [{ provider: "anthropic", model: "claude-test", via: "team", apiKeyEnv: "TEAM_KEY" }] },
+          ),
+        ),
+      )
+    })
+  }
 
   it.effect("rule 24: a missing initAttachmentsProperty refuses the handoff before changing threads.agent_id", () => {
     const missing = "/attachments/missing.pdf"

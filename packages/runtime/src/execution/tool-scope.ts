@@ -84,6 +84,7 @@ export const makeToolScope = Effect.fnUntraced(function* <T extends ToolEnvironm
     handoff: executeHandoff,
     subagents: subagentTools,
     providerOverride: options.provider !== undefined,
+    responseFormat: options.responseFormat,
     generation,
     ...nested,
     secrets: thread.secrets,

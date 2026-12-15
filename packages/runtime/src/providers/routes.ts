@@ -1,9 +1,7 @@
 import { Config, Effect, FileSystem, Option, Path, Predicate } from "effect"
 import { parse, TomlError } from "smol-toml"
-import { OPENROUTER_URL, OPENROUTER_KEY_ENV } from "#runtime/providers/connection.ts"
-
-// Keep endpoint URLs and credential values out of configuration errors.
-type SourceProvider = "openai_compatible" | "anthropic" | "openrouter"
+import { routeKey, OPENROUTER_URL, OPENROUTER_KEY_ENV } from "#runtime/providers/connection.ts"
+import type { SourceProvider } from "#runtime/providers/connection.ts"
 
 const HAIKU = "anthropic/claude-haiku-4.5"
 
@@ -17,6 +15,8 @@ export interface Route {
   // Absent beside a custom baseUrl: send no credential. Only openai_compatible allows that.
   readonly apiKeyEnv?: string
 }
+
+export type Routes = ReadonlyMap<string, Route>
 
 // Connection types use the CLI spelling. Routes preserve the declared protocol.
 const PROTOCOL: Readonly<Record<string, SourceProvider>> = {
@@ -57,6 +57,7 @@ const unknownField = (where: string, table: Record<string, unknown>, allowed: Re
   return extra === undefined ? Effect.void : Effect.fail(`${where}: unknown field ${JSON.stringify(extra)}`)
 }
 
+// Keep endpoint URLs and credential values out of configuration errors.
 const checkUrl = (where: string, raw: unknown) => {
   if (typeof raw !== "string") {
     return Effect.fail(`${where}: base_url must be a string`)
@@ -154,8 +155,7 @@ const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>)
   if (!Array.isArray(rows)) {
     return yield* Effect.fail("routes must be an array of tables")
   }
-  const routes: Route[] = []
-  const seen = new Set<string>()
+  const routes = new Map<string, Route>()
   for (const [index, row] of rows.entries()) {
     const where = `routes[${index}]`
     if (!isTable(row)) {
@@ -173,12 +173,12 @@ const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>)
     if (typeof via !== "string" || connection === undefined) {
       return yield* Effect.fail(`${where}: via must name a table under providers`)
     }
-    const pair = JSON.stringify([provider, model])
-    if (seen.has(pair)) {
+    const route = yield* bindRoute(where, provider, model, via, connection, row.remote_model)
+    const key = routeKey(route.provider, route.model)
+    if (routes.has(key)) {
       return yield* Effect.fail(`${where}: a route for ${provider} model ${JSON.stringify(model)} already exists`)
     }
-    seen.add(pair)
-    routes.push(yield* bindRoute(where, provider, model, via, connection, row.remote_model))
+    routes.set(key, route)
   }
   return routes
 })
@@ -212,29 +212,27 @@ const parseToml = (text: string, file: string) =>
         : `Malformed TOML in ${file}`,
   })
 
-export const loadRoutes: Effect.Effect<readonly Route[], string, FileSystem.FileSystem | Path.Path> = Effect.gen(
-  function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const location = yield* locate(path)
-    if (location === undefined) {
-      return []
-    }
-    const { file, required } = location
-    const text = yield* fs.readFileString(file).pipe(
-      Effect.map((value): string | undefined => value),
-      Effect.catchTag("PlatformError", (error) =>
-        !required && error.reason._tag === "NotFound"
-          ? Effect.undefined
-          : Effect.fail(`Could not read the Spindle configuration ${file}`),
-      ),
-    )
-    if (text === undefined) {
-      return []
-    }
-    const document = yield* parseToml(text, file)
-    return yield* routesOf(document).pipe(
-      Effect.mapError((message) => `Invalid Spindle configuration ${file}: ${message}`),
-    )
-  },
-)
+export const loadRoutes: Effect.Effect<Routes, string, FileSystem.FileSystem | Path.Path> = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const location = yield* locate(path)
+  if (location === undefined) {
+    return new Map<string, Route>()
+  }
+  const { file, required } = location
+  const text = yield* fs.readFileString(file).pipe(
+    Effect.map((value): string | undefined => value),
+    Effect.catchTag("PlatformError", (error) =>
+      !required && error.reason._tag === "NotFound"
+        ? Effect.undefined
+        : Effect.fail(`Could not read the Spindle configuration ${file}`),
+    ),
+  )
+  if (text === undefined) {
+    return new Map<string, Route>()
+  }
+  const document = yield* parseToml(text, file)
+  return yield* routesOf(document).pipe(
+    Effect.mapError((message) => `Invalid Spindle configuration ${file}: ${message}`),
+  )
+})

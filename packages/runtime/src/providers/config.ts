@@ -16,7 +16,6 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
 import { openRouterMessages } from "#runtime/providers/anthropic.ts"
-import { routeFor } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
@@ -173,7 +172,7 @@ export const resolveConfig = Effect.fnUntraced(function* (
 ) {
   const { configuration } = yield* Registry
   const factory = model.value.provider as ProviderFactoryWithOptions
-  const route = routeFor(configuration.routes, factory, model.value.model)
+  const route = configuration.routeFor(model)
   // The original key remains a secret even when the operator has routed the call elsewhere.
   const original = factory.configSlots?.apiKey?.defaultEnv
   if (route && original !== undefined) {
