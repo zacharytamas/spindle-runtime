@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, platformName } from "#platform"
-import { command, compile, project, tsc } from "#runtime/test/registry/typegen-fixture.ts"
+import { buildRuntime, command, compile, project } from "#runtime/test/registry/typegen-fixture.ts"
 
 const consumer = `
 import type { Effect } from "effect"
@@ -52,10 +52,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { root, runtime, fs, write } = yield* project
-      const pkg = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-package-" })
-      yield* fs.copy(`${runtime}/package.json`, `${pkg}/package.json`)
-      const built = yield* tsc(runtime, "-p", "tsconfig.build.json", "--outDir", `${pkg}/dist`)
-      expect(built.code, built.text).toBe(0)
+      const pkg = yield* buildRuntime(runtime)
       const packed = yield* command(pkg, ["npm", "pack", "--silent", "--ignore-scripts"])
       expect(packed.code, packed.text).toBe(0)
       const installed = `${root}/node_modules/spindle-runtime`

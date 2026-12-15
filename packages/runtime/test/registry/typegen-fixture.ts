@@ -40,13 +40,24 @@ export const command = (cwd: string, words: readonly string[]) =>
       { cwd },
     )
     const code = yield* child.exit
-    return { code, text: output.out + output.err }
+    return { code, ...output, text: output.out + output.err }
   }).pipe(Effect.timeout("15 seconds"), Effect.scoped)
 
 export const tsc = Effect.fn(function* (root: string, ...args: string[]) {
   const path = yield* Path.Path
   const compiler = yield* path.fromFileUrl(new URL("../../../../node_modules/typescript/bin/tsc", import.meta.url))
   return yield* command(root, [compiler, "--pretty", "false", ...args])
+})
+
+export const buildRuntime = Effect.fn(function* (runtime: string, ...flags: string[]) {
+  const fs = yield* FileSystem.FileSystem
+  const pkg = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-built-" })
+  yield* fs.copy(`${runtime}/package.json`, `${pkg}/package.json`)
+  const build = yield* tsc(runtime, "-p", "tsconfig.build.json", "--outDir", `${pkg}/dist`, ...flags)
+  if (build.code !== 0) {
+    return yield* Effect.die(new Error(`Runtime build exited ${build.code}: ${build.text}`))
+  }
+  return pkg
 })
 
 export const compile = (root: string) => tsc(root, "--noEmit", "-p", "tsconfig.json")
