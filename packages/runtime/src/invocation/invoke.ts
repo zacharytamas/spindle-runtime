@@ -17,6 +17,8 @@ import { createInvocationRoot } from "#runtime/invocation/root.ts"
 import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { toJson } from "#runtime/store/json.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer as stores } from "#runtime/store/sqlite.ts"
@@ -31,6 +33,22 @@ interface Invocation {
   readonly registry: Layer.Layer<Registry, unknown, FileSystem.FileSystem | Path.Path>
   readonly deadline: bigint
   readonly signal?: AbortSignal
+}
+
+interface Payload {
+  readonly message: string
+  readonly input?: JsonObject
+}
+
+const snapshot = (mode: ToolRegistration["input"], input: unknown): Payload | undefined => {
+  if (mode === "message") {
+    return messageInput.safeParse(input).data
+  }
+  const message = toJson(input, { strict: true, maxBytes: 1024 * 1024 })
+  if (typeof message !== "string" || !message.startsWith("{")) {
+    return undefined
+  }
+  return { message, input: JSON.parse(message) }
 }
 
 // A creation hook can already be waiting on a blocking child. The wait list is process-wide,
@@ -52,20 +70,23 @@ interface Candidate {
   answer?: RootAnswer
 }
 
-const deliver = Effect.fnUntraced(function* (host: Invocation, message: string, secrets: Set<string>) {
+const deliver = Effect.fnUntraced(function* (host: Invocation, payload: Payload, secrets: Set<string>) {
   const { alias, tool, workspace, deadline } = host
   yield* learnRegistrySecrets(newSecrets(secrets))
-  const created = yield* Effect.result(createInvocationRoot(alias, tool, workspace, { deadline, secrets }))
+  const created = yield* Effect.result(
+    createInvocationRoot(alias, tool, workspace, { deadline, secrets, input: payload.input }),
+  )
   if (Result.isFailure(created)) {
     const error = created.failure
     if (error._tag === "SetupError") {
-      return failure("invalid_config", sanitize(redactor(secrets)(error.message)).slice(0, 512))
+      const code = error.callerInput ? "invalid_input" : "invalid_config"
+      return failure(code, sanitize(redactor(secrets)(error.message)).slice(0, 512))
     }
     return failure("failed")
   }
   const { id } = created.success
   const supervisor = yield* ThreadSupervisor
-  const { outcome, stillQueued, failedDelivery } = yield* supervisor.send(id, message)
+  const { outcome, stillQueued, failedDelivery } = yield* supervisor.send(id, payload.message)
   if (failedDelivery || stillQueued || !outcome || outcome.status !== "idle") {
     return failure("failed")
   }
@@ -75,7 +96,7 @@ const deliver = Effect.fnUntraced(function* (host: Invocation, message: string, 
   return { id, flowId: outcome.flowId, reason: outcome.reason }
 })
 
-const execute = Effect.fnUntraced(function* (host: Invocation, message: string) {
+const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
   const secrets = new Set<string>()
   let latest: Candidate | undefined
   let closeFailed = false
@@ -95,7 +116,7 @@ const execute = Effect.fnUntraced(function* (host: Invocation, message: string) 
       },
     },
   )
-  const result = yield* Effect.raceFirst(blocked, deliver(host, message, secrets)).pipe(Effect.provide(supervisor))
+  const result = yield* Effect.raceFirst(blocked, deliver(host, payload, secrets)).pipe(Effect.provide(supervisor))
   if (closeFailed) {
     return failure("failed")
   }
@@ -147,7 +168,7 @@ const cancelled = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
 
-export const invoke = Effect.fnUntraced(function* (host: Invocation, input: unknown) {
+const runInvocation = Effect.fnUntraced(function* (host: Invocation, payload: Payload | undefined) {
   const { signal, deadline } = host
   if (signal?.aborted) {
     return failure("cancelled")
@@ -155,19 +176,17 @@ export const invoke = Effect.fnUntraced(function* (host: Invocation, input: unkn
   if ((yield* Clock.monotonicTimeNanos) >= deadline) {
     return failure("timeout")
   }
-  if (host.tool.input === "structured") {
-    return failure("invalid_config", "Structured invocation is not supported yet.")
-  }
-  const parsed = messageInput.safeParse(input)
-  if (!parsed.success) {
-    return failure("invalid_input")
+  if (!payload) {
+    return host.tool.input === "structured"
+      ? failure("invalid_input", "Expected a JSON object up to 1 MiB with safe integers.")
+      : failure("invalid_input")
   }
   const run = Effect.gen(function* () {
     if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {
       return failure("invalid_config")
     }
     const db = stores.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
-    return yield* execute(host, parsed.data.message).pipe(
+    return yield* execute(host, payload).pipe(
       Effect.provide(Layer.fresh(db)),
       Effect.catchCause(() => Effect.succeed(failure("failed"))),
     )
@@ -181,3 +200,7 @@ export const invoke = Effect.fnUntraced(function* (host: Invocation, input: unkn
   }
   return Option.isNone(result) ? failure("timeout") : result.value
 })
+
+// Snapshot before returning the lazy effect. The caller can reuse or mutate its object immediately.
+export const invoke = (host: Invocation, input: unknown) =>
+  runInvocation(host, host.signal?.aborted ? undefined : snapshot(host.tool.input, input))

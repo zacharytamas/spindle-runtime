@@ -22,7 +22,10 @@ import type { Definition, Kind } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { describeCause, someIndex } from "#runtime/untrusted.ts"
 
-export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
+export class SetupError extends Data.TaggedError("SetupError")<{
+  readonly message: string
+  readonly callerInput?: true
+}> {}
 
 export interface Loaded<A, K extends Kind = Kind> extends Definition<K> {
   readonly value: A

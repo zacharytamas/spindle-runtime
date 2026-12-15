@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Result } from "effect"
-import { toPlainObject } from "#runtime/store/json.ts"
+import { toJson, toPlainObject } from "#runtime/store/json.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 
 describe("toPlainObject", () => {
@@ -26,5 +26,17 @@ describe("toPlainObject", () => {
   it("rejects non-JSON values and non-plain objects", () => {
     expect(toPlainObject({ when: new Map() })).toStrictEqual(Result.fail({ path: "$.when", found: "a Map object" }))
     expect(toPlainObject({ score: Number.NaN })).toStrictEqual(Result.fail({ path: "$.score", found: "NaN" }))
+  })
+})
+
+describe("bounded JSON encoding", () => {
+  it("counts UTF-8 bytes, escapes, punctuation and repeated references at the exact limit", () => {
+    const item = { value: "é\n", flags: [true, null, 0.5] }
+    const payload = { items: [item, item], empty: {} }
+    const text = JSON.stringify(payload)
+    const maxBytes = new TextEncoder().encode(text).byteLength
+    expect(toJson(payload, { strict: true, maxBytes })).toBe(text)
+    expect(toJson(payload, { strict: true, maxBytes: maxBytes - 1 })).toMatchObject({ path: "$" })
+    expect(toJson(payload, { strict: true, maxBytes: 12 })).toMatchObject({ path: "$" })
   })
 })

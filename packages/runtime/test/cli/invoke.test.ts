@@ -15,6 +15,11 @@ agent = "expert"
 config_id = "example.expert"
 completion = "reply"
 
+[tools.structured]
+project = ${JSON.stringify(root)}
+agent = "expert"
+input = "structured"
+
 [tools.finish]
 project = ${JSON.stringify(root)}
 agent = "expert"
@@ -107,6 +112,19 @@ describe("spindle invoke", () => {
         expect(yield* fs.readFileString(at("requests"))).toBe("xx")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
+  )
+
+  it.live(
+    "refuses -m for a structured tool before loading the project",
+    () =>
+      Effect.gen(function* () {
+        const { at, fs, run } = yield* expert
+        const structured = yield* run("structured", "-m", "test", "--json")
+        expect(yield* structured.exit).toBe(1)
+        expect(JSON.parse(structured.out.join("\n"))).toMatchObject({ ok: false, code: "invalid_config" })
+        expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
   )
 
   it.live(

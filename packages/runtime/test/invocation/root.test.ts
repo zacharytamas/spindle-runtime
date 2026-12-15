@@ -90,8 +90,25 @@ describe("registered tool root arguments", () => {
       provider,
       prompt: { requiredSchema },
       side: { subagents: [{ agent: "child", immediate: true }] },
-      agents: [defineAgent({ name: "child", sideA: { prompt: "worker" }, sideB: { human: true } })],
-      prompts: [definePrompt({ name: "worker", model: "scripted", toolDescription: "Worker", prompt: "Work" })],
+      agents: [
+        defineAgent({ name: "child", sideA: { prompt: "worker" }, sideB: { human: true } }),
+        defineAgent({
+          name: "reviewer",
+          hooks: ["count"],
+          sideA: { prompt: "review", subagents: [{ agent: "child", immediate: true }] },
+          sideB: { human: true },
+        }),
+      ],
+      prompts: [
+        definePrompt({ name: "worker", model: "scripted", toolDescription: "Worker", prompt: "Work" }),
+        definePrompt({
+          name: "review",
+          model: "scripted",
+          toolDescription: "Review",
+          prompt: "Review",
+          requiredSchema: z.object({ input: z.strictObject({ files: z.array(z.strictObject({ path: z.string() })) }) }),
+        }),
+      ],
       agent: { hooks: ["count"] },
       hooks: [
         defineHook({
@@ -104,7 +121,14 @@ describe("registered tool root arguments", () => {
       ],
     })
     return Effect.gen(function* () {
-      const { create, write } = yield* fixture
+      const { create, write, plain, workspace } = yield* fixture
+      const reviewer = { ...plain, agent: "reviewer", input: "structured" as const }
+      const bad = yield* Effect.flip(
+        createInvocationRoot("review", reviewer, workspace, {
+          input: { files: [{ path: "main.ts", hidden: true }] },
+        }),
+      )
+      expect(bad).toMatchObject({ callerInput: true, message: 'Invalid input field "files"' })
       for (const [fields, name] of [
         ['format = "brief"\nformt = "hidden"', "formt"],
         ['format = "hidden"', "format"],

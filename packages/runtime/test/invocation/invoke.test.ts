@@ -27,6 +27,195 @@ const hostFor = Effect.fnUntraced(function* (setup: Setup, completion: "session"
 const input = { message: "  question  " }
 
 describe("invoke a registered agent", () => {
+  it.effect("snapshots a structured request once for creation and one human message", () =>
+    Effect.gen(function* () {
+      const provider = new ScriptedProvider([{ text: "reviewed" }])
+      const seen: unknown[] = []
+      let validations = 0
+      const hook = defineHook({
+        id: "capture",
+        hook: "after_thread_created",
+        execute: async (state) => {
+          seen.push({ args: state.arguments, validations })
+        },
+      })
+      const requiredSchema = z.object({
+        input: z
+          .strictObject({
+            files: z.array(z.strictObject({ path: z.string(), line: z.number().nullable() })),
+            fix: z.boolean(),
+            focus: z.string().optional(),
+          })
+          .refine(() => {
+            validations += 1
+            return true
+          }),
+      })
+      const host = yield* hostFor(
+        { provider, prompt: { requiredSchema }, hooks: [hook], agent: { hooks: ["capture"] } },
+        "reply",
+      )
+      const tool = { ...host.tool, input: "structured" as const }
+      const path = yield* Path.Path
+      yield* (yield* FileSystem.FileSystem).writeFileString(path.join(host.workspace.root, "agents.toml"), "bad toml")
+      const payload = {
+        files: [
+          { path: "b", line: null },
+          { path: "a", line: 0 },
+        ],
+        fix: false,
+      }
+      const original = structuredClone(payload)
+      const call = invoke({ ...host, tool }, payload)
+      payload.files.reverse()
+      payload.fix = true
+      expect(yield* call).toStrictEqual({ ok: true, text: "reviewed" })
+      // Root creation validates once. Rendering the prompt later validates the stored arguments again.
+      expect(seen).toStrictEqual([{ args: { input: original }, validations: 1 }])
+      expect(provider.requests).toHaveLength(1)
+      expect(provider.requests[0]?.messages.filter(({ role }) => role === "user")).toMatchObject([
+        { content: JSON.stringify(original) },
+      ])
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
+  it.effect("keeps caller fields nested and private settings separate across concurrent structured calls", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const provider = new ScriptedProvider([{ text: "done" }, { text: "done" }])
+      const seen: unknown[] = []
+      const capture = defineHook({
+        id: "capture",
+        hook: "after_thread_created",
+        execute: async (state) => {
+          seen.push(state.arguments)
+        },
+      })
+      const requiredSchema = z.object({
+        input: z.strictObject({ message: z.string(), workspace: z.string(), config: z.boolean() }),
+        workspace: z.string(),
+        config: z.object({ format: z.string() }),
+      })
+      const host = yield* hostFor(
+        { provider, prompt: { requiredSchema }, hooks: [capture], agent: { hooks: ["capture"] } },
+        "reply",
+      )
+      const tool = { ...host.tool, input: "structured" as const, configId: "acme.expert" }
+      const other = yield* resolveWorkspace(yield* fs.makeTempDirectoryScoped())
+      const a = { message: "first", workspace: other.root, config: false }
+      const b = { message: "second", workspace: host.workspace.root, config: true }
+      yield* fs.writeFileString(path.join(host.workspace.root, "agents.toml"), '[agents."acme.expert"]\nformat="brief"')
+      yield* fs.writeFileString(path.join(other.root, "agents.toml"), '[agents."acme.expert"]\nformat="long"')
+      const results = yield* Effect.all(
+        [invoke({ ...host, tool }, a), invoke({ ...host, tool, workspace: other }, b)],
+        { concurrency: 2 },
+      )
+      expect(results).toStrictEqual([
+        { ok: true, text: "done" },
+        { ok: true, text: "done" },
+      ])
+      expect(seen).toHaveLength(2)
+      expect(seen).toContainEqual({ input: a, workspace: host.workspace.root, config: { format: "brief" } })
+      expect(seen).toContainEqual({ input: b, workspace: other.root, config: { format: "long" } })
+      expect(provider.requests.map(({ messages }) => messages.at(-1)?.content).toSorted()).toEqual([
+        JSON.stringify(a),
+        JSON.stringify(b),
+      ])
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
+  it.effect("classifies the first root issue without exposing caller values or arbitrary schema diagnostics", () =>
+    Effect.gen(function* () {
+      const provider = new ScriptedProvider([])
+      const requiredSchema = z
+        .object({
+          input: z.strictObject({ files: z.array(z.strictObject({ path: z.string() })).optional() }),
+          workspace: z.string(),
+          config: z.object({ format: z.string() }),
+        })
+        .superRefine(({ input: task, config }, ctx) => {
+          if (task.files?.[0]?.path === "throw") {
+            throw new Error("hidden exception")
+          }
+          const path = task.files ? ["input", "hidden path"] : []
+          ctx.addIssue({ code: "custom", message: "hidden message", path })
+          ctx.addIssue({ code: "custom", message: config.format, path: ["input"] })
+        })
+      const host = yield* hostFor({ provider, prompt: { requiredSchema } })
+      const tool = { ...host.tool, input: "structured" as const, configId: "acme.expert" }
+      const file = (yield* Path.Path).join(host.workspace.root, "agents.toml")
+      const fs = yield* FileSystem.FileSystem
+      const call = (payload: unknown) => invoke({ ...host, tool }, payload)
+      expect(yield* call({})).toMatchObject({ code: "invalid_config", message: expect.stringContaining("format") })
+      yield* fs.writeFileString(file, '[agents."acme.expert"]\nformat="hidden setting"')
+      for (const [payload, code] of [
+        [{ files: [{ path: "hidden value", hidden: true }] }, "invalid_input"],
+        [{ hidden: true }, "invalid_input"],
+        [{ files: [] }, "invalid_input"],
+        [{}, "invalid_config"],
+        [{ files: [{ path: "throw" }] }, "invalid_config"],
+      ] as const) {
+        const result = yield* call(payload)
+        expect(result).toMatchObject({ ok: false, code })
+        expect(JSON.stringify(result)).not.toContain("hidden")
+      }
+      expect(provider.requests).toHaveLength(0)
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
+  it.effect("accepts an empty task but rechecks its declaration on the next load", () =>
+    Effect.gen(function* () {
+      const provider = new ScriptedProvider([{ text: "ok" }])
+      const host = yield* hostFor(
+        { provider, prompt: { requiredSchema: z.object({ input: z.strictObject({}) }) } },
+        "reply",
+      )
+      const tool = { ...host.tool, input: "structured" as const }
+      expect(yield* invoke({ ...host, tool }, {})).toStrictEqual({ ok: true, text: "ok" })
+      expect(provider.requests[0]?.messages.at(-1)?.content).toBe("{}")
+      const registry = registryOf(project({ provider, prompt: { requiredSchema: z.object({ input: z.object({}) }) } }))
+      expect(yield* invoke({ ...host, tool, registry }, {})).toMatchObject({ code: "invalid_config" })
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
+  it.effect("rejects lossy or oversized structured payloads before project loading", () =>
+    Effect.gen(function* () {
+      const host = yield* hostFor({ provider: new ScriptedProvider([]) })
+      const tool = { ...host.tool, input: "structured" as const }
+      let loads = 0
+      const registry = Layer.merge(
+        host.registry,
+        Layer.effectDiscard(
+          Effect.sync(() => {
+            loads += 1
+          }),
+        ),
+      )
+      const cycle: Record<string, unknown> = {}
+      cycle.self = cycle
+      for (const payload of [
+        null,
+        [],
+        true,
+        "text",
+        cycle,
+        { extra: undefined },
+        { items: new Array(1) },
+        { value: new Map() },
+        { value: 1n },
+        { value: Infinity },
+        { value: Number.NaN },
+        { values: [Number.MAX_SAFE_INTEGER + 1] },
+        { value: "é".repeat(512 * 1024) },
+      ]) {
+        expect(yield* invoke({ ...host, tool, registry }, payload)).toMatchObject({ ok: false, code: "invalid_input" })
+      }
+      expect(loads).toBe(0)
+    }).pipe(Effect.provide(PlatformLive)),
+  )
+
   it.effect("returns only the final session action and screens a late classification", () => {
     const provider = new ScriptedProvider([calls("finish")])
     const tools = {

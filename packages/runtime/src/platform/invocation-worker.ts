@@ -21,6 +21,10 @@ const run = Effect.fnUntraced(function* ({ alias, workspace: dir, message, remai
   if (!tool) {
     return failure("invalid_config", "Unknown agent tool. Run spindle tools list to see registered aliases.")
   }
+  // The current worker receives only -m. Even a structured tool with a "message" field needs explicit JSON input.
+  if (tool.input === "structured") {
+    return failure("invalid_config", "Structured invocation is not supported by this CLI yet.")
+  }
   const workspace = yield* resolveWorkspace(dir)
   return yield* invoke(
     { alias, tool, workspace, registry: Registry.layer(tool.project, routes), deadline },
