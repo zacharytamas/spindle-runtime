@@ -36,6 +36,42 @@ describe("Agent handoff tools (M2b-4)", () => {
   })
   const worker = definePrompt({ name: "worker", model: "scripted", prompt: "Work.", toolDescription: "Work" })
 
+  for (const supportsJsonMode of [true, false]) {
+    it.effect(`a scripted handoff skips provider credentials but checks supportsJsonMode=${supportsJsonMode}`, () => {
+      const provider = new ScriptedProvider([
+        { toolCalls: [{ id: "transfer", name: "target", arguments: {} }] },
+        { text: "{}" },
+      ])
+      const model = defineModel({
+        name: "other",
+        model: "claude-test",
+        provider: anthropic,
+        capabilities: { supportsJsonMode },
+      })
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, "transfer", { provider, responseFormat: { type: "json" }, retries: 0 })
+        expect((yield* (yield* ThreadStore).getThread(id)).agentId).toBe(supportsJsonMode ? "target" : "assistant")
+        const { messages } = yield* storedMessages(id)
+        expect(messages.find((m) => m.tool_call_id === "transfer")?.tool_status).toBe(
+          supportsJsonMode ? "success" : "error",
+        )
+        expect(messages.at(-1)?.content).toBe("{}")
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider,
+            model: { capabilities: { supportsJsonMode: true } },
+            agents: [target],
+            prompt: { tools: ["target"] },
+            prompts: [{ ...worker, model: "other" }],
+            models: [model],
+          }),
+        ),
+      )
+    })
+  }
+
   for (const fallback of ["compatible", "incompatible", "absent"] as const) {
     it.effect(`checks a missing routed key before handoff when the fallback is ${fallback}`, () => {
       const provider = new ScriptedProvider([

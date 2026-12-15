@@ -103,10 +103,10 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
         ? yield* validatedArguments(active.prompt, args, (parse) => run.call(callback, operation, parse))
         : undefined
     if (active.kind === "prompt") {
-      if (!context.providerOverride) {
-        // Check configuration before committing the transfer. Only the recipient can build its providers.
-        yield* preflightModels(active, context.responseFormat, (model) => providerConfig(model, secrets))
-      }
+      // An injected provider bypasses credential lookup. The recipient still needs a compatible model.
+      yield* preflightModels(active, context.responseFormat, (model) =>
+        context.providerOverride ? Effect.void : providerConfig(model, secrets),
+      )
       yield* turnHooks(active)
       const creation = context.thread.creationArguments
       yield* renderSystemPrompt(

@@ -158,16 +158,23 @@ via = "direct"`,
       const { at, root, write } = yield* project
       const config = at("config.toml")
       const environment = ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SPINDLE_CONFIG: config }))
+      const plain = yield* run("--json", root).pipe(Effect.provide(environment))
+      expect(Exit.isFailure(plain.exit)).toBe(true)
+      const issues = [
+        expect.objectContaining({
+          code: "provider_config_invalid",
+          severity: "error",
+          message: expect.stringContaining(config),
+        }),
+      ]
+      expect(JSON.parse(plain.lines.join("\n"))).toStrictEqual(issues)
+      const listed = yield* run("--json", "--list", root).pipe(Effect.provide(environment))
+      expect(Exit.isFailure(listed.exit)).toBe(true)
+      expect(JSON.parse(listed.lines.join("\n"))).toStrictEqual({ definitions: [], issues })
       const missing = yield* run("--routes", "--json", root).pipe(Effect.provide(environment))
       expect(Exit.isFailure(missing.exit)).toBe(true)
       expect(JSON.parse(missing.lines.join("\n"))).toStrictEqual({
-        issues: [
-          expect.objectContaining({
-            code: "provider_config_invalid",
-            severity: "error",
-            message: expect.stringContaining(config),
-          }),
-        ],
+        issues,
         routes: [],
       })
       yield* write("config.toml", 'api_key = "secret-not-for-output')

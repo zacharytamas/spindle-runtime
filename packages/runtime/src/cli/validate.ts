@@ -112,11 +112,11 @@ export const validateCommand = Command.make(
       }).pipe(
         Effect.provide(commandRegistry(path.resolve(dir), loadTimeout)),
         Effect.catchIf(
-          () => json && routes,
+          () => json,
           (message) =>
             Effect.succeed({
               validation: { definitions: [], issues: [makeIssue("provider_config_invalid", "", "", message)] },
-              report: [],
+              report: undefined,
             }),
         ),
       )

@@ -7,7 +7,7 @@ import { loadRoutes } from "#runtime/providers/routes.ts"
 const VALID = `
 [providers.work]
 type = "openai-compatible"
-base_url = "https://gateway.example.com/v1"
+base_url = "https://gateway.example.com/v1 "
 api_key_env = "WORK_LLM_API_KEY"
 
 [providers.local]

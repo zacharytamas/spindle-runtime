@@ -6,7 +6,7 @@ import { FetchHttpClient } from "effect/http"
 import { routeReport } from "#runtime/cli/route-report.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
-import { anthropic, openaiCompatible } from "#runtime/index.ts"
+import { anthropic, openaiCompatible, openrouter } from "#runtime/index.ts"
 import { providerFor, resolveConfig } from "#runtime/providers/config.ts"
 import { routeKey } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
@@ -36,6 +36,20 @@ const registry = (env: Record<string, string>, routes: readonly Route[] = [route
   )
 
 describe("operator connections", () => {
+  it.effect("uses the built-in endpoint and default key for a route without overrides", () => {
+    const model = selected(openrouter, "router", "org/model")
+    const env = { OPENROUTER_API_KEY: "default-key", OPENROUTER_BASE_URL: "https://ambient.test" }
+    const layer = registryLayer([model], [], "memory", [
+      { provider: "openrouter", model: model.value.model, via: "work" },
+    ]).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))))
+    return Effect.gen(function* () {
+      expect((yield* resolveConfig(model, newSecrets())).config).toMatchObject({
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: env.OPENROUTER_API_KEY,
+      })
+    }).pipe(Effect.provide(layer))
+  })
+
   it.effect("binds routed and direct models when the registry takes its snapshot", () =>
     Effect.gen(function* () {
       const backup = selected(anthropic, "backup", "claude-other")

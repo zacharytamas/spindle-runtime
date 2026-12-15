@@ -74,7 +74,7 @@ const checkUrl = (where: string, raw: unknown) => {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     return Effect.fail(`${where}: base_url must use https, or http on a loopback host`)
   }
-  return Effect.succeed(raw)
+  return Effect.succeed(url.href)
 }
 
 const checkKeyName = (where: string, raw: unknown) => {
