@@ -6,6 +6,7 @@ import { PlatformLive, platformName } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
 import { spindle as startSpindle } from "#runtime/test/cli/processes.ts"
 import { packageEntryNames } from "#runtime/test/package-entry-fixture.ts"
+import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
 const run = (...args: readonly string[]) =>
   Effect.gen(function* () {
@@ -70,6 +71,54 @@ const multilineLoader = Effect.gen(function* () {
 })
 
 describe("spindle validate", () => {
+  it.live("inspects XDG routes without reading project overrides or printing credentials", () =>
+    Effect.gen(function* () {
+      const { fs, root, runtime, write, at } = yield* project
+      yield* fs.symlink(runtime, at("node_modules/spindle-runtime"))
+      yield* write(
+        "agents/models/main.ts",
+        `import { anthropic } from "spindle-runtime"
+export default { name: "main", provider: anthropic, model: "claude-test" }`,
+      )
+      yield* write("spindle.toml", "invalid project file")
+      yield* write(
+        "config/spindle/config.toml",
+        `[providers.work]
+type = "anthropic"
+base_url = "https://team.test/api"
+api_key_env = "WORK_TOKEN"
+[[routes]]
+provider = "anthropic"
+model = "claude-test"
+via = "work"
+[[routes]]
+provider = "anthropic"
+model = "other"
+via = "work"`,
+      )
+      const child = yield* startSpindle(root, ["validate", "--routes", "--json"], {
+        cwd: root,
+        env: { SPINDLE_CONFIG: "", XDG_CONFIG_HOME: at("config"), WORK_TOKEN: "test-only-key" },
+      })
+      expect(yield* child.exit, child.err.join("\n")).toBe(0)
+      const output = child.out.join("\n")
+      expect(output).not.toContain("test-only-key")
+      expect(JSON.parse(output)).toMatchObject({
+        routes: [
+          {
+            definition: "main",
+            provider: "anthropic",
+            model: "claude-test",
+            connection: "work",
+            origin: "https://team.test",
+            credentials: "configured",
+          },
+          { definition: "(unmatched)", model: "other" },
+        ],
+      })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.effect("prints the count of each kind and exits 0 for a valid directory", () =>
     Effect.gen(function* () {
       const { exit, lines } = yield* run("@agents-basic")

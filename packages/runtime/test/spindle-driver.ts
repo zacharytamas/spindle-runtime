@@ -16,6 +16,7 @@ import { HookTimeout } from "#runtime/execution/hooks.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
+import type { Route } from "#runtime/providers/routes.ts"
 import type { Definition, Kind, Package } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { definitionIndex } from "#runtime/registry/resolve.ts"
@@ -85,17 +86,25 @@ export const registryOf = (project: Project) => {
 }
 
 // Design note rules 27 and 28: an in-memory registry reads its configuration and facts as Registry.layer does.
-export const registryLayer = (definitions: readonly Definition[], packages: readonly Package[] = [], root = "memory") =>
+export const registryLayer = (
+  definitions: readonly Definition[],
+  packages: readonly Package[] = [],
+  root = "memory",
+  routes: readonly Route[] = [],
+) =>
   Layer.effect(
     Registry,
-    configured({
-      root,
-      definitions,
-      packages,
-      endpoints: [],
-      issues: [],
-      ...definitionIndex(definitions, packages, []),
-    }),
+    configured(
+      {
+        root,
+        definitions,
+        packages,
+        endpoints: [],
+        issues: [],
+        ...definitionIndex(definitions, packages, []),
+      },
+      routes,
+    ),
   )
 
 export type ExtendedSetup = Setup & {

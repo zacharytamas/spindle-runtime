@@ -141,6 +141,7 @@ export interface DeclaredPrompt {
 }
 
 export interface DeclaredModel {
+  readonly model?: unknown
   readonly provider: ModelDefinition["provider"]
 }
 

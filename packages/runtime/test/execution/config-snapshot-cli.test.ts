@@ -107,7 +107,7 @@ describe("the CLI's database layer", () => {
     const reads: string[] = []
     const config = ConfigProvider.make((path) => {
       reads.push(path.join("."))
-      return Effect.succeed(ConfigProvider.makeValue("live value"))
+      return path[0] === "SPINDLE_CONFIG" ? Effect.undefined : Effect.succeed(ConfigProvider.makeValue("live value"))
     })
     return withDatabaseFile((filename) =>
       onDisk(

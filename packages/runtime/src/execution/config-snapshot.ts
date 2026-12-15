@@ -1,6 +1,8 @@
 import { Config, ConfigProvider, Effect, Metric, Option, Predicate, Result } from "effect"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { isAgentTool, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
+import { routeKey } from "#runtime/providers/connection.ts"
+import type { Route } from "#runtime/providers/routes.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { inStoreTransaction } from "#runtime/store/database.ts"
@@ -26,6 +28,7 @@ export const commandEnvironment = ConfigProvider.make((path) =>
 type Answer = Result.Result<string | undefined, SetupError>
 
 export interface Configuration {
+  readonly routes: ReadonlyMap<string, Route>
   // Rule 26: the private record of the runtime settings, which M4-2 consumes.
   readonly settings: ReadonlyMap<string, Answer>
   // Rule 27: the answer to every name a definition can make the runtime read.
@@ -110,16 +113,27 @@ const namesIn = (definitions: readonly Definition[]) => {
   return names
 }
 
-export const takeSnapshot = Effect.fnUntraced(function* (definitions: readonly Definition[]) {
+export const takeSnapshot = Effect.fnUntraced(function* (
+  definitions: readonly Definition[],
+  connections: readonly Route[] = [],
+) {
   const settings = new Map<string, Answer>()
   for (const name of RUNTIME_SETTINGS) {
     settings.set(name, yield* read(name))
   }
   const snapshot = new Map<string, Answer>()
-  for (const name of namesIn(definitions)) {
+  const routes = new Map<string, Route>()
+  const names = namesIn(definitions)
+  for (const route of connections) {
+    routes.set(routeKey(route.provider, route.model), route)
+    if (route.apiKeyEnv !== undefined) {
+      names.add(route.apiKeyEnv)
+    }
+  }
+  for (const name of names) {
     snapshot.set(name, yield* live(name))
   }
-  return { settings, snapshot, recording: true } satisfies Configuration
+  return { settings, snapshot, routes, recording: true } satisfies Configuration
 })
 
 const misses = Metric.counter("spindle.config.snapshot_misses")

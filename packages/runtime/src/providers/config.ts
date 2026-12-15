@@ -15,7 +15,9 @@ import type { Secrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
-import type { Registry } from "#runtime/registry/service.ts"
+import { routeFor } from "#runtime/providers/connection.ts"
+import type { Route } from "#runtime/providers/routes.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
 const isSource = (value: unknown): value is Record<string, unknown> =>
@@ -40,12 +42,12 @@ interface Resolution {
   readonly secrets: Secrets
 }
 
-const learn = (found: Resolution, name: string | undefined, value: unknown) => {
+const learn = (secrets: Secrets, name: string | undefined, value: unknown) => {
   if (name !== undefined) {
-    found.secrets.names.add(name)
+    secrets.names.add(name)
   }
   if (typeof value === "string") {
-    learnValue(found.secrets, value)
+    learnValue(secrets, value)
   }
 }
 
@@ -55,7 +57,7 @@ const fromSlot = Effect.fn("fromSlot")(function* (key: string, slot: ProviderCon
     found.missing.push(slot.defaultEnv ?? key)
   }
   if (slot.type === "secret") {
-    learn(found, slot.defaultEnv, value)
+    learn(found.secrets, slot.defaultEnv, value)
   }
   return coerce(value, slot.type)
 })
@@ -67,7 +69,7 @@ const resolveSource = Effect.fnUntraced(function* (
 ) {
   if (source.type === "const") {
     if (slot?.type === "secret") {
-      learn(found, undefined, source.value)
+      learn(found.secrets, undefined, source.value)
     }
     return source.value
   }
@@ -79,7 +81,7 @@ const resolveSource = Effect.fnUntraced(function* (
   }
   const type = source.valueType ?? slot?.type
   if (type === undefined || source.valueType === "secret" || slot?.type === "secret") {
-    learn(found, name, value)
+    learn(found.secrets, name, value)
   }
   return coerce(value, type)
 })
@@ -97,7 +99,7 @@ const fromSource = (
     }
     if (!Predicate.isObject(source)) {
       if (slot?.type === "secret") {
-        learn(found, undefined, source)
+        learn(found.secrets, undefined, source)
       }
       return source
     }
@@ -119,6 +121,7 @@ export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* 
   factory: ProviderFactoryWithOptions,
   secrets: Secrets,
   readEnv = instanceEnv,
+  route?: Route,
 ) {
   const slots = factory.configSlots ?? {}
   const sources: Record<string, unknown> = factory.providerDefinition?.config ?? {}
@@ -127,7 +130,15 @@ export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* 
   for (const key of new Set([...Object.keys(slots), ...Object.keys(sources)])) {
     const slot = slots[key]
     let value: unknown
-    if (sources[key] !== undefined) {
+    if (route && key === "baseUrl") {
+      value = route.baseUrl ?? slot?.default
+    } else if (route && key === "apiKey") {
+      if (route.apiKeyEnv !== undefined) {
+        value = yield* fromSlot(key, { type: "secret", required: true, defaultEnv: route.apiKeyEnv }, found)
+      } else if (route.baseUrl === undefined && slot) {
+        value = yield* fromSlot(key, slot, found)
+      }
+    } else if (sources[key] !== undefined) {
       value = yield* fromSource(sources[key], slot, found)
     } else if (slot !== undefined) {
       value = yield* fromSlot(key, slot, found)
@@ -136,11 +147,24 @@ export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* 
       config[key] = value
     }
   }
-  return { config, missing: found.missing }
+  return { config, missing: found.missing, route }
 })
 
-export const resolveConfig = (model: Loaded<DeclaredModel>, secrets: Secrets, readEnv = instanceEnv) =>
-  resolveFactoryConfig(model.value.provider as ProviderFactoryWithOptions, secrets, readEnv)
+export const resolveConfig = Effect.fnUntraced(function* (
+  model: Loaded<DeclaredModel>,
+  secrets: Secrets,
+  readEnv: typeof instanceEnv = instanceEnv,
+) {
+  const { configuration } = yield* Registry
+  const factory = model.value.provider as ProviderFactoryWithOptions
+  const route = routeFor(configuration.routes, factory, model.value.model)
+  // The original key remains a secret even when the operator has routed the call elsewhere.
+  const original = factory.configSlots?.apiKey?.defaultEnv
+  if (route && original !== undefined) {
+    learn(secrets, original, yield* Effect.orElseSucceed(readEnv(original), () => undefined))
+  }
+  return yield* resolveFactoryConfig(factory, secrets, readEnv, route)
+})
 
 export const completeConfig = (
   label: string,
@@ -202,8 +226,10 @@ export const providerFor = Effect.fn("providerFor")(function* (
   secrets: Secrets,
 ) {
   const factory = model.value.provider as ProviderFactoryWithOptions
-  const config = yield* providerConfig(model, secrets)
-  const transport = yield* FetchHttpClient.Fetch
+  const resolved = yield* resolveConfig(model, secrets)
+  const config = yield* completeConfig(`model ${model.qualifiedName}`, resolved)
+  const fetch = yield* FetchHttpClient.Fetch
+  const transport: FetchLike = resolved.route ? (input, init) => fetch(input, { ...init, redirect: "error" }) : fetch
   const build = instantiate(factory, config, transport, state, `model ${model.qualifiedName}`, secrets)
   return factory.providerDefinition?.createFetch === undefined
     ? { lifetime: "shared" as const, provider: yield* build }

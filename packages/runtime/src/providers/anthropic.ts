@@ -22,6 +22,7 @@ import type {
 import { Predicate } from "effect"
 import { Base64 } from "effect/encoding"
 import { z } from "zod"
+import { identifyBuiltin } from "#runtime/providers/connection.ts"
 import {
   bodyOf,
   closingChunks,
@@ -746,3 +747,5 @@ export const anthropic: ProviderFactoryWithOptions<typeof options> = Object.assi
     },
   ),
 })
+
+identifyBuiltin(anthropic, NAME)
