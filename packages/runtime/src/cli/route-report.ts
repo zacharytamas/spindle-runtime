@@ -4,6 +4,7 @@ import { redactor } from "#runtime/execution/redact.ts"
 import { isDeclaredModel } from "#runtime/execution/turn.ts"
 import { resolveConfig } from "#runtime/providers/config.ts"
 import { builtinName } from "#runtime/providers/connection.ts"
+import type { Route } from "#runtime/providers/routes.ts"
 import { Registry } from "#runtime/registry/service.ts"
 
 const origin = (value: unknown) => {
@@ -13,7 +14,10 @@ const origin = (value: unknown) => {
   return "-"
 }
 
-const credentialStatus = (config: Record<string, unknown>, missing: readonly string[]) => {
+const credentialStatus = (config: Record<string, unknown>, missing: readonly string[], route: Route | undefined) => {
+  if (route?.baseUrl && !route.apiKeyEnv) {
+    return "none"
+  }
   if (missing.length > 0) {
     return "missing"
   }
@@ -34,7 +38,7 @@ export const routeReport = Effect.gen(function* () {
     const name = builtinName(provider)
     const label = definition.qualifiedName
     if (!name) {
-      rows.push([label, provider.providerDefinition?.name ?? "custom", model, "direct", "-", "provider-defined"])
+      rows.push([label, provider.providerDefinition?.name ?? "unrecognized", model, "direct", "-", "provider-defined"])
       continue
     }
     const result = yield* Effect.result(resolveConfig(definition, secrets))
@@ -46,7 +50,14 @@ export const routeReport = Effect.gen(function* () {
     if (route) {
       unused.delete(route)
     }
-    rows.push([label, name, model, route?.via ?? "direct", origin(config.baseUrl), credentialStatus(config, missing)])
+    rows.push([
+      label,
+      name,
+      model,
+      route?.via ?? "direct",
+      origin(config.baseUrl),
+      credentialStatus(config, missing, route),
+    ])
   }
   for (const route of unused) {
     rows.push(["(unmatched)", route.provider, route.model, route.via, "-", "-"])

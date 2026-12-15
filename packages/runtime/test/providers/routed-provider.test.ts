@@ -73,6 +73,8 @@ describe("operator connections", () => {
       const missing = yield* resolveConfig(primary, secrets)
       expect(missing.missing).toEqual(["TEAM_KEY"])
       expect(missing.config.apiKey).toBeUndefined()
+      const blank = yield* resolveConfig(primary, secrets).pipe(Effect.provide(registry({ ...original, TEAM_KEY: "" })))
+      expect(blank.missing).toEqual(["TEAM_KEY"])
       expect(secrets.values).toContain("original-secret")
       const fallback = yield* resolveConfig(selected(anthropic, "backup", "claude-other"), secrets)
       expect(fallback.config).toMatchObject({
@@ -104,6 +106,14 @@ describe("operator connections", () => {
       }
       const resolve = (routes: readonly Route[]) =>
         resolveConfig(model, newSecrets()).pipe(Effect.provide(registry(env, routes)))
+      expect(yield* routeReport.pipe(Effect.provide(registry(env, [local])))).toContainEqual([
+        "other",
+        "openai_compatible",
+        "claude-test",
+        "local",
+        "http://localhost:9000",
+        "none",
+      ])
       expect((yield* resolve([local])).config).toEqual({ baseUrl: local.baseUrl })
       expect((yield* resolve([])).config).toEqual({ baseUrl: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY })
     }),

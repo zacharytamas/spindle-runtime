@@ -79,7 +79,7 @@ model = "claude-haiku-4-5"
 via = "work"
 ```
 
-Run `spindle validate ./my-project --routes` to see each model's connection, origin, credential status, and any unmatched routes. Add `--json` for machine-readable output. This checks configuration without calling the provider. Use `--trace` on a live run to see the connection used for each attempt.
+Run `spindle validate ./my-project --routes` to see each model's connection, origin, credential status, and any unmatched routes. Add `--json` for an object with `issues` and `routes` arrays. Project validation errors skip inspection and leave `routes` empty. This checks configuration without calling the provider. Use `--trace` on a live run to see the connection used for each attempt.
 
 | Source provider in `[[routes]]` | Connection `type` | Default key variable |
 | --- | --- | --- |

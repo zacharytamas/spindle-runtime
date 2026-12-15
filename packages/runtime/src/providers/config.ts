@@ -116,6 +116,25 @@ const fromSource = (
 const isProvider = (value: unknown): value is LLMProviderInterface =>
   Predicate.isObject(value) && typeof value.stream === "function" && typeof value.generate === "function"
 
+const routedKey = Effect.fnUntraced(function* (
+  route: Route,
+  originalSlot: ProviderConfigSlot | undefined,
+  found: Resolution,
+) {
+  let slot = originalSlot
+  if (route.apiKeyEnv) {
+    slot = { type: "secret", required: true, defaultEnv: route.apiKeyEnv }
+  } else if (route.baseUrl || !slot) {
+    return undefined
+  }
+  const value = yield* fromSlot("apiKey", slot, found)
+  if (value === "" && slot.required) {
+    found.missing.push(slot.defaultEnv ?? "apiKey")
+    return undefined
+  }
+  return value
+})
+
 // Resolves a provider factory's config slots and its extension's value sources, recording missing required values.
 export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* (
   factory: ProviderFactoryWithOptions,
@@ -133,11 +152,7 @@ export const resolveFactoryConfig = Effect.fn("resolveFactoryConfig")(function* 
     if (route && key === "baseUrl") {
       value = route.baseUrl ?? slot?.default
     } else if (route && key === "apiKey") {
-      if (route.apiKeyEnv !== undefined) {
-        value = yield* fromSlot(key, { type: "secret", required: true, defaultEnv: route.apiKeyEnv }, found)
-      } else if (route.baseUrl === undefined && slot) {
-        value = yield* fromSlot(key, slot, found)
-      }
+      value = yield* routedKey(route, slot, found)
     } else if (sources[key] !== undefined) {
       value = yield* fromSource(sources[key], slot, found)
     } else if (slot !== undefined) {

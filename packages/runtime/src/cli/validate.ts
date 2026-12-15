@@ -131,8 +131,11 @@ export const validateCommand = Command.make(
           )
         : load
       if (json) {
-        yield* Console.log(formatJson(result, { list }, report))
+        yield* Console.log(formatJson(result, { list }, report ?? (routes ? [] : undefined)))
       } else {
+        if (routes && !report) {
+          yield* Console.log("Skipped provider inspection because the project has validation errors.")
+        }
         if (report) {
           yield* Console.log("Provider configuration (connectivity not tested)")
           for (const line of table([

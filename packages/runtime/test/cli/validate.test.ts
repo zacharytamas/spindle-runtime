@@ -170,6 +170,17 @@ via = "work"`,
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
+  it.effect("keeps the JSON routes array when validation errors prevent inspection", () =>
+    Effect.gen(function* () {
+      const { exit, lines } = yield* run("--routes", "--json", "@invalid/three-errors")
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(JSON.parse(lines.join("\n"))).toMatchObject({
+        routes: [],
+        issues: expect.arrayContaining([expect.objectContaining({ severity: "error" })]),
+      })
+    }),
+  )
+
   it.effect("prints the issues as a JSON list of code, severity, message, and path with --json", () =>
     Effect.gen(function* () {
       const { exit, lines } = yield* run("--json", "@invalid/three-errors")

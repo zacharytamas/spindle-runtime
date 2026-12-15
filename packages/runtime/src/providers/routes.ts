@@ -1,10 +1,7 @@
 import { Config, Effect, FileSystem, Option, Path, Predicate } from "effect"
 import { parse, TomlError } from "smol-toml"
 
-// The operator's TOML file maps a declared provider and model to a
-// named connection of the same protocol. Errors name fields and table keys only, never values, so a pasted key or a
-// URL with credentials stays out of output.
-
+// Keep endpoint URLs and credential values out of configuration errors.
 type SourceProvider = "openai_compatible" | "anthropic" | "openrouter"
 
 export interface Route {
