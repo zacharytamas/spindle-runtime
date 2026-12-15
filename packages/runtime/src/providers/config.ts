@@ -127,7 +127,7 @@ const routedKey = Effect.fnUntraced(function* (
     return undefined
   }
   const value = yield* fromSlot("apiKey", slot, found)
-  if (value === "" && slot.required) {
+  if (slot.required && typeof value === "string" && value.trim() === "") {
     found.missing.push(slot.defaultEnv ?? "apiKey")
     return undefined
   }

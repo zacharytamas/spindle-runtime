@@ -72,7 +72,12 @@ describe("Agent handoff tools (M2b-4)", () => {
     })
   }
 
-  for (const fallback of ["compatible", "incompatible", "absent"] as const) {
+  for (const [fallback, problem] of [
+    ["compatible", undefined],
+    ["incompatible", "does not support JSON mode"],
+    ["absent", "TEAM_KEY"],
+    ["tool-less", "no tools"],
+  ] as const) {
     it.effect(`checks a missing routed key before handoff when the fallback is ${fallback}`, () => {
       const provider = new ScriptedProvider([
         { toolCalls: [{ id: "transfer", name: "target", arguments: {} }] },
@@ -80,7 +85,8 @@ describe("Agent handoff tools (M2b-4)", () => {
       ])
       const reply = '{"from":"backup"}'
       const backup = new ScriptedProvider([{ text: reply }])
-      const viable = fallback === "compatible"
+      const viable = problem === undefined
+      const requiresTool = fallback === "tool-less"
       const capabilities = { supportsJsonMode: true }
       return Effect.gen(function* () {
         const { id } = yield* createThread("assistant")
@@ -89,8 +95,8 @@ describe("Agent handoff tools (M2b-4)", () => {
         const { messages } = yield* storedMessages(id)
         const result = messages.find((m) => m.tool_call_id === "transfer")
         expect(result?.tool_status).toBe(viable ? "success" : "error")
-        if (!viable) {
-          expect(result?.content).toContain(fallback === "absent" ? "TEAM_KEY" : "does not support JSON mode")
+        if (problem) {
+          expect(result?.content).toContain(problem)
         }
         expect(backup.configs).toHaveLength(viable ? 1 : 0)
         expect(messages.at(-1)?.content).toBe(viable ? reply : "{}")
@@ -102,20 +108,21 @@ describe("Agent handoff tools (M2b-4)", () => {
               model: { capabilities },
               agents: [target],
               prompt: { tools: ["target"] },
-              prompts: [{ ...worker, model: "primary" }],
+              prompts: [{ ...worker, model: "primary", ...(requiresTool && { toolChoice: "required" }) }],
               models: [
                 defineModel({
                   name: "primary",
                   model: "claude-test",
                   provider: anthropic,
                   capabilities,
+                  providerTools: requiresTool ? ["web_search"] : [],
                   fallbacks: fallback === "absent" ? [] : ["backup"],
                 }),
                 defineModel({
                   name: "backup",
                   model: "backup",
                   provider: backup.factory,
-                  capabilities: { supportsJsonMode: viable },
+                  capabilities: { supportsJsonMode: fallback !== "incompatible" },
                 }),
               ],
             },

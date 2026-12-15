@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect"
 import { staticCapabilityProblem } from "#runtime/execution/model-call.ts"
 import type { ExecutionOptions } from "#runtime/execution/step.ts"
-import { isLoaded, modelChain, SetupError } from "#runtime/execution/turn.ts"
+import { isLoaded, modelChain, requiredToolsProblem, SetupError } from "#runtime/execution/turn.ts"
 import type { PromptSideValue } from "#runtime/execution/turn.ts"
 
 type Model = PromptSideValue["model"]
@@ -17,8 +17,8 @@ export const preflightModels = Effect.fnUntraced(function* <R>(
   let refusal: SetupError | undefined
   for (const model of candidates) {
     const problem = staticCapabilityProblem(turn, model, responseFormat)
-    if (problem !== undefined) {
-      refusal = new SetupError({ message: problem })
+    refusal = problem === undefined ? requiredToolsProblem(turn, model) : new SetupError({ message: problem })
+    if (refusal) {
       continue
     }
     const result = yield* Effect.result(check(model))

@@ -463,14 +463,14 @@ const exposedStopTool = Effect.fn("exposedStopTool")(function* (
 // The definitions alone decide this. A side that declares a relationship offers lifecycle tools by its flags at run
 // time, so its request checks them (assembleRequest). Callers check it after learning the prompt's secrets, so a
 // prompt that fails it still masks its secret defaults.
-// Rule 10: a provider tool, a deferred one, or a fallback's can satisfy it, so each candidate checks its own request.
-export const requiredToolsProblem = (turn: PromptSideValue) =>
+// Rule 10: defer to the fallback chain during side preparation. A candidate can count only its own provider tools.
+export const requiredToolsProblem = (turn: PromptSideValue, candidate?: PromptSideValue["model"]) =>
   turn.prompt.value.toolChoice === "required" &&
   turn.tools.size === 0 &&
   relationshipsOf(turn.config).length === 0 &&
   !turn.providerToolEntries?.length &&
-  !turn.model.value.providerTools?.length &&
-  !turn.model.value.fallbacks?.length
+  !(candidate ?? turn.model).value.providerTools?.length &&
+  (candidate !== undefined || !turn.model.value.fallbacks?.length)
     ? new SetupError({ message: `Prompt ${turn.prompt.qualifiedName} sets toolChoice to required but lists no tools` })
     : undefined
 

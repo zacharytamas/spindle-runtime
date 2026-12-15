@@ -3,14 +3,26 @@ import { defineModel, defineProvider } from "@standardagents/spec"
 import type { FetchLike, ProviderFactory, ProviderRequest } from "@standardagents/spec"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { routeReport } from "#runtime/cli/route-report.ts"
 import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
+import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { anthropic, openaiCompatible, openrouter } from "#runtime/index.ts"
 import { providerFor, resolveConfig } from "#runtime/providers/config.ts"
 import { routeKey } from "#runtime/providers/connection.ts"
 import type { Route } from "#runtime/providers/routes.ts"
-import { registryLayer } from "#runtime/test/spindle-driver.ts"
+import { makeLayer, registryLayer } from "#runtime/test/spindle-driver.ts"
+
+const reply = () =>
+  Response.json({
+    id: "msg",
+    type: "message",
+    role: "assistant",
+    stop_reason: "end_turn",
+    content: [{ type: "text", text: "reply" }],
+    usage: { input_tokens: 1, output_tokens: 2 },
+  })
 
 const selected = (provider: ProviderFactory, name = "chosen", model = "claude-test") => ({
   kind: "model" as const,
@@ -72,14 +84,7 @@ describe("operator connections", () => {
       const secrets = newSecrets()
       const fetch: FetchLike = async (input, init) => {
         sent.push(input instanceof Request ? new Request(input, init) : new Request(String(input), init))
-        return Response.json({
-          id: "msg",
-          type: "message",
-          role: "assistant",
-          stop_reason: "end_turn",
-          content: [{ type: "text", text: "reply" }],
-          usage: { input_tokens: 1, output_tokens: 2 },
-        })
+        return reply()
       }
       const setup = yield* providerFor(primary, {} as never, secrets).pipe(
         Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch),
@@ -99,14 +104,55 @@ describe("operator connections", () => {
     }).pipe(Effect.provide(registry({ TEAM_KEY: "team-secret" }))),
   )
 
+  it.effect("sends and traces each fallback attempt through its own connection", () => {
+    const sent: Request[] = []
+    const fetch: FetchLike = async (input, init) => {
+      sent.push(input instanceof Request ? new Request(input, init) : new Request(String(input), init))
+      return sent.length === 1 ? new Response("unavailable", { status: 503 }) : reply()
+    }
+    const capabilities = { supportsStreaming: false }
+    const backup = {
+      ...route,
+      model: "claude-other",
+      via: "reserve",
+      baseUrl: "https://reserve.test",
+      apiKeyEnv: "RESERVE_KEY",
+    }
+    const layer = makeLayer(
+      {
+        provider: new ScriptedProvider([]),
+        model: { provider: anthropic, model: route.model, capabilities, fallbacks: ["backup"] },
+        models: [defineModel({ name: "backup", provider: anthropic, model: backup.model, capabilities })],
+      },
+      { routes: [route, backup], instanceEnv: { TEAM_KEY: "team-secret", RESERVE_KEY: "reserve-secret" } },
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* sendMessage(id, "hello", { retries: 0 })
+      expect(sent.map((call) => [call.url, call.headers.get("x-api-key")])).toEqual([
+        ["https://team.test/api/messages", "team-secret"],
+        ["https://reserve.test/messages", "reserve-secret"],
+      ])
+      expect(outcome?.trace.map(({ detail }) => detail).filter((detail) => detail.includes(" attempt "))).toEqual([
+        "anthropic claude-test attempt 1 via team",
+        "anthropic claude-other attempt 1 via reserve",
+      ])
+      expect(outcome?.reason).toBe("stop_on_response")
+    }).pipe(Effect.provide(layer), Effect.provideService(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch))
+  })
+
   it.effect("reports a missing destination key without borrowing the declared key or failing other candidates", () =>
     Effect.gen(function* () {
       const secrets = newSecrets()
       const missing = yield* resolveConfig(primary, secrets)
       expect(missing.missing).toEqual(["TEAM_KEY"])
       expect(missing.config.apiKey).toBeUndefined()
-      const blank = yield* resolveConfig(primary, secrets).pipe(Effect.provide(registry({ ...original, TEAM_KEY: "" })))
-      expect(blank.missing).toEqual(["TEAM_KEY"])
+      for (const key of ["", "   "]) {
+        const blank = yield* resolveConfig(primary, secrets).pipe(
+          Effect.provide(registry({ ...original, TEAM_KEY: key })),
+        )
+        expect(blank.missing).toEqual(["TEAM_KEY"])
+      }
       expect(secrets.values).toContain("original-secret")
       const fallback = yield* resolveConfig(selected(anthropic, "backup", "claude-other"), secrets)
       expect(fallback.config).toMatchObject({
