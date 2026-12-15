@@ -17,11 +17,9 @@ export default defineConfig({
     },
   },
   test: {
-    name: runtime,
     // Keep full test.each / test.for titles so packages/conformance/ledger.json matches every scenario name verbatim.
     taskTitleValueFormatTruncate: Number.POSITIVE_INFINITY,
     setupFiles: ["packages/runtime/test/setup.ts"],
-    include: ["packages/*/test/**/*.test.ts"],
     // Design note rule 33: a file database needs a key. The suite makes one per run, and every command and probe it starts
     // inherits it. A test that needs another key, or none, sets the variable on the process it starts.
     env: {
@@ -31,5 +29,26 @@ export default defineConfig({
       SPINDLE_CONFIG: "",
       XDG_CONFIG_HOME: path.resolve("node_modules/.cache/spindle", randomBytes(16).toString("hex")),
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: runtime,
+          isolate: true,
+          include: ["packages/runtime/test/platform.test.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: `${runtime}-shared`,
+          isolate: false,
+          restoreMocks: true,
+          unstubEnvs: true,
+          include: ["packages/*/test/**/*.test.ts"],
+          exclude: ["packages/runtime/test/platform.test.ts"],
+        },
+      },
+    ],
   },
 })
