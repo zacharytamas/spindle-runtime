@@ -192,17 +192,22 @@ export const loadRoutes: Effect.Effect<Routes, string, FileSystem.FileSystem | P
     return new Map<string, Route>()
   }
   const { file, required } = location
-  const text = yield* fs.readFileString(file).pipe(
-    Effect.map((value): string | undefined => value),
-    Effect.catchTag("PlatformError", (error) =>
-      !required && error.reason._tag === "NotFound"
-        ? Effect.undefined
-        : Effect.fail(`Could not read the Spindle configuration ${file}`),
-    ),
-  )
-  if (text === undefined) {
+  const bytes = yield* fs
+    .readFile(file)
+    .pipe(
+      Effect.catchTag("PlatformError", (error) =>
+        !required && error.reason._tag === "NotFound"
+          ? Effect.undefined
+          : Effect.fail(`Could not read the Spindle configuration ${file}`),
+      ),
+    )
+  if (bytes === undefined) {
     return new Map<string, Route>()
   }
+  const text = yield* Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    catch: () => `Spindle configuration ${file} is not valid UTF-8`,
+  })
   const document = yield* parseToml(text, file)
   return yield* routesOf(document).pipe(
     Effect.mapError((message) => `Invalid Spindle configuration ${file}: ${message}`),

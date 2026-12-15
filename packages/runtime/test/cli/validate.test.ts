@@ -74,7 +74,13 @@ describe("spindle validate", () => {
   it.live("inspects XDG routes without reading project overrides or printing credentials", () =>
     Effect.gen(function* () {
       const { fs, root, runtime, write, at } = yield* project
-      yield* fs.symlink(runtime, at("node_modules/spindle-runtime"))
+      // The project and CLI load distinct built-in factories. Keep TypeScript sources outside node_modules.
+      const local = at("local-runtime")
+      yield* fs.makeDirectory(local)
+      yield* fs.copyFile(`${runtime}/package.json`, `${local}/package.json`)
+      yield* fs.copy(`${runtime}/src`, `${local}/src`)
+      yield* fs.symlink(`${runtime}/node_modules`, `${local}/node_modules`)
+      yield* fs.symlink(local, at("node_modules/spindle-runtime"))
       for (const [name, model] of [
         ["main", "claude-test"],
         ["plain", "claude-plain"],

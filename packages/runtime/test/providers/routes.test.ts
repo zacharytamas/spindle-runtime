@@ -34,7 +34,11 @@ via = "direct"
 `
 
 // Writes `text` (when given) to `<dir>/<relative>` and loads routes with only `env(dir)` in the environment.
-const load = (env: (dir: string) => Record<string, string>, text?: string, relative = "spindle/config.toml") =>
+const load = (
+  env: (dir: string) => Record<string, string>,
+  text?: string | Uint8Array,
+  relative = "spindle/config.toml",
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -42,7 +46,7 @@ const load = (env: (dir: string) => Record<string, string>, text?: string, relat
     if (text !== undefined) {
       const file = path.join(dir, relative)
       yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-      yield* fs.writeFileString(file, text)
+      yield* fs.writeFile(file, typeof text === "string" ? new TextEncoder().encode(text) : text)
     }
     return yield* loadRoutes.pipe(
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env(dir)))),
@@ -61,6 +65,21 @@ const failure = (text: string) =>
   )
 
 describe("operator routes", () => {
+  it.effect("rejects malformed UTF-8 instead of silently changing a model ID", () =>
+    Effect.gen(function* () {
+      const config = VALID.replace("org/local-model", "org/café")
+      const utf8 = yield* load(xdg, config)
+      assert(utf8._tag === "Success")
+      expect(utf8.success.get(routeKey("openai_compatible", "org/café"))?.via).toBe("local")
+      const latin1 = yield* load(
+        xdg,
+        Uint8Array.from(config, (character) => character.codePointAt(0) ?? 0),
+      )
+      assert(latin1._tag === "Failure")
+      expect(latin1.failure).toContain("UTF-8")
+    }),
+  )
+
   it.effect("reads routes from XDG_CONFIG_HOME and keeps a keyless custom endpoint keyless", () =>
     Effect.gen(function* () {
       const result = yield* load(xdg, VALID)
