@@ -272,7 +272,7 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
   host.readFile = (fileName) => (normalize(fileName) === virtualFile ? code : originalReadFile(fileName))
   host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
     if (normalize(fileName) === virtualFile) {
-      return parsedSource
+      return ts.createSourceFile(fileName, code, languageVersion, true)
     }
     return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
   }
