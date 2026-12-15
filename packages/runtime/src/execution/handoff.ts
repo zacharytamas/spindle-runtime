@@ -1,6 +1,7 @@
 import type { AgentDefinition, AttachmentRef, SubpromptConfig } from "@standardagents/spec"
 import { Duration, Effect, Result } from "effect"
-import { renderSystemPrompt, validatedArguments } from "#runtime/execution/assemble.ts"
+import { validatedArguments } from "#runtime/execution/arguments.ts"
+import { renderSystemPrompt } from "#runtime/execution/assemble.ts"
 import { declareFor, within } from "#runtime/execution/call-context.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
@@ -101,7 +102,7 @@ export const executeHandoff = Effect.fn("executeHandoff")(function* (
     const operation = context.crossing?.label ?? `tool ${target.qualifiedName}`
     const validated =
       active.kind === "prompt"
-        ? yield* validatedArguments(active.prompt, args, (parse) => run.call(callback, operation, parse))
+        ? yield* validatedArguments(active.prompt, args, { call: (parse) => run.call(callback, operation, parse) })
         : undefined
     if (active.kind === "prompt") {
       // An injected provider bypasses credential lookup. The recipient still needs a compatible model.
