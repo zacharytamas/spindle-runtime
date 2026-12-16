@@ -14,24 +14,30 @@ const checkSource = (context, source) => {
   }
 }
 
-const noRelativeImport = rule((context) => ({
-  ImportDeclaration: (node) => checkSource(context, node.source),
-  ExportNamedDeclaration: (node) => checkSource(context, node.source),
-  ExportAllDeclaration: (node) => checkSource(context, node.source),
-  TSImportType: (node) => checkSource(context, node.source),
-  ImportExpression: (node) => {
-    const { source } = node
-    if (source.type === "Literal") {
-      return checkSource(context, source)
-    }
-    const named =
-      source.type === "Identifier" ||
-      (source.type === "MemberExpression" && !source.computed && source.object.type === "Identifier")
-    if (!named) {
-      context.report({ node: source, message: COMPUTED })
-    }
-  },
-}))
+const moduleSourceVisitors = (checkStatic, checkDynamic = checkStatic) => ({
+  ImportDeclaration: (node) => checkStatic(node.source),
+  ExportNamedDeclaration: (node) => checkStatic(node.source),
+  ExportAllDeclaration: (node) => checkStatic(node.source),
+  TSImportType: (node) => checkStatic(node.source),
+  ImportExpression: (node) => checkDynamic(node.source),
+})
+
+const noRelativeImport = rule((context) =>
+  moduleSourceVisitors(
+    (source) => checkSource(context, source),
+    (source) => {
+      if (source.type === "Literal") {
+        return checkSource(context, source)
+      }
+      const named =
+        source.type === "Identifier" ||
+        (source.type === "MemberExpression" && !source.computed && source.object.type === "Identifier")
+      if (!named) {
+        context.report({ node: source, message: COMPUTED })
+      }
+    },
+  ),
+)
 
 const noHoleSkippingCheck = rule((context) => ({
   CallExpression: (node) => {
@@ -155,6 +161,117 @@ const consistentTypeDefinitions = rule((context) => ({
   },
 }))
 
+const PLATFORM_BARRELS = new Set(["@effect/platform-node", "@effect/platform-bun"])
+const PLATFORM_BARREL_MESSAGE =
+  "Import a subpath such as @effect/platform-node/NodeServices or @effect/platform-bun/BunServices instead of the package barrel, so CLI startup and worker loads stay light."
+
+const checkPlatformBarrel = (context, source) => {
+  if (source?.type === "Literal" && PLATFORM_BARRELS.has(source.value)) {
+    context.report({ node: source, message: PLATFORM_BARREL_MESSAGE })
+  }
+}
+
+const noPlatformBarrel = rule((context) => moduleSourceVisitors((source) => checkPlatformBarrel(context, source)))
+
+const VI_ISOLATION_METHODS = new Set(["mock", "doMock", "unmock", "doUnmock", "resetModules"])
+const SHARED_VI_MOCK_MESSAGE =
+  "Shared workers run with isolate: false, so vi.mock and vi.resetModules leak module state across test files. Move this file into the isolated project in vitest.config.ts and exempt it in oxlint.config.ts."
+
+const noSharedViMock = rule((context) => ({
+  CallExpression: (node) => {
+    const { callee } = node
+    if (callee.type !== "MemberExpression" || callee.computed) {
+      return
+    }
+    if (
+      callee.object.type !== "Identifier" ||
+      callee.object.name !== "vi" ||
+      callee.property.type !== "Identifier" ||
+      !VI_ISOLATION_METHODS.has(callee.property.name)
+    ) {
+      return
+    }
+    context.report({ node, message: SHARED_VI_MOCK_MESSAGE })
+  },
+}))
+
+const CLI_ALLOWED_IMPORTS = new Set([
+  "#runtime/store/model.ts",
+  "#runtime/server/defaults.ts",
+  "#runtime/execution/command-environment.ts",
+])
+
+const CLI_BANNED_IMPORTS = new Set([
+  "#runtime/cli/shared.ts",
+  "#runtime/cli/database.ts",
+  "#runtime/cli/human-answer.ts",
+  "#runtime/cli/route-report.ts",
+  "#runtime/cli/tool-input.ts",
+  "#runtime/cli/validate-package.ts",
+])
+
+const CLI_BANNED_PREFIXES = [
+  "#runtime/store/",
+  "#runtime/registry/",
+  "#runtime/providers/",
+  "#runtime/server/",
+  "#runtime/execution/",
+  "#runtime/invocation/",
+  "#runtime/operator/",
+]
+
+const CLI_HEAVY_MESSAGE =
+  "Keep CLI command entry modules free of heavy static imports so --version and --help stay fast. Load the handler lazily with import() inside the command action."
+
+const isTypeOnlyModuleLink = (node) => {
+  if (node.importKind === "type" || node.exportKind === "type") {
+    return true
+  }
+  const { specifiers } = node
+  if (!Array.isArray(specifiers) || specifiers.length === 0) {
+    return false
+  }
+  for (const specifier of specifiers) {
+    if (specifier.importKind !== "type" && specifier.exportKind !== "type") {
+      return false
+    }
+  }
+  return true
+}
+
+const isHeavyCliImport = (value) => {
+  if (typeof value !== "string" || CLI_ALLOWED_IMPORTS.has(value)) {
+    return false
+  }
+  if (CLI_BANNED_IMPORTS.has(value)) {
+    return true
+  }
+  if (value.startsWith("#runtime/cli/") && value.endsWith("-handler.ts")) {
+    return true
+  }
+  for (const prefix of CLI_BANNED_PREFIXES) {
+    if (value.startsWith(prefix)) {
+      return true
+    }
+  }
+  return false
+}
+
+const checkHeavyCliLink = (context, node) => {
+  if (!node.source || isTypeOnlyModuleLink(node)) {
+    return
+  }
+  if (isHeavyCliImport(node.source.value)) {
+    context.report({ node: node.source, message: CLI_HEAVY_MESSAGE })
+  }
+}
+
+const noHeavyCliImport = rule((context) => ({
+  ImportDeclaration: (node) => checkHeavyCliLink(context, node),
+  ExportNamedDeclaration: (node) => checkHeavyCliLink(context, node),
+  ExportAllDeclaration: (node) => checkHeavyCliLink(context, node),
+}))
+
 export default {
   meta: { name: "spindle" },
   rules: {
@@ -164,5 +281,8 @@ export default {
     "no-node-spawn": noNodeSpawn,
     "no-unsafe-cast": noUnsafeCast,
     "consistent-type-definitions": consistentTypeDefinitions,
+    "no-platform-barrel": noPlatformBarrel,
+    "no-shared-vi-mock": noSharedViMock,
+    "no-heavy-cli-import": noHeavyCliImport,
   },
 }

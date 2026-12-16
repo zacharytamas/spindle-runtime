@@ -25,8 +25,9 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 - `pnpm check` runs the ignored-file check, oxfmt, oxlint, the Effect language service type check, Vitest, the requirement check, the ledger check, and `pnpm fallow`. `bun --bun run check` runs the same steps under Bun.
 - Effect language service rules configured in `tsconfig.json` are enforced as errors. Fix each finding at its source; `packages/runtime/test/lint/effect-diagnostics.test.ts` rejects `@effect-diagnostics` suppression comments.
 - oxlint runs the Spindle rules in `packages/runtime/lint/spindle.mjs`, and `oxlint.config.ts` scopes each rule to its folders. Check an array with `everyIndex` or `someIndex`, because `every` and `some` skip the holes of a sparse array that user code returned. Format a thrown value with `describeCause`, because `String()` and a `message` getter can throw again. These helpers live in `packages/runtime/src/untrusted.ts`, the only file the rules exempt.
-- `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the runtime, as in `|bun|`.
+- `pnpm test` runs the tests on Node. `bun --bun run test` runs them on Bun. Each result line names the project, as in `|bun|` (isolated) or `|bun-shared|` (shared worker).
 - `pnpm build` writes `packages/runtime/dist`. `node packages/runtime/dist/cli/main.js --version` prints the platform.
+- Scoped guidance lives in `packages/runtime/src/cli/AGENTS.md`, `packages/runtime/src/platform/AGENTS.md`, and `packages/runtime/test/AGENTS.md`.
 
 ## Making changes
 
@@ -37,6 +38,7 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 - **Match review depth to risk.** Self-review is usually enough. Seek an independent review when a change puts data, isolation, or correctness at risk and a specific question remains. Batch useful feedback and recheck what changed.
 - **Check relevant failure modes.** For concurrent work, check resource cleanup, cancellation, and ordering across waits. For data boundaries, check encoding, configured limits, and error propagation through alternate paths. Keep per-step work independent of thread length where the operation permits it.
 - **Resolve material findings.** Fix incorrect behavior, data loss, secret exposure, broken durability or isolation, and unsupported conformance claims before merging. Record actionable deferred work in [open work](docs/follow-ups.md) with the scenario and what would settle it. Keep raw review logs local.
+- **Diagnose failures before retrying.** When a full-suite or benchmark run exits non-zero, keep the JSON report and record the exact failing test name and stack trace before rerunning or calling it a flake. Do not treat a clean retry as proof that a failure is unrelated.
 
 ## Keep the ledger true
 
