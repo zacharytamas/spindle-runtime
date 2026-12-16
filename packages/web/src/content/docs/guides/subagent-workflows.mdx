@@ -1,0 +1,132 @@
+---
+title: Build multi-agent systems
+description: Declare subagent relationships, share scoped secrets, wire session stop tools and parentHooks, and test multi-agent conversations offline.
+---
+
+import { Aside, Code } from "@astrojs/starlight/components"
+import parentChildScriptSrc from "#web/examples/subagent-demo/scripts/parent-child.json?raw"
+
+Multi-agent systems in Spindle run as parent and child threads inside one SQLite database. Declaring a `subagents` list on `sideA` or `sideB` enables durable spawning, child messaging, blocking waits, and secret transfer.
+
+## Declare subagent relationships
+
+Wire child agents on the owning side in `agents/agents/<parent>.ts`:
+
+```ts
+// agents/agents/lead.ts
+import { defineAgent } from "@standardagents/spec"
+
+export default defineAgent({
+  name: "lead",
+  sideA: {
+    prompt: "lead",
+    stopOnResponse: true,
+    subagents: [
+      {
+        agent: "researcher",
+        as: "researcher",
+        blocking: true,
+        maxInstances: 1,
+        scopedEnv: ["DOCS_TOKEN"],
+        initUserMessageProperty: "topic",
+        initAttachmentsProperty: "files",
+        initAgentNameProperty: "label",
+      },
+      {
+        agent: "watcher",
+        hidden: true,
+        immediate: {
+          nameEnv: "WATCHER_NAME",
+          descriptionEnv: "WATCHER_DESC",
+          scopedEnv: ["WATCHER_TOKEN"],
+        },
+      },
+      {
+        agent: "standardagent-gate/gate",
+        as: "gate",
+      },
+    ],
+  },
+  sideB: { human: true },
+})
+```
+
+Spindle exposes three built-in tools (`subagents`, `subagent_create`, and `subagent_message`) to `lead` automatically whenever at least one relationship is non-hidden.
+
+- **`blocking: true` + `maxInstances: 1`** creates the child on the first `subagent_create` call and turns subsequent creates into messages to that same live child while waiting for its session result.
+- **`initUserMessageProperty`, `initAttachmentsProperty`, `initAgentNameProperty`** pull fields from the child's side A prompt `requiredSchema` and deliver them as the initial user message, attachments, and `name:<value>` thread tag.
+- **`optional: "ENV_FLAG"`** hides and disables a relationship unless the named env variable resolves to `"true"`, `"1"`, or `"yes"` (case-insensitive).
+
+## Configure child session tools
+
+In Standard Agent Specification 0.2.0, `sessionStop`, `sessionFail`, and `sessionStatus` require the object form with `name` (not bare strings).
+
+```ts
+// agents/agents/researcher.ts
+import { defineAgent } from "@standardagents/spec"
+
+export default defineAgent({
+  name: "researcher",
+  sideA: {
+    prompt: "researcher",
+    stopOnResponse: false,
+    sessionStop: { name: "finish_research", messageProperty: "summary", attachmentsProperty: "artifacts" },
+    sessionFail: { name: "abort_research", messageProperty: "reason" },
+    sessionStatus: { name: "report_progress", messageProperty: "status" },
+  },
+  sideB: { human: true },
+})
+```
+
+Calling `finish_research` ends the child session, notifies the parent with `summary` (unless `parentCommunication: "explicit"` is set and `blocking` is `false`), and unlocks any parent waiting on `subagent_create` or `subagent_message`. Inside handler sides or tools, call `state.stopSession({ result, notifyParent, status })` directly.
+
+## Compose `parentHooks`
+
+When a child or handoff agent needs a hook active on its direct parent, declare `parentHooks` on the child:
+
+```ts
+export default defineAgent({
+  name: "audited_worker",
+  sideA: { prompt: "worker", stopOnResponse: true },
+  sideB: { human: true },
+  parentHooks: [
+    {
+      hook: "audit_child_events",
+      reason: "Records child lifecycle events on the parent thread.",
+      stage: "after_parent",
+    },
+  ],
+})
+```
+
+The parent project must define `audit_child_events` (either globally or in the child's namespace). Missing or non-thread parent hooks fail validation at startup.
+
+## Bootstrap missing `scopedEnv` variables
+
+If `subagent_create` is missing one or more variables listed in `scopedEnv`, the tool returns `error_code: "subagent_env_required"` containing `{ missing, requestId }`.
+
+Under `spindle serve`, an external UI or script can query and fulfill the bootstrap request directly without writing those secrets into the parent's `thread_env`:
+
+```sh
+curl -H "Authorization: Bearer $API_KEY" \
+  "http://127.0.0.1:3000/threads/$PARENT_ID/variables/$REQUEST_ID"
+
+curl -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"values":{"DOCS_TOKEN":"secret-value"}}' \
+  "http://127.0.0.1:3000/threads/$PARENT_ID/variables/$REQUEST_ID"
+```
+
+The `POST` request returns `201 { reference }` and boots the child thread asynchronously. Bootstrap requests expire after `--env-request-ttl` (default `24` hours).
+
+## Test multi-agent trees offline with `byModel`
+
+In `--script` JSON files, keep the top-level `"responses": []` array and map responses by model name using `byModel` so parent and child prompts follow distinct scripts during offline runs. Here `lead-model` calls `subagent_create` and `researcher-model` calls its `finish_research` stop tool.
+
+<Code code={parentChildScriptSrc} lang="json" title="scripts/parent-child.json" />
+
+<Aside type="tip" title="Trace child output in the CLI">
+  When running `spindle run lead --script scripts/parent-child.json --trace`, Spindle prefixes child output with the
+  child's name, such as `[r1]`, so you can follow parent and child turns together.
+</Aside>

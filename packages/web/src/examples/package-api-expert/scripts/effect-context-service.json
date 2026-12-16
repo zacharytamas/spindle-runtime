@@ -1,0 +1,56 @@
+{
+  "responses": [
+    {
+      "toolCalls": [
+        {
+          "name": "inspect_package",
+          "arguments": { "packageName": "effect" }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "read_declaration",
+          "arguments": {
+            "packageName": "effect",
+            "relativePath": "dist/Context.d.ts",
+            "startLine": 185,
+            "endLine": 230
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "verify_snippet",
+          "arguments": {
+            "code": "import { Context, Effect } from \"effect\"\n\nclass Greeter extends Context.Service<Greeter, { readonly greet: (name: string) => string }>()(\"Greeter\") {}\n\nexport const program = Effect.gen(function* () {\n  const greeter = yield* Greeter\n  return greeter.greet(\"world\")\n})"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "answer_api_question",
+          "arguments": {
+            "packageName": "effect",
+            "packageVersion": "4.2.1",
+            "symbols": ["Context.Service", "Effect.gen"],
+            "citations": [
+              {
+                "file": "dist/Context.d.ts",
+                "line": 196,
+                "note": "Defines Context.Service for creating required service keys in Effect v4."
+              }
+            ],
+            "snippet": "import { Context, Effect } from \"effect\"\n\nclass Greeter extends Context.Service<Greeter, { readonly greet: (name: string) => string }>()(\"Greeter\") {}\n\nexport const program = Effect.gen(function* () {\n  const greeter = yield* Greeter\n  return greeter.greet(\"world\")\n})",
+            "explanation": "Effect 4.2.1 replaces v3 Context.Tag with Context.Service. Extend Context.Service<Self, Shape>()(\"TagName\") and yield the class inside Effect.gen."
+          }
+        }
+      ]
+    }
+  ]
+}

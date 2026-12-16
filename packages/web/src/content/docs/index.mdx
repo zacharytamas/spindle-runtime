@@ -1,18 +1,137 @@
 ---
 title: Self-hosted runtime for Standard Agents
-description: A self-hosted runtime for Standard Agent Specification 0.2.0 on Node and Bun.
+description: Design Standard Agent Specification 0.2.0 agents in TypeScript and run them on Node and Bun with CLI, MCP, and SQLite HTTP/WebSocket tools.
 template: splash
 hero:
-  title: Spindle
-  tagline: A self-hosted runtime for Standard Agent Specification 0.2.0.
-  actions:
-    - text: Get started
-      link: /guides/getting-started/
-      icon: right-arrow
-    - text: View on GitHub
-      link: https://github.com/zacharytamas/spindle-runtime
-      icon: external
-      variant: minimal
+  title: Design Standard Agents. Run them anywhere.
+  tagline: Write portable agents in TypeScript against Standard Agent Specification 0.2.0. Test loops offline without a model key, expose them to Codex and Claude Code over MCP, or serve durable SQLite threads over HTTP and WebSocket.
 ---
 
-Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, [expose agents as MCP tools](https://github.com/zacharytamas/spindle-runtime#use-agents-in-codex-and-claude-code), or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
+import { Card, CardGrid, LinkButton, LinkCard } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import ArchitectureDiagram from "#web/components/diagrams/ArchitectureDiagram.astro"
+import { BUN_TESTED, LEDGER, NODE_MIN, SPEC_VERSION } from "#web/facts.ts"
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Start learning</span>
+    <h2>Choose your path</h2>
+    <p>Follow the track that matches what you need to build or operate today.</p>
+  </div>
+
+  <CardGrid>
+    <LinkCard
+      title="Run your first agent in two minutes"
+      description="Install spindle-runtime, scaffold a starter project, validate generated types, and execute a multi-step tool loop offline."
+      href="/start/getting-started/"
+    />
+    <LinkCard
+      title="Understand the Standard Agent model"
+      description="Learn how two-sided threads, prompt perspectives, turn limits, subagents, and secret redaction fit together."
+      href="/concepts/standard-agents/"
+    />
+    <LinkCard
+      title="Add your first custom tool"
+      description="Modify a starter prompt, add a Zod-typed temperature tool, and verify the turn with an offline script."
+      href="/tutorials/first-tool/"
+    />
+    <LinkCard
+      title="Expose agents to Codex and Claude Code"
+      description="Register local aliases in config.toml, validate structured inputs, and launch spindle mcp over stdio."
+      href="/guides/coding-agents-and-mcp/"
+    />
+  </CardGrid>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Architecture</span>
+    <h2>One agent project, three ways to run</h2>
+    <p>Define agents, prompts, models, tools, hooks, handlers, effects, and endpoints under <code>agents/</code>, then run the same project from the CLI, over MCP, or behind an HTTP and WebSocket server.</p>
+  </div>
+
+  <DiagramFrame
+    title="Standard Agent project to Spindle runtime interfaces"
+    caption="Spindle validates and executes TypeScript definitions on Node and Bun with local SQLite persistence."
+  >
+    <ArchitectureDiagram />
+  </DiagramFrame>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Runtime capabilities</span>
+    <h2>Built for stateful agent workloads</h2>
+    <p>Spindle implements core specification subsystems with SQLite durability and process isolation.</p>
+  </div>
+
+  <CardGrid>
+    <Card title="Two-sided threads" icon="puzzle">
+      Pair a prompt or deterministic handler on Side A with a human, prompt, or handler on Side B. Enforce
+      <code>stopTool</code>, <code>maxSteps</code>, and <code>maxSessionTurns</code>.
+    </Card>
+    <Card title="Durable SQLite storage" icon="database">
+      Store messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local
+      SQLite database.
+    </Card>
+    <Card title="Multi-agent trees" icon="code-branch">
+      Spawn child threads with isolated histories, pass scoped secrets, wait with cycle detection, and compose parent
+      hooks.
+    </Card>
+    <Card title="Redaction and QuickJS isolation" icon="padlock">
+      Seal <code>thread_env</code> with AES-256-GCM, redact classified secrets before model requests, and run untrusted
+      scripts inside pooled QuickJS-NG isolates.
+    </Card>
+    <Card title="CLI, MCP, and Client API" icon="server">
+      Test deterministically with <code>--script</code>, expose registered agents via <code>spindle mcp</code>, or serve
+      WebSocket streams with <code>spindle serve</code>.
+    </Card>
+    <Card title="Clean-room conformance" icon="approve-check-circle">
+      Implemented from Standard Agent Specification {SPEC_VERSION} and <code>@standardagents/spec</code>, with differences
+      tracked in <code>DIVERGENCES.md</code>.
+    </Card>
+  </CardGrid>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Verified baseline</span>
+    <h2>Runtime by the numbers</h2>
+    <p>Computed directly from the conformance ledger and runtime package manifests at build time.</p>
+  </div>
+
+<div class="sp-metrics">
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">{SPEC_VERSION}</span>
+    <span class="sp-metric-label">Standard Agent Specification version pinned in spec.lock.json</span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">
+      {LEDGER.covered} / {LEDGER.total}
+    </span>
+    <span class="sp-metric-label">Tracked spec statements backed by passing conformance tests</span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">{LEDGER.coveredTestablePercent}%</span>
+    <span class="sp-metric-label">
+      Covered across {LEDGER.testableNonDraft} testable non-draft statements ({LEDGER.partial} partial)
+    </span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">Node &amp; Bun</span>
+    <span class="sp-metric-label">
+      Tested across Node {NODE_MIN}+ and Bun {BUN_TESTED}
+    </span>
+  </div>
+</div>
+
+  <div class="sp-callout-band">
+    <div>
+      <strong>Ready to inspect the full specification coverage and limits?</strong>
+      <p>Read the conformance breakdown, runtime caps, and documented divergences.</p>
+    </div>
+    <LinkButton href="/reference/runtime-and-conformance/" variant="secondary" icon="right-arrow">
+      Conformance and limits
+    </LinkButton>
+  </div>
+</div>

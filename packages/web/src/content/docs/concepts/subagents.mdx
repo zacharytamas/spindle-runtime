@@ -1,0 +1,84 @@
+---
+title: Subagents and composition
+description: Understand how parent and child threads coordinate, share scoped variables, wait without deadlocks, and compose parent hooks.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import SubagentTreeDiagram from "#web/components/diagrams/SubagentTreeDiagram.astro"
+
+When an agent delegates work to a subagent, Standard Agent Specification 0.2.0 creates a separate durable thread inside the same SQLite database rather than an ephemeral function call. Each child thread owns its own message history, key-value store, files, and execution lock.
+
+<DiagramFrame
+  title="Parent and child thread coordination"
+  caption="Non-hidden subagent declarations add three lifecycle tools to the owning prompt side. Child threads run independently and report back through messages or blocking waits."
+>
+  <SubagentTreeDiagram />
+</DiagramFrame>
+
+## Built-in lifecycle tools
+
+Adding one or more non-hidden entries to `sideA.subagents` or `sideB.subagents` automatically equips that prompt side with three tools:
+
+- **`subagents`** returns the current registry snapshot (`state.children`) listing each child's `reference`, `agent`, `name`, `relationship`, and derived `status`.
+- **`subagent_create`** spawns a new child thread (or sends a message to the existing child when `blocking: true` and `maxInstances: 1`) with validated `arguments`.
+- **`subagent_message`** delivers a message and optional parent file path attachments to an existing child thread by `reference`.
+
+Setting `hidden: true` hides a relationship from the model's `subagents` tool list so only deterministic handlers or hooks create and message that child.
+
+## Lifecycle status vs. working label
+
+Each child entry exposes a derived lifecycle `status` alongside any custom label (`statusText`) set via `state.setStatus()` or `sessionStatus`:
+
+1. `terminated` takes priority once `terminate()` has run.
+2. `awaiting_human` appears whenever a non-terminated child is parked waiting for human input.
+3. `failed` appears after an unrecovered error (`step_error`, `fatal_error`, `execution_lost`, `handler_error`).
+4. While a child is `running` or `idle`, a custom `statusText` label displays in place of `"running"` or `"idle"`.
+
+Custom working labels never hide `terminated`, `failed`, or `awaiting_human` from a parent inspecting its children.
+
+## Blocking waits, cycles, and create-or-continue
+
+Setting `blocking: true` pauses the parent tool call (`subagent_create` or `subagent_message`) until the child session ends via `stopSession` (or the child settles without opening a run):
+
+- **Deadlock detection.** Spindle checks the active wait graph before blocking and rejects cyclic waits immediately with `subagent_wait_cycle`.
+- **Create-or-continue.** Combining `blocking: true` with `maxInstances: 1` turns repeated `subagent_create` calls for that relationship into messages to the single live child instance, waiting on the session handling each message.
+- **Orphaned wait protection.** If a child fails to start or its subtree settles without completing the waited session, the parent's tool call resolves with failure details instead of hanging.
+
+## Implicit vs. explicit parent communication
+
+`parentCommunication` controls whether Spindle automatically forwards child lifecycle close events to the parent thread:
+
+- **`"implicit"`** (default): when the child ends via `sessionStop`, `sessionFail`, `state.stopSession({ result })`, turn limit (`max_session_turns`), or start failure, Spindle automatically queues a silent notification onto the parent thread. Calling `state.notifyParent(content)` also queues a message.
+- **`"explicit"`**: Spindle skips those automatic close and start-failure notifications. Explicit calls to `state.notifyParent(content)` and `state.stopSession({ notifyParent })` still deliver to the parent, and any parent waiting on a `blocking: true` relationship still receives the child's session outcome as its tool result.
+
+Inside any child thread, `state.arguments` preserves the original `creation_arguments` passed when the child was created, while prompt interpolation can still access updated invocation arguments.
+
+## Relayed `ThreadState` boundaries
+
+Hooks and tools can obtain handles to other threads via `state.getChildThread(reference)`, `state.getParentThread()`, or `after_subagent_created`:
+
+- **Fencing across both threads.** Every relayed call checks both the caller's active flow and the target thread. If the caller's flow ends, relayed calls reject with `HandleExpired`; if the target loses ownership, they reject with `FlowEnded`.
+- **Secret isolation.** Unlike local tool output that redacts secrets, relayed `setValue`, text `setEnv`, and file writes reject any secret known to the caller with `SecretInValue`, and relayed `invokeTool` rejects arguments carrying caller secrets with `SecretInArguments`.
+- **Zero-copy file references.** Relayed `queueMessage` passes file path references rather than inline base64 payloads, sharing stored chunks in SQLite without copying bytes.
+
+<Aside type="note" title="Cascading termination">
+  Calling `state.terminate()` on a parent thread terminates that parent and every non-terminated descendant across the
+  subtree in a single atomic transaction. Terminated threads refuse new messages, queued work, and scheduled effects.
+</Aside>
+
+## Immediate spawning and `scopedEnv`
+
+Setting `immediate: true` (or `{ nameEnv, descriptionEnv, scopedEnv }`) creates the child thread inside the parent's creation transaction before `after_thread_created` runs. Validation rejects cyclic immediate spawn graphs (`subagent_immediate_cycle`).
+
+Listing variable names in `scopedEnv` copies those environment values directly from the parent into the child's sealed thread environment. Transferred values always count as secret inside the child regardless of declared type and trigger boundary redaction even below eight characters. If required `scopedEnv` keys are missing during spawn, Spindle returns `error_code: "subagent_env_required"` with a `requestId` that an operator or UI can fulfill over HTTP before the child starts.
+
+## Parent hook composition order
+
+A child or handoff agent can require hooks on its direct parent via `parentHooks: [{ hook, reason, stage? }]`. At each hook stage, Spindle runs hooks in deterministic order:
+
+1. `before_parent` parent hooks (side A relationships, then side B relationships, then prompt handoffs).
+2. The prompt's own `hooks` (or the agent's fallback `hooks`).
+3. `after_parent` parent hooks (default stage).
+
+If a required parent hook is missing or uses a non-thread hook type, validation fails closed.

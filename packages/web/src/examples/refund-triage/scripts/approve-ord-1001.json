@@ -1,0 +1,26 @@
+{
+  "responses": [
+    {
+      "toolCalls": [
+        {
+          "name": "lookup_order",
+          "arguments": { "orderId": "ORD-1001" }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "record_decision",
+          "arguments": {
+            "action": "approve_refund",
+            "orderId": "ORD-1001",
+            "amountCents": 4500,
+            "reason": "Eligible standard item within 30 days and under 50000 cents.",
+            "customerReply": "Your refund of $45.00 for order ORD-1001 has been approved."
+          }
+        }
+      ]
+    }
+  ]
+}

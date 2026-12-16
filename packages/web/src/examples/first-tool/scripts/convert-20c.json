@@ -1,0 +1,15 @@
+{
+  "responses": [
+    {
+      "toolCalls": [
+        {
+          "name": "convert_temp",
+          "arguments": { "value": 20, "from": "C" }
+        }
+      ]
+    },
+    {
+      "text": "20 C is 68 F."
+    }
+  ]
+}

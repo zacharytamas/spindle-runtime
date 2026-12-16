@@ -1,0 +1,152 @@
+---
+title: Expose agents via CLI and MCP
+description: Register agent aliases in config.toml, validate structured inputs and workspace agents.toml files, and expose agents to Codex and Claude Code via spindle mcp.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+
+Spindle lets you register any local agent project under a clean tool alias in `~/.config/spindle/config.toml`, invoke it from the shell with `spindle invoke`, and expose it as an MCP tool to Codex and Claude Code with `spindle mcp`.
+
+## Register agent tools in `config.toml`
+
+Add `[tools.<alias>]` entries in the [same operator file](/guides/provider-routing/) used for provider routes (or in a separate file containing only tools).
+
+```toml
+[tools.ask_package]
+project = "/opt/agents/assistant"
+agent = "assistant"
+description = "Answer a general question with freeform message input."
+completion = "reply"
+
+[tools.structured_lookup]
+project = "/opt/agents/package-api-expert"
+agent = "package_api_expert"
+description = "Check an installed TypeScript API and return a verified example."
+config_id = "acme.package_api_expert"
+input = "structured"
+completion = "session"
+```
+
+Verify registered aliases and inspect their generated public input schemas:
+
+```sh
+spindle tools list
+spindle tools describe structured_lookup --json
+```
+
+`spindle tools list` prints sorted aliases without loading project code. `spindle tools describe` spawns an isolated worker to load the trusted project, skips `agents.toml`, makes zero model calls, and prints `{ name, description, inputSchema }`.
+
+- **`project`** must be an absolute path without `~`.
+- **`agent`** must match a visible agent with a `prompt` on `sideA` and `{ human: true }` on `sideB`.
+- **`completion`** defaults to `"session"` (requires `state.stopSession({ result })` with nonblank text). Set `"reply"` when the agent finishes with a completed assistant message instead.
+- **`input`** defaults to `"message"` (takes `{ message: string }`). Set `"structured"` to expose a typed JSON object.
+
+## Define structured inputs (`input = "structured"`)
+
+When `input = "structured"`, Spindle derives the public JSON Schema directly from `requiredSchema.shape.input` on the agent's side A prompt.
+
+```ts
+// agents/prompts/package_api_expert.ts
+import { definePrompt } from "@standardagents/spec"
+import { z } from "zod"
+
+export default definePrompt({
+  name: "package_api_expert",
+  toolDescription: "Look up an installed TypeScript package API.",
+  model: "default",
+  prompt: [
+    { type: "text", content: "Workspace: " },
+    { type: "env", property: "workspace" },
+    { type: "text", content: "\nQuestion input:\n" },
+    { type: "env", property: "input" },
+  ],
+  requiredSchema: z.object({
+    input: z.strictObject({
+      package: z.string().describe("Installed npm package name"),
+      question: z.string().describe("API question to answer"),
+    }),
+    workspace: z.string().optional(),
+    config: z.strictObject({ format: z.enum(["brief", "detailed"]) }).optional(),
+  }),
+  tools: ["inspect_package", "verify_snippet"],
+})
+```
+
+Spindle enforces a conservative schema subset under `requiredSchema.shape.input`: strict objects (`z.strictObject`), arrays, strings, booleans, finite numbers, string enums, `.optional()`, and `.nullable()`. Open objects, `.default()`, `.transform()`, `z.record`, `z.unknown`, and recursive types fail `tools describe` with `invalid_config`.
+
+<Aside type="caution" title="Every structured field can reach the model">
+  When invoked in `structured` mode, Spindle serializes the validated input object as compact JSON (up to 1 MiB) and
+  delivers it as the user message. Keep passwords, API tokens, and private credentials out of tool inputs.
+</Aside>
+
+## Pass per-repository settings with `agents.toml`
+
+If a registration declares `config_id`, commit an `agents.toml` file in the target repository's root matching that exact `config_id`:
+
+```toml
+# /work/tutorial/agents.toml
+[agents."acme.package_api_expert"]
+format = "brief"
+```
+
+Spindle reads only `<workspace>/agents.toml` without walking parent directories or consulting Git, verifies the directory inode/device, enforces a 1 MiB file limit, and accepts only strings, booleans, safe integers (no floats), and flat arrays of those values. Unknown keys inside `[agents."<config_id>"]` are rejected before Zod strips them.
+
+## Invoke from the terminal
+
+```sh
+# Message mode
+spindle invoke ask_package -m "How do I define a service?"
+
+# Structured mode with explicit workspace and JSON output
+spindle invoke structured_lookup \
+  --workspace /work/tutorial \
+  --input '{"package":"effect","question":"How do I define a service?"}' \
+  --json
+
+# Read structured JSON from stdin
+spindle invoke structured_lookup --input - --json < question.json
+```
+
+`spindle invoke` runs each call in a fresh `:memory:` thread inside an isolated worker process with a default `300`-second deadline (`--timeout SECONDS`). Pressing `Ctrl-C` kills the worker cleanly.
+
+With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "ok": false, "code": "<code_id>", "message": "..." }` on failure (`invalid_input`, `invalid_config`, `needs_input`, `no_result`, `failed`, `cancelled`, `timeout`).
+
+## Connect Codex and Claude Code via `spindle mcp`
+
+`spindle mcp` exposes every registered alias over stdio using the same descriptions and schemas printed by `spindle tools describe`, running up to `4` concurrent worker slots per server.
+
+<Tabs syncKey="mcp-clients">
+  <TabItem label="Codex">
+
+Add this block to `.codex/config.toml` in a trusted project, replacing `/work/tutorial` with your absolute workspace directory:
+
+```toml
+[mcp_servers.spindle]
+command = "spindle"
+args = ["mcp", "--workspace", "/work/tutorial"]
+```
+
+  </TabItem>
+  <TabItem label="Claude Code">
+
+Save `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": ["mcp", "--workspace", "/work/tutorial"]
+    }
+  }
+}
+```
+
+  </TabItem>
+</Tabs>
+
+Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits; edits to `agents.toml` apply automatically on the next call.
+
+<Aside type="caution" title="Workspace paths are configuration, not a sandbox">
+  Registered agent tools run with your OS permissions and network access. Only register projects you trust.
+</Aside>

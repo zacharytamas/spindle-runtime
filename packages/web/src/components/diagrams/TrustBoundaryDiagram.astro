@@ -1,0 +1,49 @@
+<svg viewBox="0 0 760 290" role="img" aria-labelledby="trust-title trust-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="trust-title">Spindle trust and redaction boundaries</title>
+  <desc id="trust-desc">
+    Project definitions, tools, hooks, handlers, and custom endpoints run trusted inside the host process, while
+    HTTP and WebSocket clients, QuickJS runCode, provider requests, and SQLite thread_env sit behind enforced guards.
+  </desc>
+
+  <!-- Trusted Host Box -->
+  <rect x="16" y="16" width="322" height="258" rx="10" fill="var(--sp-surface-alt)" stroke="var(--sp-border-strong)" stroke-width="1.5" />
+  <text x="32" y="42" font-size="11" font-weight="700" fill="var(--sp-ink)" letter-spacing="0.06em">TRUSTED HOST PROCESS</text>
+  <text x="32" y="62" font-size="12" fill="var(--sp-ink-muted)">Load only trusted agent projects</text>
+
+  <rect x="30" y="78" width="294" height="42" rx="8" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="44" y="96" font-size="12" font-weight="700" fill="var(--sp-ink)">Definitions and hooks</text>
+  <text x="44" y="112" font-size="11" fill="var(--sp-ink-muted)">agents/, prompts/, hooks/, handlers/</text>
+
+  <rect x="30" y="128" width="294" height="42" rx="8" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="44" y="146" font-size="12" font-weight="700" fill="var(--sp-ink)">Tools and custom endpoints</text>
+  <text x="44" y="162" font-size="11" fill="var(--sp-ink-muted)">Run with process OS permissions</text>
+
+  <rect x="30" y="178" width="294" height="42" rx="8" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="44" y="196" font-size="12" font-weight="700" fill="var(--sp-ink)">Environment classification</text>
+  <text x="44" y="212" font-size="11" fill="var(--sp-ink-muted)">env prompt parts refuse secrets</text>
+
+  <rect x="30" y="228" width="294" height="34" rx="8" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="44" y="249" font-size="11.5" font-weight="600" fill="var(--sp-ink)">Tool output redacted before storage</text>
+
+  <!-- Vertical Boundary Line -->
+  <line x1="380" y1="16" x2="380" y2="274" stroke="var(--sp-accent)" stroke-width="2" stroke-dasharray="6 5" />
+  <rect x="338" y="132" width="84" height="26" rx="13" fill="var(--sp-accent)" />
+  <text x="380" y="149" text-anchor="middle" font-size="11" font-weight="700" fill="var(--sp-accent-ink)">BOUNDARY</text>
+
+  <!-- Four Guarded Edges on Right -->
+  <rect x="422" y="16" width="322" height="58" rx="10" fill="var(--sp-surface)" stroke="var(--sp-blue)" stroke-width="1.5" />
+  <text x="438" y="38" font-size="12.5" font-weight="700" fill="var(--sp-ink)">HTTP and WebSocket API</text>
+  <text x="438" y="56" font-size="11.5" fill="var(--sp-ink-muted)">Bearer auth, body cap, redacted responses</text>
+
+  <rect x="422" y="82" width="322" height="58" rx="10" fill="var(--sp-blue-soft)" stroke="var(--sp-blue)" stroke-width="1.5" />
+  <text x="438" y="104" font-size="12.5" font-weight="700" fill="var(--sp-ink)">QuickJS-NG sandbox (runCode)</text>
+  <text x="438" y="122" font-size="11.5" fill="var(--sp-ink-muted)">Zero host globals, explicit imports only</text>
+
+  <rect x="422" y="148" width="322" height="58" rx="10" fill="var(--sp-amber-soft)" stroke="var(--sp-amber)" stroke-width="1.5" />
+  <text x="438" y="170" font-size="12.5" font-weight="700" fill="var(--sp-ink)">Outbound model requests</text>
+  <text x="438" y="188" font-size="11.5" fill="var(--sp-ink-muted)">Secret redaction before provider calls</text>
+
+  <rect x="422" y="214" width="322" height="60" rx="10" fill="var(--sp-teal-soft)" stroke="var(--sp-teal)" stroke-width="1.5" />
+  <text x="438" y="236" font-size="12.5" font-weight="700" fill="var(--sp-ink)">SQLite storage at rest</text>
+  <text x="438" y="254" font-size="11.5" fill="var(--sp-ink-muted)">AES-256-GCM thread_env, plaintext messages</text>
+</svg>

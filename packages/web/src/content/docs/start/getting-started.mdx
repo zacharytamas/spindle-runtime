@@ -1,0 +1,222 @@
+---
+title: Getting started
+description: Install Spindle, scaffold a Standard Agent project, and run an offline tool loop in under two minutes.
+---
+
+import { Aside, CardGrid, FileTree, LinkCard, Steps, TabItem, Tabs } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN } from "#web/facts.ts"
+
+This quickstart creates a Standard Agent project with `spindle init` and runs its tool loop without a model API key.
+
+## Requirements
+
+- **Node.js {NODE_MIN} or later** (or **Bun {BUN_TESTED}**).
+- `npm` or `pnpm` (the Spindle repository pins `pnpm` 12.23.0).
+- `openssl` if you create an encryption key for a persistent SQLite database.
+
+<Aside type="caution" title="Install spindle-runtime, not spindle">
+  The npm package named `spindle` belongs to an unrelated project. Always install or invoke `spindle-runtime`. Both
+  install the `spindle` CLI binary on your `PATH`.
+</Aside>
+
+## Install the CLI
+
+Choose how you want to run `spindle`.
+
+<Tabs syncKey="install">
+  <TabItem label="npm (recommended)" icon="npm">
+
+Install the CLI globally from npm, then verify the installed version.
+
+```sh
+npm install -g spindle-runtime
+spindle --version
+```
+
+  </TabItem>
+  <TabItem label="npx (one-off)" icon="node">
+
+Run any command without installing globally by passing `spindle-runtime` to `npx`.
+
+```sh
+npx spindle-runtime --version
+```
+
+  </TabItem>
+  <TabItem label="Bun" icon="bun">
+
+Install globally with Bun to run the compiled CLI under Bun.
+
+```sh
+bun add -g spindle-runtime
+spindle --version
+```
+
+  </TabItem>
+  <TabItem label="Local checkout" icon="seti:shell">
+
+From a clone of the Spindle repository, build the runtime package once and install it globally from `./packages/runtime`.
+
+```sh
+pnpm install
+pnpm build
+npm install -g ./packages/runtime
+spindle --version
+```
+
+  </TabItem>
+</Tabs>
+
+## Build and run your first agent
+
+`spindle init demo` creates seven starter files:
+
+<FileTree>
+
+- package.json
+- tsconfig.json
+- agents/
+  - agents/
+    - demo.ts
+  - models/
+    - default.ts
+  - prompts/
+    - demo.ts
+  - tools/
+    - save_note.ts
+- scripts/
+  - sample.json
+
+</FileTree>
+
+<Steps>
+
+1. Scaffold a new project with `spindle init`.
+
+   ```sh
+   spindle init demo
+   cd demo
+   ```
+
+   Pass `--provider openrouter`, `--provider openai-compatible`, or `--provider anthropic` to select which built-in provider `agents/models/default.ts` imports.
+
+2. Install project dependencies (`@standardagents/spec`, `spindle-runtime`, `zod`, and `typescript`).
+
+   ```sh
+   npm install
+   ```
+
+   If you built from a local repository checkout, point `"spindle-runtime"` in `package.json` at `"file:/path/to/spindle-runtime/packages/runtime"` before running `npm install`.
+
+3. Validate definitions and generate ambient TypeScript types.
+
+   ```sh
+   spindle validate . --list
+   spindle types .
+   spindle types . --check
+   ```
+
+   `spindle validate` loads every module under `agents/` and reports `0 errors, 0 warnings`. `spindle types .` writes `.agents/types.d.ts` so TypeScript validates agent, prompt, model, and tool names across your project.
+
+4. Run the agent offline using the sample script.
+
+   ```sh
+   spindle run demo --script scripts/sample.json -m "Save status as ready"
+   ```
+
+   The script supplies deterministic model replies. Spindle executes the real `save_note` tool, writes `status = "ready"` to in-memory thread key-value storage, and prints `Saved status as ready.` on stdout.
+
+5. Inspect execution phases and outgoing provider payloads.
+
+   ```sh
+   spindle run demo --script scripts/sample.json --trace --dump-requests -m "Save status as ready"
+   ```
+
+   `--trace` prints each step phase (`drain`, `assemble`, `call`, `persist-response`, `tools`, `persist-results`, `session`, `stop`) on stderr. `--dump-requests` prints the assembled JSON request after secret redaction.
+
+   <Aside type="caution" title="Treat diagnostic output as sensitive">
+     `--trace` and `--dump-requests` print prompt and message text to your terminal. Spindle redacts classified secrets,
+     yet user messages and plaintext tool output remain visible.
+   </Aside>
+
+</Steps>
+
+## Run with a live model
+
+To send real model requests instead of replaying `scripts/sample.json`, set your provider credential and omit `--script`. Live model requests incur provider charges.
+
+<Tabs syncKey="provider">
+  <TabItem label="OpenRouter">
+
+```sh
+export OPENROUTER_API_KEY="your-key-here"
+spindle run demo -m "Save status as ready"
+```
+
+  </TabItem>
+  <TabItem label="Anthropic">
+
+```sh
+spindle init demo-anthropic --provider anthropic
+cd demo-anthropic
+npm install
+export ANTHROPIC_API_KEY="your-key-here"
+spindle run demo_anthropic -m "Save status as ready"
+```
+
+  </TabItem>
+  <TabItem label="OpenAI-compatible">
+
+```sh
+spindle init demo-openai --provider openai-compatible
+cd demo-openai
+npm install
+export OPENAI_BASE_URL="https://api.openai.com/v1"
+export OPENAI_API_KEY="your-key-here"
+spindle run demo_openai -m "Save status as ready"
+```
+
+  </TabItem>
+</Tabs>
+
+## Persist threads in SQLite
+
+Without `--db`, `spindle run` uses an in-memory SQLite database that disappears when the command exits. To persist threads on disk, supply `--db <file>` and set a 32-byte padded base64 encryption key in `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY`.
+
+```sh
+tmp=$(mktemp -d)
+export SPINDLE_ENCRYPTION_KEY_FILE="$tmp/key"
+(umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+
+spindle run demo --db "$tmp/threads.sqlite" --script scripts/sample.json -m "Save status as ready" 2>"$tmp/run.log"
+thread=$(awk '/^spindle: thread / {print $3}' "$tmp/run.log")
+spindle status "$thread" --db "$tmp/threads.sqlite"
+spindle chat demo --db "$tmp/threads.sqlite" --thread "$thread" --script scripts/sample.json
+```
+
+<Aside type="danger" title="Back up your encryption key">
+  Spindle uses this key to seal `thread_env` values and secret classifications. If you lose the key for a durable
+  database, that database can no longer be opened.
+</Aside>
+
+When you finish testing the temporary directory, clean up the environment variable before working with another database.
+
+```sh
+rm -rf "$tmp"
+unset SPINDLE_ENCRYPTION_KEY_FILE
+```
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Add your first custom tool"
+    description="Modify a starter prompt, add a Zod-typed temperature tool, and verify the turn offline."
+    href="/tutorials/first-tool/"
+  />
+  <LinkCard
+    title="Project layout and types"
+    description="Learn how Spindle discovers agents, prompts, models, tools, hooks, handlers, effects, and API routes."
+    href="/start/project-layout/"
+  />
+</CardGrid>

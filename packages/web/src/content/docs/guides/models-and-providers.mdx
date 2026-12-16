@@ -1,0 +1,152 @@
+---
+title: Configure models and providers
+description: Wire built-in providers, build custom sub-providers with defineProvider, configure fallback chains and reasoning options, and query model costs.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+
+Spindle separates model definitions (`agents/models/*.ts`) from provider adapters so you can share endpoints, tune reasoning budgets, configure automatic fallbacks, and track token costs per thread.
+
+## Built-in providers
+
+`spindle-runtime` exports three clean-room provider implementations: `openrouter`, `anthropic`, and `openaiCompatible`.
+
+<Tabs syncKey="providers">
+  <TabItem label="openrouter">
+
+```ts
+// agents/models/default.ts
+import { defineModel } from "@standardagents/spec"
+import { openrouter } from "spindle-runtime"
+
+export default defineModel({
+  name: "default",
+  provider: openrouter,
+  model: "openai/gpt-4.1-mini",
+  includedProviders: ["openai"],
+  capabilities: {
+    supportsToolCalls: true,
+    supportsStreaming: true,
+    supportsImages: true,
+  },
+})
+```
+
+Reads `OPENROUTER_API_KEY` (required), `OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`), `OPENROUTER_HTTP_REFERER`, and `OPENROUTER_APP_TITLE`. `includedProviders` populates OpenRouter's `provider.only` routing filter unless overridden by `providerOptions`.
+
+  </TabItem>
+  <TabItem label="anthropic">
+
+```ts
+// agents/models/claude.ts
+import { defineModel } from "@standardagents/spec"
+import { anthropic } from "spindle-runtime"
+
+export default defineModel({
+  name: "claude",
+  provider: anthropic,
+  model: "claude-haiku-4-5",
+  providerTools: ["web_search"],
+  providerOptions: {
+    betas: ["interleaved-thinking-2025-05-14"],
+  },
+  capabilities: {
+    supportsToolCalls: true,
+    supportsStreaming: true,
+    supportsImages: true,
+  },
+})
+```
+
+Reads `ANTHROPIC_API_KEY` (required) and `ANTHROPIC_BASE_URL` (default `https://api.anthropic.com/v1`). Built-in provider-executed `web_search` maps to Anthropic's `web_search_20250305` wire type.
+
+  </TabItem>
+  <TabItem label="openaiCompatible">
+
+```ts
+// agents/models/local.ts
+import { defineModel } from "@standardagents/spec"
+import { openaiCompatible } from "spindle-runtime"
+
+export default defineModel({
+  name: "local",
+  provider: openaiCompatible,
+  model: "qwen2.5-coder:32b",
+  capabilities: {
+    supportsToolCalls: true,
+    supportsStreaming: true,
+  },
+})
+```
+
+Reads `OPENAI_BASE_URL` (default `https://api.openai.com/v1`) and `OPENAI_API_KEY` (optional so local Ollama or vLLM servers run with no API key).
+
+  </TabItem>
+</Tabs>
+
+## Build a custom sub-provider with `defineProvider`
+
+Use `defineProvider` when multiple models share custom environment variable names, static constants, headers, or a custom `createFetch` transport.
+
+```ts
+// agents/providers/corp_gateway.ts
+import { defineProvider, providerEnv, providerValue } from "@standardagents/spec"
+import { openaiCompatible } from "spindle-runtime"
+
+export const corpGateway = defineProvider({
+  name: "corp_gateway",
+  baseProvider: openaiCompatible,
+  config: {
+    baseUrl: providerEnv("CORP_LLM_URL", { valueType: "url", required: true }),
+    apiKey: providerEnv("CORP_LLM_KEY", { valueType: "secret" }),
+    timeout: providerValue(45000),
+  },
+})
+```
+
+`providerEnv` resolves its value through the thread's environment resolution rules before creating the provider client. Note that `@standardagents/spec` uses `override(context, next) ?? next()` for synchronous provider method overrides, so return `async` functions from `overrides` if a custom override needs to return `null` intentionally.
+
+## Fallback chains and retries
+
+Add `fallbacks` on `defineModel` to fail over automatically when the primary model exhausts its retries (`2` retries per candidate by default).
+
+```ts
+export default defineModel({
+  name: "fast",
+  provider: openrouter,
+  model: "openai/gpt-4.1-mini",
+  fallbacks: ["reliable_fallback"],
+  capabilities: { supportsToolCalls: true, supportsStreaming: true },
+})
+```
+
+Spindle evaluates `fallbacks` in declared order and checks for cycles at validation time. Request hooks (`after_system_message`, `filter_messages`, `prefilter_llm_history`) run once per step on a canonical snapshot before trying candidates, and provider setup is deferred until each candidate runs so an unused fallback never fails setup early.
+
+## Reasoning, `providerOptions`, and `capabilities`
+
+Spindle merges `providerOptions` across three tiers, with later tiers winning key by key:
+
+1. `model.providerOptions`
+2. `prompt.providerOptions`
+3. Runtime request options passed via `--provider-options '{"...": ...}'` or repeatable `--provider-option KEY=JSON`
+
+Configure reasoning on `definePrompt` with `reasoning: { level, maxTokens, exclude, include }` alongside `capabilities.reasoningLevels` on `defineModel`. For `anthropic`, reasoning enables thinking with a minimum `budget_tokens` of `1024` and raises `max_tokens` to at least `budget_tokens + 1` (default `4096`).
+
+If you set `capabilities.maxContextTokens`, Spindle checks estimated request size using `Math.ceil(utf16Len / 4) + 1024` per image before sending to the provider.
+
+## Pricing and inspecting `model_calls`
+
+Spindle writes one row per provider attempt into the SQLite `model_calls` table, storing token counts, finish reasons, errors, and calculated `cost_usd` with `cost_source`.
+
+Cost precedence runs in four steps:
+
+1. Provider-reported `usage.cost` (`provider_cost`)
+2. Asynchronous `getResponseMetadata` such as OpenRouter `/generation` (`metadata`, 30-second timeout, never overwrites `provider_cost`)
+3. Provider unit pricing (`provider_pricing`)
+4. Static `inputPrice`, `outputPrice`, and `cachedPrice` on `defineModel` in USD per million tokens (`static_model`)
+
+If any non-zero token category lacks a rate across all four sources, `cost_usd` stays `null` rather than treating missing rates as zero.
+
+<Aside type="note" title="Model call costs are admin-only over HTTP">
+  Over `spindle serve`, call `GET /admin/threads/{threadId}/model-calls` using a key created with `spindle key add <name> --admin`. Non-admin owner keys receive `403 forbidden`.
+</Aside>

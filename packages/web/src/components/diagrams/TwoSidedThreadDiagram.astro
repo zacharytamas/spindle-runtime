@@ -1,0 +1,57 @@
+<svg viewBox="0 0 760 250" role="img" aria-labelledby="sides-title sides-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="sides-title">Two-sided thread model</title>
+  <desc id="sides-desc">
+    Side A writes assistant messages and Side B writes user messages to the shared thread. Each prompt sees its own
+    turns as assistant and opposite turns as user.
+  </desc>
+  <defs>
+    <marker id="sides-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--sp-border-strong)" />
+    </marker>
+  </defs>
+
+  <rect x="16" y="18" width="204" height="150" rx="10" fill="var(--sp-accent-soft)" stroke="var(--sp-accent)" stroke-width="1.5" />
+  <text x="32" y="44" font-size="11" font-weight="700" fill="var(--sp-accent)" letter-spacing="0.06em">SIDE A</text>
+  <text x="32" y="66" font-size="13" font-weight="700" fill="var(--sp-ink)">Prompt or Handler</text>
+  <text x="32" y="90" font-size="12" fill="var(--sp-ink-muted)">Stored role: assistant</text>
+  <text x="32" y="112" font-size="12" fill="var(--sp-ink-muted)">Runs steps up to stop</text>
+  <text x="32" y="134" font-size="12" fill="var(--sp-ink-muted)">rule or maxSteps</text>
+
+  <line x1="220" y1="93" x2="270" y2="93" stroke="var(--sp-border-strong)" stroke-width="2" marker-end="url(#sides-arrow)" />
+  <text x="245" y="83" text-anchor="middle" font-size="11" fill="var(--sp-ink-muted)">assistant</text>
+
+  <rect x="276" y="16" width="208" height="154" rx="10" fill="var(--sp-surface)" stroke="var(--sp-border-strong)" stroke-width="1.75" />
+  <text x="380" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="var(--sp-teal)" letter-spacing="0.06em">SHARED THREAD</text>
+  <text x="380" y="66" text-anchor="middle" font-size="13" font-weight="700" fill="var(--sp-ink)">Durable state and queue</text>
+
+  <rect x="292" y="82" width="84" height="28" rx="6" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="334" y="100" text-anchor="middle" font-size="12" font-weight="600" fill="var(--sp-ink)">messages</text>
+
+  <rect x="384" y="82" width="84" height="28" rx="6" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="426" y="100" text-anchor="middle" font-size="12" font-weight="600" fill="var(--sp-ink)">queue</text>
+
+  <rect x="292" y="118" width="84" height="28" rx="6" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="334" y="136" text-anchor="middle" font-size="12" font-weight="600" fill="var(--sp-ink)">kv + files</text>
+
+  <rect x="384" y="118" width="84" height="28" rx="6" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="426" y="136" text-anchor="middle" font-size="12" font-weight="600" fill="var(--sp-ink)">env</text>
+
+  <line x1="538" y1="93" x2="488" y2="93" stroke="var(--sp-border-strong)" stroke-width="2" marker-end="url(#sides-arrow)" />
+  <text x="513" y="83" text-anchor="middle" font-size="11" fill="var(--sp-ink-muted)">user</text>
+
+  <rect x="540" y="18" width="204" height="150" rx="10" fill="var(--sp-blue-soft)" stroke="var(--sp-blue)" stroke-width="1.5" />
+  <text x="556" y="44" font-size="11" font-weight="700" fill="var(--sp-blue)" letter-spacing="0.06em">SIDE B</text>
+  <text x="556" y="66" font-size="13" font-weight="700" fill="var(--sp-ink)">Human, Prompt, or Handler</text>
+  <text x="556" y="90" font-size="12" fill="var(--sp-ink-muted)">Stored role: user</text>
+  <text x="556" y="112" font-size="12" fill="var(--sp-ink-muted)">At most one human side</text>
+  <text x="556" y="134" font-size="12" fill="var(--sp-ink-muted)">Waits when turn yields</text>
+
+  <rect x="16" y="184" width="728" height="48" rx="8" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="32" y="205" font-size="12" font-weight="700" fill="var(--sp-ink)">Perspective projection:</text>
+  <text x="178" y="205" font-size="12" fill="var(--sp-ink-muted)">
+    Each prompt sees its own turns as assistant, the opposite side as user,
+  </text>
+  <text x="32" y="223" font-size="12" fill="var(--sp-ink-muted)">
+    and never sees the opposite side's tool calls or tool results.
+  </text>
+</svg>

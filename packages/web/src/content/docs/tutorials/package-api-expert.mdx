@@ -1,0 +1,269 @@
+---
+title: Build a package API expert for coding agents
+description: Build a specialist Standard Agent that inspects installed TypeScript declarations, rejects unverified snippets with forceTurn, benchmarks models, and connects to Codex or Claude Code.
+---
+
+import { Aside, CardGrid, Code, FileTree, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN } from "#web/facts.ts"
+import answerToolSrc from "#web/examples/package-api-expert/agents/tools/answer_api_question.ts?raw"
+import askScriptSrc from "#web/examples/package-api-expert/scripts/ask.mjs?raw"
+import casesSrc from "#web/examples/package-api-expert/eval/cases.json?raw"
+import effectAgentSrc from "#web/examples/package-api-expert/agents/agents/effect_v4_expert.ts?raw"
+import effectPromptSrc from "#web/examples/package-api-expert/agents/prompts/effect_v4_expert.ts?raw"
+import evalRunSrc from "#web/examples/package-api-expert/eval/run.mjs?raw"
+import expertAgentSrc from "#web/examples/package-api-expert/agents/agents/package_api_expert.ts?raw"
+import expertPromptSrc from "#web/examples/package-api-expert/agents/prompts/package_api_expert.ts?raw"
+import happyScriptSrc from "#web/examples/package-api-expert/scripts/effect-context-service.json?raw"
+import inspectToolSrc from "#web/examples/package-api-expert/agents/tools/inspect_package.ts?raw"
+import modelSrc from "#web/examples/package-api-expert/agents/models/default.ts?raw"
+import modelsSrc from "#web/examples/package-api-expert/eval/models.json?raw"
+import packageFsSrc from "#web/examples/package-api-expert/lib/package-fs.ts?raw"
+import readToolSrc from "#web/examples/package-api-expert/agents/tools/read_declaration.ts?raw"
+import rejectScriptSrc from "#web/examples/package-api-expert/scripts/reject-unverified-then-fix.json?raw"
+import rulesPromptSrc from "#web/examples/package-api-expert/agents/prompts/package_api_rules.ts?raw"
+import searchToolSrc from "#web/examples/package-api-expert/agents/tools/search_declarations.ts?raw"
+import typecheckSrc from "#web/examples/package-api-expert/lib/typecheck.ts?raw"
+import verifyToolSrc from "#web/examples/package-api-expert/agents/tools/verify_snippet.ts?raw"
+
+In this tutorial, you build `package_api_expert`, a Standard Agent Specification 0.2.0 specialist that inspects installed `node_modules` declarations, compiles proposed usage code against strict TypeScript before returning, keeps large `.d.ts` files out of your main coding session, and supports a 20-line `effect_v4_expert` specialization sharing the same tools.
+
+## Prerequisites
+
+- **Node.js {NODE_MIN} or later** (or **Bun {BUN_TESTED}**).
+- `openssl` and `sqlite3` on your `PATH`.
+- The `spindle` CLI installed globally (`npm install -g spindle-runtime`).
+- An OpenRouter API key (`OPENROUTER_API_KEY`) or an OpenAI-compatible endpoint (`OPENAI_BASE_URL` and `OPENAI_API_KEY`) only for Step 9 live benchmarking.
+
+<Aside type="note" title="Using a local Spindle repository checkout">
+  If you built Spindle from source, install the CLI once with `npm install -g ./packages/runtime` and point
+  `"spindle-runtime"` in `package.json` at `"file:/path/to/spindle-runtime/packages/runtime"`.
+</Aside>
+
+## Project structure
+
+<FileTree>
+
+- package.json
+- tsconfig.json includes `agents/**/*.ts`, `lib/**/*.ts`, `.agents/types.d.ts`
+- lib/
+  - package-fs.ts breadth-first declaration search and citation validation
+  - typecheck.ts strict `.mts` compiler gate
+- agents/
+  - agents/
+    - package_api_expert.ts `maxSteps: 16`, `stopOnResponse: false`
+    - effect_v4_expert.ts 20-line specialized agent
+  - models/
+    - default.ts OpenRouter or chosen preset
+  - prompts/
+    - package_api_rules.ts shared verification workflow
+    - package_api_expert.ts general specialist prompt
+    - effect_v4_expert.ts Effect v4 overlay prompt
+  - tools/
+    - inspect_package.ts `package.json` and declaration inventory
+    - search_declarations.ts export-prioritized search
+    - read_declaration.ts 150-line windowed reader
+    - verify_snippet.ts stores verified SHA-256 hashes in `kv`
+    - answer_api_question.ts enforces verification gate and calls `forceTurn("b")`
+- scripts/
+  - effect-context-service.json happy-path offline script
+  - reject-unverified-then-fix.json exercises the rejection gate
+  - ask.mjs wrapper printing only the verified brief
+- eval/
+  - cases.json five version-shifted API questions
+  - models.json candidate ladder
+  - run.mjs SQLite grader for pass rate, cost, and byte reduction
+
+</FileTree>
+
+## 1. Create the project layout
+
+Scaffold the project and install `effect@4.2.1` so offline declaration line numbers match the verification scripts in Step 7:
+
+```sh
+spindle init package-api-expert --name package_api_expert
+cd package-api-expert
+mkdir -p lib eval
+npm install effect@4.2.1
+rm agents/tools/save_note.ts scripts/sample.json
+```
+
+Add `"lib/**/*.ts"` to `include` in `tsconfig.json` alongside `"agents/**/*.ts"` and `".agents/types.d.ts"`.
+
+## 2. Add declaration lookup and compiler helpers
+
+Create `lib/package-fs.ts` and `lib/typecheck.ts`. Breadth-first traversal with `/internal/` deprioritized keeps top-level `.d.ts` files ahead of deep internal directories, while `typecheckSnippet` rejects suppression comments and explicit `any` types before running `tsc --noEmit` on an isolated `.mts` file linked to `TARGET_REPO` packages.
+
+<Code code={packageFsSrc} lang="ts" title="lib/package-fs.ts" />
+
+<Code code={typecheckSrc} lang="ts" title="lib/typecheck.ts" />
+
+## 3. Configure the model
+
+Keep the generated `agents/models/default.ts` so `eval/run.mjs` can substitute candidate models via environment variables without fallback masking.
+
+<Code code={modelSrc} lang="ts" title="agents/models/default.ts" />
+
+## 4. Define the tools
+
+Create the three read-only declaration tools (`inspect_package`, `search_declarations`, `read_declaration`), `verify_snippet`, and the self-correcting gate `answer_api_question`.
+
+Leaving `stopTool` unset with `stopOnResponse: false` and calling `state.execution?.forceTurn("b")` inside `answer_api_question` lets the model recover from validation errors inside the same turn. In contrast, a configured `stopTool` ends Side A's turn even on `{ status: "error" }`.
+
+<Code code={inspectToolSrc} lang="ts" title="agents/tools/inspect_package.ts" />
+
+<Code code={searchToolSrc} lang="ts" title="agents/tools/search_declarations.ts" />
+
+<Code code={readToolSrc} lang="ts" title="agents/tools/read_declaration.ts" />
+
+<Code code={verifyToolSrc} lang="ts" title="agents/tools/verify_snippet.ts" />
+
+<Code code={answerToolSrc} lang="ts" title="agents/tools/answer_api_question.ts" />
+
+## 5. Define the prompts and agent
+
+Place the shared lookup workflow in `agents/prompts/package_api_rules.ts`, include it in `agents/prompts/package_api_expert.ts`, and set `maxSteps: 16` with `stopOnResponse: false` in `agents/agents/package_api_expert.ts`.
+
+<Code code={rulesPromptSrc} lang="ts" title="agents/prompts/package_api_rules.ts" />
+
+<Code code={expertPromptSrc} lang="ts" title="agents/prompts/package_api_expert.ts" />
+
+<Code code={expertAgentSrc} lang="ts" title="agents/agents/package_api_expert.ts" />
+
+## 6. Validate definitions and generate types
+
+```sh
+spindle validate . --list
+spindle types .
+spindle types . --check
+npx tsc --noEmit
+```
+
+Expected output lists nine global definitions (`package_api_expert` agent, two prompts, five tools, and `default` model) with `0 errors, 0 warnings`.
+
+## 7. Verify the loop and rejection gate offline
+
+Save both scripts under `scripts/`. The first exercises the happy path, while the second calls `answer_api_question` with an unverified v3 snippet first so you can observe the rejection loop self-correcting in step 2.
+
+<Code code={happyScriptSrc} lang="json" title="scripts/effect-context-service.json" />
+
+<Code code={rejectScriptSrc} lang="json" title="scripts/reject-unverified-then-fix.json" />
+
+```sh
+demo=$(mktemp -d)
+export SPINDLE_ENCRYPTION_KEY_FILE="$demo/key"
+(umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+
+spindle run package_api_expert \
+  --dir . \
+  --db "$demo/eval.sqlite" \
+  --script scripts/effect-context-service.json \
+  --trace \
+  -m "How do I define a service and yield it in Effect.gen in effect?"
+
+spindle run package_api_expert \
+  --dir . \
+  --db "$demo/eval.sqlite" \
+  --script scripts/reject-unverified-then-fix.json \
+  --trace \
+  -m "How do I define a service and yield it in Effect.gen in effect?"
+
+rm -rf "$demo"
+unset SPINDLE_ENCRYPTION_KEY_FILE
+```
+
+The first run finishes with `idle (forced_human_turn) after 4 steps`. In the second run, step 1 rejects with `Run verify_snippet on this exact snippet...`, continues, and finishes with `idle (forced_human_turn) after 3 steps`.
+
+## 8. Wire the agent into your coding agent
+
+<Tabs syncKey="delegation">
+  <TabItem label="CLI wrapper + SKILL.md">
+
+Create `scripts/ask.mjs` to read only the verified `brief` from `kv` without printing raw `.d.ts` tool results to stdout.
+
+<Code code={askScriptSrc} lang="js" title="scripts/ask.mjs" />
+
+Test offline and point `~/.agents/skills/package-api-expert/SKILL.md` at `scripts/ask.mjs`:
+
+```sh
+node scripts/ask.mjs \
+  --script scripts/effect-context-service.json \
+  "How do I define a service and yield it in Effect.gen in effect?"
+```
+
+  </TabItem>
+  <TabItem label="MCP via spindle mcp">
+
+`spindle mcp` uses `completion = "session"` by default, which requires calling `await state.stopSession({ result: brief })`. Do not pair `forceTurn("b")` with `completion = "reply"`, because forced human turns return `no_result` under reply completion.
+
+To expose `package_api_expert` over MCP, call `await state.stopSession({ result: brief })` in `answer_api_question.ts` instead of `forceTurn("b")`, then register it in `~/.config/spindle/config.toml`:
+
+```toml
+[tools.ask_package]
+project = "/absolute/path/to/package-api-expert"
+agent = "package_api_expert"
+description = "Look up TypeScript APIs from installed node_modules with verified examples."
+completion = "session"
+```
+
+See [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/) for Codex and Claude Code setup.
+
+  </TabItem>
+</Tabs>
+
+## 9. Evaluate models on pass rate, cost, and byte savings
+
+Create `eval/cases.json` (five questions across `effect`, `zod`, and `@standardagents/spec`), `eval/models.json`, and `eval/run.mjs`. The grader verifies in `messages` that declaration lookup and `verify_snippet` ran before `answer_api_question`, re-runs `typecheckSnippet`, compares `declaration_bytes_read` against returned brief size, and totals cost from `model_calls`.
+
+<Code code={casesSrc} lang="json" title="eval/cases.json" />
+
+<Code code={modelsSrc} lang="json" title="eval/models.json" />
+
+<Code code={evalRunSrc} lang="js" title="eval/run.mjs" />
+
+Run the offline grader against both scripts, then run live candidates (live runs incur provider charges):
+
+```sh
+EVAL_SCRIPT=scripts/effect-context-service.json node eval/run.mjs .
+EVAL_SCRIPT=scripts/reject-unverified-then-fix.json node eval/run.mjs .
+
+export OPENROUTER_API_KEY="your-key-here"
+node eval/run.mjs .
+```
+
+The first offline run passes `1/1` in 4 calls; the second fails `0/1` with `expected a declaration lookup for effect before answer_api_question`, confirming the grader catches skipped declaration reads.
+
+## 10. Specialize for Effect v4
+
+Add `effect_v4_expert` in two small files reusing `package_api_rules` and all five tools without copying tool code:
+
+<Code code={effectPromptSrc} lang="ts" title="agents/prompts/effect_v4_expert.ts" />
+
+<Code code={effectAgentSrc} lang="ts" title="agents/agents/effect_v4_expert.ts" />
+
+```sh
+spindle validate . --list
+spindle types .
+spindle types . --check
+EVAL_AGENT=effect_v4_expert EVAL_PACKAGE=effect EVAL_SCRIPT=scripts/effect-context-service.json node eval/run.mjs .
+```
+
+## Measured benchmark tradeoffs
+
+- **Tool ergonomics beat model size.** Sorting `.d.ts` files breadth-first, ranking `export` lines first, extracting module specifiers deterministically, and lifting `maxSteps` to 16 moved `claude-haiku-4-5-20251001` from `0/5` to `5/5` ($0.035 per lookup, 2.5x cheaper than `claude-sonnet-4-6`), isolating 117,885 bytes of declarations into 5,602 bytes of verified briefs.
+- **Thin overlays help smaller models.** On the three `effect` cases across two trials, `effect_v4_expert` lifted `claude-haiku-4-5-20251001` from `4/6` to `6/6` ($0.026 to $0.032 per lookup), while `claude-sonnet-4-6` scored `3/3` in both trials with the unspecialized prompt.
+- **Delegate selectively.** Because each delegated lookup adds 14 to 19 seconds median latency on Haiku 4.5, reserve delegation for unfamiliar, internal, or major-version-shifted dependencies.
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Build and evaluate a refund triage agent"
+    description="Add a fallback model once you pick the cheapest passing candidate."
+    href="/tutorials/refund-triage/"
+  />
+  <LinkCard
+    title="Expose agents via CLI and MCP"
+    description="Configure agents.toml workspace settings, structured input schemas, and spindle mcp."
+    href="/guides/coding-agents-and-mcp/"
+  />
+</CardGrid>
