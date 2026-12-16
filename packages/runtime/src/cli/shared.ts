@@ -36,8 +36,8 @@ import {
   roleOf,
   senderSide,
 } from "#runtime/execution/turn.ts"
+import { loadOperatorConfig } from "#runtime/operator/config.ts"
 import { parsedDataUrl } from "#runtime/providers/openai-compatible.ts"
-import { loadRoutes } from "#runtime/providers/routes.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
 import { issue } from "#runtime/registry/definition.ts"
 import type { PublicationTarget } from "#runtime/registry/load-packages.ts"
@@ -271,7 +271,7 @@ export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
 export const commandRegistry = (root: string, seconds: number, publicationTarget?: PublicationTarget) =>
   Layer.effect(
     Registry,
-    Effect.flatMap(loadRoutes, (routes) =>
+    Effect.flatMap(loadOperatorConfig, ({ routes }) =>
       isolateDefinitionLoads(
         seconds,
         Effect.provide(Registry, Registry.layer(root, routes, publicationTarget)),

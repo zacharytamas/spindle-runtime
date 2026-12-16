@@ -101,6 +101,28 @@ A route matches the built-in provider and exact model ID, including any slashes.
 - A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
 - To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
 
+## Register agent tools
+
+Give an agent a local alias in the [same operator file](#configure-provider-connections) as your provider routes. A file containing only tool registrations also works.
+
+```toml
+[tools.ask_package]
+project = "/opt/agents/package-api-expert"
+agent = "package_api_expert"
+description = "Check an installed TypeScript API and return a verified example."
+config_id = "acme.package_api_expert"
+completion = "session"
+```
+
+Run `spindle tools list` to print the registered aliases in sorted order, one per line. This example prints `ask_package`. An empty registry prints nothing. Listing checks the operator file without opening the registered directories, importing definitions or contacting a provider. It cannot tell whether an agent exists or is ready to run.
+
+- Each alias is unique and case-sensitive. Start with an ASCII letter, digit or underscore. Later characters can also include hyphens and dots. Quote an alias containing dots, as in `[tools."api.lookup"]`.
+- Each registration requires `project`, the absolute path to the agent project, and `agent`, the nonblank name of the target inside it. Write your home directory in full in place of `~`.
+- `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
+- `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default) or `reply` for a final assistant reply.
+
+This release supports registration and listing only. Invocation and workspace settings are still planned. Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory does not. Older versions that only understand provider routes reject the `tools` table.
+
 ## CLI reference
 
 Run `node "$cli" --help` for the full list or append `--help` to any command for current flags.
@@ -118,6 +140,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `recover <thread>` | Settle a lost execution. Confirm the holder has stopped before considering `--force`. |
 | `key add`, `key revoke` | Manage server API keys by name. |
 | `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner, or shared library. |
+| `tools list` | List registered agent tool aliases without loading their projects. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 
 ### Check an agent package before publication
