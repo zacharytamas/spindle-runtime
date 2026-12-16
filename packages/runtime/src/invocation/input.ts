@@ -2,9 +2,22 @@ import { Effect } from "effect"
 import { z } from "zod"
 import { SetupError } from "#runtime/execution/turn.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
+import { toJson } from "#runtime/store/json.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export const messageInput = z.strictObject({ message: z.string().regex(/\S/u) })
+
+export const maxInputBytes = 1024 * 1024
+
+// Check the same compact object before IPC and at the runtime boundary.
+export const snapshotObject = (input: unknown): { message: string; input: JsonObject } | undefined => {
+  const message = toJson(input, { strict: true, maxBytes: maxInputBytes })
+  if (typeof message !== "string" || !message.startsWith("{")) {
+    return undefined
+  }
+  return { message, input: JSON.parse(message) }
+}
 
 // JSON Schema patterns have no flags and Zod emits only the regex source.
 const unsupportedCheck = (check: z.core.$ZodCheck) => {

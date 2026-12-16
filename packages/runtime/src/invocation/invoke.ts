@@ -10,14 +10,13 @@ import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { messageInput } from "#runtime/invocation/input.ts"
+import { messageInput, snapshotObject } from "#runtime/invocation/input.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
 import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { toJson } from "#runtime/store/json.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -44,11 +43,7 @@ const snapshot = (mode: ToolRegistration["input"], input: unknown): Payload | un
   if (mode === "message") {
     return messageInput.safeParse(input).data
   }
-  const message = toJson(input, { strict: true, maxBytes: 1024 * 1024 })
-  if (typeof message !== "string" || !message.startsWith("{")) {
-    return undefined
-  }
-  return { message, input: JSON.parse(message) }
+  return snapshotObject(input)
 }
 
 // A creation hook can already be waiting on a blocking child. The wait list is process-wide,
