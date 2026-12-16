@@ -1,0 +1,41 @@
+{
+  "name": "standardagent-package-api-expert",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Answer TypeScript API questions with examples checked against installed declarations.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "standardagent",
+    "typescript"
+  ],
+  "standardagent": {
+    "entryAgents": [
+      "package_api_expert"
+    ]
+  },
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "imports": {
+    "#expert/*.ts": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "node scripts/pack.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@standardagents/spec": "0.45.13",
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "spindle-runtime": "workspace:*",
+    "rolldown": "1.2.19"
+  }
+}
