@@ -258,6 +258,9 @@ importers:
       '@types/node':
         specifier: 22.20.7
         version: 22.20.7
+      rolldown:
+        specifier: 1.2.19
+        version: 1.2.19
       spindle-runtime:
         specifier: workspace:*
         version: link:../runtime
