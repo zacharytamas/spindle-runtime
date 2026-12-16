@@ -300,6 +300,32 @@ describe("spindle invoke", () => {
   )
 
   it.live(
+    "screens host configuration errors before starting a worker",
+    () =>
+      Effect.gen(function* () {
+        const { at, fs, command, run, write } = yield* expert
+        const missing = yield* run("ask", "-m", "test", "--workspace", at("missing"), "--json")
+        expect(yield* missing.exit).toBe(1)
+        expect(JSON.parse(missing.out.join(""))).toMatchObject({
+          ok: false,
+          code: "invalid_config",
+          message: expect.stringContaining("workspace"),
+        })
+        yield* write("operator.toml", '[tools.ask]\nproject = "private-relative-path"')
+        const broken = yield* command("tools", "describe", "ask", "--json")
+        expect(yield* broken.exit).toBe(1)
+        expect(JSON.parse(broken.out.join(""))).toMatchObject({
+          ok: false,
+          code: "invalid_config",
+          message: expect.stringContaining("tools.ask"),
+        })
+        expect(broken.out.join("") + broken.err.join("")).not.toContain("private-relative-path")
+        expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
     "fails closed if a definition exits before sending a result",
     () =>
       Effect.gen(function* () {

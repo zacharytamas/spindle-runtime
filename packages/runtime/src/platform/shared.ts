@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { toIncomingMessage } from "@effect/platform-node/NodeHttpServerRequest"
 import type { WebSocket as Served } from "@effect/platform-node/NodeWS"
+import { Effect } from "effect"
 import { lazyHttpServer } from "#runtime/platform/Platform.ts"
 import type { Platform } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -19,10 +20,17 @@ export {
 } from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
-export { invokeInWorker } from "#runtime/platform/invocation-host.ts"
+export { describeInWorker, invokeInWorker } from "#runtime/platform/invocation-host.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
 export { readRegularFile } from "#runtime/platform/regular-file.ts"
 export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"
+
+// Keep the MCP SDK out of other commands and their workers.
+export const serveMcp: Platform["serveMcp"] = (options) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/mcp.ts")),
+    (mcp) => mcp.runStdioServer(options),
+  )
 
 export const processId = process.pid
 

@@ -9,6 +9,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 export const messageInput = z.strictObject({ message: z.string().regex(/\S/u) })
 
 export const maxInputBytes = 1024 * 1024
+export const objectInputError = "Expected a JSON object up to 1 MiB with safe integers."
 
 // Check the same compact object before IPC and at the runtime boundary.
 export const snapshotObject = (input: unknown): { message: string; input: JsonObject } | undefined => {

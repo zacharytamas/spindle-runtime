@@ -1,5 +1,6 @@
 import { Config, Data, Effect, FileSystem, Option, Path } from "effect"
 import { parse, TomlError } from "smol-toml"
+import { readRegularFile } from "#platform"
 import { unknownField } from "#runtime/operator/table.ts"
 import { toolsOf } from "#runtime/operator/tools.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
@@ -63,18 +64,23 @@ export const loadOperatorConfig: Effect.Effect<
     return { routes: new Map(), tools: new Map() }
   }
   const { file, required } = location
-  const bytes = yield* fs
-    .readFile(file)
+  const unreadable = `Could not read the Spindle configuration ${file}`
+  const info = yield* fs
+    .stat(file)
     .pipe(
       Effect.catchTag("PlatformError", (error) =>
-        !required && error.reason._tag === "NotFound"
-          ? Effect.undefined
-          : Effect.fail(`Could not read the Spindle configuration ${file}`),
+        !required && error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(unreadable),
       ),
     )
-  if (bytes === undefined) {
+  if (!info) {
     return { routes: new Map(), tools: new Map() }
   }
+  if (info.type !== "File") {
+    return yield* Effect.fail(`Expected a regular file for the Spindle configuration ${file}`)
+  }
+  // Permit operator symlinks. The nonblocking open checks the resulting handle against the original stat.
+  const target = yield* fs.realPath(file).pipe(Effect.mapError(() => unreadable))
+  const bytes = yield* readRegularFile(target, info).pipe(Effect.mapError(() => unreadable))
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: () => `Spindle configuration ${file} is not valid UTF-8`,

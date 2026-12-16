@@ -4,14 +4,17 @@ import { createThread } from "#runtime/execution/trigger.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
 import { registeredInput } from "#runtime/invocation/input.ts"
 import { registeredTarget } from "#runtime/invocation/target.ts"
-import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import { settingsFor } from "#runtime/invocation/workspace.ts"
+import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 
-type Workspace = Effect.Success<ReturnType<typeof resolveWorkspace>>
-
-const argumentsFor = Effect.fnUntraced(function* (tool: ToolRegistration, workspace: Workspace, input?: JsonObject) {
+const argumentsFor = Effect.fnUntraced(function* (
+  tool: ToolRegistration,
+  workspace: WorkspaceBinding,
+  input?: JsonObject,
+) {
   const { prompt, settings } = yield* registeredTarget(tool, yield* Registry)
   const args: Record<string, unknown> = {}
   let inputFields: ReadonlySet<string> | undefined
@@ -24,9 +27,9 @@ const argumentsFor = Effect.fnUntraced(function* (tool: ToolRegistration, worksp
   }
   const fieldPath = (field: string) => `agents.${JSON.stringify(settings?.configId)}.${JSON.stringify(field)}`
   if (settings) {
-    const config = yield* workspace
-      .settingsFor(settings.configId)
-      .pipe(Effect.mapError((message) => new SetupError({ message })))
+    const config = yield* settingsFor(workspace, settings.configId).pipe(
+      Effect.mapError((message) => new SetupError({ message })),
+    )
     for (const key of Object.keys(config)) {
       if (!settings.fields.has(key)) {
         return yield* new SetupError({ message: `Unknown setting ${fieldPath(key)}` })
@@ -62,7 +65,7 @@ const argumentsFor = Effect.fnUntraced(function* (tool: ToolRegistration, worksp
 export const createInvocationRoot = (
   alias: string,
   tool: ToolRegistration,
-  workspace: Workspace,
+  workspace: WorkspaceBinding,
   {
     input,
     deadline,

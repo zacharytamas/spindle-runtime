@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
+Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, [expose agents as MCP tools](#use-agents-in-codex-and-claude-code), or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
 
 ## Run an agent without a model key
 
@@ -99,7 +99,7 @@ A route matches the built-in provider and exact model ID, including any slashes.
 - Omit `base_url` to use the provider's built-in URL, even when its usual base URL environment variable is set. Omit `api_key_env` there to use the default key variable.
 - For custom endpoints, use HTTPS or loopback HTTP. Supply the **name** of the key variable. Only OpenAI-compatible custom endpoints may omit it. They then receive no API key. Routed calls refuse redirects.
 - A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
-- To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
+- To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. It must resolve to a regular file. Symlinks are allowed. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
 
 ## Register agent tools
 
@@ -161,6 +161,37 @@ On success the command writes the answer to stdout and exits 0. On invocation fa
 
 Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 300-second limit. It includes reading stdin, worker startup, loading, execution and cleanup. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
 
+## Use agents in Codex and Claude Code
+
+[Register your agents](#register-agent-tools) once, then have your client launch `spindle mcp` over stdio. Each alias appears as a separate tool with the same description and public input schema as `spindle tools describe <alias> --json`. The client supplies the arguments directly. For example, a message tool takes `{"message":"How do I define a service?"}`. A structured tool takes its declared object.
+
+Use the following in a trusted project's `.codex/config.toml` for [Codex](https://developers.openai.com/codex/mcp/). Replace `/work/tutorial` with the absolute path to the workspace.
+
+```toml
+[mcp_servers.spindle]
+command = "spindle"
+args = ["mcp", "--workspace", "/work/tutorial"]
+```
+
+For [Claude Code](https://code.claude.com/docs/en/mcp), save this JSON as `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json` from the project.
+
+```json
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": ["mcp", "--workspace", "/work/tutorial"]
+    }
+  }
+}
+```
+
+Make sure the client can find `spindle` on its PATH or use its absolute path. Pass through the environment variables required by your [provider connections](#configure-provider-connections). Keep credentials out of project files. To expose only a subset of registrations, point the server's `SPINDLE_CONFIG` at a separate absolute operator file containing just those tools and their routes.
+
+One server process binds one workspace. If you omit `--workspace`, Spindle uses the server's starting directory. Restart the server to change workspace, registrations or routes. Edits to `agents.toml` take effect on the next call. Discovery loads trusted project code for every registered alias. If it fails, run `spindle tools describe` with the alias named in the error.
+
+Calls return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin stops the server and its workers. External effects can outlive cancellation.
+
 ## CLI reference
 
 Run `node "$cli" --help` for the full list or append `--help` to any command for current flags.
@@ -181,6 +212,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `tools list` | List registered agent tool aliases without loading their projects. |
 | `tools describe <alias>` | Load a registered project and show its public input schema. Accepts `--timeout` and `--json`. |
 | `invoke <alias>` | [Run a registered agent](#invoke-a-registered-agent) once with `-m <message>`, `--input <json>` or `--input -`. Accepts `--workspace`, `--timeout` and `--json`. |
+| `mcp` | [Serve registered tools over stdio](#use-agents-in-codex-and-claude-code). Accepts `--workspace` and `--timeout`. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 
 ### Check an agent package before publication

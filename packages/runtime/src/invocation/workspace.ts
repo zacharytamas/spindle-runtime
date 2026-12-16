@@ -70,7 +70,7 @@ const directory = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, root: 
   if (Option.isNone(info.ino)) {
     return yield* Effect.fail(`Cannot identify workspace ${root}`)
   }
-  return { dev: info.dev, ino: info.ino.value }
+  return { dev: info.dev.toString(), ino: info.ino.value.toString() }
 })
 
 // Bind once per host. Only the selected file's contents are refreshed between calls.
@@ -82,33 +82,39 @@ export const resolveWorkspace = Effect.fnUntraced(function* (dir?: string) {
   const path = yield* Path.Path
   const requested = path.resolve(dir ?? ".")
   const root = yield* fs.realPath(requested).pipe(Effect.mapError(() => `Cannot resolve workspace ${requested}`))
-  const bound = yield* directory(fs, root)
+  // Decimal identifiers preserve the directory identity through JSON worker IPC.
+  return { root, ...(yield* directory(fs, root)) }
+})
+
+export type WorkspaceBinding = Effect.Success<ReturnType<typeof resolveWorkspace>>
+
+export const settingsFor = Effect.fnUntraced(function* (bound: WorkspaceBinding, configId: string) {
+  const { root } = bound
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
   const file = path.join(root, "agents.toml")
-  const settingsFor = Effect.fnUntraced(function* (configId: string) {
-    const info = yield* fs
-      .lstat(file)
-      .pipe(
-        Effect.catchTag("PlatformError", (error) =>
-          error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(`Cannot inspect ${file}`),
-        ),
-      )
-    // Check the binding after lookup, even for a missing file. An editor may replace the
-    // file between calls, but a different repository at the same path needs a new binding.
-    const current = yield* directory(fs, root)
-    if (current.dev !== bound.dev || current.ino !== bound.ino) {
-      return yield* Effect.fail(`The workspace directory changed at ${root}`)
-    }
-    if (info === undefined) {
-      return {}
-    }
-    if (info.type !== "File") {
-      return yield* Effect.fail(`${file} must be a regular file`)
-    }
-    if (info.size > MAX_BYTES) {
-      return yield* Effect.fail(`${file} exceeds 1 MiB`)
-    }
-    const bytes = yield* readRegularFile(file, info)
-    return yield* settingsOf(bytes, configId).pipe(Effect.mapError((error) => `${file}: ${error}`))
-  })
-  return { root, settingsFor }
+  const info = yield* fs
+    .lstat(file)
+    .pipe(
+      Effect.catchTag("PlatformError", (error) =>
+        error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(`Cannot inspect ${file}`),
+      ),
+    )
+  // Check the binding after lookup, even for a missing file. An editor may replace the
+  // file between calls, but a different repository at the same path needs a new binding.
+  const current = yield* directory(fs, root)
+  if (current.dev !== bound.dev || current.ino !== bound.ino) {
+    return yield* Effect.fail(`The workspace directory changed at ${root}`)
+  }
+  if (info === undefined) {
+    return {}
+  }
+  if (info.type !== "File") {
+    return yield* Effect.fail(`${file} must be a regular file`)
+  }
+  if (info.size > MAX_BYTES) {
+    return yield* Effect.fail(`${file} exceeds 1 MiB`)
+  }
+  const bytes = yield* readRegularFile(file, info)
+  return yield* settingsOf(bytes, configId).pipe(Effect.mapError((error) => `${file}: ${error}`))
 })

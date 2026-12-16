@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { sanitize } from "#runtime/execution/redact.ts"
 
 const messages = {
   invalid_input: "Expected only a nonblank message string.",
@@ -27,7 +28,9 @@ export const invocationResult = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), text: z.string() }),
   failed,
 ])
-export type DescriptionResult = z.infer<typeof descriptionResult>
 export type InvocationResult = z.infer<typeof invocationResult>
 
 export const failure = (code: Code, message = messages[code]) => ({ ok: false as const, code, message })
+
+export const invalidConfig = (error: string | { readonly message: string }) =>
+  failure("invalid_config", sanitize(typeof error === "string" ? error : error.message).slice(0, 512))

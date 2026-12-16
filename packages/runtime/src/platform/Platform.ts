@@ -25,6 +25,8 @@ export interface Platform {
     readonly filename: string
     readonly disableWAL?: boolean
   }) => Layer.Layer<SqlClient, SqlError>
+  readonly serveMcp: typeof import("#runtime/platform/mcp.ts").runStdioServer
+  readonly describeInWorker: typeof import("#runtime/platform/invocation-host.ts").describeInWorker
   readonly invokeInWorker: typeof import("#runtime/platform/invocation-host.ts").invokeInWorker
   readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>

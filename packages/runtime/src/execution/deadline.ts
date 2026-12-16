@@ -30,3 +30,10 @@ export const beforeDeadline = <A, E, R>(
     yield* late(result.value)
     return Option.none<A>()
   })
+
+// Start one budget before host preparation, queueing and worker startup.
+export const withinMillis = <A, E, R>(timeoutMs: number, work: (deadline: bigint) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(timeoutMs) * 1_000_000n
+    return yield* beforeDeadline(work(deadline), deadline)
+  })
