@@ -1,0 +1,44 @@
+# Workspace settings for registered tools
+
+[Tool registrations](../../README.md#register-agent-tools) belong to the operator. The registration's `project` points to installed agent code. The workspace is the directory the caller wants that agent to work on. Keeping them separate lets one installation use different settings in different repositories.
+
+[Workspace discovery](../../packages/runtime/src/invocation/workspace.ts) is internal. Existing CLI commands, including `spindle tools list`, do not read workspace settings. Agent schema validation and invocation will use this reader in later changes.
+
+## Example
+
+The operator registers `ask_package` in `~/.config/spindle/config.toml`.
+
+```toml
+[tools.ask_package]
+project = "/opt/agents/package-api-expert"
+agent = "package_api_expert"
+config_id = "acme.package_api_expert"
+```
+
+A repository can commit this `agents.toml` at the workspace root.
+
+```toml
+[agents."acme.package_api_expert"]
+format = "brief"
+```
+
+The quoted ID matches `config_id` exactly, including case and punctuation. A teammate can register the same tool as `lookup_api` and select the same settings. The alias, agent name and installation path never participate in selection.
+
+## Discovery contract
+
+Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(registration)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
+
+Call `settingsFor` once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
+
+| Registration and workspace | Result |
+| --- | --- |
+| No `config_id` | `undefined`. Skip the file entirely. |
+| Opted in, file absent or no matching ID | `{}`. No explicit settings. |
+| Matching example above | `{ "format": "brief" }`. Only the selected table's fields. |
+| Unreadable or invalid file | Failure. Diagnostics omit setting values. |
+
+Only a regular UTF-8 file at `<root>/agents.toml` is accepted. The reader refuses symbolic links and limits the file to 1 MiB before parsing. TOML syntax and duplicate keys are checked across the document. Only the top-level `agents` table is allowed, with a table for each ID. Other agents' table contents are ignored.
+
+In the selected table, values can be strings, booleans, integers from −9,007,199,254,740,991 through 9,007,199,254,740,991 or flat arrays of these values. Floats, dates, nested tables and nested arrays fail. Strings are literal data with no environment expansion. Discovery does not apply defaults or decide which field names an agent accepts.
+
+Keep secrets out of this file. Workspace data never changes the operator's providers, routes or tool registrations. A workspace path selects settings and provides no filesystem sandbox for installed code.
