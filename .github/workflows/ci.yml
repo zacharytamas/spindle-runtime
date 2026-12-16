@@ -62,7 +62,7 @@ jobs:
           node-version: 22.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements
+      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements && pnpm --filter spindle-web build
 
   test:
     name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)
