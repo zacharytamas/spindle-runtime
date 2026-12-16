@@ -32,7 +32,7 @@ When a registration supplies a configuration ID, the worker calls `settingsFor(w
 
 | Registration and workspace | Result |
 | --- | --- |
-| No `config_id` | `undefined`. Skip the file entirely. |
+| No `config_id` | Spindle skips the file entirely. |
 | Opted in, file absent or no matching ID | `{}`. No explicit settings. |
 | Matching example above | `{ "format": "brief" }`. Only the selected table's fields. |
 | Unreadable or invalid file | Failure. Diagnostics omit setting values. |
@@ -112,4 +112,4 @@ The [CLI](../../packages/runtime/src/cli/invoke.ts) reads the operator file once
 
 The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. On POSIX the worker runs in a separate process group so a terminal interrupt reaches the parent alone. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
 
-A forced stop can skip agent cleanup. External changes and separate processes started by tools may outlive the worker. The workspace selects inputs and does not restrict access to files, environment variables or the network.
+A forced stop can skip agent cleanup. If the parent receives SIGKILL, a worker blocked in synchronous code can outlive it until the worker can process the disconnect. External changes and separate processes started by tools may outlive the worker. The workspace selects inputs and does not restrict access to files, environment variables or the network.

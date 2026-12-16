@@ -63,18 +63,22 @@ export const loadOperatorConfig: Effect.Effect<
     return { routes: new Map(), tools: new Map() }
   }
   const { file, required } = location
-  const bytes = yield* fs
-    .readFile(file)
+  // Follow operator symlinks, but never wait for a writer on a named pipe in the host.
+  const unreadable = `Could not read the Spindle configuration ${file}`
+  const info = yield* fs
+    .stat(file)
     .pipe(
       Effect.catchTag("PlatformError", (error) =>
-        !required && error.reason._tag === "NotFound"
-          ? Effect.undefined
-          : Effect.fail(`Could not read the Spindle configuration ${file}`),
+        !required && error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(unreadable),
       ),
     )
-  if (bytes === undefined) {
+  if (!info) {
     return { routes: new Map(), tools: new Map() }
   }
+  if (info.type !== "File") {
+    return yield* Effect.fail(`Expected a regular file for the Spindle configuration ${file}`)
+  }
+  const bytes = yield* fs.readFile(file).pipe(Effect.mapError(() => unreadable))
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: () => `Spindle configuration ${file} is not valid UTF-8`,

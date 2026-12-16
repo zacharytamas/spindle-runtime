@@ -99,7 +99,7 @@ A route matches the built-in provider and exact model ID, including any slashes.
 - Omit `base_url` to use the provider's built-in URL, even when its usual base URL environment variable is set. Omit `api_key_env` there to use the default key variable.
 - For custom endpoints, use HTTPS or loopback HTTP. Supply the **name** of the key variable. Only OpenAI-compatible custom endpoints may omit it. They then receive no API key. Routed calls refuse redirects.
 - A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
-- To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
+- To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. It must resolve to a regular file. Symlinks are allowed. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
 
 ## Register agent tools
 

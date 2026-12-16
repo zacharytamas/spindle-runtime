@@ -67,6 +67,14 @@ const failure = (text: string) =>
   )
 
 describe("operator routes", () => {
+  it.effect("requires a regular file for operator configuration", () =>
+    Effect.gen(function* () {
+      const result = yield* load((dir) => ({ SPINDLE_CONFIG: dir }))
+      assert(result._tag === "Failure")
+      expect(result.failure).toContain("regular file")
+    }),
+  )
+
   it.effect("rejects malformed UTF-8 instead of silently changing a model ID", () =>
     Effect.gen(function* () {
       const config = VALID.replace("org/local-model", "org/café")
