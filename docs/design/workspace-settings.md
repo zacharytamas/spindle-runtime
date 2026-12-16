@@ -64,7 +64,11 @@ For the example above, a missing file gives the root `config: {}`. Prompt interp
 
 ## Invoking a registered agent
 
-The internal [`invoke` operation](../../packages/runtime/src/invocation/invoke.ts) accepts a host binding and a caller payload. The host reads the operator configuration once, looks up the registration by alias, and binds a workspace. It supplies the registered project's registry layer so that loading happens inside the call's deadline. For example, in an Effect with the platform services available, the host can dispatch a known registration like this.
+The internal [`invoke` operation](../../packages/runtime/src/invocation/invoke.ts) accepts a host binding and a caller payload. The host reads the operator configuration once, looks up the registration by alias, and binds a workspace. It supplies the registered project's registry layer so that loading happens inside the call's deadline.
+
+An in-process host can pass an optional `AbortSignal` to cancel just its invocation, including while the registry closes. This is cooperative cancellation. A host that must stop synchronously blocked agent code needs process isolation.
+
+For example, in an Effect with the platform services available, the host can dispatch a known registration like this.
 
 ```ts
 const result = yield* invoke(
