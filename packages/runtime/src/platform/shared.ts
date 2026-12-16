@@ -85,8 +85,31 @@ export const HttpServerLive = lazyHttpServer(async () => {
   }
   // M5-1: TCP keepalive finds the vanished peer of an idle stream, probing after 60 seconds, Spindle's choice. Question 3:
   // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
+  const makeServer = (httpTimeouts: Parameters<Platform["HttpServerLive"]>[0]["httpTimeouts"]) => {
+    const server = createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts })
+    // server.close waits for idle HTTP keep-alive connections until their keepAliveTimeout (5s on Node) unless closed
+    // when shutdown begins and as each in-flight response drains.
+    let closing = false
+    server.on("request", (_request, response) => {
+      const drain = () => {
+        if (closing) {
+          server.closeIdleConnections()
+        }
+      }
+      response.once("finish", drain)
+      response.once("close", drain)
+    })
+    const originalClose = server.close.bind(server)
+    server.close = (callback) => {
+      closing = true
+      const result = originalClose(callback)
+      server.closeIdleConnections()
+      return result
+    }
+    return server
+  }
   return ({ port, host, gracefulShutdownTimeout, websocket, httpTimeouts }) =>
-    layerServer(() => createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts }), {
+    layerServer(() => makeServer(httpTimeouts), {
       port,
       host,
       gracefulShutdownTimeout,
