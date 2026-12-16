@@ -22,6 +22,7 @@ throw new Error("unrelated project")`,
         `[tools.lookup]
 project = ${JSON.stringify(at("other"))}
 agent = "expert"
+input = "structured"
 
 [tools.ask]
 project = ${JSON.stringify(at("missing"))}

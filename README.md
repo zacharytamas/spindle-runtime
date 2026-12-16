@@ -119,6 +119,7 @@ Run `spindle tools list` to print the registered aliases in sorted order, one pe
 - Each alias is unique and case-sensitive. Start with an ASCII letter, digit or underscore. Later characters can also include hyphens and dots. Quote an alias containing dots, as in `[tools."api.lookup"]`.
 - Each registration requires `project`, the absolute path to the agent project, and `agent`, the nonblank name of the target inside it. Write your home directory in full in place of `~`.
 - `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
+- `input` defaults to `"message"`. Keep this mode for `spindle invoke`. The new `"structured"` mode supports [schema discovery](docs/design/structured-invocation.md#publish-the-input-shape-once) internally. You can register and list these aliases, but invoking one currently returns `invalid_config`.
 - `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default) or `reply` for a final assistant reply.
 
 Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you invoke its tool. Older versions that only understand provider routes reject the `tools` table.

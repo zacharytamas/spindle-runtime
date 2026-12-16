@@ -7,10 +7,11 @@ export interface ToolRegistration {
   readonly agent: string
   readonly description?: string
   readonly configId?: string
+  readonly input: "message" | "structured"
   readonly completion: "session" | "reply"
 }
 
-const FIELDS: ReadonlySet<string> = new Set(["project", "agent", "description", "config_id", "completion"])
+const FIELDS: ReadonlySet<string> = new Set(["project", "agent", "description", "config_id", "input", "completion"])
 const ALIAS = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u
 
 const nonblank = (value: unknown): value is string => typeof value === "string" && value.trim() !== ""
@@ -26,7 +27,7 @@ const registration = Effect.fnUntraced(function* (alias: string, raw: unknown, p
     return yield* Effect.fail(`${where} must be a table`)
   }
   yield* unknownField(where, raw, FIELDS)
-  const { project, agent, description, config_id: configId, completion = "session" } = raw
+  const { project, agent, description, config_id: configId, input = "message", completion = "session" } = raw
   if (typeof project !== "string" || !path.isAbsolute(project) || project.includes("\0")) {
     return yield* Effect.fail(`${where}: project must be an absolute path`)
   }
@@ -39,6 +40,9 @@ const registration = Effect.fnUntraced(function* (alias: string, raw: unknown, p
   if (configId !== undefined && !nonblank(configId)) {
     return yield* Effect.fail(`${where}: config_id must be a nonblank string`)
   }
+  if (input !== "message" && input !== "structured") {
+    return yield* Effect.fail(`${where}: input must be message or structured`)
+  }
   if (completion !== "session" && completion !== "reply") {
     return yield* Effect.fail(`${where}: completion must be session or reply`)
   }
@@ -47,6 +51,7 @@ const registration = Effect.fnUntraced(function* (alias: string, raw: unknown, p
     agent,
     ...(description !== undefined && { description }),
     ...(configId !== undefined && { configId }),
+    input,
     completion,
   } satisfies ToolRegistration
 })

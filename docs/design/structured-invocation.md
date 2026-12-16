@@ -1,0 +1,144 @@
+# Structured input for registered agents
+
+**Implementation status.** The operator file accepts both input modes. [Internal discovery](../../packages/runtime/src/invocation/describe.ts) can describe a registered tool. [Current invocations](workspace-settings.md#invoking-a-registered-agent) still accept one nonblank message and refuse structured registrations. The structured calls, CLI flags and MCP adapter below are proposed.
+
+## What the caller sees
+
+An API expert can ask the caller for a package, a question and an optional preference. A model calling `ask_package` supplies these arguments directly.
+
+```json
+{
+  "package": "effect",
+  "question": "How do I define a service?",
+  "include_examples": false
+}
+```
+
+The CLI can take the same object inline or read it from stdin.
+
+```sh
+spindle invoke ask_package --input '{"package":"effect","question":"How do I define a service?","include_examples":false}'
+spindle invoke ask_package --input - --json < question.json
+```
+
+There is no extra `input` wrapper, generic instruction or repeated question for the caller to supply. An agent that reviews changes could instead take `{"files":["src/main.ts"],"focus":"correctness"}`. It needs no prose field at all.
+
+## What the author and operator choose
+
+The author declares the public object under one named field in the side A prompt's ordinary `requiredSchema`. The remaining fields belong to the host. For example, this expert can also run on a host that supplies no workspace settings.
+
+```ts
+import type { ToolArgs } from "@standardagents/spec"
+import { z } from "zod"
+
+const input = z.strictObject({
+  package: z.string().min(1).describe("Installed package name"),
+  question: z.string().min(1).describe("API question"),
+  include_examples: z.boolean().optional(),
+})
+
+const requiredSchema = z.object({
+  input,
+  workspace: z.string().optional(),
+  config: z.object({ format: z.enum(["brief", "explained"]).optional() }).optional(),
+}) satisfies ToolArgs
+```
+
+The operator opts this alias into structured calls in the [operator file](../../README.md#register-agent-tools).
+
+```toml
+[tools.ask_package]
+project = "/opt/agents/package-api-expert"
+agent = "package_api_expert"
+description = "Answer an API question using the installed package."
+input = "structured"
+config_id = "acme.package_api_expert"
+completion = "session"
+```
+
+`input` accepts `"message"` (the default) or `"structured"`. A preexisting prompt with a field called `input` never changes the published contract by itself. The operator selects a mode without maintaining another copy of the schema. Older Spindle versions reject the new registration field.
+
+The convention belongs to the adapter. The agent imports no Spindle APIs. Another host can supply the same creation arguments and human message. This changes neither the Standard Agent Specification nor internal handoffs, subagent creation, the Client API or `spindle run`.
+
+## One call through the runtime
+
+Keep [`invoke(host, payload)`](../../packages/runtime/src/invocation/invoke.ts). The host binds the registration, project, workspace, routes, deadline and cancellation. The caller supplies only the public payload. The registration determines its meaning even if a structured tool declares a field called `message`.
+
+| Registration | Public payload | Root arguments without `config_id` | One human message |
+| --- | --- | --- | --- |
+| `message` | Exactly `{ message: string }`, nonblank | `{}` | The original string, preserving whitespace |
+| `structured` | Object matching the declared input | `{ input: payload }` | Compact JSON serialization of the same original object |
+
+With `config_id`, add the existing canonical `workspace` and selected `config` in either mode. In a repository with `format = "brief"`, the expert's creation hook receives this object in `state.arguments`.
+
+```json
+{
+  "workspace": "/work/runtime",
+  "config": { "format": "brief" },
+  "input": {
+    "package": "effect",
+    "question": "How do I define a service?",
+    "include_examples": false
+  }
+}
+```
+
+Build these fields explicitly. Never merge caller keys into root arguments, registration options or the worker request. A declared task field named `workspace` would stay at `state.arguments.input.workspace` and have no effect on host selection. Without `config_id`, skip `agents.toml` entirely. Neither the project nor the operator supplies per-call input defaults.
+
+1. Take one plain JSON snapshot of the caller's object before asynchronous work can change it. Use it for both arguments and message. Preserve omitted fields, explicit nulls where allowed, `false`, zero and array order. Reject non-JSON values, sparse arrays, non-finite numbers and unsafe integers before a lossy serialization or IPC transfer. Use strings for exact identifiers outside the safe integer range.
+2. Resolve the same visible target and side A prompt for inspection and execution. Check the registration against the declaration. Read workspace settings once on invocation. Pass the original assembled arguments through [normal root creation](../../packages/runtime/src/execution/trigger.ts). Let the full schema validate them together before writing rows, running creation hooks or starting children. Do not parse the input separately and feed the result back into the schema.
+3. After creation, call `supervisor.send` once. Creation alone starts no root turn. The human message gives the model the task in the user role and preserves normal inbound hooks, cancellation, delivery tracking and [completion rules](workspace-settings.md#invoking-a-registered-agent). The JSON contains only the public object. Never append workspace settings or inject caller text into the system prompt automatically.
+
+The object in `ThreadState.arguments.input` is the source for tools and hooks. A message hook can edit the model's view without rewriting creation arguments. Code needing validated data should use the author's schema on the original value. [Prompt interpolation](secrets.md#2-thread-arguments-and-prompt-interpolation) keeps its existing render-time validation. Agents should tell the model to expect a JSON request and avoid interpolating the same input again.
+
+**Every public field can reach the provider.** Treat it like user chat. Keep credentials and private host data out. A message filter runs too late to protect data from creation hooks. A tool that needs private arguments requires a different contract.
+
+## Publish the input shape once
+
+The internal `describeTool(alias, registration)` operation returns `{ name, description, inputSchema }`. It uses the operator description first, then the agent's `toolDescription`, and requires nonblank text for publication. It loads trusted project code and resolves the same target as root creation. It stops before the Client API checks which agents accept empty arguments, so discovery never needs to try a sample input. It reads no workspace settings, creates no threads and requests no inference.
+
+The proposed `spindle tools describe <alias> --json` and later MCP discovery should run this operation in an isolated worker under a deadline. Keep `spindle tools list` a data-only alias list.
+
+For message mode, publish the existing closed object with one required nonblank string. For structured mode, project **only** the declared `input` subtree. The expert publishes this `inputSchema`.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "package": { "type": "string", "minLength": 1, "description": "Installed package name" },
+    "question": { "type": "string", "minLength": 1, "description": "API question" },
+    "include_examples": { "type": "boolean" }
+  },
+  "required": ["package", "question"],
+  "additionalProperties": false
+}
+```
+
+Start with a conservative subset of the pinned package's `ToolArgs`.
+
+- Require a named, strict object at `requiredSchema.shape.input`. Support strict nested objects, arrays, strings, booleans, finite numbers, string enums, optional fields and nullable values. Every object rejects unknown keys. An empty call `{}` works when there are no required fields. Missing differs from `null`. Other required root fields must be supplied by the active workspace binding.
+- Inspect declarations before conversion. Reject open or stripping objects, records, unknown values, coercion, defaults, transforms, recursion and unsupported unions within the public subtree. Keep workspace schema rules unchanged. In particular, exporting a Zod default can execute its factory during discovery. Use an optional public field and let the agent choose its fallback when omitted.
+- Follow the runtime's [input schema conversion](../../packages/runtime/src/execution/provider-tools.ts) with `io: "input"`. Keep field descriptions and representable constraints. Exclude arbitrary metadata, defaults and examples. Reject non-finite bounds, invalid lengths and explicit regex flags other than `u`, since conversion loses flags. Never fall back to an unconstrained object, a text tool or the full root schema.
+- Discovery describes shape. The full root schema remains authoritative for refinements such as whether a package and question make sense together. Never probe it with fabricated values. Recheck the loaded declaration on every call, including calls made after an installed agent changes.
+
+## Transport and failures
+
+Accept exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }`. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
+
+Cap the new JSON input at 1 MiB of UTF-8, checking the incoming document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. A future MCP host passes the decoded object through the same snapshot and compact-size check.
+
+| Failure | Result |
+| --- | --- |
+| Missing or conflicting input switches, malformed JSON, non-object, oversized input, unknown or invalid task field | `invalid_input` |
+| Bad registration, unsupported declaration, missing host binding, bad workspace settings | `invalid_config` |
+| Full schema validation rejects the arguments | In structured mode, a first issue rooted at `input` becomes `invalid_input`. All other root validation failures, including unscoped errors and thrown schema code, become `invalid_config`. Authors should attach caller-correctable refinements to `input`. |
+
+Carry the source of a validation failure through [argument validation](../../packages/runtime/src/execution/arguments.ts) as typed data. Never infer it from diagnostic strings. Mention only known declared fields, for example `Invalid input field include_examples`. Never echo arbitrary keys, values, schema messages or exception text. Preserve bounded, screened errors, exit statuses and the existing `{ ok: true, text }` or `{ ok: false, code, message }` envelope. Structured results remain a separate decision.
+
+## Delivery before MCP
+
+1. **Registration and discovery.** Add the mode, shared target inspection and schema projection. Refuse structured execution until the binding exists. Prove that nested extra keys fail, unsupported schemas fail closed, discovery runs no default factories or refinements, and private settings never appear in the published schema.
+2. **Invocation.** Bind the snapshot and classify validation failures. Exercise all four combinations of mode and `config_id`. Check raw hook arguments, one user message, unchanged message whitespace, isolation across concurrent workspaces and zero hooks, child starts or inference on bad input. Test a second specialist with an array of paths and no question field.
+3. **CLI and worker.** Carry a separate payload through IPC. Add `--input`, stdin and `tools describe`. Compare the same fixture across CLI, shared invocation and discovery on Node and Bun. Include cancellation during stdin, byte limits, noisy definitions and a changed schema between discovery and invocation.
+
+Only then wire the description and call operations into MCP. The adapter should own protocol translation and connection lifetime. It should have no independent argument mapping, validation policy or result selection.

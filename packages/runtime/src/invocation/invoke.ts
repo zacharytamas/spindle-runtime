@@ -1,6 +1,5 @@
 import { Clock, Effect, Layer, Option, Result } from "effect"
 import type { FileSystem, Path } from "effect"
-import { z } from "zod"
 import { SqliteLive } from "#platform"
 import { CONTROL_POLL } from "#runtime/execution/abort-link.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
@@ -11,6 +10,7 @@ import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { messageInput } from "#runtime/invocation/input.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
@@ -32,8 +32,6 @@ interface Invocation {
   readonly deadline: bigint
   readonly signal?: AbortSignal
 }
-
-const inputSchema = z.strictObject({ message: z.string().refine((text) => text.trim() !== "") })
 
 // A creation hook can already be waiting on a blocking child. The wait list is process-wide,
 // but only this invocation's private database can answer for one of its own children.
@@ -157,7 +155,10 @@ export const invoke = Effect.fnUntraced(function* (host: Invocation, input: unkn
   if ((yield* Clock.monotonicTimeNanos) >= deadline) {
     return failure("timeout")
   }
-  const parsed = inputSchema.safeParse(input)
+  if (host.tool.input === "structured") {
+    return failure("invalid_config", "Structured invocation is not supported yet.")
+  }
+  const parsed = messageInput.safeParse(input)
   if (!parsed.success) {
     return failure("invalid_input")
   }

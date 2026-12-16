@@ -15,6 +15,38 @@ import { definitionIndex, indexName } from "#runtime/registry/resolve.ts"
 import { Registry as Service } from "#runtime/registry/service.ts"
 import { describeCause } from "#runtime/untrusted.ts"
 
+// Tool discovery stops here. Configuring a registry also probes side A schemas with {} for the Client API.
+export const loadProject = Effect.fnUntraced(function* (root: string, publicationTarget?: PublicationTarget) {
+  const [local, npm, api] = yield* Effect.all(
+    [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
+    { concurrency: 3 },
+  )
+  const packed = yield* loadPackages(root, importFile, npm.directories, publicationTarget)
+  const found = [...local.definitions, ...packed.definitions]
+  const issues = [...local.issues, ...npm.issues, ...api.issues, ...packed.issues]
+  const endpoints = yield* endpointTable([...api.endpoints, ...packed.endpoints], issues)
+  const results = yield* Effect.forEach(found, loadValue, { concurrency: 16 })
+  const loadedNames = new Map<string, Definition>()
+  const definitions = results.map(({ source, result }) => {
+    const definition = finishLoad(source, result, issues)
+    const earlier = Object.hasOwn(definition, "value") ? indexName(loadedNames, definition) : undefined
+    if (earlier) {
+      const location = earlier.path ? `${earlier.file}:${earlier.path}` : earlier.file
+      const message = `${location} also defines the ${definition.kind} ${definition.qualifiedName}`
+      issues.push(issue("definition_name_duplicate", definition.file, definition.path, message))
+    }
+    return definition
+  })
+  return {
+    root,
+    definitions,
+    issues,
+    packages: packed.packages,
+    endpoints,
+    ...definitionIndex(definitions, packed.packages, issues, packed.declared),
+  }
+})
+
 // The registry service with the layer that loads it from a project directory.
 export class Registry extends Service {
   static readonly layer = (
@@ -24,39 +56,7 @@ export class Registry extends Service {
   ): Layer.Layer<Service, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Registry,
-      Effect.gen(function* () {
-        const [local, npm, api] = yield* Effect.all(
-          [loadDirectory(root, importFile), packageDirs(root, "npm"), discoverEndpoints(root, importFile)],
-          { concurrency: 3 },
-        )
-        const packed = yield* loadPackages(root, importFile, npm.directories, publicationTarget)
-        const found = [...local.definitions, ...packed.definitions]
-        const issues = [...local.issues, ...npm.issues, ...api.issues, ...packed.issues]
-        const endpoints = yield* endpointTable([...api.endpoints, ...packed.endpoints], issues)
-        const results = yield* Effect.forEach(found, loadValue, { concurrency: 16 })
-        const loadedNames = new Map<string, Definition>()
-        const definitions = results.map(({ source, result }) => {
-          const definition = finishLoad(source, result, issues)
-          const earlier = Object.hasOwn(definition, "value") ? indexName(loadedNames, definition) : undefined
-          if (earlier) {
-            const location = earlier.path ? `${earlier.file}:${earlier.path}` : earlier.file
-            const message = `${location} also defines the ${definition.kind} ${definition.qualifiedName}`
-            issues.push(issue("definition_name_duplicate", definition.file, definition.path, message))
-          }
-          return definition
-        })
-        return yield* configured(
-          {
-            root,
-            definitions,
-            issues,
-            packages: packed.packages,
-            endpoints,
-            ...definitionIndex(definitions, packed.packages, issues, packed.declared),
-          },
-          routes,
-        )
-      }),
+      Effect.flatMap(loadProject(root, publicationTarget), (project) => configured(project, routes)),
     )
 }
 
