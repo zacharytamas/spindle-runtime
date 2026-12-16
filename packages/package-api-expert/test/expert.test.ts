@@ -151,9 +151,26 @@ test("cites the overload selected for the actual call", async () => {
   expect(results[0]).toMatch(/\n\nmath\.d\.ts:3$/u)
 }, 20_000)
 
-test.each(['export {double} from "helper"', 'export * from "helper"'])(
-  "cites the public re-export %s",
-  async (statement) => {
+test("cites the namespace export when the example uses the namespace itself", async () => {
+  const { state, results } = fixture()
+  const tool = await tools.answer_api_question()
+  await tool.execute(state, { ...answer, snippet: 'import { math } from "@demo/math"\nexport const api = math' })
+  expect(results[0]).toMatch(/\n\nindex\.d\.ts:1$/u)
+}, 20_000)
+
+const namedCall = 'import {double as twice} from "@demo/math"\nexport const n = twice(2)'
+const namespace = 'import * as math from "@demo/math"'
+const wildcard = 'export * from "helper"'
+
+test.each([
+  ["renamed import", 'export {double} from "helper"', namedCall],
+  ["renamed import via wildcard", wildcard, namedCall],
+  ["namespace call", wildcard, `${namespace}\nexport const n = math.double(2)`],
+  ["indexed member", wildcard, `${namespace}\nexport const fn = math["double"]`],
+  ["qualified type", wildcard, `${namespace}\nexport type Input = math.Input`],
+])(
+  "cites the matching public re-export for a %s",
+  async (_label, statement, example) => {
     const { state, results, pkg, workspace } = fixture()
     const dep = path.join(workspace, "node_modules", "helper")
     mkdirSync(dep)
@@ -161,13 +178,13 @@ test.each(['export {double} from "helper"', 'export * from "helper"'])(
       path.join(dep, "package.json"),
       JSON.stringify({ name: "helper", type: "module", types: "index.d.ts" }),
     )
-    writeFileSync(path.join(dep, "index.d.ts"), "export declare function double(n: number): number")
-    writeFileSync(path.join(pkg, "index.d.ts"), `// public API\n${statement}`)
+    writeFileSync(
+      path.join(dep, "index.d.ts"),
+      "export type Input = number\nexport declare function double(n: Input): number",
+    )
+    writeFileSync(path.join(pkg, "index.d.ts"), `export * from "./math.js"\n${statement}`)
     const tool = await tools.answer_api_question()
-    await tool.execute(state, {
-      ...answer,
-      snippet: 'import {double as twice} from "@demo/math"\nexport const n = twice(2)',
-    })
+    await tool.execute(state, { ...answer, snippet: example })
     expect(results[0]).toMatch(/\n\nindex\.d\.ts:2$/u)
   },
   20_000,
