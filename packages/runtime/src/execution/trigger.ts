@@ -27,7 +27,7 @@ export interface RootOptions {
   readonly secrets?: Set<string> | undefined
   readonly arguments?: Readonly<Record<string, unknown>>
   // A host may identify a known field without exposing the schema's error text or input.
-  readonly argumentIssue?: (path: readonly PropertyKey[]) => string | undefined
+  readonly argumentIssue?: (path: readonly PropertyKey[]) => SetupError | undefined
   // Client API design note rule 15 (B9): the caller read the startup fact, which accepted these arguments, so they are
   // stored as given and never validated again.
   readonly admitted?: boolean

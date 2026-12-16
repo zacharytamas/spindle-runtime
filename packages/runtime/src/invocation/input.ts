@@ -1,4 +1,7 @@
+import { Effect } from "effect"
 import { z } from "zod"
+import { SetupError } from "#runtime/execution/turn.ts"
+import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 export const messageInput = z.strictObject({ message: z.string().regex(/\S/u) })
@@ -71,10 +74,7 @@ const inspect = (node: unknown, metadata: z.core.$ZodRegistry<{ description: str
   throw new Error("Unsupported input declaration")
 }
 
-export const publicInputSchema = (input: unknown): Record<string, unknown> => {
-  if (!(input instanceof z.ZodObject)) {
-    throw new TypeError("Expected an input object")
-  }
+export const publicInputSchema = (input: z.ZodObject): Record<string, unknown> => {
   const metadata = z.registry<{ description: string }>()
   inspect(input, metadata, new Set())
   const { $schema: _, ...schema } = input.toJSONSchema({
@@ -85,3 +85,35 @@ export const publicInputSchema = (input: unknown): Record<string, unknown> => {
   })
   return schema
 }
+
+const inputOf = (tool: ToolRegistration, schema: unknown) => {
+  const structured = tool.input === "structured"
+  if (schema === undefined && !structured) {
+    return messageInput
+  }
+  if (!(schema instanceof z.ZodObject)) {
+    throw new TypeError("Expected a side A argument schema")
+  }
+  for (const [key, field] of Object.entries(schema.shape)) {
+    if ((structured && key === "input") || (tool.configId !== undefined && (key === "workspace" || key === "config"))) {
+      continue
+    }
+    if (!(field instanceof z.ZodOptional || field instanceof z.ZodDefault)) {
+      throw new TypeError("Missing binding for a required argument")
+    }
+  }
+  return structured ? schema.shape.input : messageInput
+}
+
+// Project the current declaration for both discovery and structured execution, without parsing a sample.
+export const registeredInput = (tool: ToolRegistration, schema: unknown) =>
+  Effect.try({
+    try: () => {
+      const input = inputOf(tool, schema)
+      if (!(input instanceof z.ZodObject)) {
+        throw new TypeError("Expected an input object")
+      }
+      return { inputSchema: publicInputSchema(input), fields: new Set(Object.keys(input.shape)) }
+    },
+    catch: () => new SetupError({ message: "The side A requiredSchema does not support the registered input" }),
+  })

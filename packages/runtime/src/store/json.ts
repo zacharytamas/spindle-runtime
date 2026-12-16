@@ -40,19 +40,39 @@ const read = <A>(path: string, get: () => A): A => {
 
 // Builds the text from the same reads that validate it, so a value that changes between the check and
 // the write cannot reach the database. JSON.stringify would drop or rewrite the values rejected here.
-export const toJson = (root: unknown): string | NotJson => {
+// Strict calls reject undefined members, unsafe integers and keys JSON would silently drop.
+export const toJson = (
+  root: unknown,
+  options?: { readonly strict?: boolean; readonly maxBytes?: number },
+): string | NotJson => {
+  // Bound expansion of shared references during the walk. The final UTF-8 byte count can only be larger.
+  const limit = options?.maxBytes ?? Infinity
+  let remaining = limit
+  const charge = (length: number) => {
+    remaining -= length
+    if (remaining < 0) {
+      throw new Found("$", "an oversized JSON value")
+    }
+  }
+  const token = (text: string) => {
+    charge(text.length)
+    return text
+  }
   const ancestors = new Set<object>()
   const write = (value: unknown, path: string): string => {
     switch (typeof value) {
       case "string": {
-        return JSON.stringify(value)
+        return token(JSON.stringify(value))
       }
       case "boolean": {
-        return String(value)
+        return token(String(value))
       }
       case "number": {
+        if (options?.strict && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+          throw new Found(path, "an unsafe integer")
+        }
         if (Number.isFinite(value)) {
-          return JSON.stringify(value)
+          return token(JSON.stringify(value))
         }
         throw new Found(path, String(value))
       }
@@ -61,7 +81,7 @@ export const toJson = (root: unknown): string | NotJson => {
       }
       case "object": {
         if (value === null) {
-          return "null"
+          return token("null")
         }
         if (ancestors.has(value)) {
           throw new Found(path, "a circular reference")
@@ -70,41 +90,7 @@ export const toJson = (root: unknown): string | NotJson => {
           throw new Found(path, `nesting deeper than ${maxJsonDepth} levels`)
         }
         ancestors.add(value)
-        let text: string
-        if (Array.isArray(value)) {
-          const items: string[] = []
-          const length = read(path, () => value.length)
-          for (let index = 0; index < length; index++) {
-            items.push(
-              write(
-                read(path, () => value[index]),
-                `${path}[${index}]`,
-              ),
-            )
-          }
-          text = `[${items.join(",")}]`
-        } else {
-          // A plain object has no prototype or one that has none itself, in whichever realm made it.
-          // Anything else, such as a Date or a class instance, can serialize to a value that differs from its members.
-          const prototype = read(path, () => Object.getPrototypeOf(value))
-          if (prototype !== null && read(path, () => Object.getPrototypeOf(prototype)) !== null) {
-            throw new Found(path, `a ${read(path, () => prototype.constructor?.name) ?? "non-plain"} object`)
-          }
-          const entries = read(path, () => Object.entries(value))
-          const ownToJson = entries.find(([key]) => key === "toJSON")
-          if (
-            typeof (ownToJson ? ownToJson[1] : read(path, () => (value as { toJSON?: unknown }).toJSON)) === "function"
-          ) {
-            throw new Found(path, "an object with a toJSON method")
-          }
-          const members: string[] = []
-          for (const [key, member] of entries) {
-            if (member !== undefined) {
-              members.push(`${JSON.stringify(key)}:${write(member, `${path}.${key}`)}`)
-            }
-          }
-          text = `{${members.join(",")}}`
-        }
+        const text = Array.isArray(value) ? array(value, path) : object(value, path)
         ancestors.delete(value)
         return text
       }
@@ -113,8 +99,55 @@ export const toJson = (root: unknown): string | NotJson => {
       }
     }
   }
+  const array = (value: readonly unknown[], path: string) => {
+    const items: string[] = []
+    const length = read(path, () => value.length)
+    charge(2 + Math.max(0, length - 1))
+    if (options?.strict && read(path, () => Reflect.ownKeys(value).length) !== length + 1) {
+      throw new Found(path, "an array with holes or extra properties")
+    }
+    for (let index = 0; index < length; index++) {
+      items.push(
+        write(
+          read(path, () => value[index]),
+          `${path}[${index}]`,
+        ),
+      )
+    }
+    return `[${items.join(",")}]`
+  }
+  const object = (value: object, path: string) => {
+    // A plain object has no prototype or one that has none itself, in whichever realm made it.
+    // Anything else, such as a Date or a class instance, can serialize to a value that differs from its members.
+    const prototype = read(path, () => Object.getPrototypeOf(value))
+    if (prototype !== null && read(path, () => Object.getPrototypeOf(prototype)) !== null) {
+      throw new Found(path, `a ${read(path, () => prototype.constructor?.name) ?? "non-plain"} object`)
+    }
+    const entries = read(path, () => Object.entries(value))
+    if (options?.strict && read(path, () => Reflect.ownKeys(value).length) !== entries.length) {
+      throw new Found(path, "non-JSON properties")
+    }
+    const ownToJson = entries.find(([key]) => key === "toJSON")
+    if (typeof (ownToJson ? ownToJson[1] : read(path, () => (value as { toJSON?: unknown }).toJSON)) === "function") {
+      throw new Found(path, "an object with a toJSON method")
+    }
+    charge(2)
+    const members: string[] = []
+    for (const [key, member] of entries) {
+      if (options?.strict || member !== undefined) {
+        const name = JSON.stringify(key)
+        charge(name.length + (members.length === 0 ? 1 : 2))
+        members.push(`${name}:${write(member, `${path}.${key}`)}`)
+      }
+    }
+    return `{${members.join(",")}}`
+  }
   try {
-    return write(root, "$")
+    const text = write(root, "$")
+    if (options?.maxBytes !== undefined && new TextEncoder().encode(text).byteLength > limit) {
+      return { path: "$", found: "an oversized JSON value" }
+    }
+    return text
   } catch (error) {
     if (error instanceof Found) {
       return { path: error.path, found: error.found }

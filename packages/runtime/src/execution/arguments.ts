@@ -7,7 +7,7 @@ import type { Loaded } from "#runtime/execution/turn.ts"
 interface ValidationOptions {
   // Design note rule C42: how a caller registers the schema's promise as a callback of its execution.
   readonly call?: <A>(parse: () => Promise<A>) => Promise<A>
-  readonly issue?: ((path: readonly PropertyKey[]) => string | undefined) | undefined
+  readonly issue?: ((path: readonly PropertyKey[]) => SetupError | undefined) | undefined
 }
 
 export const validatedArguments = Effect.fnUntraced(function* (
@@ -25,8 +25,8 @@ export const validatedArguments = Effect.fnUntraced(function* (
   const result = yield* Effect.tryPromise({ try: () => (options.call ? options.call(parse) : parse()), catch: invalid })
   if (!result?.success) {
     const path = result?.error?.issues?.[0]?.path
-    const message = Array.isArray(path) ? options.issue?.(path) : undefined
-    return yield* message === undefined ? invalid() : new SetupError({ message })
+    const issue = Array.isArray(path) ? options.issue?.(path) : undefined
+    return yield* issue ?? invalid()
   }
   return yield* Effect.try({
     try: () => {

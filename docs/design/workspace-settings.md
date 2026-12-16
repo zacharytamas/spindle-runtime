@@ -47,7 +47,7 @@ Keep secrets out of this file. Workspace data never changes the operator's provi
 
 The host supplies a fresh store and the registry for the registered project. `createInvocationRoot(alias, registration, workspace)` accepts a visible local agent or a public package entry with a prompt on side A and a human on side B. It resolves the prompt in the agent's own namespace. The host delivers the human message separately.
 
-Without `config_id`, the root receives `{}`. With `config_id`, it receives the canonical `workspace` path and the selected settings as `config`. The author declares both fields in the side A prompt's ordinary `requiredSchema`. For example, this schema also allows another host to omit both fields.
+Message registrations start with `{}`. [Structured registrations](structured-invocation.md#one-call-through-the-runtime) start with `{ input: payload }`. In either mode, `config_id` adds the canonical `workspace` path and the selected settings as `config`. The author declares both fields in the side A prompt's ordinary `requiredSchema`. For example, this schema also allows another host to omit both fields.
 
 ```ts
 const requiredSchema = z.object({
@@ -84,7 +84,7 @@ const result = yield* invoke(
 )
 ```
 
-The payload accepts exactly one nonblank string field, `message`. Spindle preserves its whitespace. Each call owns a fresh in-memory database and supervisor, creates the root, sends the message and waits for its tree to settle. The registration selects one completion policy.
+For the default message mode, the payload accepts exactly one nonblank string field, `message`. Spindle preserves its whitespace. For `input = "structured"`, pass the public object directly, for example `invoke(host, { files: ["src/main.ts"] })`. Spindle sends its compact JSON as one human message. Every public field can reach the model. Each call owns a fresh in-memory database and supervisor, creates the root, sends the message and waits for its tree to settle. The registration selects one completion policy.
 
 | `completion` | What qualifies as an answer |
 | --- | --- |
@@ -97,7 +97,7 @@ Success returns `{ ok: true, text }`. The final text is screened against the liv
 
 | Code | Meaning |
 | --- | --- |
-| `invalid_input` | The caller payload has an invalid shape or message. |
+| `invalid_input` | The caller payload is invalid, exceeds the structured input limit or fails validation at `input` in structured mode. |
 | `invalid_config` | The registered project could not load, the target is unsuitable or the settings failed validation. |
 | `needs_input` | The root explicitly awaits a human or a child is parked for human input. This can happen during creation. |
 | `no_result` | A clean stop produced no answer under the selected policy. |

@@ -1,6 +1,6 @@
 # Structured input for registered agents
 
-**Implementation status.** The operator file accepts both input modes. [Internal discovery](../../packages/runtime/src/invocation/describe.ts) can describe a registered tool. [Current invocations](workspace-settings.md#invoking-a-registered-agent) still accept one nonblank message and refuse structured registrations. The structured calls, CLI flags and MCP adapter below are proposed.
+**Implementation status.** The runtime supports both message and structured input for [internal discovery](../../packages/runtime/src/invocation/describe.ts) and [invocation](workspace-settings.md#invoking-a-registered-agent). The CLI still accepts only messages and refuses structured registrations. The JSON CLI flags and MCP adapter below are proposed.
 
 ## What the caller sees
 
@@ -14,7 +14,7 @@ An API expert can ask the caller for a package, a question and an optional prefe
 }
 ```
 
-The CLI can take the same object inline or read it from stdin.
+The proposed CLI would take the same object inline or read it from stdin.
 
 ```sh
 spindle invoke ask_package --input '{"package":"effect","question":"How do I define a service?","include_examples":false}'
@@ -62,7 +62,7 @@ The convention belongs to the adapter. The agent imports no Spindle APIs. Anothe
 
 ## One call through the runtime
 
-Keep [`invoke(host, payload)`](../../packages/runtime/src/invocation/invoke.ts). The host binds the registration, project, workspace, routes, deadline and cancellation. The caller supplies only the public payload. The registration determines its meaning even if a structured tool declares a field called `message`.
+In [`invoke(host, payload)`](../../packages/runtime/src/invocation/invoke.ts), the host binds the registration, project, workspace, routes, deadline and cancellation. The caller supplies only the public payload. The registration determines its meaning even if a structured tool declares a field called `message`.
 
 | Registration | Public payload | Root arguments without `config_id` | One human message |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@ With `config_id`, add the existing canonical `workspace` and selected `config` i
 
 Build these fields explicitly. Never merge caller keys into root arguments, registration options or the worker request. A declared task field named `workspace` would stay at `state.arguments.input.workspace` and have no effect on host selection. Without `config_id`, skip `agents.toml` entirely. Neither the project nor the operator supplies per-call input defaults.
 
-1. Take one plain JSON snapshot of the caller's object before asynchronous work can change it. Use it for both arguments and message. Preserve omitted fields, explicit nulls where allowed, `false`, zero and array order. Reject non-JSON values, sparse arrays, non-finite numbers and unsafe integers before a lossy serialization or IPC transfer. Use strings for exact identifiers outside the safe integer range.
+1. For structured input, `invoke` takes a [plain JSON snapshot](../../packages/runtime/src/store/json.ts) before it returns the Effect. The compact object must fit in 1 MiB of UTF-8. Use it for both arguments and message. Preserve omitted fields, explicit nulls where allowed, `false`, zero and array order. Reject non-JSON values, sparse arrays, non-finite numbers and unsafe integers before a lossy serialization or IPC transfer. Use strings for exact identifiers outside the safe integer range.
 2. Resolve the same visible target and side A prompt for inspection and execution. Check the registration against the declaration. Read workspace settings once on invocation. Pass the original assembled arguments through [normal root creation](../../packages/runtime/src/execution/trigger.ts). Let the full schema validate them together before writing rows, running creation hooks or starting children. Do not parse the input separately and feed the result back into the schema.
 3. After creation, call `supervisor.send` once. Creation alone starts no root turn. The human message gives the model the task in the user role and preserves normal inbound hooks, cancellation, delivery tracking and [completion rules](workspace-settings.md#invoking-a-registered-agent). The JSON contains only the public object. Never append workspace settings or inject caller text into the system prompt automatically.
 
@@ -123,9 +123,9 @@ Start with a conservative subset of the pinned package's `ToolArgs`.
 
 ## Transport and failures
 
-Accept exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }`. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
+The proposed CLI will accept exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }` on message registrations only. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
 
-Cap the new JSON input at 1 MiB of UTF-8, checking the incoming document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. A future MCP host passes the decoded object through the same snapshot and compact-size check.
+Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. A future MCP host passes the decoded object through the same snapshot and compact-size check.
 
 | Failure | Result |
 | --- | --- |
@@ -137,8 +137,8 @@ Carry the source of a validation failure through [argument validation](../../pac
 
 ## Delivery before MCP
 
-1. **Registration and discovery.** Add the mode, shared target inspection and schema projection. Refuse structured execution until the binding exists. Prove that nested extra keys fail, unsupported schemas fail closed, discovery runs no default factories or refinements, and private settings never appear in the published schema.
-2. **Invocation.** Bind the snapshot and classify validation failures. Exercise all four combinations of mode and `config_id`. Check raw hook arguments, one user message, unchanged message whitespace, isolation across concurrent workspaces and zero hooks, child starts or inference on bad input. Test a second specialist with an array of paths and no question field.
+1. **Registration and discovery (implemented).** Discovery projects the public schema and excludes workspace settings. It rejects unsupported declarations without probing default factories or refinements.
+2. **Invocation (implemented).** The runtime binds the snapshot and classifies validation failures. [Invocation tests](../../packages/runtime/test/invocation/invoke.test.ts) exercise both modes with and without `config_id`. [Root tests](../../packages/runtime/test/invocation/root.test.ts) check that validation failures leave no threads, hooks or inference calls.
 3. **CLI and worker.** Carry a separate payload through IPC. Add `--input`, stdin and `tools describe`. Compare the same fixture across CLI, shared invocation and discovery on Node and Bun. Include cancellation during stdin, byte limits, noisy definitions and a changed schema between discovery and invocation.
 
 Only then wire the description and call operations into MCP. The adapter should own protocol translation and connection lifetime. It should have no independent argument mapping, validation policy or result selection.
