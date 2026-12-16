@@ -3,7 +3,7 @@ import { Effect, Fiber, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { exists, query, setup, touch, until } from "#runtime/test/cli/processes.ts"
 import { anonymous, body, identified, json, unauthorized } from "#runtime/test/server/app.ts"
-import { keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
+import { addAdminKey, keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
 import type { Files } from "#runtime/test/server/live.ts"
 
 describe("spindle serve", () => {
@@ -114,9 +114,8 @@ describe("endpoint deadline on the listener", () => {
         const files = yield* setup
         const id = yield* seed(files)
         yield* Effect.addFinalizer(() => Effect.ignore(touch(files.at("tool-release"))))
-        const added = yield* keyCommand(files, "add")
-        expect(yield* added.exit, added.err.join("\n")).toBe(0)
-        const headers = { authorization: `Bearer ${added.out[0]}` }
+        const key = yield* addAdminKey(files)
+        const headers = { authorization: `Bearer ${key}` }
         const server = yield* listen(files, ["--endpoint-timeout", "0.3"])
         const runState = () => query(files.db, "SELECT run_state FROM threads WHERE id=?", [id])
         for (const path of ["direct", "tool-status"]) {
@@ -379,11 +378,10 @@ describe("ready and streamed bodies on the listener", () => {
       Effect.gen(function* () {
         const files = yield* setup
         const id = yield* seed(files)
-        const added = yield* keyCommand(files, "add")
-        expect(yield* added.exit, added.err.join("\n")).toBe(0)
+        const key = yield* addAdminKey(files)
         const server = yield* listen(files)
         const request = (kind: string, connection: string) =>
-          `GET /threads/${id}/body/${kind} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${added.out[0]}\r\nConnection: ${connection}\r\n\r\n`
+          `GET /threads/${id}/body/${kind} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${key}\r\nConnection: ${connection}\r\n\r\n`
         const bytes = String.fromCodePoint(...Array.from({ length: 1024 }, (_, i) => i & 255))
         const text = { status: "200", length: null, chunked: true, body: "ready" }
         for (const [kind, length] of [
@@ -404,11 +402,7 @@ describe("ready and streamed bodies on the listener", () => {
   )
 })
 
-const authorized = Effect.fn(function* (files: Files) {
-  const added = yield* keyCommand(files, "add")
-  expect(yield* added.exit, added.err.join("\n")).toBe(0)
-  return added.out[0] ?? ""
-})
+const authorized = (files: Files) => addAdminKey(files)
 const get = (id: string, key: string, path: string, connection: string) =>
   `GET /threads/${id}/${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${key}\r\nConnection: ${connection}\r\n\r\n`
 

@@ -7,7 +7,7 @@ import { exists, query, touch, until } from "#runtime/test/cli/processes.ts"
 import { receipt } from "#runtime/test/server/client-send-fixtures.ts"
 import { writeBody } from "#runtime/test/server/client-write-fixtures.ts"
 import { atGate, leaseTest } from "#runtime/test/server/lease-fixtures.ts"
-import { keyCommand, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { addAdminKey, listen, seed, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 import { suiteEnv } from "#runtime/test/store/env-rows.ts"
 import { openPreLease } from "#runtime/test/store/pre-lease-fixture.ts"
@@ -21,10 +21,8 @@ describe("durable client sends", () => {
     leaseTest(`acknowledges a pending ${role} send and drains it under the same id after server restart`, (files) =>
       Effect.gen(function* () {
         const thread = yield* seed(files)
-        const key = yield* keyCommand(files, "add")
-        expect(yield* key.exit, key.err.join("\n")).toBe(0)
-        expect.assert(key.out[0])
-        const headers = { authorization: `Bearer ${key.out[0]}` }
+        const key = yield* addAdminKey(files)
+        const headers = { authorization: `Bearer ${key}` }
         const server = yield* listen(files)
         yield* touch(files.at("hold-model"))
         yield* Effect.addFinalizer(() => Effect.ignore(touch(files.at("release-model"))))
