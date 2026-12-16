@@ -81,7 +81,7 @@ jobs:
         with:
           working_directory: packages/web
       - run: node --version | grep -Fx "v$(mise current node)"
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter spindle-web
       - run: pnpm build
 
   test:
