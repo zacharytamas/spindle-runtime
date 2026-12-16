@@ -12,6 +12,7 @@ import {
   Predicate,
   Result,
   Runtime,
+  Schema,
 } from "effect"
 import { Flag } from "effect/cli"
 import type { SqlClient } from "effect/sql/SqlClient"
@@ -559,3 +560,13 @@ export const withProject = <A, E, R>(
       return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, stores)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)
+
+const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
+
+export const packageVersion = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const file = yield* path.fromFileUrl(new URL("../../package.json", import.meta.url))
+  const { version } = yield* Schema.decodeEffect(PackageJson)(yield* fs.readFileString(file))
+  return version
+})

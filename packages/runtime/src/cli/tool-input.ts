@@ -1,5 +1,5 @@
 import { Effect, Stdio, Stream } from "effect"
-import { maxInputBytes, snapshotObject } from "#runtime/invocation/input.ts"
+import { maxInputBytes, objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
 import { parseJson } from "#runtime/store/json.ts"
 
 // A pipe can stay open after crossing the limit. Stop on that chunk, without waiting for EOF.
@@ -27,7 +27,7 @@ export const readToolInput = Effect.fnUntraced(function* (value: string) {
   const text = value === "-" ? yield* stdin : value
   const snapshot = snapshotObject(parseJson(text))
   if (!snapshot) {
-    return yield* Effect.fail("Expected a JSON object up to 1 MiB with safe integers.")
+    return yield* Effect.fail(objectInputError)
   }
   return snapshot.input
 })

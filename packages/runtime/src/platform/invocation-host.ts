@@ -3,19 +3,27 @@ import { fileURLToPath } from "node:url"
 import { Clock, Effect, Predicate } from "effect"
 import { descriptionResult, failure, invocationResult } from "#runtime/invocation/result.ts"
 import type { DescriptionResult, InvocationResult } from "#runtime/invocation/result.ts"
+import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
+import type { ToolRegistration } from "#runtime/operator/tools.ts"
+import type { Route } from "#runtime/providers/routes.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 
 const entry = fileURLToPath(import.meta.resolve("#runtime/platform/invocation-worker.ts"))
 const execArgv = entry.endsWith(".ts") ? ["--conditions=spindle-source"] : process.execArgv
 
-type Request =
+type Operation =
   | { readonly kind: "describe"; readonly alias: string }
   | {
       readonly kind: "message" | "input"
       readonly alias: string
-      readonly workspace: string
+      readonly workspace: string | WorkspaceBinding
       readonly payload: JsonObject
     }
+
+// Long-lived hosts select the registration and routes once. One-shot CLI workers load their own.
+type Request = Operation & {
+  readonly binding?: { readonly tool: ToolRegistration; readonly routes: readonly [string, Route][] }
+}
 
 export type WorkerRequest = Request & {
   readonly id: string
@@ -58,7 +66,7 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
   return { child, closed, answer }
 }
 
-// The CLI owns the deadline across input, startup and cleanup.
+// The host owns the deadline across input, startup and cleanup.
 export const invokeInWorker = (request: Request, deadline: bigint) =>
   Effect.acquireUseRelease(
     Effect.map(Clock.Clock, (clock) => start(request, deadline, clock)),

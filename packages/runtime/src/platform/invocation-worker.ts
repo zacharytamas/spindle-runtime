@@ -15,11 +15,18 @@ const request = Effect.callback<WorkerRequest>((resume) => {
   process.send?.("ready")
 })
 
+const registration = Effect.fnUntraced(function* ({ alias, binding }: WorkerRequest) {
+  if (binding) {
+    return { tool: binding.tool, routes: new Map(binding.routes) }
+  }
+  const { tools, routes } = yield* loadOperatorConfig
+  return { tool: tools.get(alias), routes }
+})
+
 const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
   const { alias, remaining } = operation
   const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(remaining)
-  const { tools, routes } = yield* loadOperatorConfig
-  const tool = tools.get(alias)
+  const { tool, routes } = yield* registration(operation)
   if (!tool) {
     return failure("invalid_config", "Unknown agent tool. Run spindle tools list to see registered aliases.")
   }

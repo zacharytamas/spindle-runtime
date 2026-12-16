@@ -1,6 +1,6 @@
 # Structured input for registered agents
 
-**Implementation status.** The runtime supports both message and structured input for [internal discovery](../../packages/runtime/src/invocation/describe.ts) and [invocation](workspace-settings.md#invoking-a-registered-agent). The [CLI](../../README.md#invoke-a-registered-agent) exposes both operations. The MCP adapter is still proposed.
+**Implementation status.** The runtime supports both message and structured input for [internal discovery](../../packages/runtime/src/invocation/describe.ts) and [invocation](workspace-settings.md#invoking-a-registered-agent). The [CLI](../../README.md#invoke-a-registered-agent) and [MCP server](../../README.md#use-agents-in-codex-and-claude-code) expose both operations.
 
 ## What the caller sees
 
@@ -125,7 +125,7 @@ Start with a conservative subset of the pinned package's `ToolArgs`.
 
 The CLI accepts exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }` on message registrations only. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
 
-Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. A future MCP host passes the decoded object through the same snapshot and compact-size check.
+Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. The MCP host passes the decoded object through the same snapshot and compact-size check.
 
 | Failure | Result |
 | --- | --- |
@@ -135,10 +135,11 @@ Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the co
 
 Carry the source of a validation failure through [argument validation](../../packages/runtime/src/execution/arguments.ts) as typed data. Never infer it from diagnostic strings. Mention only known declared fields, for example `Invalid input field include_examples`. Never echo arbitrary keys, values, schema messages or exception text. Preserve bounded, screened errors, exit statuses and the existing `{ ok: true, text }` or `{ ok: false, code, message }` envelope. Structured results remain a separate decision.
 
-## Delivery before MCP
+## Delivery
 
 1. **Registration and discovery (implemented).** Discovery projects the public schema and excludes workspace settings. It rejects unsupported declarations without probing default factories or refinements.
 2. **Invocation (implemented).** The runtime binds the snapshot and classifies validation failures. [Invocation tests](../../packages/runtime/test/invocation/invoke.test.ts) exercise both modes with and without `config_id`. [Root tests](../../packages/runtime/test/invocation/root.test.ts) check that validation failures leave no threads, hooks or inference calls.
 3. **CLI and worker (implemented).** The worker receives the payload separately from the alias, workspace and request ID. [CLI tests](../../packages/runtime/test/cli/invoke.test.ts) cover inline and piped JSON, open pipes, byte limits, noisy definitions and a changed schema between discovery and invocation.
+4. **MCP over stdio (implemented).** The [adapter](../../packages/runtime/src/platform/mcp.ts) serves one tool per alias. Each `tools/list` reloads the definitions and returns the same descriptions as the CLI in alias order. A failed description fails the list and names the alias. An unknown tool name is a protocol error. For known tools, `tools/call` sends the public arguments to the invocation worker. Missing arguments mean `{}`. The selected answer becomes one text block. An invocation failure sets `isError` and includes the code and screened message.
 
-Only then wire the description and call operations into MCP. The adapter should own protocol translation and connection lifetime. It should have no independent argument mapping, validation policy or result selection.
+The server shares four worker slots across requests to bound concurrent process creation. Queue time counts against each request's deadline. [Subprocess tests](../../packages/runtime/test/cli/mcp.test.ts) cover protocol output, concurrent calls, cancellation, disconnects, timeouts and workspace changes.

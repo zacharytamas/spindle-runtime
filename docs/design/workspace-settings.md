@@ -2,7 +2,7 @@
 
 [Tool registrations](../../README.md#register-agent-tools) belong to the operator. The registration's `project` points to installed agent code. The workspace is the directory the caller wants that agent to work on. Keeping them separate lets one installation use different settings in different repositories.
 
-[`spindle invoke`](../../README.md#invoke-a-registered-agent) uses [workspace discovery](../../packages/runtime/src/invocation/workspace.ts) and [root creation](../../packages/runtime/src/invocation/root.ts). Other CLI commands, including `spindle tools list` and `spindle tools describe`, do not read workspace settings.
+[`spindle invoke`](../../README.md#invoke-a-registered-agent) and [`spindle mcp`](../../README.md#use-agents-in-codex-and-claude-code) use [workspace discovery](../../packages/runtime/src/invocation/workspace.ts) and [root creation](../../packages/runtime/src/invocation/root.ts). Other CLI commands, including `spindle tools list` and `spindle tools describe`, do not read workspace settings.
 
 ## Example
 
@@ -26,7 +26,7 @@ The quoted ID matches `config_id` exactly, including case and punctuation. A tea
 
 ## Discovery contract
 
-Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(configId)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
+For one call, `resolveWorkspace(dir)` returns the canonical directory as `root` and a `settingsFor(configId)` operation. The MCP server calls `bindWorkspace(dir)` once at startup and passes that binding to each worker. The worker uses `resolveWorkspace(binding)` to read settings against the original directory identity. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
 
 Call `settingsFor` only when the registration supplies a configuration ID, once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
 
@@ -108,7 +108,7 @@ A reply is identified by its stored sequence number. Spindle reads that row afte
 
 ## CLI lifetime
 
-The [CLI](../../packages/runtime/src/cli/invoke.ts) starts a [worker process](../../packages/runtime/src/platform/invocation-worker.ts) for each call. It ignores the worker's standard streams. A private request ID distinguishes the worker's result from incidental process messages. The worker reads the operator file once. For `invoke` it binds the workspace and runs the selected registration with the operator's routes. For `tools describe` it loads the project and returns the public tool definition without binding a workspace.
+The [CLI](../../packages/runtime/src/cli/invoke.ts) starts a [worker process](../../packages/runtime/src/platform/invocation-worker.ts) for each call. It ignores the worker's standard streams. A private request ID distinguishes the worker's result from incidental process messages. For a single CLI command the worker reads the operator file once. The MCP server reads it once at startup and sends the selected registration and applicable routes to the worker. For `invoke` it binds the workspace and runs the selected registration with the operator's routes. For `tools describe` it loads the project and returns the public tool definition without binding a workspace.
 
 The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
 

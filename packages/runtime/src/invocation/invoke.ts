@@ -10,7 +10,7 @@ import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
-import { messageInput, snapshotObject } from "#runtime/invocation/input.ts"
+import { messageInput, objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
@@ -172,9 +172,7 @@ const runInvocation = Effect.fnUntraced(function* (host: Invocation, payload: Pa
     return failure("timeout")
   }
   if (!payload) {
-    return host.tool.input === "structured"
-      ? failure("invalid_input", "Expected a JSON object up to 1 MiB with safe integers.")
-      : failure("invalid_input")
+    return host.tool.input === "structured" ? failure("invalid_input", objectInputError) : failure("invalid_input")
   }
   const run = Effect.gen(function* () {
     if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {

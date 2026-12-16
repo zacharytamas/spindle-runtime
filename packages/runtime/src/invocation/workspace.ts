@@ -70,11 +70,11 @@ const directory = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, root: 
   if (Option.isNone(info.ino)) {
     return yield* Effect.fail(`Cannot identify workspace ${root}`)
   }
-  return { dev: info.dev, ino: info.ino.value }
+  return { dev: info.dev.toString(), ino: info.ino.value.toString() }
 })
 
 // Bind once per host. Only the selected file's contents are refreshed between calls.
-export const resolveWorkspace = Effect.fnUntraced(function* (dir?: string) {
+export const bindWorkspace = Effect.fnUntraced(function* (dir?: string) {
   if (dir === "") {
     return yield* Effect.fail("Expected a workspace directory")
   }
@@ -82,7 +82,17 @@ export const resolveWorkspace = Effect.fnUntraced(function* (dir?: string) {
   const path = yield* Path.Path
   const requested = path.resolve(dir ?? ".")
   const root = yield* fs.realPath(requested).pipe(Effect.mapError(() => `Cannot resolve workspace ${requested}`))
-  const bound = yield* directory(fs, root)
+  // Decimal identifiers preserve the directory identity through JSON worker IPC.
+  return { root, ...(yield* directory(fs, root)) }
+})
+
+export type WorkspaceBinding = Effect.Success<ReturnType<typeof bindWorkspace>>
+
+export const resolveWorkspace = Effect.fnUntraced(function* (dir?: string | WorkspaceBinding) {
+  const bound = typeof dir === "object" ? dir : yield* bindWorkspace(dir)
+  const { root } = bound
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
   const file = path.join(root, "agents.toml")
   const settingsFor = Effect.fnUntraced(function* (configId: string) {
     const info = yield* fs

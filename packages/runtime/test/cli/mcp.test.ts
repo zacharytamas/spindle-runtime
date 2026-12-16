@@ -1,0 +1,235 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { PlatformLive, processAlive } from "#platform"
+import { spindleWith } from "#runtime/test/cli/chat-process.ts"
+import { linesOf, spindle, until } from "#runtime/test/cli/processes.ts"
+import { project } from "#runtime/test/registry/typegen-fixture.ts"
+
+const fixture = Effect.gen(function* () {
+  const files = yield* project
+  const { at, write, root } = files
+  const env = { SPINDLE_CONFIG: at("operator.toml") }
+  const registration = (name: string) => `[tools.${name}]
+project = ${JSON.stringify(root)}
+agent = "${name}"
+config_id = "example.expert"
+completion = "reply"`
+  yield* write(
+    "operator.toml",
+    `${registration("lookup")}
+input = "structured"
+description = "Lookup"
+
+${registration("ask")}`,
+  )
+  const settings = (format: string) => write("work/agents.toml", `[agents."example.expert"]\nformat = "${format}"`)
+  yield* settings("brief")
+  for (const name of ["ask", "lookup"]) {
+    yield* write(
+      `agents/agents/${name}.ts`,
+      `process.stdout.write("noise")
+process.stderr.write("private diagnostics")
+export default { name:"${name}", toolDescription:"Ask", sideA:{prompt:"${name}"}, sideB:{human:true} }`,
+    )
+    const input = name === "lookup" ? "input: z.strictObject({ workspace: z.string(), limit: z.number() })" : ""
+    yield* write(
+      `agents/prompts/${name}.ts`,
+      `import {z} from "zod"
+export default {
+  name:"${name}", model:"echo", toolDescription:"Prompt", includeChat:true,
+  requiredSchema:z.object({ workspace:z.string(), config:z.object({format:z.string()}), ${input} }),
+  prompt:[{type:"env",property:"config"}]
+}`,
+    )
+  }
+  yield* write(
+    "agents/models/echo.ts",
+    `import {appendFileSync, writeFileSync} from "node:fs"
+export default {name:"echo",model:"echo",provider:()=>({
+  name:"test", specificationVersion:"1",
+  async generate() { throw new Error("stream only") },
+  async stream({messages}) {
+    const task = messages.at(-1).content
+    appendFileSync(${JSON.stringify(at("requests"))},"x")
+    if (task === "block") {
+      writeFileSync(${JSON.stringify(at("blocked"))},String(process.pid))
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000)
+    }
+    const delta = JSON.parse(messages[0].content).format + ":" + task
+    return (async function* () {
+      yield {type:"content-delta",delta}
+      yield {type:"finish",finishReason:"stop",usage:{promptTokens:1,completionTokens:1,totalTokens:2}}
+    })()
+  }
+})}`,
+  )
+  return { ...files, settings, env }
+})
+
+// Drive ordinary JSON-RPC lines so the tests also catch extra stdout and late cancellation replies.
+const session = Effect.fnUntraced(function* (timeout = "30") {
+  const files = yield* fixture
+  const { root, at, env } = files
+  const child = yield* spindleWith(root, ["mcp", "--workspace", at("work"), "--timeout", timeout], env)
+  const send = (method: string, params: unknown, id?: number) =>
+    child.type(`${JSON.stringify({ jsonrpc: "2.0", method, id, params })}\n`)
+  const call = (id: number, name: string, args: unknown) => send("tools/call", { name, arguments: args }, id)
+  const response = (id: number) =>
+    Effect.gen(function* () {
+      const read = () =>
+        linesOf(child.out())
+          .map((line) => JSON.parse(line))
+          .find((row) => row.id === id)
+      yield* until(
+        `response ${id}`,
+        Effect.sync(() => read() !== undefined),
+      )
+      return read()
+    })
+  yield* send(
+    "initialize",
+    { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+    1,
+  )
+  const initialized = yield* response(1)
+  yield* send("notifications/initialized", {})
+  return { ...files, child, send, call, response, initialized }
+})
+
+describe("spindle mcp", () => {
+  it.live(
+    "publishes the CLI schemas, keeps operator bindings and refreshes workspace settings per call",
+    () =>
+      Effect.gen(function* () {
+        const { at, root, env, fs, write, settings, child, initialized, send, response, call } = yield* session()
+        expect(initialized.result).toMatchObject({ capabilities: { tools: {} }, serverInfo: { name: "spindle" } })
+        const cli = yield* spindle(root, ["tools", "describe", "lookup", "--json"], { env })
+        expect(yield* cli.exit).toBe(0)
+        yield* write("operator.toml", "[broken")
+        yield* write("work/agents.toml", "[broken")
+        yield* send("tools/list", {}, 2)
+        expect((yield* response(2)).result.tools).toStrictEqual([
+          {
+            name: "ask",
+            description: "Ask",
+            inputSchema: {
+              type: "object",
+              properties: { message: { type: "string", pattern: "\\S" } },
+              additionalProperties: false,
+              required: ["message"],
+            },
+          },
+          JSON.parse(cli.out.join("")),
+        ])
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+        yield* settings("brief")
+        yield* call(3, "ask", { message: "  question " })
+        expect((yield* response(3)).result).toStrictEqual({ content: [{ type: "text", text: "brief:  question " }] })
+        yield* settings("detailed")
+        const task = { workspace: "caller data", limit: 0 }
+        yield* call(4, "lookup", task)
+        expect((yield* response(4)).result).toStrictEqual({
+          content: [{ type: "text", text: `detailed:${JSON.stringify(task)}` }],
+        })
+        yield* fs.rename(at("work"), at("previous"))
+        yield* settings("replacement")
+        yield* call(5, "ask", { message: "try" })
+        expect((yield* response(5)).result).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining("invalid_config") }],
+        })
+        expect(yield* fs.readFileString(at("requests"))).toBe("xx")
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(child.err()).toBe("")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    35_000,
+  )
+
+  it.live(
+    "fails discovery with the alias when a registration cannot supply a schema",
+    () =>
+      Effect.gen(function* () {
+        const { write, send, response, child } = yield* session()
+        yield* write(
+          "agents/prompts/lookup.ts",
+          'export default {name:"lookup",model:"echo",toolDescription:"Lookup",prompt:"private"}',
+        )
+        yield* send("tools/list", {}, 2)
+        const { error } = yield* response(2)
+        expect(error).toMatchObject({
+          code: -32_603,
+          message: expect.stringContaining("spindle tools describe lookup"),
+        })
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(child.out() + child.err()).not.toContain("private")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "distinguishes unknown tools from screened argument errors and never calls the provider",
+    () =>
+      Effect.gen(function* () {
+        const { at, fs, call, response, child } = yield* session()
+        yield* call(2, "unknown", {})
+        expect((yield* response(2)).error.code).toBe(-32_602)
+        yield* call(3, "lookup", { workspace: "task", limit: "private" })
+        expect((yield* response(3)).result).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining("invalid_input") }],
+        })
+        yield* call(4, "ask", { message: "question", workspace: "private" })
+        expect((yield* response(4)).result.isError).toBe(true)
+        yield* call(5, "ask", { message: "x".repeat(1024 * 1024) })
+        expect((yield* response(5)).result).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining("1 MiB") }],
+        })
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(child.out() + child.err()).not.toContain("private")
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    25_000,
+  )
+
+  for (const stop of ["cancel", "EOF", "deadline"] as const) {
+    it.live(
+      `reaps a synchronously blocked worker on ${stop}`,
+      () =>
+        Effect.gen(function* () {
+          const { at, fs, child, send, response, call } = yield* session(stop === "deadline" ? "5" : "30")
+          yield* call(2, "ask", { message: "block" })
+          yield* until("blocked worker", fs.exists(at("blocked")))
+          const pid = Number(yield* fs.readFileString(at("blocked")))
+          if (stop === "cancel") {
+            yield* call(3, "ask", { message: "parallel" })
+            expect((yield* response(3)).result.content[0].text).toBe("brief:parallel")
+            expect(yield* processAlive(pid)).toBe(true)
+            yield* send("notifications/cancelled", { requestId: 2 })
+            yield* until(
+              "cancelled worker exit",
+              Effect.map(processAlive(pid), (alive) => !alive),
+            )
+            yield* send("ping", {}, 4)
+            expect((yield* response(4)).result).toStrictEqual({})
+          }
+          if (stop === "deadline") {
+            expect((yield* response(2)).result).toMatchObject({
+              isError: true,
+              content: [{ text: expect.stringContaining("timeout") }],
+            })
+          }
+          yield* child.end
+          expect(yield* child.exit).toBe(0)
+          expect(yield* processAlive(pid)).toBe(false)
+          if (stop !== "deadline") {
+            expect(linesOf(child.out()).map((line) => JSON.parse(line).id)).not.toContain(2)
+          }
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      25_000,
+    )
+  }
+})
