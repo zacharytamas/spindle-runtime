@@ -215,6 +215,40 @@ export default defineConfig({
         "no-restricted-globals": "off",
         // #platform resolves to node.ts or bun.ts as the runtime's platform entry point, re-exporting shared.ts.
         "oxc/no-barrel-file": "off",
+        "spindle/no-platform-barrel": "error",
+      },
+    },
+    {
+      files: ["packages/runtime/src/cli/**"],
+      rules: {
+        "spindle/no-heavy-cli-import": "error",
+      },
+    },
+    {
+      files: [
+        "packages/runtime/src/cli/*-handler.ts",
+        "packages/runtime/src/cli/shared.ts",
+        "packages/runtime/src/cli/database.ts",
+        "packages/runtime/src/cli/human-answer.ts",
+        "packages/runtime/src/cli/route-report.ts",
+        "packages/runtime/src/cli/tool-input.ts",
+        "packages/runtime/src/cli/validate-package.ts",
+      ],
+      rules: {
+        "spindle/no-heavy-cli-import": "off",
+      },
+    },
+    {
+      files: ["packages/*/test/**"],
+      rules: {
+        "spindle/no-shared-vi-mock": "error",
+      },
+    },
+    {
+      // Kept in sync with vitest.config.ts's isolate: true project by packages/runtime/test/lint/vitest-isolation.test.ts.
+      files: ["packages/runtime/test/platform.test.ts", "packages/runtime/test/execution/durable-stop.test.ts"],
+      rules: {
+        "spindle/no-shared-vi-mock": "off",
       },
     },
     {

@@ -12,24 +12,33 @@ const Report = Schema.Struct({
   ),
 })
 
-const lint = (sources: readonly string[], folder: string, flags: readonly string[] = []) =>
+interface LintEntry {
+  readonly file: string
+  readonly source: string
+}
+
+const lintEntries = (entries: readonly LintEntry[], flags: readonly string[] = [], rule?: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* path.fromFileUrl(new URL("../../../../", import.meta.url))
     const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-lint-" })
-    const files = sources.map((_, index) => path.join(folder, `probe-${index}.ts`))
     yield* fs.makeDirectory(path.join(scratch, "packages", "runtime"), { recursive: true })
     yield* fs.copy(path.join(root, "packages", "runtime", "lint"), path.join(scratch, "packages", "runtime", "lint"))
     yield* fs.copyFile(path.join(root, "oxlint.config.ts"), path.join(scratch, "oxlint.config.ts"))
     // The config imports the Ultracite presets, which resolve from the repository's node_modules.
     yield* fs.symlink(path.join(root, "node_modules"), path.join(scratch, "node_modules"))
-    yield* fs.makeDirectory(path.join(scratch, folder), { recursive: true })
     yield* Effect.forEach(
-      sources,
-      (source, index) => fs.writeFileString(path.join(scratch, files[index] ?? ""), `${source}\n`),
+      entries,
+      ({ file, source }) =>
+        Effect.gen(function* () {
+          const target = path.join(scratch, file)
+          yield* fs.makeDirectory(path.dirname(target), { recursive: true })
+          yield* fs.writeFileString(target, `${source}\n`)
+        }),
       { concurrency: "unbounded", discard: true },
     )
+    const files = entries.map((entry) => entry.file)
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const output = yield* spawner.string(
       ChildProcess.make(path.join(root, "node_modules", ".bin", "oxlint"), ["--format=json", ...flags, ...files], {
@@ -37,7 +46,9 @@ const lint = (sources: readonly string[], folder: string, flags: readonly string
       }),
     )
     const report = yield* Schema.decodeEffect(Schema.fromJsonString(Report))(output)
-    const findings = report.diagnostics.filter((diagnostic) => diagnostic.code?.startsWith("spindle("))
+    const findings = report.diagnostics.filter((diagnostic) =>
+      rule === undefined ? diagnostic.code?.startsWith("spindle(") : diagnostic.code === `spindle(${rule})`,
+    )
     const flagged = files.filter((file) => findings.some((diagnostic) => diagnostic.filename.endsWith(file)))
     // Each flagged probe as it reads after the run, without the newline written above, so a --fix rewrite shows.
     return yield* Effect.forEach(
@@ -46,6 +57,13 @@ const lint = (sources: readonly string[], folder: string, flags: readonly string
       { concurrency: "unbounded" },
     )
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+
+const lint = (sources: readonly string[], folder: string, flags: readonly string[] = [], rule?: string) =>
+  lintEntries(
+    sources.map((source, index) => ({ file: `${folder}/probe-${index}.ts`, source })),
+    flags,
+    rule,
+  )
 
 describe('ChildProcess.make("node") ban', () => {
   const rejected = ['ChildProcess.make("node", ["--version"])', "ChildProcess.make('node', ['--version'])"]
@@ -157,6 +175,122 @@ describe("object type alias ban", () => {
     Effect.gen(function* () {
       const fix = ["--fix", "--fix-suggestions", "--fix-dangerously"]
       expect(yield* lint(rejected, "packages/runtime/src/probe", fix)).toStrictEqual(rejected)
+    }),
+  )
+})
+
+describe("platform barrel import ban", () => {
+  const rejected = [
+    'import * as Node from "@effect/platform-node"',
+    'import { BunHttpServer } from "@effect/platform-bun"',
+    'import type * as NodeTypes from "@effect/platform-node"',
+    'export * from "@effect/platform-node"',
+    'export { BunHttpServer } from "@effect/platform-bun"',
+    'type T = import("@effect/platform-node").NodeServices',
+    'const load = () => import("@effect/platform-bun")',
+  ]
+  const allowed = [
+    'import * as NodeServices from "@effect/platform-node/NodeServices"',
+    'import * as BunServices from "@effect/platform-bun/BunServices"',
+    'import { realpathSync } from "node:fs"',
+    'const load = () => import("@effect/platform-node/NodeHttpServer")',
+  ]
+
+  it.effect("rejects bare @effect/platform-node and @effect/platform-bun under packages/runtime/src/platform", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(rejected, "packages/runtime/src/platform/probe", [], "no-platform-barrel")).toStrictEqual(
+        rejected,
+      )
+    }),
+  )
+
+  it.effect("allows subpath imports under platform and leaves scripts alone", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(allowed, "packages/runtime/src/platform/probe", [], "no-platform-barrel")).toStrictEqual([])
+      expect(yield* lint(rejected, "packages/runtime/scripts/probe", [], "no-platform-barrel")).toStrictEqual([])
+    }),
+  )
+})
+
+describe("shared worker vi.mock ban", () => {
+  const rejected = [
+    'vi.mock("@effect/sql-sqlite-node", () => ({}))',
+    'vi.doMock("#runtime/store/sqlite.ts", () => ({}))',
+    'vi.unmock("#runtime/store/sqlite.ts")',
+    'vi.doUnmock("#runtime/store/sqlite.ts")',
+    "vi.resetModules()",
+  ]
+  const allowed = [
+    'vi.spyOn(target, "method")',
+    'vi.stubEnv("SPINDLE_GATE_DIR", "gate")',
+    "vi.useFakeTimers()",
+    "const spy = vi.fn()",
+  ]
+
+  it.effect("rejects vi.mock and vi.resetModules in shared test files", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(rejected, "packages/runtime/test/probe", [], "no-shared-vi-mock")).toStrictEqual(rejected)
+      expect(yield* lint(rejected, "packages/conformance/test/probe", [], "no-shared-vi-mock")).toStrictEqual(rejected)
+    }),
+  )
+
+  it.effect("allows spies, env stubs, fake timers, and isolated test files", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(allowed, "packages/runtime/test/probe", [], "no-shared-vi-mock")).toStrictEqual([])
+      expect(
+        yield* lintEntries(
+          rejected.map((source) => ({ file: "packages/runtime/test/platform.test.ts", source })).slice(0, 1),
+          [],
+          "no-shared-vi-mock",
+        ),
+      ).toStrictEqual([])
+    }),
+  )
+})
+
+describe("heavy CLI entry import ban", () => {
+  const rejected = [
+    'import { execute } from "#runtime/cli/run-handler.ts"',
+    'import { commandRegistry } from "#runtime/cli/shared.ts"',
+    'import { openDatabase } from "#runtime/cli/database.ts"',
+    'import { readToolInput } from "#runtime/cli/tool-input.ts"',
+    'import { resolveWorkspace } from "#runtime/invocation/workspace.ts"',
+    'import { loadOperatorConfig } from "#runtime/operator/config.ts"',
+    'import { SqliteLive } from "#runtime/store/sqlite.ts"',
+    'import { validate } from "#runtime/registry/validate.ts"',
+    'import { loadRoutes } from "#runtime/providers/routes.ts"',
+    'import { serve } from "#runtime/server/live.ts"',
+    'import { step } from "#runtime/execution/step.ts"',
+    'export { commandRegistry } from "#runtime/cli/shared.ts"',
+    'export * from "#runtime/store/sqlite.ts"',
+  ]
+  const allowed = [
+    'const load = () => import("#runtime/cli/run-handler.ts")',
+    'import type { Thread } from "#runtime/store/sqlite.ts"',
+    'import { type Thread } from "#runtime/store/sqlite.ts"',
+    'export type { Thread } from "#runtime/store/sqlite.ts"',
+    'import { deliveryFlags } from "#runtime/cli/flags.ts"',
+    'import { MAX_BODY } from "#runtime/server/defaults.ts"',
+    'import { ThreadTerminated } from "#runtime/store/model.ts"',
+    'import { commandEnvironment } from "#runtime/execution/command-environment.ts"',
+  ]
+
+  it.effect("rejects static value imports of heavy runtime modules in CLI command entry files", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(rejected, "packages/runtime/src/cli/probe", [], "no-heavy-cli-import")).toStrictEqual(rejected)
+    }),
+  )
+
+  it.effect("allows dynamic imports, type-only imports, light modules, and *-handler.ts files", () =>
+    Effect.gen(function* () {
+      expect(yield* lint(allowed, "packages/runtime/src/cli/probe", [], "no-heavy-cli-import")).toStrictEqual([])
+      expect(
+        yield* lintEntries(
+          rejected.map((source) => ({ file: "packages/runtime/src/cli/probe-handler.ts", source })).slice(0, 1),
+          [],
+          "no-heavy-cli-import",
+        ),
+      ).toStrictEqual([])
     }),
   )
 })
