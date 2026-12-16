@@ -1,5 +1,6 @@
 import { Context, Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import { ENV_REQUEST_TTL_MS } from "#runtime/server/defaults.ts"
 import { json, nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { external } from "#runtime/store/model.ts"
@@ -19,7 +20,9 @@ import type { CreateChild, NewChild, NewWait } from "#runtime/store/SubagentStor
 // one, and the sweeps that end them. Migration 0023 holds the rows.
 
 // The brief's decision: a request lives 24 hours unless serve --env-request-ttl sets another lifetime, in milliseconds.
-export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", { defaultValue: () => 86_400_000 })
+export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", {
+  defaultValue: () => ENV_REQUEST_TTL_MS,
+})
 
 // One edge of a create's graph: its relationship names from the creating parent, the side that declares the last one,
 // the qualified agent it creates, and the names it transfers.

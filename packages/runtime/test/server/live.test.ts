@@ -533,3 +533,44 @@ describe("response deadline", () => {
     30_000,
   )
 })
+
+describe("graceful shutdown with idle keep-alive and in-flight stream", () => {
+  it.live(
+    "keeps an in-flight stream alive past shutdown and exits quickly once it drains despite idle keep-alive sockets",
+    () =>
+      Effect.gen(function* () {
+        const files = yield* setup
+        const id = yield* seed(files)
+        const server = yield* listen(files)
+        yield* Effect.addFinalizer(() => Effect.ignore(touch(files.at("release"))))
+        const stream = yield* server.call(id, "deadline")
+        const reader = stream.body?.getReader()
+        expect.assert(reader)
+        const first = yield* Effect.promise(() => reader.read())
+        expect(stream.status).toBe(200)
+        expect(first.done).toBe(false)
+        expect(new TextDecoder().decode(first.value)).toBe("A")
+        const ok = yield* server.call(id, "public")
+        expect([ok.status, yield* json(ok)]).toStrictEqual([200, anonymous])
+        yield* server.cli.signal("SIGTERM")
+        yield* Effect.sleep("150 millis")
+        expect(yield* exists(files.at("aborted"))).toBe(false)
+        const started = performance.now()
+        yield* touch(files.at("release"))
+        let remainder = ""
+        const decoder = new TextDecoder()
+        for (;;) {
+          const chunk = yield* Effect.promise(() => reader.read())
+          if (chunk.done) {
+            remainder += decoder.decode()
+            break
+          }
+          remainder += decoder.decode(chunk.value, { stream: true })
+        }
+        expect(remainder).toBe("B")
+        expect(yield* server.cli.exit, server.cli.err.join("\n")).toBe(0)
+        expect(performance.now() - started).toBeLessThan(2000)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+})

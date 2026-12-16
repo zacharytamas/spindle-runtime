@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { deliveryFlags, loadTimeoutFlag, secondsFlag } from "#runtime/cli/flags.ts"
+import { ENDPOINT_TIMEOUT_MS, ENV_REQUEST_TTL_MS, MAX_BODY, MAX_STREAMS } from "#runtime/server/defaults.ts"
 
 const serveFlags = {
   db: Flag.String("db").pipe(Flag.withDescription("The SQLite database file to serve")),
@@ -26,7 +27,7 @@ const serveFlags = {
       () => "--max-body takes a number of bytes of 0 or more",
     ),
     Flag.withDescription("The largest request body in bytes. The default is 16 MiB."),
-    Flag.withDefault(16 * 1024 * 1024),
+    Flag.withDefault(MAX_BODY),
   ),
   // Client API design note rule 29: open and pending streams, a positive whole number.
   maxStreams: Flag.Int("max-streams").pipe(
@@ -35,18 +36,18 @@ const serveFlags = {
       () => "--max-streams takes a whole number of streams of 1 or more",
     ),
     Flag.withDescription("The most WebSocket streams open at once, pending handshakes included. The default is 1024."),
-    Flag.withDefault(1024),
+    Flag.withDefault(MAX_STREAMS),
   ),
   // M4-3b fix rounds 2 and 3: the deadline is whole milliseconds, at least one and few enough to count exactly, as every
   // duration flag is.
   endpointTimeout: secondsFlag("endpoint-timeout").pipe(
     Flag.withDescription("Seconds a request may take, its body included. The default is 30."),
-    Flag.withDefault(30),
+    Flag.withDefault(ENDPOINT_TIMEOUT_MS / 1000),
   ),
   // Server design note rule 44: how long a refused create's bootstrap request stands, in seconds.
   envRequestTtl: secondsFlag("env-request-ttl").pipe(
     Flag.withDescription("Seconds a variable request from a refused subagent create stays open. The default is 86400."),
-    Flag.withDefault(86_400),
+    Flag.withDefault(ENV_REQUEST_TTL_MS / 1000),
   ),
   hookTimeout: deliveryFlags.hookTimeout,
   loadTimeout: loadTimeoutFlag,
