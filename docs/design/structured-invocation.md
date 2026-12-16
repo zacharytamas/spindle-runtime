@@ -1,6 +1,6 @@
 # Structured input for registered agents
 
-**Implementation status.** The runtime supports both message and structured input for [internal discovery](../../packages/runtime/src/invocation/describe.ts) and [invocation](workspace-settings.md#invoking-a-registered-agent). The CLI still accepts only messages and refuses structured registrations. The JSON CLI flags and MCP adapter below are proposed.
+**Implementation status.** The runtime supports both message and structured input for [internal discovery](../../packages/runtime/src/invocation/describe.ts) and [invocation](workspace-settings.md#invoking-a-registered-agent). The [CLI](../../README.md#invoke-a-registered-agent) exposes both operations. The MCP adapter is still proposed.
 
 ## What the caller sees
 
@@ -14,7 +14,7 @@ An API expert can ask the caller for a package, a question and an optional prefe
 }
 ```
 
-The proposed CLI would take the same object inline or read it from stdin.
+The CLI takes the same object inline or reads it from stdin.
 
 ```sh
 spindle invoke ask_package --input '{"package":"effect","question":"How do I define a service?","include_examples":false}'
@@ -97,7 +97,7 @@ The object in `ThreadState.arguments.input` is the source for tools and hooks. A
 
 The internal `describeTool(alias, registration)` operation returns `{ name, description, inputSchema }`. It uses the operator description first, then the agent's `toolDescription`, and requires nonblank text for publication. It loads trusted project code and resolves the same target as root creation. It stops before the Client API checks which agents accept empty arguments, so discovery never needs to try a sample input. It reads no workspace settings, creates no threads and requests no inference.
 
-The proposed `spindle tools describe <alias> --json` and later MCP discovery should run this operation in an isolated worker under a deadline. Keep `spindle tools list` a data-only alias list.
+`spindle tools describe <alias> --json` runs this operation in an isolated worker under a deadline and prints the object directly on success. Failures use the invocation error envelope and exit 1. `spindle tools list` reads only the operator file.
 
 For message mode, publish the existing closed object with one required nonblank string. For structured mode, project **only** the declared `input` subtree. The expert publishes this `inputSchema`.
 
@@ -123,7 +123,7 @@ Start with a conservative subset of the pinned package's `ToolArgs`.
 
 ## Transport and failures
 
-The proposed CLI will accept exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }` on message registrations only. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
+The CLI accepts exactly one of `-m/--message` and `--input`. The former is shorthand for the payload `{ message: value }` on message registrations only. The latter reads one UTF-8 JSON object inline or from stdin with `-`. Never guess from a leading brace or interpret a value as a file path. Thus `-m '{"x":1}'` still sends literal text to a message tool. `--json` continues to select **output** only.
 
 Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the compact object passed to the worker. Bound stdin while reading. Charge reading, startup, loading, execution and cleanup to the same deadline. Preserve cancellation while waiting for EOF. Leave existing message limits unchanged. A future MCP host passes the decoded object through the same snapshot and compact-size check.
 
@@ -139,6 +139,6 @@ Carry the source of a validation failure through [argument validation](../../pac
 
 1. **Registration and discovery (implemented).** Discovery projects the public schema and excludes workspace settings. It rejects unsupported declarations without probing default factories or refinements.
 2. **Invocation (implemented).** The runtime binds the snapshot and classifies validation failures. [Invocation tests](../../packages/runtime/test/invocation/invoke.test.ts) exercise both modes with and without `config_id`. [Root tests](../../packages/runtime/test/invocation/root.test.ts) check that validation failures leave no threads, hooks or inference calls.
-3. **CLI and worker.** Carry a separate payload through IPC. Add `--input`, stdin and `tools describe`. Compare the same fixture across CLI, shared invocation and discovery on Node and Bun. Include cancellation during stdin, byte limits, noisy definitions and a changed schema between discovery and invocation.
+3. **CLI and worker (implemented).** The worker receives the payload separately from the alias, workspace and request ID. [CLI tests](../../packages/runtime/test/cli/invoke.test.ts) cover inline and piped JSON, open pipes, byte limits, noisy definitions and a changed schema between discovery and invocation.
 
 Only then wire the description and call operations into MCP. The adapter should own protocol translation and connection lifetime. It should have no independent argument mapping, validation policy or result selection.

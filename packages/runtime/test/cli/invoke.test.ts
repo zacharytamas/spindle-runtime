@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
+import { spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { processGroup, spindle, until } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
@@ -19,19 +20,22 @@ completion = "reply"
 project = ${JSON.stringify(root)}
 agent = "expert"
 input = "structured"
+description = "Ask a question"
+completion = "reply"
+config_id = "example.expert"
 
 [tools.finish]
 project = ${JSON.stringify(root)}
 agent = "expert"
 config_id = "example.expert"`,
   )
-  const run = (...args: string[]) =>
-    spindle(root, ["invoke", ...args], {
-      cwd: at("work"),
-      env: { SPINDLE_CONFIG: at("operator.toml") },
-    })
+  const env = { SPINDLE_CONFIG: at("operator.toml") }
+  const command = (...args: string[]) => spindle(root, args, { cwd: at("work"), env })
+  const run = (...args: string[]) => command("invoke", ...args)
+  const pipe = (...args: string[]) =>
+    spindleWith(root, ["invoke", "structured", "--input", "-", "--json", "--workspace", at("work"), ...args], env)
   yield* write("work/agents.toml", '[agents."example.expert"]\nformat = "brief"')
-  return { ...fixture, run }
+  return { ...fixture, run, command, pipe }
 })
 
 const expert = Effect.gen(function* () {
@@ -92,6 +96,18 @@ export default { description: "Finish", args: z.object({ text: z.string() }),
   return fixture
 })
 
+const structuredPrompt = (type: string) => `import { z } from "zod"
+export default {
+  name: "ask", model: "echo", toolDescription: "Ask", includeChat: true,
+  requiredSchema: z.object({
+    workspace: z.string(), config: z.object({ format: z.string() }),
+    input: z.strictObject({message: z.${type}(), workspace: z.string(), id: z.number()})
+  }),
+  prompt: [{ type: "env", property: "config" }]
+}`
+
+const payload = JSON.stringify({ message: "café", workspace: "not-a-directory", id: 0 })
+
 describe("spindle invoke", () => {
   it.live(
     "isolates noisy projects, selects the workspace and prints only the registered answer",
@@ -121,10 +137,138 @@ describe("spindle invoke", () => {
         const { at, fs, run } = yield* expert
         const structured = yield* run("structured", "-m", "test", "--json")
         expect(yield* structured.exit).toBe(1)
-        expect(JSON.parse(structured.out.join("\n"))).toMatchObject({ ok: false, code: "invalid_config" })
+        expect(JSON.parse(structured.out.join("\n"))).toMatchObject({ ok: false, code: "invalid_input" })
         expect(yield* fs.exists(at("pid"))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     15_000,
+  )
+
+  it.live(
+    "describes only public fields without workspace settings or inference and reloads on invocation",
+    () =>
+      Effect.gen(function* () {
+        const { at, command, fs, run, write } = yield* expert
+        yield* write("agents/prompts/ask.ts", structuredPrompt("string"))
+        yield* write("work/agents.toml", "[broken")
+        const schema = yield* command("tools", "describe", "structured", "--json")
+        expect(yield* schema.exit, schema.out.join("")).toBe(0)
+        expect(schema.err).toStrictEqual([])
+        expect(JSON.parse(schema.out.join(""))).toStrictEqual({
+          name: "structured",
+          description: "Ask a question",
+          inputSchema: {
+            type: "object",
+            properties: { message: { type: "string" }, workspace: { type: "string" }, id: { type: "number" } },
+            required: ["message", "workspace", "id"],
+            additionalProperties: false,
+          },
+        })
+        expect(yield* processAlive(Number(yield* fs.readFileString(at("pid"))))).toBe(false)
+        yield* write("work/agents.toml", '[agents."example.expert"]\nformat = "brief"')
+        yield* write("agents/prompts/ask.ts", structuredPrompt("boolean"))
+        const stale = yield* run("structured", "--input", payload, "--json")
+        expect(yield* stale.exit).toBe(1)
+        expect(JSON.parse(stale.out.join(""))).toMatchObject({ ok: false, code: "invalid_input" })
+        expect(stale.out.join("")).not.toContain("café")
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "returns a screened JSON error when a tool cannot publish its schema",
+    () =>
+      Effect.gen(function* () {
+        const { command, fs, at } = yield* expert
+        // The registration selects structured input but this prompt only declares workspace fields.
+        const child = yield* command("tools", "describe", "structured", "--json")
+        expect(yield* child.exit).toBe(1)
+        expect(child.err).toStrictEqual([])
+        expect(JSON.parse(child.out.join(""))).toMatchObject({
+          ok: false,
+          code: "invalid_config",
+          message: expect.stringContaining("requiredSchema"),
+        })
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    15_000,
+  )
+
+  it.live(
+    "keeps caller fields inside the object for inline JSON and a full 1 MiB stdin document",
+    () =>
+      Effect.gen(function* () {
+        const { pipe, run, write } = yield* expert
+        yield* write("agents/prompts/ask.ts", structuredPrompt("string"))
+        const inline = yield* run("structured", "--input", payload, "--json")
+        expect(yield* inline.exit, inline.out.join("")).toBe(0)
+        expect(JSON.parse(inline.out.join(""))).toStrictEqual({ ok: true, text: `brief:${payload}` })
+        const child = yield* pipe()
+        yield* child.type(payload + " ".repeat(1024 * 1024 - new TextEncoder().encode(payload).length))
+        yield* child.end
+        expect(yield* child.exit, child.err()).toBe(0)
+        expect(child.out().trim()).toBe(inline.out.join(""))
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "keeps -m literal and accepts a message object through --input",
+    () =>
+      Effect.gen(function* () {
+        const { run } = yield* expert
+        const value = '{"message":"plain"}'
+        const literal = yield* run("ask", "-m", value)
+        expect(yield* literal.exit).toBe(0)
+        expect(literal.out).toStrictEqual([`brief:${value}`])
+        const decoded = yield* run("ask", "--input", value)
+        expect(yield* decoded.exit).toBe(0)
+        expect(decoded.out).toStrictEqual(["brief:plain"])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "rejects ambiguous or malformed input before loading definitions",
+    () =>
+      Effect.gen(function* () {
+        const { at, fs, run } = yield* expert
+        for (const flags of [
+          [],
+          ["--input", "-", "-m", "test"],
+          ["--input", "[]"],
+          ["--input", "private"],
+          ["--input", '{"id":9007199254740992}'],
+        ]) {
+          const child = yield* run("ask", "--json", ...flags)
+          expect(yield* child.exit).toBe(1)
+          expect(JSON.parse(child.out.join(""))).toMatchObject({ ok: false, code: "invalid_input" })
+          expect(child.out.join("") + child.err.join("")).not.toContain("private")
+        }
+        expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "stops reading an open pipe at the byte limit or deadline",
+    () =>
+      Effect.gen(function* () {
+        const { pipe, at, fs } = yield* expert
+        const oversized = yield* pipe()
+        yield* oversized.type(`${" ".repeat(1024 * 1024)}{`)
+        expect(yield* oversized.exit).toBe(1)
+        expect(JSON.parse(oversized.out())).toMatchObject({
+          ok: false,
+          code: "invalid_input",
+          message: expect.stringContaining("1 MiB"),
+        })
+        const pending = yield* pipe("--timeout", "0.1")
+        expect(yield* pending.exit).toBe(1)
+        expect(JSON.parse(pending.out())).toMatchObject({ ok: false, code: "timeout" })
+        expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   it.live(

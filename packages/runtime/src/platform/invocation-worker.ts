@@ -2,6 +2,7 @@ import { Clock, ConfigProvider, Effect } from "effect"
 import { PlatformLive } from "#platform"
 import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
 import { sanitize } from "#runtime/execution/redact.ts"
+import { describeTool } from "#runtime/invocation/describe.ts"
 import { invoke } from "#runtime/invocation/invoke.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
@@ -14,21 +15,24 @@ const request = Effect.callback<WorkerRequest>((resume) => {
   process.send?.("ready")
 })
 
-const run = Effect.fnUntraced(function* ({ alias, workspace: dir, message, remaining }: WorkerRequest) {
+const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
+  const { alias, remaining } = operation
   const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(remaining)
   const { tools, routes } = yield* loadOperatorConfig
   const tool = tools.get(alias)
   if (!tool) {
     return failure("invalid_config", "Unknown agent tool. Run spindle tools list to see registered aliases.")
   }
-  // The current worker receives only -m. Even a structured tool with a "message" field needs explicit JSON input.
-  if (tool.input === "structured") {
-    return failure("invalid_config", "Structured invocation is not supported by this CLI yet.")
+  if (operation.kind === "describe") {
+    return yield* describeTool(alias, tool)
   }
-  const workspace = yield* resolveWorkspace(dir)
+  if (operation.kind === "message" && tool.input === "structured") {
+    return failure("invalid_input", "Use --input with a JSON object for a structured tool.")
+  }
+  const workspace = yield* resolveWorkspace(operation.workspace)
   return yield* invoke(
     { alias, tool, workspace, registry: Registry.layer(tool.project, routes), deadline },
-    { message },
+    operation.payload,
   )
 })
 

@@ -1,20 +1,23 @@
 import { fork } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { Clock, Effect, Option, Predicate } from "effect"
-import { beforeDeadline } from "#runtime/execution/deadline.ts"
-import { failure, invocationResult } from "#runtime/invocation/result.ts"
-import type { InvocationResult } from "#runtime/invocation/result.ts"
+import { Clock, Effect, Predicate } from "effect"
+import { descriptionResult, failure, invocationResult } from "#runtime/invocation/result.ts"
+import type { DescriptionResult, InvocationResult } from "#runtime/invocation/result.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
 
 const entry = fileURLToPath(import.meta.resolve("#runtime/platform/invocation-worker.ts"))
 const execArgv = entry.endsWith(".ts") ? ["--conditions=spindle-source"] : process.execArgv
 
-interface Request {
-  readonly alias: string
-  readonly workspace: string
-  readonly message: string
-}
+type Request =
+  | { readonly kind: "describe"; readonly alias: string }
+  | {
+      readonly kind: "message" | "input"
+      readonly alias: string
+      readonly workspace: string
+      readonly payload: JsonObject
+    }
 
-export interface WorkerRequest extends Request {
+export type WorkerRequest = Request & {
   readonly id: string
   readonly remaining: string
 }
@@ -23,7 +26,7 @@ export interface WorkerRequest extends Request {
 const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
   const id = crypto.randomUUID()
   const closed = Promise.withResolvers<undefined>()
-  const answer = Promise.withResolvers<InvocationResult>()
+  const answer = Promise.withResolvers<InvocationResult | DescriptionResult>()
   const lost = () => answer.resolve(failure("failed"))
   // Keep terminal signals in the parent. A worker exiting first would turn Ctrl-C into a lost reply.
   const child = fork(entry, [], { execArgv, stdio: "ignore", detached: process.platform !== "win32" })
@@ -47,15 +50,17 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
     }
     // A library loaded by the agent can also use process.send. Only accept our worker's own reply.
     if (Predicate.isObject(value) && value.id === id) {
-      const parsed = invocationResult.safeParse(value.result)
+      const schema = request.kind === "describe" ? descriptionResult : invocationResult
+      const parsed = schema.safeParse(value.result)
       answer.resolve(parsed.success ? parsed.data : failure("failed"))
     }
   })
   return { child, closed, answer }
 }
 
-export const invokeInWorker = (request: Request, deadline: bigint) => {
-  const worker = Effect.acquireUseRelease(
+// The CLI owns the deadline across input, startup and cleanup.
+export const invokeInWorker = (request: Request, deadline: bigint) =>
+  Effect.acquireUseRelease(
     Effect.map(Clock.Clock, (clock) => start(request, deadline, clock)),
     ({ answer }) => Effect.promise(() => answer.promise),
     // Even a successful agent can leave timers behind. Reap the worker before publishing any result.
@@ -65,7 +70,3 @@ export const invokeInWorker = (request: Request, deadline: bigint) => {
         return closed.promise
       }),
   ).pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
-  return Effect.map(beforeDeadline(worker, deadline), (result) =>
-    Option.isSome(result) ? result.value : failure("timeout"),
-  )
-}

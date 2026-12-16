@@ -12,14 +12,22 @@ const messages = {
 
 type Code = keyof typeof messages
 
+const failed = z.strictObject({
+  ok: z.literal(false),
+  code: z.custom<Code>((code) => typeof code === "string" && Object.hasOwn(messages, code)),
+  message: z.string(),
+})
+
+export const descriptionResult = z.union([
+  z.strictObject({ name: z.string(), description: z.string(), inputSchema: z.record(z.string(), z.unknown()) }),
+  failed,
+])
+
 export const invocationResult = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), text: z.string() }),
-  z.strictObject({
-    ok: z.literal(false),
-    code: z.custom<Code>((code) => typeof code === "string" && Object.hasOwn(messages, code)),
-    message: z.string(),
-  }),
+  failed,
 ])
+export type DescriptionResult = z.infer<typeof descriptionResult>
 export type InvocationResult = z.infer<typeof invocationResult>
 
 export const failure = (code: Code, message = messages[code]) => ({ ok: false as const, code, message })

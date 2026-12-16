@@ -119,10 +119,12 @@ Run `spindle tools list` to print the registered aliases in sorted order, one pe
 - Each alias is unique and case-sensitive. Start with an ASCII letter, digit or underscore. Later characters can also include hyphens and dots. Quote an alias containing dots, as in `[tools."api.lookup"]`.
 - Each registration requires `project`, the absolute path to the agent project, and `agent`, the nonblank name of the target inside it. Write your home directory in full in place of `~`.
 - `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
-- `input` defaults to `"message"`. Keep this mode for `spindle invoke`. The runtime can [discover and invoke structured tools](docs/design/structured-invocation.md#one-call-through-the-runtime) internally with `input = "structured"`. The CLI can list these aliases. It returns `invalid_config` if you try to call one with `-m`.
+- `input` defaults to `"message"`. Set `input = "structured"` for an agent whose side A prompt declares a [public input object](docs/design/structured-invocation.md#what-the-author-and-operator-choose).
 - `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default) or `reply` for a final assistant reply.
 
-Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you invoke its tool. Older versions that only understand provider routes reject the `tools` table.
+Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you describe or invoke its tool. Older versions that only understand provider routes reject the `tools` table.
+
+Run `spindle tools describe ask_package --json` to see the alias, description and JSON Schema as `{ name, description, inputSchema }`. Spindle loads the trusted project in a worker and uses the registered description or the agent's `toolDescription`. Discovery needs a nonblank description. It skips workspace settings and makes no model call. A failed lookup exits 1 and uses the same JSON error format as `invoke`.
 
 ## Invoke a registered agent
 
@@ -132,6 +134,17 @@ Run the installed agent from the current directory or select another workspace e
 spindle invoke ask_package -m "How do I define a service?"
 spindle invoke ask_package --workspace /work/tutorial -m "How do I define a service?" --json
 ```
+
+Use exactly one of `-m` (or `--message`) and `--input`. Message tools accept literal text with `-m`, even if it looks like JSON. You can also pass `--input '{"message":"How do I define a service?"}'`.
+
+For the [structured version of this agent](docs/design/structured-invocation.md#what-the-author-and-operator-choose), set `input = "structured"` in the registration. Pass the object described by `inputSchema` directly with `--input`. Use `-` to read through the end of stdin.
+
+```sh
+spindle invoke ask_package --input '{"package":"effect","question":"How do I define a service?"}'
+spindle invoke ask_package --input - --json < question.json
+```
+
+Both the UTF-8 document and its compact JSON must fit in 1 MiB. Use strings for integers outside the safe JavaScript range. **Every field can reach the model.** Keep credentials out of the input. Spindle checks the current agent definition on each call.
 
 For an agent that accepts a `format` setting, commit an `agents.toml` like this in the workspace root.
 
@@ -144,9 +157,9 @@ The quoted ID must match the registration's `config_id`. Spindle reads only that
 
 Each call starts fresh. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
 
-On success the command writes the answer to stdout and exits 0. On invocation failure it writes a diagnostic to stderr and exits 1. With `--json`, stdout contains one object in either case, such as `{"ok":true,"text":"…"}` or `{"ok":false,"code":"no_result","message":"The agent stopped without the requested result."}`. See [all failure codes](docs/design/workspace-settings.md#invoking-a-registered-agent).
+On success the command writes the answer to stdout and exits 0. On invocation failure it writes a diagnostic to stderr and exits 1. With `--json`, stdout contains one object in either case, such as `{"ok":true,"text":"…"}` or `{"ok":false,"code":"no_result","message":"The agent stopped without the requested result."}`. See [all failure codes](docs/design/workspace-settings.md#invoking-a-registered-agent). Command syntax errors such as a flag missing its value still print CLI usage.
 
-Use `--timeout SECONDS` to change the 300-second limit, including worker startup and loading. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
+Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 300-second limit. It includes reading stdin, worker startup, loading, execution and cleanup. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
 
 ## CLI reference
 
@@ -166,7 +179,8 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `key add`, `key revoke` | Manage server API keys by name. |
 | `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner, or shared library. |
 | `tools list` | List registered agent tool aliases without loading their projects. |
-| `invoke <alias> -m <message>` | [Run a registered agent](#invoke-a-registered-agent) once. Accepts `--workspace`, `--timeout` and `--json`. |
+| `tools describe <alias>` | Load a registered project and show its public input schema. Accepts `--timeout` and `--json`. |
+| `invoke <alias>` | [Run a registered agent](#invoke-a-registered-agent) once with `-m <message>`, `--input <json>` or `--input -`. Accepts `--workspace`, `--timeout` and `--json`. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 
 ### Check an agent package before publication
