@@ -26,6 +26,7 @@ jobs:
             exit 0
           fi
           # Skip PRs that only change Markdown or docs. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
+          # Docs site pages stay in because a bad frontmatter field fails the site build.
           # Run `pnpm ignored` on a PR that adds a decision log or a review dump.
           git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
           run=false
@@ -35,7 +36,7 @@ jobs:
                 run=true
                 break
                 ;;
-              packages/runtime/README.md|.changeset/*.md)
+              packages/runtime/README.md|.changeset/*.md|packages/web/*)
                 run=true
                 break
                 ;;
