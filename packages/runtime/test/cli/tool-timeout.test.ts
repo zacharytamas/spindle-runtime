@@ -30,13 +30,18 @@ it.live(
         // M4-3b fix round 3: a limit that rounds below 1 ms would end every call before its code ran.
         { cmd: ["run", "assistant", "-m", "go"], limits: ["0.0004"], issue: /from 0\.001 to/u },
       ]
-      for (const { cmd, limits, issue } of cases) {
-        const child = yield* spindle(gate, [...cmd, ...flags, ...limits.flatMap((v) => ["--tool-timeout", v])])
-        expect(yield* child.exit).toBe(1)
-        expect(child.out).toStrictEqual([])
-        expect(child.err).toStrictEqual([expect.stringMatching(/^spindle: --tool-timeout /u)])
-        expect(child.err[0]).toMatch(issue)
-      }
+      yield* Effect.forEach(
+        cases,
+        ({ cmd, limits, issue }) =>
+          Effect.gen(function* () {
+            const child = yield* spindle(gate, [...cmd, ...flags, ...limits.flatMap((v) => ["--tool-timeout", v])])
+            expect(yield* child.exit).toBe(1)
+            expect(child.out).toStrictEqual([])
+            expect(child.err).toStrictEqual([expect.stringMatching(/^spindle: --tool-timeout /u)])
+            expect(child.err[0]).toMatch(issue)
+          }).pipe(Effect.scoped),
+        { concurrency: 4, discard: true },
+      )
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   60_000,
 )
@@ -48,8 +53,7 @@ it.live(
   "refuses invalid tool limits and an unreadable script before it creates or binds a database",
   () =>
     Effect.gen(function* () {
-      const { gate, db, at } = yield* setup
-      const flags = [...project, "--db", db]
+      const { gate, at } = yield* setup
       const cases = [
         { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "0"], issue: /from 0\.001 to/u },
         { cmd: ["run", "assistant", "-m", "go"], more: ["--tool-timeout", "hold=-1"], issue: /from 0\.001 to/u },
@@ -71,11 +75,17 @@ it.live(
           issue: /cannot read the script/u,
         },
       ]
-      for (const { cmd, more, issue } of cases) {
-        const child = yield* spindle(gate, [...cmd, ...flags, ...more])
-        expect([cmd[0], more, yield* child.exit, yield* exists(db)]).toStrictEqual([cmd[0], more, 1, false])
-        expect(child.err.join("\n")).toMatch(issue)
-      }
+      yield* Effect.forEach(
+        cases.entries(),
+        ([index, { cmd, more, issue }]) =>
+          Effect.gen(function* () {
+            const caseDb = at(`case-${index}.db`)
+            const child = yield* spindle(gate, [...cmd, ...project, "--db", caseDb, ...more])
+            expect([cmd[0], more, yield* child.exit, yield* exists(caseDb)]).toStrictEqual([cmd[0], more, 1, false])
+            expect(child.err.join("\n")).toMatch(issue)
+          }).pipe(Effect.scoped),
+        { concurrency: 4, discard: true },
+      )
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   60_000,
 )
