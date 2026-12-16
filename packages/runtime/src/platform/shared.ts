@@ -19,6 +19,7 @@ export {
 } from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
+export { invokeInWorker } from "#runtime/platform/invocation-host.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
 export { readRegularFile } from "#runtime/platform/regular-file.ts"
 export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"

@@ -1,0 +1,45 @@
+import { Clock, ConfigProvider, Effect } from "effect"
+import { PlatformLive } from "#platform"
+import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
+import { sanitize } from "#runtime/execution/redact.ts"
+import { invoke } from "#runtime/invocation/invoke.ts"
+import { failure } from "#runtime/invocation/result.ts"
+import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import { loadOperatorConfig } from "#runtime/operator/config.ts"
+import type { WorkerRequest } from "#runtime/platform/invocation-host.ts"
+import { Registry } from "#runtime/registry/Registry.ts"
+
+const request = Effect.callback<WorkerRequest>((resume) => {
+  process.once("message", (value: WorkerRequest) => resume(Effect.succeed(value)))
+  process.send?.("ready")
+})
+
+const run = Effect.fnUntraced(function* ({ alias, workspace: dir, message, remaining }: WorkerRequest) {
+  const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(remaining)
+  const { tools, routes } = yield* loadOperatorConfig
+  const tool = tools.get(alias)
+  if (!tool) {
+    return failure("invalid_config", "Unknown agent tool. Run spindle tools list to see registered aliases.")
+  }
+  const workspace = yield* resolveWorkspace(dir)
+  return yield* invoke(
+    { alias, tool, workspace, registry: Registry.layer(tool.project, routes), deadline },
+    { message },
+  )
+})
+
+// The parent owns the worker through receipt of the reply. Exit if the parent disappears.
+process.once("disconnect", () => process.exit(1))
+const call = await Effect.runPromise(request)
+const result = await Effect.runPromise(
+  run(call).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        failure("invalid_config", sanitize(typeof error === "string" ? error : error.message).slice(0, 512)),
+      ),
+    ),
+    Effect.provide([PlatformLive, ConfigProvider.layer(commandEnvironment)]),
+    Effect.catchCause(() => Effect.succeed(failure("failed"))),
+  ),
+)
+process.send?.({ id: call.id, result })

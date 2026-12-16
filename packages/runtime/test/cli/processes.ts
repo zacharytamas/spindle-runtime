@@ -135,6 +135,9 @@ export const printed = (what: string, text: () => string, line: string | RegExp)
     Effect.sync(() => linesOf(text()).some((found) => (typeof line === "string" ? found === line : line.test(found)))),
   )
 
+export const processGroup = (pid: number) =>
+  Effect.map(command("ps", ["-o", "pgid=", "-p", String(pid)]), (lines) => Number(lines.join("").trim()))
+
 const processState = (pid: number) =>
   Effect.map(command("ps", ["-o", "stat=", "-p", String(pid)]), (lines) => lines.join("").trim())
 

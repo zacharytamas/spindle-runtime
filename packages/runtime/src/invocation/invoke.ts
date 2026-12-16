@@ -11,6 +11,8 @@ import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { failure } from "#runtime/invocation/result.ts"
+import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
 import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
@@ -20,23 +22,6 @@ import { RunStore } from "#runtime/store/RunStore.ts"
 import { layer as stores } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
-
-const messages = {
-  invalid_input: "Expected only a nonblank message string.",
-  invalid_config: "Cannot load the registered agent or its settings.",
-  needs_input: "The agent needs human input.",
-  no_result: "The agent stopped without the requested result.",
-  failed: "The invocation failed.",
-  cancelled: "The invocation was cancelled.",
-  timeout: "The invocation exceeded its deadline.",
-}
-
-type Code = keyof typeof messages
-type InvocationResult =
-  | { readonly ok: true; readonly text: string }
-  | { readonly ok: false; readonly code: Code; readonly message: string }
-
-const failure = (code: Code, message = messages[code]) => ({ ok: false as const, code, message })
 
 // The host selects all of these before accepting input. Loading the registry layer is part of the deadline.
 interface Invocation {
