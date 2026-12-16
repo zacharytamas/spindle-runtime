@@ -20,10 +20,22 @@ export {
 } from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
-export { describeInWorker, invokeInWorker } from "#runtime/platform/invocation-host.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
 export { readRegularFile } from "#runtime/platform/regular-file.ts"
 export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"
+
+// Keep invocation worker IPC and Zod out of other commands and their workers.
+export const describeInWorker: Platform["describeInWorker"] = (registration, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runDescribeWorker(registration, deadline),
+  )
+
+export const invokeInWorker: Platform["invokeInWorker"] = (invocation, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runInvokeWorker(invocation, deadline),
+  )
 
 // Keep the MCP SDK out of other commands and their workers.
 export const serveMcp: Platform["serveMcp"] = (options) =>

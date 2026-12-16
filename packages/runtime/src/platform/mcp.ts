@@ -14,7 +14,7 @@ import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
-import { describeInWorker, invokeInWorker } from "#runtime/platform/invocation-host.ts"
+import { runDescribeWorker, runInvokeWorker } from "#runtime/platform/invocation-host.ts"
 import type { Routes } from "#runtime/providers/routes.ts"
 
 interface Options {
@@ -84,7 +84,7 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
       Effect.forEach(
         tools,
         ([alias, tool]) =>
-          Effect.map(slots.withPermits(1)(describeInWorker({ alias, tool }, deadline)), (result) => ({
+          Effect.map(slots.withPermits(1)(runDescribeWorker({ alias, tool }, deadline)), (result) => ({
             alias,
             result,
           })),
@@ -121,7 +121,7 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
             return Effect.succeed(failure("invalid_input", objectInputError))
           }
           return slots.withPermits(1)(
-            invokeInWorker(
+            runInvokeWorker(
               { alias: params.name, tool, workspace, payload: snapshot.input, routes: routeEntries },
               deadline,
             ),
