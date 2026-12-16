@@ -2,7 +2,6 @@ import { Effect, FileSystem, Option, Path } from "effect"
 import { parse, TomlError } from "smol-toml"
 import { readRegularFile } from "#platform"
 import { isTable, unknownField } from "#runtime/operator/table.ts"
-import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
 const TOP_FIELDS: ReadonlySet<string> = new Set(["agents"])
@@ -85,10 +84,7 @@ export const resolveWorkspace = Effect.fnUntraced(function* (dir?: string) {
   const root = yield* fs.realPath(requested).pipe(Effect.mapError(() => `Cannot resolve workspace ${requested}`))
   const bound = yield* directory(fs, root)
   const file = path.join(root, "agents.toml")
-  const settingsFor = Effect.fnUntraced(function* ({ configId }: Pick<ToolRegistration, "configId">) {
-    if (configId === undefined) {
-      return undefined
-    }
+  const settingsFor = Effect.fnUntraced(function* (configId: string) {
     const info = yield* fs
       .lstat(file)
       .pipe(

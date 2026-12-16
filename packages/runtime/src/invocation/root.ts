@@ -67,10 +67,7 @@ const argumentsFor = Effect.fnUntraced(function* (tool: ToolRegistration, worksp
       message: "The side A requiredSchema must declare a workspace string and a config object with fixed, named fields",
     })
   }
-  const config = yield* workspace.settingsFor(tool).pipe(Effect.mapError((message) => new SetupError({ message })))
-  if (config === undefined) {
-    return yield* new SetupError({ message: "No workspace settings were read for the registered tool" })
-  }
+  const config = yield* workspace.settingsFor(configId).pipe(Effect.mapError((message) => new SetupError({ message })))
   const fieldPath = (field: string) => `agents.${JSON.stringify(configId)}.${JSON.stringify(field)}`
   for (const key of Object.keys(config)) {
     if (!fields.has(key)) {

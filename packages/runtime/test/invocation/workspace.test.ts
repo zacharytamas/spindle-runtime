@@ -3,7 +3,7 @@ import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive, readRegularFile } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 
-const expert = { configId: "acme.expert" }
+const expert = "acme.expert"
 const header = '[agents."acme.expert"]'
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -79,17 +79,16 @@ empty = []`)
         mixed: ["", true, 1],
         empty: [],
       })
-      expect(yield* workspace.settingsFor({ configId: "acme.Expert" })).toStrictEqual({})
-      expect(yield* workspace.settingsFor({ configId: "toString" })).toStrictEqual({})
+      expect(yield* workspace.settingsFor("acme.Expert")).toStrictEqual({})
+      expect(yield* workspace.settingsFor("toString")).toStrictEqual({})
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
-  it.effect("skips invalid UTF-8 without config_id and rejects it for opted-in tools", () =>
+  it.effect("rejects invalid UTF-8 for opted-in tools", () =>
     Effect.gen(function* () {
       const { fs, file, root } = yield* fixture
       const workspace = yield* resolveWorkspace(root)
       yield* fs.writeFile(file, new Uint8Array([0xff]))
-      expect(yield* workspace.settingsFor({})).toBeUndefined()
       expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/UTF-8/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )

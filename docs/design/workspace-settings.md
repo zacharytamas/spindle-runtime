@@ -26,9 +26,9 @@ The quoted ID matches `config_id` exactly, including case and punctuation. A tea
 
 ## Discovery contract
 
-Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(registration)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
+Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(configId)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
 
-Call `settingsFor` once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
+Call `settingsFor` only when the registration supplies a configuration ID, once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
 
 | Registration and workspace | Result |
 | --- | --- |
