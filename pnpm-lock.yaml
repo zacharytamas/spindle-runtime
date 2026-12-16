@@ -245,6 +245,9 @@ importers:
 
   packages/package-api-expert:
     dependencies:
+      '@standardagents/spec':
+        specifier: 0.45.13
+        version: 0.45.13
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -255,6 +258,9 @@ importers:
       '@types/node':
         specifier: 22.20.7
         version: 22.20.7
+      spindle-runtime:
+        specifier: workspace:*
+        version: link:../runtime
 
   packages/runtime:
     dependencies:

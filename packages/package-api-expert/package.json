@@ -5,6 +5,15 @@
   "description": "Answer TypeScript API questions with examples checked against installed declarations.",
   "license": "MIT",
   "type": "module",
+  "keywords": [
+    "standardagent",
+    "typescript"
+  ],
+  "standardagent": {
+    "entryAgents": [
+      "package_api_expert"
+    ]
+  },
   "engines": {
     "node": ">=22.19.0"
   },
@@ -12,10 +21,12 @@
     "#expert/*.ts": "./src/*.ts"
   },
   "dependencies": {
+    "@standardagents/spec": "0.45.13",
     "typescript": "6.0.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "22.20.7"
+    "@types/node": "22.20.7",
+    "spindle-runtime": "workspace:*"
   }
 }
