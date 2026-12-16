@@ -2,7 +2,7 @@ import { Effect, Queue } from "effect"
 import { Command, Flag } from "effect/cli"
 import { Interrupts, serveMcp, Terminations } from "#platform"
 import { commandErrors, millisOf, packageVersion, secondsFlag } from "#runtime/cli/shared.ts"
-import { bindWorkspace } from "#runtime/invocation/workspace.ts"
+import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { loadOperatorConfig } from "#runtime/operator/config.ts"
 
 export const mcpCommand = Command.make(
@@ -24,7 +24,7 @@ export const mcpCommand = Command.make(
       const config = yield* loadOperatorConfig
       const server = serveMcp({
         ...config,
-        workspace: yield* bindWorkspace(workspace),
+        workspace: yield* resolveWorkspace(workspace),
         timeoutMs: millisOf(timeout),
         version: yield* packageVersion,
       })

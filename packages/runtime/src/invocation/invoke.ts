@@ -14,7 +14,7 @@ import { messageInput, objectInputError, snapshotObject } from "#runtime/invocat
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
-import type { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
@@ -28,7 +28,7 @@ import { someIndex } from "#runtime/untrusted.ts"
 interface Invocation {
   readonly alias: string
   readonly tool: ToolRegistration
-  readonly workspace: Effect.Success<ReturnType<typeof resolveWorkspace>>
+  readonly workspace: WorkspaceBinding
   readonly registry: Layer.Layer<Registry, unknown, FileSystem.FileSystem | Path.Path>
   readonly deadline: bigint
   readonly signal?: AbortSignal

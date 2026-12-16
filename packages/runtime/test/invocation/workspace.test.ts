@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { PlatformLive, readRegularFile } from "#platform"
-import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import { resolveWorkspace, settingsFor } from "#runtime/invocation/workspace.ts"
 
 const expert = "acme.expert"
 const header = '[agents."acme.expert"]'
@@ -28,7 +28,7 @@ describe("invocation workspace", () => {
       const workspace = yield* resolveWorkspace(path.relative(path.resolve("."), link))
       yield* fs.remove(link)
       expect(workspace.root).toBe(yield* fs.realPath(child))
-      expect(yield* workspace.settingsFor(expert)).toStrictEqual({})
+      expect(yield* settingsFor(workspace, expert)).toStrictEqual({})
       expect((yield* resolveWorkspace()).root).toBe(current.root)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
@@ -51,11 +51,11 @@ describe("invocation workspace", () => {
       const b = yield* resolveWorkspace(right.root)
       yield* left.write(`${header}\nformat = "brief"`)
       yield* right.write(`${header}\nformat = "explained"`)
-      const snapshots = yield* Effect.all([a.settingsFor(expert), b.settingsFor(expert)], { concurrency: 2 })
+      const snapshots = yield* Effect.all([settingsFor(a, expert), settingsFor(b, expert)], { concurrency: 2 })
       const replacement = left.path.join(left.root, "new.toml")
       yield* left.fs.writeFileString(replacement, `${header}\nformat = "updated"`)
       yield* left.fs.rename(replacement, left.file)
-      expect(yield* a.settingsFor(expert)).toStrictEqual({ format: "updated" })
+      expect(yield* settingsFor(a, expert)).toStrictEqual({ format: "updated" })
       expect(snapshots).toStrictEqual([{ format: "brief" }, { format: "explained" }])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
@@ -72,15 +72,15 @@ enabled = false
 limits = [-9007199254740991, 0, 9007199254740991]
 mixed = ["", true, 1]
 empty = []`)
-      expect(yield* workspace.settingsFor(expert)).toStrictEqual({
+      expect(yield* settingsFor(workspace, expert)).toStrictEqual({
         format: "$HOME",
         enabled: false,
         limits: [Number.MIN_SAFE_INTEGER, 0, Number.MAX_SAFE_INTEGER],
         mixed: ["", true, 1],
         empty: [],
       })
-      expect(yield* workspace.settingsFor("acme.Expert")).toStrictEqual({})
-      expect(yield* workspace.settingsFor("toString")).toStrictEqual({})
+      expect(yield* settingsFor(workspace, "acme.Expert")).toStrictEqual({})
+      expect(yield* settingsFor(workspace, "toString")).toStrictEqual({})
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -89,7 +89,7 @@ empty = []`)
       const { fs, file, root } = yield* fixture
       const workspace = yield* resolveWorkspace(root)
       yield* fs.writeFile(file, new Uint8Array([0xff]))
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/UTF-8/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/UTF-8/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -100,7 +100,7 @@ empty = []`)
       yield* fs.makeDirectory(child)
       const workspace = yield* resolveWorkspace(child)
       yield* fs.remove(child, { recursive: true })
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/workspace/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/workspace/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -115,7 +115,7 @@ empty = []`)
       const workspace = yield* resolveWorkspace(first)
       yield* fs.rename(first, path.join(root, "saved"))
       yield* fs.rename(second, first)
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/workspace/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/workspace/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -125,9 +125,9 @@ empty = []`)
       const workspace = yield* resolveWorkspace(root)
       const text = `${header}\ncount = 3\n#`.padEnd(1024 * 1024, "x")
       yield* write(text)
-      expect(yield* workspace.settingsFor(expert)).toStrictEqual({ count: 3 })
+      expect(yield* settingsFor(workspace, expert)).toStrictEqual({ count: 3 })
       yield* write(`${text}x`)
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/1 MiB/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/1 MiB/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -148,12 +148,12 @@ empty = []`)
       const workspace = yield* resolveWorkspace(root)
       const target = path.join(root, "other")
       yield* fs.symlink(target, file)
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/regular file/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/regular file/u)
       yield* fs.writeFileString(target, "")
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/regular file/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/regular file/u)
       yield* fs.remove(file)
       yield* fs.makeDirectory(file)
-      expect(yield* Effect.flip(workspace.settingsFor(expert))).toMatch(/regular file/u)
+      expect(yield* Effect.flip(settingsFor(workspace, expert))).toMatch(/regular file/u)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
@@ -173,7 +173,7 @@ empty = []`)
       const { root, write } = yield* fixture
       yield* write(text)
       const workspace = yield* resolveWorkspace(root)
-      const error = yield* Effect.flip(workspace.settingsFor(expert))
+      const error = yield* Effect.flip(settingsFor(workspace, expert))
       expect(error).toMatch(pattern)
       expect(error).toContain("agents.toml")
       expect(error).not.toContain("hidden")

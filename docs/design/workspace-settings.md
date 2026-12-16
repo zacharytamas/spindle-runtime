@@ -26,9 +26,9 @@ The quoted ID matches `config_id` exactly, including case and punctuation. A tea
 
 ## Discovery contract
 
-For one call, `resolveWorkspace(dir)` returns the canonical directory as `root` and a `settingsFor(configId)` operation. The MCP server calls `bindWorkspace(dir)` once at startup and passes that binding to each worker. The worker uses `resolveWorkspace(binding)` to read settings against the original directory identity. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
+`resolveWorkspace(dir)` records the canonical path, device and inode. The CLI binds the workspace once per invocation. The MCP server binds it once at startup and sends the same binding to every worker. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
 
-Call `settingsFor` only when the registration supplies a configuration ID, once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
+When a registration supplies a configuration ID, the worker calls `settingsFor(workspace, configId)` once per invocation. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
 
 | Registration and workspace | Result |
 | --- | --- |
@@ -108,8 +108,8 @@ A reply is identified by its stored sequence number. Spindle reads that row afte
 
 ## CLI lifetime
 
-The [CLI](../../packages/runtime/src/cli/invoke.ts) starts a [worker process](../../packages/runtime/src/platform/invocation-worker.ts) for each call. It ignores the worker's standard streams. A private request ID distinguishes the worker's result from incidental process messages. For a single CLI command the worker reads the operator file once. The MCP server reads it once at startup and sends the selected registration and applicable routes to the worker. For `invoke` it binds the workspace and runs the selected registration with the operator's routes. For `tools describe` it loads the project and returns the public tool definition without binding a workspace.
+The [CLI](../../packages/runtime/src/cli/invoke.ts) reads the operator file once per command. The [MCP server](../../packages/runtime/src/platform/mcp.ts) reads it once at startup. Both hosts resolve the alias before starting an isolated [worker](../../packages/runtime/src/platform/invocation-worker.ts). Discovery sends the alias and registration. Invocation also sends the bound workspace, routes and public payload. The host ignores the worker's standard streams and uses a private request ID to distinguish the result from incidental process messages.
 
-The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
+The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. On POSIX the worker runs in a separate process group so a terminal interrupt reaches the parent alone. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
 
 A forced stop can skip agent cleanup. External changes and separate processes started by tools may outlive the worker. The workspace selects inputs and does not restrict access to files, environment variables or the network.

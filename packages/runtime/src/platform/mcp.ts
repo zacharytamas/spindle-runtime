@@ -7,14 +7,14 @@ import {
   ListToolsRequestSchema,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js"
-import { Clock, Effect, FiberSet, Option, Semaphore } from "effect"
-import { beforeDeadline } from "#runtime/execution/deadline.ts"
+import { Effect, FiberSet, Option, Semaphore } from "effect"
+import { withinMillis } from "#runtime/execution/deadline.ts"
 import { objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
-import { invokeInWorker } from "#runtime/platform/invocation-host.ts"
+import { describeInWorker, invokeInWorker } from "#runtime/platform/invocation-host.ts"
 import type { Routes } from "#runtime/providers/routes.ts"
 
 interface Options {
@@ -32,12 +32,6 @@ const reply = (result: InvocationResult) => {
   const text = result.ok ? result.text : `${result.code}: ${result.message}`
   return { content: [{ type: "text" as const, text }], ...(!result.ok && { isError: true }) }
 }
-
-const within = <A>(timeoutMs: number, work: (deadline: bigint) => Effect.Effect<A>) =>
-  Effect.gen(function* () {
-    const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(timeoutMs) * 1_000_000n
-    return yield* beforeDeadline(work(deadline), deadline)
-  })
 
 const connect = (server: Server) =>
   Effect.gen(function* () {
@@ -86,14 +80,14 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
     // Close the SDK connection before the fiber set. The SDK aborts each request, then the
     // scope waits for every worker to be reaped, even if the client has stopped reading.
     const run = yield* FiberSet.makeRuntimePromise()
-    const list = within(timeoutMs, (deadline) =>
+    const list = withinMillis(timeoutMs, (deadline) =>
       Effect.forEach(
         tools,
         ([alias, tool]) =>
-          Effect.map(
-            slots.withPermits(1)(invokeInWorker({ kind: "describe", alias, binding: { tool, routes: [] } }, deadline)),
-            (result) => ({ alias, result }),
-          ),
+          Effect.map(slots.withPermits(1)(describeInWorker({ alias, tool }, deadline)), (result) => ({
+            alias,
+            result,
+          })),
         { concurrency: workerLimit },
       ),
     )
@@ -104,7 +98,7 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
         throw new McpError(ErrorCode.InternalError, "Tool discovery timed out.")
       }
       const descriptions = result.value.map(({ alias, result: item }) => {
-        if (!("inputSchema" in item)) {
+        if ("ok" in item) {
           throw new McpError(
             ErrorCode.InternalError,
             `Cannot publish tool. Run spindle tools describe ${alias} for details.`,
@@ -121,20 +115,14 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
         throw new McpError(ErrorCode.InvalidParams, "Unknown tool. List tools to see registered names.")
       }
       const result = await run(
-        within(timeoutMs, (deadline) => {
+        withinMillis(timeoutMs, (deadline) => {
           const snapshot = snapshotObject(params.arguments ?? {})
           if (!snapshot) {
             return Effect.succeed(failure("invalid_input", objectInputError))
           }
           return slots.withPermits(1)(
             invokeInWorker(
-              {
-                kind: "input",
-                alias: params.name,
-                workspace,
-                payload: snapshot.input,
-                binding: { tool, routes: routeEntries },
-              },
+              { alias: params.name, tool, workspace, payload: snapshot.input, routes: routeEntries },
               deadline,
             ),
           )
@@ -144,7 +132,7 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
       if (Option.isNone(result)) {
         return reply(failure("timeout"))
       }
-      return reply("ok" in result.value ? result.value : failure("failed"))
+      return reply(result.value)
     })
     yield* connect(server)
   }).pipe(Effect.scoped)
