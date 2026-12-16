@@ -63,7 +63,26 @@ jobs:
           node-version: 22.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements && pnpm --filter spindle-web build
+      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements
+
+  site:
+    name: docs site
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # The site runs on the Node that packages/web/mise.toml pins, newer than the runtime minimum.
+        working-directory: packages/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: packages/web
+      - run: node --version | grep -Fx "v$(mise current node)"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
 
   test:
     name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)
@@ -208,12 +227,13 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [changes, static, test, check, fallow, requirements]
+    needs: [changes, static, site, test, check, fallow, requirements]
     runs-on: ubuntu-latest
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
           STATIC: ${{ needs.static.result }}
+          SITE: ${{ needs.site.result }}
           TEST: ${{ needs.test.result }}
           CHECK: ${{ needs.check.result }}
           FALLOW: ${{ needs.fallow.result }}
@@ -223,9 +243,9 @@ jobs:
             echo "CI failed: changes=$CHANGES" >&2
             exit 1
           fi
-          for result in "$STATIC" "$TEST" "$CHECK" "$FALLOW" "$REQUIREMENTS"; do
+          for result in "$STATIC" "$SITE" "$TEST" "$CHECK" "$FALLOW" "$REQUIREMENTS"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "CI failed: changes=$CHANGES static=$STATIC test=$TEST check=$CHECK fallow=$FALLOW requirements=$REQUIREMENTS" >&2
+              echo "CI failed: changes=$CHANGES static=$STATIC site=$SITE test=$TEST check=$CHECK fallow=$FALLOW requirements=$REQUIREMENTS" >&2
               exit 1
             fi
           done
