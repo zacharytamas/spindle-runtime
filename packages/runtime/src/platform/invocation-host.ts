@@ -83,8 +83,8 @@ const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>) =>
       }),
   ).pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
 
-export const describeInWorker = (registration: Registration, deadline: bigint) =>
+export const runDescribeWorker = (registration: Registration, deadline: bigint) =>
   runWorker({ ...registration, kind: "describe" }, deadline, descriptionResult)
 
-export const invokeInWorker = (invocation: Invocation, deadline: bigint) =>
+export const runInvokeWorker = (invocation: Invocation, deadline: bigint) =>
   runWorker({ ...invocation, kind: "invoke" }, deadline, invocationResult)

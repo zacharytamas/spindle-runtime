@@ -19,6 +19,7 @@ import {
   exists,
   query,
   queueFixtureArgs,
+  seedQueue,
   setup,
   spindle,
   threadIn,
@@ -151,9 +152,7 @@ describe("contention at open", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db } = yield* setup
-        const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...queueFixtureArgs, "--db", db])
-        expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
-        const id = yield* threadIn(seed)
+        const id = yield* seedQueue(db)
         const outcome = yield* Effect.gen(function* () {
           const sql = yield* SqlClient
           yield* sql`PRAGMA journal_mode = DELETE`
@@ -188,9 +187,7 @@ describe("first Ctrl-C", () => {
           const message = call("hold", { name: "block" })
           let target = "assistant"
           if (command === "send") {
-            const seed = yield* spindle(gate, ["run", target, "-m", "seed", ...flags])
-            expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
-            target = yield* threadIn(seed)
+            target = yield* seedQueue(db)
           }
           const session = yield* command === "chat"
             ? chat(gate, [target, ...flags])
@@ -246,15 +243,11 @@ describe("first Ctrl-C under a held write lock", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
-        const run = yield* spindle(gate, [
-          "run",
-          "assistant",
-          "-m",
-          call("hold", { name: "locked" }),
-          ...queueFixtureArgs,
-          "--db",
-          db,
-        ])
+        const run = yield* spindle(
+          gate,
+          ["run", "assistant", "-m", call("hold", { name: "locked" }), ...queueFixtureArgs, "--db", db],
+          { busyTimeoutMs: 200 },
+        )
         const id = yield* threadIn(run)
         yield* until("the tool to enter", exists(at("tool-entered-locked")))
         const first = yield* Effect.gen(function* () {
@@ -295,9 +288,7 @@ describe("chat --thread", () => {
         Effect.gen(function* () {
           const { gate, db } = yield* setup
           const flags = [...queueFixtureArgs, "--db", db]
-          const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...flags])
-          expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
-          const id = yield* threadIn(seed)
+          const id = yield* seedQueue(db)
           yield* query(db, "UPDATE threads SET work_held=? WHERE id=?", [Number(held), id])
           yield* query(
             db,
@@ -368,9 +359,7 @@ describe("Ctrl-C at the prompt of chat --thread", () => {
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
         const flags = [...queueFixtureArgs, "--db", db]
-        const seed = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...flags])
-        expect(yield* seed.exit, seed.err.join("\n")).toBe(0)
-        const id = yield* threadIn(seed)
+        const id = yield* seedQueue(db)
         yield* owe(db, id, "background input")
         yield* touch(at("hold-model"))
         const first = yield* chat(gate, ["assistant", "--thread", id, ...flags])

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Function } from "effect"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 const typescript = `
 import type { Absent } from './types-only'

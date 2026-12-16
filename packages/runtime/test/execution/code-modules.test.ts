@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { CodeExecutionError } from "@standardagents/spec"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 const internalDetail =
   /__spindle_|<lockdown>|node:internal|file:\/\/\/|(?:code-worker(?:-host)?|code-transform)\.[cm]?[jt]s:\d+|node_modules[/\\]|[/\\](?:Users|home|private|tmp|var|opt)[/\\]|[A-Z]:\\|wasm-function\[/iu

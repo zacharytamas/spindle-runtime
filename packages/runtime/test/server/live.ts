@@ -1,8 +1,14 @@
 import { expect } from "@effect/vitest"
-import { Effect } from "effect"
-import { query, spawn, spindle, threadIn, until } from "#runtime/test/cli/processes.ts"
+import { Effect, FileSystem } from "effect"
+import { SqlClient } from "effect/sql/SqlClient"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { addKey } from "#runtime/store/keys.ts"
+import { bindProject } from "#runtime/store/sealed.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { query, spawn, spindle, until } from "#runtime/test/cli/processes.ts"
 import type { Child, SpawnOptions } from "#runtime/test/cli/processes.ts"
 import { endpointFixture as fixture } from "#runtime/test/server/app.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const rawClient = decodeURIComponent(new URL("../../scripts/raw-http.ts", import.meta.url).pathname)
 
@@ -11,10 +17,25 @@ export interface Files {
   db: string
   at: (file: string) => string
 }
-export const seed = Effect.fn(function* ({ gate, db }: Files, agent = "assistant") {
-  const cli = yield* spindle(gate, ["run", agent, "--dir", fixture, "--db", db, "-m", "seed"])
-  expect(yield* cli.exit, cli.err.join("\n")).toBe(0)
-  return yield* threadIn(cli)
+export const seed = Effect.fn(function* ({ db }: Files, agent = "assistant") {
+  const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(fixture))
+  return yield* Effect.gen(function* () {
+    const sql = yield* SqlClient
+    yield* bindProject(sql, canonical)
+    const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: agent }))
+    yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${thread.id}`
+    yield* appendMessages(thread.id, [
+      { role: "user", content: "seed" },
+      { role: "assistant", content: "ack: seed" },
+    ])
+    return thread.id
+  }).pipe(Effect.provide(storeAt(db)))
+})
+
+export const addAdminKey = Effect.fn(function* ({ db }: Files, name = "operator") {
+  const key = yield* SqlClient.use((sql) => addKey(sql, name, "admin")).pipe(Effect.provide(storeAt(db)))
+  expect.assert(key)
+  return key
 })
 
 export const listen = Effect.fn(function* ({ gate, db }: Files, flags: string[] = [], options?: SpawnOptions) {

@@ -148,7 +148,7 @@ describe("spindle chat beside other processes", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
-        const session = yield* chat(gate, ["assistant", ...dir, "--db", db])
+        const session = yield* chat(gate, ["assistant", ...dir, "--db", db], { busyTimeoutMs: 200 })
         const line = call("hold", { name: "locked" })
         yield* session.type(`${line}\n`)
         yield* until("the tool to start", exists(at("tool-entered-locked")))
@@ -324,7 +324,7 @@ describe("spindle chat beside other processes", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db } = yield* setup
-        const session = yield* chat(gate, ["assistant", ...dir, "--db", db])
+        const session = yield* chat(gate, ["assistant", ...dir, "--db", db], { busyTimeoutMs: 200 })
         yield* session.type("one\n")
         yield* prompt(session, 2)
         const thread = yield* threadOf(session)

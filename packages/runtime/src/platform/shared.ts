@@ -20,10 +20,22 @@ export {
 } from "#runtime/platform/cipher.ts"
 export { isolateDefinitionLoads, readDefinition } from "#runtime/platform/definition-load.ts"
 export { Interrupts, runMain, Terminations } from "#runtime/platform/interrupts.ts"
-export { describeInWorker, invokeInWorker } from "#runtime/platform/invocation-host.ts"
 export { processAlive } from "#runtime/platform/process-alive.ts"
 export { readRegularFile } from "#runtime/platform/regular-file.ts"
 export { renderTypesInWorker } from "#runtime/platform/typegen-host.ts"
+
+// Keep invocation worker IPC and Zod out of other commands and their workers.
+export const describeInWorker: Platform["describeInWorker"] = (registration, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runDescribeWorker(registration, deadline),
+  )
+
+export const invokeInWorker: Platform["invokeInWorker"] = (invocation, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runInvokeWorker(invocation, deadline),
+  )
 
 // Keep the MCP SDK out of other commands and their workers.
 export const serveMcp: Platform["serveMcp"] = (options) =>
@@ -85,8 +97,47 @@ export const HttpServerLive = lazyHttpServer(async () => {
   }
   // M5-1: TCP keepalive finds the vanished peer of an idle stream, probing after 60 seconds, Spindle's choice. Question 3:
   // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
+  const makeServer = (httpTimeouts: Parameters<Platform["HttpServerLive"]>[0]["httpTimeouts"]) => {
+    const server = createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts })
+    // server.close waits for keep-alive sockets left idle after an in-flight response drains until keepAliveTimeout
+    // (5s on Node, 6s on Bun). Track active responses per socket and end a socket only once its last response finishes
+    // after shutdown starts, so concurrent and pipelined responses finish completely.
+    let closing = false
+    const active = new WeakMap<object, number>()
+    // Pipelined requests share request.socket before Node assigns response.socket to queued responses.
+    server.on("request", (request, response) => {
+      const socket = request.socket ?? response.socket
+      if (socket) {
+        active.set(socket, (active.get(socket) ?? 0) + 1)
+      }
+      const end = () => {
+        response.off("finish", end)
+        response.off("close", end)
+        if (!socket) {
+          return
+        }
+        const remaining = (active.get(socket) ?? 1) - 1
+        if (remaining > 0) {
+          active.set(socket, remaining)
+          return
+        }
+        active.delete(socket)
+        if (closing && !socket.destroyed && !socket.writableEnded) {
+          socket.end()
+        }
+      }
+      response.once("finish", end)
+      response.once("close", end)
+    })
+    const originalClose = server.close.bind(server)
+    server.close = (callback) => {
+      closing = true
+      return originalClose(callback)
+    }
+    return server
+  }
   return ({ port, host, gracefulShutdownTimeout, websocket, httpTimeouts }) =>
-    layerServer(() => createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts }), {
+    layerServer(() => makeServer(httpTimeouts), {
       port,
       host,
       gracefulShutdownTimeout,

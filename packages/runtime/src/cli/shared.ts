@@ -1,24 +1,8 @@
 import type { ContentPart, Message, ProviderMessage, ProviderRequest, ProviderToolCallPart } from "@standardagents/spec"
-import {
-  Cause,
-  Console,
-  Data,
-  Effect,
-  FileSystem,
-  Layer,
-  Logger,
-  Option,
-  Path,
-  Predicate,
-  Result,
-  Runtime,
-  Schema,
-} from "effect"
-import { Flag } from "effect/cli"
-import type { SqlClient } from "effect/sql/SqlClient"
-import type { SqlError } from "effect/sql/SqlError"
-import { isolateDefinitionLoads, SqliteLive } from "#platform"
-import { takeSnapshot } from "#runtime/execution/config-snapshot.ts"
+import { Console, Effect, FileSystem, Layer, Logger, Option, Path, Predicate, Result } from "effect"
+import { isolateDefinitionLoads } from "#platform"
+import { openDatabase } from "#runtime/cli/database.ts"
+import { commandErrors, countableSeconds, fail, millisOf, note, plural, secondsRange } from "#runtime/cli/flags.ts"
 import type { Configuration } from "#runtime/execution/config-snapshot.ts"
 import { loadThreadSecrets, newSecrets } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
@@ -44,13 +28,12 @@ import { issue } from "#runtime/registry/definition.ts"
 import type { PublicationTarget } from "#runtime/registry/load-packages.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { validate } from "#runtime/registry/validate.ts"
-import { ThreadTerminated } from "#runtime/store/model.ts"
 import type { Thread } from "#runtime/store/model.ts"
-import { databaseKey } from "#runtime/store/sealed.ts"
-import { ProjectBinding, sealedLayer } from "#runtime/store/sqlite.ts"
-import type { Stores } from "#runtime/store/sqlite.ts"
+import { ProjectBinding } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { describeCause } from "#runtime/untrusted.ts"
+
+export { openDatabase, openKeyedDatabase } from "#runtime/cli/database.ts"
 
 // A hook always has a time limit. A tool has one only when the operator sets it. The kind is read before the
 // operation is redacted, because a secret can be the word that names the kind.
@@ -63,8 +46,6 @@ export const holdNote = (threadId: string, operation: string, clean: (text: stri
   }
   return `${clean(operation)} has not returned. Thread ${threadId} stays held until it returns or reaches its time limit. Press Ctrl-C twice to ${exit}.`
 }
-
-export const note = (text: string) => Console.error(`spindle: ${text}`)
 
 // Server rule 23: what the first Ctrl-C does to the tree, which every command's stop and leftover work report.
 const HELD = "The tree stays held until the next send to it."
@@ -87,7 +68,6 @@ export const quietTree = (supervisor: ThreadSupervisor["Service"], threadId: str
   Effect.flatMap(supervisor.awaitQuiet(threadId), (left) =>
     left > 0 ? note(`queued work remains on ${left} thread(s). ${HELD}`) : Effect.void,
   )
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 export const toolCallLine = (call: ProviderToolCallPart, redact: (text: string) => string) =>
   `[tool call] ${redact(call.name)} ${JSON.stringify(call.arguments)}`
 
@@ -127,23 +107,6 @@ const printedMessage = (message: ProviderMessage): ProviderMessage =>
     : message
 export const requestText = ({ signal: _, ...request }: ProviderRequest) =>
   JSON.stringify({ ...request, messages: request.messages.map(printedMessage) }, null, 2)
-
-export class CommandFailed extends Data.TaggedError("CommandFailed") {
-  override readonly [Runtime.errorReported] = false
-}
-
-export const fail = (message: string, print = note) => Effect.andThen(print(message), new CommandFailed())
-
-export const commandErrors =
-  (identify = note) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.catchCause(effect, (cause): Effect.Effect<never, E | CommandFailed> => {
-      const error = Cause.squash(cause)
-      if (error instanceof CommandFailed || Cause.hasInterruptsOnly(cause)) {
-        return Effect.failCause(cause)
-      }
-      return error instanceof ThreadTerminated ? fail(error.message, identify) : fail(describeCause(error))
-    })
 
 interface Output {
   secrets: Set<string>
@@ -198,77 +161,6 @@ const loadScript = (file: string, echo: boolean) =>
     return scriptedProvider(script)
   })
 
-// SQLite says only that it cannot open the file, so the command names a missing directory or a directory first. Design
-// note rule 33: the key comes from the settings record a registry-backed command took at startup. A command without a
-// registry reads the two settings here, once.
-const databaseLayers = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const problem = (cause: string) => fail(`cannot open the database ${filename}: ${cause}`)
-    if (filename !== ":memory:") {
-      const info = yield* Effect.option(fs.stat(filename))
-      if (Option.isSome(info) && info.value.type === "Directory") {
-        return yield* problem("it is a directory")
-      }
-      const directory = path.dirname(filename)
-      if (!(yield* fs.exists(directory))) {
-        return yield* problem(`the directory ${directory} does not exist`)
-      }
-    }
-    const key = yield* databaseKey(filename, settings ?? (yield* takeSnapshot([])).settings)
-    // Server rule 23: an in-memory database belongs to no project.
-    const project = filename === ":memory:" ? undefined : projectRoot
-    // Audit finding 10: the stores switch the file to WAL after the open is admitted.
-    const refused = (error: SqlError) => problem(describeCause(error.cause.cause ?? error))
-    return { sealed: sealedLayer(key, project), sqlite: SqliteLive({ filename, disableWAL: true }), refused }
-  })
-
-export const openDatabase = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
-  Layer.unwrap(
-    Effect.map(databaseLayers(filename, settings, projectRoot), ({ sealed, sqlite, refused }) =>
-      Layer.provide(sealed, sqlite).pipe(
-        Layer.catchTag("SqlError", (error) =>
-          Layer.effectContext<Stores | ProjectBinding, CommandFailed, never>(refused(error)),
-        ),
-      ),
-    ),
-  )
-
-// The server and spindle key read api_keys through the stores' keyed client. recover reads the server lease through it
-// (client API design note rule 2). Other commands never hold it.
-export const openKeyedDatabase = (filename: string, settings?: Configuration["settings"], projectRoot?: string) =>
-  Layer.unwrap(
-    Effect.map(databaseLayers(filename, settings, projectRoot), ({ sealed, sqlite, refused }) =>
-      Layer.provideMerge(sealed, sqlite).pipe(
-        Layer.catchTag("SqlError", (error) =>
-          Layer.effectContext<Stores | ProjectBinding | SqlClient, CommandFailed, never>(refused(error)),
-        ),
-      ),
-    ),
-  )
-
-// M4-3b fix round 2: a flag's seconds as whole milliseconds, rounded once, so every limit or deadline built from a
-// duration flag holds an integer. 1.001 seconds is 1000.9999999999999 milliseconds in floating point.
-export const millisOf = (seconds: number) => Math.round(seconds * 1000)
-
-// M4-3b fix round 3: every duration flag refuses a value under 1 ms, which would end each call before its code runs, or
-// past the milliseconds a deadline counts exactly, before the command starts. M4-3b fix round 4: the minimum is exact,
-// so 0.0005 is refused although it rounds to 1 ms, and an accepted value is whole milliseconds from then on, so a
-// definition load waits as long as a hook, a tool or a request does for the same value.
-const countable = (seconds: number) => seconds >= 0.001 && Number.isSafeInteger(millisOf(seconds))
-const secondsRange = (flag: string) => `${flag} takes a number of seconds from 0.001 to 9007199254740`
-export const secondsFlag = (name: string) =>
-  Flag.Finite(name).pipe(
-    Flag.filter(countable, () => secondsRange(`--${name}`)),
-    Flag.map((seconds) => millisOf(seconds) / 1000),
-  )
-
-export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
-  Flag.withDescription("Seconds one definition file or package loader may take. The default is 30."),
-  Flag.withDefault(30),
-)
-
 export const commandRegistry = (root: string, seconds: number, publicationTarget?: PublicationTarget) =>
   Layer.effect(
     Registry,
@@ -288,39 +180,6 @@ export const commandRegistry = (root: string, seconds: number, publicationTarget
       })),
     ),
   )
-
-export const deliveryFlags = {
-  loadTimeout: loadTimeoutFlag,
-  message: Flag.String("message").pipe(Flag.withAlias("m"), Flag.withDescription("The message from the human side")),
-  dir: Flag.String("dir").pipe(Flag.withDescription("The project directory that holds agents/"), Flag.withDefault(".")),
-  script: Flag.String("script").pipe(
-    Flag.withDescription("Answer from a JSON script of responses instead of calling the model's provider"),
-    Flag.optional,
-  ),
-  trace: Flag.Boolean("trace").pipe(Flag.withDescription("Print each phase of each step"), Flag.withDefault(false)),
-  dumpRequests: Flag.Boolean("dump-requests").pipe(
-    Flag.withDescription("Print each provider request as JSON, with secret values redacted"),
-    Flag.withDefault(false),
-  ),
-  toolTimeout: Flag.String("tool-timeout").pipe(
-    Flag.withDescription(
-      "Set a tool call limit in seconds. Repeat with NAME=SECONDS for a named tool. Defaults to no limit.",
-    ),
-    Flag.atLeast(0),
-  ),
-  hookTimeout: secondsFlag("hook-timeout").pipe(
-    Flag.withDescription("Seconds one hook call may run before the run goes on without it. The default is 30."),
-    Flag.optional,
-  ),
-  providerOptions: Flag.String("provider-options").pipe(
-    Flag.withDescription("A JSON object of provider options for this send, over the model's and the prompt's"),
-    Flag.optional,
-  ),
-  providerOption: Flag.String("provider-option").pipe(
-    Flag.withDescription("One provider option as KEY=JSON, over --provider-options. Repeat for more keys."),
-    Flag.atLeast(0),
-  ),
-}
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && !Array.isArray(value)
@@ -398,7 +257,7 @@ const toolTimeoutFor = Effect.fnUntraced(function* (values: readonly string[], e
       return yield* fail("--tool-timeout takes SECONDS or NAME=SECONDS")
     }
     const seconds = Number(parts.at(-1))
-    if (!countable(seconds)) {
+    if (!countableSeconds(seconds)) {
       return yield* fail(secondsRange("--tool-timeout"))
     }
     const millis = millisOf(seconds)
@@ -560,13 +419,3 @@ export const withProject = <A, E, R>(
       return yield* body(role, filename, known).pipe(Effect.provide(Layer.provideMerge(supervisor, stores)))
     }).pipe(Effect.provide(commandRegistry(root, loadTimeout)))
   }).pipe(Effect.scoped)
-
-const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
-
-export const packageVersion = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const file = yield* path.fromFileUrl(new URL("../../package.json", import.meta.url))
-  const { version } = yield* Schema.decodeEffect(PackageJson)(yield* fs.readFileString(file))
-  return version
-})

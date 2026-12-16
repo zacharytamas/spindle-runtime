@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Queue, Stream } from "effect"
 import type { Cause } from "effect"
 import { platformName } from "#platform"
-import { main, query, startCommand, until } from "#runtime/test/cli/processes.ts"
+import { main, query, shortBusy, startCommand, until } from "#runtime/test/cli/processes.ts"
 import type { Child } from "#runtime/test/cli/processes.ts"
 
 // The chat tests run the real command in a child process, type into its standard input, and read what it prints.
@@ -55,21 +55,35 @@ const command = [platformName, "--conditions=spindle-source", main]
 
 export interface ChatOptions {
   readonly env?: Record<string, string>
+  // Shortens SQLite's default 5s busy_timeout in lock-contention tests.
+  readonly busyTimeoutMs?: number
   // streams keeps standard output and standard error apart. merged joins them in the order the command wrote them,
   // which is what a person sees. terminal runs the command on a pseudo-terminal, so its input is a terminal too.
   readonly view?: "streams" | "merged" | "terminal"
 }
 
 export const chat = (gate: string, args: readonly string[], options: ChatOptions = {}) => {
-  const words = [...command, "chat", ...args]
+  const short = options.busyTimeoutMs !== undefined
+  const words = [
+    platformName,
+    ...(short ? ["--import", shortBusy] : []),
+    "--conditions=spindle-source",
+    main,
+    "chat",
+    ...args,
+  ]
+  const env = {
+    ...(short && { SPINDLE_BUSY_TIMEOUT_MS: String(options.busyTimeoutMs) }),
+    ...options.env,
+  }
   const view = options.view ?? "streams"
   if (view === "merged") {
-    return launch(gate, ["sh", "-c", 'exec "$@" 2>&1', "sh", ...words], options.env)
+    return launch(gate, ["sh", "-c", 'exec "$@" 2>&1', "sh", ...words], env)
   }
   if (view === "terminal") {
-    return launch(gate, ["python3", terminal, ...words], options.env)
+    return launch(gate, ["python3", terminal, ...words], env)
   }
-  return launch(gate, words, options.env)
+  return launch(gate, words, env)
 }
 
 // Runs any other spindle command to its end, with the environment a chat gets.

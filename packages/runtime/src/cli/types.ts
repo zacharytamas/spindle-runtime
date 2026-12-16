@@ -1,7 +1,5 @@
-import { Console, Effect, Option, Path } from "effect"
+import { Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { commandErrors, fail, note } from "#runtime/cli/shared.ts"
-import { generateTypes } from "#runtime/registry/typegen.ts"
 
 // M7 design note rules 24 to 26: spindle types writes or checks the project's type registry declaration.
 export const typesCommand = Command.make(
@@ -24,18 +22,9 @@ export const typesCommand = Command.make(
       Flag.withDefault(false),
     ),
   },
-  ({ dir, out, check }) =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path
-      const root = path.resolve(dir)
-      const target = Option.match(out, { onNone: () => ({}), onSome: (file) => ({ out: path.resolve(file) }) })
-      const result = yield* generateTypes({ root, check, ...target }).pipe(
-        Effect.catchTag("TypeRegistryError", (error) => fail(error.message)),
-      )
-      for (const warning of result.warnings) {
-        yield* note(`warning: ${warning}`)
-      }
-      const state = result.changed ? "wrote" : "unchanged"
-      yield* Console.log(check ? `${result.file} is current` : `${state} ${result.file}`)
-    }).pipe(commandErrors()),
+  (args) =>
+    Effect.flatMap(
+      Effect.promise(() => import("#runtime/cli/types-handler.ts")),
+      ({ generateTypesCommand }) => generateTypesCommand(args),
+    ),
 ).pipe(Command.withDescription("Generate the StandardAgentSpec type registry declaration for a project"))

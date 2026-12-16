@@ -39,7 +39,7 @@ describe("server lease shutdown", () => {
 
   leaseTest("a shutdown that another writer locks out exits non-zero and names what it left", (f) =>
     Effect.gen(function* () {
-      const { id, server } = yield* activeServer(f)
+      const { id, server } = yield* activeServer(f, { busyTimeoutMs: 200 })
       const lock = Context.get(yield* Layer.build(Layer.fresh(SqliteLive({ filename: f.db }))), SqlClient)
       yield* lock.unsafe("BEGIN IMMEDIATE")
       yield* server.signal("SIGTERM")
@@ -62,7 +62,7 @@ describe("server lease shutdown", () => {
   // repairs the run before serve's last read. That repair must not turn serve's failed settlement into a clean exit.
   leaseTest("a run that another process repairs after the shutdown's settlement failed still fails the shutdown", (f) =>
     Effect.gen(function* () {
-      const { id, server } = yield* activeServer(f, gated)
+      const { id, server } = yield* activeServer(f, { ...gated, busyTimeoutMs: 200 })
       const lock = Context.get(yield* Layer.build(Layer.fresh(SqliteLive({ filename: f.db }))), SqlClient)
       yield* lock.unsafe("BEGIN IMMEDIATE")
       yield* touch(f.at("shutdown-arm"))

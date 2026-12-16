@@ -6,7 +6,7 @@ import { PlatformLive } from "#platform"
 import { exists, query, setup, until } from "#runtime/test/cli/processes.ts"
 import { json, missing } from "#runtime/test/server/app.ts"
 import { conflict, gone, payload, posted, requestCipher, seedPending } from "#runtime/test/server/bootstrap-fixtures.ts"
-import { keyCommand, listen, seed, shutdown } from "#runtime/test/server/live.ts"
+import { addAdminKey, listen, seed, shutdown } from "#runtime/test/server/live.ts"
 import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 import { suiteEnv } from "#runtime/test/store/env-rows.ts"
 
@@ -17,10 +17,8 @@ const preload = decodeURIComponent(
 const prepare = Effect.fn(function* () {
   const files = yield* setup
   const parent = yield* seed(files, "bootstrap_parent")
-  const key = yield* keyCommand(files, "add")
-  expect(yield* key.exit, key.err.join("\n")).toBe(0)
-  expect.assert(key.out[0])
-  const headers = { authorization: `Bearer ${key.out[0]}` }
+  const key = yield* addAdminKey(files)
+  const headers = { authorization: `Bearer ${key}` }
   const row = yield* seedPending(parent).pipe(Effect.provide(storeAt(files.db)))
   return { files, parent, headers, row }
 })

@@ -49,27 +49,49 @@ jobs:
           done < <(git diff --no-renames --name-only -z "$BASE_SHA...HEAD")
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-  check:
-    name: check on ${{ matrix.runtime }}
+  static:
+    name: lint and typecheck
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements
+
+  test:
+    name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        runtime:
+          - node 22.19.0
+          - node 24
+          - bun 1.4.5
+        shard:
+          - 1
+          - 2
         include:
           - runtime: node 22.19.0
+            id: node-22
             node: 22.19.0
-            check: pnpm check
-            platform: node
+            vitest: pnpm exec vitest
           - runtime: node 24
+            id: node-24
             node: "24"
-            check: pnpm check
-            platform: node
+            vitest: pnpm exec vitest
           - runtime: bun 1.4.5
+            id: bun-145
             node: 22.19.0
-            check: bun --bun run check
-            platform: bun
+            vitest: bun --bun node_modules/vitest/vitest.mjs
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -82,7 +104,59 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: pnpm install --frozen-lockfile
-      - run: ${{ matrix.check }}
+      - run: ${{ matrix.vitest }} run --shard=${{ matrix.shard }}/2 --reporter=verbose --reporter=blob --outputFile=${{ runner.temp }}/vitest-reports/blob-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vitest-blob-${{ matrix.id }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/vitest-reports/blob-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  check:
+    name: check on ${{ matrix.runtime }}
+    needs: [changes, test]
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: node 22.19.0
+            id: node-22
+            node: 22.19.0
+            vitest: pnpm exec vitest
+            platform: node
+          - runtime: node 24
+            id: node-24
+            node: "24"
+            vitest: pnpm exec vitest
+            platform: node
+          - runtime: bun 1.4.5
+            id: bun-145
+            node: 22.19.0
+            vitest: bun --bun node_modules/vitest/vitest.mjs
+            platform: bun
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vitest-blob-${{ matrix.id }}-*
+          path: ${{ runner.temp }}/vitest-reports
+          merge-multiple: true
+      - run: |
+          mkdir -p node_modules/.cache/spindle
+          ${{ matrix.vitest }} run --merge-reports=${{ runner.temp }}/vitest-reports --reporter=json --outputFile.json=node_modules/.cache/spindle/vitest.json
+      - run: pnpm ledger
       - run: pnpm build
       - run: ${{ matrix.platform }} packages/runtime/dist/cli/main.js --version | grep -F "platform ${{ matrix.platform }}"
 
@@ -133,11 +207,13 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [changes, check, fallow, requirements]
+    needs: [changes, static, test, check, fallow, requirements]
     runs-on: ubuntu-latest
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
+          STATIC: ${{ needs.static.result }}
+          TEST: ${{ needs.test.result }}
           CHECK: ${{ needs.check.result }}
           FALLOW: ${{ needs.fallow.result }}
           REQUIREMENTS: ${{ needs.requirements.result }}
@@ -146,9 +222,9 @@ jobs:
             echo "CI failed: changes=$CHANGES" >&2
             exit 1
           fi
-          for result in "$CHECK" "$FALLOW" "$REQUIREMENTS"; do
+          for result in "$STATIC" "$TEST" "$CHECK" "$FALLOW" "$REQUIREMENTS"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "CI failed: changes=$CHANGES check=$CHECK fallow=$FALLOW requirements=$REQUIREMENTS" >&2
+              echo "CI failed: changes=$CHANGES static=$STATIC test=$TEST check=$CHECK fallow=$FALLOW requirements=$REQUIREMENTS" >&2
               exit 1
             fi
           done

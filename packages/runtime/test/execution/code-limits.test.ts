@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { CodeExecution } from "@standardagents/spec"
 import { sleep } from "#conformance/scenarios/harness.ts"
-import { withCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 const MiB = 1024 * 1024
 

@@ -19,6 +19,7 @@ import { callerOf, scoped, threadAccess, threadUser } from "#runtime/server/auth
 import { variables } from "#runtime/server/bootstrap.ts"
 import type { Streams } from "#runtime/server/connections.ts"
 import { makeStreams } from "#runtime/server/connections.ts"
+import { ENDPOINT_TIMEOUT_MS, MAX_BODY } from "#runtime/server/defaults.ts"
 import { invoke } from "#runtime/server/endpoint.ts"
 import { threadPath } from "#runtime/server/match.ts"
 import { passThrough } from "#runtime/server/response.ts"
@@ -38,10 +39,6 @@ export interface RequestOptions {
   // Client API design note rules 28 to 31: the server's stream slots and tickets.
   readonly streams?: Streams
 }
-
-// Server design note rules 5 and 20: the defaults that --max-body and --endpoint-timeout replace.
-export const MAX_BODY = 16 * 1024 * 1024
-export const ENDPOINT_TIMEOUT_MS = 30_000
 
 // Rules 3 and 12: every refusal carries its fixed text, and no runtime body echoes the request or a thrown error.
 const REFUSALS = {

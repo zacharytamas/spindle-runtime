@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { CodeExecution } from "@standardagents/spec"
 import { decode, encode } from "#runtime/execution/code-marshal.ts"
-import { withCodeState } from "#runtime/test/execution/code-fixtures.ts"
+import { useCodeState } from "#runtime/test/execution/code-fixtures.ts"
+
+const withCodeState = useCodeState()
 
 const binary = () => ({
   signed: new Int8Array([-3]),

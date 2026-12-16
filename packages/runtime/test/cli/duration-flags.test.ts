@@ -12,23 +12,29 @@ it.live(
   "refuses a duration below 1 ms on every duration flag before the command starts",
   () =>
     Effect.gen(function* () {
-      const { gate, db } = yield* setup
+      const { gate, at } = yield* setup
       const cases = [
-        ["--hook-timeout", ["run", "assistant", "-m", "go", ...project, "--db", db]],
-        ["--load-timeout", ["run", "assistant", "-m", "go", ...project, "--db", db]],
-        ["--hook-timeout", ["serve", "--db", db, "--port", "0", endpoints]],
-        ["--load-timeout", ["serve", "--db", db, "--port", "0", endpoints]],
-        ["--endpoint-timeout", ["serve", "--db", db, "--port", "0", endpoints]],
+        ["--hook-timeout", ["run", "assistant", "-m", "go", ...project]],
+        ["--load-timeout", ["run", "assistant", "-m", "go", ...project]],
+        ["--hook-timeout", ["serve", "--port", "0", endpoints]],
+        ["--load-timeout", ["serve", "--port", "0", endpoints]],
+        ["--endpoint-timeout", ["serve", "--port", "0", endpoints]],
       ] as const
-      for (const [flag, command] of cases) {
-        const child = yield* spindle(gate, [...command, flag, "0.0004"])
-        expect([command[0], flag, yield* child.exit]).toStrictEqual([command[0], flag, 1])
-        expect(child.err.join("\n")).toContain(
-          `Invalid value for flag ${flag}: "0.0004". Expected: ${flag} takes a number of seconds from 0.001 to 9007199254740`,
-        )
-        expect(child.err.join("\n")).not.toContain("spindle: listening")
-      }
-      expect(yield* exists(db)).toBe(false)
+      yield* Effect.forEach(
+        cases.entries(),
+        ([index, [flag, command]]) =>
+          Effect.gen(function* () {
+            const caseDb = at(`case-${index}.db`)
+            const child = yield* spindle(gate, [...command, "--db", caseDb, flag, "0.0004"])
+            expect([command[0], flag, yield* child.exit]).toStrictEqual([command[0], flag, 1])
+            expect(child.err.join("\n")).toContain(
+              `Invalid value for flag ${flag}: "0.0004". Expected: ${flag} takes a number of seconds from 0.001 to 9007199254740`,
+            )
+            expect(child.err.join("\n")).not.toContain("spindle: listening")
+            expect(yield* exists(caseDb)).toBe(false)
+          }).pipe(Effect.scoped),
+        { concurrency: 4, discard: true },
+      )
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   60_000,
 )
@@ -42,26 +48,35 @@ it.live(
     Effect.gen(function* () {
       const files = yield* setup
       const { gate, db, at } = files
-      const run = ["run", "assistant", "-m", "go", ...project, "--db", db]
-      const serve = ["serve", "--db", db, "--port", "0", endpoints]
-      for (const command of [
-        [...run, "--hook-timeout", "0.0005"],
-        [...run, "--load-timeout", "0.0005"],
-        [...run, "--tool-timeout", "0.0005"],
-        [...run, "--tool-timeout", "hold=0.0005"],
-        [...serve, "--hook-timeout", "0.0005"],
-        [...serve, "--load-timeout", "0.0005"],
-        [...serve, "--endpoint-timeout", "0.0005"],
-      ]) {
-        const child = yield* spindle(gate, command)
-        expect([command.slice(-2), yield* child.exit]).toStrictEqual([command.slice(-2), 1])
-        expect(child.err.join("\n")).toContain("takes a number of seconds from 0.001 to 9007199254740")
-      }
-      expect(yield* exists(db)).toBe(false)
+      const runBase = ["run", "assistant", "-m", "go", ...project]
+      const serveBase = ["serve", "--port", "0", endpoints]
+      const invalidCases = [
+        [...runBase, "--hook-timeout", "0.0005"],
+        [...runBase, "--load-timeout", "0.0005"],
+        [...runBase, "--tool-timeout", "0.0005"],
+        [...runBase, "--tool-timeout", "hold=0.0005"],
+        [...serveBase, "--hook-timeout", "0.0005"],
+        [...serveBase, "--load-timeout", "0.0005"],
+        [...serveBase, "--endpoint-timeout", "0.0005"],
+      ] as const
+      yield* Effect.forEach(
+        invalidCases.entries(),
+        ([index, command]) =>
+          Effect.gen(function* () {
+            const caseDb = at(`invalid-${index}.db`)
+            const child = yield* spindle(gate, [...command, "--db", caseDb])
+            expect([command.slice(-2), yield* child.exit]).toStrictEqual([command.slice(-2), 1])
+            expect(child.err.join("\n")).toContain("takes a number of seconds from 0.001 to 9007199254740")
+            expect(yield* exists(caseDb)).toBe(false)
+          }).pipe(Effect.scoped),
+        { concurrency: 4, discard: true },
+      )
       const script = at("reply.json")
       yield* (yield* FileSystem.FileSystem).writeFileString(script, JSON.stringify({ responses: [{ text: "ready" }] }))
       const accepted = yield* spindle(gate, [
-        ...run,
+        ...runBase,
+        "--db",
+        db,
         "--script",
         script,
         "--tool-timeout",

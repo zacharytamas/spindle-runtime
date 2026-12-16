@@ -3,7 +3,7 @@ import { Effect, Fiber, FileSystem } from "effect"
 import { PlatformLive } from "#platform"
 import { exists, query, setup, touch, until } from "#runtime/test/cli/processes.ts"
 import { anonymous, body, identified, json, unauthorized } from "#runtime/test/server/app.ts"
-import { keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
+import { addAdminKey, keyCommand, listen, pipelined, responses, seed, shutdown } from "#runtime/test/server/live.ts"
 import type { Files } from "#runtime/test/server/live.ts"
 
 describe("spindle serve", () => {
@@ -114,9 +114,8 @@ describe("endpoint deadline on the listener", () => {
         const files = yield* setup
         const id = yield* seed(files)
         yield* Effect.addFinalizer(() => Effect.ignore(touch(files.at("tool-release"))))
-        const added = yield* keyCommand(files, "add")
-        expect(yield* added.exit, added.err.join("\n")).toBe(0)
-        const headers = { authorization: `Bearer ${added.out[0]}` }
+        const key = yield* addAdminKey(files)
+        const headers = { authorization: `Bearer ${key}` }
         const server = yield* listen(files, ["--endpoint-timeout", "0.3"])
         const runState = () => query(files.db, "SELECT run_state FROM threads WHERE id=?", [id])
         for (const path of ["direct", "tool-status"]) {
@@ -379,11 +378,10 @@ describe("ready and streamed bodies on the listener", () => {
       Effect.gen(function* () {
         const files = yield* setup
         const id = yield* seed(files)
-        const added = yield* keyCommand(files, "add")
-        expect(yield* added.exit, added.err.join("\n")).toBe(0)
+        const key = yield* addAdminKey(files)
         const server = yield* listen(files)
         const request = (kind: string, connection: string) =>
-          `GET /threads/${id}/body/${kind} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${added.out[0]}\r\nConnection: ${connection}\r\n\r\n`
+          `GET /threads/${id}/body/${kind} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${key}\r\nConnection: ${connection}\r\n\r\n`
         const bytes = String.fromCodePoint(...Array.from({ length: 1024 }, (_, i) => i & 255))
         const text = { status: "200", length: null, chunked: true, body: "ready" }
         for (const [kind, length] of [
@@ -404,11 +402,7 @@ describe("ready and streamed bodies on the listener", () => {
   )
 })
 
-const authorized = Effect.fn(function* (files: Files) {
-  const added = yield* keyCommand(files, "add")
-  expect(yield* added.exit, added.err.join("\n")).toBe(0)
-  return added.out[0] ?? ""
-})
+const authorized = (files: Files) => addAdminKey(files)
 const get = (id: string, key: string, path: string, connection: string) =>
   `GET /threads/${id}/${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${key}\r\nConnection: ${connection}\r\n\r\n`
 
@@ -537,5 +531,46 @@ describe("response deadline", () => {
         yield* shutdown(server.cli, files.db)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
+  )
+})
+
+describe("graceful shutdown with idle keep-alive and in-flight stream", () => {
+  it.live(
+    "keeps an in-flight stream alive past shutdown and exits quickly once it drains despite idle keep-alive sockets",
+    () =>
+      Effect.gen(function* () {
+        const files = yield* setup
+        const id = yield* seed(files)
+        const server = yield* listen(files)
+        yield* Effect.addFinalizer(() => Effect.ignore(touch(files.at("release"))))
+        const stream = yield* server.call(id, "deadline")
+        const reader = stream.body?.getReader()
+        expect.assert(reader)
+        const first = yield* Effect.promise(() => reader.read())
+        expect(stream.status).toBe(200)
+        expect(first.done).toBe(false)
+        expect(new TextDecoder().decode(first.value)).toBe("A")
+        const ok = yield* server.call(id, "public")
+        expect([ok.status, yield* json(ok)]).toStrictEqual([200, anonymous])
+        yield* server.cli.signal("SIGTERM")
+        yield* Effect.sleep("150 millis")
+        expect(yield* exists(files.at("aborted"))).toBe(false)
+        const started = performance.now()
+        yield* touch(files.at("release"))
+        let remainder = ""
+        const decoder = new TextDecoder()
+        for (;;) {
+          const chunk = yield* Effect.promise(() => reader.read())
+          if (chunk.done) {
+            remainder += decoder.decode()
+            break
+          }
+          remainder += decoder.decode(chunk.value, { stream: true })
+        }
+        expect(remainder).toBe("B")
+        expect(yield* server.cli.exit, server.cli.err.join("\n")).toBe(0)
+        expect(performance.now() - started).toBeLessThan(2000)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 })

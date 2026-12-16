@@ -1,4 +1,4 @@
-import { BunServices } from "@effect/platform-bun"
+import * as BunServices from "@effect/platform-bun/BunServices"
 import { lazySqlite } from "#runtime/platform/Platform.ts"
 import type { Platform } from "#runtime/platform/Platform.ts"
 
