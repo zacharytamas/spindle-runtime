@@ -1,4 +1,5 @@
-import { Config, ConfigProvider, Effect, Metric, Option, Predicate, Result } from "effect"
+import { Config, Effect, Metric, Option, Predicate, Result } from "effect"
+import { RUNTIME_SETTINGS } from "#runtime/execution/command-environment.ts"
 import { isPlain } from "#runtime/execution/redact.ts"
 import { isAgentTool, isDeclaredModel, relationshipsOf, SetupError, transferredNames } from "#runtime/execution/turn.ts"
 import type { DeclaredModel, Loaded } from "#runtime/execution/turn.ts"
@@ -10,20 +11,7 @@ import { inStoreTransaction } from "#runtime/store/database.ts"
 
 // Design note section 7, rules 26 to 29: configuration is read once, at startup, where the registry is built.
 
-// Rule 26: the runtime's own settings. The process reads them first, and every other reader finds them absent.
-const RUNTIME_SETTINGS: ReadonlySet<string> = new Set(["SPINDLE_ENCRYPTION_KEY", "SPINDLE_ENCRYPTION_KEY_FILE"])
-
-// Audit fix round 1, finding 5: the environment provider reads an empty variable as absent, but rule 33 refuses an empty
-// key setting beside the other, so a command's provider keeps the empty value of each runtime setting.
-// M4-5 fix round 1, F2: fromEnv copies the environment at its first lookup, so each lookup makes its own and reads the
-// process as it is then. Rule 28's exception needs that: a decision slot reads a rotated value at the call.
-const current = (options?: { readonly preserveEmptyStrings: boolean }) =>
-  ConfigProvider.make((path) => ConfigProvider.fromEnv(options).load(path))
-const keepsEmpty = current({ preserveEmptyStrings: true })
-const environment = current()
-export const commandEnvironment = ConfigProvider.make((path) =>
-  (path.length === 1 && RUNTIME_SETTINGS.has(String(path[0])) ? keepsEmpty : environment).load(path),
-)
+export { commandEnvironment } from "#runtime/execution/command-environment.ts"
 
 // A provider's answer for one name: a value, absent, or the read error.
 type Answer = Result.Result<string | undefined, SetupError>

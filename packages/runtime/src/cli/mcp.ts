@@ -1,9 +1,6 @@
-import { Effect, Queue } from "effect"
+import { Effect } from "effect"
 import { Command, Flag } from "effect/cli"
-import { Interrupts, serveMcp, Terminations } from "#platform"
-import { commandErrors, millisOf, packageVersion, secondsFlag } from "#runtime/cli/shared.ts"
-import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
-import { loadOperatorConfig } from "#runtime/operator/config.ts"
+import { secondsFlag } from "#runtime/cli/flags.ts"
 
 export const mcpCommand = Command.make(
   "mcp",
@@ -17,17 +14,9 @@ export const mcpCommand = Command.make(
       Flag.withDefault(300),
     ),
   },
-  ({ workspace, timeout }) =>
-    Effect.gen(function* () {
-      const interrupts = yield* (yield* Interrupts).listen
-      const terminations = yield* (yield* Terminations).listen
-      const config = yield* loadOperatorConfig
-      const server = serveMcp({
-        ...config,
-        workspace: yield* resolveWorkspace(workspace),
-        timeoutMs: millisOf(timeout),
-        version: yield* packageVersion,
-      })
-      yield* Effect.raceFirst(server, Effect.raceFirst(Queue.take(interrupts), Queue.take(terminations)))
-    }).pipe(Effect.scoped, commandErrors()),
+  (args) =>
+    Effect.flatMap(
+      Effect.promise(() => import("#runtime/cli/mcp-handler.ts")),
+      ({ runMcp }) => runMcp(args),
+    ),
 ).pipe(Command.withDescription("Serve registered agent tools over MCP on standard input and output"))

@@ -7,7 +7,7 @@ import { makeTickets } from "#runtime/server/tickets.ts"
 import { liveHashes } from "#runtime/store/keys.ts"
 
 // Client API design note rule 29: the default of --max-streams.
-export const MAX_STREAMS = 1024
+const MAX_STREAMS = 1024
 
 // Rule 29: a stream slot, reserved with its thread id before any asynchronous check. It counts until its socket closes.
 // Once the handshake has authenticated, it holds the key's digest, and once upgraded, the way to close it. Rule 26: a
