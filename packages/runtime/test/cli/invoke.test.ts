@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
-import { spindle, until } from "#runtime/test/cli/processes.ts"
+import { processGroup, spindle, until } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
 const registered = Effect.gen(function* () {
@@ -165,6 +165,10 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000)`,
           const child = yield* run("ask", "-m", "test", "--json", "--timeout", stop === "timeout" ? "5" : "15")
           yield* until("worker inside definition", fs.exists(at("blocked")))
           const pid = Number(yield* fs.readFileString(at("blocked")))
+          if (stop === "SIGINT") {
+            // A terminal sends Ctrl-C to the whole foreground group. Only the parent should receive it.
+            expect(yield* processGroup(pid)).not.toBe(yield* processGroup(child.pid))
+          }
           if (stop !== "timeout") {
             yield* child.signal(stop)
           }

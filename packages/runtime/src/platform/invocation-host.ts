@@ -25,7 +25,8 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
   const closed = Promise.withResolvers<undefined>()
   const answer = Promise.withResolvers<InvocationResult>()
   const lost = () => answer.resolve(failure("failed"))
-  const child = fork(entry, [], { execArgv, stdio: "ignore" })
+  // Keep terminal signals in the parent. A worker exiting first would turn Ctrl-C into a lost reply.
+  const child = fork(entry, [], { execArgv, stdio: "ignore", detached: process.platform !== "win32" })
   child.on("error", lost)
   child.once("disconnect", lost)
   child.once("close", () => {
