@@ -83,30 +83,33 @@ const editedPackage = (fixture: string, edit: (manifest: Record<string, unknown>
   })
 
 describe("spindle validate", () => {
-  it.live("inspects XDG routes without reading project overrides or printing credentials", () =>
-    Effect.gen(function* () {
-      const { fs, root, runtime, write, at } = yield* project
-      // The project and CLI load distinct built-in factories. Keep TypeScript sources outside node_modules.
-      const local = at("local-runtime")
-      yield* fs.makeDirectory(local)
-      yield* fs.copyFile(`${runtime}/package.json`, `${local}/package.json`)
-      yield* fs.copy(`${runtime}/src`, `${local}/src`)
-      yield* fs.symlink(`${runtime}/node_modules`, `${local}/node_modules`)
-      yield* fs.symlink(local, at("node_modules/spindle-runtime"))
-      for (const [name, model] of [
-        ["main", "claude-test"],
-        ["plain", "claude-plain"],
-      ] as const) {
-        yield* write(
-          `agents/models/${name}.ts`,
-          `import { anthropic } from "spindle-runtime"
+  // This copies a second runtime and starts two real CLI processes. Use the same budget as validate-isolation.
+  it.live(
+    "inspects XDG routes without reading project overrides or printing credentials",
+    () =>
+      Effect.gen(function* () {
+        const { fs, root, runtime, write, at } = yield* project
+        // The project and CLI load distinct built-in factories. Keep TypeScript sources outside node_modules.
+        const local = at("local-runtime")
+        yield* fs.makeDirectory(local)
+        yield* fs.copyFile(`${runtime}/package.json`, `${local}/package.json`)
+        yield* fs.copy(`${runtime}/src`, `${local}/src`)
+        yield* fs.symlink(`${runtime}/node_modules`, `${local}/node_modules`)
+        yield* fs.symlink(local, at("node_modules/spindle-runtime"))
+        for (const [name, model] of [
+          ["main", "claude-test"],
+          ["plain", "claude-plain"],
+        ] as const) {
+          yield* write(
+            `agents/models/${name}.ts`,
+            `import { anthropic } from "spindle-runtime"
 export default { name: "${name}", provider: anthropic, model: "${model}" }`,
-        )
-      }
-      yield* write("spindle.toml", "invalid project file")
-      yield* write(
-        "config/spindle/config.toml",
-        `[providers.direct]
+          )
+        }
+        yield* write("spindle.toml", "invalid project file")
+        yield* write(
+          "config/spindle/config.toml",
+          `[providers.direct]
 type = "anthropic"
 base_url = "https://team.test/api"
 api_key_env = "WORK_TOKEN"
@@ -118,57 +121,58 @@ via = "direct"
 provider = "anthropic"
 model = "other-test-only-key"
 via = "direct"`,
-      )
-      const options = {
-        cwd: root,
-        env: {
-          SPINDLE_CONFIG: "",
-          XDG_CONFIG_HOME: at("config"),
-          WORK_TOKEN: "test-only-key",
-          ANTHROPIC_API_KEY: "test-only-key-direct",
-          ANTHROPIC_BASE_URL: "https://team.test/other",
-        },
-      }
-      const child = yield* startSpindle(root, ["validate", "--routes", "--json"], options)
-      expect(yield* child.exit, child.err.join("\n")).toBe(0)
-      const output = child.out.join("\n")
-      expect(output).not.toContain("test-only-key")
-      expect(JSON.parse(output)).toMatchObject({
-        routes: [
-          {
-            kind: "routed",
-            definition: "main",
-            provider: "anthropic",
-            model: "claude-test",
-            connection: "direct",
-            origin: "https://team.test",
-            credentials: "configured",
+        )
+        const options = {
+          cwd: root,
+          env: {
+            SPINDLE_CONFIG: "",
+            XDG_CONFIG_HOME: at("config"),
+            WORK_TOKEN: "test-only-key",
+            ANTHROPIC_API_KEY: "test-only-key-direct",
+            ANTHROPIC_BASE_URL: "https://team.test/other",
           },
-          {
-            kind: "direct",
-            definition: "plain",
-            connection: null,
-            origin: "https://team.test",
-            credentials: "configured",
-          },
-          {
-            kind: "unmatched",
-            definition: null,
-            model: "other-[redacted]",
-            connection: "direct",
-            origin: null,
-            credentials: null,
-          },
-        ],
-      })
-      const text = yield* startSpindle(root, ["validate", "--routes"], options)
-      expect(yield* text.exit, text.err.join("\n")).toBe(0)
-      const table = text.out.join("\n")
-      expect(table).not.toContain("test-only-key")
-      expect(table).toMatch(/^routed +main +anthropic +claude-test +direct /mu)
-      expect(table).toMatch(/^direct +plain +anthropic +claude-plain +- /mu)
-      expect(table).toMatch(/^unmatched +- +anthropic +other-\[redacted\] +direct /mu)
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+        }
+        const child = yield* startSpindle(root, ["validate", "--routes", "--json"], options)
+        expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        const output = child.out.join("\n")
+        expect(output).not.toContain("test-only-key")
+        expect(JSON.parse(output)).toMatchObject({
+          routes: [
+            {
+              kind: "routed",
+              definition: "main",
+              provider: "anthropic",
+              model: "claude-test",
+              connection: "direct",
+              origin: "https://team.test",
+              credentials: "configured",
+            },
+            {
+              kind: "direct",
+              definition: "plain",
+              connection: null,
+              origin: "https://team.test",
+              credentials: "configured",
+            },
+            {
+              kind: "unmatched",
+              definition: null,
+              model: "other-[redacted]",
+              connection: "direct",
+              origin: null,
+              credentials: null,
+            },
+          ],
+        })
+        const text = yield* startSpindle(root, ["validate", "--routes"], options)
+        expect(yield* text.exit, text.err.join("\n")).toBe(0)
+        const table = text.out.join("\n")
+        expect(table).not.toContain("test-only-key")
+        expect(table).toMatch(/^routed +main +anthropic +claude-test +direct /mu)
+        expect(table).toMatch(/^direct +plain +anthropic +claude-plain +- /mu)
+        expect(table).toMatch(/^unmatched +- +anthropic +other-\[redacted\] +direct /mu)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   it.effect("keeps JSON issues and routes when operator configuration cannot load", () =>
