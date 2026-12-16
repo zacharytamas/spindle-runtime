@@ -67,6 +67,26 @@ const failure = (text: string) =>
   )
 
 describe("operator routes", () => {
+  it.effect("follows an operator symlink but refuses a file replaced after inspection", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const file = `${dir}/config.toml`
+      const link = `${dir}/operator.toml`
+      const replacement = `${dir}/new.toml`
+      yield* fs.writeFileString(file, VALID)
+      yield* fs.symlink(file, link)
+      const read = loadOperatorConfig.pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ SPINDLE_CONFIG: link }))),
+      )
+      expect((yield* read).routes.size).toBe(3)
+      yield* fs.writeFileString(replacement, VALID)
+      const stat = (path: string) => fs.stat(path).pipe(Effect.tap(() => fs.rename(replacement, file)))
+      const result = yield* read.pipe(Effect.provideService(FileSystem.FileSystem, { ...fs, stat }), Effect.result)
+      expect(result).toMatchObject({ _tag: "Failure", failure: `Could not read the Spindle configuration ${link}` })
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.effect("requires a regular file for operator configuration", () =>
     Effect.gen(function* () {
       const result = yield* load((dir) => ({ SPINDLE_CONFIG: dir }))
