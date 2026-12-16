@@ -87,24 +87,40 @@ export const HttpServerLive = lazyHttpServer(async () => {
   // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
   const makeServer = (httpTimeouts: Parameters<Platform["HttpServerLive"]>[0]["httpTimeouts"]) => {
     const server = createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts })
-    // server.close waits for idle HTTP keep-alive connections until their keepAliveTimeout (5s on Node) unless closed
-    // when shutdown begins and as each in-flight response drains.
+    // server.close waits for keep-alive sockets left idle after an in-flight response drains until keepAliveTimeout
+    // (5s on Node, 6s on Bun). Track active responses per socket and end a socket only once its last response finishes
+    // after shutdown starts, so concurrent and pipelined responses finish completely.
     let closing = false
-    server.on("request", (_request, response) => {
-      const drain = () => {
-        if (closing) {
-          server.closeIdleConnections()
+    const active = new WeakMap<object, number>()
+    // Pipelined requests share request.socket before Node assigns response.socket to queued responses.
+    server.on("request", (request, response) => {
+      const socket = request.socket ?? response.socket
+      if (socket) {
+        active.set(socket, (active.get(socket) ?? 0) + 1)
+      }
+      const end = () => {
+        response.off("finish", end)
+        response.off("close", end)
+        if (!socket) {
+          return
+        }
+        const remaining = (active.get(socket) ?? 1) - 1
+        if (remaining > 0) {
+          active.set(socket, remaining)
+          return
+        }
+        active.delete(socket)
+        if (closing && !socket.destroyed && !socket.writableEnded) {
+          socket.end()
         }
       }
-      response.once("finish", drain)
-      response.once("close", drain)
+      response.once("finish", end)
+      response.once("close", end)
     })
     const originalClose = server.close.bind(server)
     server.close = (callback) => {
       closing = true
-      const result = originalClose(callback)
-      server.closeIdleConnections()
-      return result
+      return originalClose(callback)
     }
     return server
   }
