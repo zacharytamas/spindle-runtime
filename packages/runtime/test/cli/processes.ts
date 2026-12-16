@@ -4,6 +4,10 @@ import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SqlClient } from "effect/sql/SqlClient"
 import { platformName, SqliteLive } from "#platform"
+import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { bindProject } from "#runtime/store/sealed.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 // The tests that use this module run the real command in separate processes on one database file. The gated model
 // and the tools of the queue fixture wait for files that a test creates, so every ordering is one the test made.
@@ -16,6 +20,21 @@ const shiftClock = source("../../../conformance/fixtures/queue/shift-clock.mjs")
 export const shortBusy = source("../../../conformance/fixtures/queue/short-busy.mjs")
 
 export const queueFixtureArgs = ["--dir", fixture]
+
+export const seedQueue = Effect.fn(function* (db: string, agent = "assistant") {
+  const canonical = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(fixture))
+  return yield* Effect.gen(function* () {
+    const sql = yield* SqlClient
+    yield* bindProject(sql, canonical)
+    const thread = yield* ThreadStore.use((store) => store.createThread({ agentId: agent }))
+    yield* sql`UPDATE threads SET initialized_at = 1 WHERE id = ${thread.id}`
+    yield* appendMessages(thread.id, [
+      { role: "user", content: "seed" },
+      { role: "assistant", content: "ack: seed", prompt: agent },
+    ])
+    return thread.id
+  }).pipe(Effect.provide(storeAt(db)))
+})
 
 export interface Child {
   readonly pid: number

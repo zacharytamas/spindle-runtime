@@ -237,7 +237,15 @@ describe("activation scrub", () => {
             yield* legacyPages
             yield* sql`BEGIN`
             yield* sql`SELECT count(*) FROM thread_env`
-            const refused = yield* Effect.flip(Effect.scoped(Layer.build(opened(db, key))))
+            const refused = yield* Effect.flip(
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const supplied = yield* Layer.build(Layer.fresh(SqliteLive({ filename: db, disableWAL: true })))
+                  yield* Context.get(supplied, SqlClient)`PRAGMA busy_timeout = 200`
+                  yield* Layer.build(sealedLayer(bytesOf(key))).pipe(Effect.provideContext(supplied))
+                }),
+              ),
+            )
             yield* sql`COMMIT`
             expect(refused).toMatchObject({ _tag: "ScrubUnfinished" })
             expect(yield* raw(db, (s) => s<{ scrubbed: number }>`SELECT scrubbed FROM binding`)).toEqual([

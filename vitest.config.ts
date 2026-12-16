@@ -35,7 +35,7 @@ export default defineConfig({
         test: {
           name: runtime,
           isolate: true,
-          include: ["packages/runtime/test/platform.test.ts"],
+          include: ["packages/runtime/test/platform.test.ts", "packages/runtime/test/execution/durable-stop.test.ts"],
         },
       },
       {
@@ -46,7 +46,7 @@ export default defineConfig({
           restoreMocks: true,
           unstubEnvs: true,
           include: ["packages/*/test/**/*.test.ts"],
-          exclude: ["packages/runtime/test/platform.test.ts"],
+          exclude: ["packages/runtime/test/platform.test.ts", "packages/runtime/test/execution/durable-stop.test.ts"],
         },
       },
     ],

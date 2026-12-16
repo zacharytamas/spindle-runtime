@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
-import { exists, queueFixtureArgs as project, query, setup, spindle, threadIn } from "#runtime/test/cli/processes.ts"
+import { exists, queueFixtureArgs as project, query, seedQueue, setup, spindle } from "#runtime/test/cli/processes.ts"
 import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
 
 it.live(
@@ -14,9 +14,7 @@ it.live(
       const script = at("reply.json")
       yield* fs.writeFileString(script, JSON.stringify({ responses: [{ text: "ready" }] }))
       const flags = [...project, "--db", db, "--script", script]
-      const seed = yield* spindle(gate, ["run", "assistant", "-m", "go", ...flags])
-      expect(yield* seed.exit).toBe(0)
-      const thread = yield* threadIn(seed)
+      const thread = yield* seedQueue(db)
       const cases = [
         { cmd: ["run", "assistant", "-m", "go"], limits: ["0"], issue: /from 0\.001 to/u },
         { cmd: ["send", thread, "-m", "go"], limits: ["hold=-1"], issue: /from 0\.001 to/u },

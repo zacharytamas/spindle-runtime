@@ -8,6 +8,7 @@ import {
   probe,
   queueFixtureArgs as project,
   query,
+  seedQueue,
   setup,
   spawn,
   spindle,
@@ -469,9 +470,7 @@ describe("spindle ownership across processes", () => {
     () =>
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
-        const first = yield* spindle(gate, ["run", "assistant", "-m", "seed", ...project, "--db", db])
-        expect(yield* first.exit).toBe(0)
-        const thread = yield* threadIn(first)
+        const thread = yield* seedQueue(db)
 
         yield* touch(at("hold-model"))
         const triggered = yield* spawn(gate, probe, [
