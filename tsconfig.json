@@ -50,5 +50,6 @@
       }
     ]
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/*/scripts", "vitest.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "packages/*/scripts", "vitest.config.ts"],
+  "exclude": ["packages/web"]
 }
