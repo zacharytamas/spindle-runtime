@@ -61,3 +61,47 @@ const requiredSchema = z.object({
 Spindle recognizes a string for `workspace` and a plain or strict Zod object with at least one named field for `config`. Both may be optional or have defaults. Records, loose objects and catchalls that accept additional keys fail even when the file is absent. Spindle rejects unknown setting names before Zod can strip them, then validates the complete arguments through normal root creation. Invalid settings fail before any thread is written, creation hook runs or child starts. Diagnostics identify the tool and field when known and omit setting values and custom schema messages.
 
 For the example above, a missing file gives the root `config: {}`. Prompt interpolation sees `format` set to `"explained"`, while `ThreadState.arguments` retains the original empty object. A tool that needs the same defaults can parse the original settings with the author's schema. Editing the file affects the next invocation.
+
+## Invoking a registered agent
+
+The internal [`invoke` operation](../../packages/runtime/src/invocation/invoke.ts) accepts a host binding and a caller payload. The host reads the operator configuration once, looks up the registration by alias, and binds a workspace. It supplies the registered project's registry layer so that loading happens inside the call's deadline.
+
+An in-process host can pass an optional `AbortSignal` to cancel just its invocation, including while the registry closes. This is cooperative cancellation. A host that must stop synchronously blocked agent code needs process isolation.
+
+For example, in an Effect with the platform services available, the host can dispatch a known registration like this.
+
+```ts
+const result = yield* invoke(
+  {
+    alias,
+    tool,
+    workspace,
+    registry: Registry.layer(tool.project, routes),
+    deadline,
+    signal,
+  },
+  { message: "Which API should I use?" },
+)
+```
+
+The payload accepts exactly one nonblank string field, `message`. Spindle preserves its whitespace. Each call owns a fresh in-memory database and supervisor, creates the root, sends the message and waits for its tree to settle. The registration selects one completion policy.
+
+| `completion` | What qualifies as an answer |
+| --- | --- |
+| `session` (default) | The root ends with `state_stop_session` and the final `state.stopSession({ result })` supplies nonblank text. A later call without a result clears an earlier answer. |
+| `reply` | The root ends with `stop_on_response` and the step that ended the turn stored a completed, nonblank assistant message. A follow-up question counts as an answer in this mode. |
+
+Only the committed execution that took the message can supply the answer. If that execution continues after a provisional reply, the reply is discarded. A successor on the root invalidates the previous execution's result. The host never selects a child's answer, a tool return value or a thread key.
+
+Success returns `{ ok: true, text }`. The final text is screened against the live secret values and the thread's current classifications after the supervisor closes. Failures return `{ ok: false, code, message }`.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_input` | The caller payload has an invalid shape or message. |
+| `invalid_config` | The registered project could not load, the target is unsuitable or the settings failed validation. |
+| `needs_input` | The root explicitly awaits a human or a child is parked for human input. This can happen during creation. |
+| `no_result` | A clean stop produced no answer under the selected policy. |
+| `failed` | Delivery, execution or screening failed, another execution took over, or the tree retained queued work. |
+| `cancelled`, `timeout` | The optional abort signal fired or the absolute monotonic deadline in nanoseconds elapsed before publication. |
+
+The host can cancel through cleanup. Spindle discards late answers and closes the private store. It cannot undo external effects. This in-process operation relies on the event loop for interruption. A transport that must stop synchronous agent code needs process isolation. There is no public invocation command or MCP transport yet.

@@ -18,7 +18,7 @@ import { directExecution } from "#runtime/execution/direct.ts"
 import { effectExecution } from "#runtime/execution/effects.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { Execution } from "#runtime/execution/Execution.ts"
-import type { ExecutionWork } from "#runtime/execution/Execution.ts"
+import type { ExecutionWork, RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import {
@@ -483,6 +483,8 @@ const backgroundIn =
 
 // Server rules 22 and 24: a server scans the whole file, and its sends store only their own options (follow-up item 11).
 interface LayerOptions {
+  // An invocation owns one result slot per root flow. Raw text stays out of RunOutcome and observers.
+  readonly onRootRun?: (threadId: string, flowId: string) => (answer: RootAnswer) => void
   readonly scanScope?: ScanScope
   readonly persistDefaultSettings?: boolean
   readonly admittedHolder?: Holder
@@ -747,6 +749,7 @@ export const layer = (defaults: ExecutionOptions = {}, layerOptions: LayerOption
               },
               settings.onHold,
               Effect.andThen(tree.wake(threadId), wakeDelivered),
+              threadId === flow.rootId ? layerOptions.onRootRun?.(threadId, flow.id) : undefined,
             )
             .pipe(withRunContext(settings))
           return run

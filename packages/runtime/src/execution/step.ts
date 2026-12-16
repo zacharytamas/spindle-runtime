@@ -357,6 +357,9 @@ const afterStep = Effect.fnUntraced(function* (
   }
   const next = sides[forced ?? otherSide(side.turn.side)]
   if (next.kind === "human") {
+    if (reason === "stop_on_response") {
+      return { ...idle(reason, true), replySeq: step.replySeq }
+    }
     const stopTool = reason === "stop_tool" ? stopToolOutcome(side.turn, calls, results, thread.redact) : undefined
     return { ...idle(reason === "force_turn" ? "forced_human_turn" : reason, true), ...(stopTool && { stopTool }) }
   }

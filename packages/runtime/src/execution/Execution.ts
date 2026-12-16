@@ -31,7 +31,11 @@ export interface ExecutionWork {
 
 type Work = Effect.Effect<ExecutionWork, never, Registry | Stores | Scope.Scope>
 
+export type RootAnswer = { readonly session: string } | { readonly replySeq: number }
+
 export interface End extends Pick<RunOutcome, "status" | "reason" | "error" | "stopTool"> {
+  // The exact row for this proposed end. A continuation discards the proposal.
+  readonly replySeq?: number
   readonly continueIfQueued?: boolean
   // The human-backed side whose turn is next, when the end knows it better than its reason does.
   readonly due?: Side | null
@@ -537,7 +541,7 @@ export class Execution {
           continue
         }
         yield* flushEvents(threadId)
-        const result = settlement === "settled" ? end : settledAs[settlement]
+        const result: End = settlement === "settled" ? end : settledAs[settlement]
         // A run that ended at the step cap leaves queued work for the next trigger, whatever ended its wait.
         const restart = settlement === "settled" && this.#shouldRestart(phase, end)
         const brief = interrupted || phase === "holding" || phase === "dropping"
@@ -551,7 +555,8 @@ export class Execution {
                   return report(result, true)
                 }),
               )
-        return { outcome, restart, settlement }
+        const session = result.reason === "state_stop_session" ? this.#stopSession?.upward.result : undefined
+        return { outcome, restart, settlement, session, replySeq: result.replySeq }
       }
     })
   }
@@ -564,10 +569,18 @@ export class Execution {
     remove: () => void,
     onHold?: ExecutionOptions["onHold"],
     reclaim: Effect.Effect<void, never, R> = Effect.void,
+    capture?: (answer: RootAnswer) => void,
   ) {
     // Mask the driver before its first turn. Only the work between settlement boundaries is interruptible.
     const publish = Effect.gen({ self: this }, function* () {
-      const { outcome, restart, settlement } = yield* this.#finish(threadId, steps, onHold)
+      const { outcome, restart, settlement, session, replySeq } = yield* this.#finish(threadId, steps, onHold)
+      if (capture && settlement === "settled" && outcome.status === "idle") {
+        if (session !== undefined) {
+          capture({ session })
+        } else if (replySeq !== undefined) {
+          capture({ replySeq })
+        }
+      }
       // Ownership decision 6: work left behind with a wake starts the thread again.
       if (restart) {
         yield* resume
