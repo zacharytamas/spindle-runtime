@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
-import { validatedArguments } from "#runtime/execution/assemble.ts"
+import { validatedArguments } from "#runtime/execution/arguments.ts"
 import { newSecrets } from "#runtime/execution/env.ts"
 import { observeHooks } from "#runtime/execution/hooks.ts"
 import { spawnImmediate, startImmediate } from "#runtime/execution/immediate.ts"
@@ -26,6 +26,8 @@ export const stateAtRest = (threadId: string) =>
 export interface RootOptions {
   readonly secrets?: Set<string> | undefined
   readonly arguments?: Readonly<Record<string, unknown>>
+  // A host may identify a known field without exposing the schema's error text or input.
+  readonly argumentIssue?: (path: readonly PropertyKey[]) => string | undefined
   // Client API design note rule 15 (B9): the caller read the startup fact, which accepted these arguments, so they are
   // stored as given and never validated again.
   readonly admitted?: boolean
@@ -37,7 +39,7 @@ export interface RootOptions {
 }
 
 // The agent a root is created for, after the checks every caller shares, with its arguments validated unless admitted.
-const rootAgent = Effect.fnUntraced(function* (agentId: string, args: Record<string, unknown>, admitted: boolean) {
+const rootAgent = Effect.fnUntraced(function* (agentId: string, args: Record<string, unknown>, options: RootOptions) {
   const rawAgent = yield* lookupRaw("agent", agentId, undefined)
   if (!rawAgent && (yield* Registry).resolve("agent", agentId, { type: "global" })._tag === "Hidden") {
     return yield* new SetupError({ message: `Agent ${agentId} is private to its package` })
@@ -46,10 +48,10 @@ const rootAgent = Effect.fnUntraced(function* (agentId: string, args: Record<str
     return yield* new SetupError({ message: `Agent ${agentId} is not a valid agent definition` })
   }
   const agent = rawAgent
-  if (!admitted && agent?.value.sideA?.prompt) {
+  if (options.admitted !== true && agent?.value.sideA?.prompt) {
     const prompt = yield* lookup("prompt", agent.value.sideA.prompt, agent)
     if (prompt) {
-      yield* validatedArguments(prompt, args)
+      yield* validatedArguments(prompt, args, { issue: options.argumentIssue })
     }
   }
   return agent
@@ -70,7 +72,7 @@ export const createThread = (
       return yield* new SetupError({ message: "Thread arguments must be a plain JSON object" })
     }
     const args = parsed.success
-    const agent = yield* rootAgent(agentId, args, root.admitted === true)
+    const agent = yield* rootAgent(agentId, args, root)
     // The request's env values are the creator's secrets, so every field and hook of the tree redacts them.
     const env = Object.entries(root.env ?? {})
     const secrets = env.length === 0 ? root.secrets : new Set([...(root.secrets ?? []), ...env.map(([, v]) => v)])

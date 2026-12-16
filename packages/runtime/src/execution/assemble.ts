@@ -17,6 +17,7 @@ import type {
 import { Context, Effect, Equal, Function, Predicate, Result, Scheduler } from "effect"
 import { Base64 } from "effect/encoding"
 import { ZodObject, ZodPipe, ZodUnion } from "zod"
+import { validatedArguments } from "#runtime/execution/arguments.ts"
 import { lookupEnv } from "#runtime/execution/env.ts"
 import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import { copyMessage } from "#runtime/execution/history.ts"
@@ -32,7 +33,7 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import type { AssembledMessage, ErrorParts } from "#runtime/execution/llm-history.ts"
-import { isPlain, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import { mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
 import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
 import {
   carryDetailSource,
@@ -63,35 +64,6 @@ export const promptScope = (turn: Pick<DeclaredTurn, "agent" | "entryEnv" | "pro
   agent: turn.agent.value.env,
   toolEntry: turn.entryEnv,
   prompt: turn.prompt.value.env,
-})
-
-export const validatedArguments = Effect.fnUntraced(function* (
-  prompt: Loaded<PromptDefinition>,
-  args: Readonly<Record<string, unknown>>,
-  // Design note rule C42: how a caller registers the schema's promise as a callback of its execution.
-  call: <A>(parse: () => Promise<A>) => Promise<A> = (parse) => parse(),
-) {
-  const schema = prompt.value.requiredSchema
-  if (!schema) {
-    return undefined
-  }
-  const invalid = () =>
-    new SetupError({ message: `Arguments for prompt ${prompt.qualifiedName} do not match its requiredSchema` })
-  const parse = () => schema.safeParseAsync(structuredClone(args))
-  const result = yield* Effect.tryPromise({ try: () => call(parse), catch: invalid })
-  if (!result.success) {
-    return yield* invalid()
-  }
-  return yield* Effect.try({
-    try: () => {
-      const output: unknown = result.data
-      if (!Predicate.isObject(output) || Array.isArray(output) || !isPlain(output)) {
-        throw invalid()
-      }
-      return Object.fromEntries(Object.entries(output))
-    },
-    catch: invalid,
-  })
 })
 
 const creationSchema = (agentId: string) =>

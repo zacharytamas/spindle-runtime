@@ -1,6 +1,6 @@
 import type { AgentDefinition, SubagentRelationship } from "@standardagents/spec"
 import { Effect, Exit } from "effect"
-import { validatedArguments } from "#runtime/execution/assemble.ts"
+import { validatedArguments } from "#runtime/execution/arguments.ts"
 import { flagEnabled, lookupEnv, newSecrets } from "#runtime/execution/env.ts"
 import type { Secrets } from "#runtime/execution/env.ts"
 import { isDeclaredAgent, isLoaded, lookup, relationshipsOf, transferredNames } from "#runtime/execution/turn.ts"

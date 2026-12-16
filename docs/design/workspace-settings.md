@@ -2,7 +2,7 @@
 
 [Tool registrations](../../README.md#register-agent-tools) belong to the operator. The registration's `project` points to installed agent code. The workspace is the directory the caller wants that agent to work on. Keeping them separate lets one installation use different settings in different repositories.
 
-[Workspace discovery](../../packages/runtime/src/invocation/workspace.ts) is internal. Existing CLI commands, including `spindle tools list`, do not read workspace settings. Agent schema validation and invocation will use this reader in later changes.
+[Workspace discovery](../../packages/runtime/src/invocation/workspace.ts) and [root creation](../../packages/runtime/src/invocation/root.ts) are internal. Existing CLI commands, including `spindle tools list`, do not read workspace settings.
 
 ## Example
 
@@ -26,9 +26,9 @@ The quoted ID matches `config_id` exactly, including case and punctuation. A tea
 
 ## Discovery contract
 
-Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(registration)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
+Call `resolveWorkspace(dir)` once at host startup. It returns the canonical directory as `root` and a `settingsFor(configId)` operation. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
 
-Call `settingsFor` once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
+Call `settingsFor` only when the registration supplies a configuration ID, once per invocation and keep its result for that call. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
 
 | Registration and workspace | Result |
 | --- | --- |
@@ -42,3 +42,22 @@ Only a regular UTF-8 file at `<root>/agents.toml` is accepted. The reader refuse
 In the selected table, values can be strings, booleans, integers from −9,007,199,254,740,991 through 9,007,199,254,740,991 or flat arrays of these values. Floats, dates, nested tables and nested arrays fail. Strings are literal data with no environment expansion. Discovery does not apply defaults or decide which field names an agent accepts.
 
 Keep secrets out of this file. Workspace data never changes the operator's providers, routes or tool registrations. A workspace path selects settings and provides no filesystem sandbox for installed code.
+
+## Root arguments
+
+The host supplies a fresh store and the registry for the registered project. `createInvocationRoot(alias, registration, workspace)` accepts a visible local agent or a public package entry with a prompt on side A and a human on side B. It resolves the prompt in the agent's own namespace. The host delivers the human message separately.
+
+Without `config_id`, the root receives `{}`. With `config_id`, it receives the canonical `workspace` path and the selected settings as `config`. The author declares both fields in the side A prompt's ordinary `requiredSchema`. For example, this schema also allows another host to omit both fields.
+
+```ts
+const requiredSchema = z.object({
+  workspace: z.string().optional(),
+  config: z.object({
+    format: z.enum(["brief", "explained"]).default("explained"),
+  }).optional(),
+})
+```
+
+Spindle recognizes a string for `workspace` and a plain or strict Zod object with at least one named field for `config`. Both may be optional or have defaults. Records, loose objects and catchalls that accept additional keys fail even when the file is absent. Spindle rejects unknown setting names before Zod can strip them, then validates the complete arguments through normal root creation. Invalid settings fail before any thread is written, creation hook runs or child starts. Diagnostics identify the tool and field when known and omit setting values and custom schema messages.
+
+For the example above, a missing file gives the root `config: {}`. Prompt interpolation sees `format` set to `"explained"`, while `ThreadState.arguments` retains the original empty object. A tool that needs the same defaults can parse the original settings with the author's schema. Editing the file affects the next invocation.

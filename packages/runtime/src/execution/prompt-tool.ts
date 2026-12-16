@@ -7,7 +7,8 @@ import type {
   ToolResult,
 } from "@standardagents/spec"
 import { Context, Deferred, Duration, Effect, Predicate, Scope } from "effect"
-import { assembleRequest, promptScope, validatedArguments } from "#runtime/execution/assemble.ts"
+import { validatedArguments } from "#runtime/execution/arguments.ts"
+import { assembleRequest, promptScope } from "#runtime/execution/assemble.ts"
 import type { CallContext, ModelResponse } from "#runtime/execution/call.ts"
 import { Callback } from "#runtime/execution/callback.ts"
 import type { ScreenServices } from "#runtime/execution/chunk-redactor.ts"
