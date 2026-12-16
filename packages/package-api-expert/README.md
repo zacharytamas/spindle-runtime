@@ -63,7 +63,7 @@ For Codex or Claude Code, launch `spindle mcp --workspace /absolute/project/path
 
 ## Customize an answer
 
-Use a bare package name such as `effect` or `@scope/name`. Mention subpaths in the question. Set `include_examples` to `false` to omit the code block. The compiler still checks the example.
+Use a bare package name such as `effect` or `@scope/name`. If you installed `validation@npm:zod@4.6.7`, ask for `validation`. Examples import from `validation` and the answer identifies `zod@4.6.7 (installed as validation)`. Mention subpaths in the question. Set `include_examples` to `false` to omit the code block. The compiler still checks the example.
 
 The registration's `config_id` binds the workspace. Optionally include this table in the workspace root's `agents.toml` for additional explanation. The default is `"brief"`.
 

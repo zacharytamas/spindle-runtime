@@ -17,7 +17,7 @@ const requiredSchema = z.strictObject({
       .string()
       .max(214)
       .regex(packageName)
-      .describe("Installed npm package name, without a subpath or version"),
+      .describe("Installed npm package name or alias, without a subpath or version"),
     question: z.string().regex(/\S/u).describe("What should the example demonstrate?"),
     include_examples: z.boolean().optional().describe("Include the checked code in the answer (default true)"),
   }),
@@ -27,6 +27,11 @@ const success = (result: string) => ({ status: "success" as const, result })
 const retry = (error: string) => ({ status: "error" as const, error, result: error })
 
 type Invocation = z.infer<typeof requiredSchema> & { pkg: Installed }
+
+const packageLabel = ({ name, importName, version }: Installed) => {
+  const label = `${name}@${version}`
+  return name === importName ? label : `${label} (installed as ${importName})`
+}
 
 // Tool handles can change between steps. The spec shares context for one execution only.
 const invocations = new WeakMap<ThreadState["context"], Invocation>()
@@ -39,7 +44,7 @@ const withPackage = async (state: ThreadState, run: (context: Invocation) => Too
   const pkg = installed(args.workspace, args.input.package)
   if (!pkg?.files.length) {
     const result = pkg
-      ? `${pkg.name}@${pkg.version} has no bundled TypeScript declarations to verify.`
+      ? `${packageLabel(pkg)} has no bundled TypeScript declarations to verify.`
       : `Could not find ${args.input.package} installed under that name in the workspace.`
     await state.stopSession({ result })
     return success(result)
@@ -55,10 +60,10 @@ const blockMarkup = /[\r\n\u2028\u2029`]|~~~|<(?:pre|code)\b/iu
 export const tools = {
   inspect_package: async () =>
     defineTool({
-      description: "List installed version, export paths and the first declaration files.",
+      description: "List installed version, export paths and the first declaration files. Use importName in examples.",
       execute: (state) =>
-        withPackage(state, ({ pkg: { name, version, types, exports, files } }) =>
-          success(JSON.stringify({ name, version, types, exports, files: files.slice(0, 50) })),
+        withPackage(state, ({ pkg: { importName, name, version, types, exports, files } }) =>
+          success(JSON.stringify({ importName, name, version, types, exports, files: files.slice(0, 50) })),
         ),
     }),
   search_declarations: async () =>
@@ -103,7 +108,7 @@ export const tools = {
           if ("error" in checked) {
             return retry(checked.error)
           }
-          const parts = [`${pkg.name}@${pkg.version}`, summary.trim()]
+          const parts = [packageLabel(pkg), summary.trim()]
           if (config.format === "explained") {
             parts.push(explanation.trim())
           }

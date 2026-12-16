@@ -12,6 +12,7 @@ const manifest = z.object({
 
 export interface Installed {
   root: string
+  importName: string
   name: string
   version: string
   types: string | undefined
@@ -42,20 +43,18 @@ const filesOf = (root: string) => {
   return files.toSorted((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
 }
 
-export const installed = (workspace: string, name: string): Installed | undefined => {
+export const installed = (workspace: string, importName: string): Installed | undefined => {
   let dir = workspace
   while (true) {
-    const candidate = paths.join(dir, "node_modules", name)
+    const candidate = paths.join(dir, "node_modules", importName)
     if (existsSync(paths.join(candidate, "package.json"))) {
       const root = realpathSync(candidate)
       const pkg = manifest.parse(JSON.parse(readFileSync(paths.join(root, "package.json"), "utf8")))
-      if (pkg.name !== name) {
-        return undefined
-      }
       const keys = Object.keys(pkg.exports ?? {}).filter((key) => key.startsWith("."))
       return {
         root,
-        name,
+        importName,
+        name: pkg.name,
         version: pkg.version,
         types: pkg.types ?? pkg.typings,
         exports: keys.slice(0, 60),

@@ -31,7 +31,7 @@ export const verify = (workspace: string, pkg: Installed, code: string) => {
     },
     true,
   )
-  const error = checkExample(source, pkg.name)
+  const error = checkExample(source, pkg.importName)
   if (error) {
     return { error }
   }
@@ -46,7 +46,7 @@ export const verify = (workspace: string, pkg: Installed, code: string) => {
   }
   const references = citations(pkg, source, program.getTypeChecker())
   if (!references.length) {
-    return { error: `Use an API declared by ${pkg.name} in the example.` }
+    return { error: `Use an API declared by ${pkg.importName} in the example.` }
   }
   return { references }
 }

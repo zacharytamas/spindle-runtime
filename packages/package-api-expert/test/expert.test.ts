@@ -73,6 +73,28 @@ test("reports a missing installation without guessing an answer", async () => {
   expect(results).toStrictEqual(["Could not find @demo/missing installed under that name in the workspace."])
 })
 
+test("uses the requested npm alias for imports and the manifest name for the version", async () => {
+  const { state, workspace, pkg, results } = fixture()
+  symlinkSync(pkg, path.join(workspace, "node_modules", "numbers"), "dir")
+  state.arguments.input = { package: "numbers", question: "How do I double a number?" }
+  const inspect = await tools.inspect_package()
+  const inventory = await inspect.execute(state)
+  expect(results).toHaveLength(0)
+  expect(JSON.parse(inventory.result ?? "null")).toMatchObject({
+    importName: "numbers",
+    name: "@demo/math",
+    version: "1.2.3",
+  })
+
+  const tool = await tools.answer_api_question()
+  expect((await tool.execute(state, answer)).error).toContain("Import from numbers")
+  const aliased = snippet.replace("@demo/math", "numbers")
+  await tool.execute(state, { ...answer, snippet: aliased })
+  expect(results[0]).toContain("@demo/math@1.2.3 (installed as numbers)")
+  expect(results[0]).toContain(aliased)
+  expect(results[0]).toContain("math.d.ts:2")
+}, 20_000)
+
 test("rejects a wrong call and reports the declaration behind the re-export on retry", async () => {
   const { state, results } = fixture()
   const tool = await tools.answer_api_question()
