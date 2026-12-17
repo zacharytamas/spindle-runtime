@@ -1,11 +1,11 @@
 ---
 title: Expose agents via CLI and MCP
-description: Register agent aliases in config.toml, validate structured inputs and workspace agents.toml files, and expose agents to Codex and Claude Code via spindle mcp.
+description: Register agent aliases in config.toml, validate structured inputs and workspace agents.toml files, configure MCP and CLI clients, and check compatibility across Codex, Claude Code, Cursor, generic stdio, CI, and parallel sessions.
 ---
 
 import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
 
-Spindle lets you register any local agent project under a clean tool alias in `~/.config/spindle/config.toml`, invoke it from the shell with `spindle invoke`, and expose it as an MCP tool to Codex and Claude Code with `spindle mcp`.
+Spindle lets you register any local agent project under a clean tool alias in `~/.config/spindle/config.toml`, invoke it from the shell with `spindle invoke`, and expose it as an MCP tool over stdio with `spindle mcp`.
 
 ## Register agent tools in `config.toml`
 
@@ -111,25 +111,44 @@ spindle invoke structured_lookup --input - --json < question.json
 
 With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "ok": false, "code": "<code_id>", "message": "..." }` on failure (`invalid_input`, `invalid_config`, `needs_input`, `no_result`, `failed`, `cancelled`, `timeout`).
 
-## Connect Codex and Claude Code via `spindle mcp`
+## Client setup and compatibility
 
 `spindle mcp` exposes every registered alias over stdio using the same descriptions and schemas printed by `spindle tools describe`, running up to `4` concurrent worker slots per server.
 
 <Tabs syncKey="mcp-clients">
   <TabItem label="Codex">
 
-Add this block to `.codex/config.toml` in a trusted project, replacing `/work/tutorial` with your absolute workspace directory:
+Add this block to `.codex/config.toml` in a trusted project (or to `~/.codex/config.toml`), replacing `/work/tutorial` with your absolute workspace directory. Project `.codex/config.toml` entries stay disabled until the canonical project path has `trust_level = "trusted"` in `$CODEX_HOME/config.toml`.
 
 ```toml
 [mcp_servers.spindle]
 command = "spindle"
 args = ["mcp", "--workspace", "/work/tutorial"]
+startup_timeout_sec = 20
+tool_timeout_sec = 120
+```
+
+Verify configuration loading and schema inspection from your project directory:
+
+```sh
+codex mcp list --json
+codex mcp get spindle --json
 ```
 
   </TabItem>
   <TabItem label="Claude Code">
 
-Save `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json`:
+Register a local project entry and verify discovery with `claude mcp`:
+
+```sh
+claude mcp add -s local spindle -- spindle mcp --workspace /work/tutorial
+claude mcp get spindle
+claude mcp list
+```
+
+Project `.mcp.json` entries (created manually or via `claude mcp add -s project`) remain `Pending approval` until approved interactively inside `claude`.
+
+As a configuration example for isolated runs, save `spindle-mcp.json` and pass `--mcp-config ./spindle-mcp.json` (plus `--strict-mcp-config` to ignore other MCP configs):
 
 ```json
 {
@@ -142,11 +161,112 @@ Save `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json`:
 }
 ```
 
+Set `MCP_TIMEOUT` (in milliseconds) to raise the startup handshake limit, and set `MCP_TOOL_TIMEOUT` (in milliseconds, configuration example) to raise per-call limits when running live Claude Code sessions.
+
+  </TabItem>
+  <TabItem label="Cursor (config example)">
+
+Cursor IDE (`3.35.5`) and `cursor-agent` (`2026.11.22-e9042b2`) were not exercised live against `spindle mcp` in this environment. The configuration example below follows `.cursor/mcp.json` and `~/.cursor/mcp.json` conventions documented by `cursor --help` and `cursor-agent mcp --help`:
+
+```json
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": ["mcp", "--workspace", "/work/tutorial"]
+    }
+  }
+}
+```
+
+You can also inspect CLI registration options with `cursor --add-mcp` (paired with `--mcp-workspace`) or approve and list tools in `cursor-agent` with `cursor-agent mcp enable spindle`, `cursor-agent mcp list-tools spindle`, and `--approve-mcps`.
+
+  </TabItem>
+  <TabItem label="Generic MCP stdio">
+
+Launch `spindle mcp` directly over newline-delimited JSON-RPC 2.0 stdio:
+
+```sh
+spindle mcp --workspace /work/tutorial --timeout 300
+```
+
+Send `initialize` and `notifications/initialized` before `tools/list` or `tools/call` (earlier tool calls fail with JSON-RPC `-32600`). Configuration example using `@modelcontextprotocol/sdk`:
+
+```ts
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+
+const transport = new StdioClientTransport({
+  command: "spindle",
+  args: ["mcp", "--workspace", "/work/tutorial", "--timeout", "300"],
+})
+const client = new Client({ name: "custom-host", version: "1.0.0" })
+await client.connect(transport)
+const { tools } = await client.listTools()
+const result = await client.callTool({ name: "ask_package", arguments: { message: "Check Effect Context" } })
+```
+
+  </TabItem>
+  <TabItem label="CLI, skills, and CI">
+
+For coding-agent `SKILL.md` delegation (configuration example, distinct from Spindle's own `spindle skill` subcommands for `--db` libraries), call `spindle invoke` with `--workspace "$PWD"` and `--json`:
+
+````markdown
+Run the registered tool from the repository root:
+
+```sh
+spindle invoke structured_lookup --workspace "$PWD" --input '{"package":"effect","question":"How do I define a service?"}' --json
+```
+````
+
+In headless CI pipelines (no TTY, closed stdin), pass an explicit `SPINDLE_CONFIG` path, `--workspace`, `--timeout`, and `--json`:
+
+```sh
+SPINDLE_CONFIG=/opt/spindle/ci-operator.toml \
+  spindle invoke structured_lookup \
+  --workspace "$PWD" \
+  --timeout 120 \
+  --input '{"package":"effect","question":"How do I define a service?"}' \
+  --json </dev/null
+```
+
   </TabItem>
 </Tabs>
 
-Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits; edits to `agents.toml` apply automatically on the next call.
+Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits. Edits to `agents.toml` apply automatically on the next call.
 
 <Aside type="caution" title="Workspace paths are configuration, not a sandbox">
   Registered agent tools run with your OS permissions and network access. Only register projects you trust.
 </Aside>
+
+### Client compatibility matrix
+
+Each row is labeled by its test evidence on `2026-12-17`. **Verified** means exercised live against compiled `spindle v0.2.0`. **Partially verified** means configuration, handshake, and discovery were tested live, while live model-driven tool calls remain untested. **Untested live (config example)** means CLI flags were inspected without a live MCP session.
+
+| Client or mode | Status and version | Configuration | Discovery |
+| --- | --- | --- | --- |
+| Codex | Verified (`codex-cli 0.178.0`) | `.codex/config.toml` or `$CODEX_HOME/config.toml`. Project config requires `trust_level = "trusted"` | Probes `server/discover`, falls back to `initialize` (`2025-06-18`) and `tools/list`. Verified via `app-server` |
+| Claude Code | Partially verified (`claude 2.1.351`) | `claude mcp add -s local` (`.claude.json`), `.mcp.json` (`Pending approval`), or `--mcp-config` example | Probes `server/discover`, falls back to `initialize` (`2025-11-25`) and `tools/list`. Surfaces `-32603` errors |
+| Cursor | Untested live (config example, `cursor 3.35.5`, `cursor-agent 2026.11.22-e9042b2`) | `.cursor/mcp.json` or `~/.cursor/mcp.json` example, `cursor --add-mcp`, or `cursor-agent mcp enable` | Not tested live (`cursor-agent` stopped on locked macOS keychain, Cursor GUI not driven headlessly) |
+| Generic MCP stdio | Verified (`@modelcontextprotocol/sdk 1.32.2`, Node `v26.15.0` and Bun `1.4.5`) | `spindle mcp [--workspace <dir>] [--timeout <sec>]` with `SPINDLE_CONFIG` or `~/.config/spindle/config.toml` | Requires `initialize` then `notifications/initialized` before `tools/list` (`4` workers max, sorted) |
+| CLI and skills | Verified CLI (`spindle 0.2.0`). `SKILL.md` host routing is a config example | `[tools.<alias>]` in `config.toml`. Host `SKILL.md` shells out to `spindle invoke` | `spindle tools list` (no load) and `spindle tools describe <alias> --json` (isolated worker, no model call) |
+| Headless CI | Verified (`spindle 0.2.0`, Node `v26.15.0` and Bun `1.4.5`) | Explicit `SPINDLE_CONFIG`, `--workspace`, `--timeout`, `--json`, closed stdin `</dev/null` or `--input -` | `spindle tools list` and `spindle tools describe <alias> --json` exit `0` on valid schemas and `1` on errors |
+| Parallel sessions | Verified (`spindle 0.2.0`, Node `v26.15.0`) | One server runs `4` worker slots (`Semaphore`). Multiple servers or `spindle invoke` runs need no shared lock | Each `spindle mcp` process runs `tools/list` across up to `4` describe workers independently |
+
+| Client or mode | Cancellation | Deadlines | Workspace behavior |
+| --- | --- | --- | --- |
+| Codex | Sends `notifications/cancelled`. Spindle kills blocked worker (`SIGKILL`) when Codex cancels first | Both `tool_timeout_sec` (`2s` tested) and `spindle mcp --timeout` (`2s` tested) stop blocked workers | `cwd` defaults to the project directory. Pass `--workspace`. Edits to `agents.toml` reload per call |
+| Claude Code | Untested live for mid-call `notifications/cancelled` (server exits on `EOF` after `claude mcp get`) | `MCP_TIMEOUT` verified (`10ms` timeout fails connection). `MCP_TOOL_TIMEOUT` is a config example | Spawns with `cwd` at project directory. Pass `--workspace`. `agents.toml` reloads per call (inferred) |
+| Cursor | Untested live (depends on standard MCP `notifications/cancelled` and EOF handling) | Untested live. Spindle enforces `spindle mcp --timeout` (`300s` default) | Untested live. Pass `--workspace` in `args` to avoid depending on IDE launch directory |
+| Generic MCP stdio | `AbortController` (`notifications/cancelled`), EOF, `SIGINT`, and `SIGTERM` kill blocked workers (`SIGKILL`) | `--timeout` (`300s` default, `0.001` to `9007199254740`) covers `tools/list` and `tools/call` | Bound once at startup by path, device, and inode. Replacing the bound directory fails opted-in calls |
+| CLI and skills | `SIGINT` (`Ctrl-C`) and `SIGTERM` kill detached worker groups and exit `1` (`code: "cancelled"`) | `--timeout` (`300s` default) covers stdin read (max `1 MiB`), startup, load, execution, and cleanup | Bound fresh per `spindle invoke` (`"."` default). Reads only `<workspace>/agents.toml` |
+| Headless CI | `SIGTERM` reaps worker and prints `code: "cancelled"` (`SIGKILL` on parent can leave blocked workers) | `--timeout` bounds wall clock per call. `--json` stdout prints one result object with empty stderr | Pass `--workspace "$PWD"` from CI scripts so nested working directories still load root `agents.toml` |
+| Parallel sessions | Cancelling one `tools/call` kills only its worker while concurrent calls finish cleanly | Slot queue wait counts against `--timeout`. Verified `5th` queued caller timing out behind `4` active slots | Isolated `:memory:` DB per call. `2` servers (`work-a`, `work-b`) plus `4` invokes ran concurrently |
+
+### Verification scope and limits
+
+All checks ran locally on `2026-12-17` (macOS arm64) against `packages/runtime/dist/cli/main.js` (`spindle v0.2.0`, spec `0.2.0`) on Node `v26.15.0` and Bun `1.4.5` using an offline synthetic echo agent fixture with provider API keys unset.
+
+- **Verified behavior.** Codex `0.178.0` config gating, live `codex app-server` handshake, `tools/list`, message and structured `mcpServer/tool/call`, per-call `agents.toml` reload, `tool_timeout_sec` cancellation, and `spindle mcp --timeout` enforcement. Claude Code `2.1.351` `claude mcp add -s local` and `-s project`, `.mcp.json` approval gating, live handshake and `tools/list` error surfacing, and `MCP_TIMEOUT` connection timeout. Generic MCP stdio (`@modelcontextprotocol/sdk 1.32.2`) on Node and Bun, including `AbortController` cancellation of synchronously blocked workers. Headless `spindle invoke --json` on Node and Bun with closed stdin and `SIGTERM` cancellation. Parallel execution of `6` concurrent calls on one server (capped at `4` active workers), slot-queue timeout accounting, and `2` workspace-isolated `spindle mcp` servers alongside `4` concurrent `spindle invoke` processes.
+- **Configuration examples.** Claude Code `--mcp-config`, `--strict-mcp-config`, and `MCP_TOOL_TIMEOUT`. Cursor `.cursor/mcp.json`, `--add-mcp`, and `cursor-agent` commands. Coding-agent `SKILL.md` wrapper commands invoking `spindle invoke`.
+- **Untested clients and flows.** Cursor IDE `3.35.5` GUI, `cursor-agent 2026.11.22-e9042b2` live MCP connections (blocked by a locked macOS login keychain in the test session), and live paid-model turns in interactive Codex, Claude Code, `codex exec`, `claude -p`, or `cursor-agent -p`.
