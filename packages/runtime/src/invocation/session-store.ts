@@ -1,9 +1,10 @@
-import { Data, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
+import { Context, Data, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { Hex } from "effect/encoding"
 import { sha256Hex, SqliteLive } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
+import { InvocationRounds } from "#runtime/store/invocation-rounds.ts"
 import { fileKey, openContinuation, sealContinuation } from "#runtime/store/sealed.ts"
 import type { KeySettings } from "#runtime/store/sealed.ts"
 import { sealedLayer } from "#runtime/store/sqlite.ts"
@@ -106,6 +107,7 @@ const sessionOf = (
   alias: locator.alias,
   id: locator.store,
   stores,
+  rounds: Context.get(stores, InvocationRounds)({ store: locator.store, digest: locator.bindingDigest }),
   issue: () => {
     const round = RoundId.make(random128())
     return { round, token: sealContinuation(key, JSON.stringify({ ...locator, round } satisfies typeof Locator.Type)) }
@@ -145,5 +147,9 @@ export const openSessionStore = Effect.fnUntraced(function* (host: SessionHost, 
   }
   const file = (yield* Path.Path).join(host.directory, `${store}.sqlite`)
   const stores = yield* connect(file, fileIdentity, key, project)
-  return { ...sessionOf(key, route, stores), round }
+  const session = sessionOf(key, route, stores)
+  if (!(yield* session.rounds.matchesStore)) {
+    return yield* refused("store_replaced")
+  }
+  return { ...session, round }
 })

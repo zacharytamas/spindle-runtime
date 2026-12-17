@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Duration, Effect, FileSystem, Path } from "effect"
 import { PlatformLive, platformName } from "#platform"
 import { createSessionStore, openSessionStore } from "#runtime/invocation/session-store.ts"
 import type { SessionHost } from "#runtime/invocation/session-store.ts"
@@ -10,7 +10,7 @@ import { ProjectBinding } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import type { PeerRequest } from "#runtime/test/invocation/session-store-peer.ts"
 import { user } from "#runtime/test/store/contract-fixtures.ts"
-import { randomKey, settings } from "#runtime/test/store/sealed-fixtures.ts"
+import { randomKey, raw, settings } from "#runtime/test/store/sealed-fixtures.ts"
 import { launch } from "#runtime/test/store/sealed-process-fixtures.ts"
 
 const peer = new URL("session-store-peer.ts", import.meta.url).pathname
@@ -96,6 +96,36 @@ describe("private conversation store", () => {
       const next = reopened.issue()
       expect(next.round).not.toBe(beta.round)
       expect(next.token).not.toBe(beta.token)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("a continuation resolves its original root and rejects another conversation at the same inode", () =>
+    Effect.gen(function* () {
+      const { host, fs } = yield* fixture
+      const begin = Effect.gen(function* () {
+        const { file, thread, token } = yield* start(host)
+        yield* raw(
+          file,
+          (sql) => sql`UPDATE threads SET session_id = 'session', session_due = 'b' WHERE id = ${thread}`,
+        )
+        const { rounds, round } = yield* openSessionStore(host, token)
+        yield* rounds.start(
+          thread,
+          { stopTool: "ask_caller", stopToolResponseProperty: "turn" },
+          { id: round, questionIds: ["target"] },
+          Duration.minutes(1),
+        )
+        return { file, thread, token }
+      }).pipe(Effect.scoped)
+      const first = yield* begin
+      const second = yield* begin
+      const read = Effect.gen(function* () {
+        const { rounds, round } = yield* openSessionStore(host, first.token)
+        return yield* rounds.get(round)
+      }).pipe(Effect.scoped)
+      expect(yield* read).toMatchObject({ root: first.thread, state: "waiting" })
+      yield* fs.writeFile(first.file, yield* fs.readFile(second.file))
+      expect(yield* refusal(host, first.token)).toMatchObject({ _tag: "SessionRefused", reason: "store_replaced" })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
 
