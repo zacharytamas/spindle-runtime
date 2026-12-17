@@ -120,7 +120,7 @@ Run `spindle tools list` to print the registered aliases in sorted order, one pe
 - Each registration requires `project`, the absolute path to the agent project, and `agent`, the nonblank name of the target inside it. Write your home directory in full in place of `~`.
 - `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
 - `input` defaults to `"message"`. Set `input = "structured"` for an agent whose side A prompt declares a [public input object](docs/design/structured-invocation.md#what-the-author-and-operator-choose).
-- `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default) or `reply` for a final assistant reply.
+- `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default), `reply` for a final assistant reply or [`interactive`](#let-an-mcp-tool-ask-questions) for a conversation over MCP.
 
 Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you describe or invoke its tool. Older versions that only understand provider routes reject the `tools` table.
 
@@ -155,7 +155,7 @@ format = "brief"
 
 The quoted ID must match the registration's `config_id`. Spindle reads only that workspace's file, without searching parent directories. It passes the canonical directory and selected settings as `workspace` and `config` to the agent. Omit `config_id` for an agent that needs no workspace settings. Spindle then skips the file entirely. See [workspace settings](docs/design/workspace-settings.md) for the schema and validation rules.
 
-Each call starts fresh. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
+Each `spindle invoke` call starts fresh. For an interactive registration, the command returns `invalid_config` and directs you to `spindle mcp`. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
 
 On success the command writes the answer to stdout and exits 0. On invocation failure it writes a diagnostic to stderr and exits 1. With `--json`, stdout contains one object in either case, such as `{"ok":true,"text":"…"}` or `{"ok":false,"code":"no_result","message":"The agent stopped without the requested result."}`. See [all failure codes](docs/design/workspace-settings.md#invoking-a-registered-agent). Command syntax errors such as a flag missing its value still print CLI usage.
 
@@ -163,7 +163,7 @@ Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 300-
 
 ## Use agents in Codex and Claude Code
 
-[Register your agents](#register-agent-tools) once, then have your client launch `spindle mcp` over stdio. Each alias appears as a separate tool with the same description and public input schema as `spindle tools describe <alias> --json`. The client supplies the arguments directly. For example, a message tool takes `{"message":"How do I define a service?"}`. A structured tool takes its declared object.
+[Register your agents](#register-agent-tools) once, then have your client launch `spindle mcp` over stdio. Each alias appears as a separate tool with the same public input schema as `spindle tools describe <alias> --json`. The client supplies the arguments directly. For example, a message tool takes `{"message":"How do I define a service?"}`. A structured tool takes its declared object.
 
 Use the following in a trusted project's `.codex/config.toml` for [Codex](https://developers.openai.com/codex/mcp/). Replace `/work/tutorial` with the absolute path to the workspace.
 
@@ -188,9 +188,41 @@ For [Claude Code](https://code.claude.com/docs/en/mcp), save this JSON as `spind
 
 Make sure the client can find `spindle` on its PATH or use its absolute path. Pass through the environment variables required by your [provider connections](#configure-provider-connections). Keep credentials out of project files. To expose only a subset of registrations, point the server's `SPINDLE_CONFIG` at a separate absolute operator file containing just those tools and their routes.
 
-One server process binds one workspace. If you omit `--workspace`, Spindle uses the server's starting directory. Restart the server to change workspace, registrations or routes. Edits to `agents.toml` take effect on the next call. Discovery loads trusted project code for every registered alias. If it fails, run `spindle tools describe` with the alias named in the error.
+One server process binds one workspace. If you omit `--workspace`, Spindle uses the server's starting directory. Restart the server to change workspace, registrations or routes. Edits to `agents.toml` take effect the next time you start an alias. Discovery loads trusted project code for every registered alias. If it fails, run `spindle tools describe` with the alias named in the error.
 
-Calls return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin stops the server and its workers. External effects can outlive cancellation.
+The `session` and `reply` modes return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin stops the server and its workers. External effects can outlive cancellation.
+
+### Let an MCP tool ask questions
+
+Register a specialist that [returns questions or a final object](docs/design/structured-invocation.md#interactive-turns) alongside your other tools.
+
+```toml
+[tools.plan_upgrade]
+project = "/opt/agents/upgrade-planner"
+agent = "planner"
+description = "Plan an upgrade."
+completion = "interactive"
+```
+
+Run `spindle tools describe plan_upgrade --json` to check the agent's question tool and input schema. Only MCP adds the shared `spindle_answer` tool. If you already use that alias, rename it before enabling interactive tools. Servers with only `reply` and `session` tools need no session directory, retention interval or key.
+
+For a new installation, create private storage and a key once. Keep the key outside the session directory and back it up. This example refuses to overwrite an existing key.
+
+```sh
+state="$HOME/.local/state/spindle"
+(umask 077 && mkdir -p "$state/sessions" && set -C && openssl rand -base64 32 > "$state/mcp.key")
+```
+
+Give the client the absolute paths and make sure its server process inherits exactly one of `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY` (32 bytes encoded as padded base64). Use the same key on every restart. The session directory must already exist, belong to the server user and be private. Use mode `0700` and a direct path without a symlink.
+
+```sh
+export SPINDLE_ENCRYPTION_KEY_FILE="$HOME/.local/state/spindle/mcp.key"
+spindle mcp --workspace /work/app --sessions-dir "$HOME/.local/state/spindle/sessions" --session-ttl 86400
+```
+
+Call `plan_upgrade` with `{"message":"Plan the web-api upgrade"}`. A `completed` response contains the final `result`. On `needs_input`, answer every question in one `spindle_answer` call. For example, if the tool asks which Node version CI runs, send `{"continuation":"c1","answers":[{"id":"target","answer":"24"}]}`. Replace `c1` with the returned continuation. Treat it as a credential. Repeat with the new continuation if the agent asks again. No worker waits for you between calls.
+
+**If an answer reply is lost**, retry with the same continuation and answers. Starting the alias again creates a new conversation. A lost initial reply cannot be recovered. The example retains questions and saved replies for one day each. Expiry leaves the files on disk. See [retry rules and offline cleanup](docs/design/workspace-settings.md#interactive-conversations).
 
 ## CLI reference
 
@@ -212,7 +244,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `tools list` | List registered agent tool aliases without loading their projects. |
 | `tools describe <alias>` | Load a registered project and show its public input schema. Accepts `--timeout` and `--json`. |
 | `invoke <alias>` | [Run a registered agent](#invoke-a-registered-agent) once with `-m <message>`, `--input <json>` or `--input -`. Accepts `--workspace`, `--timeout` and `--json`. |
-| `mcp` | [Serve registered tools over stdio](#use-agents-in-codex-and-claude-code). Accepts `--workspace` and `--timeout`. |
+| `mcp` | [Serve registered tools over stdio](#use-agents-in-codex-and-claude-code). Accepts `--workspace` and `--timeout`. [Interactive tools](#let-an-mcp-tool-ask-questions) also require `--sessions-dir` and `--session-ttl`. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 
 ### Check an agent package before publication

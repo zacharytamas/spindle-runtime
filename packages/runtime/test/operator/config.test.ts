@@ -287,7 +287,12 @@ agent = "helpers/expert"
 config_id = "acme.expert"
 description = "Check an API"
 input = "structured"
-completion = "reply"`,
+completion = "reply"
+
+[tools.plan]
+project = "/opt/other"
+agent = "planner"
+completion = "interactive"`,
       )
       assert(result._tag === "Success")
       const { tools, routes } = result.success
@@ -299,6 +304,7 @@ completion = "reply"`,
         input: "message",
         completion: "session",
       })
+      expect(tools.get("plan")?.completion).toBe("interactive")
       expect(tools.get("ask.more")).toStrictEqual({
         project: "/opt/other",
         agent: "helpers/expert",

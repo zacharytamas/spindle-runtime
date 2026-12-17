@@ -110,6 +110,35 @@ const payload = JSON.stringify({ message: "café", workspace: "not-a-directory",
 
 describe("spindle invoke", () => {
   it.live(
+    "directs interactive aliases to MCP before loading a project or reading stdin",
+    () =>
+      Effect.gen(function* () {
+        const { root, write, at, fs, run } = yield* expert
+        yield* write(
+          "operator.toml",
+          `[tools.plan]
+project = ${JSON.stringify(root)}
+agent = "expert"
+completion = "interactive"`,
+        )
+        const result = yield* run("plan", "-m", "start")
+        expect(yield* result.exit).toBe(1)
+        expect(result.err.join(" ")).toContain("spindle mcp")
+        const child = yield* spindleWith(root, ["invoke", "plan", "--input", "-", "--json", "--timeout", "5"], {
+          SPINDLE_CONFIG: at("operator.toml"),
+        })
+        expect(yield* child.exit).toBe(1)
+        expect(JSON.parse(child.out())).toMatchObject({
+          ok: false,
+          code: "invalid_config",
+          message: expect.stringContaining("spindle mcp"),
+        })
+        expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
     "isolates noisy projects, selects the workspace and prints only the registered answer",
     () =>
       Effect.gen(function* () {

@@ -43,8 +43,8 @@ const registration = Effect.fnUntraced(function* (alias: string, raw: unknown, p
   if (input !== "message" && input !== "structured") {
     return yield* Effect.fail(`${where}: input must be message or structured`)
   }
-  if (completion !== "session" && completion !== "reply") {
-    return yield* Effect.fail(`${where}: completion must be session or reply`)
+  if (completion !== "session" && completion !== "reply" && completion !== "interactive") {
+    return yield* Effect.fail(`${where}: completion must be session, reply or interactive`)
   }
   return {
     project,

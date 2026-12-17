@@ -9,6 +9,14 @@ export const mcpCommand = Command.make(
       Flag.withDescription("Workspace for this server. Defaults to the current directory."),
       Flag.withDefault("."),
     ),
+    sessionsDir: Flag.String("sessions-dir").pipe(
+      Flag.withDescription("Absolute path to a private directory for interactive conversations."),
+      Flag.optional,
+    ),
+    sessionTtl: secondsFlag("session-ttl").pipe(
+      Flag.withDescription("Seconds to retain each interactive question or answer receipt."),
+      Flag.optional,
+    ),
     timeout: secondsFlag("timeout").pipe(
       Flag.withDescription("Seconds per tool call or discovery request. Defaults to 300."),
       Flag.withDefault(300),

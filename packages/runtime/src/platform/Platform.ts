@@ -34,6 +34,7 @@ export interface Platform {
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
   // The holder record names the process that runs an execution, so that a person can find it.
   readonly processId: number
+  readonly effectiveUserId: number | undefined
   readonly Interrupts: typeof import("#runtime/platform/interrupts.ts").Interrupts
   readonly Terminations: typeof import("#runtime/platform/interrupts.ts").Terminations
   // Design note rules 31 to 33: the synchronous cipher of thread_env and the key's identifier.

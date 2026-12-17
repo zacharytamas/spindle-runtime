@@ -57,6 +57,7 @@ export const serveMcp: Platform["serveMcp"] = (options) =>
   )
 
 export const processId = process.pid
+export const effectiveUserId = process.geteuid?.()
 
 export const unrefTimer: Platform["unrefTimer"] = (timer) => {
   timer.unref()

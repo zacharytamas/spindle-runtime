@@ -133,13 +133,34 @@ Apply the runtime’s 1 MiB limit to both the incoming UTF-8 document and the co
 | Bad registration, unsupported declaration, missing host binding, bad workspace settings | `invalid_config` |
 | Full schema validation rejects the arguments | In structured mode, a first issue rooted at `input` becomes `invalid_input`. All other root validation failures, including unscoped errors and thrown schema code, become `invalid_config`. Authors should attach caller-correctable refinements to `input`. |
 
-Carry the source of a validation failure through [argument validation](../../packages/runtime/src/execution/arguments.ts) as typed data. Never infer it from diagnostic strings. Mention only known declared fields, for example `Invalid input field include_examples`. Never echo arbitrary keys, values, schema messages or exception text. Preserve bounded, screened errors, exit statuses and the existing `{ ok: true, text }` or `{ ok: false, code, message }` envelope. Structured results remain a separate decision.
+Carry the source of a validation failure through [argument validation](../../packages/runtime/src/execution/arguments.ts) as typed data. Never infer it from diagnostic strings. Mention only known declared fields, for example `Invalid input field include_examples`. Never echo arbitrary keys, values, schema messages or exception text. Preserve bounded, screened errors, exit statuses and the existing `{ ok: true, text }` or `{ ok: false, code, message }` envelope. Interactive tools use the MCP response contract below.
+
+## Interactive turns
+
+[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` directs callers to MCP. MCP appends instructions to interactive descriptions and advertises one shared `spindle_answer` tool after the aliases. Each successful turn returns the same object in `structuredContent` and as JSON text.
+
+Give the root a prompt on side A and `{ human: true }` on side B. Offer the question tool in the prompt's `tools`. For example, set `stopTool: "ask_caller"` and `stopToolResponseProperty: "turn"` on side A. Both names must be nonblank. To ask a question, have that tool return a successful result like this.
+
+```ts
+const turn = {
+  questions: [{ id: "target", prompt: "Which Node version does CI run?" }],
+  progress: "Reviewing web-api",
+  result: { package: "web-api" },
+}
+return { status: "success", result: JSON.stringify({ turn }) }
+```
+
+The extracted object must have a nonempty array of questions with unique IDs. Each `id` and `prompt` must be a nonblank string. The `progress` string and partial `result` object are optional. Spindle adds `status: "needs_input"` and a fresh opaque `continuation` when the root stops on the question tool. An ordinary reply or a waiting child cannot produce a successful question.
+
+Send the continuation and exactly one nonblank answer per ID to `spindle_answer`. The agent receives a single user message in question order, such as `{"answers":[{"id":"target","answer":"24"}]}`. The continuation stays out of the message. Use `includeChat: true` to see the conversation and `includePastTools: true` if the prompt needs earlier tool results. Use `state.setValue` for durable work. `state.context` ends with the execution.
+
+Any turn can finish with `await state.stopSession({ result: JSON.stringify({ target: "24" }) })`. Spindle returns `{"status":"completed","result":{"target":"24"}}`. A final result must be a JSON object. Answer requests and complete response objects must fit in 1 MiB. Each call has its own deadline and the agent's session limits still apply. See [workspace binding, retries and retention](workspace-settings.md#interactive-conversations).
 
 ## Delivery
 
 1. **Registration and discovery (implemented).** Discovery projects the public schema and excludes workspace settings. It rejects unsupported declarations without probing default factories or refinements.
 2. **Invocation (implemented).** The runtime binds the snapshot and classifies validation failures. [Invocation tests](../../packages/runtime/test/invocation/invoke.test.ts) exercise both modes with and without `config_id`. [Root tests](../../packages/runtime/test/invocation/root.test.ts) check that validation failures leave no threads, hooks or inference calls.
 3. **CLI and worker (implemented).** The worker receives the payload separately from the alias, workspace and request ID. [CLI tests](../../packages/runtime/test/cli/invoke.test.ts) cover inline and piped JSON, open pipes, byte limits, noisy definitions and a changed schema between discovery and invocation.
-4. **MCP over stdio (implemented).** The [adapter](../../packages/runtime/src/platform/mcp.ts) serves one tool per alias. Each `tools/list` reloads the definitions and returns the same descriptions as the CLI in alias order. A failed description fails the list and names the alias. An unknown tool name is a protocol error. For known tools, `tools/call` sends the public arguments to the invocation worker. Missing arguments mean `{}`. The selected answer becomes one text block. An invocation failure sets `isError` and includes the code and screened message.
+4. **MCP over stdio (implemented).** The [adapter](../../packages/runtime/src/platform/mcp.ts) serves one tool per alias. Each `tools/list` reloads the definitions and lists registered tools in alias order. A failed description fails the list and names the alias. An unknown tool name is a protocol error. For known tools, `tools/call` sends the public arguments to the invocation worker. Missing arguments mean `{}`. For `session` and `reply`, the selected answer becomes one text block. An invocation failure sets `isError` and includes the code and screened message.
 
 The server shares four worker slots across requests to bound concurrent process creation. Queue time counts against each request's deadline. [Subprocess tests](../../packages/runtime/test/cli/mcp.test.ts) cover protocol output, concurrent calls, cancellation, disconnects, timeouts and workspace changes.
