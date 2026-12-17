@@ -64,7 +64,7 @@ These options compose. Keep triggers in `AGENTS.md` or `SKILL.md`, run determini
   <div class="sp-section-header">
     <span class="sp-eyebrow">Examples</span>
     <h2>End-to-end example projects</h2>
-    <p>Each example project includes offline <code>{"--script"}</code> fixtures checked by the docs verification script without paid model calls. Both tutorials also include SQLite graders and recorded live evaluation runs.</p>
+    <p>Each example project includes offline <code>{"--script"}</code> fixtures checked by the docs verification script without paid model calls. Both tutorials also include SQLite graders and recorded live evaluation runs, paired with an annotated coding-agent delegation transcript.</p>
   </div>
 
   <CardGrid>
@@ -72,6 +72,11 @@ These options compose. Keep triggers in `AGENTS.md` or `SKILL.md`, run determini
       title="Package API Expert (compiler-verified answers)"
       description="Inspects installed node_modules .d.ts files, runs strict tsc --noEmit via verify_snippet, and shares tools with a 20-line effect_v4_expert overlay. Recorded evals moved Haiku 4.5 from 0/5 to 5/5 ($0.035/lookup, 2.5x cheaper than Sonnet 4.6) while isolating 117,885 bytes of declarations into 5,602 bytes of verified briefs."
       href="/tutorials/package-api-expert/"
+    />
+    <LinkCard
+      title="Live delegation transcript (Codex to Spindle)"
+      description="Recorded local Ollama session where codex-cli delegated an effect@4.2.1 lookup across two rounds to effect_v4_expert, recovered from TS2749, isolated 46,441 declaration bytes into a 1,941-byte verified brief, and passed tsc and node --test at $0.00 spend."
+      href="/tutorials/delegation-transcript/"
     />
     <LinkCard
       title="Refund Triage (policy stopTool and SQLite grader)"

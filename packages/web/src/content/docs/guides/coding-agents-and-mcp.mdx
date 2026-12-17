@@ -3,7 +3,7 @@ title: Expose agents via CLI and MCP
 description: Register agent aliases in config.toml, validate structured inputs and workspace agents.toml files, and expose agents to Codex and Claude Code via spindle mcp.
 ---
 
-import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+import { Aside, CardGrid, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components"
 
 Spindle lets you register any local agent project under a clean tool alias in `~/.config/spindle/config.toml`, invoke it from the shell with `spindle invoke`, and expose it as an MCP tool to Codex and Claude Code with `spindle mcp`.
 
@@ -150,3 +150,18 @@ Pass the environment variables needed by your provider routes (or use `SPINDLE_C
 <Aside type="caution" title="Workspace paths are configuration, not a sandbox">
   Registered agent tools run with your OS permissions and network access. Only register projects you trust.
 </Aside>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Live delegation transcript (Codex to Spindle)"
+    description="Inspect a recorded two-round codex-cli delegation run against effect_v4_expert with full SQLite and trace evidence."
+    href="/tutorials/delegation-transcript/"
+  />
+  <LinkCard
+    title="Build a package API expert"
+    description="Build the specialist project, verification tools, and SQLite eval runner used in delegation workflows."
+    href="/tutorials/package-api-expert/"
+  />
+</CardGrid>

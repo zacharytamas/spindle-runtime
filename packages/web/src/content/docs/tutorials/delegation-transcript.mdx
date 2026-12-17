@@ -1,0 +1,372 @@
+---
+title: Live delegation transcript (Codex to Spindle)
+description: Annotated end-to-end transcript of codex-cli delegating an effect@4.2.1 service question to Spindle's effect_v4_expert specialist, recovering from a TS2749 error, and passing tsc and node --test at $0.00 local spend.
+---
+
+import { Aside, CardGrid, Code, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components"
+import evidence from "#web/examples/delegation-transcript/evidence.json"
+
+export const [runOne, runTwo] = evidence.specialist.runs
+export const combinedBriefBytes = evidence.specialist.runs.reduce((sum, run) => sum + run.briefBytes, 0)
+export const combinedReduction = (evidence.summary.declarationBytesRead / combinedBriefBytes).toFixed(1)
+export const specialistSharePercent = (
+  (evidence.summary.specialistWallMs / evidence.summary.outerWallMs) *
+  100
+).toFixed(1)
+export const fmtInt = (value) => value.toLocaleString("en-US")
+export const fmtSec = (ms) => `${(ms / 1000).toFixed(1)} s`
+export const truncateArgs = (raw) => (raw.length > 160 ? `${raw.slice(0, 160)}...` : raw)
+export const firstAttemptEvent = evidence.codex.events.find(
+  (event) => event.type === "item.completed" && event.item?.id === "item_14",
+)
+export const firstAttemptTscOutput = (firstAttemptEvent?.item?.aggregated_output ?? "").trim()
+export const codexJsonlText = evidence.codex.events.map((event) => JSON.stringify(event)).join("\n")
+export const combinedSpecialistTrace = evidence.specialist.runs
+  .map((run, idx) => [`# Run ${idx + 1}: thread ${run.threadId}`, ...run.traceLines, run.stderr.trim()].join("\n"))
+  .join("\n\n")
+export const verifierOutput = [
+  `$ ${evidence.verification.typecheck.command}`,
+  evidence.verification.typecheck.output || "(exit 0, zero diagnostics)",
+  "",
+  `$ ${evidence.verification.tests.command}`,
+  evidence.verification.tests.output,
+].join("\n")
+
+This page documents a live, unscripted delegation session between `codex-cli` and Spindle's `effect_v4_expert` specialist from the [package API expert tutorial](/tutorials/package-api-expert/). Both the outer coding client and the inner Spindle specialist ran locally against Ollama (`inkling-2-mini:latest`) with external network proxies blocked and `$0.00` billed API spend.
+
+During the session, Codex inspected a synthetic TypeScript repository pinned to `effect@4.2.1`, never read `node_modules/effect` directly, delegated two sequential API questions to Spindle, recovered from a real `TS2749` compiler error after the first brief, and produced a solution that passed `tsc --noEmit` and all `3/3` tests under `node --test`.
+
+## Run summary and observable metrics
+
+| Metric | Outer coding client (`codex exec`) | Inner Spindle specialist (`effect_v4_expert`) | Combined / boundary note |
+| --- | --- | --- | --- |
+| Model and runtime | `{evidence.environment.codexModel}` via `{evidence.environment.codexCliVersion}` | `{evidence.environment.spindleModel}` via `{evidence.environment.spindleVersion}` | Single local Ollama instance on loopback |
+| Wall-clock duration | `{fmtSec(evidence.summary.outerWallMs)}` | `{fmtSec(evidence.summary.specialistWallMs)}` (`{fmtSec(evidence.summary.specialistModelMs)}` in `model_calls`) | Specialist work accounts for `{specialistSharePercent}%` of outer wall time |
+| Rounds and steps | `1` outer turn (`{evidence.codex.commandTimeline.length}` shell commands) | `{evidence.summary.delegationCount}` threads (`{runOne.modelCalls.length}` + `{runTwo.modelCalls.length}` = `{evidence.summary.specialistModelCalls}` model calls) | Codex re-queried after `TS2749` on attempt 1 |
+| Tokens | `{fmtInt(evidence.summary.outerInputTokens)}` in (`{fmtInt(evidence.summary.outerCachedInputTokens)}` cached), `{fmtInt(evidence.summary.outerOutputTokens)}` out | `{fmtInt(evidence.summary.specialistPromptTokens)}` prompt, `{fmtInt(evidence.summary.specialistCompletionTokens)}` completion | `{fmtInt(evidence.summary.specialistTotalTokens)}` specialist tokens isolated from Codex |
+| Declaration vs. brief bytes | `{evidence.summary.directNodeModulesReadsByCodex}` direct `node_modules/effect` reads | `{fmtInt(evidence.summary.declarationBytesRead)}` declaration bytes read | `{fmtInt(runTwo.briefBytes)}` bytes in final brief (`{evidence.summary.contextReductionFactor}x`), `{fmtInt(combinedBriefBytes)}` bytes combined (`{combinedReduction}x`) |
+| Billed cost (`cost_usd`) | `$0.00` (local inference) | `null` in SQLite `model_calls` (`$0.00` billed) | Hosted-model cost comparisons live in the tutorial |
+| Independent verification | Exit `{evidence.summary.outerExitCode}` | Both threads `forced_human_turn` | `tsc --noEmit` exit `0`, `node --test` `3/3` pass |
+
+### Captured environment
+
+| Property | Value |
+| --- | --- |
+| Captured at | `{evidence.capturedAt}` |
+| Host OS and architecture | `{evidence.environment.platform}` |
+| Node.js | `{evidence.environment.nodeVersion}` |
+| Spindle CLI | `{evidence.environment.spindleVersion}` |
+| Codex CLI | `{evidence.environment.codexCliVersion}` |
+| Installed dependencies | `effect@{evidence.environment.effectVersion}`, `typescript@{evidence.environment.typescriptVersion}`, `@types/node` |
+| Local inference endpoint | `{evidence.environment.ollamaUrl}` (`externalNetworkBlocked: {String(evidence.environment.externalNetworkBlocked)}`) |
+| Specialist agent | `{evidence.environment.specialistAgent}` from `packages/web/src/examples/package-api-expert` |
+
+<Aside type="note" title="Measurement scope, zero-spend limitation, and transport choice">
+
+- **Zero billed spend, no hosted pricing table.** Local Ollama returns no `cost_usd` field, so SQLite `model_calls.cost_usd` and `model_calls.cost_source` stay `null` and billed spend is `$0.00`. See [Build a package API expert](/tutorials/package-api-expert/#measured-benchmark-tradeoffs) for recorded Anthropic Haiku 4.5 and Sonnet 4.6 pricing on the same specialist project.
+- **CLI wrapper instead of `spindle mcp`.** The workspace delegates through `scripts/ask-specialist.mjs` wrapping `spindle run --db <sqlite> --trace` rather than `spindle mcp`, because `spindle mcp` uses ephemeral `:memory:` SQLite inside `stdio: "ignore"` workers and hides internal `messages`, `kv`, and `model_calls` rows. The wrapper prints only `answer.brief` to Codex so raw `.d.ts` slices stay out of the outer session.
+- **Local MLX throughput and single-sample variance.** Each specialist call includes Node startup, TypeScript `tsc` snippet verification, and local `26.4B` MLX inference. Passing `--disable unified_exec` to `codex exec` kept `inkling-2-mini:latest` from polling PTY sessions while waiting on `ask-specialist.mjs`.
+
+</Aside>
+
+## Starting workspace and prompt
+
+The capture runner builds a disposable `status-service-demo` workspace containing an empty `src/status-service.ts` stub, three strict `node --test` assertions in `test/status-service.test.ts`, a `tsconfig.json` requiring `NodeNext` and strict mode, `AGENTS.md` instructing Codex to delegate `effect@4.2.1` lookups to `./scripts/ask-specialist.mjs`, and symlinks to the installed `effect@4.2.1`, `typescript`, and `@types/node` packages.
+
+<Tabs>
+  <TabItem label="Outer prompt">
+    <Code code={evidence.workspace.prompt} lang="text" title="codex exec prompt" />
+  </TabItem>
+  <TabItem label="AGENTS.md">
+    <Code code={evidence.workspace.agentsMd} lang="markdown" title="AGENTS.md" />
+  </TabItem>
+  <TabItem label="test/status-service.test.ts">
+    <Code code={evidence.workspace.testFile} lang="ts" title="test/status-service.test.ts" />
+  </TabItem>
+  <TabItem label="Initial src/status-service.ts">
+    <Code code={evidence.workspace.initialSource} lang="ts" title="src/status-service.ts" />
+  </TabItem>
+</Tabs>
+
+## Annotated walkthrough
+
+### 1. Workspace discovery without touching `node_modules` (`item_3` and `item_4`)
+
+Codex inspected the root directory (`ls -la && cat package.json`) and read `src/status-service.ts`, `test/status-service.test.ts`, `scripts/ask-specialist.mjs`, and `tsconfig.json`. Seeing `AGENTS.md` and the strict `Effect.Effect<string, never, StatusClock>` annotation in `test/status-service.test.ts`, it chose to query `./scripts/ask-specialist.mjs` instead of opening `node_modules/effect`.
+
+### 2. First delegation round returns the value-key pattern (`item_7`)
+
+Codex asked `effect_v4_expert` for the Effect 4.2.1 `Context.Service`, `Context.make`, `Effect.gen`, `Effect.provide`, and `Effect.runSync` workflow:
+
+```text
+effect@4.2.1: how to define a Context.Service (Context.Service/Context.make), construct an Effect with Effect.gen that reads a service, and run it with Effect.runSync / Effect.provide
+```
+
+In thread `{runOne.threadId}`, `effect_v4_expert` ran `{runOne.modelCalls.length}` model steps in `{fmtSec(runOne.elapsedMs)}`, inspected `effect@4.2.1` package exports, searched and read `{fmtInt(runOne.declarationBytesRead)}` bytes across `dist/Context.d.ts` and `dist/Effect.d.ts`, compiled snippet hash `{runOne.verifiedHashes[0]}` via `verify_snippet`, and returned a `{fmtInt(runOne.briefBytes)}` byte brief demonstrating the single-stage `const Logger = Context.Service<LoggerShape>("Logger")` form while noting that the class-style variant also exists.
+
+<Code code={runOne.brief} lang="markdown" title="Specialist brief returned from Round 1" />
+
+### 3. Attempt 1 fails strict typecheck with `TS2749` (`item_14`)
+
+Codex implemented `StatusClock` using the single-stage value pattern (`export const StatusClock = Context.Service<StatusClockShape>("StatusClock")`) and wrote `provideStatusClock(effect: Effect.Effect<A, E, StatusClock>, ...)`. Running `npm run typecheck && npm test` exited `2` because `StatusClock` existed only as a runtime value, not as a TypeScript type:
+
+<Code code={firstAttemptTscOutput} lang="text" title="Compiler failure on attempt 1 (item_14)" />
+
+### 4. Second delegation resolves class-style `Context.Service` (`item_17`)
+
+Rather than inspecting `node_modules/effect` directly to debug `TS2749`, Codex sent a targeted follow-up question to `./scripts/ask-specialist.mjs`:
+
+```text
+effect@4.2.1: how to declare a service that is BOTH a value (used with Context.make and yield*) and a type (usable in Effect.Effect<A, E, StatusClock> annotations)? Show the class-style Context.Service<Self, Shape>()("Key") usage and how to type a function returning Effect.Effect<string, never, StatusClock>.
+```
+
+In thread `{runTwo.threadId}`, `effect_v4_expert` ran `{runTwo.modelCalls.length}` model steps in `{fmtSec(runTwo.elapsedMs)}`, read `{fmtInt(runTwo.declarationBytesRead)}` bytes of `dist/Context.d.ts` (including `ServiceClass` at line `120` and `Key` at line `61`) and `dist/Effect.d.ts`, verified a new example under hash `{runTwo.verifiedHashes[0]}`, and returned the `{fmtInt(runTwo.briefBytes)}` byte class-style brief.
+
+<Code code={runTwo.brief} lang="markdown" title="Specialist brief returned from Round 2" />
+
+### 5. Final implementation and independent verification (`item_19`)
+
+Codex replaced `export const StatusClock = ...` with `class StatusClock extends Context.Service<StatusClock, { nowIso: () => string }>()("StatusClock") {}`, re-exported `StatusClock`, and re-ran `npm run typecheck && npm test`. Both `tsc --noEmit` and all three `node --test` assertions passed. After Codex exited `0`, the capture script independently ran `./node_modules/.bin/tsc --noEmit` and `node --test test/status-service.test.ts` on the workspace to confirm the final artifact.
+
+## Original evidence
+
+<Tabs>
+  <TabItem label="Final solution and verification">
+    <Code code={evidence.verification.finalSource} lang="ts" title="src/status-service.ts" />
+    <Code code={verifierOutput} lang="text" title="Independent tsc and node --test verification" />
+  </TabItem>
+  <TabItem label="Spindle SQLite ledger">
+
+<p>
+  <strong>Round 1 model_calls</strong> (thread <code>{runOne.threadId}</code>, total wall time{" "}
+  <code>{fmtSec(runOne.elapsedMs)}</code>):
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Step</th>
+      <th>Status</th>
+      <th>Finish reason</th>
+      <th>Prompt tokens</th>
+      <th>Completion tokens</th>
+      <th>Duration</th>
+      <th>Cost USD</th>
+    </tr>
+  </thead>
+  <tbody>
+    {runOne.modelCalls.map((call) => (
+      <tr>
+        <td>
+          <code>{call.step}</code>
+        </td>
+        <td>
+          <code>{call.status}</code>
+        </td>
+        <td>
+          <code>{call.finishReason}</code>
+        </td>
+        <td>
+          <code>{fmtInt(call.promptTokens)}</code>
+        </td>
+        <td>
+          <code>{fmtInt(call.completionTokens)}</code>
+        </td>
+        <td>
+          <code>{call.durationMs} ms</code>
+        </td>
+        <td>
+          <code>{call.costUsd === null ? "null" : `$${call.costUsd}`}</code>
+        </td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+<p>
+  <strong>Round 2 model_calls</strong> (thread <code>{runTwo.threadId}</code>, total wall time{" "}
+  <code>{fmtSec(runTwo.elapsedMs)}</code>):
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Step</th>
+      <th>Status</th>
+      <th>Finish reason</th>
+      <th>Prompt tokens</th>
+      <th>Completion tokens</th>
+      <th>Duration</th>
+      <th>Cost USD</th>
+    </tr>
+  </thead>
+  <tbody>
+    {runTwo.modelCalls.map((call) => (
+      <tr>
+        <td>
+          <code>{call.step}</code>
+        </td>
+        <td>
+          <code>{call.status}</code>
+        </td>
+        <td>
+          <code>{call.finishReason}</code>
+        </td>
+        <td>
+          <code>{fmtInt(call.promptTokens)}</code>
+        </td>
+        <td>
+          <code>{fmtInt(call.completionTokens)}</code>
+        </td>
+        <td>
+          <code>{call.durationMs} ms</code>
+        </td>
+        <td>
+          <code>{call.costUsd === null ? "null" : `$${call.costUsd}`}</code>
+        </td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+<p>
+  <strong>
+    Tool calls recorded in SQLite <code>messages</code> (Round 1 + Round 2)
+  </strong>
+  :
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Round</th>
+      <th>Tool</th>
+      <th>Status</th>
+      <th>Arguments</th>
+      <th>Result bytes</th>
+    </tr>
+  </thead>
+  <tbody>
+    {runOne.toolTrace.map((entry) => (
+      <tr>
+        <td>
+          <code>1 (seq {entry.seq})</code>
+        </td>
+        <td>
+          <code>{entry.tool}</code>
+        </td>
+        <td>
+          <code>{entry.status}</code>
+        </td>
+        <td>
+          <code>{truncateArgs(entry.arguments)}</code>
+        </td>
+        <td>
+          <code>{fmtInt(entry.resultBytes)}</code>
+        </td>
+      </tr>
+    ))}
+    {runTwo.toolTrace.map((entry) => (
+      <tr>
+        <td>
+          <code>2 (seq {entry.seq})</code>
+        </td>
+        <td>
+          <code>{entry.tool}</code>
+        </td>
+        <td>
+          <code>{entry.status}</code>
+        </td>
+        <td>
+          <code>{truncateArgs(entry.arguments)}</code>
+        </td>
+        <td>
+          <code>{fmtInt(entry.resultBytes)}</code>
+        </td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+  </TabItem>
+  <TabItem label="Spindle --trace phases">
+    <Code code={combinedSpecialistTrace} lang="text" title="spindle run --trace output (both rounds)" />
+  </TabItem>
+  <TabItem label="Codex JSONL stream">
+    <Code code={codexJsonlText} lang="json" title="Redacted codex exec --json events" />
+  </TabItem>
+</Tabs>
+
+## Explicit redactions and provenance
+
+All capture evidence is committed as a single redacted artifact at `packages/web/src/examples/delegation-transcript/evidence.json` and read directly by this page at build time. Temporary host paths, synthetic bearer placeholders, and OS usernames are replaced deterministically across all JSON string fields before any summary preview is sliced, preventing partial token truncation leaks.
+
+<table>
+  <thead>
+    <tr>
+      <th>Token</th>
+      <th>Category</th>
+      <th>Reason</th>
+      <th>Replacements</th>
+    </tr>
+  </thead>
+  <tbody>
+    {evidence.redactions.map((item) => (
+      <tr>
+        <td>
+          <code>{item.token}</code>
+        </td>
+        <td>
+          <code>{item.category}</code>
+        </td>
+        <td>{item.reason}</td>
+        <td>
+          <code>{item.occurrences}</code>
+        </td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+The following values stayed verbatim from the recorded run:
+
+- All tool names, package versions (`effect@4.2.1`, `typescript@5.9.3`), `.d.ts` file paths and line numbers, and compiler diagnostics.
+- Ephemeral Spindle SQLite thread UUIDs (`{runOne.threadId}`, `{runTwo.threadId}`), Codex thread UUID, snippet SHA-256 hashes, token counts, byte counts, and `model_calls` microsecond-derived durations.
+- Both specialist briefs, Codex reasoning items, and the verified `src/status-service.ts` implementation.
+
+## Reproduce locally
+
+Run offline verification (redaction unit tests, evidence schema and leak checks, and live `tsc` + `node --test` checks against the captured solution and current `effect@4.2.1`):
+
+```sh
+pnpm --filter spindle-web capture:transcript --self-test
+```
+
+To record a fresh live run locally against Ollama (`inkling-2-mini:latest`) with external proxies blocked, build the runtime CLI first and run `capture:transcript` against a running loopback Ollama server:
+
+```sh
+pnpm build
+pnpm --filter spindle-web capture:transcript --keep-raw /tmp/spindle-raw-capture
+```
+
+Pass `--codex-model <id>`, `--spindle-model <id>`, `--specialist-agent <name>`, or `--ollama-url <url>` to test other local configurations.
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Build a package API expert"
+    description="Build package_api_expert and effect_v4_expert, inspect forceTurn(b), and compare Anthropic Haiku 4.5 and Sonnet 4.6 pricing."
+    href="/tutorials/package-api-expert/"
+  />
+  <LinkCard
+    title="Expose agents via CLI and MCP"
+    description="Register agent tools in config.toml, validate structured input schemas, and connect Codex or Claude Code via spindle mcp."
+    href="/guides/coding-agents-and-mcp/"
+  />
+  <LinkCard
+    title="Runtime benchmarks"
+    description="Measured CLI cold startup, validation, offline tool loops, SQLite overhead, and server concurrency."
+    href="/guides/benchmarks/"
+  />
+</CardGrid>

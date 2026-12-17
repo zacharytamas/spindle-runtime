@@ -77,6 +77,7 @@ export default defineConfig({
             { slug: "tutorials/first-tool" },
             { slug: "tutorials/refund-triage" },
             { slug: "tutorials/package-api-expert" },
+            { slug: "tutorials/delegation-transcript" },
           ],
         },
         {
