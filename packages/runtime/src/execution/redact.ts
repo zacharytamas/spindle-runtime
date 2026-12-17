@@ -270,8 +270,33 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
-// A marker covers the union of overlapping matches. Keep scanning inside a match because another
-// value can start there and end later. The pending tail can include an already masked prefix.
+// The Knuth-Morris-Pratt algorithm keeps the longest prefix that is still a possible match, including after a full
+// match. A repeated secret can overlap itself at every character. Restarting there makes the scan quadratic.
+const matchStarts = (text: string, pattern: string, mark: (start: number, end: number) => void) => {
+  const fallback = new Uint32Array(Math.min(pattern.length, text.length))
+  const advance = (prefix: number, unit: string | undefined) => {
+    let matched = prefix
+    while (matched > 0 && pattern[matched] !== unit) {
+      matched = fallback[matched - 1] ?? 0
+    }
+    return pattern[matched] === unit ? matched + 1 : matched
+  }
+  for (let i = 1; i < fallback.length; i++) {
+    fallback[i] = advance(fallback[i - 1] ?? 0, pattern[i])
+  }
+  let matched = 0
+  for (let i = 0; i < text.length; i++) {
+    matched = advance(matched, text[i])
+    if (matched === pattern.length) {
+      mark(i + 1 - matched, i + 1)
+      matched = fallback[matched - 1] ?? 0
+    }
+  }
+  return matched
+}
+
+// A marker covers the union of overlapping matches. A partial match holds everything from its
+// start, including any prefix already hidden by a marker emitted in this or an earlier chunk.
 export const scanLong = (
   patterns: readonly string[],
   text: string,
@@ -279,33 +304,35 @@ export const scanLong = (
   covered: number,
   beforeMatch: (plain: string) => void,
 ) => {
-  const maxLength = patterns[0]?.length ?? 0
-  let at = maxLength === 0 ? text.length : 0
-  let end = covered
-  while (at < text.length) {
-    const remaining = text.length - at
-    if (!final && remaining < maxLength) {
-      const tail = text.slice(at)
-      if (someIndex(patterns, (pattern) => pattern.length > remaining && pattern.startsWith(tail))) {
-        break
-      }
+  let ends: Uint32Array | undefined
+  const mark = (start: number, end: number) => {
+    ends ??= new Uint32Array(text.length)
+    // Patterns arrive longest first.
+    if (ends[start] === 0) {
+      ends[start] = end
     }
-    for (const pattern of patterns) {
-      if (pattern.length <= end - at) {
-        break
-      }
-      if (!text.startsWith(pattern, at)) {
+  }
+  let stop = text.length
+  for (const pattern of patterns) {
+    const partial = matchStarts(text, pattern, mark)
+    if (!final) {
+      stop = Math.min(stop, text.length - partial)
+    }
+  }
+  let end = covered
+  if (ends) {
+    for (let at = 0; at < stop; at++) {
+      const until = ends[at] ?? 0
+      if (until <= end) {
         continue
       }
       if (at >= end) {
         beforeMatch(text.slice(end, at))
       }
-      end = at + pattern.length
-      break
+      end = until
     }
-    at += 1
   }
-  return { plain: text.slice(end, at), rest: text.slice(at), covered: Math.max(0, end - at) }
+  return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
 }
 
 export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
