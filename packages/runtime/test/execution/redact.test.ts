@@ -15,6 +15,11 @@ describe("redactor", () => {
     expect(redactor(new Set(["token_12", "token_1234"]))("token_12345")).toBe("[redacted]5")
   })
 
+  it("masks a long run of self-overlapping matches without swallowing the unmatched suffix", () => {
+    const repeated = "ab".repeat(32_768)
+    expect(redactor(new Set([repeated]))(`left ${repeated}${repeated}a right`)).toBe("left [redacted]a right")
+  })
+
   it("rule 21: enforces the 8 Unicode code-point non-whitespace floor", () => {
     // 7 ASCII code points: below floor. 8 ASCII code points: at floor.
     const floor = redactor(new Set(["1234567", "12345678"]))

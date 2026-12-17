@@ -127,6 +127,30 @@ const liveOf = (id: string, rows: readonly Row[]) => {
 
 for (const [title, rows, input, expected] of [
   [
+    "overlapping long values followed by a separate match",
+    [secret("abcdefgh"), secret("efghijklmn"), secret("ijklmnop"), secret("qrstuvwx")],
+    "before abcdefghijklmnopqrstuvwx after",
+    "before [redacted][redacted] after",
+  ],
+  [
+    "a partial overlap that never completes",
+    [secret("abcdefgh"), secret("efghijklmn")],
+    "abcdefghijk!",
+    "[redacted]ijk!",
+  ],
+  [
+    "a transferred value that also names an assignment",
+    [transfer("LABEL", "ID"), transfer("ID", "1")],
+    'ID=1 LABEL=ID=1 {"ID":"1"} GRID=1 ID=10',
+    '[redacted]=[redacted] LABEL=[redacted]=[redacted] {"[redacted]":"[redacted]"} GRID=1 [redacted]=10',
+  ],
+  [
+    "a sanitized value below the two-character prose limit",
+    [transfer("CODE", "x\u007F")],
+    "plain x, CODE=x.",
+    "plain x, CODE=[redacted].",
+  ],
+  [
     "a short token that starts at the closing bracket",
     [transfer("LABEL", "]CODE"), transfer("CODE", "1"), secret("12345678")],
     "12345678CODE=1.",
@@ -163,7 +187,7 @@ for (const [title, rows, input, expected] of [
     "[redacted].",
   ],
 ] as const) {
-  it.effect(`the rest of a split marker never joins ${title} in a match`, () =>
+  it.effect(`batch and stream agree at every split for ${title}`, () =>
     Effect.gen(function* () {
       const { id } = yield* createThread("assistant")
       const live = liveOf(id, rows)
@@ -180,6 +204,12 @@ const rotated = transfer("CODE", "1")
 const longCode = [transfer("OLD", "zz"), transfer("CODE", "secret-long-before")]
 
 for (const [title, rows, steps, expected] of [
+  [
+    "an already masked prefix of a partial overlap",
+    [secret("abcdefgh"), secret("efghijklmn")],
+    ["abcdefghijk", rotated, "!"],
+    "[redacted]ijk!",
+  ],
   ["a held whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], ["1", rotated], "[redacted]"],
   ["a held trimmed whole value", [transfer("OLD", "zz"), transfer("CODE", "2")], [" 1 ", rotated], "[redacted]"],
   ["a value whose name left", longCode, ["CODE=1. ", rotated], "CODE=[redacted]. "],

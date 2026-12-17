@@ -249,12 +249,18 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
   while (at < stop) {
     const move = moveAt(rules, state, text, at)
     const end = at + move.length
-    if (move.redact && end > skip) {
-      out += `${text.slice(copied, at)}${REDACTED}`
-      copied = end
+    state.zone = move.zone
+    if (move.redact) {
+      const name = text.slice(at, end)
+      if (rules.anchors.has(name) && leftBounded(name, state.prev)) {
+        state.zone = { name, phase: "key", keyQuote: quoteOf(state.prev) }
+      }
+      if (end > skip) {
+        out += `${text.slice(copied, at)}${REDACTED}`
+        copied = end
+      }
     }
     at = end
-    state.zone = move.zone
     state.prev = pointBefore(text, at)
   }
   return { out: out + text.slice(copied, at), rest: text.slice(at) }
@@ -264,24 +270,83 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
-// Only original spans are searchable. A replacement is a boundary for every later pattern and short rule.
-// Splitting preserves the longest-first priority and the empty spans between adjacent matches.
-export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  let spans: string[] | undefined
-  for (const pattern of secretPatterns(secrets)) {
-    if (input.includes(pattern)) {
-      spans = spans === undefined ? input.split(pattern) : spans.flatMap((span) => span.split(pattern))
+// The Knuth-Morris-Pratt algorithm keeps the longest prefix that is still a possible match, including after a full
+// match. A repeated secret can overlap itself at every character. Restarting there makes the scan quadratic.
+const matchStarts = (text: string, pattern: string, mark: (start: number, end: number) => void) => {
+  const fallback = new Uint32Array(Math.min(pattern.length, text.length))
+  const advance = (prefix: number, unit: string | undefined) => {
+    let matched = prefix
+    while (matched > 0 && pattern[matched] !== unit) {
+      matched = fallback[matched - 1] ?? 0
+    }
+    return pattern[matched] === unit ? matched + 1 : matched
+  }
+  for (let i = 1; i < fallback.length; i++) {
+    fallback[i] = advance(fallback[i - 1] ?? 0, pattern[i])
+  }
+  let matched = 0
+  for (let i = 0; i < text.length; i++) {
+    matched = advance(matched, text[i])
+    if (matched === pattern.length) {
+      mark(i + 1 - matched, i + 1)
+      matched = fallback[matched - 1] ?? 0
     }
   }
+  return matched
+}
+
+// A marker covers the union of overlapping matches. A partial match holds everything from its
+// start, including any prefix already hidden by a marker emitted in this or an earlier chunk.
+export const scanLong = (
+  patterns: readonly string[],
+  text: string,
+  final: boolean,
+  covered: number,
+  beforeMatch: (plain: string) => void,
+) => {
+  let ends: Uint32Array | undefined
+  const mark = (start: number, end: number) => {
+    ends ??= new Uint32Array(text.length)
+    // Patterns arrive longest first.
+    if (ends[start] === 0) {
+      ends[start] = end
+    }
+  }
+  let stop = text.length
+  for (const pattern of patterns) {
+    const partial = matchStarts(text, pattern, mark)
+    if (!final) {
+      stop = Math.min(stop, text.length - partial)
+    }
+  }
+  let end = covered
+  if (ends) {
+    for (let at = 0; at < stop; at++) {
+      const until = ends[at] ?? 0
+      if (until <= end) {
+        continue
+      }
+      if (at >= end) {
+        beforeMatch(text.slice(end, at))
+      }
+      end = until
+    }
+  }
+  return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
+}
+
+export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
+  const patterns = secretPatterns(secrets).filter((pattern) => input.includes(pattern))
   const short = shortRules(secrets)
-  if (spans === undefined) {
+  if (patterns.length === 0) {
     return short === undefined ? input : redactShort(short, input)
   }
-  if (short === undefined) {
-    return spans.join(REDACTED)
-  }
-  // No single span is the whole message once a long value has matched.
-  return spans.map((span) => scanShort(short, shortState(), span, true).out).join(REDACTED)
+  const render = (span: string) => (short === undefined ? span : scanShort(short, shortState(), span, true).out)
+  let out = ""
+  const { plain } = scanLong(patterns, input, true, 0, (span) => {
+    out += render(span) + REDACTED
+  })
+  return out + render(plain)
 }
 
 export const isPlain = (value: object) => {
