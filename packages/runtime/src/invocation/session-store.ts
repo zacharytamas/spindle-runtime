@@ -120,9 +120,10 @@ const sessionOf = (
   stores,
   rounds: Context.get(stores, InvocationRounds)({ store: locator.store, digest: locator.bindingDigest, agent }),
   recheck: Effect.fnUntraced(function* (host: SessionHost) {
-    yield* checkedBinding(host, locator)
+    const { tool } = yield* checkedBinding(host, locator)
     const file = (yield* Path.Path).join(host.directory, `${locator.store}.sqlite`)
     yield* checkFile(file, locator.fileIdentity)
+    return tool
   }),
   issue: () => {
     const round = RoundId.make(random128())
