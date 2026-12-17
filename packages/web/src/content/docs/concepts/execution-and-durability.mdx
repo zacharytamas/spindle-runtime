@@ -1,0 +1,73 @@
+---
+title: Threads, queues, and durability
+description: Understand single-flow thread locking, crash recovery without re-running tools, queueMessage vs. injectMessage, and execution lifetimes.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import ExecutionPipelineDiagram from "#web/components/diagrams/ExecutionPipelineDiagram.astro"
+
+Spindle stores thread history, queued inputs, key-value entries, and files inside SQLite transactions so an interrupted process leaves recoverable state on disk.
+
+<DiagramFrame
+  title="One step in the Spindle execution loop"
+  caption="Queued input becomes a completed message during the drain transaction. Outbound requests run a final redaction and tool-pairing check before calling any provider."
+>
+  <ExecutionPipelineDiagram />
+</DiagramFrame>
+
+## One active execution per thread
+
+Only one execution flow can own a given thread at any instant. When a flow starts, it records its owning process ID in SQLite and tags every mutation from tools, hooks, and handlers with that flow identity.
+
+Inside each write transaction (`setValue`, `writeFile`, `injectMessage`, `updateMessage`, `deleteMessage`), Spindle verifies that the caller's flow still owns the thread. Once a flow finishes or loses ownership, stale handles reject deterministically (`FlowEnded` or `HandleExpired`).
+
+Ownership relies on operating system process checks rather than wall-clock timeouts. A slow model or long-running tool never loses its lock because of elapsed time. Because process liveness checks inspect the local host kernel, a SQLite database file must only be accessed from a single machine.
+
+## Crash recovery without re-running tools
+
+If a process dies mid-step (for example via `SIGKILL`), the next `spindle status`, `spindle recover`, or active server check verifies whether the recorded OS process is still alive. Once it confirms the process exited, Spindle settles the thread without guessing whether side effects ran:
+
+1. Any unprocessed queue entries stay safely in the queue for the next run.
+2. Any model tool call from the lost execution that has no stored result receives a synthetic error result noting that execution ended before a result was stored and the tool did not rerun.
+3. The thread settles `failed` with reason `execution_lost` until a new message or operator action resumes work.
+
+<Aside type="caution" title="Manual recovery vs. active server">
+  While `spindle serve` runs, it holds an exclusive lease on the database, recovers dead runs automatically, and blocks
+  CLI `spindle recover`. Use `spindle recover --force` when the server is stopped and you have confirmed a seemingly
+  alive holder process is frozen or its PID was reused.
+</Aside>
+
+## `queueMessage` vs. `injectMessage`
+
+Both methods write messages to a thread, yet they follow distinct execution rules:
+
+| Method | Allowed roles | Starts execution? | When to use |
+| --- | --- | --- | --- |
+| `state.queueMessage` | `"user"`, `"assistant"` | Yes (on idle thread) | Delivering a message that should trigger the next step or side |
+| `state.injectMessage` | `"user"`, `"assistant"`, `"system"` | Never | Recording annotations, synthetic context, or at-rest history without triggering a turn |
+
+Reads from `state.getMessages()` never return `"pending"` rows. Queued entries wait in the queue until the drain transaction commits them as `"completed"` messages. Over WebSocket, subscribers receive provisional `"pending"` stream drafts that settle into the stored message or a `"failed"` draft.
+
+## Essential writes vs. optional writes
+
+Spindle separates writes required for conversation integrity from optional writes made by user code:
+
+- **Essential writes** include inbound triggers, completed model replies, and tool results. A `before_create_message` hook cannot veto an essential write or alter its `role`, `tool_calls`, or `tool_call_id`. If a create hook returns an already-taken message ID on an essential write, Spindle retries with a fresh ID without re-running the hook.
+- **Optional writes** come from `state.injectMessage()` and `state.updateMessage()`. A failing or invalid `before_create_message` or `before_update_message` hook rejects those calls with `HookFailed`.
+
+## Active executions vs. handles at rest
+
+During a model step, tool call, or execution hook, `state.execution` gives access to `flowId`, `stepCount`, `currentSide`, `promptPath`, `messageHistory`, `abortSignal`, `forceTurn()`, and `stop()`.
+
+Outside an execution (such as `after_thread_created`, package endpoints, or at-rest writes), `state.execution` is `null`. Calling `state.invokeTool()` from an at-rest handle claims the thread for that direct call (`direct_tool`), runs zero model steps, and rejects immediately with `ThreadBusy` if another flow already owns the thread.
+
+## Abort settlement and CLI shutdown
+
+When an execution aborts, Spindle keeps the thread in `running` until every in-flight callback (including any unawaited `invokeTool` call started inside a tool or hook) settles or times out. Only `terminate()`, orderly process shutdown, or forced recovery ends that wait early.
+
+In the CLI (`spindle run` and `spindle chat`), `Ctrl-C` escalates across three presses:
+
+1. **First press** asks active runs to stop after their current operation and pauses root threads until the next human message.
+2. **Second press** aborts active executions, including waited-on child runs.
+3. **Third press** exits immediately with status `130`.

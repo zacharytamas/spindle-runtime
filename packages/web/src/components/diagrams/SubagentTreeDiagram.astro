@@ -1,0 +1,64 @@
+<svg viewBox="0 0 760 270" role="img" aria-labelledby="sub-title sub-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="sub-title">Subagent thread tree and lifecycle</title>
+  <desc id="sub-desc">
+    A parent thread creates child threads with subagent_create, passes messages and scoped environment values, blocks on
+    wait relationships when configured, and cascades termination across descendants.
+  </desc>
+  <defs>
+    <marker id="sub-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--sp-border-strong)" />
+    </marker>
+  </defs>
+
+  <rect x="190" y="16" width="380" height="78" rx="10" fill="var(--sp-surface)" stroke="var(--sp-accent)" stroke-width="1.75" />
+  <text x="208" y="40" font-size="11" font-weight="700" fill="var(--sp-accent)" letter-spacing="0.06em">PARENT THREAD</text>
+  <text x="208" y="60" font-size="13" font-weight="700" fill="var(--sp-ink)">lead (independent history and flow)</text>
+  <text x="208" y="80" font-size="11.5" fill="var(--sp-ink-muted)">Tools: subagents, subagent_create, subagent_message</text>
+
+  <path d="M 290 94 L 132 140" stroke="var(--sp-border-strong)" stroke-width="1.75" fill="none" marker-end="url(#sub-arrow)" />
+  <path d="M 380 94 L 380 140" stroke="var(--sp-border-strong)" stroke-width="1.75" fill="none" marker-end="url(#sub-arrow)" />
+  <path d="M 470 94 L 628 140" stroke="var(--sp-border-strong)" stroke-width="1.75" fill="none" marker-end="url(#sub-arrow)" />
+
+  <text x="178" y="118" font-size="11" font-weight="600" fill="var(--sp-ink-muted)">scopedEnv</text>
+  <text x="390" y="122" font-size="11" font-weight="600" fill="var(--sp-ink-muted)">blocking wait</text>
+  <text x="562" y="118" font-size="11" font-weight="600" fill="var(--sp-ink-muted)">immediate</text>
+
+  <rect x="16" y="146" width="230" height="80" rx="10" fill="var(--sp-surface-alt)" stroke="var(--sp-border-strong)" />
+  <text x="32" y="170" font-size="12.5" font-weight="700" fill="var(--sp-ink)">Child: researcher</text>
+  <text x="32" y="190" font-size="11.5" fill="var(--sp-ink-muted)">Own thread history and kv</text>
+  <text x="32" y="210" font-size="11.5" fill="var(--sp-teal)">stopSession notifies parent</text>
+
+  <rect x="265" y="146" width="230" height="80" rx="10" fill="var(--sp-teal-soft)" stroke="var(--sp-teal)" stroke-width="1.5" />
+  <text x="281" y="170" font-size="12.5" font-weight="700" fill="var(--sp-ink)">Child: reviewer</text>
+  <text x="281" y="190" font-size="11.5" fill="var(--sp-ink-muted)">blocking + maxInstances: 1</text>
+  <text x="281" y="210" font-size="11.5" fill="var(--sp-teal)">Cycle detection built in</text>
+
+  <rect x="514" y="146" width="230" height="80" rx="10" fill="var(--sp-blue-soft)" stroke="var(--sp-blue)" stroke-width="1.5" />
+  <text x="530" y="170" font-size="12.5" font-weight="700" fill="var(--sp-ink)">Child: immediate</text>
+  <text x="530" y="190" font-size="11.5" fill="var(--sp-ink-muted)">Born with parent thread</text>
+  <text x="530" y="210" font-size="11.5" fill="var(--sp-ink-muted)">parentHooks + terminate cascade</text>
+
+  <rect x="16" y="236" width="728" height="24" rx="5" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" />
+  <text x="30" y="252" font-size="11.5" fill="var(--sp-ink-muted)">
+    Relayed ThreadState handles fence both threads and refuse caller secrets in relayed arguments or data writes.
+  </text>
+</svg>
+
+<dl>
+  <div>
+    <dt>Parent thread</dt>
+    <dd>The lead agent creates children and sends messages. Each child has its own history and key-value state.</dd>
+  </div>
+  <div>
+    <dt>Researcher</dt>
+    <dd>The parent can pass scoped environment values. The child can notify the parent with <code>stopSession</code>.</dd>
+  </div>
+  <div>
+    <dt>Reviewer</dt>
+    <dd>The parent waits for one reviewer with <code>maxInstances: 1</code>. Spindle checks for wait cycles.</dd>
+  </div>
+  <div>
+    <dt>Immediate child</dt>
+    <dd>This child starts with its parent. Parent hooks and cascading termination connect their lifetimes.</dd>
+  </div>
+</dl>

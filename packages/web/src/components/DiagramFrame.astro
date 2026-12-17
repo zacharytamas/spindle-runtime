@@ -1,0 +1,95 @@
+---
+interface Props {
+  title: string
+  caption: string
+}
+
+const { title, caption } = Astro.props
+---
+
+<figure class="sp-diagram-frame not-content">
+  <div class="sp-diagram-title">{title}</div>
+  <div class="sp-diagram-canvas">
+    <slot />
+  </div>
+  <figcaption class="sp-diagram-caption">{caption}</figcaption>
+</figure>
+
+<style>
+  .sp-diagram-frame {
+    container-type: inline-size;
+    margin: 1.75rem 0;
+    background: var(--sp-surface);
+    border: 1px solid var(--sp-border);
+    border-radius: 0.75rem;
+    overflow: hidden;
+  }
+
+  .sp-diagram-title {
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--sp-border);
+    background: var(--sp-surface-alt);
+    font-family: var(--sl-font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--sp-ink-muted);
+    letter-spacing: 0.02em;
+  }
+
+  .sp-diagram-canvas {
+    padding: 1rem;
+    background-image: radial-gradient(var(--sp-grid-dot) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .sp-diagram-canvas :global(svg) {
+    width: 100%;
+    height: auto;
+    display: block;
+    font-family: var(--sl-font);
+  }
+
+  .sp-diagram-caption {
+    padding: 0.65rem 1rem;
+    border-top: 1px solid var(--sp-border);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--sp-ink-muted);
+    background: var(--sp-surface-alt);
+  }
+
+  .sp-diagram-canvas :global(dl) {
+    display: none;
+  }
+
+  @container (max-width: 38rem) {
+    .sp-diagram-canvas :global(svg) {
+      display: none;
+    }
+
+    .sp-diagram-canvas :global(dl) {
+      display: grid;
+      gap: 0.75rem;
+      margin: 0;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+
+    .sp-diagram-canvas :global(dl > div) {
+      padding: 0.75rem;
+      background: var(--sp-surface-alt);
+      border: 1px solid var(--sp-border);
+      border-inline-start: 3px solid var(--sl-color-text-accent);
+      border-radius: 0.5rem;
+    }
+
+    .sp-diagram-canvas :global(dt) {
+      font-weight: 650;
+      color: var(--sp-ink);
+    }
+
+    .sp-diagram-canvas :global(dd) {
+      margin: 0.25rem 0 0;
+    }
+  }
+</style>

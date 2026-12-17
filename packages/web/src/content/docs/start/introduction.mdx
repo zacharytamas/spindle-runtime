@@ -1,0 +1,54 @@
+---
+title: What is Spindle?
+description: Understand how Standard Agent Specification 0.2.0 separates portable agent definitions from the Spindle runtime.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN, SPEC_VERSION } from "#web/facts.ts"
+
+Spindle is a self-hosted TypeScript runtime for [Standard Agent Specification {SPEC_VERSION}](https://standardagentspec.org/), written on Effect v4 and tested on Node {NODE_MIN}+ and Bun {BUN_TESTED}.
+
+## Why separate the specification from the runtime
+
+Standard Agent Specification {SPEC_VERSION} defines how an agent project is laid out on disk and how conversations behave at runtime. You write agents, prompts, tools, hooks, handlers, effects, and thread endpoints against `@standardagents/spec`.
+
+Separating definitions from the runtime keeps your agent logic portable. Your `agents/` directory does not embed an HTTP server, a SQLite driver, or a custom CLI parser. Spindle loads those modules, validates cross-references, generates `.agents/types.d.ts` for compile-time checking, and runs threads against local SQLite storage.
+
+## What Spindle adds around the specification
+
+- **Offline deterministic verification.** Pass `--script` to `spindle run`, `spindle chat`, or `spindle send` to replay scripted model responses while running your real Zod validation, tools, hooks, and SQLite persistence.
+- **Built-in clean-room providers.** Import `openrouter`, `anthropic`, or `openaiCompatible` from `spindle-runtime`, or override them per developer or environment via `~/.config/spindle/config.toml` without editing project files.
+- **Durable execution and crash recovery.** Every thread permits at most one active execution flow under SQLite process ownership. Lost executions settle cleanly without re-running unrecorded tool calls.
+- **Isolated script execution.** Call `state.runCode` to run untrusted JavaScript or TypeScript inside pooled QuickJS-NG WebAssembly isolates with zero host globals.
+- **Multi-agent composition.** Spawn durable child threads, wait with deadlock cycle detection, transfer `scopedEnv` secrets, and cascade termination across subtrees.
+
+## Choose a runtime mode
+
+Spindle runs the same `agents/` directory in three ways depending on where your agent executes.
+
+| Mode | Command | State and lease | Best for |
+| --- | --- | --- | --- |
+| Direct CLI | `spindle run`, `spindle chat`, `spindle send` | `:memory:` or local `--db` SQLite | Local development, offline `--script` tests, batch evals |
+| Registered tools and MCP | `spindle invoke`, `spindle mcp` | Fresh `:memory:` state per call | Coding agent delegation from Codex and Claude Code |
+| Network server | `spindle serve --db <file>` | Exclusive SQLite lease | Production apps, WebSocket streaming, scheduled effects |
+
+<Aside type="note" title="Clean-room implementation">
+  Spindle implements Standard Agent Specification {SPEC_VERSION} clean-room from the specification text and
+  `@standardagents/spec`. Where the text and package types disagree, Spindle documents the behavior in
+  `packages/conformance/DIVERGENCES.md` and on the [Conformance and limits](/reference/runtime-and-conformance/) page.
+</Aside>
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Getting started"
+    description="Install spindle-runtime, scaffold a project with spindle init, and run your first agent without an API key."
+    href="/start/getting-started/"
+  />
+  <LinkCard
+    title="Project layout and types"
+    description="See every folder inside agents/ and how spindle types checks cross-definition names."
+    href="/start/project-layout/"
+  />
+</CardGrid>

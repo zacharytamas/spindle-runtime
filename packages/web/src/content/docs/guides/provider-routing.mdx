@@ -1,0 +1,83 @@
+---
+title: Route providers with config.toml
+description: Override built-in provider URLs and credential variables per environment in ~/.config/spindle/config.toml without editing agent files.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+
+Teams often share portable agent definitions that target `anthropic`, `openrouter`, or `openaiCompatible` while each developer, CI runner, or production server routes traffic through its own gateway or API key.
+
+Spindle solves this with operator routing in `config.toml`. You keep agent code untouched and map `(provider, model)` pairs to named connections locally.
+
+## Where Spindle looks for `config.toml`
+
+Spindle checks configuration paths in this order:
+
+1. **`SPINDLE_CONFIG`** environment variable, if set. This must be an absolute path to a regular file (symlinks allowed) and fails startup if the file does not exist.
+2. **`$XDG_CONFIG_HOME/spindle/config.toml`**, when `XDG_CONFIG_HOME` is an absolute path.
+3. **`$HOME/.config/spindle/config.toml`** (falling back to `USERPROFILE` when `HOME` is unset).
+
+Spindle never auto-loads a repository's local `spindle.toml`. To use a project-checked config file for a trusted repo, pass `SPINDLE_CONFIG="$PWD/spindle.toml"` explicitly.
+
+## Route a model through a named connection
+
+Define named connections under `[providers.<name>]` and match models under `[[routes]]`.
+
+```toml
+# ~/.config/spindle/config.toml
+[providers.work_gateway]
+type = "anthropic"
+base_url = "https://gateway.example.com/v1"
+api_key_env = "WORK_LLM_API_KEY"
+
+[[routes]]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+via = "work_gateway"
+
+[providers.local_vllm]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:8000/v1"
+
+[[routes]]
+provider = "openai_compatible"
+model = "qwen2.5-coder:32b"
+via = "local_vllm"
+```
+
+<Aside type="caution" title="Mind the hyphen vs. underscore character">
+  In `[providers.<name>]`, the OpenAI-compatible `type` uses a hyphen (`"openai-compatible"`). In `[[routes]]`, `provider` uses the runtime provider name with an `_` character (`"openai_compatible"`).
+</Aside>
+
+Each route matches the built-in provider and exact model ID (including any `/` characters), preserves the protocol and model ID, and matches primary models and `fallbacks` entries independently.
+
+| `[[routes]]` `provider` | `[providers.*]` `type` | Default key variable when `api_key_env` is omitted |
+| ----------------------- | ---------------------- | -------------------------------------------------- |
+| `anthropic`             | `anthropic`            | `ANTHROPIC_API_KEY`                                |
+| `openrouter`            | `openrouter`           | `OPENROUTER_API_KEY`                               |
+| `openai_compatible`     | `openai-compatible`    | `OPENAI_API_KEY` (optional)                        |
+
+## Inspect routes without calling models
+
+Verify how every model in a project resolves against your `config.toml` before running anything:
+
+```sh
+spindle validate ./my-project --routes
+spindle validate ./my-project --routes --json
+```
+
+Each row in the JSON `routes` array reports its resolution `kind`:
+
+- **`direct`** uses the model's built-in provider settings (`connection: null`).
+- **`routed`** uses a named `[providers.<name>]` connection (even if you named the connection `"direct"`).
+- **`unmatched`** marks a `[[routes]]` entry that matched no loaded model (`definition: null`).
+
+On live runs, pass `--trace` to `spindle run` or `spindle send` to print which connection each attempt selected.
+
+## Security and validation rules
+
+- **Store variable names, never keys.** `api_key_env` holds an environment variable name such as `WORK_LLM_API_KEY`, never the secret token itself, and cannot reference reserved variables (`SPINDLE_ENCRYPTION_KEY`, `SPINDLE_ENCRYPTION_KEY_FILE`, `SPINDLE_CONFIG`).
+- **Omit `base_url` for built-in URLs.** Leaving `base_url` unset sends traffic to the provider's built-in URL even if standard override variables like `ANTHROPIC_BASE_URL` are set.
+- **Custom endpoints require HTTPS or loopback HTTP.** `http://` URLs are accepted only on `localhost`, `127.x.x.x`, or `[::1]`. Userinfo, query strings, fragments, and HTTP redirects (`redirect: "error"`) are refused.
+- **Optional keys apply only to OpenAI-compatible gateways.** Connections of type `anthropic` or `openrouter` require `api_key_env` whenever `base_url` is set.
+- **Restart `spindle serve` after changes.** The server loads operator configuration at startup and shares it across all owners.

@@ -1,18 +1,216 @@
 ---
-title: Self-hosted runtime for Standard Agents
-description: A self-hosted runtime for Standard Agent Specification 0.2.0 on Node and Bun.
+title: Self-hosted TypeScript runtime for durable AI agents
+description: Run Standard Agent Specification 0.2.0 agents on your own Node or Bun host with SQLite durability, offline scripted testing, MCP, and HTTP/WebSocket streaming.
 template: splash
 hero:
-  title: Spindle
-  tagline: A self-hosted runtime for Standard Agent Specification 0.2.0.
-  actions:
-    - text: Get started
-      link: /guides/getting-started/
-      icon: right-arrow
-    - text: View on GitHub
-      link: https://github.com/zacharytamas/spindle-runtime
-      icon: external
-      variant: minimal
+  title: Self-hosted TypeScript runtime for durable AI agents.
+  tagline: Write your prompts and tools. Spindle calls the model, runs the tools, and saves each conversation in SQLite. Test offline, connect over MCP, or serve your agents over HTTP and WebSocket.
 ---
 
-Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.0 projects on Node and Bun. Load definitions from an `agents/` directory, run a conversation locally, [expose agents as MCP tools](https://github.com/zacharytamas/spindle-runtime#use-agents-in-codex-and-claude-code), or serve durable SQLite threads over HTTP and WebSocket. The runtime is written in TypeScript on Effect v4.
+import { Card, CardGrid, LinkButton, LinkCard } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import ArchitectureDiagram from "#web/components/diagrams/ArchitectureDiagram.astro"
+import { BUN_TESTED, LEDGER, LICENSE_NAME, NODE_MIN, RUNTIME_VERSION, SPEC_VERSION } from "#web/facts.ts"
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">What Spindle is</span>
+    <h2>What does Spindle handle?</h2>
+    <p>Spindle replaces the code you would write around a model SDK to run tool loops, persist messages, and recover interrupted runs. Your agent definitions follow <a href="/concepts/standard-agents/">Standard Agent Specification {SPEC_VERSION}</a>.</p>
+  </div>
+
+  <div class="sp-split-grid">
+    <div class="sp-panel">
+      <h3>What Spindle provides</h3>
+      <ul>
+        <li>Multi-step tool loops, Zod argument validation, turn limits, and stop-tool contracts</li>
+        <li>Single-writer SQLite persistence for messages, KV state, chunked files, and model cost records</li>
+        <li>Crash recovery that settles lost executions without re-running unrecorded tool side effects</li>
+        <li>AES-256-GCM sealing for <code>thread_env</code>, outbound secret redaction, and QuickJS script sandboxing</li>
+        <li>Offline deterministic <code>--script</code> replay, provider retries and fallbacks, MCP stdio, and HTTP/WebSocket serving</li>
+      </ul>
+    </div>
+    <div class="sp-panel">
+      <h3>What you still own</h3>
+      <ul>
+        <li>Your TypeScript domain functions, Zod schemas, prompts, and evaluation suites</li>
+        <li>Your model provider accounts, API keys, gateways, and upstream token spend</li>
+        <li>Your primary application database, end-user authentication, and tenant authorization</li>
+        <li>Single-host deployment, TLS termination at a reverse proxy, and SQLite backups</li>
+        <li>Agent definitions written against <code>@standardagents/spec</code>, with Spindle-specific imports and limits documented upfront</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Examples</span>
+    <h2>End-to-end example projects</h2>
+    <p>Each example project includes offline <code>--script</code> fixtures checked by the docs verification script without paid model calls. Both tutorials also include SQLite graders and recorded live evaluation runs.</p>
+  </div>
+
+  <CardGrid>
+    <LinkCard
+      title="Package API Expert (compiler-verified answers)"
+      description="Inspects installed node_modules .d.ts files and compiles snippets before answering. In recorded evals, tool ergonomics and maxSteps moved Haiku 4.5 from 0/5 to 5/5 ($0.035/lookup, 2.5x cheaper than Sonnet 4.6) while reducing 117,885 bytes of declarations to 5,602 bytes of verified briefs."
+      href="/tutorials/package-api-expert/"
+    />
+    <LinkCard
+      title="Refund Triage (policy stopTool and SQLite grader)"
+      description="Looks up order data, enforces a Zod stopTool decision schema in SQLite kv, grades six policy cases including a prompt-injection override offline or live, and locks in a primary model with a fallback."
+      href="/tutorials/refund-triage/"
+    />
+  </CardGrid>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Architecture</span>
+    <h2>One agent project, three ways to run</h2>
+    <p>Keep agent definitions under <code>agents/</code> against <code>@standardagents/spec</code> so prompt and tool logic stay separate from transport plumbing. Run the same directory from the CLI, over MCP stdio, or behind an HTTP and WebSocket server.</p>
+  </div>
+
+  <DiagramFrame
+    title="Standard Agent project to Spindle runtime interfaces"
+    caption="Spindle validates and executes TypeScript definitions on Node and Bun with local SQLite persistence."
+  >
+    <ArchitectureDiagram />
+  </DiagramFrame>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Runtime capabilities and trust boundary</span>
+    <h2>Stateful execution with explicit boundaries</h2>
+    <p>Host tools, hooks, handlers, and custom endpoints run as trusted in-process TypeScript on Node or Bun. Validation and isolation apply at external edges across HTTP and WebSocket intake, outbound provider redaction, sealed SQLite <code>thread_env</code>, and QuickJS-NG WebAssembly workers for <code>state.runCode</code>.</p>
+  </div>
+
+  <CardGrid>
+    <Card title="Two-sided threads" icon="puzzle">
+      Pair a prompt or deterministic handler on Side A with a human, prompt, or handler on Side B. Enforce
+      <code>stopTool</code>, <code>maxSteps</code>, and <code>maxSessionTurns</code>.
+    </Card>
+    <Card title="Single-host SQLite durability" icon="database">
+      Store messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local
+      SQLite database with single-writer thread ownership and crash recovery.
+    </Card>
+    <Card title="Multi-agent trees" icon="code-branch">
+      Spawn durable child threads with isolated histories, pass scoped secrets, wait with cycle detection, and cascade
+      termination across subtrees.
+    </Card>
+    <Card title="Redaction and QuickJS runCode" icon="padlock">
+      Seal <code>thread_env</code> with AES-256-GCM, redact classified secrets before model requests, and run untrusted
+      code inside pooled QuickJS-NG WebAssembly isolates with zero host globals. Host tools remain trusted in-process.
+    </Card>
+    <Card title="CLI, MCP, and Client API" icon="server">
+      Test loops deterministically with <code>--script</code>, expose registered agents to Codex and Claude Code via
+      <code>spindle mcp</code>, or serve WebSocket streams with <code>spindle serve</code>.
+    </Card>
+    <Card title="Clean-room conformance" icon="approve-check-circle">
+      Implemented from Standard Agent Specification {SPEC_VERSION} and <code>@standardagents/spec</code>, with every
+      spec and package difference tracked in <code>DIVERGENCES.md</code>.
+    </Card>
+  </CardGrid>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Evaluate and adopt</span>
+    <h2>Evaluation guides, limits, and releases</h2>
+    <p>Review fit, architecture constraints, licensing, portability, and local benchmarks before adopting.</p>
+  </div>
+
+  <CardGrid>
+    <LinkCard
+      title="Why Spindle and alternatives"
+      description="When Spindle fits, when another tool is better, and how it compares to direct SDKs, Vercel AI SDK, LangGraph.js, Mastra, OpenAI Agents SDK, and Temporal."
+      href="/evaluate/why-spindle/"
+    />
+    <LinkCard
+      title="Architecture and limits"
+      description="End-to-end data flow, single-host SQLite tradeoffs, failure handling, and enforced runtime bounds."
+      href="/evaluate/architecture-and-limits/"
+    />
+    <LinkCard
+      title="Adopt in an existing app"
+      description="Add one agent to a pnpm monorepo, reuse Zod and domain logic, keep your auth and primary DB, and call over HTTP from TypeScript, Python, or Go."
+      href="/guides/incremental-adoption/"
+    />
+    <LinkCard
+      title="License and data handling"
+      description="MIT license, where provider and host costs go, outbound network behavior, and which SQLite tables are encrypted."
+      href="/evaluate/license-and-data/"
+    />
+    <LinkCard
+      title="Secrets and trust boundary"
+      description="Boundary between trusted in-process project code and guarded HTTP, provider, and QuickJS edges."
+      href="/concepts/secrets-and-trust/"
+    />
+    <LinkCard
+      title="Portability and exit checklist"
+      description="What moves across Standard Agent runtimes, what is Spindle-specific, and what interoperability is tested."
+      href="/evaluate/portability-and-exit/"
+    />
+    <LinkCard
+      title="Runtime benchmarks"
+      description="Measured cold startup, validate and typegen, offline loops, SQLite overhead, server RSS, long histories, and concurrent threads."
+      href="/guides/benchmarks/"
+    />
+    <LinkCard
+      title="Project and releases"
+      description="Release history, maintainership, pre-1.0 compatibility expectations, issue reporting, and changelog links."
+      href="/evaluate/project-and-releases/"
+    />
+  </CardGrid>
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
+    <span class="sp-eyebrow">Conformance baseline</span>
+    <h2>Current release and test coverage</h2>
+    <p>Computed directly from the conformance ledger and runtime package manifests at build time.</p>
+  </div>
+
+<div class="sp-metrics">
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">v{RUNTIME_VERSION}</span>
+    <span class="sp-metric-label">
+      {LICENSE_NAME}-licensed npm package implementing Spec {SPEC_VERSION}
+    </span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">
+      {LEDGER.covered} / {LEDGER.total}
+    </span>
+    <span class="sp-metric-label">Tracked spec statements backed by passing conformance tests</span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">{LEDGER.coveredTestablePercent}%</span>
+    <span class="sp-metric-label">
+      Covered across {LEDGER.testableNonDraft} testable non-draft statements ({LEDGER.partial} partial)
+    </span>
+  </div>
+  <div class="sp-metric-card">
+    <span class="sp-metric-value">Node &amp; Bun</span>
+    <span class="sp-metric-label">
+      Tested in CI on Node {NODE_MIN}+, Node 24, and Bun {BUN_TESTED}
+    </span>
+  </div>
+</div>
+
+  <div class="sp-callout-band">
+    <div>
+      <strong>Ready to try it or inspect the full conformance ledger?</strong>
+      <p>Run the offline starter in two minutes or inspect every tracked requirement and runtime cap.</p>
+    </div>
+    <div class="sp-callout-actions">
+      <LinkButton href="/start/getting-started/" variant="primary" icon="right-arrow">
+        Getting started
+      </LinkButton>
+      <LinkButton href="/reference/runtime-and-conformance/" variant="secondary">
+        Conformance and limits
+      </LinkButton>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,88 @@
+<svg viewBox="0 0 760 280" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="arch-title">Spindle runtime architecture</title>
+  <desc id="arch-desc">
+    Standard Agent definitions in agents/ load into the Spindle runtime backed by SQLite storage and a QuickJS
+    sandbox pool, serving CLI commands, MCP stdio tools, and an HTTP and WebSocket API.
+  </desc>
+  <defs>
+    <marker id="arch-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--sp-border-strong)" />
+    </marker>
+    <marker id="arch-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--sp-accent)" />
+    </marker>
+  </defs>
+
+  <!-- Column 1: Project -->
+  <rect x="16" y="16" width="204" height="248" rx="10" fill="var(--sp-surface-alt)" stroke="var(--sp-border)" stroke-width="1.5" />
+  <text x="32" y="42" font-size="11" font-weight="700" fill="var(--sp-accent)" letter-spacing="0.06em">AGENT PROJECT</text>
+  <text x="32" y="62" font-size="13" font-weight="700" fill="var(--sp-ink)">Portable agents/ tree</text>
+
+  <rect x="30" y="78" width="176" height="30" rx="6" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="42" y="97" font-size="12" font-weight="600" fill="var(--sp-ink)">agents/ and prompts/</text>
+
+  <rect x="30" y="114" width="176" height="30" rx="6" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="42" y="133" font-size="12" font-weight="600" fill="var(--sp-ink)">models/ and providers/</text>
+
+  <rect x="30" y="150" width="176" height="30" rx="6" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="42" y="169" font-size="12" font-weight="600" fill="var(--sp-ink)">tools/ and hooks/</text>
+
+  <rect x="30" y="186" width="176" height="30" rx="6" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="42" y="205" font-size="12" font-weight="600" fill="var(--sp-ink)">handlers/ and effects/</text>
+
+  <rect x="30" y="222" width="176" height="30" rx="6" fill="var(--sp-surface)" stroke="var(--sp-border)" />
+  <text x="42" y="241" font-size="12" font-weight="600" fill="var(--sp-ink)">api/ routes and packed/</text>
+
+  <line x1="220" y1="140" x2="266" y2="140" stroke="var(--sp-accent)" stroke-width="2" marker-end="url(#arch-accent)" />
+  <text x="243" y="130" text-anchor="middle" font-size="11" font-weight="600" fill="var(--sp-ink-muted)">loads</text>
+
+  <!-- Column 2: Spindle Runtime -->
+  <rect x="272" y="16" width="236" height="248" rx="10" fill="var(--sp-surface)" stroke="var(--sp-accent)" stroke-width="1.75" />
+  <text x="288" y="42" font-size="11" font-weight="700" fill="var(--sp-accent)" letter-spacing="0.06em">SPINDLE RUNTIME</text>
+  <text x="288" y="62" font-size="13" font-weight="700" fill="var(--sp-ink)">TypeScript on Effect v4</text>
+
+  <rect x="286" y="78" width="208" height="38" rx="8" fill="var(--sp-accent-soft)" stroke="var(--sp-accent)" />
+  <text x="298" y="101" font-size="12" font-weight="700" fill="var(--sp-ink)">Registry and typegen</text>
+
+  <rect x="286" y="124" width="208" height="38" rx="8" fill="var(--sp-surface-alt)" stroke="var(--sp-border-strong)" />
+  <text x="298" y="147" font-size="12" font-weight="700" fill="var(--sp-ink)">Step and subagent loop</text>
+
+  <rect x="286" y="170" width="208" height="38" rx="8" fill="var(--sp-blue-soft)" stroke="var(--sp-blue)" />
+  <text x="298" y="193" font-size="12" font-weight="700" fill="var(--sp-ink)">QuickJS-NG worker pool</text>
+
+  <rect x="286" y="216" width="208" height="38" rx="8" fill="var(--sp-teal-soft)" stroke="var(--sp-teal)" />
+  <text x="298" y="239" font-size="12" font-weight="700" fill="var(--sp-ink)">SQLite threads and files</text>
+
+  <!-- Arrows Col 2 -> Col 3 -->
+  <line x1="508" y1="74" x2="556" y2="56" stroke="var(--sp-border-strong)" stroke-width="1.75" marker-end="url(#arch-arrow)" />
+  <line x1="508" y1="140" x2="556" y2="140" stroke="var(--sp-border-strong)" stroke-width="1.75" marker-end="url(#arch-arrow)" />
+  <line x1="508" y1="206" x2="556" y2="224" stroke="var(--sp-border-strong)" stroke-width="1.75" marker-end="url(#arch-arrow)" />
+
+  <!-- Column 3: Interfaces -->
+  <rect x="562" y="22" width="182" height="68" rx="10" fill="var(--sp-surface)" stroke="var(--sp-border-strong)" stroke-width="1.5" />
+  <text x="578" y="46" font-size="13" font-weight="700" fill="var(--sp-ink)">CLI</text>
+  <text x="578" y="66" font-size="11.5" fill="var(--sp-ink-muted)">run, chat, send, --script</text>
+
+  <rect x="562" y="106" width="182" height="68" rx="10" fill="var(--sp-surface)" stroke="var(--sp-border-strong)" stroke-width="1.5" />
+  <text x="578" y="130" font-size="13" font-weight="700" fill="var(--sp-ink)">MCP and tools</text>
+  <text x="578" y="150" font-size="11.5" fill="var(--sp-ink-muted)">spindle invoke and mcp</text>
+
+  <rect x="562" y="190" width="182" height="68" rx="10" fill="var(--sp-surface)" stroke="var(--sp-border-strong)" stroke-width="1.5" />
+  <text x="578" y="214" font-size="13" font-weight="700" fill="var(--sp-ink)">HTTP and WebSocket</text>
+  <text x="578" y="234" font-size="11.5" fill="var(--sp-ink-muted)">spindle serve --db</text>
+</svg>
+
+<dl>
+  <div>
+    <dt>1. Agent project</dt>
+    <dd>Define agents, prompts, models, tools, hooks and handlers in TypeScript under <code>agents/</code>.</dd>
+  </div>
+  <div>
+    <dt>2. Spindle runtime</dt>
+    <dd>Spindle validates definitions, generates types and runs the agent loop. SQLite stores threads and files. QuickJS isolates <code>runCode</code> scripts.</dd>
+  </div>
+  <div>
+    <dt>3. Interfaces</dt>
+    <dd>Run the CLI, expose tools over MCP or serve threads over HTTP and WebSocket.</dd>
+  </div>
+</dl>

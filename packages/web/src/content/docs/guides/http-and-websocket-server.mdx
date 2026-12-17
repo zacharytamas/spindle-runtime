@@ -1,0 +1,125 @@
+---
+title: Serve threads over HTTP and WebSocket
+description: Start spindle serve with API keys, manage threads and messages over HTTP, stream live drafts over WebSocket, and write custom agents/api/ endpoints.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components"
+
+`spindle serve` exposes durable SQLite threads, file downloads, admin telemetry, WebSocket streaming, and custom package endpoints over HTTP.
+
+## Start the server and create an API key
+
+<Steps>
+
+1. Configure your encryption key and mint an owner API key.
+
+   ```sh
+   demo=$(mktemp -d)
+   export SPINDLE_ENCRYPTION_KEY_FILE="$demo/key"
+   (umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+
+   (umask 077 && spindle key add demo --db "$demo/server.sqlite" > "$demo/api-key")
+   ```
+
+   `spindle key add` prints the 64-hex-character key once and stores only its SHA-256 hash. Pass `--admin` when creating a key that needs access to every thread and `/admin/*` endpoints.
+
+2. Start `spindle serve` bound to loopback.
+
+   ```sh
+   spindle serve ./my-project --db "$demo/server.sqlite" --host 127.0.0.1 --port 3000
+   ```
+
+</Steps>
+
+<Aside type="caution" title="Plain HTTP and exclusive SQLite lease">
+  `spindle serve` serves plain HTTP only. Terminate TLS at a reverse proxy configured for WebSocket upgrades before
+  accepting remote traffic. While running, `serve` holds an exclusive `server_lease` on `--db`: CLI `run`, `send`,
+  `chat`, `recover`, and a second `serve` refuse to open that database until the server stops.
+</Aside>
+
+## Manage threads and messages over HTTP
+
+Pass `Authorization: Bearer <key>` on every Client API call. Unauthenticated requests receive `401 unauthenticated` before thread lookup so non-existent thread IDs never leak.
+
+```sh
+API_KEY=$(cat "$demo/api-key")
+
+# 1. Inspect creatable agents
+curl -H "Authorization: Bearer $API_KEY" http://127.0.0.1:3000/agents
+
+# 2. Create a thread (runs after_thread_created; starts no root run)
+THREAD=$(curl -s -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id":"assistant","tags":["support"]}' \
+  http://127.0.0.1:3000/threads | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).threadId))")
+
+# 3. Queue a user message (returns 202 immediately with reserved messageId)
+curl -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"role":"user","content":"Save status as ready"}' \
+  "http://127.0.0.1:3000/threads/$THREAD/messages"
+
+# 4. Read message history (paginated, max 1000 per page)
+curl -H "Authorization: Bearer $API_KEY" \
+  "http://127.0.0.1:3000/threads/$THREAD/messages?order=asc&limit=50"
+
+# 5. Stop an active flow while keeping the thread readable
+curl -X POST -H "Authorization: Bearer $API_KEY" "http://127.0.0.1:3000/threads/$THREAD/stop"
+```
+
+When serving stored files via `GET /threads/{threadId}/fs/{path}`, Spindle sends `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, and `Content-Disposition: attachment` for `text/html`, `image/svg+xml`, and `application/xhtml+xml`.
+
+## Stream live updates over WebSocket
+
+Browser clients that cannot send custom WebSocket headers first mint a single-use, 60-second ticket bound to the exact stream path:
+
+```sh
+TICKET=$(curl -s -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"pathname\":\"/threads/$THREAD/stream\"}" \
+  http://127.0.0.1:3000/auth/websocket-ticket | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).ticket))")
+```
+
+Connect to `ws://127.0.0.1:3000/threads/$THREAD/stream?ticket=$TICKET&reasoning=true` (or pass `Authorization: Bearer <key>` directly on server-to-server clients).
+
+- Every connection immediately receives a `thread_status` snapshot frame, followed by redacted `message_data`, `message_chunk`, `reasoning_chunk` (when enabled), and `event` frames (`tool_call_started`, `tool_call_done`, `state.emit`).
+- Provisional `status: "pending"` provider drafts stream over WebSocket and resolve to either the committed `message_data` record or a `"failed"` draft. Projects declaring `before_create_message` withhold drafts unless the client connects with `?includeSilent=true`.
+- Send exact text `"stream_ping"` to receive `"stream_pong"`. Keep client frames under `4 KiB`.
+
+## Write custom package endpoints (`agents/api/`)
+
+Add custom HTTP handlers under `agents/api/` mounted beneath `{prefix}/threads/{threadId}/`. Method suffixes `.get.ts`, `.post.ts`, `.put.ts`, `.patch.ts`, and `.delete.ts` map to HTTP verbs (default `GET`), while `[param]` and trailing `[*]` segments capture path parameters.
+
+```ts
+// agents/api/export.get.ts
+import { defineThreadEndpoint } from "@standardagents/spec"
+import { publicMessages } from "spindle-runtime"
+
+export default defineThreadEndpoint(
+  async (_req, state) => {
+    const page = await publicMessages(state, { order: "asc", limit: 100 })
+    return Response.json({ threadId: state.threadId, messages: page.messages })
+  },
+  { access: "authenticated" },
+)
+```
+
+<Aside type="caution" title="Always redact messages with publicMessages">
+  Custom `defineThreadEndpoint` responses pass straight back to HTTP callers unchanged. Call `publicMessages(state,
+  options)` from `spindle-runtime` instead of returning raw `state.getMessages()` rows. Note also that built-in paths
+  (`messages`, `messages/*`, `fs`, `fs/*`, `stop`, `stream`, `variables/*`) are reserved and cannot be shadowed by
+  `agents/api/`.
+</Aside>
+
+## Clean up
+
+Delete the thread and its child tree after you finish streaming and inspecting messages.
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $API_KEY" "http://127.0.0.1:3000/threads/$THREAD"
+```
+
+See [HTTP and WebSocket API](/reference/http-api/) for every status code, route shape, timestamp unit, and WebSocket close code.

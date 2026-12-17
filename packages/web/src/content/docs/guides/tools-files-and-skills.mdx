@@ -1,0 +1,115 @@
+---
+title: Write tools, files, and skills
+description: Build Zod-typed tools with uses constraints, persist KV values and chunked thread files, attach vision images, and manage Agent Skills libraries.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+
+Tools give prompts typed actions inside a thread. Every tool runs with the active `ThreadState` and receives validated Zod arguments.
+
+## Define typed tools with `uses` constraints
+
+Place one `defineTool` default export per file under `agents/tools/`. The file name without its extension becomes the tool name.
+
+```ts
+// agents/tools/publish_report.ts
+import { defineTool } from "@standardagents/spec"
+import { z } from "zod"
+
+export default defineTool({
+  description: "Format and save a report, then queue a summary notification.",
+  args: z.object({
+    slug: z.string().min(1).describe("Report slug without extension"),
+    summary: z.string().describe("Plain-text summary"),
+  }),
+  uses: ["audit_log"] as const,
+  execute: async (state, { slug, summary }) => {
+    await state.writeFile(`/reports/${slug}.txt`, summary, "text/plain")
+    const audit = await state.invokeTool("audit_log", { action: "report_written", slug })
+    if (audit.status === "error") {
+      return { status: "error", result: audit.error ?? "Audit failed." }
+    }
+    return { status: "success", result: `Saved /reports/${slug}.txt` }
+  },
+})
+```
+
+Passing `uses: [...] as const` restricts which tools `state.invokeTool` and `state.queueTool` can call inside `execute`. Pass `uses: [] as const` to disallow nested tool invocation completely. In Spindle, calling an unlisted target with `invokeTool` returns `{ status: "error" }`, while calling an unlisted target with `queueTool` throws.
+
+Use `progressArgument` when a tool has a string argument whose streamed partial value should emit `tool_call_started` progress events during streaming, and pass `--tool-timeout SECONDS` or `--tool-timeout NAME=SECONDS` on CLI `run`, `send`, or `chat` to bound runaway calls.
+
+## Persist durable values in `kv`
+
+`state.getValue(key)` and `state.setValue(key, value)` store JSON per thread in SQLite. Passing `null` or `undefined` deletes the key.
+
+- Keys must be well-formed Unicode strings (lone UTF-16 surrogates reject with `KeyNotWellFormed`).
+- Values must be plain JSON data (`Date`, `Map`, `Set`, `BigInt`, `NaN`, `Infinity`, functions, `undefined` array elements, and objects with custom prototypes or `toJSON` methods reject with `ValueNotJson`).
+- Maximum JSON nesting depth is `1000` containers.
+
+## Store and search thread files
+
+Each thread has an isolated virtual filesystem persisted in SQLite in `1 MiB` chunks.
+
+```ts
+await state.writeFile("/notes/findings.md", "# Findings\n", "text/markdown")
+await state.mkdirFile("/exports")
+await state.moveFile("/notes/findings.md", "/exports/findings.md")
+
+const files = await state.findFiles("**/*.md")
+const matches = await state.grepFiles("Findings")
+```
+
+Keep these storage rules in mind when writing files:
+
+- All paths normalize with a leading `/` and no trailing `/`, and reject `.`, `..`, empty segments, NUL bytes, and lone surrogates.
+- A single `writeFile` call can write at most `256 MiB` of new bytes in one transaction (`FileRefused` above that cap).
+- Content-addressed chunks are shared across `moveFile`, `renameFile`, and cross-thread attachment copies without duplicating bytes.
+- `state.getFileThumbnail(path)` always returns `null` in Spindle.
+
+## Return attachments and vision images
+
+Tools can return inline base64 files (`ToolAttachment`) or existing thread file references (`AttachmentRef`) in `ToolResult.attachments`. Spindle writes new inline bytes atomically at `/attachments/<uuid>` inside the message transaction.
+
+When sending history to a model with `capabilities.supportsImages: true`, Spindle attaches eligible images as multimodal parts under these rules:
+
+- Supported MIME types: `image/png`, `image/jpeg`, `image/gif`, `image/webp`.
+- Eligible size per image: `1 byte` to `5 MiB`.
+- Per-request total image budget: `20 MiB` (newest images included first, within `recentImageThreshold`, default `10` messages).
+- Tool-result images are placed in a synthetic `user` message right after the contiguous tool-result group because provider tool messages do not carry image parts.
+
+## Manage Agent Skills
+
+Agent Skills let you distribute Markdown playbooks (`SKILL.md` plus supporting text files) stored directly in SQLite and automatically disclosed to prompts inside `<available_skills>` tags in the system prompt.
+
+<Tabs syncKey="skills">
+  <TabItem label="CLI">
+
+```sh
+# Install for all API-key owners
+spindle skill install ./my-skill --shared --db threads.sqlite
+
+# Install privately for one API key owner or for ownerless CLI threads
+spindle skill install ./my-skill --owner key:alice --db threads.sqlite
+spindle skill install ./my-skill --local --db threads.sqlite
+
+spindle skill list --shared --db threads.sqlite
+spindle skill disable my-skill --shared --db threads.sqlite
+spindle skill remove my-skill --shared --db threads.sqlite
+```
+
+  </TabItem>
+  <TabItem label="ThreadState and HTTP">
+
+Inside tools and hooks, call `state.skills.list()`, `state.skills.get(name)`, `state.skills.readFile(name, path)`, `state.skills.install(files)`, `state.skills.setEnabled(name, enabled)`, and `state.skills.remove(name)`.
+
+Over `spindle serve`, admin API keys manage shared skills via `GET`, `POST`, `PATCH /admin/skills/{name}`, and `DELETE /admin/skills/{name}`.
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="Skill package limits and precedence">
+  Every skill directory requires a root `SKILL.md` with YAML frontmatter containing a kebab-case `name` (1 to 64
+  characters) and `description` (up to 1,024 characters). A skill may contain up to 100 regular UTF-8 files totaling at
+  most `4 MiB`, with no symlinks or secret values. A private `--owner` skill shadows a `--shared` skill of the same name
+  even while disabled.
+</Aside>

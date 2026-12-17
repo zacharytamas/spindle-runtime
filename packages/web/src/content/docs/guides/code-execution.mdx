@@ -1,0 +1,100 @@
+---
+title: Run untrusted code with runCode
+description: Evaluate user or model-generated JavaScript and TypeScript inside isolated QuickJS-NG WebAssembly workers with explicit capabilities and memory bounds.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+
+`state.runCode(source, options?)` runs untrusted JavaScript or TypeScript inside a fresh QuickJS-NG WebAssembly isolate running on a pooled Node or Bun worker thread.
+
+Inside the isolate, `process`, `Buffer`, `require`, `fetch`, `setTimeout`, `eval`, `Function`, `SharedArrayBuffer`, `Atomics`, and `WebAssembly` do not exist. Code inside `runCode` has zero SQLite access and zero ambient capabilities except what you explicitly supply.
+
+## Execute a snippet and handle statuses
+
+```ts
+// agents/tools/eval_math.ts
+import { defineTool } from "@standardagents/spec"
+import { z } from "zod"
+
+export default defineTool({
+  description: "Evaluate a TypeScript compute function safely in QuickJS.",
+  args: z.object({ source: z.string(), input: z.number() }),
+  execute: async (state, { source, input }) => {
+    const execution = state.runCode(source, {
+      language: "typescript",
+      execute: { fn: "compute", args: [input] },
+      memoryLimitBytes: 32 * 1024 * 1024,
+      globals: {
+        round2: (n: number) => Math.round(n * 100) / 100,
+      },
+      report: (progress) => {
+        state.emit("compute_progress", progress)
+      },
+    })
+
+    const outcome = await execution
+    if (outcome.status === "success") {
+      return { status: "success", result: JSON.stringify({ value: outcome.result, logs: outcome.logs }) }
+    }
+    return {
+      status: "error",
+      result: `${outcome.status}: ${outcome.error?.message ?? "execution failed"}`,
+    }
+  },
+})
+```
+
+`CodeExecutionResult.status` is always one of five explicit outcomes:
+
+- `"success"` sets `result` to the structured value returned by `execute.fn` (default `"default"`).
+- `"error"` sets `error` when sandboxed code throws or rejects.
+- `"memory"` triggers when the isolate hits `memoryLimitBytes` (default `64 MiB`, clamped ceiling `256 MiB`).
+- `"terminated"` occurs when `.terminate(reason?)`, parent callback completion, or thread abort cancels the run (within `50 ms`).
+- `"link_error"` occurs on syntax errors, invalid specifiers, or missing `execute.fn` exports.
+
+## Supply modules and imports explicitly
+
+Provide in-memory modules using `./`-prefixed canonical keys in `modules`, or inject host capability bags via bare specifiers in `imports`:
+
+```ts
+const result = await state.runCode(
+  `
+  import { add } from "./math.ts"
+  import { lookupRate } from "rates"
+  export default async function (amount: number) {
+    const rate = await lookupRate("USD")
+    return add(amount, rate)
+  }
+  `,
+  {
+    modules: {
+      "./math.ts": "export const add = (a: number, b: number) => a + b",
+    },
+    imports: {
+      rates: {
+        lookupRate: async (currency: string) => (currency === "USD" ? 1 : 1.1),
+      },
+    },
+  },
+)
+```
+
+## Capabilities, bounds, and serialization rules
+
+Keep these limits in mind when designing host bridges around `runCode`:
+
+| Limit or rule | Value in Spindle |
+| --- | --- |
+| Heap memory | `64 MiB` default, `256 MiB` hard ceiling, `1 MiB` C stack |
+| Worker pool | Up to `4` idle workers, `32` max active workers (33rd fails with `ResourceLimitError`) |
+| Wall-clock timeout | None built in; call `execution.terminate()` on your own timer if needed |
+| TypeScript handling | Type erasure via `amaro` (type errors and `tsconfig.json` ignored) |
+| Structured transfer caps | `256` depth, `100,000` nodes, `16 MiB` per transfer |
+| Logs and reports | Up to `1,000` logs (`4 MiB`) and `10,000` reports (`16 MiB`) |
+| Async callbacks | Up to `1,024` concurrent in-flight host calls; all imported/global functions return Promises |
+
+<Aside type="caution" title="Rejected return types across the boundary">
+  Functions, class instances, `Error` objects, `WeakMap`, `WeakRef`, `Symbol`, `SharedArrayBuffer`, and nested `Promise` objects cannot be returned in `result` or `report`. Thrown errors cross as `{ name, message }` with host paths scrubbed.
+</Aside>
+
+Because `runCode` captures no thread state, it works both during active executions and at rest (even after `terminate()`), and automatically terminates when the calling tool, hook, endpoint, or thread is aborted or deleted.

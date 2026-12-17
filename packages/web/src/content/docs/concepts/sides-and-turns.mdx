@@ -1,0 +1,87 @@
+---
+title: Sides, turns, and steps
+description: Understand how sideA and sideB work, how prompts project history from their own perspective, and how Spindle evaluates turn and stop rules.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import TwoSidedThreadDiagram from "#web/components/diagrams/TwoSidedThreadDiagram.astro"
+
+Every Standard Agent connects two participants named `sideA` and `sideB`. Each side uses one of three backings (`human`, `prompt`, or `handler`), and at least one side must be non-human. Setting both sides to `{ human: true }` fails validation with `agent_both_sides_human`.
+
+```ts
+export default defineAgent({
+  name: "reviewer_pair",
+  maxSessionTurns: 4,
+  sideA: { prompt: "drafter", stopOnResponse: true },
+  sideB: { prompt: "critic", stopOnResponse: true },
+})
+```
+
+<DiagramFrame
+  title="How Side A and Side B interact through a shared thread"
+  caption="Side A writes assistant messages and Side B writes user messages. Each prompt reads the shared history from its own perspective."
+>
+  <TwoSidedThreadDiagram />
+</DiagramFrame>
+
+## Side backings and pairings
+
+Choose each side's backing based on who drives that half of the conversation:
+
+| Pairing (`sideA` and `sideB`) | Behavior | Common use |
+| --- | --- | --- |
+| `prompt` and `human` | `sideA` runs model steps until a stop rule triggers, then yields to the human | Interactive chat, structured CLI tools, support triage |
+| `prompt` and `prompt` | Both sides alternate autonomously up to `maxSessionTurns` | Author and critic loops, simulation testing |
+| `handler` and `human` | Deterministic TypeScript handles each inbound human message with zero model calls | Gatekeepers, custom dispatchers, relay agents |
+| `prompt` and `handler` | Model turns hand off to deterministic TypeScript code that can inspect output or stop the session | Multi-stage verification pipelines |
+
+On disk, messages from `sideA` always store `role: "assistant"` and messages from `sideB` always store `role: "user"`, regardless of which backing produced them.
+
+## Perspective projection
+
+When a prompt executes on either side, Spindle projects the shared history from that prompt's point of view:
+
+- **Own side as `assistant`.** Messages written by the active side appear as `assistant` turns in the provider request.
+- **Opposite side as `user`.** Messages written by the opposite side appear as `user` turns.
+- **Hidden opposite-side tool activity.** If `sideB` is a prompt that ran its own tools, `sideA` receives `sideB`'s text messages as `user` turns and never sees `sideB`'s tool calls or tool results.
+- **Opt-in conversation history.** Prior messages load only when `includeChat: true`, and prior tool calls load only when `includePastTools: true`.
+
+## Steps vs. turns
+
+Spindle separates model iterations inside one reply from side-to-side exchanges across the thread:
+
+- **A step** is one model call plus its tool executions inside a `prompt` side. A single turn can take many steps if the model calls tools repeatedly before finishing.
+- **A turn** (`session_turns`) increments once when a `prompt` side finishes a turn of one or more steps, or when a `handler` side finishes processing one message delivery.
+
+Human messages do not increment `session_turns`. Setting `agent.maxSessionTurns` parks the thread once `session_turns` reaches that cap (`max_session_turns`). When `maxSessionTurns` is omitted, Spindle enforces a safety cap (`1000` turns per execution) so autonomous two-prompt loops cannot run forever.
+
+<Aside type="note" title="Prompt step limits apply per turn">
+  `sideA.maxSteps` limits model calls within one turn (`max_side_steps`). In a two-prompt agent, the step count resets
+  each time control flips to the other side, while `session_turns` accumulates across the whole thread.
+</Aside>
+
+## Stop evaluation order
+
+After every model response and its tool calls complete, Spindle checks stop rules in order:
+
+1. **External or cooperative stop.** `execution.stop()` or an active abort signal stops the run (`aborted` or `aborted_by_user`).
+2. **Session-ending actions.** Calling `state.stopSession()`, or a succeeding `sessionStop` / `sessionFail` tool call, ends the session and overrides `forceTurn` and `stopTool`.
+3. **Forced turn handoff.** `execution.forceTurn("a" | "b")` transfers control to the chosen side after the current step (`forced_human_turn` when yielding to a human side).
+4. **Side completion rules.**
+   - **`stopTool`**: ends the turn whenever the model invokes the named `stopTool` (`stop_tool`), **even if that tool returned `{ status: "error" }`**. If you want a finishing tool to reject bad inputs and let the model retry inside the same turn, omit `stopTool`, set `stopOnResponse: false`, and call `state.execution?.forceTurn("b")` only after validation passes.
+   - **`stopOnResponse`**: ends the turn when the model returns zero tool calls and nonblank text (`stop_on_response`), enabled by default unless set to `false`.
+   - **`maxSteps`**: ends the turn once the side reaches its step limit (`max_side_steps`).
+5. **Runtime step cap.** Reaching the execution's total step cap parks the thread (`max_total_steps`) while keeping queued inputs for later.
+
+When a turn yields to a `{ human: true }` side, the run settles `idle` and preserves the specific stop reason (`stop_on_response`, `stop_tool`, `forced_human_turn`, or `max_side_steps`).
+
+## Handler sides and `state.runAgent`
+
+Handlers receive one persisted opposite-side message at a time through `execute(state, message)` in strict chronological order:
+
+- When a prompt side hands off to a handler side, Spindle delivers every persisted message created during that prompt turn in sequence, including intermediate messages carrying `tool_calls`.
+- If a handler throws, Spindle marks that message consumed so it does not loop on retries, continues draining remaining deliveries, and settles `failed` with `handler_error` only if the final handler call threw.
+- Messages written directly to history with `state.injectMessage()` never trigger handler delivery retroactively.
+
+Calling `state.runAgent(agentName)` enqueues a run-scoped agent switch so the next execution uses that agent's prompt or handler logic without changing the thread's stored `agentId`.

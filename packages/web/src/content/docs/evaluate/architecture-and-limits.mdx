@@ -1,0 +1,106 @@
+---
+title: Architecture, constraints, and known limits
+description: End-to-end execution pipeline, runtime overhead, single-host SQLite constraints, failure handling, and documented runtime bounds in Spindle.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import DiagramFrame from "#web/components/DiagramFrame.astro"
+import ExecutionPipelineDiagram from "#web/components/diagrams/ExecutionPipelineDiagram.astro"
+import { BUN_TESTED, NODE_MIN, SPEC_VERSION } from "#web/facts.ts"
+
+Spindle runs every turn through one transactionally ordered SQLite pipeline on Node or Bun. The sections below cover that pipeline, runtime overhead, single-host deployment constraints, failure handling, and current limits.
+
+## End-to-end data flow
+
+Every execution follows the same seven stages, whether triggered by `spindle run`, `spindle send`, `spindle mcp`, or `spindle serve`.
+
+1. Ingress and auth. On `spindle serve`, HTTP ingress validates URL grammar, checks `Authorization: Bearer <token>` or a single-use WebSocket ticket before looking up thread IDs, and enforces request body (`16 MiB` default) and deadline (`30s` default) caps. CLI and MCP commands enter locally without HTTP.
+2. Durable queue admission. Incoming user messages and `queueMessage` calls insert into SQLite's `queue` table, returning HTTP `202` immediately on `spindle serve` with a reserved `messageId`.
+3. Single-flow thread claim. One execution claims the thread in SQLite under the current process PID and holder record. Concurrent sends queue behind the active flow.
+4. Step assembly and hooks. The drain transaction commits queued input as a completed message. Spindle interpolates the system prompt while blocking secret env parts, runs `after_system_message`, snapshots the full thread history, runs `filter_messages`, transforms to provider messages, runs `prefilter_llm_history`, and performs a final secret-redaction and tool-call-pairing pass.
+5. Provider call and streaming. Spindle dispatches the redacted request to the resolved provider (or `--script` fixture in CLI tests). On `spindle serve`, token deltas stream over WebSocket as redacted `message_chunk` and `reasoning_chunk` frames under provisional drafts. Retries and declared model `fallbacks` run in this stage.
+6. Commit and tool execution. Once a model response finishes, Spindle stores the assistant message and `model_calls` cost and usage record in SQLite, validates each tool call against its Zod schema, runs tool hooks and `execute(state, args)` in-process, redacts tool outputs, and commits tool results.
+7. Stop check and settlement. Spindle evaluates `stopTool`, `stopOnResponse`, `maxSteps`, `maxSessionTurns`, `forceTurn`, and queued peer work. When settled, the thread returns to `idle` (or `failed`) and releases its claim.
+
+<DiagramFrame
+  title="One step in the Spindle execution pipeline"
+  caption="Every step drains queued input in SQLite, runs hooks and redaction before calling a provider, and commits tool results before checking stop rules."
+>
+  <ExecutionPipelineDiagram />
+</DiagramFrame>
+
+## Runtime overhead
+
+Runtime overhead is small relative to real LLM network latency (typically hundreds of milliseconds to tens of seconds per turn), and differs between one-off CLI invocations and a long-lived server.
+
+- One-off CLI commands (`spindle run`, `spindle send`, `spindle invoke`) pay Node or Bun process startup plus TypeScript module loading, measured at `107` to `153 ms` for bare CLI startup and `230` to `375 ms` for a complete 2-step offline tool loop on Apple Silicon hardware.
+- Long-lived `spindle serve` loads project modules once at startup (`330.1 ms`, `165.7 MiB` idle RSS on Node) and completes independent threads against a local loopback provider in `12.7 ms` median for 1 thread and `38.8 ms` median total wall time for 10 concurrent threads.
+
+See [Runtime benchmarks](/guides/benchmarks/) for exact hardware details, long-history scaling, and the runnable benchmark script.
+
+## Single-host SQLite constraints
+
+Spindle's durability model uses one local SQLite database file per deployment. Account for these constraints when planning a deployment topology.
+
+- One host per database file. Thread ownership checks whether the recorded holder PID is still alive in the local OS kernel. Sharing a `.sqlite` file across machines over NFS, EFS, SMB, or synced cloud folders breaks process liveness checks and risks corruption.
+- Exclusive server lease. While `spindle serve --db <file>` runs, it holds `server_lease`. A second `spindle serve` instance and CLI writers (`run`, `send`, `chat`, `recover`) refuse to open that database until the server stops.
+- Serialized SQLite writes. Concurrent independent threads interleave provider HTTP I/O freely, but SQLite commits serialize through SQLite's writer lock. To prevent large files from blocking other threads, `writeFile` rejects writes above `256 MiB` before taking the lock and stores files in `1 MiB` chunks.
+- Plain HTTP only. `spindle serve` binds to `127.0.0.1` by default and does not terminate TLS. Put nginx, Caddy, Envoy, or a cloud load balancer in front of it with WebSocket upgrade forwarding enabled.
+- Stable canonical project path. Opening a database binds it to the canonical `realpath` of the project root. Moving the project path or swapping a symlink target fails startup intentionally to protect registry invariants.
+- No hot reload. Editing files under `agents/` or `~/.config/spindle/config.toml` requires restarting `spindle serve` to load the updated modules and routes.
+
+<Aside type="caution" title="Plan backups around SQLite WAL">
+  Never back up a live `.sqlite` file with plain `cp` while transactions may sit in the `-wal` sidecar. Use SQLite's
+  online `.backup` command and verify with `PRAGMA integrity_check; PRAGMA foreign_key_check;`. See [Operate Spindle in
+  production](/guides/operations/).
+</Aside>
+
+## Failure semantics
+
+Spindle prioritizes predictable state transitions over silent retries of unknown side effects.
+
+| Failure mode | What Spindle does | Operator or app action |
+| --- | --- | --- |
+| Process crash (`SIGKILL` or OOM) | Next status check, server start, or `spindle recover` detects the dead PID, preserves queued messages, closes unrecorded open tool calls with an `execution_lost` error, and marks the thread `failed`. Unrecorded tool calls are never re-run automatically. | Inspect external tool side effects, then send a new message to resume or run `spindle recover`. |
+| Frozen holder or recycled PID | Elapsed time never steals a live PID lock. | Stop the server if needed, verify the PID is stuck or reused, and run `spindle recover <thread> --force`. |
+| Invalid tool arguments (Zod) | Returns `{ status: "error" }` describing the schema mismatch directly to the model so the thread can continue and the model can correct its call. | Improve tool descriptions or Zod error hints if models repeat mistakes. |
+| Tool throws or times out | Catches thrown errors and `--tool-timeout` expirations, expires the tool's `ThreadState` handle, and returns `{ status: "error" }` to the model. | Set explicit `--tool-timeout` bounds on network or subprocess tools. |
+| Hook throws or times out (`30s` default) | Logs the hook ID and failure without leaking error text or arguments, expires its handle (`HookExpired`), and fails optional writes (`injectMessage`, `updateMessage`) while continuing past non-vetoing essential hooks. | Keep hooks fast and non-blocking because synchronous CPU loops cannot be preempted in JS. |
+| Provider HTTP 429, 5xx, or network error | Retries transient failures, then falls through `fallbacks` defined on `defineModel`. If all candidates fail, settles the thread `failed` and leaves unconsumed triggers queued. | Configure `fallbacks` or adjust routing in `config.toml`. |
+| Lost encryption key | File-backed `--db` cannot decrypt `thread_env` records and refuses to open. | Maintain an offline backup of `SPINDLE_ENCRYPTION_KEY_FILE`. |
+
+## Known limits and current non-goals
+
+Enforced numeric caps (hook timeout `30s`, nested hook depth `8`, endpoint body `16 MiB`, endpoint timeout `30s`, JSON nesting `1,000`, file write `256 MiB`, image request budget `20 MiB`, turn cap `1,000`, `100` thread tags, `8`-code-point redaction floor, and `64 MiB` QuickJS heap) are listed on [Conformance and limits](/reference/runtime-and-conformance/). Beyond those bounds, keep these architectural limits in mind.
+
+- Host code is trusted in-process. Tools, hooks, handlers, effects, and `agents/api/` run inside the Node {NODE_MIN}+ or Bun {BUN_TESTED} host process with host permissions. Only `state.runCode` runs inside QuickJS-NG WebAssembly isolates. See [Secrets, redaction, and trust boundary](/concepts/secrets-and-trust/).
+- Full history assembly per step. Per Standard Agent Specification {SPEC_VERSION}, Spindle ignores `prompt.historyLimit` and passes full thread history through `filter_messages` and request assembly. Very long threads should compact or summarize context via hooks or child threads.
+- Draft `Users` spec is omitted. `user_client_attached`, `user_client_detached`, and `user_value_changed` hooks are rejected at validation time, `state.user()` returns `null`, and user KV operations are refused.
+- No built-in decision provider. `state.decide()` requires a custom `DecisionProviderFactory` because Spindle ships no default decision backend.
+- JavaScript number precision in tool arguments. Because provider stream chunks parse tool arguments with `JSON.parse`, integers beyond `2^53 - 1` lose precision. Pass large IDs as strings.
+- Tracked engineering follow-ups. Remaining low-level edge cases, such as synchronous `state.emit` ordering relative to captured rows or `tsconfig` `extends` edge cases, are tracked publicly in `docs/follow-ups.md` in the repository.
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Conformance and limits"
+    description="Build-time requirement ledger counts, enforced defaults, and documented spec divergences."
+    href="/reference/runtime-and-conformance/"
+  />
+  <LinkCard
+    title="Runtime benchmarks"
+    description="Reproducible startup, SQLite, server memory, long-history, and concurrency measurements."
+    href="/guides/benchmarks/"
+  />
+  <LinkCard
+    title="Operate Spindle in production"
+    description="WAL-safe SQLite backups, upgrade rehearsals, rollback steps, and recovery commands."
+    href="/guides/operations/"
+  />
+  <LinkCard
+    title="Secrets, redaction, and trust boundary"
+    description="Trusted host code vs. guarded external boundaries and encryption details."
+    href="/concepts/secrets-and-trust/"
+  />
+</CardGrid>

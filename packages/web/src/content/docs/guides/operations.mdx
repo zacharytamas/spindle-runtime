@@ -1,0 +1,90 @@
+---
+title: Operate Spindle in production
+description: Manage encryption keys, capture WAL-safe SQLite backups, rehearse upgrades, roll back safely, and recover stopped executions.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components"
+
+This runbook covers pre-flight checks, encryption key stewardship, consistent SQLite backups, upgrade rehearsals, rollback procedures, and lost-execution recovery.
+
+## Before starting
+
+Check these operational invariants before opening a production database.
+
+- Configure one encryption key variable. Set either `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY` (32 random bytes, canonical padded base64). Keep an offline backup of that key, because changing or losing the key makes existing `thread_env` records unreadable.
+- Protect the entire database and backups. Spindle seals `thread_env` and secret classifications with AES-256-GCM, while messages, KV values, and thread files remain plaintext in SQLite. Restrict file permissions with `umask 077`.
+- Keep the canonical project path stable. Spindle binds each database to the canonical realpath of the project root on first open. Changing a symlink target to another directory rejects startup.
+- Run one server per database behind TLS. Terminate TLS at a reverse proxy configured to forward WebSocket upgrades alongside HTTP.
+
+Validate definitions and check generated types before starting.
+
+```sh
+spindle --version
+spindle validate "$project" --list
+spindle types "$project" --check
+```
+
+## Back up and rehearse an upgrade
+
+Never copy a live `.sqlite` main file alone, because committed transactions can still sit in the WAL (`-wal`) file. Capture consistent snapshots using SQLite's online `.backup` command and verify them on a disposable copy first.
+
+<Steps>
+
+1. Stop `spindle serve` cleanly and let active CLI writers finish. Record the current Spindle version, project git commit, canonical project path, and one known thread ID.
+
+2. Create a private backup directory outside the project and capture a WAL-consistent snapshot.
+
+   ```sh
+   umask 077
+   sqlite3 -readonly "$db" '.backup before.sqlite'
+   sqlite3 -readonly before.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+   ```
+
+   `PRAGMA integrity_check` outputs `ok` and `PRAGMA foreign_key_check` outputs zero rows when valid. Stop immediately if integrity errors or foreign-key violations appear.
+
+3. Make a disposable rehearsal copy and verify it with the candidate runtime and original encryption key.
+
+   ```sh
+   sqlite3 -readonly before.sqlite '.backup rehearsal.sqlite'
+   spindle status "$thread" --db "$PWD/rehearsal.sqlite"
+   spindle skill list --local --db "$PWD/rehearsal.sqlite"
+   sqlite3 -readonly rehearsal.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+   ```
+
+   Opening the copy applies any pending SQLite schema migrations. Rehearse a test send in an isolated test project and rehearse restoring from another fresh copy with the prior runtime build.
+
+4. Start the upgraded server on the real database and verify a health read before routing live traffic.
+
+   ```sh
+   spindle serve "$project" --db "$db" --host 127.0.0.1 --port 3000
+   ```
+
+</Steps>
+
+<Aside type="danger" title="Rollback safely">
+  To roll back an upgrade, stop all writers, preserve the failed database and its `-wal`/`-shm` sidecars for diagnosis,
+  and restore the pre-upgrade `.sqlite` snapshot to a fresh path with the prior runtime build. Never pair an older
+  snapshot with newer `-wal` or `-shm` sidecar files.
+</Aside>
+
+## Recover a stopped execution
+
+When a server or CLI process stops unexpectedly mid-run, inspect the thread first.
+
+```sh
+spindle status "$thread" --db "$db"
+```
+
+While `spindle serve` owns the database, it manages recovery automatically and CLI `recover` refuses to run. When the server is stopped, `spindle status` can itself settle a run whose holder process no longer exists.
+
+If the status output still reports an active or lost holder, recover the thread and inspect it again.
+
+```sh
+spindle recover "$thread" --db "$db"
+spindle status "$thread" --db "$db"
+```
+
+A recovered run settles as `failed` with reason `execution_lost` and closes any open tool calls without re-running them. Inspect external tool side effects before queuing another message.
+
+- Pass `--force` only after confirming that a holder PID that appears alive is actually frozen or was recycled by the OS. Forcing recovery fences the prior writer.
+- Pass `--discard-failed <seq>` only to remove a specific failed queue delivery entry that can no longer run, keeping the rest of the thread intact.

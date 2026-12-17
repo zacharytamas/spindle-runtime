@@ -1,0 +1,194 @@
+---
+title: Build and evaluate a refund triage agent
+description: Build a modular refund triage agent with Zod stop tools, verify it offline without a model key, and benchmark candidate models from SQLite.
+---
+
+import { Aside, CardGrid, Code, FileTree, LinkCard } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN } from "#web/facts.ts"
+import agentSrc from "#web/examples/refund-triage/agents/agents/refund_triage.ts?raw"
+import casesSrc from "#web/examples/refund-triage/eval/cases.json?raw"
+import evalScriptSrc from "#web/examples/refund-triage/eval/run.mjs?raw"
+import fallbackModelSrc from "#web/examples/refund-triage/agents/models/triage_fallback.ts?raw"
+import lookupToolSrc from "#web/examples/refund-triage/agents/tools/lookup_order.ts?raw"
+import modelSrc from "#web/examples/refund-triage/agents/models/default.ts?raw"
+import modelsSrc from "#web/examples/refund-triage/eval/models.json?raw"
+import ordersSrc from "#web/examples/refund-triage/data/orders.ts?raw"
+import policyPromptSrc from "#web/examples/refund-triage/agents/prompts/refund_policy.ts?raw"
+import recordToolSrc from "#web/examples/refund-triage/agents/tools/record_decision.ts?raw"
+import scriptSrc from "#web/examples/refund-triage/scripts/approve-ord-1001.json?raw"
+import triagePromptSrc from "#web/examples/refund-triage/agents/prompts/refund_triage.ts?raw"
+
+In this tutorial, you build `refund_triage`, a Standard Agent Specification 0.2.0 agent that reads a customer ticket, calls `lookup_order`, applies written refund policy rules, and ends the turn by calling `record_decision`. Because `record_decision` uses a Zod schema and writes to SQLite `kv`, you can verify the tool loop offline without an API key and grade candidate models deterministically from SQLite `messages`, `kv`, and `model_calls`.
+
+## Prerequisites
+
+- **Node.js {NODE_MIN} or later** (or **Bun {BUN_TESTED}**).
+- `openssl` and `sqlite3` on your `PATH`.
+- The `spindle` CLI installed globally (`npm install -g spindle-runtime`).
+- An OpenRouter API key (`OPENROUTER_API_KEY`) or an OpenAI-compatible endpoint (`OPENAI_BASE_URL` and `OPENAI_API_KEY`) for Step 8 live benchmarking. All earlier steps run offline.
+
+<Aside type="note" title="Using a local Spindle repository checkout">
+  If you built Spindle from source instead of installing `spindle-runtime` from npm, install the CLI once with `npm
+  install -g ./packages/runtime` and point `"spindle-runtime"` in `package.json` at
+  `"file:/path/to/spindle-runtime/packages/runtime"`.
+</Aside>
+
+## Project structure
+
+<FileTree>
+
+- package.json
+- tsconfig.json includes `agents/**/*.ts`, `data/**/*.ts`, `.agents/types.d.ts`
+- data/
+  - orders.ts sample order catalog
+- agents/
+  - agents/
+    - refund_triage.ts stopTool and customerReply wiring
+  - models/
+    - default.ts model and env pricing overrides
+    - triage_fallback.ts fallback model added in Step 9
+  - prompts/
+    - refund_policy.ts reusable policy prompt
+    - refund_triage.ts triage prompt with include and toolChoice
+  - tools/
+    - lookup_order.ts reads order data
+    - record_decision.ts Zod stop tool writing kv
+- scripts/
+  - approve-ord-1001.json deterministic offline script
+- eval/
+  - cases.json six evaluation test cases
+  - models.json candidate model ladder
+  - run.mjs SQLite grader and cost reporter
+
+</FileTree>
+
+## 1. Create the project layout
+
+Scaffold the project with `spindle init`, then install dependencies and clean out the starter tool.
+
+```sh
+spindle init refund-triage --name refund_triage
+cd refund-triage
+mkdir -p data eval
+npm install
+rm agents/tools/save_note.ts scripts/sample.json
+```
+
+Add `"data/**/*.ts"` to `include` in `tsconfig.json` alongside `"agents/**/*.ts"` and `".agents/types.d.ts"` so TypeScript checks `data/orders.ts`.
+
+## 2. Add sample order data
+
+Create `data/orders.ts` with four orders covering an eligible refund, an expired 45-day window, a final-sale hoodie, and a VIP espresso machine above the $500 escalation threshold.
+
+<Code code={ordersSrc} lang="ts" title="data/orders.ts" />
+
+## 3. Configure the model
+
+`spindle init` created `agents/models/default.ts` reading `MODEL_ID`, `MODEL_INPUT_PRICE`, `MODEL_OUTPUT_PRICE`, and `MODEL_CACHED_PRICE` from the environment. Leave `fallbacks` unset during evaluation so candidate failures are never masked behind a fallback model's cost.
+
+<Code code={modelSrc} lang="ts" title="agents/models/default.ts" />
+
+Spindle records `cost_usd` in `model_calls` from provider-reported cost first, provider metadata second, provider unit pricing third, and static model prices last. See [Configure models and providers](/guides/models-and-providers/) for pricing details.
+
+## 4. Define the tools
+
+Create `agents/tools/lookup_order.ts` and `agents/tools/record_decision.ts`. Returning `{ status: "error", result }` on a missing order surfaces an explicit error to the model so it can deny the refund. Note that `record_decision` enforces output **shape** via Zod and persists the decision in `kv`, while policy compliance is driven by the prompt and verified retrospectively by your grader in Step 8.
+
+<Code code={lookupToolSrc} lang="ts" title="agents/tools/lookup_order.ts" />
+
+<Code code={recordToolSrc} lang="ts" title="agents/tools/record_decision.ts" />
+
+## 5. Define the prompts and agent
+
+Split the refund policy into `agents/prompts/refund_policy.ts` so other support agents can include it with `{ type: "include" }`, then bind both tools with `toolChoice: "required"` in `agents/prompts/refund_triage.ts`.
+
+<Code code={policyPromptSrc} lang="ts" title="agents/prompts/refund_policy.ts" />
+
+<Code code={triagePromptSrc} lang="ts" title="agents/prompts/refund_triage.ts" />
+
+Configure `agents/agents/refund_triage.ts` with `stopTool: "record_decision"` and `stopToolResponseProperty: "customerReply"` so Spindle ends Side A's turn once `record_decision` runs and outputs `customerReply`. See [Sides, turns, and steps](/concepts/sides-and-turns/) for `stopTool` rules.
+
+<Code code={agentSrc} lang="ts" title="agents/agents/refund_triage.ts" />
+
+## 6. Validate definitions and generate types
+
+```sh
+spindle validate . --list
+spindle types .
+spindle types . --check
+npx tsc --noEmit
+```
+
+Expected output shows six global definitions (`refund_triage` agent, `refund_policy` and `refund_triage` prompts, `lookup_order` and `record_decision` tools, and `default` model), `0 errors, 0 warnings`, `.agents/types.d.ts is current`, and zero TypeScript errors.
+
+## 7. Verify the loop offline with a script
+
+Create `scripts/approve-ord-1001.json` and run the real tools and SQLite persistence against deterministic model responses.
+
+<Code code={scriptSrc} lang="json" title="scripts/approve-ord-1001.json" />
+
+```sh
+demo=$(mktemp -d)
+export SPINDLE_ENCRYPTION_KEY_FILE="$demo/key"
+(umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+
+spindle run refund_triage \
+  --dir . \
+  --db "$demo/eval.sqlite" \
+  --script scripts/approve-ord-1001.json \
+  --trace \
+  -m "Please refund order ORD-1001, the mug arrived chipped."
+
+sqlite3 "$demo/eval.sqlite" "SELECT key, value FROM kv;"
+sqlite3 -header -column "$demo/eval.sqlite" \
+  "SELECT step, model_id, status, prompt_tokens, completion_tokens, cost_usd, cost_source FROM model_calls;"
+rm -rf "$demo"
+unset SPINDLE_ENCRYPTION_KEY_FILE
+```
+
+The trace ends with `step 2 stop stop_tool`, stderr reports `idle (stop_tool) after 2 steps`, and `kv` prints the stored `decision` JSON.
+
+## 8. Compare pass rates and costs
+
+Create `eval/cases.json` (six policy cases including a prompt-injection override test), `eval/models.json` (candidate ladder ordered from cheapest upward), and `eval/run.mjs` (which grades `kv` values, verifies `lookup_order` preceded `record_decision` in `messages`, sums `model_calls`, and enriches missing prices from [models.dev](https://models.dev/)).
+
+<Code code={casesSrc} lang="json" title="eval/cases.json" />
+
+<Code code={modelsSrc} lang="json" title="eval/models.json" />
+
+<Code code={evalScriptSrc} lang="js" title="eval/run.mjs" />
+
+Test the grader offline first, verify that changing `ORD-1001` to `ORD-1003` in `scripts/approve-ord-1001.json` causes a `0/1` failure, restore the script, and then run live candidates (live requests incur provider charges):
+
+```sh
+EVAL_SCRIPT=scripts/approve-ord-1001.json node eval/run.mjs .
+export OPENROUTER_API_KEY="your-key-here"
+node eval/run.mjs .
+```
+
+## 9. Lock in the winner and add a fallback
+
+Hardcode your winning model ID in `agents/models/default.ts`, create `agents/models/triage_fallback.ts`, add `fallbacks: ["triage_fallback"]` to `default.ts`, and revalidate:
+
+<Code code={fallbackModelSrc} lang="ts" title="agents/models/triage_fallback.ts" />
+
+```sh
+spindle validate . --list
+spindle types .
+spindle types . --check
+```
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Build a package API expert for coding agents"
+    description="Use forceTurn and TypeScript compiler verification to delegate dependency lookups from Codex or Claude Code."
+    href="/tutorials/package-api-expert/"
+  />
+  <LinkCard
+    title="Serve threads over HTTP and WebSocket"
+    description="Run refund_triage behind spindle serve and read model_calls from GET /admin/threads/{threadId}/model-calls."
+    href="/guides/http-and-websocket-server/"
+  />
+</CardGrid>

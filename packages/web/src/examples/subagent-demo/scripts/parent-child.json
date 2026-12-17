@@ -1,0 +1,38 @@
+{
+  "responses": [],
+  "byModel": {
+    "lead-model": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "subagent_create",
+              "arguments": {
+                "agent": "researcher",
+                "name": "r1",
+                "arguments": { "topic": "tides", "label": "tidal-cycle" }
+              }
+            }
+          ]
+        },
+        {
+          "text": "Research complete: tides follow lunar and solar gravitational cycles."
+        }
+      ]
+    },
+    "researcher-model": {
+      "responses": [
+        {
+          "toolCalls": [
+            {
+              "name": "finish_research",
+              "arguments": {
+                "summary": "Tides follow lunar and solar gravitational cycles."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

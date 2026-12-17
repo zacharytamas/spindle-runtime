@@ -1,0 +1,122 @@
+---
+title: Use hooks, handlers, and effects
+description: Intercept steps and writes with defineHook, run deterministic sides with defineHandler, schedule background jobs with defineEffect, and classify inputs with decide.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+
+Spindle lets you run deterministic TypeScript at thread boundaries without spending extra model turns.
+
+## Thread hooks (`defineHook`)
+
+Save each hook under `agents/hooks/<name>.ts` with a unique `snake_case` `id`. Attach hook IDs to `prompt.hooks` (overrides agent hooks while that prompt runs) or `agent.hooks` (used as fallback and at rest).
+
+Every thread hook receives `state: ThreadState` first and `context: HookExecutionContext` last (`{ source: { kind: "prompt" | "agent" | "child", ... } }`).
+
+| Stage | Hook IDs | Common uses |
+| --- | --- | --- |
+| Thread and child birth | `after_thread_created`, `after_subagent_created` | Seed `kv` or `thread_env`, log birth metadata |
+| Request assembly | `after_system_message`, `filter_messages`, `prefilter_llm_history` | Append dynamic context, redact or summarize old turns |
+| Message storage | `before_create_message`, `after_create_message`, `before_update_message`, `after_update_message` | Attach tags in `metadata`, normalize content |
+| Tool execution | `tool_call_started`, `tool_call_done`, `after_tool_call_success`, `after_tool_call_failure`, `before_store_tool_result` | Emit telemetry, post-process or redact results |
+
+```ts
+// agents/hooks/inject_date.ts
+import { defineHook } from "@standardagents/spec"
+
+export default defineHook({
+  hook: "after_system_message",
+  id: "inject_date",
+  execute: async (_state, systemMessage) => {
+    const today = new Date().toISOString().slice(0, 10)
+    return `${systemMessage}\n\nCurrent UTC date: ${today}`
+  },
+})
+```
+
+Keep three Spindle runtime constraints in mind when writing hooks:
+
+- **Default 30-second timeout.** Each hook call gets `30` seconds by default (override with `--hook-timeout <seconds>`). Past that limit, its `ThreadState` expires (`HookExpired`) and the run continues without the timed-out hook.
+- **Nested write depth cap of `8`.** A `before_create_message` or `after_create_message` hook that calls `injectMessage` triggers create hooks recursively up to depth `8`, failing deeper calls with `NestedWriteTooDeep`.
+- **`state.execution` is `null` at rest.** Check `if (state.execution)` before reading `flowId` or `stepCount` inside `after_thread_created` or any create/update hook that can fire outside an active run.
+
+## Deterministic handlers (`defineHandler`)
+
+Use `defineHandler` under `agents/handlers/<name>.ts` when a side should execute TypeScript for every inbound message rather than calling an LLM.
+
+```ts
+// agents/handlers/triage_router.ts
+import { defineHandler } from "@standardagents/spec"
+
+export default defineHandler({
+  description: "Route urgent tickets directly and let the prompt handle normal ones.",
+  execute: async (state, message) => {
+    if ((message.content ?? "").includes("OUTAGE")) {
+      await state.stopSession({ result: "Escalated to on-call queue." })
+      return
+    }
+    await state.setValue("routed_at", message.created_at)
+  },
+})
+```
+
+Configure the handler on `sideA: { handler: "triage_router" }` or `sideB: { handler: "triage_router" }`. Note that prompt-only options (`stopTool`, `stopOnResponse`, `maxSteps`) are forbidden on handler sides; end a session explicitly with `state.stopSession()`.
+
+## Scheduled background effects (`defineEffect`)
+
+Register scheduled jobs under `agents/effects/<name>.ts`. Unlike the options-object builders, `defineEffect` takes **positional arguments**, using `(description, argsSchema, handler)` or `(description, handler)`.
+
+```ts
+// agents/effects/follow_up.ts
+import { defineEffect } from "@standardagents/spec"
+import { z } from "zod"
+
+export default defineEffect(
+  "Send a delayed reminder if the thread is still idle.",
+  z.object({ topic: z.string() }),
+  async (state, { topic }) => {
+    await state.queueMessage({
+      role: "user",
+      content: `Follow-up check on: ${topic}`,
+    })
+  },
+)
+```
+
+Schedule, inspect, or cancel pending runs from any tool, hook, or handler:
+
+```ts
+const effectId = await state.scheduleEffect("follow_up", { topic: "order-1001" }, 60_000)
+const pending = await state.getScheduledEffects("follow_up")
+await state.removeScheduledEffect(effectId)
+```
+
+Scheduled effects run under `spindle serve` when the thread rests between active flows. If a claim crashes mid-effect five times, Spindle abandons that scheduled delivery. Calling `state.terminate()` clears all pending effects on the thread.
+
+## Non-conversational classification with `state.decide()`
+
+`state.decide()` evaluates `choice`, `score`, or `boolean` questions against a decision provider without reading thread history or advancing conversation turns.
+
+```ts
+const result = await state.decide({
+  provider: myDecisionProvider,
+  model: "classifier-small",
+  context: ticketText,
+  questions: {
+    urgent: {
+      type: "boolean",
+      instructions: "Is this ticket reporting an active production outage?",
+    },
+    team: {
+      type: "choice",
+      instructions: "Select the owning team.",
+      options: { billing: "Invoices and refunds", infra: "Outages and latency" },
+    },
+  },
+})
+```
+
+<Aside type="note" title="Bring your own decision provider">
+  Spindle implements `state.decide()` and passes decision answers through verbatim up to 64 nested containers, yet ships
+  no built-in decision provider. Supply a `DecisionProviderFactory` tailored to your endpoint or logprobs backend.
+</Aside>

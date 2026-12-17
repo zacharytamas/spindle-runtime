@@ -1,0 +1,91 @@
+---
+title: Why Spindle and alternatives
+description: When Spindle fits your TypeScript agent workload, when another tool is better, and how it compares to direct SDKs, agent frameworks, durable workflow engines, and hosted platforms.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import { BUN_TESTED, LICENSE_NAME, NODE_MIN, RUNTIME_VERSION, SPEC_VERSION } from "#web/facts.ts"
+
+Spindle is a self-hosted, {LICENSE_NAME}-licensed TypeScript runtime (<code>v{RUNTIME_VERSION}</code>) for [Standard Agent Specification {SPEC_VERSION}](https://standardagentspec.org/) running on Node {NODE_MIN}+ and Bun {BUN_TESTED}.
+
+Use these tradeoffs to decide whether Spindle fits your architecture or whether a lighter SDK, another agent framework, a distributed workflow engine, or a hosted platform is a better match.
+
+## When Spindle fits
+
+- You want durable TypeScript agents without running separate databases or message brokers. Spindle stores messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local SQLite file.
+- You need deterministic offline testing in CI. Passing `--script` replays scripted model responses while still running your real Zod schemas, tools, hooks, and SQLite transactions without paid model calls.
+- You want one `agents/` directory to serve CLI runs (`spindle run`), coding-agent MCP tools (`spindle mcp` for Codex and Claude Code), and HTTP/WebSocket clients (`spindle serve`).
+- You want explicit secret boundaries and local data custody. `packages/runtime/src/` sends no runtime telemetry, encrypts `thread_env` with AES-256-GCM, redacts classified secrets before model dispatch, and isolates `state.runCode` scripts in QuickJS-NG WebAssembly workers.
+- You want agent definitions decoupled from web frameworks and vendor loops. Authoring against `@standardagents/spec` keeps prompts, tools, hooks, and handlers separate from HTTP routing and provider retry logic.
+
+## When to use something else
+
+- You need horizontally scaled multi-node serving on shared state. Spindle uses local SQLite with OS process-liveness locking (`server_lease` and PID checks), so multiple server instances cannot share one database file over a network filesystem.
+- You deploy exclusively to stateless serverless functions or edge workers. `spindle serve` is a stateful long-lived Node or Bun process backed by local disk SQLite.
+- Your team writes agent tools in Python or Go. Agent definitions under `agents/` must be TypeScript or JavaScript modules. Non-TypeScript services can call `spindle serve` over HTTP or WebSocket, but cannot author in-process tools in Python or Go.
+- You only need one-shot completions or streaming chat inside a web frontend. A direct provider SDK or Vercel AI SDK adds less operational surface when you do not need durable threads, background effects, or subagent trees.
+- You need distributed multi-day workflow replay or automatic activity retries across worker crashes. Spindle's crash recovery settles unrecorded open tool calls as errors (`execution_lost`) instead of replaying workflow history across machines.
+- You need a visual studio UI, managed cloud hosting, or a commercial SLA. Spindle is pre-1.0 (`0.x`) open-source software maintained on GitHub with no hosted service or visual studio.
+
+## Alternatives
+
+Pick the smallest tool that matches your state, deployment, and team constraints.
+
+### Direct provider SDKs
+
+A provider SDK such as [OpenAI’s](https://github.com/openai/openai-node) or [Anthropic’s](https://github.com/anthropics/anthropic-sdk-typescript) works well for a single model call, structured extraction, or a short tool loop. If your application already manages persistence and retries, you may need little else. Spindle is useful when you also need to coordinate concurrent messages, recover interrupted threads, or replay model responses in tests.
+
+### Vercel AI SDK
+
+[Vercel AI SDK](https://ai-sdk.dev/) (`vercel/ai`, MIT) is an in-process library for web apps, especially Next.js and React (`useChat`), serverless handlers, and a broad provider catalog. Its standard `generateText`, `streamText`, and `ToolLoopAgent` loops run in memory, while durable checkpointing and long-running steps use the companion Workflow SDK (`@ai-sdk/workflow`). Spindle is a standalone self-hosted runtime that owns local SQLite thread persistence, serves CLI, MCP, and WebSocket interfaces directly, and keeps definitions under `agents/` against `@standardagents/spec`.
+
+### LangGraph.js
+
+[LangGraph.js](https://reference.langchain.com/javascript/) (`@langchain/langgraph`, MIT core) models agents as explicit state-machine graphs with conditional edges, time-travel inspection, and pluggable `CheckpointSaver` adapters for SQLite, Postgres, Redis, and MongoDB. It fits teams sharing graph patterns with Python LangGraph or needing multi-host database state, while managed hosting and studio features live in commercial LangSmith Deployment tiers. Spindle trades graph authoring and external database adapters for a two-sided thread model, local SQLite without external brokers, and clean-room conformance to Standard Agent Specification {SPEC_VERSION}.
+
+### Mastra
+
+[Mastra](https://mastra.ai/) is a TypeScript framework with chainable `.then()`, `.branch()`, and `.parallel()` workflows, pluggable domain storage adapters for memory, workflows, traces, and evals, and a local visual UI (Mastra Studio). Its core is Apache-2.0, while `ee/` enterprise modules use the source-available Mastra Enterprise License in production. Choose Mastra if you want Mastra Studio and external database adapters out of the box. Choose Spindle if you want a smaller MIT-licensed runtime with local SQLite durability and Standard Agent definitions.
+
+### OpenAI Agents SDK
+
+The [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) (`@openai/agents`, MIT) is a thin in-process library built around `Agent`, `Runner`, and multi-agent handoffs, with `MemorySession`, `OpenAIConversationsSession`, or custom `Session` backends. Built-in tracing is enabled by default in server runtimes (opt out with `OPENAI_AGENTS_DISABLE_TRACING=1`), and you supply your own SQLite storage and HTTP server. Choose Spindle when you want built-in SQLite files and KV storage, multi-provider routing through `config.toml`, QuickJS script isolation, and no built-in outbound tracing.
+
+### Temporal and durable workflow engines
+
+[Temporal](https://docs.temporal.io/develop/typescript) (`sdk-typescript`, MIT) runs distributed durable execution by replaying deterministic V8-sandboxed workflows and automatically retrying side-effecting activities across worker fleets, on either a self-hosted cluster or Temporal Cloud. Temporal also integrates with Vercel AI SDK and OpenAI Agents SDK. Use Temporal for multi-host failover, multi-day retries, or cross-service sagas. Spindle avoids running a separate workflow cluster and uses single-host SQLite recovery where unrecorded tool calls settle with an explicit error instead of replaying.
+
+### Hosted agent platforms
+
+Proprietary SaaS platforms trade self-hosting for managed infrastructure, monitoring dashboards, team access controls, and commercial SLAs in exchange for platform fees, vendor lock-in, and routing prompts and tool outputs through vendor servers. Choose a hosted platform when operational delegation matters more than local data custody. Choose Spindle when you want to run everything on your own host under the MIT license without a vendor account.
+
+<Aside type="tip" title="Evaluating against your real app?">
+  Spindle does not require a rewrite. You can add a single agent workspace inside an existing TypeScript monorepo, call
+  your existing Zod schemas and domain functions, and delete it cleanly if it does not pay for itself. See [Adopt in an
+  existing app](/guides/incremental-adoption/).
+</Aside>
+
+## Continue evaluating
+
+<CardGrid>
+  <LinkCard
+    title="Architecture and limits"
+    description="End-to-end data flow, single-host SQLite bounds, crash semantics, and unimplemented features."
+    href="/evaluate/architecture-and-limits/"
+  />
+  <LinkCard
+    title="Portability and exit checklist"
+    description="See what moves across Standard Agent runtimes and what stays Spindle-specific."
+    href="/evaluate/portability-and-exit/"
+  />
+  <LinkCard
+    title="License and data handling"
+    description="MIT license, where provider and host costs go, outbound network behavior, and SQLite encryption."
+    href="/evaluate/license-and-data/"
+  />
+  <LinkCard
+    title="Project and releases"
+    description="Release history, pre-1.0 compatibility expectations, and issue reporting."
+    href="/evaluate/project-and-releases/"
+  />
+</CardGrid>

@@ -14,7 +14,11 @@
     "packages/conformance/fixtures/generate-large.mjs",
     "scripts/seed-ledger.mjs"
   ],
-  "dynamicallyLoaded": ["packages/conformance/fixtures/*/**/*.{ts,mts,js,mjs}"],
+  "dynamicallyLoaded": [
+    "packages/conformance/fixtures/*/**/*.{ts,mts,js,mjs}",
+    "packages/web/src/examples/*/**/*.{ts,mts,js,mjs}"
+  ],
+  "ignoreFindings": ["packages/web/src/examples/**"],
   "ignoreExports": [
     {
       "file": "packages/runtime/src/platform/Platform.ts",
@@ -49,14 +53,24 @@
     "minTokens": 50,
     "minLines": 5,
     "minOccurrences": 2,
-    "ignore": ["packages/conformance/fixtures/**", "packages/conformance/src/scenarios/**", "packages/runtime/test/**"]
+    "ignore": [
+      "packages/conformance/fixtures/**",
+      "packages/conformance/src/scenarios/**",
+      "packages/runtime/test/**",
+      "packages/web/src/examples/**"
+    ]
   },
   "health": {
     "maxCyclomatic": 20,
     "maxCognitive": 15,
     "maxUnitSize": 60,
     "maxFileLines": 800,
-    "ignore": ["packages/conformance/fixtures/**", "packages/runtime/test/**", "packages/conformance/test/**"]
+    "ignore": [
+      "packages/conformance/fixtures/**",
+      "packages/runtime/test/**",
+      "packages/conformance/test/**",
+      "packages/web/src/examples/**"
+    ]
   },
   "overrides": [
     {

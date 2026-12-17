@@ -1,0 +1,80 @@
+---
+title: License and data handling
+description: MIT license terms, where model provider and infrastructure costs come from, outbound network behavior, and which SQLite tables Spindle encrypts.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import { LICENSE_NAME, REPO_URL, RUNTIME_VERSION } from "#web/facts.ts"
+
+Spindle (`spindle-runtime` <code>v{RUNTIME_VERSION}</code>) is open-source software licensed under the {LICENSE_NAME} License (<a href={`${REPO_URL}/blob/main/LICENSE`}><code>LICENSE</code></a>). You install and run it on your own host with no Spindle account, control plane, or hosted service.
+
+## License and operational costs
+
+- You can use, modify, and redistribute Spindle for free, including commercially. Keep the copyright and license notices with copies or substantial portions of the software.
+- Model provider charges are billed directly by the provider you configure (OpenRouter, Anthropic, OpenAI, or an OpenAI-compatible endpoint). Running a local model server avoids upstream token charges. See [Configure models and providers](/guides/models-and-providers/) for how Spindle tracks provider-reported and static unit pricing in `model_calls`.
+- Infrastructure costs are whatever you pay for the host running Node or Bun and the local disk holding your SQLite database.
+- Spindle limits request sizes, concurrent streams, hook execution time, and WebSocket tickets. See [HTTP and WebSocket API](/reference/http-api/) and [Conformance and limits](/reference/runtime-and-conformance/).
+
+## Outbound network behavior
+
+`packages/runtime/src/` contains no analytics, usage telemetry, crash reporting, or update checks.
+
+When planning network access, account for model calls and package installation.
+
+1. A live run calls a configured model provider endpoint from `agents/models/` or `~/.config/spindle/config.toml`.
+2. Running `spindle validate --package` invokes `npm pack` and `npm install --ignore-scripts` to verify a tarball in an isolated install, which follows npm's registry and cache behavior.
+
+Commands such as `spindle init`, `spindle validate` (without `--package`), `spindle types`, `spindle key`, `spindle status`, `spindle recover`, and `spindle tools list` do not contact remote services on Spindle's behalf. Commands that load project modules still execute top-level module code in your project, which can make its own network calls.
+
+## What data can leave your host
+
+- Model provider requests during live runs. When a prompt calls a live model, Spindle sends the assembled system prompt, conversation messages, tool schemas, tool call arguments, and tool results to your configured model provider. If a tool reads local source files, logs, or database records and returns them in a tool result, that text can become part of the next model request after secret redaction.
+- In-process project code during live and `--script` runs. Tools, hooks, handlers, effects, and `agents/api/` run as trusted TypeScript inside your Node or Bun process with host network and filesystem access.
+
+<Aside type="caution" title="--script replaces model calls, not real tools">
+  Passing `--script <file>` prevents Spindle from contacting any model provider, but Spindle still executes your real
+  tools, hooks, and handlers. If a tool calls an external HTTP API, sends email, or writes to a remote database, it will
+  still perform that side effect during a `--script` run unless your tool checks an environment flag or uses a local
+  stub.
+</Aside>
+
+### Diagnostic logs and secret redaction
+
+- `--trace` prints execution phases, and `--dump-requests` prints assembled provider requests that include prompt content. Spindle applies secret redaction before printing, but user prompts and ordinary tool outputs remain visible. Do not upload raw `--dump-requests` logs to public issue trackers.
+- Substring redaction applies to classified secrets of 8 or more Unicode code points, plus exact and boundary rules for short `scopedEnv` transfers. Direct `{ type: "env", property }` prompt parts block classified secrets of any length. See [Secrets, redaction, and trust boundary](/concepts/secrets-and-trust/).
+
+## Local SQLite storage and encryption
+
+| Storage mode or table | Persistence | Encryption at rest in Spindle |
+| --- | --- | --- |
+| Default `run`, `chat`, `invoke`, `mcp` (`:memory:`) | In-memory only, discarded on exit | Not written to disk |
+| `thread_env` and secret classifications in `--db <file>` | Persisted in SQLite | Encrypted with AES-256-GCM using your 32-byte key (`SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`) |
+| API keys (`spindle key add`) in `--db <file>` | Persisted in SQLite | SHA-256 hash only. The raw bearer token is printed once at creation and never stored |
+| `threads`, `messages`, `kv`, `files`, `file_chunks`, `queue`, `effects`, `model_calls` in `--db <file>` | Persisted in SQLite | Plaintext SQLite tables (not encrypted by Spindle) |
+
+Messages, key-value entries, and thread files remain plaintext in SQLite so queries and file streaming stay fast. Protect the entire `.sqlite` file, `-wal` and `-shm` sidecars, and backups with `umask 077` or `0600` permissions and host disk encryption.
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Secrets, redaction, and trust boundary"
+    description="Env lookup order, secret classification rules, QuickJS isolation, and custom endpoint redaction."
+    href="/concepts/secrets-and-trust/"
+  />
+  <LinkCard
+    title="Configure models and providers"
+    description="Built-in providers, fallback chains, and provider unit pricing recorded in model_calls."
+    href="/guides/models-and-providers/"
+  />
+  <LinkCard
+    title="Route providers with config.toml"
+    description="Point built-in models at private enterprise gateways or local OpenAI-compatible servers."
+    href="/guides/provider-routing/"
+  />
+  <LinkCard
+    title="Operate Spindle in production"
+    description="Encryption key backup, WAL-safe snapshots, and recovery procedures."
+    href="/guides/operations/"
+  />
+</CardGrid>

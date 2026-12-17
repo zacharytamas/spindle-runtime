@@ -83,6 +83,7 @@ jobs:
       - run: node --version | grep -Fx "v$(mise current node)"
       - run: pnpm install --frozen-lockfile --filter spindle-web
       - run: pnpm build
+      - run: pnpm verify
 
   test:
     name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)

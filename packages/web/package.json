@@ -3,13 +3,22 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "imports": {
+    "#web/*": "./src/*"
+  },
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "verify": "node ./scripts/verify-site.mjs",
+    "verify:examples": "node ./scripts/verify-examples.mjs",
+    "benchmark": "node ./scripts/benchmark-runtime.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.3",
     "astro": "7.5.2"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }

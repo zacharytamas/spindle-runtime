@@ -1,0 +1,57 @@
+[
+  {
+    "id": "effect-context-service",
+    "packageName": "effect",
+    "message": "How do I define a required service key using Context.Service and yield it inside Effect.gen in effect?",
+    "expected": {
+      "packageName": "effect",
+      "requiredImportPrefix": "effect",
+      "requiredSnippetTokens": ["Context.Service", "Effect.gen"],
+      "forbiddenSnippetTokens": ["Context.Tag", "ServiceMap"]
+    }
+  },
+  {
+    "id": "effect-schema-json",
+    "packageName": "effect",
+    "message": "How do I decode a JSON string into a typed object with Schema.fromJsonString and Schema.Struct in effect?",
+    "expected": {
+      "packageName": "effect",
+      "requiredImportPrefix": "effect",
+      "requiredSnippetTokens": ["Schema.fromJsonString", "Schema.Struct"],
+      "forbiddenSnippetTokens": ["parseJson"]
+    }
+  },
+  {
+    "id": "effect-http-request",
+    "packageName": "effect",
+    "message": "How do I create an HTTP GET request with an accept header using HttpClientRequest in effect?",
+    "expected": {
+      "packageName": "effect",
+      "requiredImportPrefix": "effect/http",
+      "requiredSnippetTokens": ["HttpClientRequest.get"],
+      "forbiddenSnippetTokens": ["@effect/platform"]
+    }
+  },
+  {
+    "id": "zod-v4-treeify-error",
+    "packageName": "zod",
+    "message": "How do I validate an object schema with safeParse and format validation errors using z.treeifyError in zod?",
+    "expected": {
+      "packageName": "zod",
+      "requiredImportPrefix": "zod",
+      "requiredSnippetTokens": ["safeParse", "treeifyError"],
+      "forbiddenSnippetTokens": [".format()"]
+    }
+  },
+  {
+    "id": "spec-define-agent",
+    "packageName": "@standardagents/spec",
+    "message": "How do I define an agent with defineAgent where sideA uses a prompt with stopTool and stopToolResponseProperty and sideB is human in @standardagents/spec?",
+    "expected": {
+      "packageName": "@standardagents/spec",
+      "requiredImportPrefix": "@standardagents/spec",
+      "requiredSnippetTokens": ["defineAgent", "stopTool", "stopToolResponseProperty"],
+      "forbiddenSnippetTokens": []
+    }
+  }
+]

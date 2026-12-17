@@ -276,14 +276,14 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/conformance/fixtures/**"],
+      files: ["packages/conformance/fixtures/**", "packages/web/src/examples/**"],
       rules: {
         "spindle/no-relative-import": "off",
         "no-restricted-imports": "off",
         "unicorn/no-empty-file": "off",
-        // Spindle names each definition after its file, so fixture names are the definition names the tests use.
+        // Spindle names each definition after its file, so fixture and example names are the definition names the tests use.
         "unicorn/filename-case": "off",
-        // Fixtures are standalone user projects with minimal stub handlers and hooks like `execute: async () => {}`.
+        // Fixtures and examples are standalone user projects with minimal stub handlers and hooks like `execute: async () => {}`.
         "no-empty-function": "off",
       },
     },

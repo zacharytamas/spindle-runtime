@@ -1,0 +1,56 @@
+{
+  "responses": [
+    {
+      "toolCalls": [
+        {
+          "name": "answer_api_question",
+          "arguments": {
+            "packageName": "effect",
+            "packageVersion": "4.2.1",
+            "symbols": ["Context.Tag"],
+            "citations": [
+              {
+                "file": "dist/Context.d.ts",
+                "line": 196,
+                "note": "Wrong v3 assumption without verification."
+              }
+            ],
+            "snippet": "import { Context } from \"effect\"\nclass Greeter extends Context.Tag(\"Greeter\")<Greeter, { readonly greet: () => string }>() {}",
+            "explanation": "Unverified v3 guess."
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "verify_snippet",
+          "arguments": {
+            "code": "import { Context, Effect } from \"effect\"\n\nclass Greeter extends Context.Service<Greeter, { readonly greet: (name: string) => string }>()(\"Greeter\") {}\n\nexport const program = Effect.gen(function* () {\n  const greeter = yield* Greeter\n  return greeter.greet(\"world\")\n})"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "name": "answer_api_question",
+          "arguments": {
+            "packageName": "effect",
+            "packageVersion": "4.2.1",
+            "symbols": ["Context.Service", "Effect.gen"],
+            "citations": [
+              {
+                "file": "dist/Context.d.ts",
+                "line": 196,
+                "note": "Defines Context.Service in Effect v4."
+              }
+            ],
+            "snippet": "import { Context, Effect } from \"effect\"\n\nclass Greeter extends Context.Service<Greeter, { readonly greet: (name: string) => string }>()(\"Greeter\") {}\n\nexport const program = Effect.gen(function* () {\n  const greeter = yield* Greeter\n  return greeter.greet(\"world\")\n})",
+            "explanation": "Use Context.Service in Effect 4.2.1."
+          }
+        }
+      ]
+    }
+  ]
+}

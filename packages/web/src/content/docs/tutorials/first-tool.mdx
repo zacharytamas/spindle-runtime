@@ -1,0 +1,112 @@
+---
+title: Build your first tool and prompt
+description: Create a typed tool from scratch, wire it into a prompt and agent, run it offline with --trace, and see how Spindle validates definitions.
+---
+
+import { Aside, CardGrid, Code, FileTree, LinkCard } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN } from "#web/facts.ts"
+import agentSrc from "#web/examples/first-tool/agents/agents/converter.ts?raw"
+import modelSrc from "#web/examples/first-tool/agents/models/default.ts?raw"
+import promptSrc from "#web/examples/first-tool/agents/prompts/converter.ts?raw"
+import scriptSrc from "#web/examples/first-tool/scripts/convert-20c.json?raw"
+import toolSrc from "#web/examples/first-tool/agents/tools/convert_temp.ts?raw"
+
+This short tutorial bridges the starter command and larger multi-tool applications. You replace the starter note tool with a typed temperature converter (`convert_temp`), run one scripted turn offline, inspect the execution trace, and observe how `spindle validate` catches broken cross-references.
+
+## Prerequisites
+
+- **Node.js {NODE_MIN} or later** (or **Bun {BUN_TESTED}**).
+- The `spindle` CLI installed globally (`npm install -g spindle-runtime`).
+
+## Project layout
+
+<FileTree>
+
+- package.json
+- tsconfig.json
+- agents/
+  - agents/
+    - converter.ts `defineAgent(...)`
+  - models/
+    - default.ts OpenRouter starter model
+  - prompts/
+    - converter.ts `definePrompt(...)` binding `convert_temp`
+  - tools/
+    - convert_temp.ts Zod-typed converter writing `kv`
+- scripts/
+  - convert-20c.json two-step offline script
+
+</FileTree>
+
+## 1. Scaffold and clear the starter tool
+
+```sh
+spindle init converter
+cd converter
+npm install
+rm agents/tools/save_note.ts scripts/sample.json
+```
+
+Keep the generated `agents/models/default.ts` file:
+
+<Code code={modelSrc} lang="ts" title="agents/models/default.ts" />
+
+## 2. Write the `convert_temp` tool
+
+Create `agents/tools/convert_temp.ts`. Notice that `defineTool` validates inputs with Zod before calling `execute`, and saves the latest conversion to SQLite `kv` with `state.setValue`.
+
+<Code code={toolSrc} lang="ts" title="agents/tools/convert_temp.ts" />
+
+## 3. Update the prompt and agent
+
+Point `agents/prompts/converter.ts` to `"convert_temp"` inside `tools`, and keep `stopOnResponse: true` on `agents/agents/converter.ts`.
+
+<Code code={promptSrc} lang="ts" title="agents/prompts/converter.ts" />
+
+<Code code={agentSrc} lang="ts" title="agents/agents/converter.ts" />
+
+## 4. Validate and catch a broken reference
+
+Run validation and type generation:
+
+```sh
+spindle validate . --list
+spindle types .
+npx tsc --noEmit
+```
+
+To see how Spindle guards references, temporarily edit `tools: ["convert_temp"]` in `agents/prompts/converter.ts` to `tools: ["convert_temperature"]` and re-run `spindle validate .`. Spindle exits with status `1` and reports `prompt_tool_undefined` before any runtime execution starts. Restore `tools: ["convert_temp"]` when done.
+
+## 5. Run one turn offline with `--trace`
+
+Save `scripts/convert-20c.json` to supply scripted model outputs for step 1 (calling `convert_temp`) and step 2 (replying with text):
+
+<Code code={scriptSrc} lang="json" title="scripts/convert-20c.json" />
+
+Run the agent with `--trace`:
+
+```sh
+spindle run converter --script scripts/convert-20c.json --trace -m "Convert 20 C to F"
+```
+
+Spindle executes `convert_temp`, records `{"input":{"value":20,"unit":"C"},"output":{"value":68,"unit":"F"}}` in `kv`, prints `20 C is 68 F.`, and stops after two steps with `idle (stop_on_response)`.
+
+<Aside type="tip" title="Try interactive mode">
+  Pass `--script scripts/convert-20c.json` to `spindle chat converter` or switch to a live key (`OPENROUTER_API_KEY`)
+  and omit `--script` to converse with a real model.
+</Aside>
+
+## Next steps
+
+<CardGrid>
+  <LinkCard
+    title="Build and evaluate a refund triage agent"
+    description="Compose multiple prompts with includes, grade runs from SQLite, and benchmark models on cost."
+    href="/tutorials/refund-triage/"
+  />
+  <LinkCard
+    title="Sides, turns, and steps"
+    description="Learn how stopTool, stopOnResponse, maxSteps, and session turns control execution."
+    href="/concepts/sides-and-turns/"
+  />
+</CardGrid>

@@ -1,0 +1,100 @@
+---
+title: Runtime benchmarks
+description: Reproducible measured Spindle runtime benchmarks covering cold CLI startup, validation, typegen, offline loops, SQLite overhead, server memory, long histories, and concurrent threads.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+
+These benchmarks measure end-to-end local workload times, including process startup for CLI commands and client polling for HTTP requests. Every workload uses deterministic local fixtures (`--script` or a local loopback OpenAI-compatible HTTP stub) and makes no paid model requests.
+
+## Measured environment
+
+| Property         | Measured value                                                                |
+| ---------------- | ----------------------------------------------------------------------------- |
+| Date             | `2026-12-16`                                                                  |
+| Host OS and arch | `darwin arm64 (27.2.0)`                                                       |
+| Hardware         | Apple M2 Ultra (`24` cores, `192 GiB` RAM, local SSD)                         |
+| Node.js          | `v26.15.0`                                                                    |
+| Bun              | `1.4.5`                                                                       |
+| Spindle build    | `spindle v0.2.0 (spec 0.2.0)` compiled to `packages/runtime/dist/cli/main.js` |
+
+## CLI startup, validation, and offline loops
+
+Each CLI timing measures full child-process wall clock (`spawnSync` to process exit) after one warmup run, across `9` iterations for `--version` and `7` iterations for all other CLI commands.
+
+| Workload | Runtime | Min | Median | p95 | What it measures |
+| --- | --- | --- | --- | --- | --- |
+| Cold CLI startup (`spindle --version`) | Node | `142.4 ms` | `152.5 ms` | `199.2 ms` | Bare process launch and CLI entry parsing |
+| Cold CLI startup (`spindle --version`) | Bun | `99.0 ms` | `107.0 ms` | `124.6 ms` | Same command under Bun `1.4.5` |
+| `spindle validate . --list` (4 definitions) | Node | `277.4 ms` | `282.6 ms` | `298.4 ms` | Starter `spindle init demo` load and schema validation |
+| `spindle validate . --list` (11 definitions) | Node | `472.2 ms` | `542.9 ms` | `572.1 ms` | `package-api-expert` including the TypeScript 5.9.3 parser (remeasured 2026-12-17 UTC) |
+| `spindle types .` (4 definitions) | Node | `421.4 ms` | `423.6 ms` | `428.9 ms` | Isolated worker type generation plus `tsconfig.json` check |
+| Offline 2-step tool loop (`:memory:`) | Node | `324.4 ms` | `332.1 ms` | `360.3 ms` | `spindle run demo --script scripts/sample.json` with Zod + `save_note` |
+| Offline 2-step tool loop (`:memory:`) | Bun | `225.2 ms` | `230.4 ms` | `245.1 ms` | Same 2-step offline tool loop under Bun `1.4.5` |
+| Offline 2-step tool loop (file-backed `--db`) | Node | `338.3 ms` | `375.1 ms` | `408.1 ms` | File-backed SQLite + AES-256-GCM key (`+43.0 ms` median over `:memory:`) |
+
+For one-off CLI invocations, Node or Bun process startup and TypeScript module loading account for most of the wall-clock time (`230` to `375 ms` total). The file-backed run took `43.0 ms` longer at the median than the in-memory run. The encryption key seals `thread_env` values, while ordinary messages and files stay plaintext in SQLite.
+
+## Long thread history scaling (CLI `spindle send`)
+
+Because Standard Agent Specification 0.2.0 passes full thread history through request assembly on every step, this benchmark grows one file-backed SQLite thread using repeated scripted tool calls and times a 1-step `spindle send` (`5` iterations after `1` warmup) at increasing message counts on Node.
+
+| Messages before warmup | Min | Median | p95 | Notes |
+| --- | --- | --- | --- | --- |
+| `2` messages | `364.4 ms` | `371.6 ms` | `417.1 ms` | Includes initial SQLite file open and CLI spawn floor |
+| `178` messages | `317.9 ms` | `321.5 ms` | `329.1 ms` | Warm OS page cache, process startup dominates |
+| `436` messages | `335.5 ms` | `357.2 ms` | `365.3 ms` | `+35.7 ms` median vs. `178` messages across `+258` stored rows |
+
+Each send appends two messages, so each checkpoint grows by 12 messages across warmup and measurement. The shortest history had the slowest median because these small samples include process startup and do not isolate history assembly cost. Longer conversations still increase provider token costs and can exhaust context windows.
+
+## `spindle serve` memory and independent thread concurrency
+
+This benchmark starts `spindle serve --db <file> --host 127.0.0.1 --port 0` on Node against a local loopback `node:http` OpenAI-compatible SSE stub returning an immediate response (`0 ms` artificial model delay). It records startup time, resident set size (`ps -o rss=`), and total wall time (`5` batches each) to deliver messages to `1`, `5`, and `10` independent threads in parallel until every thread settles `idle`.
+
+| Metric | Measured value | Notes |
+| --- | --- | --- |
+| Server startup to `spindle: listening` | `330.1 ms` | One-time project load, SQLite open, and `server_lease` acquisition |
+| Idle RSS (after initial `GET /agents`) | `165.7 MiB` | Node process + Effect runtime + loaded agent project |
+| Post-load RSS (after concurrent batches) | `231.3 MiB` | Measured after completing `1`, `5`, and `10`-thread test batches |
+| `1` thread (POST start to observed `idle`) | `12.7 ms` median (`11.9` min, `13.1` p95) | Includes `5 ms` client status poll interval |
+| `5` concurrent independent threads | `26.0 ms` median (`21.1` min, `37.6` p95) | Wall time for all `5` threads to complete concurrently |
+| `10` concurrent independent threads | `38.8 ms` median (`34.4` min, `45.1` p95) | Wall time for all `10` threads to complete concurrently |
+
+Once `spindle serve` is running, project modules are already loaded in memory and per-turn runtime overhead drops from hundreds of milliseconds (CLI cold spawn) to low double-digit milliseconds.
+
+## Reproduce these benchmarks locally
+
+The benchmark runner lives in the repository at `packages/web/scripts/benchmark-runtime.mjs` and requires no model API keys or external network access.
+
+```sh
+# From the repository root:
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter spindle-web benchmark
+```
+
+The script creates a temporary directory in `os.tmpdir()`, generates a disposable 32-byte encryption key, runs all workloads against `packages/runtime/dist/cli/main.js`, prints structured JSON with your host environment and timings, and removes all temporary files on exit.
+
+<Aside type="caution" title="Limitations of these numbers">
+
+- Single workstation. Hardware, storage, and warm filesystem caches affect these results.
+- Local provider. Real providers add network and inference time.
+- Polling. The client waits `5 ms` between status checks. Batch times include polling and the final message read.
+- Small samples. The reported p95 is the slowest observation in each set. Larger payloads, custom hooks, and QuickJS workers need separate measurements.
+
+</Aside>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Architecture and limits"
+    description="How single-host SQLite locking, crash recovery, and full-history assembly shape runtime behavior."
+    href="/evaluate/architecture-and-limits/"
+  />
+  <LinkCard
+    title="Troubleshooting and dev loop"
+    description="Use --trace and --dump-requests to pinpoint slow steps, validation errors, or tool timeouts."
+    href="/guides/troubleshooting/"
+  />
+</CardGrid>

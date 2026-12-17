@@ -1,0 +1,52 @@
+---
+title: Standard Agent Specification 0.2.0
+description: Understand the seven definition kinds in Standard Agent Specification 0.2.0 and how Spindle separates portable definitions from runtime services.
+---
+
+import { Aside } from "@astrojs/starlight/components"
+import { SPEC_VERSION } from "#web/facts.ts"
+
+Standard Agent Specification {SPEC_VERSION} models an AI agent project as small TypeScript modules stored under an `agents/` directory. Instead of coupling prompts and tools to one vendor SDK or web framework, you write definitions with `@standardagents/spec` and let a conforming runtime handle storage, queuing, provider calls, and serving.
+
+## Why two-sided threads replace flows
+
+If you worked with earlier agent drafts or workflow engines, you might look for `defineFlow` or an explicit graph router. Standard Agent Specification {SPEC_VERSION} intentionally omits `defineFlow`.
+
+Every conversation is a durable thread between `sideA` and `sideB`. Each side can be backed by a prompt, a deterministic TypeScript handler, or a human participant. That single two-sided model expresses interactive chat, autonomous AI-to-AI review loops, and code-driven routing without a second execution engine.
+
+## What Spindle loads from `agents/`
+
+Spindle's registry automatically scans **seven** definition folders inside `agents/`, plus custom HTTP routes under `agents/api/`:
+
+| Folder | Builder | Role in a thread |
+| --- | --- | --- |
+| `agents/agents/` | `defineAgent` | Wires `sideA`, `sideB`, `maxSessionTurns`, `hooks`, `env`, and `parentHooks` |
+| `agents/prompts/` | `definePrompt` | Declares system content, `model`, `tools`, `variables`, `requiredSchema`, and `reasoning` |
+| `agents/models/` | `defineModel` | Binds a model name to a provider, upstream model ID, pricing, capabilities, and `fallbacks` |
+| `agents/tools/` | `defineTool` | Defines a Zod-typed callable function with optional `uses` restrictions |
+| `agents/hooks/` | `defineHook` | Intercepts thread creation, prompt assembly, message storage, or tool calls |
+| `agents/handlers/` | `defineHandler` | Runs deterministic TypeScript code on `sideA` or `sideB` without calling a model |
+| `agents/effects/` | `defineEffect` | Registers delayed background jobs scheduled through `state.scheduleEffect` |
+
+If you build custom sub-providers with `defineProvider` (for example under `agents/providers/`), import those helpers directly from your `agents/models/` files. The registry scans the seven folders above rather than loading provider helper files on its own.
+
+Projects can also place file-routed HTTP handlers under `agents/api/` using `defineThreadEndpoint` or `defineController`.
+
+## Portable specification vs. runtime services
+
+Your `agents/`, `prompts/`, `tools/`, `hooks/`, `handlers/`, and `effects/` modules import from `@standardagents/spec` and `zod` so their core types remain portable.
+
+Provider implementations come from the runtime rather than the specification package. In Spindle, models import `openrouter`, `anthropic`, or `openaiCompatible` from `spindle-runtime`. When you want to swap endpoints or API keys per developer or environment without editing project files, Spindle overlays [provider routing](/guides/provider-routing/) from `~/.config/spindle/config.toml`.
+
+<Aside type="note" title="Features outside 0.2.0 or still in draft">
+  Standard Agent Specification {SPEC_VERSION} leaves the `Users` section in Draft status. Spindle rejects
+  `user_client_attached`, `user_client_detached`, and `user_value_changed` hooks at validation time, resolves
+  `state.user()` to `null`, and rejects user key-value calls. Spindle also leaves `state.decide()` ready for any custom
+  `DecisionProviderFactory` you provide, because the runtime ships no built-in decision provider.
+</Aside>
+
+## Read next
+
+- [Sides, turns, and steps](/concepts/sides-and-turns/) explains how `sideA` and `sideB` exchange control.
+- [Threads, queues, and durability](/concepts/execution-and-durability/) explains how Spindle locks, executes, and recovers active threads.
+- [Definition builders](/reference/spec-builders/) lists exact TypeScript fields and signatures for every builder.
