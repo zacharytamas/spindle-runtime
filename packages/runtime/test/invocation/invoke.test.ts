@@ -11,6 +11,7 @@ import { PlatformLive } from "#platform"
 import { invoke } from "#runtime/invocation/invoke.ts"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { calls, fnTool, upwardSetup } from "#runtime/test/execution/upward-fixtures.ts"
+import { interactiveSetup } from "#runtime/test/invocation/interactive-fixture.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 
 const hostFor = Effect.fnUntraced(function* (setup: Setup, completion: "session" | "reply" = "session") {
@@ -230,6 +231,16 @@ describe("invoke a registered agent", () => {
       expect(yield* invoke(host, input)).toStrictEqual({ ok: true, text: "answer with [redacted]" })
       expect(provider.requests).toHaveLength(1)
       expect(provider.requests[0]?.messages.at(-1)?.content).toBe(input.message)
+    }).pipe(Effect.provide(PlatformLive))
+  })
+
+  it.effect("session mode reports no_result when the stop tool asks a question", () => {
+    const questions = [{ id: "target", prompt: "Which Node version does CI run?" }]
+    const { provider, setup } = interactiveSetup([calls("ask_caller", { questions })])
+    return Effect.gen(function* () {
+      const host = yield* hostFor(setup)
+      expect(yield* invoke(host, input)).toMatchObject({ ok: false, code: "no_result" })
+      expect(provider.requests).toHaveLength(1)
     }).pipe(Effect.provide(PlatformLive))
   })
 
