@@ -217,6 +217,20 @@ const storedText = SqlClient.use((sql) =>
 )
 
 describe("bootstrap confidentiality", () => {
+  it.live("refuses plaintext and envelopes copied from another request or field", () =>
+    Effect.gen(function* () {
+      const { app, row, post, value } = yield* prepare()
+      const other = yield* seedPending(app.id)
+      const sql = yield* SqlClient
+      for (const replacement of [JSON.stringify({ topic: value }), other.sealed_validated, row.sealed_input]) {
+        yield* sql`UPDATE env_requests SET sealed_validated = ${replacement} WHERE id = ${row.id}`
+        expect(yield* reply(yield* post())).toStrictEqual([500, body("internal_error", "Internal server error.")])
+      }
+      expect(yield* requestStatus(row.id)).toEqual([{ status: "pending", sealed_values: null }])
+      expect(yield* children(app.id)).toEqual([])
+    }).pipe(Effect.provide(appLayer())),
+  )
+
   it.live("binds the sealed values to the request and keeps plaintext out of responses, logs and stored rows", () => {
     const logs: string[] = []
     return Effect.gen(function* () {

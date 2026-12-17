@@ -1,49 +1,41 @@
 import { Clock, Effect, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { SqlClient } from "effect/sql/SqlClient"
-import { processKey } from "#runtime/store/sealed.ts"
+import { processKey, sealRequestField } from "#runtime/store/sealed.ts"
 import { body } from "#runtime/test/server/app.ts"
 
 // Independent input for the reader, boot and cleanup tests. The producer tests run against migrations alone.
-const pendingSchema = `CREATE TABLE IF NOT EXISTS env_requests (
-  id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, owner_agent TEXT NOT NULL, owner_flow TEXT,
-  side TEXT NOT NULL, relationship TEXT NOT NULL, target TEXT NOT NULL, scope_json TEXT NOT NULL,
-  input_json TEXT NOT NULL, validated_json TEXT NOT NULL,
-  status TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, sealed_values TEXT
-)`
-
 export const payload = (topic = "  original topic  ") => ({
   agent: "work",
   name: "original name",
   arguments: { topic },
 })
 export const dayMicros = 86_400_000_000
-const pendingRow = (parent: string, now: number, owner: string | null = null) => ({
-  id: crypto.randomUUID(),
-  parent_id: parent,
-  owner_agent: "bootstrap_parent",
-  owner_flow: owner,
-  side: "a",
-  relationship: "work",
-  target: "bootstrap_worker",
-  scope_json: JSON.stringify({
-    handoff: null,
-    prompt: null,
-    tool: null,
-    edges: [{ path: ["work"], side: "a", names: ["BOOT_VALUE"] }],
-  }),
-  input_json: JSON.stringify(payload()),
-  validated_json: JSON.stringify({ topic: "original topic" }),
-  status: "pending",
-  created_at: now,
-  expires_at: now + dayMicros,
-  sealed_values: null,
-})
-
 export const seedPending = Effect.fn(function* (parent: string, owner: string | null = null) {
   const sql = yield* SqlClient
-  yield* sql.unsafe(pendingSchema)
-  const row = pendingRow(parent, (yield* Clock.currentTimeMillis) * 1000, owner)
+  const id = crypto.randomUUID()
+  const now = (yield* Clock.currentTimeMillis) * 1000
+  const row = {
+    id,
+    parent_id: parent,
+    owner_agent: "bootstrap_parent",
+    owner_flow: owner,
+    side: "a",
+    relationship: "work",
+    target: "bootstrap_worker",
+    scope_json: JSON.stringify({
+      handoff: null,
+      prompt: null,
+      tool: null,
+      edges: [{ path: ["work"], side: "a", names: ["BOOT_VALUE"] }],
+    }),
+    sealed_input: sealRequestField(sql, id, "input", JSON.stringify(payload())),
+    sealed_validated: sealRequestField(sql, id, "validated", JSON.stringify({ topic: "original topic" })),
+    status: "pending",
+    created_at: now,
+    expires_at: now + dayMicros,
+    sealed_values: null,
+  }
   yield* sql`INSERT INTO env_requests ${sql.insert(row)}`
   return row
 })
