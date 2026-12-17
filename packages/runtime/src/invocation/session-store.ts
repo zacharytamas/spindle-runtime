@@ -1,0 +1,149 @@
+import { Data, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
+import { Hex } from "effect/encoding"
+import { sha256Hex, SqliteLive } from "#platform"
+import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
+import type { ToolRegistration } from "#runtime/operator/tools.ts"
+import { fileKey, openContinuation, sealContinuation } from "#runtime/store/sealed.ts"
+import type { KeySettings } from "#runtime/store/sealed.ts"
+import { sealedLayer } from "#runtime/store/sqlite.ts"
+
+export interface SessionHost {
+  readonly tools: ReadonlyMap<string, ToolRegistration>
+  readonly workspace: WorkspaceBinding
+  // Bun cannot resolve a directory it may search but not list.
+  readonly directory: string
+  readonly settings: KeySettings
+}
+
+const hex128 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/u))
+const StoreId = hex128.pipe(Schema.brand("StoreId"))
+const RoundId = hex128.pipe(Schema.brand("RoundId"))
+const random128 = () => Hex.encode(crypto.getRandomValues(new Uint8Array(16)))
+
+const decimal = Schema.String.check(Schema.isPattern(/^\d+$/u))
+const Locator = Schema.Struct({
+  alias: Schema.String,
+  store: StoreId,
+  round: RoundId,
+  fileIdentity: Schema.Tuple([decimal, decimal]),
+  bindingDigest: Schema.String,
+})
+const decodeLocator = Schema.decodeUnknownOption(Schema.fromJsonString(Locator), { onExcessProperty: "error" })
+
+const REFUSALS = {
+  invalid_token: "The continuation is not one this server issued.",
+  binding_changed: "The registration, project, workspace or session directory changed since the conversation started.",
+  store_missing: "The conversation's store no longer exists.",
+  store_replaced: "The conversation's store was replaced.",
+} as const
+
+class SessionRefused extends Data.TaggedError("SessionRefused")<{ readonly reason: keyof typeof REFUSALS }> {
+  override get message() {
+    return REFUSALS[this.reason]
+  }
+}
+
+const refused = (reason: keyof typeof REFUSALS) => new SessionRefused({ reason })
+
+const bindingOf = (host: SessionHost, alias: string) =>
+  Effect.gen(function* () {
+    const tool = host.tools.get(alias)
+    if (tool === undefined) {
+      return yield* refused("binding_changed")
+    }
+    const { root, dev, ino } = host.workspace
+    const current = yield* resolveWorkspace(root)
+    if (current.root !== root || current.dev !== dev || current.ino !== ino) {
+      return yield* refused("binding_changed")
+    }
+    const project = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(tool.project))
+    const { agent, input, completion, configId = null } = tool
+    const fields = [alias, project, agent, input, completion, configId, root, dev, ino, host.directory]
+    return { project, digest: sha256Hex(JSON.stringify(fields)) }
+  }).pipe(Effect.mapError(() => refused("binding_changed")))
+
+const identityOf = (info: FileSystem.File.Info) =>
+  info.type === "File" && Option.isSome(info.ino)
+    ? ([info.dev.toString(), info.ino.value.toString()] as const)
+    : undefined
+
+const checkFile = Effect.fnUntraced(function* (file: string, expected: typeof Locator.Type.fileIdentity) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs
+    .lstat(file)
+    .pipe(
+      Effect.catchTag("PlatformError", (error) =>
+        Effect.fail(error.reason._tag === "NotFound" ? refused("store_missing") : error),
+      ),
+    )
+  const actual = identityOf(info)
+  if (actual?.[0] !== expected[0] || actual[1] !== expected[1]) {
+    return yield* refused("store_replaced")
+  }
+})
+
+const connect = Effect.fnUntraced(function* (
+  file: string,
+  expected: typeof Locator.Type.fileIdentity,
+  key: Uint8Array,
+  project: string,
+) {
+  yield* checkFile(file, expected)
+  const url = yield* (yield* Path.Path).toFileUrl(file)
+  // SQLite mode=rw never creates a file removed after inspection.
+  const sqlite = SqliteLive({ filename: `${url.href}?mode=rw`, disableWAL: true }).pipe(
+    Layer.tap(() => checkFile(file, expected)),
+  )
+  return yield* Layer.build(Layer.provide(sealedLayer(key, project), sqlite))
+})
+
+const sessionOf = (
+  key: Uint8Array,
+  locator: Omit<typeof Locator.Type, "round">,
+  stores: Effect.Success<ReturnType<typeof connect>>,
+) => ({
+  alias: locator.alias,
+  id: locator.store,
+  stores,
+  issue: () => {
+    const round = RoundId.make(random128())
+    return { round, token: sealContinuation(key, JSON.stringify({ ...locator, round } satisfies typeof Locator.Type)) }
+  },
+})
+
+export const createSessionStore = Effect.fnUntraced(function* (host: SessionHost, alias: string) {
+  const key = yield* fileKey(host.settings)
+  const { project, digest } = yield* bindingOf(host, alias)
+  const fs = yield* FileSystem.FileSystem
+  const store = StoreId.make(random128())
+  const file = (yield* Path.Path).join(host.directory, `${store}.sqlite`)
+  const identity = yield* Effect.scoped(
+    fs.open(file, { flag: "wx", mode: 0o600 }).pipe(
+      Effect.flatMap((handle) => handle.stat),
+      Effect.map(identityOf),
+    ),
+  )
+  if (identity === undefined) {
+    return yield* refused("store_replaced")
+  }
+  const stores = yield* connect(file, identity, key, project)
+  return sessionOf(key, { alias, store, fileIdentity: identity, bindingDigest: digest }, stores)
+})
+
+export const openSessionStore = Effect.fnUntraced(function* (host: SessionHost, token: string) {
+  const key = yield* fileKey(host.settings)
+  const locator = Option.flatMap(openContinuation(key, token), decodeLocator)
+  if (Option.isNone(locator)) {
+    return yield* refused("invalid_token")
+  }
+  const { round, ...route } = locator.value
+  const { alias, store, fileIdentity, bindingDigest } = route
+  const { project, digest } = yield* bindingOf(host, alias)
+  if (digest !== bindingDigest) {
+    return yield* refused("binding_changed")
+  }
+  const file = (yield* Path.Path).join(host.directory, `${store}.sqlite`)
+  const stores = yield* connect(file, fileIdentity, key, project)
+  return { ...sessionOf(key, route, stores), round }
+})

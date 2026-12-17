@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Result } from "effect"
+import { Data, Effect, FileSystem, Option, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { keyId, open, openClassifications, openFor, seal, sealClassifications, sealFor } from "#platform"
@@ -83,16 +83,17 @@ const decodeKey = Effect.fnUntraced(function* (settings: KeySettings) {
 // Rule 33: a :memory: database lives no longer than its process, so the process's own random key seals it.
 export const processKey = crypto.getRandomValues(new Uint8Array(32))
 
+export const fileKey = (settings: KeySettings) =>
+  decodeKey(settings).pipe(
+    Effect.filterOrFail(
+      Predicate.isNotUndefined,
+      () => new InvalidEncryptionKey({ reason: `a file database needs ${DIRECT} or ${FROM_FILE}` }),
+    ),
+  )
+
 // Rule 33: settings that are not a key refuse whatever the database. A file database needs one.
 export const databaseKey = (filename: string, settings: KeySettings) =>
-  Effect.flatMap(decodeKey(settings), (key) => {
-    if (filename === ":memory:") {
-      return Effect.succeed(processKey)
-    }
-    return key === undefined
-      ? Effect.fail(new InvalidEncryptionKey({ reason: `a file database needs ${DIRECT} or ${FROM_FILE}` }))
-      : Effect.succeed(key)
-  })
+  filename === ":memory:" ? Effect.as(decodeKey(settings), processKey) : fileKey(settings)
 
 // The store's client carries its database's key, so every statement the store runs, and every callback it hands the
 // client to, seals and opens with that key. The migrator's client carries it too, for 0017.
@@ -205,6 +206,12 @@ export const openRequestFiles = (sql: SqlClient, requestId: string, envelope: st
   }
   return files
 }
+
+const continuation = ["spindle/invocation-continuation/v1"]
+export const sealContinuation = (key: Uint8Array, locator: string) => sealFor(key, continuation, locator)
+export const openContinuation = Option.liftThrowable((key: Uint8Array, token: string) =>
+  openFor(key, continuation, token),
+)
 
 // An envelope that opens to anything but an object of strings is a defect, so no partial map reaches a transfer.
 const stringsOf = (plaintext: string, requestId: string): Readonly<Record<string, string>> => {
