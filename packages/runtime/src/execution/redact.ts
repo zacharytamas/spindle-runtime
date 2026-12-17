@@ -335,19 +335,21 @@ export const scanLong = (
   return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
 }
 
-export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  const patterns = secretPatterns(secrets).filter((pattern) => input.includes(pattern))
-  const short = shortRules(secrets)
-  if (patterns.length === 0) {
+const redactText = (input: string, patterns: readonly string[], short: ShortRules | undefined) => {
+  const matches = patterns.filter((pattern) => input.includes(pattern))
+  if (matches.length === 0) {
     return short === undefined ? input : redactShort(short, input)
   }
   const render = (span: string) => (short === undefined ? span : scanShort(short, shortState(), span, true).out)
   let out = ""
-  const { plain } = scanLong(patterns, input, true, 0, (span) => {
+  const { plain } = scanLong(matches, input, true, 0, (span) => {
     out += render(span) + REDACTED
   })
   return out + render(plain)
 }
+
+export const redactor = (secrets: ReadonlySet<string>) => (input: string) =>
+  redactText(input, secretPatterns(secrets), shortRules(secrets))
 
 export const isPlain = (value: object) => {
   const prototype = Object.getPrototypeOf(value)
@@ -395,13 +397,7 @@ export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undef
   if (patterns.length === 0 && !short) {
     return value
   }
-  const mask = redactor(secrets)
-  const redact = (text: string) => {
-    if (someIndex(patterns, (pattern) => text.includes(pattern))) {
-      return mask(text)
-    }
-    return short === undefined ? text : redactShort(short, text)
-  }
+  const redact = (text: string) => redactText(text, patterns, short)
   let unsafe = false
   const screened = mapStrings(value, redact, redact, {
     onCollision: () => {
