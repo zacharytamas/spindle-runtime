@@ -1,6 +1,7 @@
 import type { AttachmentRef, QueueMessageInput, ToolResult } from "@standardagents/spec"
 import { Data, Effect, Equal, Predicate, Result } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
 import { attachmentFields, plainFields } from "#runtime/execution/admission.ts"
 import type { Provenance, Writer } from "#runtime/execution/admission.ts"
 import type { Authority } from "#runtime/execution/authority.ts"
@@ -44,6 +45,12 @@ export class AttachmentRefused extends Data.TaggedError("AttachmentRefused")<{ r
   }
 }
 
+// Every label already redacted, and the first item that cannot be copied.
+interface Refusal {
+  readonly labels: readonly string[]
+  readonly problem: string
+}
+
 interface Named {
   readonly label: string
   readonly path: FilePath
@@ -59,6 +66,7 @@ interface Problem {
 }
 type Redact = (text: string) => string
 type Resolved = Named & { readonly row: FileRow }
+type Crossed = Result.Result<AttachmentRef[], Refusal>
 
 const pathOf = (label: string, given: string, ref?: AttachmentRef): Result.Result<Named, Problem> => {
   const path = toFilePath(given)
@@ -143,39 +151,39 @@ const refOf = (named: Resolved, copied: FileRow, redact: (text: string) => strin
 const committed = (sql: SqlClient, { source, secrets }: Crossing) =>
   Effect.map(classifiedAt(sql, source, secrets), redactor)
 
-// Resolve every item before writing. A refused create still checks the references but has no target to copy into.
-const prepareCopies = (sql: SqlClient, { source, items }: Crossing, redact: Redact) =>
+// The one copy step. Nothing is written until every item resolves.
+const crossFiles = (sql: SqlClient, { source, items }: Crossing, target: string, redact: (text: string) => string) =>
   Effect.gen(function* () {
-    const refused = ({ label, reason }: Problem) => new AttachmentRefused({ problem: `${redact(label)} ${reason}` })
+    const labels = items.map((item) => redact(labelOf(item)))
+    const refused = (problem: Problem): Crossed =>
+      Result.fail({ labels, problem: `${redact(problem.label)} ${problem.reason}` })
     const resolved: Resolved[] = []
     for (const item of items) {
       const found = yield* resolve(sql, source, item)
       if (Result.isFailure(found)) {
-        return yield* refused(found.failure)
+        return refused(found.failure)
       }
       resolved.push(found.success)
     }
-    return (target: string) =>
-      Effect.gen(function* () {
-        const now = yield* nowMicros
-        const occupied = yield* ensureAttachmentsDir(sql, target, now).pipe(
-          Effect.as(undefined),
-          Effect.catchTag("FileRefused", Effect.succeed),
-        )
-        if (occupied) {
-          return yield* refused({ label: occupied.path, reason: `in the receiving thread ${occupied.reason}` })
-        }
-        const refs: AttachmentRef[] = []
-        for (const named of resolved) {
-          const from = { threadId: source, path: named.path, contentId: named.version }
-          const copied = yield* copyFile(sql, from, { threadId: target, ...sanitized(named.row, redact) }, now)
-          if (copied === undefined) {
-            return yield* refused({ label: named.label, reason: "changed while it was copied" })
-          }
-          refs.push(refOf(named, copied, redact))
-        }
-        return refs
-      })
+    const now = yield* nowMicros
+    const occupied = yield* ensureAttachmentsDir(sql, target, now).pipe(
+      Effect.as(undefined),
+      Effect.catchTag("FileRefused", Effect.succeed),
+    )
+    if (occupied) {
+      return refused({ label: occupied.path, reason: `in the receiving thread ${occupied.reason}` })
+    }
+    const refs: AttachmentRef[] = []
+    for (const named of resolved) {
+      const from = { threadId: source, path: named.path, contentId: named.version }
+      const copied = yield* copyFile(sql, from, { threadId: target, ...sanitized(named.row, redact) }, now)
+      if (copied === undefined) {
+        return refused({ label: named.label, reason: "changed while it was copied" })
+      }
+      refs.push(refOf(named, copied, redact))
+    }
+    const crossed: Crossed = Result.succeed(refs)
+    return crossed
   })
 
 // The items an attachments value names: none, one path, or a list of paths and references.
@@ -186,17 +194,28 @@ export const itemsOf = (value: unknown): readonly unknown[] => {
   return Array.isArray(value) ? value : [value]
 }
 
-const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: Redact) =>
-  Effect.flatMap(prepareCopies(sql, crossing, redact), (copy) => copy(target))
+// The copies a crossing's message names, or a refusal of the whole write (rule 53).
+const copiedRefs = (sql: SqlClient, crossing: Crossing, target: string, redact: (text: string) => string) =>
+  Effect.flatMap(
+    crossFiles(sql, crossing, target, redact),
+    Result.match({
+      onFailure: (refusal) => Effect.fail(new AttachmentRefused({ problem: refusal.problem })),
+      onSuccess: Effect.succeed,
+    }),
+  )
 
-export const crossedMessage = (sql: SqlClient, message: QueueMessageInput, crossing: Crossing) =>
-  Effect.gen(function* () {
-    if (crossing.items.length === 0) {
-      return () => Effect.succeed(message)
-    }
-    const copy = yield* prepareCopies(sql, crossing, yield* committed(sql, crossing))
-    return (target: string) => Effect.map(copy(target), (attachments) => ({ ...message, attachments }))
-  })
+// A create's first entry and a continuation: the message names the copies, or the write fails.
+export const crossedMessage = <M extends QueueMessageInput>(
+  sql: SqlClient,
+  message: M,
+  crossing: Crossing | undefined,
+  target: string,
+): Effect.Effect<M, AttachmentRefused | SqlError> =>
+  crossing === undefined || crossing.items.length === 0
+    ? Effect.succeed(message)
+    : Effect.flatMap(committed(sql, crossing), (redact) =>
+        Effect.map(copiedRefs(sql, crossing, target, redact), (refs) => ({ ...message, attachments: refs })),
+      )
 
 // Rule 50: subagent_message and a relayed queueMessage. The message and its copies are sanitized with one set, read when
 // the admission's transaction commits, and the store checks the copies' references with that set too (fix rule F2).
@@ -216,19 +235,16 @@ export interface CloseFiles {
 }
 export const noFiles: CloseFiles = { refs: [], note: "" }
 export const closeFiles = (sql: SqlClient, crossing: Crossing, target: string) =>
-  Effect.gen(function* () {
-    const redact = yield* committed(sql, crossing)
-    return yield* copiedRefs(sql, crossing, target, redact).pipe(
-      Effect.map((refs): CloseFiles => ({ refs, note: "" })),
-      Effect.catchTag("AttachmentRefused", ({ problem }) => {
-        const labels = crossing.items.map((item) => redact(labelOf(item)))
-        return Effect.succeed({
-          refs: [],
-          note: `\n\nSpindle did not copy ${labels.join(", ")}, because ${problem}.`,
-        })
+  Effect.map(
+    Effect.flatMap(committed(sql, crossing), (redact) => crossFiles(sql, crossing, target, redact)),
+    Result.match({
+      onFailure: (refusal): CloseFiles => ({
+        refs: [],
+        note: `\n\nSpindle did not copy ${refusal.labels.join(", ")}, because ${refusal.problem}.`,
       }),
-    )
-  })
+      onSuccess: (refs): CloseFiles => ({ refs, note: "" }),
+    }),
+  )
 
 // Decision D3 and design note rule C20: the writer is the code that holds the handle, whose tree supplies the paths.
 export const writerOf = (authority: Authority): Writer => ({

@@ -96,7 +96,7 @@ export const databaseKey = (filename: string, settings: KeySettings) =>
   filename === ":memory:" ? Effect.as(decodeKey(settings), processKey) : fileKey(settings)
 
 // The store's client carries its database's key, so every statement the store runs, and every callback it hands the
-// client to, seals and opens with that key. The migrator's client carries it too.
+// client to, seals and opens with that key. The migrator's client carries it too, for 0017.
 const keys = new WeakMap<SqlClient, Uint8Array>()
 export const keyed = (sql: SqlClient, key: Uint8Array) => {
   keys.set(sql, key)
@@ -173,14 +173,6 @@ export const openClassified = (sql: SqlClient, rootId: string, envelope: string)
   }
   return members
 }
-
-// A refused create can include a value that only a later POST will classify. Bind each field to its own request and role.
-type RequestField = "input" | "validated"
-const requestField = (id: string, field: RequestField) => ["spindle/env-request-field/v1", id, field]
-export const sealRequestField = (sql: SqlClient, id: string, field: RequestField, json: string) =>
-  sealFor(keyOf(sql), requestField(id, field), json)
-export const openRequestField = (sql: SqlClient, id: string, field: RequestField, envelope: string) =>
-  openFor(keyOf(sql), requestField(id, field), envelope)
 
 // Server rule 46: a bootstrap POST's values, a JSON object of names to strings, bound to their request. They stand in
 // env_requests only while the POST's transaction stages them.

@@ -12,7 +12,7 @@ This runbook covers pre-flight checks, encryption key stewardship, consistent SQ
 Check these operational invariants before opening a production database.
 
 - Configure one encryption key variable. Set either `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY` (32 random bytes, canonical padded base64). Keep an offline backup of that key, because changing or losing the key makes existing `thread_env` records unreadable.
-- Protect the entire database and backups. Spindle uses AES-256-GCM for `thread_env` values, secret classifications, and pending bootstrap inputs and arguments. Messages, KV values, and thread files remain plaintext in SQLite. Restrict file permissions with `umask 077`.
+- Protect the entire database and backups. Spindle seals `thread_env` and secret classifications with AES-256-GCM, while messages, KV values, and thread files remain plaintext in SQLite. Restrict file permissions with `umask 077`.
 - Keep the canonical project path stable. Spindle binds each database to the canonical realpath of the project root on first open. Changing a symlink target to another directory rejects startup.
 - Run one server per database behind TLS. Terminate TLS at a reverse proxy configured to forward WebSocket upgrades alongside HTTP.
 
@@ -51,9 +51,7 @@ Never copy a live `.sqlite` main file alone, because committed transactions can 
    sqlite3 -readonly rehearsal.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
    ```
 
-   Opening the copy applies any pending SQLite schema migrations. Migration `0035` encrypts pending bootstrap requests with the existing key. Allow time and free disk space for a one-time `VACUUM` and WAL checkpoint, even if no requests remain. If a reader blocks cleanup, close it and rerun the command. Older backups can still contain plaintext inputs.
-
-   Rehearse a test send in an isolated test project and rehearse restoring from another fresh copy with the prior runtime build.
+   Opening the copy applies any pending SQLite schema migrations. Rehearse a test send in an isolated test project and rehearse restoring from another fresh copy with the prior runtime build.
 
 4. Start the upgraded server on the real database and verify a health read before routing live traffic.
 

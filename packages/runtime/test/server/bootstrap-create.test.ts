@@ -2,18 +2,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import type { ToolResult } from "@standardagents/spec"
-import { Context, Effect, Fiber, FileSystem, Layer } from "effect"
+import { Effect, Fiber, FileSystem } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { openFor, SqliteLive } from "#platform"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { external } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
-import { keyed, processKey, sealRequestField } from "#runtime/store/sealed.ts"
-import { sealedLayer } from "#runtime/store/sqlite.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { invoke } from "#runtime/test/execution/tree-fixtures.ts"
@@ -30,9 +27,6 @@ import {
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
 import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { suiteEnv } from "#runtime/test/store/env-rows.ts"
-import { openSchema28 } from "#runtime/test/store/schema-28-fixture.ts"
-import { bytesOf } from "#runtime/test/store/sealed-fixtures.ts"
 
 const requests = SqlClient.use((sql) =>
   Effect.gen(function* () {
@@ -41,21 +35,15 @@ const requests = SqlClient.use((sql) =>
     }
     return yield* sql<{
       id: string
-      sealed_input: string
-      sealed_validated: string
+      input_json: string
+      validated_json: string
       created_at: number
       expires_at: number
       status: string
     }>`
-    SELECT id,sealed_input,sealed_validated,created_at,expires_at,status FROM env_requests ORDER BY rowid`
+    SELECT id,input_json,validated_json,created_at,expires_at,status FROM env_requests ORDER BY rowid`
   }),
 )
-
-const contentsOf = (row: { id: string; sealed_input: string; sealed_validated: string }) => {
-  const openField = (field: "input" | "validated", envelope: string) =>
-    JSON.parse(openFor(processKey, ["spindle/env-request-field/v1", row.id, field], envelope))
-  return [openField("input", row.sealed_input), openField("validated", row.sealed_validated)]
-}
 
 const worker = defineAgent({ name: "worker", sideA: { prompt: "notes", stopOnResponse: true }, sideB: { human: true } })
 const notes = definePrompt({
@@ -167,7 +155,7 @@ describe("bootstrap attachments", () => {
       const r = yield* invoke(app.id, "subagent_create", { ...payload(), arguments: { topic: "t", files } })
       const id = requestId(r, ["BOOT_VALUE"])
       const [row] = yield* requests
-      expect(row?.sealed_input).not.toContain(folder)
+      expect(row?.input_json).not.toContain(folder)
       const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       const [child] = yield* children(app.id)
       expect.assert(child, "the POST booted no child")
@@ -195,15 +183,13 @@ describe("bootstrap attachments", () => {
         ["BOOT_VALUE"],
       )
       // The previous build kept only the selector in the stored arguments.
-      const input = JSON.stringify({ ...payload(), arguments: { topic: "t", files } })
       yield* SqlClient.use(
-        (sql) =>
-          sql`UPDATE env_requests SET sealed_input = ${sealRequestField(sql, id, "input", input)} WHERE id = ${id}`,
+        (sql) => sql`UPDATE env_requests SET input_json = json_remove(input_json, '$.files') WHERE id = ${id}`,
       )
       const boot = yield* app.call(`variables/${id}`, posted(headers, { BOOT_VALUE: crypto.randomUUID() }))
       expect([boot.status, yield* json(boot)]).toStrictEqual([409, conflict])
       expect(yield* children(app.id)).toStrictEqual([])
-      expect(yield* requests).toMatchObject([{ id, status: "expired", sealed_input: "" }])
+      expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}" }])
       const get = yield* app.call(`variables/${id}`, { headers })
       expect([get.status, yield* json(get)]).toStrictEqual([404, missing])
     }).pipe(Effect.provide(appLayer())),
@@ -224,7 +210,9 @@ describe("bootstrap identity", () => {
         yield* SqlClient.use((sql) => sql`SELECT name FROM spindle_schema_migrations WHERE migration_id=23`),
       ).toEqual([{ name: "env_requests" }])
       const rows = yield* requests
-      expect(rows.map((r) => [r.id, ...contentsOf(r), r.expires_at - r.created_at])).toStrictEqual(
+      expect(
+        rows.map((r) => [r.id, JSON.parse(r.input_json), JSON.parse(r.validated_json), r.expires_at - r.created_at]),
+      ).toStrictEqual(
         [
           [west, "west"],
           [east, "east"],
@@ -247,9 +235,9 @@ describe("bootstrap identity", () => {
       })
       expect((yield* store.getEnv(child.id, "REGION"))?.value).toBe("region-for-east")
       expect((yield* store.getEnv(child.id, "BOOT_PIN"))?.value).toBe(entered)
-      expect(yield* requests).toMatchObject([
-        { id: west, status: "pending" },
-        { id: east, status: "consumed", sealed_input: "", sealed_validated: "" },
+      expect((yield* requests).map((r) => [r.id, r.status])).toStrictEqual([
+        [west, "pending"],
+        [east, "consumed"],
       ])
       expect(yield* children(app.id)).toHaveLength(1)
     }).pipe(Effect.provide(s.layer))
@@ -524,8 +512,7 @@ describe("bootstrap refusal redaction", () => {
         release.release()
         const id = requestId(yield* Fiber.join(call), ["BOOT_PIN", "REGION"])
         const [row] = yield* requests
-        expect.assert(row)
-        expect(contentsOf(row)).toStrictEqual([
+        expect([JSON.parse(row?.input_json ?? "null"), JSON.parse(row?.validated_json ?? "null")]).toStrictEqual([
           {
             agent: "work",
             name: "name [redacted]",
@@ -534,7 +521,7 @@ describe("bootstrap refusal redaction", () => {
           { topic: "plain" },
         ])
         yield* RunStore.use((s) => s.terminate(app.id, external))
-        expect(yield* requests).toMatchObject([{ id, status: "expired", sealed_input: "", sealed_validated: "" }])
+        expect(yield* requests).toMatchObject([{ id, status: "expired", input_json: "{}", validated_json: "{}" }])
       }).pipe(Effect.provide(setup))
     },
   )
@@ -552,95 +539,6 @@ const fileText = (db: string) =>
     }
     return found
   })
-
-const legacyRequests = (db: string, key: Uint8Array, marker: string) =>
-  Effect.gen(function* () {
-    const sql = keyed(yield* SqlClient, key)
-    yield* openSchema28
-    yield* sql`UPDATE binding SET scrubbed = 1`
-    yield* sql`INSERT INTO threads(id, agent_id, arguments, created_at) VALUES ('parent', 'assistant', '{}', 0)`
-    const scope = JSON.stringify({
-      handoff: null,
-      prompt: null,
-      tool: null,
-      edges: [{ path: ["work"], side: "a", target: "worker", names: ["BOOT_PIN"] }],
-    })
-    for (const [id, status] of [
-      ["first", "pending"],
-      ["last", "pending"],
-      ["ended", "expired"],
-    ] as const) {
-      yield* sql`INSERT INTO env_requests
-        (id, parent_id, owner_agent, side, relationship, target, scope_json, input_json, validated_json, status, created_at, expires_at)
-        VALUES (${id}, 'parent', 'assistant', 'a', 'work', 'worker', ${scope}, ${JSON.stringify(payload(`  ${marker}  `))},
-          ${JSON.stringify({ topic: `${id} ${marker}` })}, ${status}, 1, 9000000000000000)`
-    }
-    expect(yield* fileText(db), "legacy input on disk").toContain(marker)
-
-    // Hold a snapshot through the migration commit so the checkpoint cannot truncate the old frames.
-    yield* sql`BEGIN`
-    yield* sql`SELECT id FROM env_requests`
-    const refused = yield* Effect.flip(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const peer = yield* Layer.build(Layer.fresh(SqliteLive({ filename: db, disableWAL: true })))
-          yield* Context.get(peer, SqlClient)`PRAGMA busy_timeout = 100`
-          yield* Layer.build(sealedLayer(key)).pipe(Effect.provideContext(peer))
-        }),
-      ),
-    )
-    yield* sql`COMMIT`
-    expect(refused).toMatchObject({ _tag: "ScrubUnfinished" })
-    expect(yield* sql`SELECT scrubbed FROM binding`).toEqual([{ scrubbed: 0 }])
-    expect(yield* requests).toMatchObject([
-      { id: "first", sealed_input: expect.stringMatching(/^v1\./u), sealed_validated: expect.stringMatching(/^v1\./u) },
-      { id: "last", sealed_input: expect.stringMatching(/^v1\./u), sealed_validated: expect.stringMatching(/^v1\./u) },
-      { id: "ended", sealed_input: "", sealed_validated: "" },
-    ])
-    expect(yield* Effect.flip(sql`UPDATE env_requests SET input_json = '{}' WHERE id = 'first'`)).toMatchObject({
-      _tag: "SqlError",
-    })
-  })
-
-describe("bootstrap upgrade", () => {
-  it.live("resumes an interrupted scrub before serving a pending request with its original validated arguments", () =>
-    withDatabaseFile((db) =>
-      Effect.gen(function* () {
-        const marker = crypto.randomUUID()
-        yield* legacyRequests(db, bytesOf(suiteEnv.SPINDLE_ENCRYPTION_KEY), marker).pipe(
-          Effect.provide(SqliteLive({ filename: db })),
-        )
-        const layer = makeLayer(
-          {
-            provider: new ScriptedProvider([]),
-            agents: [worker],
-            prompts: [notes],
-            side: { subagents: [{ ...relation, scopedEnv: ["BOOT_PIN"] }] },
-          },
-          { filename: db },
-        )
-        yield* Effect.gen(function* () {
-          expect(yield* SqlClient.use((sql) => sql`SELECT scrubbed FROM binding`)).toEqual([{ scrubbed: 1 }])
-          expect(yield* fileText(db), "after reopening").not.toContain(marker)
-          const app = yield* open()
-          const { headers } = yield* credential
-          const path = "parent/variables/last"
-          const get = yield* app.send(path, { headers })
-          expect([get.status, yield* json(get)]).toStrictEqual([200, { required: ["BOOT_PIN"], missing: ["BOOT_PIN"] }])
-          const post = yield* app.send(path, posted(headers, { BOOT_PIN: marker }))
-          const [child] = yield* children("parent")
-          expect.assert(child)
-          expect([post.status, yield* json(post)]).toStrictEqual([201, { reference: child.id }])
-          const store = yield* ThreadStore
-          expect((yield* store.getThread(child.id)).creationArguments).toStrictEqual({ topic: "last [redacted]" })
-          expect((yield* store.getEnv(child.id, "BOOT_PIN"))?.value).toBe(marker)
-          yield* (yield* ThreadSupervisor).awaitQuiet("parent")
-          expect(yield* fileText(db), "after boot").not.toContain(marker)
-        }).pipe(Effect.provide(layer))
-      }),
-    ),
-  )
-})
 
 describe("bootstrap confidentiality", () => {
   it.live("never promotes a posted value into a display field and leaves none in the database or WAL", () =>
@@ -719,22 +617,8 @@ describe("bootstrap deeper values", () => {
             const sql = yield* SqlClient
             const value = short ? "us" : crypto.randomUUID()
             // The create quotes a value that becomes a credential only when the POST supplies it for the deeper edge.
-            // Force dirty pages to spill if a dry run ever writes the proposed child under a savepoint again.
-            yield* sql`PRAGMA cache_size = 2`
-            const padding = short ? "" : "x".repeat(32_768)
-            const r = yield* invoke(app.id, "subagent_create", {
-              ...payload(`use ${value}${padding}`),
-              name: `named ${value}`,
-            })
-            const id = requestId(r, ["DEEP"])
-            if (!short) {
-              expect(yield* fileText(db), "pending request on disk").not.toContain(value)
-              expect((yield* app.call(`variables/${id}`, { headers })).status).toBe(200)
-              const rejected = yield* app.call(`variables/${id}`, posted(headers, { DEEP: "other", EXTRA: "x" }))
-              expect(rejected.status).toBe(400)
-              expect(yield* fileText(db), "after GET and rejected POST").not.toContain(value)
-            }
-            const boot = yield* app.call(`variables/${id}`, posted(headers, { DEEP: value }))
+            const r = yield* invoke(app.id, "subagent_create", { ...payload(`use ${value}`), name: `named ${value}` })
+            const boot = yield* app.call(`variables/${requestId(r, ["DEEP"])}`, posted(headers, { DEEP: value }))
             const [middle] = yield* children(app.id)
             expect.assert(middle, "the POST booted no child")
             expect(boot.status).toBe(201)
@@ -754,7 +638,7 @@ describe("bootstrap deeper values", () => {
           UNION ALL SELECT content FROM messages WHERE thread_id = ${middle.id} AND role = 'user'`
             expect(rows.slice(0, 2).map((row) => row.text)).toStrictEqual([
               "named [redacted]",
-              JSON.stringify({ topic: `use [redacted]${padding}` }),
+              '{"topic":"use [redacted]"}',
             ])
             expect(rows.map((row) => row.text).join("\n")).toContain("use [redacted]")
             expect(JSON.stringify(rows)).not.toMatch(short ? SHORT_TOKEN : value)
@@ -762,7 +646,11 @@ describe("bootstrap deeper values", () => {
             if (short) {
               return
             }
-            expect(yield* fileText(db), "consumed request on disk").not.toContain(value)
+            // The refusal stored the value before it was a credential. The consumed request cleared it, and VACUUM and a
+            // TRUNCATE checkpoint drop that page, so only what the boot wrote remains.
+            yield* sql`VACUUM`
+            yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`
+            expect(yield* fileText(db)).not.toContain(value)
           }).pipe(Effect.provide(layer))
         }),
     )

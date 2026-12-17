@@ -108,8 +108,8 @@ describe("thread purge storage", () => {
       yield* sql`INSERT INTO thread_env(thread_id,name,sealed,type) VALUES ('G','VALUE',${sealEnv(sql, "G", "VALUE", "private")},'text')`
       yield* sql`INSERT INTO effects(id,thread_id,name,target,args,scheduled_at,created_at)
       VALUES ('later','G','later','tool','{}',9000000000000000,1)`
-      yield* sql`INSERT INTO env_requests(id,parent_id,owner_agent,side,relationship,target,scope_json,sealed_input,sealed_validated,status,created_at,expires_at)
-      VALUES ('request','C','assistant','a','worker','assistant','{}','','','consumed',1,2)`
+      yield* sql`INSERT INTO env_requests(id,parent_id,owner_agent,side,relationship,target,scope_json,input_json,validated_json,status,created_at,expires_at)
+      VALUES ('request','C','assistant','a','worker','assistant','{}','{}','{}','consumed',1,2)`
       yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,entry_seq,secret_names) VALUES ('wait','G','old-flow',1,'[]')`
       yield* sql`INSERT INTO model_calls(id,thread_id,flow_id,step,attempt,model_definition,provider_name,model_id,status,created_at,updated_at)
       VALUES ('call','G','old-flow',1,1,'model','provider','native','running',1,1)`
