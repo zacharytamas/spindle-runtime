@@ -40,7 +40,7 @@ const decode = <T>(schema: z.ZodType<T>, value: unknown) => {
 }
 
 export const decodeQuestion = (outcome: StopToolOutcome | undefined) =>
-  outcome?.status === "success" ? decode(questionTurn, outcome.value) : undefined
+  outcome?.status === "success" && !outcome.ambiguous ? decode(questionTurn, outcome.value) : undefined
 
 export const decodeCompletion = (text: string | undefined) => snapshotObject(parseJson(text))?.input
 

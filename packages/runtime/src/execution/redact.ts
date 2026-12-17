@@ -360,6 +360,7 @@ export const mapStrings = <A>(
   value: A,
   map: (text: string) => string,
   mapKey: (key: string) => string = (key) => key,
+  onCollision?: () => void,
 ): A => {
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
     if (typeof item === "string") {
@@ -369,13 +370,29 @@ export const mapStrings = <A>(
       return item
     }
     ancestors.add(item)
-    const copy = Array.isArray(item)
-      ? item.map((member) => walk(member, ancestors))
-      : Object.fromEntries(Object.entries(item).map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
+    let copy: object
+    if (Array.isArray(item)) {
+      copy = item.map((member) => walk(member, ancestors))
+    } else {
+      const entries = Object.entries(item)
+      copy = Object.fromEntries(entries.map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
+      if (onCollision && Object.keys(copy).length !== entries.length) {
+        onCollision()
+      }
+    }
     ancestors.delete(item)
     return copy
   }
   return walk(value, new Set()) as A
+}
+
+export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undefined => {
+  const redact = redactor(secrets)
+  let collision = false
+  const screened = mapStrings(value, redact, redact, () => {
+    collision = true
+  })
+  return collision ? undefined : screened
 }
 
 // M4-5 fix rounds 1 to 3, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
+import { screenJson } from "#runtime/execution/redact.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import {
@@ -70,6 +71,54 @@ describe("interactive invocation results", () => {
     expect(JSON.stringify(decodeCompletion(text))).toBe(text)
     const response = decodeResponse({ status: "completed", result })
     expect(JSON.stringify(response?.result)).toBe(text)
+  })
+
+  it("screens nested keys and values and rejects collisions within the same object", () => {
+    const secrets = new Set(["first-secret", "second-secret"])
+    const result = JSON.parse('{"__proto__":[{"first-secret":"second-secret"},{"second-secret":2}]}')
+    expect(JSON.stringify(screenJson(result, secrets))).toBe(
+      '{"__proto__":[{"[redacted]":"[redacted]"},{"[redacted]":2}]}',
+    )
+    for (const key of ["second-secret", "[redacted]"]) {
+      expect(screenJson({ nested: [{ "first-secret": 1, [key]: 2 }] }, secrets)).toBeUndefined()
+    }
+  })
+
+  it.effect("rejects a question if initial stop-tool redaction would overwrite a result key", () => {
+    const result = { "first-secret": 1, "[redacted]": 2 }
+    const { setup } = interactiveSetup([calls("ask_caller", { questions, result })])
+    const layer = makeLayer(setup, { defaults: { secrets: new Set(["first-secret"]) } })
+    return Effect.gen(function* () {
+      const supervisor = yield* ThreadSupervisor
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* supervisor.send(id, "Plan the upgrade")
+      expect(outcome).toMatchObject({
+        reason: "stop_tool",
+        stopTool: { status: "success", value: { questions, result: { "[redacted]": 2 } } },
+      })
+      expect(decodeQuestion(outcome?.stopTool)).toBeUndefined()
+    }).pipe(Effect.scoped, Effect.provide([layer, PlatformLive]))
+  })
+
+  it.effect("keeps the first stop outcome but rejects two question batches in one step", () => {
+    const first = { questions: [questions[0]] }
+    const second = { questions: [questions[1]] }
+    const { setup } = interactiveSetup([
+      {
+        toolCalls: [
+          { name: "ask_caller", arguments: first },
+          { name: "ask_caller", arguments: second },
+        ],
+      },
+    ])
+    const layer = makeLayer(setup)
+    return Effect.gen(function* () {
+      const supervisor = yield* ThreadSupervisor
+      const { id } = yield* createThread("assistant")
+      const { outcome } = yield* supervisor.send(id, "Plan the upgrade")
+      expect(outcome).toMatchObject({ reason: "stop_tool", stopTool: { status: "success", value: first } })
+      expect(decodeQuestion(outcome?.stopTool)).toBeUndefined()
+    }).pipe(Effect.scoped, Effect.provide([layer, PlatformLive]))
   })
 
   it("decodes a final object and rejects malformed JSON, non-objects and unsafe integers", () => {
