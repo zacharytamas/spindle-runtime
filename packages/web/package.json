@@ -14,13 +14,15 @@
     "verify:examples": "node ./scripts/verify-examples.mjs",
     "verify:deploy": "wrangler deploy --dry-run --env '' && wrangler deploy --dry-run --env production && wrangler deploy --dry-run --config wrangler.www.jsonc",
     "smoke": "node ./scripts/smoke.mjs",
-    "benchmark": "node ./scripts/benchmark-runtime.mjs"
+    "benchmark": "node ./scripts/benchmark-runtime.mjs",
+    "measure:mcp": "node ./scripts/measure-mcp-overhead.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.3",
     "astro": "7.5.2"
   },
   "devDependencies": {
+    "js-tiktoken": "1.0.21",
     "typescript": "5.9.3",
     "wrangler": "4.173.1"
   }

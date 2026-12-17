@@ -90,6 +90,7 @@ export default defineConfig({
             { slug: "guides/code-execution" },
             { slug: "guides/provider-routing" },
             { slug: "guides/coding-agents-and-mcp" },
+            { slug: "guides/mcp-token-accounting" },
             { slug: "guides/http-and-websocket-server" },
             { slug: "guides/operations" },
             { slug: "guides/benchmarks" },

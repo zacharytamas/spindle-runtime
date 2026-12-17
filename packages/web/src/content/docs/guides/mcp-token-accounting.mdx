@@ -1,0 +1,174 @@
+---
+title: MCP schema overhead and token accounting
+description: Measured MCP tools/list schema and tools/call response sizes at 1, 5, and 20 Spindle aliases with reproducible js-tiktoken accounting, client loading tradeoffs, parent versus specialist billing, and CLI alternatives.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+
+This page reports measured UTF-8 byte sizes and `js-tiktoken` token counts for the public MCP `tools/list` schemas and `tools/call` responses emitted by `spindle mcp`, alongside `spindle invoke` stdout. All numbers come from an offline deterministic fixture run against the compiled Spindle CLI with zero paid model requests.
+
+## Tokenizer and measurement scope
+
+Every token count in the tables below uses `js-tiktoken@1.0.21` over exact JSON strings serialized from `spindle mcp` stdio lines, provider request bodies captured by a local loopback stub, and `spindle invoke` stdout.
+
+| Property          | Measured configuration                       |
+| ----------------- | -------------------------------------------- |
+| Tokenizer package | `js-tiktoken@1.0.21`                         |
+| BPE encodings     | `o200k_base` and `cl100k_base`               |
+| Node.js           | `v26.15.0`                                   |
+| Spindle build     | `spindle v0.2.0 (spec 0.2.0, platform node)` |
+| Provider fixture  | Local `127.0.0.1` OpenAI-compatible SSE stub |
+
+`o200k_base` matches the OpenAI GPT-4o, GPT-4.1, and o-series BPE vocabulary, and `cl100k_base` provides an older OpenAI baseline. Anthropic Claude models use a proprietary tokenizer with no local offline tokenizer package, and Gemini models use SentencePiece, so exact provider prompt counts for those models come from provider token-counting endpoints or response `usage` fields rather than `js-tiktoken`.
+
+## Public MCP schema sizes at 1, 5, and 20 aliases
+
+Each profile uses a 71-byte or 72-byte tool description in `config.toml` and declares host-only `workspace` and `config` bindings via `config_id`. Spindle projects only `requiredSchema.shape.input` into `inputSchema`, so `workspace` and `config` never appear in `tools/list` or `spindle tools describe <alias> --json`.
+
+| Alias profile | Description | `inputSchema` bytes | `inputSchema` `o200k_base` / `cl100k_base` | Full tool JSON bytes | Full tool `o200k_base` / `cl100k_base` |
+| --- | --- | --- | --- | --- | --- |
+| `message` | `{ message: string }` with `\S` pattern | `128` | `29` / `28` | `252` | `53` / `52` |
+| `structured_compact` | Two required strings (`package`, `question`) with descriptions | `262` | `57` / `55` | `398` | `84` / `81` |
+| `structured_rich` | Five top-level keys, enum, bounded string array, and nested nullable object | `1,005` | `208` / `204` | `1,138` | `235` / `230` |
+
+Scaling the catalog across `1`, `5`, and `20` aliases adds one full `{ name, description, inputSchema }` object per registration. Because `spindle mcp` serves `tools/list` by spawning an isolated `describe` worker per alias with a concurrency cap of `4`, larger catalogs increase both schema bytes and discovery latency.
+
+| Profile | Aliases | `result.tools` bytes | `result.tools` `o200k_base` | `result.tools` `cl100k_base` | Bytes per `o200k_base` token | JSON-RPC line bytes | JSON-RPC `o200k_base` / `cl100k_base` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `message` | `1` | `254` | `55` | `54` | `4.62` | `298` | `71` / `69` |
+| `message` | `5` | `1,266` | `267` | `262` | `4.74` | `1,310` | `283` / `277` |
+| `message` | `20` | `5,061` | `1,062` | `1,042` | `4.77` | `5,105` | `1,078` / `1,057` |
+| `structured_compact` | `1` | `400` | `86` | `83` | `4.65` | `444` | `102` / `98` |
+| `structured_compact` | `5` | `1,996` | `422` | `407` | `4.73` | `2,040` | `438` / `422` |
+| `structured_compact` | `20` | `7,981` | `1,682` | `1,622` | `4.74` | `8,025` | `1,698` / `1,637` |
+| `structured_rich` | `1` | `1,140` | `237` | `232` | `4.81` | `1,184` | `253` / `247` |
+| `structured_rich` | `5` | `5,696` | `1,177` | `1,152` | `4.84` | `5,740` | `1,193` / `1,167` |
+| `structured_rich` | `20` | `22,781` | `4,702` | `4,602` | `4.84` | `22,825` | `4,718` / `4,617` |
+
+## MCP response sizes for message and structured calls
+
+`spindle mcp` returns every `tools/call` outcome as a single text content block `{ content: [{ type: "text", text }] }`, adding `isError: true` on failure. Input mode changes the arguments you send, not the MCP response wrapper.
+
+| Call case | Request args bytes (`o200k_base`) | MCP `result` bytes | MCP `result` `o200k_base` / `cl100k_base` | Reply text bytes | Reply text `o200k_base` / `cl100k_base` |
+| --- | --- | --- | --- | --- | --- |
+| `message` short reply | `50` (`13`) | `129` | `34` / `33` | `90` | `22` / `22` |
+| `structured` short reply | `70` (`17`) | `129` | `34` / `33` | `90` | `22` / `22` |
+| `structured` verified brief (`session`) | `70` (`17`) | `769` | `204` / `205` | `699` | `169` / `170` |
+| `message` `invalid_input` | `48` (`12`) | `109` | `28` / `27` | `55` | `11` / `11` |
+| `structured` `invalid_input` | `35` (`9`) | `101` | `26` / `25` | `45` | `9` / `9` |
+
+When the model returns the same short answer, `message` and `structured` calls produce byte-identical MCP `result` JSON. Invalid arguments fail before any provider call and return a screened message that never echoes unknown keys or caller values.
+
+## Client-dependent loading and prompt wrappers
+
+Raw `tools/list` JSON token counts measure the baseline schema payload that `spindle mcp` emits, not the exact token bill charged by your coding agent's model provider. Each MCP host client transforms that list before sending a request:
+
+- **Provider schema translation.** Clients rewrite MCP tool objects into provider tool formats such as OpenAI function definitions or Anthropic `tools` entries using `input_schema`, prefix tool names with server identifiers, and wrap tool results in assistant or tool-role messages.
+- **Eager catalog loading.** Clients that attach every MCP tool definition on turn `1` charge the translated schema tokens on turn `1` and re-send them on later turns unless provider prompt caching hits on the stable prefix.
+- **Deferred or searched tool loading.** Clients that index MCP tools behind a tool-search step send only compact stubs or names initially and load full `inputSchema` objects only when the model requests a specific tool.
+
+Because loading policy lives in the client, Spindle cannot force deferred loading over stdio. Keep your registered catalog small when connecting to clients that load every tool eagerly.
+
+## Parent context versus specialist context and billing
+
+To measure parent context isolation separately from specialist work, the fixture invokes a two-step `completion = "session"` specialist (`structured_brief`) that reads a `20,334`-byte synthetic `.d.ts` declaration in step 1 and calls `state.stopSession({ result })` with a `699`-byte brief in step 2.
+
+| Payload | UTF-8 bytes | `o200k_base` tokens | `cl100k_base` tokens | Bytes per `o200k_base` token |
+| --- | --- | --- | --- | --- |
+| Synthetic `.d.ts` read inside specialist | `20,334` | `4,719` | `4,711` | `4.31` |
+| Specialist HTTP request step 1 | `749` | `161` | `156` | `4.65` |
+| Specialist HTTP request step 2 | `22,092` | `5,595` | `5,580` | `3.95` |
+| Specialist total HTTP input (step 1 plus step 2) | `22,841` | `5,756` | `5,736` | `3.97` |
+| Brief returned to parent (`tools/call` text) | `699` | `169` | `170` | `4.14` |
+
+### Why bytes do not equal token savings
+
+Two effects make raw UTF-8 byte comparisons misleading as a measure of token savings:
+
+- **Byte density varies by format.** Across these measurements, `o200k_base` density spans `3.40` bytes per token for a small JSON-RPC reply envelope (`163` bytes and `48` tokens), `3.95` bytes per token for the step 2 provider JSON request, `4.14` bytes per token for the markdown brief, `4.31` bytes per token for TypeScript declarations, and `4.84` bytes per token for `structured_rich` JSON Schemas. Dividing UTF-8 bytes by `4` overstates `20` `structured_rich` schemas (`5,695` estimated versus `4,702` measured) and understates step 2 provider JSON (`5,523` estimated versus `5,595` measured).
+- **Parent savings do not erase specialist tokens.** In the table above, returning `699` bytes instead of `20,334` bytes keeps `4,550` `o200k_base` tokens out of the parent thread on that turn. Meanwhile, the specialist still sent `5,756` `o200k_base` input tokens across its own two provider requests. On a single-turn task where the parent exits immediately, total tokens across both contexts are higher than reading the declaration inline. Delegation saves total tokens or spend only when the parent continues for additional turns that would re-send raw reads in full history, or when the specialist runs on a cheaper model than the parent.
+
+### Separate billing and ephemeral history
+
+Parent turns bill through your coding agent's model account or subscription. Specialist turns inside `spindle mcp` and `spindle invoke` bill separately through the API key or `[providers.*]` route configured for the registered agent's `defineModel`.
+
+Both `spindle mcp` and `spindle invoke` execute each call in a fresh `:memory:` SQLite database and discard it when the worker exits. `spindle mcp` returns only the final result text block and does not write specialist `model_calls` rows to disk. To inspect exact specialist `prompt_tokens`, `completion_tokens`, and calculated `cost_usd`, run the same agent with `spindle run --db <file>` and query the `model_calls` table, or check your provider's usage dashboard.
+
+## Limiting registrations and CLI alternatives
+
+If your global `~/.config/spindle/config.toml` registers many agents, pass `SPINDLE_CONFIG` in the MCP server's `env` block to expose only the aliases a repository needs. Because `SPINDLE_CONFIG` replaces the default `config.toml` rather than merging with it, include any required `[providers.*]` and `[[routes]]` sections in that subset file.
+
+```json
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": ["mcp", "--workspace", "/work/tutorial"],
+      "env": {
+        "SPINDLE_CONFIG": "/work/tutorial/.spindle/mcp-subset.toml"
+      }
+    }
+  }
+}
+```
+
+Three habits keep schema payloads small across any client:
+
+- **Keep descriptions to one sentence.** Every character in `description` and Zod `.describe(...)` repeats for each registered alias in `tools/list`.
+- **Move repository constants to `agents.toml`.** Bind static settings through `config_id` instead of adding optional fields to `requiredSchema.shape.input`.
+- **Split unrelated agents across subset configs.** Expose `1` to `5` relevant aliases per workspace instead of loading `20` or more global aliases at once.
+
+### When to choose `spindle invoke` over `spindle mcp`
+
+For specialists called occasionally, invoking `spindle invoke` from a shell tool or Agent Skill avoids registering any upfront MCP schema. The tradeoff is per-call process startup overhead and deferred input validation at execution time rather than schema discovery up front.
+
+| Interface | Upfront MCP schema tokens (`o200k_base`) | Verified brief payload bytes | Brief `o200k_base` / `cl100k_base` | Discovery and cold-start tradeoff |
+| --- | --- | --- | --- | --- |
+| `spindle mcp` (`tools/call`) | Depends on catalog (`55` to `4,702` measured) | `769` (`result` JSON) | `204` / `205` | Client sees schema up front. Workers spawn per call behind `4` server slots. |
+| `spindle invoke` (plain stdout) | `0` | `699` | `169` / `170` | Needs shell access. Pays Node or Bun CLI cold start per call. |
+| `spindle invoke --json` | `0` | `751` | `200` / `202` | Needs shell access. Adds `{ "ok": true, "text": "..." }` envelope. |
+
+## Reproduce these measurements locally
+
+The measurement script lives at `packages/web/scripts/measure-mcp-overhead.mjs` and runs offline against synthetic fixtures and a local loopback stub provider.
+
+```sh
+# From the repository root:
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter spindle-web measure:mcp
+```
+
+<Aside type="caution" title="Limitations of these numbers">
+
+- Synthetic fixtures. Real agent descriptions, nested Zod schemas, and real package declarations vary in length and token density.
+- OpenAI BPE encodings only. `js-tiktoken` measures `o200k_base` and `cl100k_base`. Anthropic and Gemini tokenizers count JSON and code differently.
+- Wire payloads exclude client wrappers. Actual prompt tokens depend on how Codex, Claude Code, or another host formats tool schemas, caches prefixes, and wraps tool outputs.
+- No live provider telemetry. Network latency, retries, reasoning tokens, and prompt-cache hit discounts require measuring real runs against `spindle run --db <file>`.
+
+</Aside>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Expose agents via CLI and MCP"
+    description="Register agent aliases in config.toml, validate structured inputs, and connect Codex or Claude Code."
+    href="/guides/coding-agents-and-mcp/"
+  />
+  <LinkCard
+    title="Runtime benchmarks"
+    description="Measured Node and Bun startup timings, server memory, long-history scaling, and thread concurrency."
+    href="/guides/benchmarks/"
+  />
+  <LinkCard
+    title="Configure models and providers"
+    description="Understand model_calls usage rows, cost precedence, and provider pricing configuration."
+    href="/guides/models-and-providers/"
+  />
+  <LinkCard
+    title="Configuration files"
+    description="Exact TOML schemas and discovery order for config.toml, agents.toml, and SPINDLE_CONFIG."
+    href="/reference/configuration/"
+  />
+</CardGrid>

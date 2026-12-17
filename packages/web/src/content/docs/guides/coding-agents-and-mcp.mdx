@@ -74,6 +74,8 @@ export default definePrompt({
 
 Spindle enforces a conservative schema subset under `requiredSchema.shape.input`: strict objects (`z.strictObject`), arrays, strings, booleans, finite numbers, string enums, `.optional()`, and `.nullable()`. Open objects, `.default()`, `.transform()`, `z.record`, `z.unknown`, and recursive types fail `tools describe` with `invalid_config`.
 
+Host bindings (`workspace` and `config`) stay excluded from `inputSchema`, while every field and `.describe()` string under `requiredSchema.shape.input` adds to the schema payload returned by `tools/list`. See [MCP schema overhead and token accounting](/guides/mcp-token-accounting/) for measured byte and `js-tiktoken` token counts at `1`, `5`, and `20` aliases, client loading behavior, parent versus specialist billing, and `spindle invoke` tradeoffs.
+
 <Aside type="caution" title="Every structured field can reach the model">
   When invoked in `structured` mode, Spindle serializes the validated input object as compact JSON (up to 1 MiB) and
   delivers it as the user message. Keep passwords, API tokens, and private credentials out of tool inputs.
