@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # down.sh <run-id>
-# Stops only the processes this run started (by recorded pid, confirmed by the run path in their arguments), then
-# deletes state/ (database, encryption key, API key). evidence/ stays.
+# Stops the processes this run recorded, only while they still have this run's folder in their arguments and their
+# recorded start time, then deletes state/ (databases, keys, record). evidence/ stays. The id is spent afterward.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-id=${1:-}
-run=$(run_dir "$id")
-[[ -d $run ]] || die "no run at $run"
+run=$(run_dir "${1:-}")
+[[ -f $run/.verify-spindle ]] || die "$run is not a verify-spindle run"
 
 for name in serve endpoint; do
-  file="$run/state/$name.pid"
-  [[ -f $file ]] || continue
-  pid=$(cat "$file")
-  if grep -qF "$run" <<<"$(ps -o command= -p "$pid" 2>/dev/null)"; then
+  has "$run" "$name.pid" || continue
+  pid=$(get "$run" "$name.pid")
+  if owned "$run" "$name"; then
     kill "$pid"
     for _ in $(seq 1 50); do
       kill -0 "$pid" 2>/dev/null || break

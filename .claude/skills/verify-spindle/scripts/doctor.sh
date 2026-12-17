@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # doctor.sh [run-id]
-# Read-only. Without a run id, checks the build the CLI journeys use. With one, also checks that run's server: both
-# processes are ours and alive, the port belongs to our serve pid, and the API key authenticates.
+# Read-only. Without a run id: the build exists, is newer than every source file, and runs. With one: the run is live,
+# was launched from the current build, its processes are ours, and (serve mode) the port is our server's and the API
+# key authenticates. Exits 1 at the first FAIL.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -14,28 +15,28 @@ fail() {
 [[ -x $CLI ]] || fail "no build at $CLI (pnpm install && pnpm build)"
 stale=$(find "$REPO/packages/runtime/src" -name '*.ts' -newer "$CLI" -print -quit)
 [[ -z $stale ]] || fail "dist older than $stale (pnpm build)"
-ok "build $(node "$CLI" --version) at $CLI, newer than every src file"
-[[ $(git -C "$REPO" rev-parse --show-toplevel) == "$REPO" ]] || fail "helpers resolved repo $REPO, not a git root"
-ok "checkout $REPO at $(git -C "$REPO" rev-parse --short HEAD)"
+version=$(node "$CLI" --version 2>&1) || fail "spindle --version failed: $version"
+ok "$version at $CLI, build $(build_stamp)"
 
 [[ -n ${1:-} ]] || exit 0
 run=$(run_dir "$1")
-[[ -f $run/state/env ]] || fail "no live state at $run (never launched, or already torn down)"
-# shellcheck disable=SC1091
-source "$run/state/env"
+[[ -f $run/.verify-spindle && -d $run/state ]] || fail "no live run at $run (never launched, or torn down)"
+mode=$(get "$run" mode)
+[[ $(get "$run" build) == "$(build_stamp)" ]] ||
+  fail "run was launched from build $(get "$run" build); current is $(build_stamp). Launch a new run."
+ok "run $1 ($mode) launched from the current build"
+[[ $mode == cli ]] && exit 0
 
-for name in serve endpoint; do
-  pid=$(cat "$run/state/$name.pid")
-  grep -qF "$run" <<<"$(ps -o command= -p "$pid" 2>/dev/null)" || fail "$name pid $pid is not running with this run's paths"
-  ok "$name pid $pid alive"
-done
+owned "$run" endpoint || fail "scripted model endpoint is not running as this run's process"
+ok "model endpoint $(get "$run" model-url) pid $(get "$run" endpoint.pid), script $(get "$run" model-script)"
+[[ $mode == model ]] && exit 0
 
-port=${SERVE_URL##*:}
-lsof -nP -a -p "$(cat "$run/state/serve.pid")" -iTCP:"$port" -sTCP:LISTEN >/dev/null || fail "port $port is not held by our serve pid"
-ok "port $port held by our serve pid"
-
-code=$(curl -s -o /dev/null -w '%{http_code}' "$SERVE_URL/agents")
+owned "$run" serve || fail "spindle serve is not running as this run's process"
+url=$(get "$run" serve-url)
+lsof -nP -a -p "$(get "$run" serve.pid)" -iTCP:"${url##*:}" -sTCP:LISTEN >/dev/null || fail "${url##*:} is not our server's port"
+ok "serve pid $(get "$run" serve.pid) holds $url"
+code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/agents" || true)
 [[ $code == 401 ]] || fail "unauthenticated GET /agents answered $code, expected 401"
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$run/state/api-key")" "$SERVE_URL/agents")
+code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(get "$run" api-key)" "$url/agents" || true)
 [[ $code == 200 ]] || fail "authenticated GET /agents answered $code, expected 200"
-ok "API key authenticates at $SERVE_URL (model endpoint $MODEL_URL, script $MODEL_SCRIPT)"
+ok "API key authenticates"

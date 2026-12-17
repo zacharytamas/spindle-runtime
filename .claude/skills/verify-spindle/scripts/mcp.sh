@@ -8,9 +8,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 [[ $# -eq 5 ]] || die "usage: mcp.sh <run-id> <label> <workspace> <tool> <arguments-json>"
-run=$(run_dir "$1")
+run=$(require_run "$1")
 label=$2 workspace=$3 tool=$4 arguments=$5
-load_run "$run"
+run_env "$run"
 
 transcript="$run/evidence/$label.jsonl"
 out="$run/state/$label.out"
