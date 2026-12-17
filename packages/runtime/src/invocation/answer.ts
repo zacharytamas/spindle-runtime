@@ -36,9 +36,12 @@ const deliver = Effect.fnUntraced(function* (
   )
   const current = yield* session.rounds.get(round.id).pipe(Effect.catchTag("RoundRefused", Effect.succeed))
   if (current instanceof RoundRefused) {
-    return refusal(current)
+    return current.reason === "expired" ? refusal(current) : failure("failed")
   }
   if (current.state === "waiting") {
+    if (!(yield* currentTarget(host, session, current.root, current.binding))) {
+      return failure("invalid_config")
+    }
     return Exit.isSuccess(exit) && "ok" in exit.value ? exit.value : failure("failed")
   }
   if (current.owner.worker !== owner.worker) {

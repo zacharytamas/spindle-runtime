@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { defineHook, defineTool } from "@standardagents/spec"
+import { defineAgent, defineHook, defineTool } from "@standardagents/spec"
 import { Duration, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
@@ -295,9 +295,10 @@ describe("answer an interactive invocation", () => {
 
   it.effect("checks the live agent and question binding before sending", () =>
     Effect.gen(function* () {
-      for (const change of ["binding", "alias", "during load"]) {
+      for (const change of ["binding", "alias", "during load", "before admission"]) {
         const { setup, provider } = interactiveSetup([calls("ask_caller", { questions: both })])
-        const definitions = project(setup)
+        const other = defineAgent({ name: "other", sideA: { prompt: "assistant" }, sideB: { human: true } })
+        const definitions = project({ ...setup, agents: [other] })
         const plain = yield* hostFor(definitions)
         const token = yield* begin(plain)
         if (change === "binding") {
@@ -306,6 +307,13 @@ describe("answer an interactive invocation", () => {
           const tool = plain.tools.get(plain.alias)
           expect.assert(tool)
           plain.tools.set(plain.alias, { ...tool, agent: "other" })
+        } else if (change === "before admission") {
+          const file = yield* sessionFile(plain)
+          expect.assert(file)
+          yield* raw(file, (sql) =>
+            sql.unsafe(`CREATE TRIGGER replace_agent AFTER INSERT ON holders
+              BEGIN UPDATE threads SET agent_id = 'other'; END`),
+          )
         }
         const { host, loads } = recordLoads(
           plain,
@@ -325,6 +333,32 @@ describe("answer an interactive invocation", () => {
         expect(loads(), change).toBe(change === "alias" ? 0 : 1)
         expect(provider.requests).toHaveLength(1)
         expect((yield* stored(plain)).rounds.map(({ state }) => state)).toEqual(["waiting"])
+      }
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
+  it.effect("reports a failed turn if root deletion starts or sender cleanup fails after delivery", () =>
+    Effect.gen(function* () {
+      const faults = [
+        "AFTER DELETE ON holders BEGIN UPDATE threads SET deleting_at = 1; END",
+        "BEFORE DELETE ON waiting_senders BEGIN SELECT RAISE(ABORT, 'cannot release'); END",
+      ]
+      for (const fault of faults) {
+        const { setup, provider } = interactiveSetup([
+          calls("ask_caller", { questions: both }),
+          calls("finish", { result: { done: true } }),
+        ])
+        const host = yield* hostFor(project(setup))
+        const request = { continuation: yield* begin(host), answers: [target, compat] }
+        const file = yield* sessionFile(host)
+        expect.assert(file)
+        yield* raw(file, (sql) => sql.unsafe(`CREATE TRIGGER fault ${fault}`))
+        expect(yield* answerInteractive(host, request), fault).toMatchObject({ ok: false, code: "failed" })
+        expect((yield* answerInteractive(host, request)).ok).toBe(false)
+        const { rounds, answers } = yield* stored(host)
+        expect(rounds).toMatchObject([{ state: "accepted", response: null }])
+        expect(answers.map(({ content }) => content)).toEqual([input.message, delivered])
+        expect(provider.requests).toHaveLength(2)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
