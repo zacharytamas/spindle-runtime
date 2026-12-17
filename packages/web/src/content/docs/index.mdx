@@ -1,10 +1,10 @@
 ---
-title: Self-hosted TypeScript runtime for durable AI agents
-description: Run Standard Agent Specification 0.2.0 agents on your own Node or Bun host with SQLite durability, offline scripted testing, MCP, and HTTP/WebSocket streaming.
+title: Self-hosted TypeScript runtime for durable agents and reusable specialists
+description: Self-hosted TypeScript runtime for Standard Agent Specification 0.2.0 on Node and Bun. Build durable SQLite application agents or reusable specialists for Codex and Claude Code with offline --script tests, MCP, and HTTP/WebSocket serving.
 template: splash
 hero:
-  title: Self-hosted TypeScript runtime for durable AI agents.
-  tagline: Write your prompts and tools. Spindle calls the model, runs the tools, and saves each conversation in SQLite. Test offline, connect over MCP, or serve your agents over HTTP and WebSocket.
+  title: Self-hosted TypeScript runtime for durable agents and specialists.
+  tagline: Build durable TypeScript application agents or reusable specialists for Codex and Claude Code. Write prompts and tools once, enforce checks in code, test offline with --script, and run the same project over CLI, MCP, or HTTP and WebSocket.
 ---
 
 import { Card, CardGrid, LinkButton, LinkCard } from "@astrojs/starlight/components"
@@ -14,30 +14,28 @@ import { SPEC_VERSION } from "#web/facts.ts"
 
 <div class="sp-section">
   <div class="sp-section-header">
-    <span class="sp-eyebrow">What Spindle is</span>
-    <h2>What does Spindle handle?</h2>
-    <p>Spindle replaces the code you would write around a model SDK to run tool loops, persist messages, and recover interrupted runs. Your agent definitions follow <a href="/concepts/standard-agents/">Standard Agent Specification {SPEC_VERSION}</a>.</p>
+    <span class="sp-eyebrow">Two workloads</span>
+    <h2>Built for reusable specialists and durable application agents</h2>
+    <p>One <code>agents/</code> directory written against <a href="/concepts/standard-agents/">Standard Agent Specification {SPEC_VERSION}</a> serves both coding-agent delegation and self-hosted application backends. Keep tool loops, persistence, and verification out of ad-hoc wrapper code.</p>
   </div>
 
   <div class="sp-split-grid">
     <div class="sp-panel">
-      <h3>What Spindle provides</h3>
+      <h3>Reusable specialists for Codex and Claude Code</h3>
       <ul>
-        <li>Multi-step tool loops, Zod argument validation, turn limits, and stop-tool contracts</li>
-        <li>Single-writer SQLite persistence for messages, KV state, chunked files, and model cost records</li>
-        <li>Crash recovery that settles lost executions without re-running unrecorded tool side effects</li>
-        <li>AES-256-GCM sealing for <code>thread_env</code>, outbound secret redaction, and QuickJS script sandboxing</li>
-        <li>Offline deterministic <code>--script</code> replay, provider retries and fallbacks, MCP stdio, and HTTP/WebSocket serving</li>
+        <li>Keep raw declaration reads out of your main session. In recorded Package API Expert evals, 117,885 bytes of <code>.d.ts</code> output stayed inside specialist threads and returned 5,602 bytes of verified briefs (a 21x reduction).</li>
+        <li>Enforce verification in TypeScript instead of advisory prompt text. <code>verify_snippet</code> runs strict <code>{"tsc --noEmit"}</code> without explicit <code>any</code> or <code>@ts-*</code> suppressions, and <code>answer_api_question</code> rejects unverified hashes or missing <code>file:line</code> citations.</li>
+        <li>Route exploration loops to a smaller model and test them offline. Ergonomic tools and <code>maxSteps: 16</code> moved <code>claude-haiku-4-5-20251001</code> from 0/5 to 5/5 ($0.035 per lookup, 2.5x cheaper than <code>claude-sonnet-4-6</code>), with <code>{"--script"}</code> replay for happy paths and rejection gates.</li>
+        <li>Reuse one project across Codex (<code>spindle mcp</code>), Claude Code (<code>spindle mcp</code> or <code>SKILL.md</code> with <code>scripts/ask.mjs</code>), shell runs (<code>spindle invoke</code>), and HTTP (<code>spindle serve</code>), with per-repo <code>agents.toml</code> settings and thin prompt overlays such as <code>effect_v4_expert</code>.</li>
       </ul>
     </div>
     <div class="sp-panel">
-      <h3>What you still own</h3>
+      <h3>Durable TypeScript application agents</h3>
       <ul>
-        <li>Your TypeScript domain functions, Zod schemas, prompts, and evaluation suites</li>
-        <li>Your model provider accounts, API keys, gateways, and upstream token spend</li>
-        <li>Your primary application database, end-user authentication, and tenant authorization</li>
-        <li>Single-host deployment, TLS termination at a reverse proxy, and SQLite backups</li>
-        <li>Agent definitions written against <code>@standardagents/spec</code>, with Spindle-specific imports and limits documented upfront</li>
+        <li>Replace hand-written model SDK loops with multi-step tool execution, Zod argument validation, turn limits, <code>stopTool</code> contracts, and provider retries and fallbacks.</li>
+        <li>Persist messages, key-value state, chunked thread files, scheduled effects, and <code>model_calls</code> cost records in one local SQLite database with single-writer thread ownership.</li>
+        <li>Recover crashed runs by settling unrecorded open tool calls with <code>execution_lost</code> errors instead of re-running unknown tool side effects.</li>
+        <li>Seal <code>thread_env</code> with AES-256-GCM, redact classified secrets before model dispatch, isolate <code>state.runCode</code> scripts in QuickJS-NG WebAssembly isolates, and stream threads over HTTP and WebSocket.</li>
       </ul>
     </div>
   </div>
@@ -45,15 +43,34 @@ import { SPEC_VERSION } from "#web/facts.ts"
 
 <div class="sp-section">
   <div class="sp-section-header">
+    <span class="sp-eyebrow">Specialist fit</span>
+    <h2>When a coding agent benefits from a specialist</h2>
+    <p>Codex and Claude Code already provide instructions, skills, scripts, and direct MCP servers. Reserve a Spindle specialist for tasks that need isolated exploration, a code-enforced gate, or a cheaper model route, because delegation adds 14 to 19 seconds median latency on Haiku 4.5.</p>
+  </div>
+
+| Option | Context and model | Enforcement | Use it for |
+| --- | --- | --- | --- |
+| Native instructions (`AGENTS.md`, `CLAUDE.md`) | Main thread and frontier model | Advisory prose | Repo conventions, commands, and delegation triggers |
+| Skills (`SKILL.md`) | Main thread and frontier model | Advisory workflow | Playbooks and multi-step instructions loaded on demand |
+| Scripts (shell, Node, TypeScript CLIs) | Runs outside model context | Deterministic code | Fast checks, builds, schema dumps, and non-LLM transforms |
+| Direct MCP (tool or API server) | Tool results enter main thread | Server input and output schemas | Deterministic APIs, queries, and single-call data fetches |
+| Spindle specialist (`spindle mcp`, `spindle invoke`, `spindle run`) | Isolated thread and separate model route | Zod schemas, tool gates, and SQLite evals | Noisy exploration plus model judgment returning one verified brief |
+
+These options compose. Keep triggers in `AGENTS.md` or `SKILL.md`, run deterministic checks in scripts or direct MCP tools, and delegate multi-step synthesis to a registered specialist. Read [Instructions, skills, scripts, direct MCP, and Spindle](/evaluate/why-spindle/#instructions-skills-scripts-direct-mcp-and-spindle) or [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/).
+
+</div>
+
+<div class="sp-section">
+  <div class="sp-section-header">
     <span class="sp-eyebrow">Examples</span>
     <h2>End-to-end example projects</h2>
-    <p>Each example project includes offline <code>--script</code> fixtures checked by the docs verification script without paid model calls. Both tutorials also include SQLite graders and recorded live evaluation runs.</p>
+    <p>Each example project includes offline <code>{"--script"}</code> fixtures checked by the docs verification script without paid model calls. Both tutorials also include SQLite graders and recorded live evaluation runs.</p>
   </div>
 
   <CardGrid>
     <LinkCard
       title="Package API Expert (compiler-verified answers)"
-      description="Inspects installed node_modules .d.ts files and compiles snippets before answering. In recorded evals, tool ergonomics and maxSteps moved Haiku 4.5 from 0/5 to 5/5 ($0.035/lookup, 2.5x cheaper than Sonnet 4.6) while reducing 117,885 bytes of declarations to 5,602 bytes of verified briefs."
+      description="Inspects installed node_modules .d.ts files, runs strict tsc --noEmit via verify_snippet, and shares tools with a 20-line effect_v4_expert overlay. Recorded evals moved Haiku 4.5 from 0/5 to 5/5 ($0.035/lookup, 2.5x cheaper than Sonnet 4.6) while isolating 117,885 bytes of declarations into 5,602 bytes of verified briefs."
       href="/tutorials/package-api-expert/"
     />
     <LinkCard
@@ -86,32 +103,43 @@ import { SPEC_VERSION } from "#web/facts.ts"
     <p>Host tools, hooks, handlers, and custom endpoints run as trusted in-process TypeScript on Node or Bun. Validation and isolation apply at external edges across HTTP and WebSocket intake, outbound provider redaction, sealed SQLite <code>thread_env</code>, and QuickJS-NG WebAssembly workers for <code>state.runCode</code>.</p>
   </div>
 
-  <CardGrid>
-    <Card title="Two-sided threads" icon="puzzle">
-      Pair a prompt or deterministic handler on Side A with a human, prompt, or handler on Side B. Enforce
-      <code>stopTool</code>, <code>maxSteps</code>, and <code>maxSessionTurns</code>.
-    </Card>
-    <Card title="Single-host SQLite durability" icon="database">
-      Store messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local
-      SQLite database with single-writer thread ownership and crash recovery.
-    </Card>
-    <Card title="Multi-agent trees" icon="code-branch">
-      Spawn durable child threads with isolated histories, pass scoped secrets, wait with cycle detection, and cascade
-      termination across subtrees.
-    </Card>
-    <Card title="Redaction and QuickJS runCode" icon="padlock">
-      Seal <code>thread_env</code> with AES-256-GCM, redact classified secrets before model requests, and run untrusted
-      code inside pooled QuickJS-NG WebAssembly isolates with zero host globals. Host tools remain trusted in-process.
-    </Card>
-    <Card title="CLI, MCP, and Client API" icon="server">
-      Test loops deterministically with <code>--script</code>, expose registered agents to Codex and Claude Code via
-      <code>spindle mcp</code>, or serve WebSocket streams with <code>spindle serve</code>.
-    </Card>
-    <Card title="Clean-room conformance" icon="approve-check-circle">
-      Implemented from Standard Agent Specification {SPEC_VERSION} and <code>@standardagents/spec</code>, with every
-      spec and package difference tracked in <code>DIVERGENCES.md</code>.
-    </Card>
-  </CardGrid>
+<CardGrid>
+  <Card title="Two-sided threads" icon="puzzle">
+    Pair a prompt or deterministic handler on Side A with a human, prompt, or handler on Side B. Enforce
+    <code>stopTool</code>, <code>maxSteps</code>, and <code>maxSessionTurns</code>.
+  </Card>
+  <Card title="Single-host SQLite durability" icon="database">
+    Store messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local SQLite
+    database with single-writer thread ownership and crash recovery.
+  </Card>
+  <Card title="Multi-agent trees" icon="code-branch">
+    Spawn durable child threads with isolated histories, pass scoped secrets, wait with cycle detection, and cascade
+    termination across subtrees.
+  </Card>
+  <Card title="Redaction and QuickJS runCode" icon="padlock">
+    Seal <code>thread_env</code> with AES-256-GCM, redact classified secrets before model requests, and run untrusted
+    code inside pooled QuickJS-NG WebAssembly isolates with zero host globals. Host tools remain trusted in-process.
+  </Card>
+  <Card title="CLI, MCP, and Client API" icon="server">
+    Test loops deterministically with <code>{"--script"}</code>, expose registered agents to Codex and Claude Code via
+    <code>spindle mcp</code>, or serve WebSocket streams with <code>spindle serve</code>.
+  </Card>
+  <Card title="Clean-room conformance" icon="approve-check-circle">
+    Implemented from Standard Agent Specification {SPEC_VERSION} and <code>@standardagents/spec</code>, with every spec
+    and package difference tracked in <code>DIVERGENCES.md</code>.
+  </Card>
+</CardGrid>
+
+  <div class="sp-panel" style="margin-top: 1.25rem;">
+    <h3>What you still own</h3>
+    <ul>
+      <li>Your TypeScript domain functions, Zod schemas, prompts, and evaluation suites</li>
+      <li>Your model provider accounts, API keys, gateways, and upstream token spend</li>
+      <li>Your primary application database, end-user authentication, and tenant authorization</li>
+      <li>Single-host deployment, TLS termination at a reverse proxy, and SQLite backups</li>
+      <li>Agent definitions written against <code>@standardagents/spec</code>, with Spindle-specific imports and limits documented upfront</li>
+    </ul>
+  </div>
 </div>
 
 <div class="sp-section">
@@ -124,7 +152,7 @@ import { SPEC_VERSION } from "#web/facts.ts"
   <CardGrid>
     <LinkCard
       title="Why Spindle and alternatives"
-      description="When Spindle fits, when another tool is better, and how it compares to direct SDKs, Vercel AI SDK, LangGraph.js, Mastra, OpenAI Agents SDK, and Temporal."
+      description="When a Codex or Claude Code specialist pays off, how Spindle compares to instructions, skills, scripts, and direct MCP, and how it compares to SDKs, frameworks, and Temporal."
       href="/evaluate/why-spindle/"
     />
     <LinkCard

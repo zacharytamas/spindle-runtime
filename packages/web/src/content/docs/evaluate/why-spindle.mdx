@@ -1,6 +1,6 @@
 ---
 title: Why Spindle and alternatives
-description: When Spindle fits your TypeScript agent workload, when another tool is better, and how it compares to direct SDKs, agent frameworks, durable workflow engines, and hosted platforms.
+description: When a Codex or Claude Code specialist pays off, how Spindle compares to instructions, skills, scripts, and direct MCP, and how it compares to SDKs, agent frameworks, durable workflow engines, and hosted platforms.
 ---
 
 import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
@@ -8,10 +8,11 @@ import { BUN_TESTED, LICENSE_NAME, NODE_MIN, RUNTIME_VERSION, SPEC_VERSION } fro
 
 Spindle is a self-hosted, {LICENSE_NAME}-licensed TypeScript runtime (<code>v{RUNTIME_VERSION}</code>) for [Standard Agent Specification {SPEC_VERSION}](https://standardagentspec.org/) running on Node {NODE_MIN}+ and Bun {BUN_TESTED}.
 
-Use these tradeoffs to decide whether Spindle fits your architecture or whether a lighter SDK, another agent framework, a distributed workflow engine, or a hosted platform is a better match.
+Use these tradeoffs for two decisions. Decide when a Codex or Claude Code workflow benefits from a reusable Spindle specialist instead of instructions, skills, scripts, or direct MCP tools. Decide whether Spindle fits your TypeScript application backend better than a model SDK, another framework, a distributed workflow engine, or a hosted service.
 
 ## When Spindle fits
 
+- You use Codex or Claude Code and want a reusable specialist that keeps noisy exploration out of your main session, enforces verification in TypeScript code, runs on a cheaper model route, and tests offline in CI. Register one project once and call it over `spindle mcp`, `spindle invoke`, or a `SKILL.md` wrapper.
 - You want durable TypeScript agents without running separate databases or message brokers. Spindle stores messages, key-value state, chunked thread files, scheduled effects, and model cost records in one local SQLite file.
 - You need deterministic offline testing in CI. Passing `--script` replays scripted model responses while still running your real Zod schemas, tools, hooks, and SQLite transactions without paid model calls.
 - You want one `agents/` directory to serve CLI runs (`spindle run`), coding-agent MCP tools (`spindle mcp` for Codex and Claude Code), and HTTP/WebSocket clients (`spindle serve`).
@@ -20,20 +21,76 @@ Use these tradeoffs to decide whether Spindle fits your architecture or whether 
 
 ## When to use something else
 
+- You only need rules, repeatable instructions, deterministic commands, or direct API tools inside Codex or Claude Code. Put conventions in `AGENTS.md` or `CLAUDE.md`, workflows in `SKILL.md`, deterministic checks in scripts, and single-call data fetches in a direct MCP server instead of paying 14 to 19 seconds median specialist latency and per-call model cost.
 - You need horizontally scaled multi-node serving on shared state. Spindle uses local SQLite with OS process-liveness locking (`server_lease` and PID checks), so multiple server instances cannot share one database file over a network filesystem.
 - You deploy exclusively to stateless serverless functions or edge workers. `spindle serve` is a stateful long-lived Node or Bun process backed by local disk SQLite.
 - Your team writes agent tools in Python or Go. Agent definitions under `agents/` must be TypeScript or JavaScript modules. Non-TypeScript services can call `spindle serve` over HTTP or WebSocket, but cannot author in-process tools in Python or Go.
-- You only need one-shot completions or streaming chat inside a web frontend. A direct provider SDK or Vercel AI SDK adds less operational surface when you do not need durable threads, background effects, or subagent trees.
+- You only need one-shot completions or streaming chat inside a web frontend. A direct provider SDK or Vercel AI SDK adds less operational overhead when you do not need durable threads, background effects, or subagent trees.
 - You need distributed multi-day workflow replay or automatic activity retries across worker crashes. Spindle's crash recovery settles unrecorded open tool calls as errors (`execution_lost`) instead of replaying workflow history across machines.
 - You need a visual studio UI, managed cloud hosting, or a commercial SLA. Spindle is pre-1.0 (`0.x`) open-source software maintained on GitHub with no hosted service or visual studio.
 
-## Alternatives
+## When a coding agent needs a specialist
+
+Codex and Claude Code work well out of the box for stable APIs and local edits. They struggle when an installed dependency shifted across major versions or belongs to an internal repository. In the [Package API Expert tutorial](/tutorials/package-api-expert/), `effect@4.2.1` replaces v3 `Context.Tag` with `Context.Service` and moves `@effect/platform` HTTP helpers under `effect/http` (`HttpClientRequest.get`), while `zod` v4 adds `z.treeifyError` where v3 code used `.format()`.
+
+Delegating that lookup to a reusable Spindle specialist pays off when four conditions apply together.
+
+- **Exploration bloats the main coding thread.** Reading raw `.d.ts` files inline pulls tens of kilobytes of declaration text into your main session and keeps that context attached to later turns. In the recorded five-case Package API Expert evaluation (`effect`, `zod`, `@standardagents/spec`), `package_api_expert` read `117,885` bytes of declaration search and read output inside isolated specialist threads and returned `5,602` bytes of verified briefs, a `21x` reduction.
+- **Correctness needs a code-enforced gate.** Prose instructions in `AGENTS.md` or `SKILL.md` cannot prevent a coding model from skipping a compile check or guessing a v3 symbol from memory. In `package_api_expert`, `verify_snippet` rejects `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, and explicit `any` via the TypeScript AST, runs strict `tsc --noEmit` on an isolated `.mts` file linked to `TARGET_REPO`'s `node_modules`, and records the snippet's SHA-256 hash in SQLite `kv` under `verified_hashes`. `answer_api_question` refuses to finish until that exact hash exists in `kv`, `packageVersion` matches the installed package, and every cited `file:line` exists on disk. Leaving `stopTool` unset with `stopOnResponse: false` lets the specialist inspect rejection diagnostics and fix its snippet in the same turn.
+- **A cheaper model can run the exploration loop.** Breadth-first `.d.ts` sorting with `/internal/` deprioritized, export-first search ranking, deterministic import extraction from the verified snippet, 100-to-150-line read windows in `read_declaration`, and `maxSteps: 16` moved `claude-haiku-4-5-20251001` from `0/5` to `5/5`. Across those five cases, Haiku 4.5 cost `$0.1729` total (`$0.035` per lookup) at `19.1s` p50 latency, making it `2.5x` cheaper and `1.7x` faster than `claude-sonnet-4-6` (`$0.4387` total, `32.3s` p50, `5/5`, `131,336` declaration bytes read to `7,746` bytes returned). Adding the two-file `effect_v4_expert` prompt overlay reusing `package_api_rules` and all five tools lifted Haiku 4.5 from `4/6` to `6/6` across two three-case `effect` trials (`$0.026` to `$0.032` per lookup, `14.2s` to `16.6s` p50), while `claude-sonnet-4-6` scored `3/3` in both trials with the unspecialized prompt.
+- **You want offline CI tests and cross-tool reuse.** Passing `--script` replays `scripts/effect-context-service.json` (4 steps) and `scripts/reject-unverified-then-fix.json` (self-correcting in 3 steps) without API keys, while `eval/run.mjs` grades `messages`, `kv`, and `model_calls` directly in SQLite. One project serves Codex (`spindle mcp`), Claude Code (`spindle mcp` or `SKILL.md` with `scripts/ask.mjs`), shell commands (`spindle invoke`), and HTTP clients (`spindle serve`), with per-repo `agents.toml` settings (`config_id`) and provider routing in `~/.config/spindle/config.toml`.
+
+<Aside type="note" title="Wrapper exit vs. spindle mcp">
+  The bundled `package_api_expert` example ends with `state.execution?.forceTurn("b")` in `answer_api_question.ts` so `scripts/ask.mjs` can read `answer.brief` from SQLite `kv`. When exposing the specialist over `spindle mcp` (`completion = "session"`), switch that call to `await state.stopSession({ result: brief })` as shown in Step 8 of [Build a package API expert](/tutorials/package-api-expert/).
+</Aside>
+
+### When to skip delegation
+
+Delegated specialist loops add latency and token spend. In the recorded Effect trials and five-case evaluation, Haiku 4.5 took `14` to `19` seconds median per lookup and cost `$0.026` to `$0.035` per call. Skip delegation when the main model already knows a stable API, when a deterministic script answers in milliseconds, or when a single line in `AGENTS.md` prevents the bug.
+
+## Instructions, skills, scripts, direct MCP, and Spindle
+
+Codex and Claude Code teams usually combine five tools. Choose the lightest layer that enforces the guarantee you actually need.
+
+| Option | Where work runs | Model routing | Verification gate | Offline tests and evals | Best fit |
+| --- | --- | --- | --- | --- | --- |
+| Native instructions (`AGENTS.md`, `CLAUDE.md`) | Main thread | Main coding model | Advisory text | Manual review | Always-on repo rules and commands |
+| Skills (`SKILL.md`) | Main thread on demand | Main coding model | Advisory workflow | Manual review | Repeatable playbooks and tool hints |
+| Scripts (shell, Node, TypeScript CLIs) | Child process outside model context | None | Deterministic exit code | Unit or CLI tests | Fixed checks, builds, and parsing |
+| Direct MCP (tool or API server) | Server process, results enter main thread | None (single call) | Server input and output schemas | Server integration tests | Deterministic APIs, DB reads, and search |
+| Spindle specialist (`spindle mcp`, `spindle invoke`, `spindle run`) | Isolated Spindle thread | Separate provider and model in `config.toml` | Zod schemas, tool gates, and turn limits | `--script` fixtures and SQLite graders | Multi-step judgment plus verification returning a brief |
+
+### Native instructions
+
+`AGENTS.md` and `CLAUDE.md` load into the main session at startup. They work well for repository layout, test commands, and short triggers telling the coding agent when to invoke a script or specialist. They scale poorly as API manuals or mandatory checklists, because long instruction files consume main-session tokens on every turn and remain advisory prose.
+
+### Skills
+
+`SKILL.md` files load workflows on demand instead of bloating every conversation. A skill works well for multi-step repository procedures or wrapping a command-line helper such as `scripts/ask.mjs`. Because a skill runs inside the parent session under the parent model, any file or tool output it prints still enters the main context window unless a script or specialist filters it first.
+
+### Scripts
+
+Shell, Node, and TypeScript scripts run deterministic logic outside the model and print compact output. Use a script whenever rules and parsing require zero LLM judgment, such as running `tsc --noEmit`, inspecting `package.json`, or dumping a schema. Scripts fail on open-ended tasks like Package API Expert because a fixed script cannot decide which `.d.ts` files to inspect, write a novel usage example, read compiler diagnostics, and fix its imports.
+
+### Direct MCP
+
+A direct MCP server exposes deterministic tools to Codex or Claude Code over stdio or HTTP. It works well for single-step calls such as querying a database, fetching an issue, or reading one endpoint. When a direct MCP server exposes raw search and file-slice tools (such as `.d.ts` search and 150-line reads), every intermediate result still enters the main coding thread and runs on the main frontier model.
+
+### Spindle specialists
+
+A Spindle specialist pairs tools, a prompt, turn limits, and optional model routing behind one registered tool alias. In `package_api_expert`, the specialist runs its declaration search and compiler retries on Haiku 4.5 inside an isolated thread and hands back one typechecked brief. Registered aliases in `~/.config/spindle/config.toml` can publish typed JSON Schemas with `input = "structured"` (derived from `requiredSchema.shape.input`), accept per-repository `agents.toml` settings via `config_id`, and run up to `4` concurrent worker slots under `spindle mcp`.
+
+### Combining layers
+
+These five layers work together in practice. Keep a short trigger in `AGENTS.md` or `SKILL.md` telling Codex or Claude Code when to stop guessing, run deterministic scripts for exact checks, call direct MCP tools for single-step lookups, and delegate noisy exploration plus verified synthesis to a registered Spindle specialist.
+
+## Runtime and framework alternatives
 
 Pick the smallest tool that matches your state, deployment, and team constraints.
 
 ### Direct provider SDKs
 
-A provider SDK such as [OpenAI’s](https://github.com/openai/openai-node) or [Anthropic’s](https://github.com/anthropics/anthropic-sdk-typescript) works well for a single model call, structured extraction, or a short tool loop. If your application already manages persistence and retries, you may need little else. Spindle is useful when you also need to coordinate concurrent messages, recover interrupted threads, or replay model responses in tests.
+A provider SDK such as [OpenAI's](https://github.com/openai/openai-node) or [Anthropic's](https://github.com/anthropics/anthropic-sdk-typescript) works well for a single model call, structured extraction, or a short tool loop. If your application already manages persistence and retries, you may need little else. Spindle is useful when you also need to coordinate concurrent messages, recover interrupted threads, or replay model responses in tests.
 
 ### Vercel AI SDK
 
@@ -68,6 +125,16 @@ Proprietary SaaS platforms trade self-hosting for managed infrastructure, monito
 ## Continue evaluating
 
 <CardGrid>
+  <LinkCard
+    title="Build a package API expert"
+    description="Walk through the five declaration and compiler tools, rejection gate, offline scripts, and Haiku 4.5 evals."
+    href="/tutorials/package-api-expert/"
+  />
+  <LinkCard
+    title="Expose agents via CLI and MCP"
+    description="Register agent aliases in config.toml, configure agents.toml settings, and connect Codex or Claude Code."
+    href="/guides/coding-agents-and-mcp/"
+  />
   <LinkCard
     title="Architecture and limits"
     description="End-to-end data flow, single-host SQLite bounds, crash semantics, and unimplemented features."
