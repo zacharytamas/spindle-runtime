@@ -1,11 +1,11 @@
 ---
 title: Troubleshooting and dev loop
-description: Diagnose real Spindle validation, type generation, SQLite key, provider, and tool errors with exact CLI outputs, --trace walkthroughs, and server restart steps.
+description: Diagnose real Spindle validation, type generation, SQLite key, provider, tool, and MCP errors with exact CLI and JSON-RPC outputs, --trace walkthroughs, and server restart steps.
 ---
 
 import { Aside, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components"
 
-Match common `spindle` CLI error messages to their fixes, read `--trace` step output, and follow the local edit-and-restart loop.
+Match common `spindle` CLI and MCP error messages to their fixes, read `--trace` step output, and follow the local edit-and-restart loop.
 
 ## Validation and type generation failures
 
@@ -131,6 +131,219 @@ Catch expected domain errors inside `execute` and return `{ status: "error", res
 
 Set per-tool deadlines such as `--tool-timeout 60 --tool-timeout lookup_order=10` for slow tools, and pass `state.execution?.abortSignal` to `fetch` or subprocess calls so timed-out work stops cleanly instead of lingering in the background.
 
+## MCP tool errors and protocol results
+
+`spindle mcp` exposes registered tools over JSON-RPC stdio. Callers see process exits before startup, JSON-RPC errors before tool execution, or MCP tool results with `isError: true` and a screened `<code>: <message>` text block.
+
+| Failure condition | Wire outcome | Caller-visible code or message | Execution started? | Safe to retry blindly? |
+| --- | --- | --- | --- | --- |
+| Bad `--workspace`, missing `SPINDLE_CONFIG`, or invalid `config.toml` | Exit `1` on stderr | `spindle: Cannot resolve workspace ...` or TOML error | No | Yes, after fixing startup config |
+| `tools/list` or `tools/call` before `initialize` and `notifications/initialized` | JSON-RPC `error` | `-32600` (`Initialize the MCP session before using tools.`) | No | Yes, after completing handshake |
+| Unknown tool alias in `tools/call` | JSON-RPC `error` | `-32602` (`Unknown tool. List tools to see registered names.`) | No | Yes, after refreshing `tools/list` |
+| Non-object `params.arguments` (`[]` or `null`) | JSON-RPC `error` | `-32603` (SDK `invalid_type` Zod message) | No | Yes, with a JSON object |
+| `tools/list` schema failure or load timeout | JSON-RPC `error` | `-32603` (`Cannot publish tool...` or `Tool discovery timed out.`) | No | Yes, after `spindle tools describe` |
+| Invalid arguments, blank message, > 1 MiB, or unsafe integer | Tool `result` (`isError: true`) | `invalid_input: ...` | No | Yes, after fixing input fields |
+| Bad `agents.toml`, changed workspace inode, drifted schema, or unloadable project | Tool `result` (`isError: true`) | `invalid_config: ...` | No | Yes, after fixing config or restart |
+| Missing provider key, HTTP `429` or `5xx`, worker exit, or queued leftovers | Tool `result` (`isError: true`) | `failed: The invocation failed.` | Maybe | No, reconcile side effects first |
+| Clean stop without required reply or session result | Tool `result` (`isError: true`) | `no_result: The agent stopped without the requested result.` | Yes | No, reconcile side effects first |
+| Blocking subagent or root parked awaiting a human | Tool `result` (`isError: true`) | `needs_input: The agent needs human input.` | Yes | No, reconcile side effects first |
+| Invocation exceeded `--timeout` | Tool `result` (`isError: true`) | `timeout: The invocation exceeded its deadline.` | Maybe | No, reconcile side effects first |
+| Client sent `notifications/cancelled` or closed stdin | No JSON-RPC reply for ID | Worker killed with `SIGKILL` | Maybe | No, reconcile side effects first |
+
+### Bad input and unknown tools
+
+Protocol and payload errors return before Spindle starts an execution or calls a model provider.
+
+- **Uninitialized session (`-32600`).** Calling `tools/list` or `tools/call` before sending both `initialize` and `notifications/initialized` fails with `InvalidRequest`.
+- **Unknown tool name (`-32602`).** Calling a tool alias not registered in `config.toml` fails with `InvalidParams`.
+- **Non-object `params.arguments` (`-32603`).** The MCP SDK validates `params.arguments` as a JSON object before Spindle runs, so arrays or `null` fail at the SDK boundary. Omitting `arguments` defaults to `{}` and enters Spindle input validation.
+
+```json
+{"jsonrpc":"2.0","id":10,"error":{"code":-32600,"message":"MCP error -32600: Initialize the MCP session before using tools."}}
+{"jsonrpc":"2.0","id":20,"error":{"code":-32602,"message":"MCP error -32602: Unknown tool. List tools to see registered names."}}
+{"jsonrpc":"2.0","id":21,"error":{"code":-32603,"message":"[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received array\"\n  }\n]"}}
+```
+
+Message mode checks and pre-worker snapshot limits (`> 1 MiB`, unsafe integers) fail before loading the project. Structured field validation loads the side A `requiredSchema` and fails before creating a thread, running hooks, or calling a model provider:
+
+```json
+{"result":{"content":[{"type":"text","text":"invalid_input: Expected only a nonblank message string."}],"isError":true},"jsonrpc":"2.0","id":22}
+{"result":{"content":[{"type":"text","text":"invalid_input: Invalid input field \"limit\""}],"isError":true},"jsonrpc":"2.0","id":25}
+{"result":{"content":[{"type":"text","text":"invalid_input: Invalid structured input"}],"isError":true},"jsonrpc":"2.0","id":26}
+{"result":{"content":[{"type":"text","text":"invalid_input: Expected a JSON object up to 1 MiB with safe integers."}],"isError":true},"jsonrpc":"2.0","id":27}
+```
+
+- Message mode (`input = "message"`) rejects `{}`, whitespace-only strings, and any property besides `message` with `Expected only a nonblank message string.`.
+- Structured mode (`input = "structured"`) snapshots the payload before worker spawn, rejects unsafe integers such as `9007199254740992`, non-JSON values, and objects over `1 MiB` UTF-8 with `Expected a JSON object up to 1 MiB with safe integers.`.
+- Structured schema errors name only declared field keys (`Invalid input field "limit"`) or `Invalid structured input` for extra keys and top-level `input` refinements. Rejected caller values and custom Zod messages never appear in the response.
+
+### Discovery and configuration failures
+
+Startup checks exit `1` on `stderr` before JSON-RPC begins if `--workspace` does not resolve, `SPINDLE_CONFIG` is unreadable or relative, or `config.toml` fails parsing:
+
+```text
+spindle: Cannot resolve workspace /path/to/missing
+spindle: Could not read the Spindle configuration /path/to/missing.toml
+spindle: Malformed TOML in /path/to/bad-op.toml at line 1, column 2
+```
+
+Once the server is running, `tools/list` spawns isolated workers to load each registered project. If any alias fails to publish a schema or discovery exceeds `--timeout`, `tools/list` fails the entire request with `-32603`:
+
+```json
+{"jsonrpc":"2.0","id":30,"error":{"code":-32603,"message":"MCP error -32603: Cannot publish tool. Run spindle tools describe lookup for details."}}
+{"jsonrpc":"2.0","id":35,"error":{"code":-32603,"message":"MCP error -32603: Tool discovery timed out."}}
+```
+
+During `tools/call`, invalid project loads, schema drift after `tools/list`, unknown or malformed settings in `<workspace>/agents.toml`, or a replaced workspace directory inode return `invalid_config` with `isError: true`:
+
+```json
+{"result":{"content":[{"type":"text","text":"invalid_config: Tool ask_reply: Unknown setting agents.\"example.expert\".\"formt\""}],"isError":true},"jsonrpc":"2.0","id":31}
+{"result":{"content":[{"type":"text","text":"invalid_config: Tool ask_reply: The workspace directory changed at /path/to/work"}],"isError":true},"jsonrpc":"2.0","id":32}
+{"result":{"content":[{"type":"text","text":"invalid_config: Tool lookup: The side A requiredSchema does not support the registered input"}],"isError":true},"jsonrpc":"2.0","id":33}
+{"result":{"content":[{"type":"text","text":"invalid_config: Cannot load the registered agent or its settings."}],"isError":true},"jsonrpc":"2.0","id":9}
+```
+
+Each configuration source reloads at a different boundary:
+
+- `config.toml` (`[tools.*]`, `[providers.*]`, `[[routes]]`) and the `--workspace` directory inode bind once at `spindle mcp` startup. Restart `spindle mcp` after editing `config.toml` or replacing the workspace directory on disk.
+- Project modules reload in a fresh worker on every `tools/list` and `tools/call`.
+- `<workspace>/agents.toml` reloads on every `tools/call`, while `tools/list` skips it. Setting values from `agents.toml` are stripped from error messages.
+
+### Provider errors and hidden failures
+
+Provider exceptions, HTTP `429` or `5xx` errors after retries and fallbacks, missing credential environment variables (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, or custom `api_key_env`), unexpected worker exits, leftover queued work on the thread tree, and successor runs that invalidate the root answer all return the same screened MCP error:
+
+```json
+{
+  "result": { "content": [{ "type": "text", "text": "failed: The invocation failed." }], "isError": true },
+  "jsonrpc": "2.0",
+  "id": 40
+}
+```
+
+`spindle mcp` disconnects worker `stdout` and `stderr` and scrubs internal errors at the invocation boundary so upstream headers, endpoints, and credentials do not leak to MCP clients. Check route credentials offline with `spindle validate <project> --routes` before blaming a model provider.
+
+### No result and human-input stops
+
+When an agent settles cleanly without matching the registration's `completion` policy, or when a blocking child parks for human input, Spindle returns one of two screened tool errors:
+
+```json
+{"result":{"content":[{"type":"text","text":"no_result: The agent stopped without the requested result."}],"isError":true},"jsonrpc":"2.0","id":50}
+{"result":{"content":[{"type":"text","text":"needs_input: The agent needs human input."}],"isError":true},"jsonrpc":"2.0","id":6}
+```
+
+Common causes depend on configuration:
+
+- **`no_result` with `completion = "session"` (default).** The model returned a plain assistant reply without calling `state.stopSession({ result })`, called `state.stopSession()` with empty or whitespace-only `result`, called `state.execution?.forceTurn("b")`, hit a step limit, or stopped on an interactive question tool instead of a final result.
+- **`no_result` with `completion = "reply"`.** The final step called `state.stopSession({ result })` instead of ending with `stop_on_response`, called `state.execution?.forceTurn("b")`, or had its stored assistant reply deleted or marked `"failed"` by a message hook.
+- **`needs_input`.** A blocking subagent created during `after_thread_created` or during execution parked awaiting human input (`awaiting_human`), or the root settled `awaiting_human`. Non-interactive MCP calls cannot answer follow-up turns, so switch to a `reply` prompt or have the agent complete `state.stopSession({ result })` without human prompts.
+
+### Timeouts and cancellation
+
+One monotonic deadline (`--timeout`, default `300` seconds) covers waiting for one of the `4` shared worker slots, spawning the worker, loading definitions, reading `agents.toml`, running hooks, calling models and tools, and reaping the worker. When the deadline expires, the server kills the worker with `SIGKILL`, waits for it to exit, and replies with `timeout`:
+
+```json
+{
+  "result": {
+    "content": [{ "type": "text", "text": "timeout: The invocation exceeded its deadline." }],
+    "isError": true
+  },
+  "jsonrpc": "2.0",
+  "id": 60
+}
+```
+
+When a client sends `notifications/cancelled` for an in-flight `tools/call`, `spindle mcp` aborts that request, sends `SIGKILL` to the owned worker, frees its worker slot, and emits no JSON-RPC response for the cancelled `requestId`. Sibling calls and subsequent requests continue normally on the same connection:
+
+```json
+{"jsonrpc":"2.0","id":70,"method":"tools/call","params":{"name":"ask_reply","arguments":{"message":"block"}}}
+{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"ask_reply","arguments":{"message":"fast"}}}
+{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":70}}
+{"jsonrpc":"2.0","id":72,"method":"ping","params":{}}
+```
+
+Observed server stdout contains only responses for `id: 71` and `id: 72`, and zero lines with `id: 70`:
+
+```json
+{"result":{"content":[{"type":"text","text":"brief:fast"}]},"jsonrpc":"2.0","id":71}
+{"result":{},"jsonrpc":"2.0","id":72}
+```
+
+Closing stdin at EOF shuts down `spindle mcp`, kills and reaps any active workers, and exits `0`. By contrast, sending `SIGINT` or `SIGTERM` to CLI `spindle invoke <alias> --json` exits `1` and prints `{"ok":false,"code":"cancelled","message":"The invocation was cancelled."}` to stdout.
+
+### Recovery, retry safety, and side effect reconciliation
+
+Each `spindle mcp` and `spindle invoke` call creates a fresh `:memory:` SQLite database with no resume token and no automatic retry. A second call starts a new thread and repeats work from step 1.
+
+- **Pre-execution errors (`-32600`, `-32602`, `tools/list` `-32603`, `invalid_input`, `invalid_config`).** Execution never started, or stopped during startup validation before hooks or model turns ran. Fix the arguments, `agents.toml`, project files, or server process, then retry.
+- **In-flight or ambiguous outcomes (`failed`, `no_result`, `needs_input`, `timeout`, `notifications/cancelled`, disconnect).** Tools, hooks, file writes, or provider requests may already have executed before the error or `SIGKILL`.
+
+Before retrying a mutating agent, reconcile state in this order:
+
+1. Check workspace files and `git status` or `git diff` to see partial edits left on disk.
+2. Verify external APIs, tickets, or databases with read calls or client idempotency keys rather than assuming a timeout or `failed` stopped before a remote write.
+3. Check for detached child processes started by custom tools, because `SIGKILL` terminates the worker process after skipping `finally` blocks and cleanup hooks.
+4. For agents exposed over MCP, prefer read-only or idempotent tools, pass `state.execution?.abortSignal` to `fetch` and child processes, and use `spindle serve --db <file>` for durable state that requires `spindle status` or `spindle recover`.
+
+### Inspection limitations and safe CLI reproduction
+
+`spindle mcp` limits runtime visibility by design:
+
+- **No persistent thread ID.** Every invocation runs in `:memory:`, so `spindle status` and `spindle recover` cannot inspect past MCP calls.
+- **Ignored worker stdio.** Worker `stdout` and `stderr` are disconnected (`stdio: "ignore"`), so `console.log` calls inside project files never reach the client.
+- **Screened errors.** Provider errors, stack traces, and `agents.toml` values never leave the worker boundary.
+- **No trace or script flags on `mcp` or `invoke`.** Neither command accepts `--script`, `--trace`, `--dump-requests`, or `--tool-timeout`.
+- **Startup bindings.** `config.toml` and the bound `--workspace` inode stay fixed until `spindle mcp` restarts.
+
+Reproduce failures from the shell with controlled fixtures and zero paid provider calls in this order:
+
+1. List configured aliases without importing project code:
+
+   ```sh
+   SPINDLE_CONFIG=/path/to/config.toml spindle tools list
+   ```
+
+2. Inspect the exact `invalid_config` message or published schema for one alias without reading `agents.toml` or calling a provider:
+
+   ```sh
+   SPINDLE_CONFIG=/path/to/config.toml spindle tools describe lookup --json
+   ```
+
+   ```json
+   {
+     "ok": false,
+     "code": "invalid_config",
+     "message": "The side A requiredSchema does not support the registered input"
+   }
+   ```
+
+3. Validate definitions and check provider routes and credential presence without network calls:
+
+   ```sh
+   SPINDLE_CONFIG=/path/to/config.toml spindle validate /path/to/project --list --routes
+   ```
+
+   `CREDENTIALS` reports `configured`, `missing`, `optional`, `none`, `provider-defined`, or `unreadable`.
+
+4. Run the tool wrapper directly with `spindle invoke` against a controlled synthetic model or a loopback `openai-compatible` test server (`http://127.0.0.1:<port>/v1`) routed in `SPINDLE_CONFIG`:
+
+   ```sh
+   SPINDLE_CONFIG=/path/to/config.toml spindle invoke ask_reply \
+     --workspace /path/to/work \
+     -m "test" \
+     --json
+   ```
+
+5. Use `spindle run` with `--script`, `--trace`, and `--dump-requests` when you need step-by-step traces and redacted outbound provider bodies:
+
+   ```sh
+   spindle run ask_or --dir /path/to/project --script scripts/sample.json --trace --dump-requests -m "hi"
+   ```
+
+<Aside type="note" title="Required schema fields in spindle run">
+  `spindle run` creates root threads with `{}` arguments, so prompts whose `requiredSchema` requires `workspace`, `config`, or `input` fail immediately with `spindle: Arguments for prompt <name> do not match its requiredSchema`. Mark those fields `.optional()` or `.default(...)` to test with `spindle run`, or use `spindle invoke` against a local synthetic model or loopback server.
+</Aside>
+
 ## Trace execution phases and outgoing payloads
 
 Pass `--trace` to print every phase of every step to stdout (interleaved with `[tool call]`, `[tool result]`, and model replies), while the final summary line (`spindle: idle ...`) prints to stderr.
@@ -193,9 +406,9 @@ Add `--dump-requests` to inspect the redacted JSON body sent to the provider, in
 
    CLI commands load fresh project modules on every invocation, so edits take effect immediately.
 
-4. Restart `spindle serve` or `spindle mcp` after code or `config.toml` changes.
+4. Restart `spindle serve` or `spindle mcp` after `config.toml` changes.
 
-   `spindle serve` loads `agents/` and `~/.config/spindle/config.toml` once at startup. Send `SIGTERM` or `Ctrl-C`, wait for exit `0`, and start `spindle serve` again so new definitions and routes take effect.
+   `spindle serve` loads `agents/` and `~/.config/spindle/config.toml` once at startup, so send `SIGTERM` or `Ctrl-C`, wait for exit `0`, and start it again after code or config edits. `spindle mcp` reloads project definitions on every `tools/list` and `tools/call` and reloads `<workspace>/agents.toml` on every `tools/call`, so restart it when `config.toml` changes or a workspace directory is replaced, and refresh client tool discovery if schemas changed.
 
 </Steps>
 
@@ -206,6 +419,11 @@ Add `--dump-requests` to inspect the redacted JSON body sent to the provider, in
     title="CLI reference"
     description="All 14 commands, exit codes, duration flags, and --script JSON schema."
     href="/reference/cli/"
+  />
+  <LinkCard
+    title="Expose agents via CLI and MCP"
+    description="Register tool aliases, structured schemas, and workspace agents.toml files for spindle mcp."
+    href="/guides/coding-agents-and-mcp/"
   />
   <LinkCard
     title="Operate Spindle in production"

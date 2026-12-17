@@ -147,6 +147,8 @@ Save `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json`:
 
 Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits; edits to `agents.toml` apply automatically on the next call.
 
+See [MCP tool errors and protocol results](/guides/troubleshooting/#mcp-tool-errors-and-protocol-results) for caller-visible failure responses, retry safety, and offline CLI reproduction steps.
+
 <Aside type="caution" title="Workspace paths are configuration, not a sandbox">
   Registered agent tools run with your OS permissions and network access. Only register projects you trust.
 </Aside>
