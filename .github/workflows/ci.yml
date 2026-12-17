@@ -9,7 +9,8 @@ jobs:
     name: changes
     runs-on: ubuntu-latest
     outputs:
-      run: ${{ steps.filter.outputs.run }}
+      runtime: ${{ steps.filter.outputs.runtime }}
+      site: ${{ steps.filter.outputs.site }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v7
@@ -22,38 +23,48 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "runtime=true" >> "$GITHUB_OUTPUT"
+            echo "site=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Skip PRs that only change Markdown or docs. Fixture READMEs stay in because Spindle loads fixtures as agent projects.
-          # Docs site pages stay in because a bad frontmatter field fails the site build.
+          # Docs site changes run linting, dead-code checks, and the Astro build/verify job without the runtime test matrix.
           # Run `pnpm ignored` on a PR that adds a decision log or a review dump.
           git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
-          run=false
+          runtime=false
+          site=false
           while IFS= read -r -d '' file; do
             case "$file" in
-              packages/conformance/fixtures/*|*.tsv|docs/plans/trail/reviews/*|docs/plans/media/*)
-                run=true
-                break
+              packages/web/test/*)
+                runtime=true
+                site=true
                 ;;
-              packages/runtime/README.md|.changeset/*.md|packages/web/*)
-                run=true
-                break
+              packages/web/*)
+                site=true
+                ;;
+              packages/conformance/fixtures/*|*.tsv|docs/plans/trail/reviews/*|docs/plans/media/*)
+                runtime=true
+                ;;
+              packages/runtime/README.md|.changeset/*.md)
+                runtime=true
                 ;;
               *.md|docs/*)
                 ;;
               *)
-                run=true
-                break
+                runtime=true
                 ;;
             esac
           done < <(git diff --no-renames --name-only -z "$BASE_SHA...HEAD")
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$runtime" = "true" ]; then
+            site=true
+          fi
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
 
   static:
     name: lint and typecheck
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,12 +74,14 @@ jobs:
           node-version: 22.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm ignored && pnpm lint && pnpm typecheck && pnpm requirements
+      - run: pnpm ignored && pnpm lint
+      - if: needs.changes.outputs.runtime == 'true'
+        run: pnpm typecheck && pnpm requirements
 
   site:
     name: docs site
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -97,7 +110,7 @@ jobs:
   test:
     name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -146,7 +159,7 @@ jobs:
   check:
     name: check on ${{ matrix.runtime }}
     needs: [changes, test]
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -199,7 +212,7 @@ jobs:
   fallow:
     name: dead code
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -225,7 +238,7 @@ jobs:
   requirements:
     name: requirements match the pinned spec
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
