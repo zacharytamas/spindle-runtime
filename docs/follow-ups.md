@@ -10,6 +10,12 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 Start M7-11 and M3b-3 in parallel. Both can change what a person receives. Fix chat interrupts and event ordering independently. Settle how to represent transferred secrets in M7-2 before pruning them in M4-19.
 
+### Interactive invocations
+
+- **Host exit during a blocked turn.** If the host dies while a tool blocks synchronously, the [worker](../packages/runtime/src/platform/invocation-worker.ts) cannot run its IPC disconnect handler. On Node and Bun the child survived the deadline and retries returned `in_progress`. Test a process lifetime guard that works while the event loop is blocked. Kill the host after admission and verify the child exits and a retry reports `outcome_unknown` without repeating the tool.
+- **Reused worker PID.** [Answer recovery](../packages/runtime/src/invocation/answer.ts) checks a remote owner's PID. If another process inherits that number, the accepted round can stay `in_progress` without an expiry. Simulate reuse with an unrelated live process. Verify that recovery distinguishes it from the original worker, sets the loss expiry once and never resends the answers.
+- **Stale execution records.** Killing a worker during a tool leaves the thread marked `running` with its flow and holder in SQLite. The [round](../packages/runtime/src/store/invocation-rounds.ts) still prevents redelivery. Before adding online cleanup, test that it can distinguish a dead owner from a live turn and retire stale records without restarting work or discarding the round before expiry.
+
 ### Redaction
 
 - **M7-11. Bound the context retained across a rotation.** With `abcdefgh` and `efghijklmn` classified, push `abcdefghijk`, add `bcdefghijkXY`, then push `XY tail`. The [stream](../packages/runtime/src/execution/chunk-redactor.ts) emits `[redacted]ijkXY tail`. Batch under the final rules emits `[redacted] tail`. A newly learned assignment name can also exceed the retained prefix, and a short value split across a release can lose its original whitespace. Add these cases to the [rotation tests](../packages/runtime/test/execution/stream-rotation.test.ts). Define how much original text the stream keeps, rescan held text with that context, and verify the memory bound on long inputs. Already delivered bytes cannot be recalled.
