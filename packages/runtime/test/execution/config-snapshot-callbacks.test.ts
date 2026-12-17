@@ -2,15 +2,15 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook, defineTool } from "@standardagents/spec"
 import type { ProviderFactory } from "@standardagents/spec"
 import { ConfigProvider, Effect } from "effect"
-import { SqlClient } from "effect/sql/SqlClient"
 import { z } from "zod"
 import { ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { entries, fromRegistry, lockProbe } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { settled } from "#runtime/test/execution/tree-fixtures.ts"
-import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
+import { withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const callbacks = (record: (kind: string) => void) => {
   const provider = new ScriptedProvider([{ text: "done" }])
@@ -78,9 +78,9 @@ describe.each(entries)("%s", (entry) => {
           input,
           config,
           Effect.gen(function* () {
-            const sql = yield* SqlClient
+            const threads = yield* ThreadStore
             expect(locked()).toBe(false)
-            expect(yield* sql.withTransaction(Effect.sync(locked))).toBe(true)
+            expect(yield* threads.transaction(Effect.sync(locked))).toBe(true)
             const root = yield* createThread("assistant")
             const [child] = yield* SubagentStore.use((s) => s.list(root.id))
             expect.assert(child)
@@ -98,7 +98,7 @@ describe.each(entries)("%s", (entry) => {
             }
             expect(observations.filter((observation) => observation.held)).toStrictEqual([])
           }),
-          storeAt(filename),
+          filename,
         )
       }),
     ),

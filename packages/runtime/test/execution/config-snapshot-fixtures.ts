@@ -3,12 +3,13 @@ import { ConfigProvider, Context, Effect, FileSystem, Layer, Result } from "effe
 import { SqlClient } from "effect/sql/SqlClient"
 import { project } from "#conformance/scenarios/harness.ts"
 import { PlatformLive, SqliteLive } from "#platform"
-import { commandRegistry } from "#runtime/cli/shared.ts"
+import { commandRegistry, openDatabase } from "#runtime/cli/shared.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
-import { asOpened, inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
+import { suiteSettings } from "#runtime/test/store/env-rows.ts"
 
 export type Entry = "commandRegistry" | "Registry.layer" | "makeLayer"
 export const entries: readonly Entry[] = ["commandRegistry", "Registry.layer", "makeLayer"]
@@ -43,7 +44,7 @@ const projectDirectory = Effect.fnUntraced(function* (setup: ExtendedSetup) {
 })
 
 // A disk loader's runtime over the given stores.
-export const onDisk = <A, E, R, ROut, E2, R2>(
+const onDisk = <A, E, R, ROut, E2, R2>(
   entry: Exclude<Entry, "makeLayer">,
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
@@ -59,6 +60,9 @@ export const onDisk = <A, E, R, ROut, E2, R2>(
     )
     return yield* Effect.gen(function* () {
       expect((yield* Registry).issues).toEqual([])
+      if (entry === "commandRegistry") {
+        expect((yield* Effect.serviceOption(SqlClient))._tag).toBe("None")
+      }
       return yield* body
     }).pipe(Effect.provide(runtime))
   })
@@ -69,16 +73,16 @@ export const fromRegistry = <A, E, R>(
   setup: ExtendedSetup,
   config: ConfigProvider.ConfigProvider,
   body: Effect.Effect<A, E, R>,
-  stores = inMemory,
+  filename = ":memory:",
 ) =>
   Effect.gen(function* () {
     if (entry === "makeLayer") {
-      return yield* body.pipe(Effect.provide(makeLayer(setup, { stores, configProvider: config })))
+      return yield* body.pipe(Effect.provide(makeLayer(setup, { filename, configProvider: config })))
     }
     if (entry === "commandRegistry") {
-      return yield* onDisk(entry, setup, config, body, asOpened(stores))
+      return yield* onDisk(entry, setup, config, body, openDatabase(filename, suiteSettings))
     }
-    return yield* onDisk(entry, setup, config, body, stores)
+    return yield* onDisk(entry, setup, config, body, storeAt(filename))
   }).pipe(Effect.scoped, Effect.provide(PlatformLive))
 
 // The peer attempts to acquire SQLite's actual lock. This also detects a callback run in a fresh Effect fiber

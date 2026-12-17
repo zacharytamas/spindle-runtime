@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHook, definePrompt } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Effect } from "effect"
 import { vi } from "vitest"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import { cross } from "#runtime/execution/authority.ts"
@@ -11,7 +11,7 @@ import { external } from "#runtime/store/model.ts"
 import type { Thread } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { entries, fromRegistry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
-import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
 const handoff = (value: string) => ({ name: "recipient", env: { ENTRY: value } })
 const coldSetup = (births: string[]) => ({
@@ -134,25 +134,26 @@ const firstWrite = (prior: Effect.Success<typeof persisted>) =>
 
 describe.each(entries)("%s", (entry) => {
   it.effect("the first write classifies every plain and handoff identity in one commit", () =>
-    Effect.gen(function* () {
-      const database = yield* Layer.build(inMemory)
-      const prior = yield* Effect.provide(persisted, database)
-      const births: string[] = []
-      const config = ConfigProvider.make((path) =>
-        path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
-      )
-      yield* fromRegistry(
-        entry,
-        coldSetup(births),
-        config,
-        Effect.gen(function* () {
-          yield* firstWrite(prior)
-          expect(births).toStrictEqual([])
-          const root = yield* createThread("assistant")
-          expect(births).toStrictEqual([root.id])
-        }),
-        Layer.succeedContext(database),
-      )
-    }),
+    withDatabaseFile((filename) =>
+      Effect.gen(function* () {
+        const prior = yield* Effect.scoped(Effect.provide(persisted, storeAt(filename)))
+        const births: string[] = []
+        const config = ConfigProvider.make((path) =>
+          path.includes("TARGET_POLICY") ? Effect.promise(async () => undefined) : Effect.undefined,
+        )
+        yield* fromRegistry(
+          entry,
+          coldSetup(births),
+          config,
+          Effect.gen(function* () {
+            yield* firstWrite(prior)
+            expect(births).toStrictEqual([])
+            const root = yield* createThread("assistant")
+            expect(births).toStrictEqual([root.id])
+          }),
+          filename,
+        )
+      }),
+    ),
   )
 })

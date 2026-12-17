@@ -139,8 +139,25 @@ export const marked = (sql: SqlClient): SqlClient => {
         }),
       ).pipe(Effect.tap(() => Effect.sync(() => commitWakes.get(sql)?.())))
     })
+  const afterCommit: SqlClient["afterCommit"] = (effect) =>
+    sql.afterCommit(Effect.provideService(effect, StoreTransaction, undefined))
   return new Proxy(sql, {
-    get: (target, key, receiver) => (key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver)),
+    get(target, key, receiver) {
+      switch (key) {
+        case "safe": {
+          return receiver
+        }
+        case "withTransaction": {
+          return withTransaction
+        }
+        case "afterCommit": {
+          return afterCommit
+        }
+        default: {
+          return Reflect.get(target, key, receiver)
+        }
+      }
+    },
   })
 }
 

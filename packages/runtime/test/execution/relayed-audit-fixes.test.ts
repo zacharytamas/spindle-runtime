@@ -574,13 +574,18 @@ for (const position of [
   })
 }
 
+const recipientOnly = "recipient-marker"
+
 for (const exit of ["success", "rejection", "publication"] as const) {
   it.effect(`Recheck 3 C41: the first transaction classifies its new identity on ${exit}`, () => {
     const identities = ["recipient1", "recipient2", "recipient3", "recipient4"]
     let reads = 0
     let calls = 0
     let caller = ""
-    const worker = defineTool({ description: "Record entry", execute: async () => ok(String(++calls)) })
+    const worker = defineTool({
+      description: "Record entry",
+      execute: async () => ok(`call ${++calls} for ${recipientOnly}`),
+    })
     const { setup } = treeSetup({}, { tools: { worker } })
     const agents = [
       ...(setup.agents ?? []),
@@ -590,7 +595,7 @@ for (const exit of ["success", "rejection", "publication"] as const) {
       p.name === "notes"
         ? definePrompt({
             ...p,
-            variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
+            variables: [{ name: "SETTING", type: "secret", description: "Recipient policy", required: false }],
           })
         : p,
     )
@@ -608,7 +613,11 @@ for (const exit of ["success", "rejection", "publication"] as const) {
             if (name) {
               yield* Effect.orDie(threads.setAgent(caller, name, {}, external, null))
             }
-            return yield* effect
+            const result = yield* effect
+            if (exit === "publication") {
+              yield* Effect.orDie(threads.setAgent(caller, "assistant", {}, external, null))
+            }
+            return result
           })
         return {
           ...runs,
@@ -624,14 +633,15 @@ for (const exit of ["success", "rejection", "publication"] as const) {
     return Effect.gen(function* () {
       const { id, ref, live } = yield* family
       caller = id
+      yield* ThreadStore.use((threads) => threads.setEnv(id, "SETTING", recipientOnly, "text", external))
       const input: Record<string, unknown> = {}
       if (exit === "rejection") {
-        input.loop = input
+        input[recipientOnly] = input
       }
       const result = yield* Effect.promise(() => live.invokeTool("worker", input).catch((error: Error) => error.name))
       const target = yield* row(ref)
       expect({ result, reads, calls, state: target?.run_state, reason: target?.run_reason }).toMatchObject({
-        result: exit === "rejection" ? "ValueNotJson" : ok("1"),
+        result: exit === "rejection" ? "SecretInValue" : ok("call 1 for [redacted]"),
         reads: 1,
         calls: exit === "rejection" ? 0 : 1,
         state: "idle",
@@ -662,7 +672,7 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
     p.name === "notes"
       ? definePrompt({
           ...p,
-          variables: [{ name: "SETTING", type: "text", description: "Async setting", required: false }],
+          variables: [{ name: "SETTING", type: "secret", description: "Recipient policy", required: false }],
         })
       : p,
   )
@@ -692,13 +702,19 @@ it.effect("Recheck 4 C41: a singleton continuation admits once under the recipie
   return Effect.gen(function* () {
     const { ref, live } = yield* family
     child = (yield* seedChild(ref)).id
+    yield* ThreadStore.use((threads) => threads.setEnv(child, "SETTING", recipientOnly, "text", external))
     const entries = yield* recordAdmissions
-    const call = live.invokeTool("subagent_create", { agent: "asker", name: "one", arguments: {} })
+    const call = live.invokeTool("subagent_create", {
+      agent: "asker",
+      name: "one",
+      arguments: { label: recipientOnly },
+    })
     const outcome = attempt(() => call)
     try {
       yield* Effect.promise(() => Promise.race([admitted.opened, outcome]))
       const messages = (yield* entries(child)).filter((r) => r.kind === "message")
-      expect({ attempts, admissions: messages.length }).toStrictEqual({ attempts: 1, admissions: 1 })
+      expect(attempts).toBe(1)
+      expect(messages.map(({ payload }) => JSON.parse(payload).content)).toStrictEqual(['{"label":"[redacted]"}'])
     } finally {
       yield* ThreadSupervisor.use((s) => s.abort(ref))
       yield* TestClock.adjust("251 millis")

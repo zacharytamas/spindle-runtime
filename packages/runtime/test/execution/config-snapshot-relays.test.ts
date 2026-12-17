@@ -1,17 +1,19 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineHandler, defineHook, definePrompt, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Effect } from "effect"
+import { vi } from "vitest"
 import { gate, ok } from "#conformance/scenarios/harness.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { entries, fromRegistry, startupOnly } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import type { Entry } from "#runtime/test/execution/config-snapshot-fixtures.ts"
 import { reached } from "#runtime/test/execution/relayed-code-fixtures.ts"
-import { family, recordAdmissions } from "#runtime/test/execution/relayed-write-fixtures.ts"
-import { row, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
-import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+import { childHandle, createChild, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { storedMessages } from "#runtime/test/store/contract-fixtures.ts"
 
 const publicWrites = async (handle: ThreadState, target: ThreadState) => {
   await handle.setValue("key", 42)
@@ -51,7 +53,15 @@ const relaySetup = (created: string[]) => {
     description: "Return text containing the startup secret",
     execute: async () => ok("got startup value"),
   })
-  const { setup } = treeSetup({}, { tools: { work }, hooks: [track], handlers: { answer } })
+  const { setup } = treeSetup(
+    {
+      byModel: {
+        asker: { responses: Array.from({ length: 4 }, () => ({ text: "asker reply" })) },
+        notes: { responses: [{ text: "initial notes" }, { text: "queued notes" }, { text: "done" }] },
+      },
+    },
+    { tools: { work }, hooks: [track], handlers: { answer } },
+  )
   const agents = (setup.agents ?? []).map((a) =>
     a.name === "asker"
       ? defineAgent({
@@ -102,10 +112,19 @@ const createChildren = (handle: ThreadState) =>
     return rows.map((r) => r.reference)
   })
 
+const family = Effect.gen(function* () {
+  const { id } = yield* createThread("assistant")
+  const ref = yield* createChild(id, "asker")
+  yield* settled(ref)
+  const root = yield* stateAtRest(id)
+  const live = yield* Effect.promise(() => childHandle(root, ref))
+  return { id, ref, live, own: yield* stateAtRest(ref) }
+})
+
 const runRelays = (created: string[]) =>
   Effect.gen(function* () {
     const { id, ref, live, own } = yield* family
-    const admissions = yield* recordAdmissions
+    const threads = yield* ThreadStore
     yield* Effect.promise(() => publicWrites(live, own))
     yield* quiet(id)
     const receipt = yield* Effect.promise(() => live.invokeTool("work", {}))
@@ -115,15 +134,16 @@ const runRelays = (created: string[]) =>
     yield* settled(ref)
     yield* Effect.promise(() => live.runAgent("notes"))
     yield* settled(ref)
+    expect((yield* storedMessages(ref)).messages.at(-1)?.content).toBe("queued notes")
     expect(yield* Effect.promise(() => live.invokeTool("successor", {}))).toMatchObject({ status: "success" })
-    expect((yield* row(ref))?.agent_id).toBe("successor")
+    expect((yield* threads.getThread(ref)).agentId).toBe("successor")
     live.queueTool("work", {})
     yield* settled(ref)
-    expect((yield* admissions(ref)).map((r) => r.kind)).toStrictEqual(
-      expect.arrayContaining(["message", "agent", "tool"]),
-    )
+    const history = (yield* storedMessages(ref)).messages
+    expect(history).toContainEqual(expect.objectContaining({ role: "user", content: "queued" }))
+    expect(history).toContainEqual(expect.objectContaining({ role: "tool", content: "got [redacted]" }))
     yield* Effect.promise(() => live.terminate())
-    expect((yield* row(ref))?.terminated_at).toStrictEqual(expect.any(Number))
+    expect((yield* threads.getThread(ref)).terminated).toStrictEqual(expect.any(Number))
     expect(receipt).toStrictEqual(ok("got [redacted]"))
   })
 
@@ -149,29 +169,18 @@ const handoffSetup = (pause: ReturnType<typeof defineHook<"before_create_message
   return { ...setup, agents, prompts }
 }
 
-const insertAttempts = (record: () => void) =>
-  Layer.effect(
-    MessageStore,
-    MessageStore.use((store) =>
-      Effect.succeed({
-        ...store,
-        insertMessage: (...args: Parameters<typeof store.insertMessage>) =>
-          Effect.suspend(() => {
-            record()
-            return store.insertMessage(...args)
-          }),
-      }),
-    ),
-  ).pipe(Layer.provideMerge(inMemory))
-
 const handoffBetweenGateAndCommit = (entry: Entry) => {
   const entered = gate()
   const resume = gate()
   const seen: unknown[] = []
+  const value = "sample-4227"
   const pause = defineHook({
     id: "pause",
     hook: "before_create_message",
     execute: async (_s, message) => {
+      if (message.content !== value) {
+        return message
+      }
       seen.push(message.content)
       entered.release()
       await resume.opened
@@ -187,20 +196,20 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
     reads.push(path.join("."))
     return Effect.promise(async () => undefined)
   })
-  let attempts = 0
   return fromRegistry(
     entry,
     handoffSetup(pause),
     config,
     Effect.gen(function* () {
       const { live, own, ref } = yield* family
-      const value = "sample-4227"
+      const attempts = vi.spyOn(yield* MessageStore, "insertMessage")
       yield* Effect.promise(() => own.setEnv("POLICY", value, { type: "text" }))
       const pending = live.injectMessage({ role: "user", content: value })
       try {
         yield* Effect.promise(() => reached(entered, pending, "message hook"))
         expect(yield* Effect.promise(() => own.invokeTool("successor", {}))).toMatchObject({ status: "success" })
-        expect((yield* row(ref))?.agent_id).toBe("successor")
+        expect((yield* (yield* ThreadStore).getThread(ref)).agentId).toBe("successor")
+        attempts.mockClear()
         afterHandoff = true
       } finally {
         resume.release()
@@ -208,14 +217,10 @@ const handoffBetweenGateAndCommit = (entry: Entry) => {
       const saved = yield* Effect.promise(() => pending)
       expect(saved.content).toBe("[redacted]")
       expect(seen).toStrictEqual([value])
-      expect({ reads, attempts }).toStrictEqual({ reads: [], attempts: 1 })
+      expect(reads).toStrictEqual([])
+      expect(attempts).toHaveBeenCalledOnce()
       const history = yield* Effect.promise(() => own.getMessages())
       expect(history.messages.filter((m) => m.id === saved.id).map((m) => m.content)).toStrictEqual(["[redacted]"])
-    }),
-    insertAttempts(() => {
-      if (afterHandoff) {
-        attempts++
-      }
     }),
   )
 }

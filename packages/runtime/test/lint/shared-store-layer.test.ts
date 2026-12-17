@@ -5,12 +5,6 @@ import { PlatformLive } from "#platform"
 const localLayer = /^\s*const (?<name>storeAt|inMemory)\s*=/u
 const skippedDirectories = new Set(["node_modules", "dist", ".git"])
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
-const allowed = new Set([
-  "packages/runtime/test/store/contract-fixtures.ts",
-  // Open M4-2 (#88) still owns this suite's store wiring; migrate after that lands.
-  "packages/runtime/test/cli/queue.test.ts",
-])
-
 const collectSources = (root: string): Effect.Effect<readonly string[], unknown, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -51,7 +45,7 @@ describe("shared storeAt and inMemory layers", () => {
     expect(localSites('import { inMemory, storeAt } from "#runtime/test/store/contract-fixtures.ts"')).toStrictEqual([])
   })
 
-  it.effect("forbids local storeAt or inMemory outside the shared fixture and the M4-2 queue suite", () =>
+  it.effect("forbids local storeAt or inMemory outside the shared fixture", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
@@ -62,7 +56,7 @@ describe("shared storeAt and inMemory layers", () => {
         (file) =>
           Effect.map(fs.readFileString(file), (source) => {
             const relative = path.relative(root, file)
-            if (allowed.has(relative)) {
+            if (relative === "packages/runtime/test/store/contract-fixtures.ts") {
               return []
             }
             return localSites(source).map((site) => `${relative}:${site}`)

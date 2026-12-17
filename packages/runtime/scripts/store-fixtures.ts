@@ -1,6 +1,6 @@
 import { ConfigProvider, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { PlatformLive } from "#platform"
+import { PlatformLive, SqliteLive } from "#platform"
 import { commandEnvironment, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { nowMicros, queueHead } from "#runtime/store/database.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
@@ -16,13 +16,13 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 // startup, so a test and the probes and commands it starts on one file share the suite's key (vitest.config.ts). A test's
 // own configuration provider plays the definitions' configuration and does not hold the key. The command's provider keeps
 // an empty key setting, so a probe refuses what the CLI refuses.
-// shortcut: callers build SqliteLive before this layer reads the key, so a refused probe leaves an empty database file
-// where the CLI leaves none; move the SQLite layer in here when the probe connections are consolidated (review finding 3).
-export const settingsStores = (filename: string) =>
+export const settingsStores = (filename: string, wrap?: Layer.Layer<SqlClient, never, SqlClient>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { settings } = yield* takeSnapshot([]).pipe(Effect.provide(ConfigProvider.layer(commandEnvironment)))
-      return sealedLayer(yield* databaseKey(filename, settings))
+      const key = yield* databaseKey(filename, settings)
+      const sqlite = SqliteLive({ filename, disableWAL: true })
+      return Layer.provideMerge(sealedLayer(key), wrap ? Layer.provide(wrap, sqlite) : sqlite)
     }),
   ).pipe(Layer.provide(PlatformLive))
 
