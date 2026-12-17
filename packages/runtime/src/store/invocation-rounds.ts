@@ -199,6 +199,19 @@ export const makeInvocationRounds =
         sql.withTransaction,
         unyielding,
       ),
+      markLost: Effect.fn("InvocationRounds.markLost")(
+        function* (id: string, owner: Owner, ttl: Duration.Duration) {
+          const [row] = yield* findBinding
+          if (row === undefined) {
+            return yield* refused("binding")
+          }
+          yield* sql`UPDATE invocation_rounds SET expires_at = ${(yield* nowMicros) + Duration.toMicros(ttl)}
+            WHERE id = ${id} AND root_id = ${row.root} AND state = 'accepted' AND expires_at IS NULL
+              AND owner_worker = ${owner.worker} AND owner_pid = ${owner.pid}`
+        },
+        sql.withTransaction,
+        unyielding,
+      ),
       publish: Effect.fn("InvocationRounds.publish")(
         function* (
           id: string,
