@@ -9,11 +9,13 @@ import { SqliteLive } from "#platform"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { InvocationRounds } from "#runtime/store/invocation-rounds.ts"
 import type { Owner, Round, RoundRefused } from "#runtime/store/invocation-rounds.ts"
+import { MessageStore } from "#runtime/store/MessageStore.ts"
 import stop from "#runtime/store/migrations/0029_stop.ts"
 import deletion from "#runtime/store/migrations/0030_deletion.ts"
 import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
 import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
 import skills from "#runtime/store/migrations/0033_skills.ts"
+import { external } from "#runtime/store/model.ts"
 import { keyed } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { inMemory, storeAt, user, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
@@ -92,7 +94,7 @@ describe("invocation rounds", () => {
   it.effect("keeps each round's place and sealed record from question to published receipt", () =>
     Effect.gen(function* () {
       const { root, store } = yield* parked
-      const first = { ...initial, ...place, lastSeq: 1, root, binding: question }
+      const first = { ...initial, ...place, revision: 1, root, binding: question }
       expect(yield* store.get("first")).toEqual({ ...first, state: "waiting", expiresAt: 10_000_000 })
       expect(yield* store.accept("first", answers, owner)).toBe(true)
       expect(yield* store.get("first")).toEqual({ ...first, state: "accepted", owner, answers, expiresAt: null })
@@ -114,7 +116,7 @@ describe("invocation rounds", () => {
         root,
         binding: question,
         ...place,
-        lastSeq: 2,
+        revision: 2,
         state: "waiting",
         expiresAt: 11_000_000,
       })
@@ -211,6 +213,31 @@ describe("invocation rounds", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 
+  it.effect("deleting a later root message cannot make a stale round admissible again", () =>
+    withDatabaseFile((file) =>
+      Effect.gen(function* () {
+        const { root } = yield* Effect.provide(parked, storeAt(file))
+        yield* Effect.gen(function* () {
+          const [later] = yield* appendMessages(root, [user("later")])
+          expect(yield* (yield* MessageStore).deleteMessage(root, later?.id ?? "", external)).toBe(true)
+        }).pipe(Effect.provide(storeAt(file)))
+        const attempt = Effect.flatMap(rounds, (store) => store.accept("first", answers, owner))
+        expect(yield* Effect.provide(attempt, storeAt(file))).toBe(false)
+      }),
+    ),
+  )
+
+  it.effect("child messages and rolled-back root writes leave a waiting round admissible", () =>
+    Effect.gen(function* () {
+      const { root, store, sql } = yield* parked
+      const child = yield* (yield* ThreadStore).createThread({ agentId: "assistant", parentId: root })
+      yield* appendMessages(child.id, [user("child")])
+      const write = sql.withTransaction(Effect.andThen(appendMessages(root, [user("discard")]), Effect.fail("undo")))
+      expect(yield* Effect.flip(write)).toBe("undo")
+      expect(yield* store.accept("first", answers, owner)).toBe(true)
+    }).pipe(Effect.provide(inMemory)),
+  )
+
   it.effect("rolls an admission back with its send, and a publication with its failed next round", () =>
     Effect.gen(function* () {
       const { root, store, sql } = yield* parked
@@ -273,7 +300,7 @@ describe("invocation rounds", () => {
     Effect.gen(function* () {
       const { root, store, sql } = yield* parked
       yield* sql`WITH RECURSIVE n(k) AS (SELECT 1 WHERE ${count} > 1 UNION ALL SELECT k + 1 FROM n WHERE k + 1 < ${count})
-        INSERT INTO invocation_rounds (id, root_id, session, due, last_seq, questions, state, expires_at, answers, owner_worker, owner_pid, response)
+        INSERT INTO invocation_rounds (id, root_id, session, due, revision, questions, state, expires_at, answers, owner_worker, owner_pid, response)
         SELECT 'prior-' || k, ${root}, ${place.session}, ${place.due}, k, 'sealed', 'published', k, 'sealed', 'worker', 1, 'sealed' FROM n`
       const statements: ReturnType<Statement<unknown>["compile"]>[] = []
       yield* Effect.gen(function* () {

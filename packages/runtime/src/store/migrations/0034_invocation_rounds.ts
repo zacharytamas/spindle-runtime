@@ -17,7 +17,7 @@ export default Effect.gen(function* () {
     root_id TEXT NOT NULL REFERENCES invocation_conversation(root_id) ON DELETE CASCADE,
     session TEXT NOT NULL,
     due TEXT NOT NULL CHECK (due IN ('a', 'b')),
-    last_seq INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
     questions TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waiting', 'accepted', 'published')),
     expires_at INTEGER,

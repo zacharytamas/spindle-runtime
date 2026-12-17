@@ -29,7 +29,7 @@ interface Placed extends Asked {
   readonly binding: QuestionBinding
   readonly session: string
   readonly due: "a" | "b"
-  readonly lastSeq: number
+  readonly revision: number
 }
 
 export type Round =
@@ -67,7 +67,7 @@ interface Columns {
   readonly id: string
   readonly session: string
   readonly due: "a" | "b"
-  readonly last_seq: number
+  readonly revision: number
   readonly questions: string
 }
 
@@ -100,12 +100,10 @@ export const makeInvocationRounds =
       sealRound(sql, part, [store, root, round], value)
     const open = (part: RoundPart, root: string, round: string, envelope: string) =>
       openRound(sql, part, [store, root, round], envelope)
-    const messagePosition = (root: string) =>
-      sql`(SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = ${root})`
     const insertWaiting = (root: string, { id, questionIds }: Asked, expiresAt: number) =>
       Effect.flatMap(
-        sql`INSERT INTO invocation_rounds (id, root_id, session, due, last_seq, questions, state, expires_at)
-          SELECT ${id}, id, session_id, session_due, ${messagePosition(root)},
+        sql`INSERT INTO invocation_rounds (id, root_id, session, due, revision, questions, state, expires_at)
+          SELECT ${id}, id, session_id, session_due, revision,
             ${seal("questions", root, id, JSON.stringify(questionIds))}, 'waiting', ${expiresAt}
           FROM threads WHERE id = ${root} AND terminated_at IS NULL AND run_state = 'idle'
             AND session_id IS NOT NULL AND session_due IS NOT NULL
@@ -119,7 +117,7 @@ export const makeInvocationRounds =
         id: row.id,
         session: row.session,
         due: row.due,
-        lastSeq: row.last_seq,
+        revision: row.revision,
         questionIds: JSON.parse(open("questions", root, row.id, row.questions)),
       }
       if (row.state === "waiting") {
@@ -166,7 +164,7 @@ export const makeInvocationRounds =
       get: Effect.fn("InvocationRounds.get")(function* (id: string) {
         const [row] = yield* sql<BindingRow & (RoundRow | { readonly id: null })>`
           SELECT b.root, b.question_binding, o.id, o.session, o.due,
-            o.last_seq, o.questions, o.state, o.expires_at, o.answers, o.owner_worker, o.owner_pid, o.response
+            o.revision, o.questions, o.state, o.expires_at, o.answers, o.owner_worker, o.owner_pid, o.response
           FROM (${findBinding}) b LEFT JOIN invocation_rounds o ON o.id = ${id} AND o.root_id = b.root`
         if (row === undefined) {
           return yield* refused("binding")
@@ -192,7 +190,7 @@ export const makeInvocationRounds =
               AND EXISTS (SELECT 1 FROM threads r WHERE r.id = invocation_rounds.root_id
                 AND r.terminated_at IS NULL AND r.run_state = 'idle'
                 AND r.session_id = invocation_rounds.session AND r.session_due = invocation_rounds.due
-                AND ${messagePosition(row.root)} = invocation_rounds.last_seq)
+                AND r.revision = invocation_rounds.revision)
             RETURNING id`
           return rows.length > 0
         },
