@@ -42,7 +42,6 @@ The IDs below come from the [original reviews and triage](https://github.com/zac
 ### Store and configuration
 
 - **M4-2.** The converted C41 receipt and singleton tests in `relayed-audit-fixes.test.ts` prove one call or admission, but their data do not tell the recipients' policies apart. A recipient-specific marker would test what their titles claim (#87).
-- **M4-3.** `marked` in `store/database.ts` wraps only `withTransaction`. A top-level `sql.safe.withTransaction` would open an unmarked transaction, and an `afterCommit` callback still sees the mark. No store uses either route (#87).
 - **M4-5.** The four rule-30 witnesses run on `asOpened`, which keeps a SQL client visible, so they passed against the transaction-detection defect. Only `config-snapshot-cli.test.ts` runs on the real `openDatabase` (#87).
 - **M4-14.** The probes and their tests open a database in 21 places, each pairing a filename for the key with one for the connection. A probe also opens SQLite before it reads the key, so a refused probe leaves an empty file, and on Bun its error output loses the message. One store fixture in `scripts/store-fixtures.ts` would fix all three (#88).
 - **M4-19.** A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried.

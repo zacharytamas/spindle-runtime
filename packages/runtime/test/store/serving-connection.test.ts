@@ -3,13 +3,34 @@ import { Effect, Exit, Fiber, FileSystem, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive } from "#platform"
 import { openKeyedDatabase } from "#runtime/cli/shared.ts"
-import { marked } from "#runtime/store/database.ts"
+import { inStoreTransaction, marked } from "#runtime/store/database.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 import { randomKey, settings } from "#runtime/test/store/sealed-fixtures.ts"
 
 // M5-1 question 4. Client API rule 33 keeps TEMP objects on the serving connection, which lose their contents if the
 // connection is ever reopened. Each way a transaction can end must leave the connection that serve opened in place.
 describe("the serving connection", () => {
+  it.effect("marks transactions through both client views and clears the mark for afterCommit", () =>
+    Effect.gen(function* () {
+      const sql = marked(yield* SqlClient)
+      for (const client of [sql, sql.safe]) {
+        const marks: boolean[] = []
+        const read = Effect.map(inStoreTransaction, (inside) => {
+          marks.push(inside)
+        })
+        yield* client.withTransaction(
+          Effect.gen(function* () {
+            yield* read
+            yield* client.withTransaction(client.afterCommit(read))
+            yield* read
+          }),
+        )
+        expect(marks).toStrictEqual([true, true, false])
+      }
+    }).pipe(Effect.provide(inMemory)),
+  )
+
   it.live(
     "keeps the TEMP objects made at startup, whose trigger sees the stores' writes, through every way a transaction ends",
     () =>
