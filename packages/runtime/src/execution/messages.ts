@@ -223,7 +223,12 @@ const prepareWrite = Effect.fnUntraced(function* <E>(
     }
     owner = hook
   })
-  const returned = yield* before(write.hooks, "before_create_message", [], original, { depth, check, settle })
+  const returned = yield* before(write.hooks, "before_create_message", [], original, {
+    depth,
+    check,
+    settle,
+    origin: write.origin,
+  })
   // Fix round 1, finding 3: the warning names the hooks and never the id, which a later classification could hold.
   if (renamers.length > 0) {
     yield* Effect.logWarning(
@@ -401,7 +406,13 @@ export const updateMessage = Effect.fn("updateMessage")(function* (
 ) {
   const store = yield* MessageStore
   const depth = yield* depthOf(write)
-  const patch = yield* vetoHooks(write.hooks, "before_update_message", [messageId], { ...updates }, { depth })
+  const patch = yield* vetoHooks(
+    write.hooks,
+    "before_update_message",
+    [messageId],
+    { ...updates },
+    { depth, origin: write.origin },
+  )
   const redacted = redactUpdates(patch, redactor(write.secrets.values))
   const update = store.updateMessage(
     write.threadId,
