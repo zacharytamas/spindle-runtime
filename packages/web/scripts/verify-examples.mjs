@@ -330,6 +330,21 @@ const verifySpecSymbols = (failures) => {
   return checkedCount
 }
 
+const verifyDelegationTranscript = (failures) => {
+  const scriptPath = path.join(WEB_ROOT, "scripts", "capture-delegation-transcript.mjs")
+  const result = spawnSync(process.execPath, [scriptPath, "--self-test"], {
+    cwd: WEB_ROOT,
+    encoding: "utf8",
+  })
+  if (result.error) {
+    failures.push(`Delegation transcript self-test failed to start: ${result.error.message}`)
+    return
+  }
+  if (result.status !== 0) {
+    failures.push(`Delegation transcript self-test failed (exit ${result.status}):\n${result.stdout}\n${result.stderr}`)
+  }
+}
+
 const main = () => {
   if (!existsSync(CLI_MAIN)) {
     console.error(`FAIL: Missing compiled CLI at ${CLI_MAIN}. Run pnpm build in the repository root first.`)
@@ -346,6 +361,7 @@ const main = () => {
   verifySnippetTypes(failures)
   const { exampleCount, runCount } = verifyExampleProjects(failures)
   verifyHeroMatchesInit(failures)
+  verifyDelegationTranscript(failures)
   const symbolCount = verifySpecSymbols(failures)
 
   if (failures.length > 0) {
@@ -357,7 +373,7 @@ const main = () => {
   }
 
   console.log(
-    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, package grader checks passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
+    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, package grader checks passed, delegation transcript self-test passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
   )
 }
 

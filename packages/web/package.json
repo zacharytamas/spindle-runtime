@@ -12,6 +12,7 @@
     "preview": "astro preview",
     "verify": "node ./scripts/verify-site.mjs",
     "verify:examples": "node ./scripts/verify-examples.mjs",
+    "capture:transcript": "node ./scripts/capture-delegation-transcript.mjs",
     "verify:deploy": "wrangler deploy --dry-run --env '' && wrangler deploy --dry-run --env production && wrangler deploy --dry-run --config wrangler.www.jsonc",
     "smoke": "node ./scripts/smoke.mjs",
     "benchmark": "node ./scripts/benchmark-runtime.mjs"
