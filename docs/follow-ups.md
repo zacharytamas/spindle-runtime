@@ -52,6 +52,7 @@ The IDs below come from the [original reviews and triage](https://github.com/zac
 ### Code execution and type generation
 
 - **Compiler configuration.** The witness for `e48717f9` exercises syntax and import rewriting. Add a negative control with a host-only `paths` or `baseUrl` alias to check resolution independently.
+- **Typegen worker crash.** On 2026-12-17 the Vitest worker running `packages/runtime/test/registry/typegen.test.ts` exited with SIGSEGV on Node 24 in CI ([run 50121126450](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450/job/154543467026), shard 2/2: 146 of 147 files passed, no assertion failed). The PR under test (#192) changed no runtime or type generation code. A crash in that worker again, or a local reproduction with `pnpm exec vitest run packages/runtime/test/registry/typegen.test.ts` on Node 24, would settle whether it is a Node or compiler fault to report upstream.
 - **M7-9.** The `tsconfig.json` inclusion check that `spindle types` runs agrees with `tsc` on every case in the real-`tsc` test matrix, but it does not resolve everything `tsc` resolves. A bare `extends` is found by file name and by a package's `tsconfig` field, not through its `exports`, and project `references` are not followed. Spindle checks whether names fold case by looking up the config's path in swapped case, whereas `tsc` checks its own install path, so a project and a `tsc` binary on disks with different case sensitivity can disagree.
 
 ### Redaction
