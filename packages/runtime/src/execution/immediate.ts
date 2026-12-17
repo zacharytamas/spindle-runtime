@@ -19,11 +19,10 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { lookup, relationshipsOf, SetupError } from "#runtime/execution/turn.ts"
 import type { DeclaredTurn, Loaded, Relationship } from "#runtime/execution/turn.ts"
 import { Registry } from "#runtime/registry/service.ts"
-import { nowMicros } from "#runtime/store/database.ts"
 import type { ThreadEnv, ValueNotJson } from "#runtime/store/model.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
-import { insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
-import type { ChildRows } from "#runtime/store/SubagentStore.ts"
+import { insertImmediate, planChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import type { ChildRows, PlannedChild } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -219,17 +218,13 @@ const childRows = Effect.fnUntraced(function* (
   } satisfies Omit<ChildRows, "side">
 })
 
-// Rules 61 to 63 and R2: side A then side B, in declaration order, hidden and handler-owned relationships included. Each
-// child gets its thread, registry row and transfers with no queue entry, then its own immediate tree, depth first. One
-// spawn group per parent.
-export const spawnImmediate = (
-  sql: SqlClient,
-  parent: Parent,
-): Effect.Effect<readonly Spawned[], ImmediateRefused, Registry> =>
+// Rules 61 to 63 include hidden and handler-owned relationships in declaration order, side A then B, one group per
+// parent. Allocating references here keeps transfer origins stable when the store inserts the tree depth first.
+export const planImmediate = (parent: Parent): Effect.Effect<readonly PlannedChild[], ImmediateRefused, Registry> =>
   Effect.gen(function* () {
     const { secrets: shared, sides } = yield* parentSecrets(parent)
     const spawnGroupId = crypto.randomUUID()
-    const spawned: Spawned[] = []
+    const spawned: PlannedChild[] = []
     // Fix rule F3: the thread's own hooks are part of its birth set, so they resolve in this transaction too.
     yield* agentHooks(parent.agent)
     for (const side of ["a", "b"] as const) {
@@ -242,13 +237,13 @@ export const spawnImmediate = (
           continue
         }
         const rows = yield* childRows(relationship, agent, { scope, secrets, side }, parent)
-        const { reference } = yield* insertChild(sql, parent.id, { ...rows, side, spawnGroupId }, yield* nowMicros)
+        const planned = yield* planChild(parent.id, { ...rows, side, spawnGroupId })
         const ancestors = [...parent.ancestors, agent.qualifiedName]
         const known = new Set([...shared.values, ...rows.transfers.map((row) => row.value)])
         const named = [...(parent.named ?? []), ...parent.env]
-        const below = yield* spawnImmediate(sql, {
+        const below = yield* planImmediate({
           ...parent,
-          id: reference,
+          id: planned.reference,
           agent,
           env: asTransferred(rows.transfers),
           ancestors,
@@ -256,10 +251,17 @@ export const spawnImmediate = (
           named,
           path: [...(parent.path ?? []), relationship.name],
         })
-        spawned.push({ reference, parentId: parent.id }, ...below)
+        spawned.push(planned, ...below)
       }
     }
     return spawned
+  })
+
+export const spawnImmediate = (sql: SqlClient, parent: Parent) =>
+  Effect.gen(function* () {
+    const tree = yield* planImmediate(parent)
+    yield* insertImmediate(sql, tree)
+    return tree.map(({ reference, parentId }) => ({ reference, parentId }))
   })
 
 // Rule 19 and R2: an owner's after_subagent_created hooks see each new child through a handle that ends with the hook.

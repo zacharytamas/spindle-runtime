@@ -196,32 +196,17 @@ const standing = (sql: SqlClient, parentId: string, id: string) =>
     return (late ? "expired" : "conflict") as Ended
   })
 
-// What a POST's create needs from its caller: the policy that writes the child with the staged values, the wait of a
-// blocking relationship whose asking flow still holds the parent, and whether every posted name is in the graph. Fix
-// round 1, F1: bound is a dry run of the same create, true while the request's binding still holds.
+// Recheck the original graph before applying staged values. The child policy checks the posted names
+// against the resulting graph and keeps any blocking wait with the flow that requested it.
 export interface BootPlan<E, R> {
   readonly policy: (singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>
   readonly wait?: NewWait | undefined
-  readonly accepts: () => boolean
   readonly bound: (sql: SqlClient) => Effect.Effect<boolean, E, R>
 }
 
-class InvalidValues extends Data.TaggedError("InvalidValues") {}
+export class InvalidValues extends Data.TaggedError("InvalidValues") {}
 
 const ended = (sql: SqlClient, id: string) => Effect.as(end(sql, sql.and([sql`id = ${id}`])), "conflict" as Ended)
-class RolledBack extends Data.TaggedError("RolledBack") {}
-
-// A dry run under a savepoint that always rolls back, and its value.
-const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    let value: A | undefined
-    const run = Effect.flatMap(dry, (found) => {
-      value = found
-      return Effect.fail(new RolledBack())
-    })
-    yield* sql.withTransaction(run).pipe(Effect.catchTag("RolledBack", () => Effect.void))
-    return value as A
-  })
 
 const readRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
@@ -229,7 +214,7 @@ const readRequest = ({ sql }: Database) =>
     return row === undefined ? undefined : decode(sql, row)
   }, unyielding)
 
-// Rule 45: what GET answers. A standing request's names come from a dry run of its create, which a savepoint undoes.
+// Rule 45: what GET answers. A standing request's names come from a read of the proposed child graph.
 // Without one, or with no names because its binding no longer holds, the request ends.
 const describeRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.describeRequest")(
@@ -242,7 +227,7 @@ const describeRequest = ({ sql }: Database) =>
       if (typeof found === "string") {
         return found
       }
-      const names = dry && (yield* rolledBack(sql, dry(found, sql)))
+      const names = dry && (yield* dry(found, sql))
       return names ?? (yield* ended(sql, id))
     },
     sql.withTransaction,
@@ -279,14 +264,11 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       // The transfer reads the values back from the staged envelope, so only what was sealed reaches the child.
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
-      const { policy, wait, accepts, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
-      if (!(yield* rolledBack(sql, bound(sql)))) {
+      const { policy, wait, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
+      if (!(yield* bound(sql))) {
         return yield* ended(sql, id)
       }
       const created = yield* create(parentId, policy, external, wait)
-      if (!accepts()) {
-        return yield* new InvalidValues()
-      }
       yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`
       return created
     },
@@ -306,6 +288,3 @@ export const makeRequestStore = (db: Database, create: CreateChild) => ({
   bootRequest: bootRequest(db, create),
   expireRequests: expireRequests(db),
 })
-
-/** @internal */
-export type { InvalidValues }

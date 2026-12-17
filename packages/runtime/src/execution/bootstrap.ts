@@ -15,9 +15,8 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { assignedAgent, lookup, relationshipsOf } from "#runtime/execution/turn.ts"
 import type { Loaded, Relationship } from "#runtime/execution/turn.ts"
-import { nowMicros } from "#runtime/store/database.ts"
 import type { EnvRequest, RequestEdge } from "#runtime/store/env-requests.ts"
-import { classifiedAt, envRowsAt, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt, envRowsAt, planChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -88,7 +87,7 @@ const policyOf =
       const posted = transferMembers(frame.gaps.values)
       const secrets = new Set([...classified, ...frame.secrets.values, ...transferRows(transfers), ...posted])
       const { relationship, child } = prepared
-      return yield* childRow(
+      const proposed = yield* childRow(
         frame,
         relationship,
         child,
@@ -98,6 +97,13 @@ const policyOf =
         secrets,
         transfers,
       )
+      return {
+        ...proposed,
+        accepts: () => {
+          const required = new Set(requiredOf(frame.gaps))
+          return everyIndex([...frame.gaps.values.keys()], (name) => required.has(name))
+        },
+      }
     })
 
 // Fix round 1, F1: the direct relationship is still switched on, read in the refused call's view with the parent's rows
@@ -119,16 +125,13 @@ const graphKey = (edges: readonly RequestEdge[]) =>
     edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].toSorted()])).toSorted(),
   )
 
-// Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
-// undoes, and the graph it read.
+// Rules 45 and 46: resolve the graph with the given values without writing the proposed child.
 const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>, sql: SqlClient) =>
   Effect.gen(function* () {
     const frame = prepared.frameFor(values)
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
-    const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
-    yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
-      Effect.catchTag("SubagentEnvRequired", () => Effect.void),
-    )
+    const { reference } = yield* planChild(request.parentId, child)
+    yield* child.immediate(sql, reference).pipe(Effect.catchTag("SubagentEnvRequired", () => Effect.void))
     return frame.gaps
   })
 
@@ -177,10 +180,6 @@ const planOf =
       wait: asking
         ? { waitId: crypto.randomUUID(), origin: { flowId, waiters: [flowId] }, secretNames: frame.secrets.names }
         : undefined,
-      accepts: () => {
-        const required = new Set(requiredOf(frame.gaps))
-        return everyIndex([...staged.keys()], (name) => required.has(name))
-      },
     }
   }
 
