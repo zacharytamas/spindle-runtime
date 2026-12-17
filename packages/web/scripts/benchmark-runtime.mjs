@@ -355,6 +355,11 @@ const main = async () => {
     mkdirSync(expertDir, { recursive: true })
     runSync("cp", ["-R", `${path.join(EXAMPLES_DIR, "package-api-expert")}/.`, expertDir])
     linkRuntimeDeps(expertDir)
+    symlinkSync(
+      path.join(WEB_ROOT, "node_modules", "typescript"),
+      path.join(expertDir, "node_modules", "typescript"),
+      "dir",
+    )
 
     const versionOut = runSync(process.execPath, [CLI_MAIN, "--version"]).stdout.trim()
     const bunCheck = spawnSync("bun", ["--version"], { encoding: "utf8" })

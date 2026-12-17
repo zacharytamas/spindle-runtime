@@ -27,7 +27,7 @@ Each CLI timing measures full child-process wall clock (`spawnSync` to process e
 | Cold CLI startup (`spindle --version`) | Node | `142.4 ms` | `152.5 ms` | `199.2 ms` | Bare process launch and CLI entry parsing |
 | Cold CLI startup (`spindle --version`) | Bun | `99.0 ms` | `107.0 ms` | `124.6 ms` | Same command under Bun `1.4.5` |
 | `spindle validate . --list` (4 definitions) | Node | `277.4 ms` | `282.6 ms` | `298.4 ms` | Starter `spindle init demo` load and schema validation |
-| `spindle validate . --list` (11 definitions) | Node | `323.9 ms` | `351.7 ms` | `385.4 ms` | `package-api-expert` load and cross-reference validation |
+| `spindle validate . --list` (11 definitions) | Node | `472.2 ms` | `542.9 ms` | `572.1 ms` | `package-api-expert` including the TypeScript 5.9.3 parser (remeasured 2026-12-17 UTC) |
 | `spindle types .` (4 definitions) | Node | `421.4 ms` | `423.6 ms` | `428.9 ms` | Isolated worker type generation plus `tsconfig.json` check |
 | Offline 2-step tool loop (`:memory:`) | Node | `324.4 ms` | `332.1 ms` | `360.3 ms` | `spindle run demo --script scripts/sample.json` with Zod + `save_note` |
 | Offline 2-step tool loop (`:memory:`) | Bun | `225.2 ms` | `230.4 ms` | `245.1 ms` | Same 2-step offline tool loop under Bun `1.4.5` |

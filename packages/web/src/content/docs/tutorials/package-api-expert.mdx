@@ -87,11 +87,13 @@ npm install effect@4.2.1
 rm agents/tools/save_note.ts scripts/sample.json
 ```
 
-Add `"lib/**/*.ts"` to `include` in `tsconfig.json` alongside `"agents/**/*.ts"` and `".agents/types.d.ts"`.
+In `tsconfig.json`, set `compilerOptions.target` to `"ES2023"` so TypeScript recognizes `Array.prototype.toSorted`. Add `"lib/**/*.ts"` to `include` alongside `"agents/**/*.ts"` and `".agents/types.d.ts"`.
 
 ## 2. Add declaration lookup and compiler helpers
 
-Create `lib/package-fs.ts` and `lib/typecheck.ts`. Breadth-first traversal with `/internal/` deprioritized keeps top-level `.d.ts` files ahead of deep internal directories, while `typecheckSnippet` rejects suppression comments and explicit `any` types before running `tsc --noEmit` on an isolated `.mts` file linked to `TARGET_REPO` packages.
+Create `lib/package-fs.ts` and `lib/typecheck.ts`. Breadth-first traversal with `/internal/` deprioritized keeps top-level `.d.ts` files ahead of deep internal directories, and `typecheckSnippet` rejects suppression comments and explicit `any` types before running `tsc --noEmit` on an isolated `.mts` file linked to `TARGET_REPO` packages.
+
+Keep the TypeScript 5 dependency from `spindle init` installed in the agent project. The helper uses its parser to reject types such as `type API = any` and `Record<string, any>` while allowing a property named `any`.
 
 <Code code={packageFsSrc} lang="ts" title="lib/package-fs.ts" />
 

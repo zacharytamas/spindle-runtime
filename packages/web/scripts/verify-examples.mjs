@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { typecheckSnippet } from "#web/examples/package-api-expert/lib/typecheck.ts"
+
 const WEB_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)))
 const REPO_ROOT = path.resolve(WEB_ROOT, "../..")
 const EXAMPLES_DIR = path.join(WEB_ROOT, "src", "examples")
@@ -44,6 +46,20 @@ const assertContainsAll = (text, needles, context) => {
     if (!text.includes(needle)) {
       throw new Error(`${context}: expected output to include "${needle}", got:\n${text}`)
     }
+  }
+}
+
+const verifySnippetTypes = (failures) => {
+  for (const code of ["type API = any", "type API = Record<string, any>", "type API = string | any"]) {
+    const result = typecheckSnippet(code)
+    const [diagnostic] = result.diagnostics
+    if (result.ok || diagnostic?.column !== code.indexOf("any") + 1 || !diagnostic.message.includes("Explicit `any`")) {
+      failures.push(`Expected an explicit any diagnostic at the type in ${code}`)
+    }
+  }
+  const valid = typecheckSnippet('const any = { any: "any" } // type API = any')
+  if (!valid.ok) {
+    failures.push("Only an any type should fail, not identifiers, property names, literals or comments")
   }
 }
 
@@ -172,6 +188,8 @@ const verifyExampleProjects = (failures) => {
       "dir",
     )
     symlinkSync(path.join(REPO_ROOT, "packages", "runtime"), path.join(stagedNodeModules, "spindle-runtime"), "dir")
+
+    symlinkSync(path.join(WEB_ROOT, "node_modules", "typescript"), path.join(stagedNodeModules, "typescript"), "dir")
 
     for (const example of checks) {
       const dir = path.join(stagedExamplesDir, example.name)
@@ -325,6 +343,7 @@ const main = () => {
   }
 
   const failures = []
+  verifySnippetTypes(failures)
   const { exampleCount, runCount } = verifyExampleProjects(failures)
   verifyHeroMatchesInit(failures)
   const symbolCount = verifySpecSymbols(failures)

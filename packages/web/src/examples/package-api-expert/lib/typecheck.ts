@@ -2,12 +2,10 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import ts from "typescript"
 import { getTargetRepo, hashSnippet } from "./package-fs.ts"
 
 const SUPPRESSION_RE = /@ts-(?:ignore|expect-error|nocheck)\b/u
-const ANY_USAGE_RE = /(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|\bany\s*\[\s*\])/u
-const STRING_OR_COMMENT_RE =
-  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/gu
 const TSC_DIAG_RE = /^.*?\((?<line>\d+),(?<column>\d+)\):\s+error\s+TS(?<code>\d+):\s+(?<message>.+)$/u
 
 export interface TypecheckDiagnostic {
@@ -23,20 +21,22 @@ export interface TypecheckResult {
   readonly diagnostics: readonly TypecheckDiagnostic[]
 }
 
-const stripStringsAndComments = (code: string): string =>
-  code.replaceAll(STRING_OR_COMMENT_RE, (segment) => segment.replaceAll(/[^\n]/gu, " "))
-
 const findExplicitAny = (code: string): TypecheckDiagnostic | null => {
-  const sanitized = stripStringsAndComments(code)
-  const match = ANY_USAGE_RE.exec(sanitized)
-  if (!match) {
+  const source = ts.createSourceFile("snippet.mts", code, ts.ScriptTarget.ES2022)
+  const visit = (node: ts.Node): ts.Node | undefined => {
+    if (node.kind === ts.SyntaxKind.AnyKeyword) {
+      return node
+    }
+    return ts.forEachChild(node, visit)
+  }
+  const keyword = visit(source)
+  if (!keyword) {
     return null
   }
-  const lines = sanitized.slice(0, match.index).split("\n")
-  const lastLine = lines[lines.length - 1] ?? ""
+  const { line, character } = source.getLineAndCharacterOfPosition(keyword.getStart(source))
   return {
-    line: lines.length,
-    column: lastLine.length + 1,
+    line: line + 1,
+    column: character + 1,
     code: 0,
     message: "Explicit `any` types are not allowed.",
   }
