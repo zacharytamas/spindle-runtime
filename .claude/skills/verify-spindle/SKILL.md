@@ -5,71 +5,68 @@ description: Drive the real Spindle runtime from this checkout to prove behavior
 
 # Verify Spindle
 
-Spindle has two user surfaces. The **CLI** (`packages/runtime/dist/cli/main.js`, installed as `spindle`) is the primary one. The **server** (`spindle serve`) exposes the Thread Client API over HTTP and WebSocket. Both run fully offline: CLI commands accept `--script <file>` with canned model responses, and the server reaches a scripted OpenAI-compatible endpoint (`packages/runtime/scripts/recording-endpoint.ts`) through the fixture's `spindle_test` provider.
+Spindle has two user surfaces. The **CLI** (`packages/runtime/dist/cli/main.js`, installed as `spindle`) is the primary one. The **server** (`spindle serve`) exposes the Thread Client API over HTTP and WebSocket. Both run offline: CLI commands accept `--script <file>` with canned model responses, and the server, `invoke`, and `mcp` reach a scripted OpenAI-compatible endpoint (`packages/runtime/scripts/recording-endpoint.ts`) through the step-loop fixture's `spindle_test` provider.
 
-Every helper lives in `.claude/skills/verify-spindle/scripts/` and takes a **run id** you choose. A run owns `/tmp/spindle-verify/<run-id>/` (override the root with `SPINDLE_VERIFY_ROOT`):
+Helpers live in `.claude/skills/verify-spindle/scripts/`. Every one takes a **run id** you choose: letters, digits, `_` and `-`, starting with a letter or digit. A run owns `/tmp/spindle-verify/<run-id>/`, which only your user can read:
 
-- `state/`: SQLite database, encryption key, API key, operator file, pid files. Deleted at teardown.
-- `evidence/`: logs, response bodies, transcripts. Kept after teardown.
+- `state/`: databases, encryption key, API key, operator file, run record, pids. Deleted at teardown.
+- `evidence/`: logs, captured commands, response bodies, transcripts. Kept after teardown.
 
-Runs are isolated (own port, database, key, operator file, `XDG_CONFIG_HOME`), so several can run side by side. Never drive a server or database a run of yours did not start.
+Runs are isolated (own port, database, key, operator file, `XDG_CONFIG_HOME`, no inherited provider credentials), so several can run side by side. Never drive a server or database your run did not create. A run id is spent once used: its evidence outlives teardown, so the next attempt needs a new id.
 
-All commands below run from the repository root. `S=.claude/skills/verify-spindle/scripts`.
+All commands below run from the repository root with `S=.claude/skills/verify-spindle/scripts`.
 
 ## Launch
 
 1. Build once per change to `packages/runtime/src`: `pnpm install && pnpm build`. The helpers refuse a `dist` older than any source file.
-2. Start the server and scripted model:
+2. Start a run in the mode the journey needs:
 
    ```sh
-   S=.claude/skills/verify-spindle/scripts
-   $S/up.sh <run-id> [model-script.json] [project-dir]
+   $S/up.sh <run-id> cli                      # private folder, key, empty operator file, `spindle` for run.sh. No processes.
+   $S/up.sh <run-id> model [script.json]      # cli + the scripted model endpoint
+   $S/up.sh <run-id> [serve] [script.json]    # model + API key + `spindle serve` of the step-loop fixture (default mode)
    ```
 
-   Defaults are `packages/conformance/fixtures/step-loop` and its `scripts/two-tools.json`. Ready is the last line, `ready http://127.0.0.1:<port> run=/tmp/spindle-verify/<run-id>`, printed only after an authenticated `GET /agents` answers 200 on a fresh database (the server runs its own migrations). On failure `up.sh` prints the reason, tears down whatever it started, and leaves logs in `evidence/`.
+   The default script is `packages/conformance/fixtures/step-loop/scripts/two-tools.json`. The last line is `ready mode=<mode> run=<folder>`, plus `serve=<url>` in serve mode, printed only once the run is usable: in serve mode an authenticated `GET /agents` has answered 200 on the fresh database, whose migrations the server runs itself. On failure `up.sh` prints the reason, stops whatever it started, and keeps logs in `evidence/`.
 
-3. For CLI journeys, load the run's isolated environment into your shell:
+The scripted endpoint answers request *k* with response *k* of its script for the life of the run, across every thread and process that uses it. A request past the end gets HTTP 400 and the thread ends `failed` / `step_error`. Pick a script with enough responses, or one with `"repeat": true` such as `.claude/skills/verify-spindle/model-scripts/text-reply-repeat.json`. CLI `run`, `send`, and `chat` with `--script` never touch the endpoint.
 
-   ```sh
-   eval "$($S/env.sh <run-id>)"   # exports RUN, EVIDENCE, repo, cli, fixture, key/config paths, SPINDLE_TEST_BASE_URL
-   ```
-
-   A CLI-only check (no server needed) still benefits from a run: it gives you the encryption key `--db` needs, an empty operator file, and an evidence folder.
-
-The scripted endpoint answers request *k* with response *k* of its script for the life of the run, across every thread and process that uses it. A request past the end gets HTTP 400, and the thread ends `failed` / `step_error`. Launch with a script that has enough responses (or `"repeat": true`) for everything the run will send through the server, `invoke`, or `mcp`. CLI `run`/`send`/`chat` with `--script` do not touch the endpoint.
+The server always serves the step-loop fixture, because its provider can only reach the run's endpoint. Do not point the helpers at another project to test it offline: other projects bring their own providers.
 
 ## Doctor
 
 ```sh
-$S/doctor.sh            # build only: dist exists, is newer than src, prints version and HEAD
-$S/doctor.sh <run-id>   # plus: both pids alive with this run's paths, port held by our serve pid, 401 without key, 200 with it
+$S/doctor.sh            # build: dist exists, is newer than src, and `spindle --version` runs
+$S/doctor.sh <run-id>   # plus: run is live and was launched from the current build, its processes are ours,
+                        # and in serve mode the port is our server's, 401 without the key and 200 with it
 ```
 
-Read-only. Run it first whenever anything looks off. Any `FAIL` line means do not drive this instance.
+Read-only. Run it first whenever anything looks off. Any `FAIL` line means do not drive this run; launch a new one.
 
 ## Drive
 
-- **CLI:** call `node "$cli" <command> …` after `eval "$($S/env.sh <run-id>)"`. `--help` on any command lists current flags. Pipe stdin into `chat` (`printf 'hi\n' | node "$cli" chat …`); it ends at end of input.
+- **CLI:** `$S/run.sh <run-id> <label> spindle <command> …`. It runs from the repository root in the run's environment, where `spindle` is this checkout's build. It saves `evidence/<label>.cmd`, `.out`, `.err`, and `.exit`, prints them with `exit <code>` last, and exits with the command's code. Stdin passes through, so `printf 'hi\n' | $S/run.sh <id> chat spindle chat …` works. For shell syntax use `$S/run.sh <id> <label> bash -c '…'`; inside it `$RUN`, `$EVIDENCE`, and `$FIXTURE` are set. `--help` on any command lists current flags.
 - **HTTP:** `$S/api.sh <run-id> <label> <METHOD> <path> [json-body]` sends the run's bearer key, saves the body to `evidence/<label>.json`, appends to `evidence/http.log`, and prints the body then `status <code>`. `NO_AUTH=1` omits the key.
-- **WebSocket stream:** `$S/stream.sh <run-id> <label> <thread-id> [seconds]` gets a ticket from `POST /auth/websocket-ticket`, connects to `/threads/<id>/stream?ticket=…`, and writes each frame to `evidence/<label>.jsonl`. Start it in the background, wait for `open` on its stdout, then trigger activity.
-- **MCP:** `$S/mcp.sh <run-id> <label> <workspace> <tool> '<arguments-json>'` runs `spindle mcp`, performs the handshake, `tools/list`, and one `tools/call`, waiting for each response before the next request. Transcript goes to `evidence/<label>.jsonl`. Register the tool in `$SPINDLE_CONFIG` first (see `features/agent-tools.md`).
+- **WebSocket stream:** `$S/stream.sh <run-id> <label> <thread-id> [seconds]` gets a ticket from `POST /auth/websocket-ticket`, connects to `/threads/<id>/stream?ticket=…`, and appends `{event, data}` JSON lines to `evidence/<label>.jsonl`. Start it in the background, wait for `open` on its stdout, then trigger activity. It exits 1 if the socket never opens or closes abnormally.
+- **MCP:** `$S/mcp.sh <run-id> <label> <workspace> <tool> '<arguments-json>'` runs `spindle mcp` and performs the handshake, `tools/list`, and one `tools/call`, writing `{direction, message}` JSON lines to `evidence/<label>.jsonl`. It exits 1 on any protocol error or an `isError` result. Register the tool first (see `features/agent-tools.md`).
 
 Feature recipes, with exact commands and expected output, are in [`features/README.md`](features/README.md). A proof that uses one entry point is incomplete when the feature file lists others.
 
 ## Evidence
 
-Put everything in `$EVIDENCE` (`/tmp/spindle-verify/<run-id>/evidence/`). Redirect CLI output there: `node "$cli" … >"$EVIDENCE/<label>.out" 2>"$EVIDENCE/<label>.err"; echo $? >"$EVIDENCE/<label>.exit"`.
+Everything lands in `/tmp/spindle-verify/<run-id>/evidence/`, readable only by your user. It holds prompts, replies, and request bodies in plain text: treat it as sensitive.
 
 Proof standards:
 
 - Drive the real user path: the built CLI, the HTTP routes, the WebSocket stream, the MCP stdio protocol. Never call internal modules, Vitest helpers, or test-only setters as proof.
-- Capture the action and the resulting state: the command or request, its output and exit code or status, then a second read-only view (`status`, `GET /threads/<id>/messages`, a stream frame) that shows the stored effect.
-- Check side effects: `evidence/model-requests.jsonl` holds every request body the server, `invoke`, or `mcp` sent to the model, which proves what the prompt and tools looked like. Tool effects show as `tool` messages in the thread.
-- The only mock is the model. `recording-endpoint.ts` sits behind the same `openaiCompatible` provider a live endpoint would. `--script` on the CLI replaces the provider entirely, so a CLI `--script` run proves nothing about provider wiring; use the server, `invoke`, or a live model for that.
-- A live model is available on request only: set `SPINDLE_TEST_BASE_URL`, `SPINDLE_TEST_API_KEY`, and `SPINDLE_TEST_MODEL` yourself (the `hello-world` and `step-loop` fixtures read them). It spends real money; keep requests few.
+- Capture the action and the resulting state: the command or request, its output and exit code or status, then a second view that shows the stored effect (`GET /threads/<id>/messages`, a stream frame, a later `status`).
+- `spindle status` is not read-only: it first settles executions whose process is gone. When investigating a crash or recovery, capture the stored state before running it.
+- Check side effects: `evidence/model-requests.jsonl` holds every request body sent to the scripted model, which proves what the prompt and tools looked like. Tool effects show as `tool` messages in the thread.
+- The only mock is the model. `recording-endpoint.ts` sits behind the same `openaiCompatible` provider a live endpoint would. CLI `--script` replaces the provider entirely, so a `--script` run proves nothing about provider wiring; use the server, `invoke`, or `mcp` for that.
+- Live models are outside this skill: runs strip provider credentials. Use one only when the user asks, outside the helpers, with few requests.
 - Treat `--trace` and `--dump-requests` output as sensitive before sharing it.
 
-Copy any database reading you need (for example `node "$cli" status … >"$EVIDENCE/status.out"`) before teardown: the database and key are deleted with `state/`.
+Save any database reading you need before teardown: the database and key go with `state/`. The database seals some values (thread environment values and secret classifications) but message content is stored readable, which is why the run folder is private.
 
 ## Cleanup
 
@@ -77,25 +74,11 @@ Copy any database reading you need (for example `node "$cli" status … >"$EVIDE
 $S/down.sh <run-id>
 ```
 
-Stops only the serve and endpoint pids this run recorded, after confirming their command lines contain this run's path, then deletes `state/`. It prints `evidence kept in …`; confirm with `ls /tmp/spindle-verify/<run-id>/evidence`. Run it after every failed attempt too. Never `pkill node` or kill by name. `mcp.sh` and `stream.sh` stop their own processes. A `spindle chat` or `run` you backgrounded yourself is yours to kill by pid.
+Stops the endpoint and server only while each still has this run's folder in its arguments and the start time recorded at launch, then deletes `state/`. It prints `evidence kept in …`. Run it after every failed attempt too. Never `pkill node` or kill by name. `run.sh`, `mcp.sh`, and `stream.sh` wait for their own processes. A process you backgrounded yourself is yours to kill by pid.
 
 Remove old evidence only when the user no longer needs it: `rm -rf /tmp/spindle-verify/<run-id>`.
 
-## Helpers
-
-| Script | Invocation | Effect |
-| --- | --- | --- |
-| `up.sh` | `up.sh <run-id> [script.json] [project]` | Launch scripted model + `spindle serve`, mint key, wait until usable |
-| `doctor.sh` | `doctor.sh [run-id]` | Read-only health check |
-| `env.sh` | `eval "$(env.sh <run-id>)"` | Export the run's isolated CLI environment |
-| `api.sh` | `api.sh <run-id> <label> <METHOD> <path> [json]` | Authenticated HTTP call with evidence |
-| `stream.sh` | `stream.sh <run-id> <label> <thread-id> [seconds]` | Record WebSocket frames |
-| `mcp.sh` | `mcp.sh <run-id> <label> <workspace> <tool> <json>` | MCP handshake, list, one call |
-| `down.sh` | `down.sh <run-id>` | Stop our processes, delete state, keep evidence |
-
-`lib.sh` is sourced by the others and is not run directly.
-
 ## Not covered yet
 
-- Bun: replace `node "$cli"` with `bun "$cli"` for CLI journeys; the helpers launch the server under Node only.
+- Bun: the helpers run everything under Node.
 - `skill`, `key revoke`, `recover`, `validate --package` (needs `npm pack` and may use the network), file attachments, and package endpoints have no recipe yet.
