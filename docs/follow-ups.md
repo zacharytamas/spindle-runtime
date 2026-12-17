@@ -23,7 +23,6 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 These reports come from the [M1 follow-ups](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-followups.md) and the [ownership audit](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-6-audit-c.md#follow-ups). The remaining questions need a reproduction before changing behavior.
 
 - **Provider cancellation.** Can a new request overlap a cancelled provider whose `stream()` or `next()` ignores the signal? The [iterator cleanup tests](../packages/runtime/test/execution/call.test.ts) cover a stalled `return()` on failure. Check cancellation before the provider returns an iterator and during a pending read.
-- **Tool result replacement.** [Result storage](../packages/runtime/src/execution/tool-lifecycle.ts) retries an unreadable result with an error. Count `before_create_message` calls when the first attempt fails during commit. If hooks see both drafts, document when hook authors should expect a second call.
 - **Chat under backpressure.** Stall the stdout reader during a transcript write and check whether Ctrl-C still works. During a remote wait, check the [poll loop](../packages/runtime/src/cli/chat.ts) with the consumer stalled. It should wait for acknowledgement before issuing another poll.
 
 ## Engineering follow-ups

@@ -34,7 +34,9 @@ export default defineHook({
 })
 ```
 
-Keep three Spindle runtime constraints in mind when writing hooks:
+A tool call can reach `before_create_message` twice. If an unreadable or non-JSON result reaches the first insert, Spindle tries an error message with the same `tool_call_id`. A `BigInt` in the metadata can trigger this retry. If a hook repairs the first draft, Spindle stores it without a second call. A refused attachment alone does not repeat the hook. Use `after_create_message` for work that depends on the stored message.
+
+Keep these limits in mind when writing hooks.
 
 - **Default 30-second timeout.** Each hook call gets `30` seconds by default (override with `--hook-timeout <seconds>`). Past that limit, its `ThreadState` expires (`HookExpired`) and the run continues without the timed-out hook.
 - **Nested write depth cap of `8`.** A `before_create_message` or `after_create_message` hook that calls `injectMessage` triggers create hooks recursively up to depth `8`, failing deeper calls with `NestedWriteTooDeep`.
