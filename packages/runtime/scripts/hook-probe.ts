@@ -2,7 +2,7 @@
 import path from "node:path"
 import process from "node:process"
 import { Effect, Layer } from "effect"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive } from "#platform"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
@@ -52,10 +52,7 @@ const inject = async () => {
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(root),
-          Layer.provideMerge(
-            supervisorLayer(),
-            Layer.provide(settingsStores(path.resolve(db)), SqliteLive({ filename: path.resolve(db) })),
-          ),
+          Layer.provideMerge(supervisorLayer(), settingsStores(path.resolve(db))),
         ).pipe(Layer.provide(PlatformLive)),
       ),
     ),

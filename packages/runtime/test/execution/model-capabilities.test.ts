@@ -701,9 +701,9 @@ describe("request provider options", () => {
                   },
                 }),
             ),
-          ).pipe(Layer.provide(Layer.fresh(SqliteLive({ filename }))))
+          )
 
-          const storesA = Layer.fresh(settingsStores(filename).pipe(Layer.provideMerge(wrappedSqlite)))
+          const storesA = Layer.fresh(settingsStores(filename, wrappedSqlite))
           yield* Effect.gen(function* () {
             const threads = yield* ThreadStore
             const sql = yield* SqlClient
@@ -910,9 +910,7 @@ describe("request provider options", () => {
           })
           const connB = yield* Layer.build(Layer.fresh(SqliteLive({ filename })))
           const sqlB = Context.get(connB, SqlClient)
-          const baseStores = Layer.fresh(
-            settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
-          )
+          const baseStores = storeAt(filename)
           const testStores = Layer.provideMerge(
             Layer.effect(
               ThreadStore,
@@ -1177,9 +1175,7 @@ describe("request provider options", () => {
           })
           const connB = yield* Layer.build(Layer.fresh(SqliteLive({ filename })))
           const sqlB = Context.get(connB, SqlClient)
-          const baseStores = Layer.fresh(
-            settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
-          )
+          const baseStores = storeAt(filename)
           const testStores = Layer.provideMerge(
             Layer.effect(
               ThreadStore,
@@ -1291,9 +1287,7 @@ describe("request provider options", () => {
           })
           const connB = yield* Layer.build(Layer.fresh(SqliteLive({ filename })))
           const sqlB = Context.get(connB, SqlClient)
-          const baseStores = Layer.fresh(
-            settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
-          )
+          const baseStores = storeAt(filename)
           const testStores = Layer.provideMerge(
             Layer.effect(
               ThreadStore,
@@ -1857,9 +1851,7 @@ describe("request provider options", () => {
         let failRunSettle = true
         let failOnceConnection = true
         let closeRetryAttempts = 0
-        const baseStores = Layer.fresh(
-          settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
-        )
+        const baseStores = storeAt(filename)
         const testStores = Layer.mergeAll(
           Layer.effect(
             ThreadStore,
@@ -1965,9 +1957,7 @@ describe("request provider options", () => {
         })
         const failRunSettle = true
         let failTerminal = false
-        const baseStores = Layer.fresh(
-          settingsStores(filename).pipe(Layer.provideMerge(Layer.fresh(SqliteLive({ filename })))),
-        )
+        const baseStores = storeAt(filename)
         const testStores = Layer.mergeAll(
           Layer.effect(
             ThreadStore,

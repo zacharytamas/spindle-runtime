@@ -6,13 +6,12 @@ import * as Statement from "effect/sql/Statement"
 import { png } from "#conformance/fixtures/files/png.ts"
 import { gate, project } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { Interrupts, PlatformLive, SqliteLive } from "#platform"
+import { Interrupts, PlatformLive } from "#platform"
 import { spindle } from "#runtime/cli/main.ts"
 import { requestText, withProject } from "#runtime/cli/shared.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { stateAtRest } from "#runtime/execution/trigger.ts"
-import { settingsStores } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { query, until } from "#runtime/test/cli/processes.ts"
@@ -63,7 +62,7 @@ const storedMessages = (filename: string, err: readonly string[]) =>
     const threadId = err.join("\n").match(/thread (?<id>[0-9a-f-]{36})/u)?.groups?.id ?? ""
     const store = yield* MessageStore
     return (yield* store.getMessages(threadId, { order: "asc", includeSilent: true })).messages
-  }).pipe(Effect.provide(Layer.provide(settingsStores(filename), SqliteLive({ filename }))))
+  }).pipe(Effect.provide(storeAt(filename)))
 
 const billingThread = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -939,9 +938,7 @@ describe("spindle run", () => {
         invoke("send", [threadId, "-m", "m3", "--script", "@reply.json", "--db", db], {}, "sides"),
       )
 
-      const checkQueue = RunStore.use((store) => store.queueLength(threadId)).pipe(
-        Effect.provide(Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
-      )
+      const checkQueue = RunStore.use((store) => store.queueLength(threadId)).pipe(Effect.provide(storeAt(db)))
       yield* until(
         "the third send to queue its message",
         Effect.map(checkQueue, (length) => length > 0),

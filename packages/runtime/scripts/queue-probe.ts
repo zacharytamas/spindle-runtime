@@ -6,7 +6,7 @@ import path from "node:path"
 import process from "node:process"
 import type { ThreadState } from "@standardagents/spec"
 import { Cause, Effect, Exit, Layer } from "effect"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive } from "#platform"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, stateAtRest } from "#runtime/execution/trigger.ts"
 import { decodeScript, scriptedProvider } from "#runtime/providers/script.ts"
@@ -189,10 +189,7 @@ if (command === "bench") {
             Registry.layer(path.join(import.meta.dirname, "../../conformance/fixtures/step-loop")),
             Layer.provideMerge(
               supervisorLayer({ provider: scriptedProvider({ responses: [{ text: "ok" }], repeat: true }) }),
-              Layer.provide(
-                settingsStores(path.join(dir, "bench.db")),
-                SqliteLive({ filename: path.join(dir, "bench.db") }),
-              ),
+              settingsStores(path.join(dir, "bench.db")),
             ),
           ).pipe(Layer.provide(PlatformLive)),
         ),
@@ -220,10 +217,7 @@ if (command === "bench") {
         // The supervisor captures the registry when it is built, which tree takeover needs.
         Layer.provideMerge(
           supervisorLayer(provider === undefined ? {} : { provider }),
-          Layer.provide(
-            settingsStores(path.resolve(required("db"))),
-            SqliteLive({ filename: path.resolve(required("db")) }),
-          ),
+          settingsStores(path.resolve(required("db"))),
         ).pipe(Layer.provideMerge(Registry.layer(path.resolve(required("dir")))), Layer.provide(PlatformLive)),
       ),
     ),

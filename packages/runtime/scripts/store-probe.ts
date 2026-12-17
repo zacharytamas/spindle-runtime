@@ -12,7 +12,7 @@ import type { Message, QueueMessageInput } from "@standardagents/spec"
 import { Effect, Function, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { PlatformLive, platformName, SqliteLive } from "#platform"
+import { PlatformLive, platformName } from "#platform"
 import { crossedMessage } from "#runtime/execution/crossing-files.ts"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import { setEnvInherited } from "#runtime/execution/scoped-env.ts"
@@ -37,6 +37,7 @@ import type { NewMessage, WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import type { Stores } from "#runtime/store/sqlite.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
+import { describeCause } from "#runtime/untrusted.ts"
 
 const USAGE = `Usage: store-probe <command> --db <file> [options]
 
@@ -134,7 +135,7 @@ const print = (value: unknown) => console.log(JSON.stringify(value, (_, v) => (t
 
 const newClaim = () => ({ holder: crypto.randomUUID(), flowId: crypto.randomUUID() })
 const withStore = <A, E>(filename: string, use: Effect.Effect<A, E, Stores | SqlClient>) =>
-  Effect.runPromise(Effect.provide(use, Layer.provideMerge(settingsStores(filename), SqliteLive({ filename }))))
+  Effect.runPromise(Effect.provide(use, settingsStores(filename)))
 
 const runtimeCommand = (runtime: "node" | "bun") => (runtime === platformName ? process.execPath : runtime)
 
@@ -990,7 +991,7 @@ const holdImmediate = (db: string, cut: string) =>
       Effect.provide(
         Layer.mergeAll(
           Registry.layer(subagentsProject),
-          Layer.provideMerge(supervisorLayer(), Layer.provide(settingsStores(db), SqliteLive({ filename: db }))),
+          Layer.provideMerge(supervisorLayer(), settingsStores(db)),
         ).pipe(Layer.provide(PlatformLive)),
       ),
     ),
@@ -1685,7 +1686,7 @@ const commands: Record<string, () => Promise<void>> = {
   "result-hold": async () => {
     process.env.SPINDLE_ATTACHMENT_MIB = "100"
     const script = fs.readFileSync(path.join(filesProject, "scripts/new_attachment.json"), "utf8")
-    const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
+    const stores = settingsStores(required("db"))
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
     const provider = scripted(script)
     await Effect.runPromise(
@@ -1727,7 +1728,7 @@ const commands: Record<string, () => Promise<void>> = {
   "create-hold": async () => {
     const cut = required("cut")
     const script = fs.readFileSync(subagentScript("01-spawn.json"), "utf8")
-    const stores = Layer.provide(settingsStores(required("db")), SqliteLive({ filename: required("db") }))
+    const stores = settingsStores(required("db"))
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
     const provider = scripted(script)
     await Effect.runPromise(
@@ -1758,7 +1759,7 @@ const commands: Record<string, () => Promise<void>> = {
     }
     const db = required("db")
     const script = fs.readFileSync(subagentScript("m3b2-10-kill-mid-close.json"), "utf8")
-    const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
+    const stores = settingsStores(db)
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
     const provider = scripted(script)
     await Effect.runPromise(
@@ -1815,7 +1816,7 @@ const commands: Record<string, () => Promise<void>> = {
       fail(`--cut takes ${waitCuts.join(", ")}`)
     }
     const db = required("db")
-    const stores = Layer.provideMerge(settingsStores(db), SqliteLive({ filename: db }))
+    const stores = settingsStores(db)
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
     const provider = scripted(waitScript(cut))
     await Effect.runPromise(
@@ -1991,7 +1992,7 @@ const commands: Record<string, () => Promise<void>> = {
       },
     })
     const db = required("db")
-    const stores = Layer.provide(settingsStores(db), SqliteLive({ filename: db }))
+    const stores = settingsStores(db)
     // Server rule 23: a local provider is this process's, so every run it claims in the tree uses it.
     const provider = scripted(script)
     await Effect.runPromise(
@@ -2063,10 +2064,9 @@ const commands: Record<string, () => Promise<void>> = {
     const { measured, written } = await Effect.runPromise(
       setEnvBench(rounds).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            Registry.layer(subagentsProject),
-            Layer.provideMerge(settingsStores(required("db")), SqliteLive({ filename: required("db") })),
-          ).pipe(Layer.provide(PlatformLive)),
+          Layer.mergeAll(Registry.layer(subagentsProject), settingsStores(required("db"))).pipe(
+            Layer.provide(PlatformLive),
+          ),
         ),
       ),
     )
@@ -2130,5 +2130,9 @@ if (run === undefined) {
   console.log(USAGE)
   process.exit(command === "help" || command === "--help" ? 0 : 2)
 } else {
-  run().catch((error: unknown) => fail(error instanceof Error ? (error.stack ?? error.message) : String(error)))
+  run().catch((error: unknown) => {
+    const message = describeCause(error)
+    const stack = error instanceof Error ? error.stack : undefined
+    fail(stack?.includes(message) ? stack : [message, stack].filter(Boolean).join("\n"))
+  })
 }

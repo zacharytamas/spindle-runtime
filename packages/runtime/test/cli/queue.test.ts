@@ -2,13 +2,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { Message } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive } from "#platform"
 import { CLOSING } from "#runtime/execution/run-status.ts"
-import { peekQueued, settingsStores } from "#runtime/scripts/store-fixtures.ts"
+import { peekQueued } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-
 import {
   entries,
   exists,
@@ -25,9 +24,7 @@ import {
   whileFrozen,
 } from "#runtime/test/cli/processes.ts"
 import type { Child } from "#runtime/test/cli/processes.ts"
-
-const storeAt = (filename: string) =>
-  Layer.fresh(settingsStores(filename).pipe(Layer.provideMerge(SqliteLive({ filename }))))
+import { storeAt } from "#runtime/test/store/contract-fixtures.ts"
 
 const shape = (messages: readonly Message[]) =>
   messages.map((message) => [message.role, message.role === "tool" ? message.tool_status : message.content])
