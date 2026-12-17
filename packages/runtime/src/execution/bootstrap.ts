@@ -15,9 +15,8 @@ import type { ThreadControl } from "#runtime/execution/thread-state.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { assignedAgent, lookup, relationshipsOf } from "#runtime/execution/turn.ts"
 import type { Loaded, Relationship } from "#runtime/execution/turn.ts"
-import { nowMicros } from "#runtime/store/database.ts"
 import type { EnvRequest, RequestEdge } from "#runtime/store/env-requests.ts"
-import { classifiedAt, envRowsAt, insertChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
+import { classifiedAt, envRowsAt, planChild, SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -39,7 +38,10 @@ interface Prepared {
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
 // request can no longer be completed. Fix round 1, F8: the files are the selector the caller named, which the request
 // kept sealed, so a path resolves at boot as a create's does and a reference keeps its version.
-const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
+const prepare = Effect.fnUntraced(function* (request: EnvRequest | "ended") {
+  if (request === "ended") {
+    return undefined
+  }
   const threads = yield* ThreadStore
   const thread = yield* threads.getThread(request.parentId)
   const agent = yield* assignedAgent(thread.agentId)
@@ -50,9 +52,9 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
     return undefined
   }
   // Fix round 2, F8: a request of the previous format names files in its arguments without the sealed selector, so no
-  // boot can copy exactly what its caller named. An ended request's input is empty.
+  // boot can copy exactly what its caller named.
   const property = relationship.declared.initAttachmentsProperty
-  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments?.[property]).length > 0) {
+  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments[property]).length > 0) {
     return undefined
   }
   const control = (yield* ThreadSupervisor).control(thread.id)
@@ -88,7 +90,7 @@ const policyOf =
       const posted = transferMembers(frame.gaps.values)
       const secrets = new Set([...classified, ...frame.secrets.values, ...transferRows(transfers), ...posted])
       const { relationship, child } = prepared
-      return yield* childRow(
+      const proposed = yield* childRow(
         frame,
         relationship,
         child,
@@ -98,6 +100,13 @@ const policyOf =
         secrets,
         transfers,
       )
+      return {
+        ...proposed,
+        accepts: () => {
+          const required = new Set(requiredOf(frame.gaps))
+          return everyIndex([...frame.gaps.values.keys()], (name) => required.has(name))
+        },
+      }
     })
 
 // Fix round 1, F1: the direct relationship is still switched on, read in the refused call's view with the parent's rows
@@ -119,16 +128,13 @@ const graphKey = (edges: readonly RequestEdge[]) =>
     edges.map((edge) => JSON.stringify([edge.path, edge.side, edge.target, [...edge.names].toSorted()])).toSorted(),
   )
 
-// Rules 45 and 46: a dry run of the child's rows and immediate tree with the given values, which the store's savepoint
-// undoes, and the graph it read.
+// Rules 45 and 46: resolve the graph with the given values without writing the proposed child.
 const graphOf = (prepared: Prepared, request: EnvRequest, values: ReadonlyMap<string, string>, sql: SqlClient) =>
   Effect.gen(function* () {
     const frame = prepared.frameFor(values)
     const child = yield* policyOf(prepared, frame, request, [])(undefined, sql)
-    const { reference } = yield* insertChild(sql, request.parentId, child, yield* nowMicros)
-    yield* (child.immediate?.(sql, reference) ?? Effect.void).pipe(
-      Effect.catchTag("SubagentEnvRequired", () => Effect.void),
-    )
+    const { reference } = yield* planChild(request.parentId, child)
+    yield* child.immediate(sql, reference).pipe(Effect.catchTag("SubagentEnvRequired", () => Effect.void))
     return frame.gaps
   })
 
@@ -177,10 +183,6 @@ const planOf =
       wait: asking
         ? { waitId: crypto.randomUUID(), origin: { flowId, waiters: [flowId] }, secretNames: frame.secrets.names }
         : undefined,
-      accepts: () => {
-        const required = new Set(requiredOf(frame.gaps))
-        return everyIndex([...staged.keys()], (name) => required.has(name))
-      },
     }
   }
 

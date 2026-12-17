@@ -1071,7 +1071,10 @@ const copyBench = (rounds: number) =>
     const message: QueueMessageInput = { role: "user", content: "bench" }
     const copy = (mib: number) =>
       sql.withTransaction(
-        crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }, child),
+        Effect.flatMap(
+          crossedMessage(sql, message, { source: parent, items: [`/bench/${mib}.bin`], secrets }),
+          (write) => write(child),
+        ),
       )
     const chunks = Effect.map(sql<{ n: number }>`SELECT count(*) AS n FROM file_chunks`, ([row]) => row?.n ?? 0)
     yield* copy(1)

@@ -9,7 +9,7 @@ import { redactor, transferMarker, transferOf } from "#runtime/execution/redact.
 import type { SubagentEnvRequired } from "#runtime/execution/scoped-env.ts"
 import { fullSetOf, json, nowMicros, startObligation, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
-import { makeRequestStore } from "#runtime/store/env-requests.ts"
+import { InvalidValues, makeRequestStore } from "#runtime/store/env-requests.ts"
 import { KeyNotWellFormed, loneSurrogate } from "#runtime/store/model.ts"
 import type { ThreadEnv, ValueNotJson, WriteOrigin } from "#runtime/store/model.ts"
 import { stored, text, textColumn } from "#runtime/store/schema.ts"
@@ -47,28 +47,33 @@ export interface ChildRows {
   readonly spawnGroupId?: string | undefined
 }
 
+export interface PlannedChild {
+  readonly reference: string
+  readonly parentId: string
+  readonly rows: ChildRows
+}
+
+type FirstMessage = (target: string) => Effect.Effect<QueueMessageInput, AttachmentRefused | SqlError>
+
 export interface NewChild extends ChildRows {
   readonly maxInstances: number
-  readonly firstMessage: QueueMessageInput
-  // Rule 50: a policy that copies the files initAttachmentsProperty names into the target, in the create's transaction,
-  // and returns the first message naming the copies.
-  readonly withCopies?:
-    | ((sql: SqlClient, target: string) => Effect.Effect<QueueMessageInput, AttachmentRefused | SqlError>)
-    | undefined
-  // Rule 61 and R2: spawns the new child's immediate tree in the create's transaction, before its last fence, and
-  // returns every new descendant. A continuation spawns nothing.
+  // Resolve attachment references before checking for missing variables. Copy only once the target exists.
+  readonly firstMessage:
+    | QueueMessageInput
+    | ((sql: SqlClient) => Effect.Effect<FirstMessage, AttachmentRefused | SqlError>)
   readonly immediate?:
-    | ((sql: SqlClient, reference: string) => Effect.Effect<readonly string[], ImmediateRefused>)
+    | ((sql: SqlClient, reference: string) => Effect.Effect<readonly PlannedChild[], ImmediateRefused>)
     | undefined
-  // Server rule 44: records the bootstrap request of a create whose graph misses names, in the create's transaction,
-  // once every row of the child is rolled back, and returns the refusal that names it. Without it nothing is recorded.
+  // A POST can only supply names on the resolved graph.
+  readonly accepts?: () => boolean
+  // Server rule 44: a missing name records a request only on the original create.
   readonly request?:
     | ((sql: SqlClient, refusal: SubagentEnvRequired) => Effect.Effect<SubagentEnvRequired, ValueNotJson | SqlError>)
     | undefined
 }
 
-const firstMessage = (sql: SqlClient, child: NewChild, target: string) =>
-  child.withCopies?.(sql, target) ?? Effect.succeed(child.firstMessage)
+const prepareMessage = (sql: SqlClient, { firstMessage }: NewChild) =>
+  typeof firstMessage === "function" ? firstMessage(sql) : Effect.succeed(() => Effect.succeed(firstMessage))
 
 type Text = string | Uint8Array
 
@@ -229,15 +234,7 @@ export const projected = (sql: SqlClient) =>
     })
   })
 
-// Rule 17 and R2: the rows of a new child in the caller's transaction, and its first queue entry when it has one, whose
-// sequence this returns. An immediate child has none, so it waits idle with only its start obligation.
-export const insertChild = <E = never>(
-  sql: SqlClient,
-  parentId: string,
-  child: ChildRows,
-  now: number,
-  first?: (reference: string) => Effect.Effect<QueueMessageInput, E>,
-) =>
+export const planChild = (parentId: string, child: ChildRows) =>
   Effect.gen(function* () {
     // Audit fix round 1, finding 4: a transferred name keys a row as a setEnv name does, so it is checked before any row.
     for (const { name } of child.transfers ?? []) {
@@ -245,7 +242,18 @@ export const insertChild = <E = never>(
         return yield* new KeyNotWellFormed({ key: name })
       }
     }
-    const reference = crypto.randomUUID()
+    return { reference: crypto.randomUUID(), parentId, rows: child }
+  })
+
+// Rule 17 and R2: the rows of a new child in the caller's transaction, and its first queue entry when it has one, whose
+// sequence this returns. An immediate child has none, so it waits idle with only its start obligation.
+const insertChild = (
+  sql: SqlClient,
+  { reference, parentId, rows: child }: PlannedChild,
+  now: number,
+  first?: FirstMessage,
+) =>
+  Effect.gen(function* () {
     const args = yield* json("the subagent arguments", child.creationArguments)
     yield* sql`INSERT INTO threads ${sql.insert({
       id: reference,
@@ -279,21 +287,21 @@ export const insertChild = <E = never>(
       })}`
     }
     if (first === undefined) {
-      return { reference, seq: 0 }
+      return 0
     }
     const payload = yield* json("the queue entry", yield* first(reference))
     const [entry] = yield* sql<{ seq: number }>`INSERT INTO queue
       ${sql.insert({ thread_id: reference, kind: "message", payload, queued_at: now, wake: 1 })} RETURNING seq`
-    return { reference, seq: entry?.seq ?? 0 }
+    return entry?.seq ?? 0
   })
 
 // Rule 16: a continuation's message is the one a create would queue first, admitted to the live singleton with its
 // copies (rule 50).
 const continuation = (sql: SqlClient, child: NewChild, singleton: string) =>
-  Effect.map(firstMessage(sql, child, singleton), (message) => ({
-    kind: "message" as const,
-    message,
-  }))
+  Effect.gen(function* () {
+    const first = yield* prepareMessage(sql, child)
+    return { kind: "message" as const, message: yield* first(singleton) }
+  })
 
 // The wait a blocking call inserts with the entry it admits (rule 31), with the names its parent declares secret then.
 export interface NewWait {
@@ -302,27 +310,40 @@ export interface NewWait {
   readonly secretNames: ReadonlySet<string>
 }
 
-// Rules 17 and 61: a fresh child's rows, copies and immediate tree. Server rule 44: a child with a request policy writes
-// them under a savepoint, so a graph that misses names leaves only its request.
-const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) => {
-  const rows = Effect.gen(function* () {
-    const { reference, seq } = yield* insertChild(sql, parentId, child, now, (target) =>
-      firstMessage(sql, child, target),
-    )
-    return { reference, seq, spawned: child.immediate ? yield* child.immediate(sql, reference) : [] }
+export const insertImmediate = (sql: SqlClient, tree: readonly PlannedChild[]) =>
+  Effect.gen(function* () {
+    for (const child of tree) {
+      yield* insertChild(sql, child, yield* nowMicros)
+    }
   })
-  const { request } = child
-  if (request === undefined) {
-    return rows
-  }
-  return sql
-    .withTransaction(rows)
-    .pipe(
-      Effect.catchTag("SubagentEnvRequired", (refused) =>
-        Effect.map(request(sql, refused), (requested) => ({ requested })),
-      ),
-    )
-}
+
+// A savepoint rollback can leave provisional arguments and messages in the WAL when SQLite spills dirty pages.
+// Resolve missing names and reject invalid answers before passing any of that text to SQLite.
+const freshChild = (sql: SqlClient, parentId: string, child: NewChild, now: number) =>
+  Effect.gen(function* () {
+    const planned = yield* planChild(parentId, child)
+    const { reference } = planned
+    const first = yield* prepareMessage(sql, child)
+    const { request } = child
+    const plan = child.immediate?.(sql, reference) ?? Effect.succeed([])
+    const tree =
+      request === undefined
+        ? yield* plan
+        : yield* plan.pipe(
+            Effect.catchTag("SubagentEnvRequired", (refused) =>
+              Effect.map(request(sql, refused), (requested) => ({ requested })),
+            ),
+          )
+    if ("requested" in tree) {
+      return tree
+    }
+    if (child.accepts && !child.accepts()) {
+      return yield* new InvalidValues()
+    }
+    const seq = yield* insertChild(sql, planned, now, first)
+    yield* insertImmediate(sql, tree)
+    return { reference, seq, spawned: tree.map((descendant) => descendant.reference) }
+  })
 
 type Given<E, R> = NewChild | ((singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>)
 
