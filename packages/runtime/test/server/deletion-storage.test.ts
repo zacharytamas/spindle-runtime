@@ -114,7 +114,7 @@ describe("thread purge storage", () => {
       yield* sql`INSERT INTO model_calls(id,thread_id,flow_id,step,attempt,model_definition,provider_name,model_id,status,created_at,updated_at)
       VALUES ('call','G','old-flow',1,1,'model','provider','native','running',1,1)`
       yield* sql`UPDATE threads SET session_id='session', session_due='b' WHERE id='P'`
-      const rounds = makeInvocationRounds(database(sql))({ store: "store", digest: "registration" })
+      const rounds = makeInvocationRounds(database(sql))({ store: "store", digest: "registration", agent: "assistant" })
       yield* rounds.start(
         "P",
         { stopTool: "ask_caller", stopToolResponseProperty: "turn" },

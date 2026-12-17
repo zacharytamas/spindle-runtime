@@ -1,12 +1,14 @@
 import { Context, Data, Duration, Effect } from "effect"
 import { nowMicros, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
+import { stored } from "#runtime/store/schema.ts"
 import { openRound, sealRound } from "#runtime/store/sealed.ts"
 import type { RoundPart } from "#runtime/store/sealed.ts"
 
 export interface Conversation {
   readonly store: string
   readonly digest: string
+  readonly agent: string
 }
 
 export interface QuestionBinding {
@@ -91,7 +93,7 @@ interface BindingRow {
 
 export const makeInvocationRounds =
   ({ sql }: Database) =>
-  ({ store, digest }: Conversation) => {
+  ({ store, digest, agent }: Conversation) => {
     const findBinding = sql<BindingRow>`SELECT c.root_id AS root, c.question_binding
       FROM invocation_conversation c JOIN threads r ON r.id = c.root_id
       WHERE c.id = 1 AND c.store = ${store} AND c.digest = ${digest} AND r.parent_id IS NULL AND r.deleting_at IS NULL
@@ -138,7 +140,7 @@ export const makeInvocationRounds =
     }
     return {
       matchesStore: Effect.map(
-        sql<Conversation>`SELECT store, digest FROM invocation_conversation WHERE id = 1`,
+        sql<Pick<Conversation, "store" | "digest">>`SELECT store, digest FROM invocation_conversation WHERE id = 1`,
         ([bound]) => bound === undefined || (bound.store === store && bound.digest === digest),
       ),
       start: Effect.fn("InvocationRounds.start")(
@@ -188,7 +190,7 @@ export const makeInvocationRounds =
               owner_pid = ${owner.pid}
             WHERE id = ${id} AND root_id = ${row.root} AND state = 'waiting' AND expires_at > ${yield* nowMicros}
               AND EXISTS (SELECT 1 FROM threads r WHERE r.id = invocation_rounds.root_id
-                AND r.terminated_at IS NULL AND r.run_state = 'idle'
+                AND r.agent_id = ${stored(agent)} AND r.terminated_at IS NULL AND r.run_state = 'idle'
                 AND r.session_id = invocation_rounds.session AND r.session_due = invocation_rounds.due
                 AND r.revision = invocation_rounds.revision)
             RETURNING id`

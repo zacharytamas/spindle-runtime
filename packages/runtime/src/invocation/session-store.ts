@@ -61,17 +61,17 @@ const bindingOf = (host: SessionHost, alias: string) =>
     const project = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(tool.project))
     const { agent, input, completion, configId = null } = tool
     const fields = [alias, project, agent, input, completion, configId, root, dev, ino, host.directory]
-    return { project, tool, digest: sha256Hex(JSON.stringify(fields)) }
+    return { project, tool, agent, digest: sha256Hex(JSON.stringify(fields)) }
   }).pipe(Effect.mapError(() => refused("binding_changed")))
 
 type Route = Omit<typeof Locator.Type, "round">
 
-const boundProject = Effect.fnUntraced(function* (host: SessionHost, route: Route) {
-  const { project, digest } = yield* bindingOf(host, route.alias)
-  if (digest !== route.bindingDigest) {
+const checkedBinding = Effect.fnUntraced(function* (host: SessionHost, route: Route) {
+  const binding = yield* bindingOf(host, route.alias)
+  if (binding.digest !== route.bindingDigest) {
     return yield* refused("binding_changed")
   }
-  return project
+  return binding
 })
 
 const identityOf = (info: FileSystem.File.Info) =>
@@ -109,13 +109,18 @@ const connect = Effect.fnUntraced(function* (
   return yield* Layer.build(Layer.provide(sealedLayer(key, project), sqlite))
 })
 
-const sessionOf = (key: Uint8Array, locator: Route, stores: Effect.Success<ReturnType<typeof connect>>) => ({
+const sessionOf = (
+  key: Uint8Array,
+  locator: Route,
+  agent: string,
+  stores: Effect.Success<ReturnType<typeof connect>>,
+) => ({
   alias: locator.alias,
   id: locator.store,
   stores,
-  rounds: Context.get(stores, InvocationRounds)({ store: locator.store, digest: locator.bindingDigest }),
+  rounds: Context.get(stores, InvocationRounds)({ store: locator.store, digest: locator.bindingDigest, agent }),
   recheck: Effect.fnUntraced(function* (host: SessionHost) {
-    yield* boundProject(host, locator)
+    yield* checkedBinding(host, locator)
     const file = (yield* Path.Path).join(host.directory, `${locator.store}.sqlite`)
     yield* checkFile(file, locator.fileIdentity)
   }),
@@ -131,7 +136,7 @@ export const createSessionStore = Effect.fnUntraced(function* (
   selected?: ToolRegistration,
 ) {
   const key = yield* fileKey(host.settings)
-  const { project, tool, digest } = yield* bindingOf(host, alias)
+  const { project, tool, agent, digest } = yield* bindingOf(host, alias)
   if (selected && selected !== tool) {
     return yield* refused("binding_changed")
   }
@@ -148,7 +153,7 @@ export const createSessionStore = Effect.fnUntraced(function* (
     return yield* refused("store_replaced")
   }
   const stores = yield* connect(file, identity, key, project)
-  return sessionOf(key, { alias, store, fileIdentity: identity, bindingDigest: digest }, stores)
+  return sessionOf(key, { alias, store, fileIdentity: identity, bindingDigest: digest }, agent, stores)
 })
 
 export const openSessionStore = Effect.fnUntraced(function* (host: SessionHost, token: string) {
@@ -159,10 +164,10 @@ export const openSessionStore = Effect.fnUntraced(function* (host: SessionHost, 
   }
   const { round, ...route } = locator.value
   const { store, fileIdentity } = route
-  const project = yield* boundProject(host, route)
+  const { project, agent } = yield* checkedBinding(host, route)
   const file = (yield* Path.Path).join(host.directory, `${store}.sqlite`)
   const stores = yield* connect(file, fileIdentity, key, project)
-  const session = sessionOf(key, route, stores)
+  const session = sessionOf(key, route, agent, stores)
   if (!(yield* session.rounds.matchesStore)) {
     return yield* refused("store_replaced")
   }
