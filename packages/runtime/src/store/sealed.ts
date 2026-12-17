@@ -213,6 +213,14 @@ export const openContinuation = Option.liftThrowable((key: Uint8Array, token: st
   openFor(key, continuation, token),
 )
 
+export type RoundPart = "questions" | "answers" | "response"
+type RoundPlace = readonly [store: string, root: string, round: string]
+const roundPurpose = (part: RoundPart, place: RoundPlace) => ["spindle/invocation-round/v1", part, ...place]
+export const sealRound = (sql: SqlClient, part: RoundPart, place: RoundPlace, value: string) =>
+  sealFor(keyOf(sql), roundPurpose(part, place), value)
+export const openRound = (sql: SqlClient, part: RoundPart, place: RoundPlace, envelope: string) =>
+  openFor(keyOf(sql), roundPurpose(part, place), envelope)
+
 // An envelope that opens to anything but an object of strings is a defect, so no partial map reaches a transfer.
 const stringsOf = (plaintext: string, requestId: string): Readonly<Record<string, string>> => {
   const values: unknown = JSON.parse(plaintext)

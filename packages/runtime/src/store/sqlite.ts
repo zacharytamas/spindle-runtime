@@ -5,6 +5,7 @@ import { processId } from "#platform"
 import { database, marked, unyielding } from "#runtime/store/database.ts"
 import type { Database } from "#runtime/store/database.ts"
 import { FileStore, makeFileStore } from "#runtime/store/FileStore.ts"
+import { InvocationRounds, makeInvocationRounds } from "#runtime/store/invocation-rounds.ts"
 import * as lease from "#runtime/store/lease.ts"
 import { MessageStore, makeMessageStore } from "#runtime/store/MessageStore.ts"
 import threads from "#runtime/store/migrations/0001_threads.ts"
@@ -40,6 +41,7 @@ import deletion from "#runtime/store/migrations/0030_deletion.ts"
 import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
 import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
 import skills from "#runtime/store/migrations/0033_skills.ts"
+import invocationRounds from "#runtime/store/migrations/0034_invocation_rounds.ts"
 import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
@@ -91,6 +93,7 @@ const migrate = Effect.suspend(() => {
       "0031_deletion_roots": deletionRoots,
       "0032_model_calls": modelCalls,
       "0033_skills": skills,
+      "0034_invocation_rounds": invocationRounds,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.
@@ -224,6 +227,7 @@ const stores = (db: Database) =>
     Context.add(SubagentStore, makeSubagentStore(db)),
     Context.add(ModelCallStore, makeModelCallStore(db)),
     Context.add(SkillStore, makeSkillStore(db)),
+    Context.add(InvocationRounds, makeInvocationRounds(db)),
   )
 
 // Audit finding 9: records the project root of a file that has none. A command runs it once its project has loaded, so

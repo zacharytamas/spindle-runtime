@@ -1,5 +1,7 @@
 import { describe, expect } from "@effect/vitest"
-import { Context, Effect } from "effect"
+import { Context, Duration, Effect } from "effect"
+import { database } from "#runtime/store/database.ts"
+import { makeInvocationRounds } from "#runtime/store/invocation-rounds.ts"
 import { sealClassified, sealEnv } from "#runtime/store/sealed.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { waits } from "#runtime/store/waits.ts"
@@ -111,6 +113,14 @@ describe("thread purge storage", () => {
       yield* sql`INSERT INTO subagent_waits(wait_id,child,origin_flow,entry_seq,secret_names) VALUES ('wait','G','old-flow',1,'[]')`
       yield* sql`INSERT INTO model_calls(id,thread_id,flow_id,step,attempt,model_definition,provider_name,model_id,status,created_at,updated_at)
       VALUES ('call','G','old-flow',1,1,'model','provider','native','running',1,1)`
+      yield* sql`UPDATE threads SET session_id='session', session_due='b' WHERE id='P'`
+      const rounds = makeInvocationRounds(database(sql))({ store: "store", digest: "registration" })
+      yield* rounds.start(
+        "P",
+        { stopTool: "ask_caller", stopToolResponseProperty: "turn" },
+        { id: "round", questionIds: ["target"] },
+        Duration.minutes(1),
+      )
 
       // SQLite reports all columns, including a future second reference in an already-covered table.
       const references = yield* sql<{ name: string; column_name: string }>`SELECT t.name,f."from" AS column_name
@@ -135,6 +145,8 @@ describe("thread purge storage", () => {
       expect(yield* sql`PRAGMA foreign_key_check`).toEqual([])
       expect(yield* sql`SELECT seq FROM waiting_senders`).toEqual([])
       expect(yield* sql`SELECT content_id FROM file_chunks`).toEqual([])
+      expect(yield* sql`SELECT id FROM invocation_conversation`).toEqual([])
+      expect(yield* sql`SELECT id FROM invocation_rounds`).toEqual([])
     }),
   )
 })
