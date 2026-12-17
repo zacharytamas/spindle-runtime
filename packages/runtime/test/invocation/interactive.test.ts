@@ -166,9 +166,10 @@ describe("start an interactive invocation", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   })
 
-  it.effect("rejects a side A that does not offer its declared question binding before creating a store", () => {
+  it.effect("rejects invalid sides and question bindings before creating a store", () => {
     const base = interactiveSetup([]).setup
     const cases: Setup[] = [
+      { ...base, agent: { sideB: { prompt: "assistant" } } },
       { ...base, side: { stopTool: "ask_caller" } },
       { ...base, side: { stopTool: "ask_caller", stopToolResponseProperty: "" } },
       { ...base, prompt: { tools: ["finish"] } },
@@ -288,11 +289,13 @@ describe("start an interactive invocation", () => {
 
   it.effect("publishes only after the supervisor releases its holder and reads the final classifications", () =>
     Effect.gen(function* () {
+      const classify = "AFTER DELETE ON holders BEGIN UPDATE thread_env SET type = 'secret' WHERE name = 'LATE'; END"
       const triggers = {
         release: "BEFORE DELETE ON holders BEGIN SELECT RAISE(ABORT, 'blocked'); END",
         wrongSide: "AFTER DELETE ON holders BEGIN UPDATE threads SET session_due = 'a'; END",
         write: "BEFORE INSERT ON invocation_rounds BEGIN SELECT RAISE(ABORT, 'blocked'); END",
-        classify: "AFTER DELETE ON holders BEGIN UPDATE thread_env SET type = 'secret' WHERE name = 'LATE'; END",
+        classify,
+        duplicateIds: classify,
       }
       for (const [name, trigger] of Object.entries(triggers)) {
         const ready = gate()
@@ -308,7 +311,10 @@ describe("start an interactive invocation", () => {
             return ok(
               JSON.stringify({
                 turn: {
-                  questions: [{ id: "q", prompt: secret }],
+                  questions:
+                    name === "duplicateIds"
+                      ? [secret, "[redacted]"].map((id) => ({ id, prompt: "Which?" }))
+                      : [{ id: "q", prompt: secret }],
                   progress: secret,
                   result: { [secret]: secret },
                 },
@@ -463,6 +469,28 @@ describe("start an interactive invocation", () => {
       })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   })
+
+  it.effect("refuses numeric secrets in partial and final results without changing other numbers", () =>
+    Effect.gen(function* () {
+      const pin = 123_456_789
+      const classify = fnTool(async (state) => state.setEnv("PIN", String(pin), { type: "secret" }))
+      for (const tool of ["ask_caller", "finish"]) {
+        for (const value of [pin, pin + 1]) {
+          const result = { nested: [value] }
+          const turn = tool === "ask_caller" ? { questions, result } : { result }
+          const { setup } = interactiveSetup([calls("classify"), calls(tool, turn)])
+          const host = yield* hostFor(project({ ...setup, tools: { ...setup.tools, classify } }))
+          const started = yield* startInteractive(host, input)
+          if (value === pin) {
+            expect(started, tool).toMatchObject({ ok: false, code: "failed" })
+            expect((yield* committed(host))?.rounds).toStrictEqual([])
+          } else {
+            expect(started, tool).toMatchObject({ ok: true, response: { result } })
+          }
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
 
   it.effect("rejects final keys and question ids that collide after screening", () => {
     const secret = "late-secret-value"

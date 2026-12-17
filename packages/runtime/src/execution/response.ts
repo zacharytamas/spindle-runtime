@@ -251,8 +251,10 @@ export const stopToolOutcome = (
     value = parsed[property]
   }
   let ambiguous = calls.findLastIndex((other) => other.name === call.name) !== index
-  const screened = mapStrings(value, redact, redact, () => {
-    ambiguous = true
+  const screened = mapStrings(value, redact, redact, {
+    onCollision: () => {
+      ambiguous = true
+    },
   })
   return {
     tool: call.name,

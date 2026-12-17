@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive } from "#platform"
-import { screenJson } from "#runtime/execution/redact.ts"
+import { screenJson, transferMembers } from "#runtime/execution/redact.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread } from "#runtime/execution/trigger.ts"
 import {
@@ -81,6 +81,15 @@ describe("interactive invocation results", () => {
     )
     for (const key of ["second-secret", "[redacted]"]) {
       expect(screenJson({ nested: [{ "first-secret": 1, [key]: 2 }] }, secrets)).toBeUndefined()
+    }
+  })
+
+  it("preserves short JSON literals unless a transferred secret classifies them", () => {
+    for (const value of [42, true, null]) {
+      const secret = String(value)
+      const result = { nested: [value] }
+      expect(screenJson(result, new Set([secret]))).toStrictEqual(result)
+      expect(screenJson(result, new Set(transferMembers([["VALUE", secret]])))).toBeUndefined()
     }
   })
 

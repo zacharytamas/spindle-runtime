@@ -360,11 +360,14 @@ export const mapStrings = <A>(
   value: A,
   map: (text: string) => string,
   mapKey: (key: string) => string = (key) => key,
-  onCollision?: () => void,
+  checks?: { readonly onCollision: () => void; readonly onLiteral?: (value: number | boolean | null) => void },
 ): A => {
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
     if (typeof item === "string") {
       return map(item)
+    }
+    if (checks?.onLiteral && (typeof item === "number" || typeof item === "boolean" || item === null)) {
+      checks.onLiteral(item)
     }
     if (typeof item !== "object" || item === null || ancestors.has(item) || !isPlain(item)) {
       return item
@@ -376,8 +379,8 @@ export const mapStrings = <A>(
     } else {
       const entries = Object.entries(item)
       copy = Object.fromEntries(entries.map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
-      if (onCollision && Object.keys(copy).length !== entries.length) {
-        onCollision()
+      if (checks && Object.keys(copy).length !== entries.length) {
+        checks.onCollision()
       }
     }
     ancestors.delete(item)
@@ -387,12 +390,29 @@ export const mapStrings = <A>(
 }
 
 export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undefined => {
-  const redact = redactor(secrets)
-  let collision = false
-  const screened = mapStrings(value, redact, redact, () => {
-    collision = true
+  const patterns = secretPatterns(secrets)
+  const short = shortRules(secrets)
+  if (patterns.length === 0 && !short) {
+    return value
+  }
+  const mask = redactor(secrets)
+  const redact = (text: string) => {
+    if (someIndex(patterns, (pattern) => text.includes(pattern))) {
+      return mask(text)
+    }
+    return short === undefined ? text : redactShort(short, text)
+  }
+  let unsafe = false
+  const screened = mapStrings(value, redact, redact, {
+    onCollision: () => {
+      unsafe = true
+    },
+    onLiteral: (literal) => {
+      const text = String(literal)
+      unsafe ||= redact(text) !== text
+    },
   })
-  return collision ? undefined : screened
+  return unsafe ? undefined : screened
 }
 
 // M4-5 fix rounds 1 to 3, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set
