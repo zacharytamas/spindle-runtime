@@ -249,12 +249,18 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
   while (at < stop) {
     const move = moveAt(rules, state, text, at)
     const end = at + move.length
-    if (move.redact && end > skip) {
-      out += `${text.slice(copied, at)}${REDACTED}`
-      copied = end
+    state.zone = move.zone
+    if (move.redact) {
+      const name = text.slice(at, end)
+      if (rules.anchors.has(name) && leftBounded(name, state.prev)) {
+        state.zone = { name, phase: "key", keyQuote: quoteOf(state.prev) }
+      }
+      if (end > skip) {
+        out += `${text.slice(copied, at)}${REDACTED}`
+        copied = end
+      }
     }
     at = end
-    state.zone = move.zone
     state.prev = pointBefore(text, at)
   }
   return { out: out + text.slice(copied, at), rest: text.slice(at) }
@@ -264,24 +270,56 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
 const redactShort = (rules: ShortRules, text: string) =>
   rules.whole.has(text) || rules.whole.has(text.trim()) ? REDACTED : scanShort(rules, shortState(), text, true).out
 
-// Only original spans are searchable. A replacement is a boundary for every later pattern and short rule.
-// Splitting preserves the longest-first priority and the empty spans between adjacent matches.
-export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  let spans: string[] | undefined
-  for (const pattern of secretPatterns(secrets)) {
-    if (input.includes(pattern)) {
-      spans = spans === undefined ? input.split(pattern) : spans.flatMap((span) => span.split(pattern))
+// A marker covers the union of overlapping matches. Keep scanning inside a match because another
+// value can start there and end later. The pending tail can include an already masked prefix.
+export const scanLong = (
+  patterns: readonly string[],
+  text: string,
+  final: boolean,
+  covered: number,
+  beforeMatch: (plain: string) => void,
+) => {
+  const maxLength = patterns[0]?.length ?? 0
+  let at = maxLength === 0 ? text.length : 0
+  let end = covered
+  while (at < text.length) {
+    const remaining = text.length - at
+    if (!final && remaining < maxLength) {
+      const tail = text.slice(at)
+      if (someIndex(patterns, (pattern) => pattern.length > remaining && pattern.startsWith(tail))) {
+        break
+      }
     }
+    for (const pattern of patterns) {
+      if (pattern.length <= end - at) {
+        break
+      }
+      if (!text.startsWith(pattern, at)) {
+        continue
+      }
+      if (at >= end) {
+        beforeMatch(text.slice(end, at))
+      }
+      end = at + pattern.length
+      break
+    }
+    at += 1
   }
+  return { plain: text.slice(end, at), rest: text.slice(at), covered: Math.max(0, end - at) }
+}
+
+export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
+  const patterns = secretPatterns(secrets).filter((pattern) => input.includes(pattern))
   const short = shortRules(secrets)
-  if (spans === undefined) {
+  if (patterns.length === 0) {
     return short === undefined ? input : redactShort(short, input)
   }
-  if (short === undefined) {
-    return spans.join(REDACTED)
-  }
-  // No single span is the whole message once a long value has matched.
-  return spans.map((span) => scanShort(short, shortState(), span, true).out).join(REDACTED)
+  const render = (span: string) => (short === undefined ? span : scanShort(short, shortState(), span, true).out)
+  let out = ""
+  const { plain } = scanLong(patterns, input, true, 0, (span) => {
+    out += render(span) + REDACTED
+  })
+  return out + render(plain)
 }
 
 export const isPlain = (value: object) => {

@@ -46,11 +46,8 @@ The IDs below come from the [original reviews and triage](https://github.com/zac
 
 ### Redaction
 
-- **M7-1.** A transferred value that is also another transferred variable's name, such as `LABEL=ID` with `ID=1`, collides across layers. A layer-C mask of `ID` stops the layer-B anchor, so `ID=1` becomes `[redacted]=1` in both batch and online redaction.
 - **M7-2.** A transferred pair is stored as a marker string inside the secret set. An ordinary secret that equals a valid marker string is not redacted and is resealed as a pair. No renderer emits a marker, so nothing reaches this path today. Separating `values` and `transfers`, as rule 19 of [`docs/design/models-and-the-rest.md`](design/models-and-the-rest.md) describes, would remove the collision.
-- **M7-3.** Layer C needs the sanitized spelling to be at least two code points. A two-code-point transferred value whose sanitized spelling is one code point (`x` plus DEL) stays visible in prose. [DIVERGENCES.md](../packages/conformance/DIVERGENCES.md) states this floor beside the one-character limit.
 - **M7-4.** A connection that registers partway through a message starts its replay redactor with no earlier text. A word split at that point (`foc|us`) can over-redact the `us` half on that connection. The stored record is unaffected.
-- **M7-10.** Align overlapping long values in batch and streaming redaction. When long values overlap, the stream can mask the first match while batch masks the longer one, leaving different parts visible. Inserted markers are already excluded from subsequent matches.
 - **M7-11.** A rotation can need more released text than the stream keeps. A newly learned name longer than the retained context can lose its assignment anchor, and a short value with whitespace spanning a release can lose its original spacing.
 
 ### Runtime streams

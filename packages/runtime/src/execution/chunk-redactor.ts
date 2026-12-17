@@ -4,6 +4,7 @@ import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import {
   pointBefore,
   REDACTED,
+  scanLong,
   scanShort,
   secretPatterns,
   shortRules,
@@ -98,14 +99,6 @@ export const screenFor = (
   return { rules }
 }
 
-// Whether a pattern could still match from the start of the tail once more text arrives.
-const grows = (patterns: readonly string[], tail: string) =>
-  someIndex(patterns, (pattern) => pattern.length > tail.length && pattern.startsWith(tail))
-
-// The longest pattern that matches at the position. Patterns are sorted longest first.
-const matchAt = (patterns: readonly string[], text: string, at: number) =>
-  patterns.find((pattern) => text.startsWith(pattern, at))
-
 const SPACE = /\s/u
 const NON_SPACE = /\S/u
 
@@ -165,44 +158,30 @@ interface View {
   readonly rules: Rules
   text: string
   rest: string
+  covered: number
   readonly bounds: Bounds
 }
 
-const viewOf = (rules: Rules, input: string): View => ({
+const viewOf = (rules: Rules, input: string, covered = 0): View => ({
   rules,
   text: "",
   rest: input,
+  covered,
   bounds: { lead: -1, end: 0, span: "", core: undefined },
 })
 
 // A long match ends the preceding span. Finish its short scan and emit the entire marker before starting
 // another span, so neither the marker nor any part of it ever enters either matcher.
 const extend = (view: View, final: boolean, finish: (text: string) => string) => {
-  const { rules, rest } = view
-  const { patterns } = rules
-  const longest = patterns[0]?.length ?? 0
   let out = ""
-  let copied = 0
-  let at = 0
-  while (at < rest.length && patterns.length > 0) {
-    if (!final && rest.length - at < longest && grows(patterns, rest.slice(at))) {
-      break
-    }
-    const hit = matchAt(patterns, rest, at)
-    if (hit === undefined) {
-      at += 1
-    } else {
-      out += finish(view.text + rest.slice(copied, at)) + REDACTED
-      view.text = ""
-      at += hit.length
-      copied = at
-    }
-  }
-  at = patterns.length > 0 ? at : rest.length
-  const added = rest.slice(copied, at)
-  view.text += added
-  view.rest = rest.slice(at)
-  return { out, added }
+  const { plain, rest, covered } = scanLong(view.rules.patterns, view.rest, final, view.covered, (span) => {
+    out += finish(view.text + span) + REDACTED
+    view.text = ""
+  })
+  view.text += plain
+  view.rest = rest
+  view.covered = covered
+  return { out, added: plain }
 }
 
 // M7 cleanup fix round 1, finding 3: the end of what the short stage released, and the code point before it.
@@ -314,15 +293,14 @@ const shortStage = () => {
 
 // Rule 37: one online redactor per attempt and channel, with the literal, JSON-escaped, and sanitized forms of
 // execution/redact.ts. The input it has not released is kept as it arrived, and every release decides it afresh under
-// the classification current when it leaves, longer values first and then rule 19 over what they leave, as redactor
-// does. Only while nothing leaves and the classification holds still does a release extend the last one's decisions.
+// the classification current when it leaves, masking overlapping long values together before applying rule 19.
 export const onlineRedactor = (screen: Screen) => {
   let view: View | undefined
   const short = shortStage()
   const release = (delta: string, final: boolean) =>
     Effect.map(screen.rules, (rules) => {
       if (view?.rules !== rules) {
-        view = viewOf(rules, view === undefined ? "" : view.text + view.rest)
+        view = viewOf(rules, view === undefined ? "" : view.text + view.rest, view?.covered)
       }
       view.rest += delta
       const { out, added } = extend(view, final, (text) => short.finish(rules, text))
