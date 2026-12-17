@@ -14,6 +14,9 @@ export default defineTool({
     endLine: z.number().int().min(1).optional().describe("1-based inclusive ending line number (max 150 lines)"),
   }),
   execute: async (state, { packageName, relativePath, startLine = 1, endLine }) => {
+    if (endLine !== undefined && endLine < startLine) {
+      return { status: "error", result: "endLine must be greater than or equal to startLine." }
+    }
     const pkg = resolveInstalledPackage(packageName)
     if (pkg === null) {
       return { status: "error", result: `Package ${packageName} is not installed in the target repository.` }

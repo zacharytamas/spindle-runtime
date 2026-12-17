@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -44,6 +44,42 @@ const assertContainsAll = (text, needles, context) => {
     if (!text.includes(needle)) {
       throw new Error(`${context}: expected output to include "${needle}", got:\n${text}`)
     }
+  }
+}
+
+const verifyPackageGrader = (dir, env, failures) => {
+  const fixture = path.join(dir, "scripts/effect-context-service.json")
+  const { responses } = JSON.parse(readFileSync(fixture, "utf8"))
+  const script = path.join(dir, "grade.json")
+  const grade = (steps) => {
+    writeFileSync(script, JSON.stringify({ responses: steps }))
+    return spawnSync(process.execPath, ["eval/run.mjs", "."], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        ...env,
+        EVAL_AGENT: "package_api_expert",
+        EVAL_PACKAGE: "effect",
+        EVAL_SCRIPT: script,
+        SPINDLE_BIN: CLI_MAIN,
+      },
+      encoding: "utf8",
+    })
+  }
+
+  const calls = responses.flatMap((step) => step.toolCalls)
+  // A single assistant message can request the lookup, verification, and answer in order.
+  const combined = grade([{ toolCalls: calls }])
+  if (combined.status !== 0) {
+    failures.push(`Same-step checks should pass: ${combined.error ?? combined.stderr}`)
+  }
+
+  // An inverted range must not supply successful lookup evidence for a later answer.
+  const read = calls.find((call) => call.name === "read_declaration")
+  read.arguments.endLine = read.arguments.startLine - 1
+  const inverted = grade(responses)
+  if (inverted.status !== 1 || !inverted.stderr.includes("expected a declaration lookup for effect")) {
+    failures.push(`Inverted declaration range should fail grading: ${inverted.error ?? inverted.stderr}`)
   }
 }
 
@@ -149,6 +185,9 @@ const verifyExampleProjects = (failures) => {
           })
           assertContainsAll(runRes.stdout, run.expectStdout, `${example.name} run (${run.script})`)
           runCount += 1
+        }
+        if (example.name === "package-api-expert") {
+          verifyPackageGrader(dir, example.env, failures)
         }
         for (const relJson of example.jsonFiles) {
           verifyJsonArrayFile(path.join(dir, relJson))
@@ -299,7 +338,7 @@ const main = () => {
   }
 
   console.log(
-    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
+    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, package grader checks passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
   )
 }
 

@@ -183,9 +183,10 @@ const gradeThread = (db, threadId, expected) => {
   const declarationBytes = readBytesRow ? Number(JSON.parse(readBytesRow.value)) : 0
   const briefBytes = answer?.brief ? Buffer.byteLength(answer.brief, "utf8") : 0
 
+  // Calls in one step share caller_seq. Their result rows preserve execution order.
   const finalAnswerSeqRow = db
     .prepare(
-      `SELECT MAX(caller_seq) AS seq FROM messages
+      `SELECT MAX(seq) AS seq FROM messages
       WHERE thread_id = ? AND role = 'tool' AND name = 'answer_api_question' AND tool_status = 'success'`,
     )
     .get(threadId)

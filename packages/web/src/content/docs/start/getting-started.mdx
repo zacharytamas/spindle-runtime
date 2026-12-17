@@ -11,7 +11,7 @@ This quickstart creates a Standard Agent project with `spindle init` and runs it
 ## Requirements
 
 - **Node.js {NODE_MIN} or later** (or **Bun {BUN_TESTED}**).
-- `npm` or `pnpm` (the Spindle repository pins `pnpm` 12.23.0).
+- `npm` for the Node.js quickstart or Bun’s built-in package manager for Bun. The repository uses `pnpm` for local builds.
 - `openssl` if you create an encryption key for a persistent SQLite database.
 
 <Aside type="caution" title="Install spindle-runtime, not spindle">
@@ -45,12 +45,14 @@ npx spindle-runtime --version
   </TabItem>
   <TabItem label="Bun" icon="bun">
 
-Install globally with Bun to run the compiled CLI under Bun.
+Install the CLI globally and make sure Bun’s global bin directory is on your `PATH`. The CLI requests Node.js by default, so use `--bun` to select Bun explicitly.
 
 ```sh
 bun add -g spindle-runtime
-spindle --version
+bun --bun run spindle --version
 ```
+
+Check that the output says `platform bun`. In the remaining steps, replace `spindle` with `bun --bun run spindle` and `npm install` with `bun install`. For example, create the project with `bun --bun run spindle init demo`.
 
   </TabItem>
   <TabItem label="Local checkout" icon="seti:shell">
