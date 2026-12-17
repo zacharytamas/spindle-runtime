@@ -14,6 +14,7 @@ import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { spawn, spindle } from "#runtime/test/cli/processes.ts"
 import { freshState, withCodeState, withinSecond } from "#runtime/test/execution/code-fixtures.ts"
 import { treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
+import { compile, project } from "#runtime/test/registry/typegen-fixture.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 
 interface Detached {
@@ -195,6 +196,33 @@ describe("runCode lifecycle", () => {
         run.terminate()
       }
     }),
+  )
+
+  it.live(
+    "ignores a host paths alias that tsc resolves unless the guest import is supplied",
+    () =>
+      Effect.gen(function* () {
+        const { root, write } = yield* project
+        yield* write(
+          "tsconfig.json",
+          JSON.stringify({
+            compilerOptions: { module: "nodenext", paths: { "host-only": ["./local.ts"] }, types: [] },
+            files: ["consumer.ts"],
+          }),
+        )
+        yield* write("local.ts", "export default 17 as const")
+        yield* write(
+          "consumer.ts",
+          'import value from "host-only"; const resolved: 17 = value; export default resolved',
+        )
+        const host = yield* compile(root)
+        expect(host.code, host.text).toBe(0)
+        const peer = new URL("code-alias-peer.ts", import.meta.url).pathname
+        const child = yield* spawn("", peer, [], { cwd: root })
+        expect(yield* child.exit, child.err.join("\n")).toBe(0)
+        expect(child.out).toContain('["link_error","host-only","success",42]')
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
   )
 
   it.live(

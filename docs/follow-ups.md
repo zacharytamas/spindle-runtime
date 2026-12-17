@@ -1,55 +1,38 @@
 # Open work
 
-Use this list for unresolved decisions and engineering follow-ups. Keep the original IDs so review discussions remain searchable. Remove an item when a test, a documented limit, or an explicit decision settles it.
+Keep the original IDs so review discussions remain searchable. Remove an item when a test, a documented limit, or an explicit decision settles it.
 
 The [conformance ledger](../packages/conformance/ledger.json) owns requirement status. See [DIVERGENCES.md](../packages/conformance/DIVERGENCES.md) for interpretations and limits. Revisit the Users requirements when the Users page leaves Draft. In the ledger, `later` tracks that dependency. A partial entry with `none` has no scheduled milestone. Its reason identifies the missing capability, upstream change, or spec conflict.
 
-The [subagent design](design/subagents.md#17-scope) records optional features outside current scope, including idle child archival and the immediate bootstrap model pass.
+The [subagent design](design/subagents.md#17-scope) records optional features outside current scope, including idle child archival and the immediate bootstrap model pass. Historical context lives in the [milestone reviews](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/milestones.md#follow-up-list), [M1 reports](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-followups.md) and [ownership audit](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-6-audit-c.md#follow-ups).
 
-## Decisions
+## Engineering plan
 
-- **Public release.** Choose a release version before publishing. The [runtime package](../packages/runtime/package.json) still declares `0.0.0`.
-- **Direct prompt calls.** Decide whether a hook or an at-rest handle should acquire a durable caller for a nested prompt. The current [caller diagnostic](../packages/conformance/DIVERGENCES.md) prevents an unparented invocation. Any replacement needs to define how history and deletion treat that caller.
-
-### CLI and provider decisions
-
-- **Environment diagnostics.** [Definition defaults precede instance values](design/secrets.md). Decide whether the CLI should explain when a default wins without printing either value.
-- **Tool limits.** [The CLI](../packages/runtime/src/cli/shared.ts) accepts hexadecimal seconds and keeps the last general `--tool-timeout`. It rejects duplicate limits for a named tool. Decide whether both forms should follow the same rules.
-
-## Earlier reports to verify
-
-These reports come from the [M1 follow-ups](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-followups.md) and the [ownership audit](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/trail/m1-6-audit-c.md#follow-ups). The remaining questions need a reproduction before changing behavior.
-
-- **Provider cancellation.** Can a new request overlap a cancelled provider whose `stream()` or `next()` ignores the signal? The [iterator cleanup tests](../packages/runtime/test/execution/call.test.ts) cover a stalled `return()` on failure. Check cancellation before the provider returns an iterator and during a pending read.
-- **Chat under backpressure.** Stall the stdout reader during a transcript write and check whether Ctrl-C still works. During a remote wait, check the [poll loop](../packages/runtime/src/cli/chat.ts) with the consumer stalled. It should wait for acknowledgement before issuing another poll.
-
-## Engineering follow-ups
-
-The IDs below come from the [original reviews and triage](https://github.com/zacharytamas/spindle-runtime/blob/a6e51b2a9303c7a63b9f6da262f2740ddb6b50c4/docs/plans/milestones.md#follow-up-list). Some describe test gaps or limits outside supported configurations. Recheck the cited scenario before changing runtime behavior.
-
-### Chat and delivery
-
-- **M3b-3.** In `spindle chat`, a human on side A, or a question that another process revised, can receive a prompt that does not show the question. The fix is to classify with the child's own definitions, check the content at admission, and pick the question by role (#66).
-- **M5-1.** In `server/hub.ts`, synchronous `state.emit` flushes from the event queue before the hub fiber drains `temp.frames`. A row committed just before a synchronous `emit` can arrive after that event. Ordering them requires sequence watermarks on captured rows (#122).
-
-### Store and configuration
-
-- **M4-19.** A tree's sealed classifications only grow. A value no source classifies any more stays redacted for that tree, which over-redacts, and the root's envelope grows with every distinct value its admissions carried.
-- **M4-20.** A claim adds its tree's classifications to the set its run redacts with. When that set is the supervisor's default printing set, the values join it for the process's life. `serve` passes no default set, and a command's set ends with the command, but an embedder's long-lived supervisor with a default set would grow it, against [server rule 24](design/server.md).
-- **M4-23.** A refused bootstrap create's input, written and then removed in its own transaction, can stay in a free page of the database file until SQLite reuses the page or the file is vacuumed. The values are never in a live row.
-
-### Code execution and type generation
-
-- **Compiler configuration.** The witness for `e48717f9` exercises syntax and import rewriting. Add a negative control with a host-only `paths` or `baseUrl` alias to check resolution independently.
-- **Typegen worker crash.** On 2026-12-17 the Vitest worker running `packages/runtime/test/registry/typegen.test.ts` exited with SIGSEGV on Node 24 in CI ([run 50121126450](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450/job/154543467026), shard 2/2: 146 of 147 files passed, no assertion failed). The PR under test (#192) changed no runtime or type generation code. A crash in that worker again, or a local reproduction with `pnpm exec vitest run packages/runtime/test/registry/typegen.test.ts` on Node 24, would settle whether it is a Node or compiler fault to report upstream.
-- **M7-9.** The `tsconfig.json` inclusion check that `spindle types` runs agrees with `tsc` on every case in the real-`tsc` test matrix, but it does not resolve everything `tsc` resolves. A bare `extends` is found by file name and by a package's `tsconfig` field, not through its `exports`, and project `references` are not followed. Spindle checks whether names fold case by looking up the config's path in swapped case, whereas `tsc` checks its own install path, so a project and a `tsc` binary on disks with different case sensitivity can disagree.
+Start M7-11 and M3b-3 in parallel. Both can change what a person receives. Fix chat interrupts and event ordering independently. Settle how to represent transferred secrets in M7-2 before pruning them in M4-19.
 
 ### Redaction
 
-- **M7-2.** A transferred pair is stored as a marker string inside the secret set. An ordinary secret that equals a valid marker string is not redacted and is resealed as a pair. No renderer emits a marker, so nothing reaches this path today. Separating `values` and `transfers`, as rule 19 of [`docs/design/models-and-the-rest.md`](design/models-and-the-rest.md) describes, would remove the collision.
-- **M7-4.** A connection that registers partway through a message starts its replay redactor with no earlier text. A word split at that point (`foc|us`) can over-redact the `us` half on that connection. The stored record is unaffected.
-- **M7-11.** A rotation can need more released text than the stream keeps. A newly learned name longer than the retained context can lose its assignment anchor, and a short value with whitespace spanning a release can lose its original spacing.
+- **M7-11. Bound the context retained across a rotation.** With `abcdefgh` and `efghijklmn` classified, push `abcdefghijk`, add `bcdefghijkXY`, then push `XY tail`. The [stream](../packages/runtime/src/execution/chunk-redactor.ts) emits `[redacted]ijkXY tail`. Batch under the final rules emits `[redacted] tail`. A newly learned assignment name can also exceed the retained prefix, and a short value split across a release can lose its original whitespace. Add these cases to the [rotation tests](../packages/runtime/test/execution/stream-rotation.test.ts). Define how much original text the stream keeps, rescan held text with that context, and verify the memory bound on long inputs. Already delivered bytes cannot be recalled.
+- **M7-2. Separate secret values from transfers.** The [secret set](../packages/runtime/src/execution/redact.ts) encodes a pair as a string. An ordinary secret equal to a valid marker escapes masking and reopens as a pair. No current renderer emits a marker. Carry values and pairs separately through linked sets and the [sealed codec](../packages/runtime/src/store/sealed.ts). Round-trip an ordinary marker-shaped secret alongside a real transfer, and check that legacy lists and v2 envelopes still open. See [rule 19](design/models-and-the-rest.md).
+- **M7-4. Preserve word boundaries for late subscribers.** A connection joining at `foc|us` can mask `us` even though the stored record says `focus`. Seed the replay scanner with the preceding code point without sending earlier text. Test two subscribers joining on opposite sides of the split, including an astral letter and a real standalone `us`.
 
-### Runtime streams
+### Chat and delivery
 
-- **M7-8.** A deletion or termination committed by another process does not tear down that thread's open runtime streams. `runCode` handles this with a polled recheck. The server's exclusive lease rules this out in supported serving, so it matters only if concurrent configured hosts are supported later.
+- **M3b-3. Show the question the human is answering** (#66). [Admission](../packages/runtime/src/cli/human-answer.ts) checks the child's session, due side and last message sequence. [The query](../packages/runtime/src/store/SubagentStore.ts) misses edits that keep the sequence. Select the question by the role opposite the human, redact it with the child's definitions, and compare its identity and content again in the admission transaction. Test a human on each side, a child-only secret and a peer editing the question while the terminal waits. On a mismatch, ask again without admitting the stale answer.
+- **Chat under backpressure.** On Node and Bun, pipe a 2 MiB scripted reply from `spindle chat`, stop reading after the first bytes and send SIGINT. The stop notice appears only after stdout drains. Let [the chat loop](../packages/runtime/src/cli/chat-handler.ts) handle interrupts while one transcript write is pending. Verify stop and abort before resuming the reader, then check transcript order, cleanup and the closed-pipe exit. Preserve the remote poll's existing wait for acknowledgement after `flush`.
+- **M5-1. Deliver committed rows before a later synchronous event** (#122). [The hub](../packages/runtime/src/server/hub.ts) can process a queued `state.emit` before draining earlier rows from `temp.frames`. Pause the drain, commit a row, emit an event and commit another row. Capture the last committed sequence at emission and drain through that point before delivery. Check the resulting order for an existing connection and one joining during the pause. Rolled-back rows must stay invisible.
+
+### Store and configuration
+
+- **M4-20. Bound the supervisor's default printing set.** [Claims](../packages/runtime/src/execution/tree-settings.ts) add tree classifications to the run's set. An embedder reusing one default set accumulates values across unrelated trees. `serve` supplies no such set and CLI sets end with their commands. Separate long-lived defaults from the printing set leased to live work. Verify that a direct run still shares new values with its active sender and that later trees retain none of them ([server rule 24](design/server.md#6-ownership-in-a-process-that-runs-for-weeks)).
+- **M4-19. Retire stale tree classifications.** [Sealed classifications](../packages/runtime/src/store/classified.ts) grow with every distinct admission and can mask obsolete values forever. First identify what queued work, active claims, stored settings and replay still need. Then prune only values with no remaining source. Test a rotation with an old entry still pending, takeover after restart and a second rotation after the queue drains. Preserve redaction through recovery and show that the envelope stops growing when sources expire.
+
+### Provider and CLI work
+
+- **Provider cancellation.** Keep [cooperative cancellation](design/thread-ownership.md#execution-ownership) so a stuck provider cannot block a thread indefinitely. Add regression tests alongside [iterator cleanup](../packages/runtime/test/execution/call.test.ts). Pause `stream()` and the first `next()` separately, abort, and verify that a second send can finish, the provider receives the signal and the late reply stays out of history.
+- **Tool limits.** Change [`--tool-timeout`](../packages/runtime/src/cli/shared.ts) to accept decimal seconds and one limit per scope. Document the compatibility change for hexadecimal values and repeated general limits. Test fractional values, duplicate general and named limits, and a named limit overriding the general one.
+
+## Test failures to investigate
+
+- **Typegen worker crash.** The Node 24 worker running [typegen tests](../packages/runtime/test/registry/typegen.test.ts) exited with SIGSEGV in [CI shard 2/2](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450/job/154543467026) on 2026-12-17. The file passed alone on macOS with Node 24.24.0. A full run with eight workers stopped in the same file with SIGTRAP after six passing cases. V8 failed `end > addr` in `ThreadIsolation::LookupJitPage` while freeing WebAssembly code. Outside Vitest, 36 fresh [worker loads](../packages/runtime/src/platform/typegen-host.ts) per entry point passed with both source and compiled code. Capture the preceding files on the same Vitest worker and replay them in order. Compare native stacks before treating the two signals as one fault.
+- **Stopped run retention on Bun.** In [durable-stop.test.ts](../packages/runtime/test/execution/durable-stop.test.ts), the sender's secret set sometimes survives forced collection after settlement. Repeat the last test in one worker with a second weak reference to a fresh copy of the set. On Bun 1.4.5 the original sometimes survived while the copy cleared, both on `5962a579` and with the transaction changes. Trace what still holds the original while the supervisor stays live. Distinguish a retained run or printing set from a temporary reference in the test before changing the assertion.

@@ -59,6 +59,8 @@ Load project definitions and packages, check schemas, and exit `1` on errors.
 
 Generate or verify `StandardAgentSpec` ambient TypeScript declarations.
 
+Include the generated file directly in the project's `files` or `include`. Spindle follows `extends` by file name or a package's `tsconfig` field. It skips package `exports` and project `references`. If the compiler and project are on volumes with different case rules, compare the result with `tsc --listFilesOnly`.
+
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--out <path>` | `<dir>/.agents/types.d.ts` | Output file path relative to working directory |
