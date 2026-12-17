@@ -10,10 +10,6 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 Start M7-11 and M3b-3 in parallel. Both can change what a person receives. Fix chat interrupts and event ordering independently. Settle how to represent transferred secrets in M7-2 before pruning them in M4-19.
 
-### Interactive invocations
-
-- **Interactive worker loss.** If [answerInteractive](../packages/runtime/src/invocation/answer.ts) can save neither the reply nor the worker's loss, the accepted round has no expiry. Other processes see `in_progress` until the original process records the loss on retry or exits. Test the isolated worker by blocking both SQLite writes, restoring writes after it exits, and retrying from a fresh process. Expect `outcome_unknown`, a fixed expiry, and no second delivery ([#212](https://github.com/zacharytamas/spindle-runtime/pull/212)).
-
 ### Redaction
 
 - **M7-11. Bound the context retained across a rotation.** With `abcdefgh` and `efghijklmn` classified, push `abcdefghijk`, add `bcdefghijkXY`, then push `XY tail`. The [stream](../packages/runtime/src/execution/chunk-redactor.ts) emits `[redacted]ijkXY tail`. Batch under the final rules emits `[redacted] tail`. A newly learned assignment name can also exceed the retained prefix, and a short value split across a release can lose its original whitespace. Add these cases to the [rotation tests](../packages/runtime/test/execution/stream-rotation.test.ts). Define how much original text the stream keeps, rescan held text with that context, and verify the memory bound on long inputs. Already delivered bytes cannot be recalled.

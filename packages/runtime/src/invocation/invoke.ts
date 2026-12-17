@@ -12,7 +12,7 @@ import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
 import type { SendOptions } from "#runtime/execution/ThreadSupervisor.ts"
 import { messageInput, objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
-import { failure } from "#runtime/invocation/result.ts"
+import { failure, maxMessageLength } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import { createInvocationRoot } from "#runtime/invocation/root.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
@@ -98,7 +98,7 @@ const createAndSend = Effect.fnUntraced(function* (host: Invocation, payload: Pa
     const error = created.failure
     if (error._tag === "SetupError") {
       const code = error.callerInput ? "invalid_input" : "invalid_config"
-      return failure(code, sanitize(redactor(secrets)(error.message)).slice(0, 512))
+      return failure(code, sanitize(redactor(secrets)(error.message)).slice(0, maxMessageLength))
     }
     return failure("failed")
   }
@@ -201,7 +201,10 @@ const cancelled = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
 
-export const withinDeadline = <A, R>(host: InvocationHost, run: Effect.Effect<A | Failure, never, R>) =>
+export const withinDeadline = <A, R>(
+  host: Pick<InvocationHost, "deadline" | "signal">,
+  run: Effect.Effect<A | Failure, never, R>,
+) =>
   Effect.gen(function* () {
     const { signal, deadline } = host
     if (signal?.aborted) {

@@ -1,9 +1,10 @@
-import { Clock, ConfigProvider, Effect } from "effect"
+import { Clock, ConfigProvider, Duration, Effect } from "effect"
 import { PlatformLive } from "#platform"
-import { commandEnvironment } from "#runtime/execution/config-snapshot.ts"
+import { commandEnvironment, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { describeTool } from "#runtime/invocation/describe.ts"
 import { invoke } from "#runtime/invocation/invoke.ts"
 import { failure, invalidConfig } from "#runtime/invocation/result.ts"
+import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import type { WorkerRequest } from "#runtime/platform/invocation-host.ts"
 import { Registry } from "#runtime/registry/Registry.ts"
 
@@ -12,12 +13,42 @@ const request = Effect.callback<WorkerRequest>((resume) => {
   process.send?.("ready")
 })
 
+type Turn = Extract<WorkerRequest, { readonly kind: "start" | "answer" }>
+
+const turn = Effect.fnUntraced(function* (operation: Turn, deadline: bigint) {
+  const { settings } = yield* takeSnapshot([])
+  const routes = new Map(operation.routes)
+  const registryFor = (tool: ToolRegistration) => Registry.layer(tool.project, routes)
+  const host = {
+    tools: new Map(operation.tools),
+    workspace: operation.workspace,
+    directory: operation.directory,
+    settings,
+    ttl: Duration.seconds(operation.ttlSeconds),
+    deadline,
+  }
+  if (operation.kind === "answer") {
+    const { answerInteractive } = yield* Effect.promise(() => import("#runtime/invocation/answer.ts"))
+    return yield* answerInteractive({ ...host, registryFor }, operation.payload)
+  }
+  const { alias } = operation
+  const tool = host.tools.get(alias)
+  if (!tool) {
+    return failure("invalid_config")
+  }
+  const { startInteractive } = yield* Effect.promise(() => import("#runtime/invocation/interactive.ts"))
+  return yield* startInteractive({ ...host, alias, registry: registryFor(tool) }, operation.payload)
+})
+
 const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
-  const { alias, tool } = operation
   if (operation.kind === "describe") {
-    return yield* describeTool(alias, tool)
+    return yield* describeTool(operation.alias, operation.tool)
   }
   const deadline = (yield* Clock.monotonicTimeNanos) + BigInt(operation.remaining)
+  if (operation.kind !== "invoke") {
+    return yield* turn(operation, deadline)
+  }
+  const { alias, tool } = operation
   const registry = Registry.layer(tool.project, new Map(operation.routes))
   return yield* invoke({ alias, tool, workspace: operation.workspace, registry, deadline }, operation.payload)
 })
