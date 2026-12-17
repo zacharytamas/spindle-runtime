@@ -10,7 +10,7 @@ hero:
 import { Card, CardGrid, LinkButton, LinkCard } from "@astrojs/starlight/components"
 import DiagramFrame from "#web/components/DiagramFrame.astro"
 import ArchitectureDiagram from "#web/components/diagrams/ArchitectureDiagram.astro"
-import { BUN_TESTED, LEDGER, LICENSE_NAME, NODE_MIN, RUNTIME_VERSION, SPEC_VERSION } from "#web/facts.ts"
+import { SPEC_VERSION } from "#web/facts.ts"
 
 <div class="sp-section">
   <div class="sp-section-header">
@@ -165,52 +165,17 @@ import { BUN_TESTED, LEDGER, LICENSE_NAME, NODE_MIN, RUNTIME_VERSION, SPEC_VERSI
   </CardGrid>
 </div>
 
-<div class="sp-section">
-  <div class="sp-section-header">
-    <span class="sp-eyebrow">Conformance baseline</span>
-    <h2>Current release and test coverage</h2>
-    <p>Computed directly from the conformance ledger and runtime package manifests at build time.</p>
+<div class="sp-callout-band not-content">
+  <div class="sp-callout-copy">
+    <strong>Ready to build with Spindle?</strong>
+    <p>Run the offline starter in two minutes, or review runtime limits and spec conformance.</p>
   </div>
-
-<div class="sp-metrics">
-  <div class="sp-metric-card">
-    <span class="sp-metric-value">v{RUNTIME_VERSION}</span>
-    <span class="sp-metric-label">
-      {LICENSE_NAME}-licensed npm package implementing Spec {SPEC_VERSION}
-    </span>
-  </div>
-  <div class="sp-metric-card">
-    <span class="sp-metric-value">
-      {LEDGER.covered} / {LEDGER.total}
-    </span>
-    <span class="sp-metric-label">Tracked spec statements backed by passing conformance tests</span>
-  </div>
-  <div class="sp-metric-card">
-    <span class="sp-metric-value">{LEDGER.coveredTestablePercent}%</span>
-    <span class="sp-metric-label">
-      Covered across {LEDGER.testableNonDraft} testable non-draft statements ({LEDGER.partial} partial)
-    </span>
-  </div>
-  <div class="sp-metric-card">
-    <span class="sp-metric-value">Node &amp; Bun</span>
-    <span class="sp-metric-label">
-      Tested in CI on Node {NODE_MIN}+, Node 24, and Bun {BUN_TESTED}
-    </span>
-  </div>
-</div>
-
-  <div class="sp-callout-band">
-    <div>
-      <strong>Ready to try it or inspect the full conformance ledger?</strong>
-      <p>Run the offline starter in two minutes or inspect every tracked requirement and runtime cap.</p>
-    </div>
-    <div class="sp-callout-actions">
-      <LinkButton href="/start/getting-started/" variant="primary" icon="right-arrow">
-        Getting started
-      </LinkButton>
-      <LinkButton href="/reference/runtime-and-conformance/" variant="secondary">
-        Conformance and limits
-      </LinkButton>
-    </div>
+  <div class="sp-callout-actions">
+    <LinkButton href="/start/getting-started/" variant="primary" icon="right-arrow">
+      {"Getting started"}
+    </LinkButton>
+    <LinkButton href="/reference/runtime-and-conformance/" variant="secondary">
+      {"Conformance and limits"}
+    </LinkButton>
   </div>
 </div>
