@@ -828,7 +828,7 @@ describe("openaiCompatible HTTP failures", () => {
   // RFC 9110 section 10.2.3 allows only a date or a number of seconds. Anything else carries no delay, so retryAfter
   // stays unset and callModel falls back to its exponential backoff. An empty header is neither.
   it("ignores a Retry-After that holds neither a number nor a date", async () => {
-    for (const value of ["soon", "", "later today", "-5"]) {
+    for (const value of ["soon", "", "later today", "-5", "0x10", "1e3", "+5", "0b10", "5.", "9".repeat(400)]) {
       const error = await failure(429, { "retry-after": value })
       expect([value, error.code, error.retryAfter]).toStrictEqual([value, "rate_limit", undefined])
     }
@@ -842,6 +842,7 @@ describe("openaiCompatible HTTP failures", () => {
       ["0", 0],
       ["7", 7],
       ["1.5", 1.5],
+      [".5", 0.5],
     ] as const) {
       expect([value, (await failure(429, { "retry-after": value })).retryAfter]).toStrictEqual([value, seconds])
     }

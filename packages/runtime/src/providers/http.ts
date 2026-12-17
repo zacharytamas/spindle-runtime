@@ -82,17 +82,18 @@ const codeForStatus = (status: number): ProviderErrorCode => {
   return "unknown"
 }
 
+const DELAY_SECONDS = /^(?:\d+|\d*\.\d+)$/u
 const HTTP_DATE = /^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/iu
 const ASCTIME = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u
 
 const retryAfterSeconds = (response: Response): number | undefined => {
   const header = response.headers.get("retry-after")
-  if (header === null || header.trim() === "") {
+  if (header === null) {
     return undefined
   }
-  const seconds = Number(header)
-  if (!Number.isNaN(seconds)) {
-    return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+  if (DELAY_SECONDS.test(header)) {
+    const seconds = Number(header)
+    return Number.isFinite(seconds) ? seconds : undefined
   }
   // Date.parse accepts unrelated strings such as "wait 5" and treats an asctime date as local time.
   const asctime = ASCTIME.test(header)
