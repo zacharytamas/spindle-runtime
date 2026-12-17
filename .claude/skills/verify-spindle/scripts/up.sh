@@ -66,8 +66,12 @@ if [[ $mode != cli ]]; then
   script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
   put "$run" model-script "$script"
   log="$run/evidence/model-endpoint.log"
-  start endpoint "$log" node "$ENDPOINT" --script "$script" --log "$run/evidence/model-requests.jsonl"
-  put "$run" model-url "$(wait_for endpoint "$log" '^listening ' | awk '{print $2}')"
+  # A source file: its #runtime imports must resolve to src, not dist (AGENTS.md).
+  start endpoint "$log" node --conditions=spindle-source "$ENDPOINT" --script "$script" \
+    --log "$run/evidence/model-requests.jsonl"
+  # Assigned first so a failed wait stops the launch instead of recording an empty URL.
+  model_url=$(wait_for endpoint "$log" '^listening ' | awk '{print $2}')
+  put "$run" model-url "$model_url"
 fi
 
 if [[ $mode == serve ]]; then
