@@ -13,7 +13,6 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ### CLI and provider decisions
 
-- **Scripted reasoning.** The [script provider](../packages/runtime/src/providers/script.ts) returns scripted reasoning in both `stream` and `generate` even with `reasoning.exclude` enabled. Decide whether scripts should reproduce the supplied response exactly or honor that option.
 - **Environment diagnostics.** [Definition defaults precede instance values](design/secrets.md). Decide whether the CLI should explain when a default wins without printing either value.
 - **Tool limits.** [The CLI](../packages/runtime/src/cli/shared.ts) accepts hexadecimal seconds and keeps the last general `--tool-timeout`. It rejects duplicate limits for a named tool. Decide whether both forms should follow the same rules.
 

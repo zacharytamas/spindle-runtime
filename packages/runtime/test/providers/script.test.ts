@@ -32,6 +32,37 @@ describe("scriptedProvider", () => {
     })
   })
 
+  it("honors reasoning.exclude for scripted text and explicit chunks without changing a repeat", async () => {
+    const usage = { promptTokens: 2, completionTokens: 1, totalTokens: 3 }
+    const reasoningDetails = [{ type: "text", text: "private" }]
+    const content = { type: "content-delta", delta: "shown" }
+    const finish = { type: "finish", finishReason: "stop", usage }
+    const chunks = [
+      { type: "reasoning-delta", delta: "private" },
+      { type: "reasoning-done" },
+      content,
+      { ...finish, reasoningDetails },
+    ]
+    const excluding = { ...request, reasoning: { exclude: true } }
+    for (const response of [{ text: "shown", reasoning: "private" }, { chunks }]) {
+      const provider = scriptedProvider({ responses: [response], repeat: true })
+      const streamed = []
+      for await (const chunk of await provider.stream(excluding)) {
+        streamed.push(chunk)
+      }
+      const expected = response.chunks ? usage : { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+      expect(streamed).toStrictEqual([content, { ...finish, usage: expected }])
+      await expect(provider.generate(excluding)).resolves.toStrictEqual({
+        content: "shown",
+        finishReason: "stop",
+        usage: expected,
+      })
+      const repeated = await provider.generate(request)
+      expect(repeated.reasoning).toBe("private")
+      expect(repeated.reasoningDetails).toStrictEqual(response.chunks ? reasoningDetails : undefined)
+    }
+  })
+
   it("fails generate, like stream, for a response that has no finish chunk or that ends in an error chunk", async () => {
     const provider = scriptedProvider({
       responses: [
