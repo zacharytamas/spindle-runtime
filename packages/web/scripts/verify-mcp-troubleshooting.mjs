@@ -289,27 +289,37 @@ const setupMcpFixture = (root) => {
   return { projDir, workDir: path.join(root, "work"), opConfig, reqFile, blockedPidFile }
 }
 
+const completeJsonLines = (text) => {
+  const parts = text.split(/\r?\n/u)
+  parts.pop()
+  return parts.filter(Boolean).map((line) => JSON.parse(line))
+}
+
+const checkSplitLineFraming = () => {
+  assertEq(completeJsonLines('{"id":1').length, 0, "incomplete chunk ignored")
+  assertEq(JSON.stringify(completeJsonLines('{"id":1}\n{"id":2')), '[{"id":1}]', "trailing fragment buffered")
+  assertEq(JSON.stringify(completeJsonLines('{"id":1}\r\n{"id":2}\n')), '[{"id":1},{"id":2}]', "complete lines parsed")
+}
+
 const startMcpSession = (args, env) => {
   const child = spawn(process.execPath, [CLI_MAIN, "mcp", ...args], {
     env: { ...process.env, OPENROUTER_API_KEY: "", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   })
+  child.stdout.setEncoding("utf8")
+  child.stderr.setEncoding("utf8")
   let out = ""
   let err = ""
   child.stdout.on("data", (chunk) => {
-    out += chunk.toString("utf8")
+    out += chunk
   })
   child.stderr.on("data", (chunk) => {
-    err += chunk.toString("utf8")
+    err += chunk
   })
   const exitPromise = new Promise((resolve) => {
     child.once("close", (code, signal) => resolve({ code, signal }))
   })
-  const lines = () =>
-    out
-      .split(/\r?\n/u)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
+  const lines = () => completeJsonLines(out)
   const send = (payload) => child.stdin.write(`${JSON.stringify(payload)}\n`)
   const rpc = async (id, method, params) => {
     send({ jsonrpc: "2.0", id, method, params })
@@ -325,7 +335,12 @@ const startMcpSession = (args, env) => {
   }
   const close = async () => {
     child.stdin.end()
-    return await exitPromise
+    const result = await exitPromise
+    const trailing = out.slice(out.lastIndexOf("\n") + 1).trim()
+    if (trailing !== "") {
+      throw new Error(`Unexpected trailing non-newline-terminated stdout: ${trailing}`)
+    }
+    return result
   }
   return { send, rpc, init, close, lines, err: () => err }
 }
@@ -662,6 +677,7 @@ const main = async () => {
     process.exitCode = 1
     return
   }
+  checkSplitLineFraming()
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "spindle-web-mcp-"))
   try {
     const fixture = setupMcpFixture(tempRoot)
