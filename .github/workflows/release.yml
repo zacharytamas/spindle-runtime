@@ -15,6 +15,41 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  docs:
+    needs: ci
+    if: vars.DOCS_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://spindle.tools
+    defaults:
+      run:
+        working-directory: packages/web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: packages/web
+      - run: pnpm install --frozen-lockfile --filter spindle-web --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: spindle-docs
+          path: packages/web/dist
+      - run: pnpm verify
+      - name: Publish the verified site and www redirect
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
+          pnpm exec wrangler deploy --env production
+          pnpm exec wrangler deploy --config wrangler.www.jsonc
+      - run: pnpm smoke https://spindle.tools https://www.spindle.tools
+
   plan:
     needs: ci
     runs-on: ubuntu-latest

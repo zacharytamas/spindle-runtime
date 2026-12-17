@@ -84,6 +84,15 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter spindle-web
       - run: pnpm build
       - run: pnpm verify
+      - run: pnpm verify:deploy
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: spindle-docs
+          path: packages/web/dist
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   test:
     name: test on ${{ matrix.runtime }} (${{ matrix.shard }}/2)
