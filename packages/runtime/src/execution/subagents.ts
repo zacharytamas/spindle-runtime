@@ -13,7 +13,7 @@ import { createSelector, crossedMessage } from "#runtime/execution/crossing-file
 import { loadThreadSecrets } from "#runtime/execution/env.ts"
 import type { EnvScope, Secrets } from "#runtime/execution/env.ts"
 import type { HookScope } from "#runtime/execution/hooks.ts"
-import { announceChildren, spawnImmediate } from "#runtime/execution/immediate.ts"
+import { announceChildren, planImmediate } from "#runtime/execution/immediate.ts"
 import { mapStrings, redactor, transferRows } from "#runtime/execution/redact.ts"
 import {
   callerView,
@@ -295,7 +295,7 @@ const immediateTree = (
 ) =>
   Effect.flatMap(envRowsAt(sql, frame.parentId), (rows) => {
     const named = rows.filter((row) => row.type === "secret" || row.transfer || frame.secrets.names.has(row.name))
-    return spawnImmediate(sql, {
+    return planImmediate({
       id: born.id,
       agent: born.child,
       env: asTransferred(born.transfers),
@@ -309,10 +309,9 @@ const immediateTree = (
       path: [relationship],
     })
   }).pipe(
-    Effect.flatMap((tree) =>
-      frame.gaps.missing.length > 0
-        ? Effect.fail(new SubagentEnvRequired({ relationship, missing: [...frame.gaps.missing] }))
-        : Effect.succeed(tree.map((spawned) => spawned.reference)),
+    Effect.filterOrFail(
+      () => frame.gaps.missing.length === 0,
+      () => new SubagentEnvRequired({ relationship, missing: [...frame.gaps.missing] }),
     ),
   )
 
@@ -354,14 +353,12 @@ export const childRow = Effect.fnUntraced(function* (
     transfers,
     immediate: (sql: SqlClient, id: string) =>
       Effect.provideContext(immediateTree(sql, frame, relationship, { id, child, secrets, transfers }), services),
-    firstMessage: admitted.entry.message,
-    withCopies: (sql: SqlClient, target: string) =>
-      crossedMessage(
-        sql,
-        admitted.entry.message,
-        { source: parentId, items: files, secrets: { values: secrets, names: frame.secrets.names } },
-        target,
-      ),
+    firstMessage: (sql: SqlClient) =>
+      crossedMessage(sql, admitted.entry.message, {
+        source: parentId,
+        items: files,
+        secrets: { values: secrets, names: frame.secrets.names },
+      }),
   } as const
 }, Effect.orDie)
 

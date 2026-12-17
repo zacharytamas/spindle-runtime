@@ -7,9 +7,11 @@ import { external } from "#runtime/store/model.ts"
 import { text, textColumn } from "#runtime/store/schema.ts"
 import type { Text } from "#runtime/store/schema.ts"
 import {
+  openRequestField,
   openRequestFiles,
   openRequestScope,
   openRequestValues,
+  sealRequestField,
   sealRequestFiles,
   sealRequestScope,
   sealRequestValues,
@@ -17,7 +19,7 @@ import {
 import type { CreateChild, NewChild, NewWait } from "#runtime/store/SubagentStore.ts"
 
 // Server design note section 11, rules 44 to 46: the requests that refused creates leave, the transaction that boots
-// one, and the sweeps that end them. Migration 0023 holds the rows.
+// one, and the sweeps that end them. Migrations 0023 and 0035 define the rows.
 
 // The brief's decision: a request lives 24 hours unless serve --env-request-ttl sets another lifetime, in milliseconds.
 export const EnvRequestTtl = Context.Reference<number>("spindle/EnvRequestTtl", {
@@ -72,15 +74,15 @@ interface RequestRow {
   readonly relationship: string
   readonly target: string
   readonly scope_json: string
-  readonly input_json: string
-  readonly validated_json: string
+  readonly sealed_input: string
+  readonly sealed_validated: string
   readonly status: "pending" | "consumed" | "expired"
   readonly expires_at: number
   readonly sealed_values: string | null
 }
 
 // Rule 44: the row of one refused create, in that create's transaction, with the parent's agent as the transaction
-// reads it. Its scope's records and its attachment selector are sealed. Its values are null until a POST stages them.
+// reads it. Its scope records, input and validated arguments are sealed. Its values are null until a POST stages them.
 export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequest) =>
   Effect.gen(function* () {
     const id = crypto.randomUUID()
@@ -97,6 +99,11 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
       tool: sealed("tool"),
       edges: request.scope.edges,
     }
+    const input = yield* json("the create input", {
+      ...request.input,
+      ...(request.files.length > 0 && { files: sealRequestFiles(sql, id, request.files) }),
+    })
+    const validated = yield* json("the validated arguments", request.validated)
     yield* sql`INSERT INTO env_requests ${sql.insert({
       id,
       parent_id: parentId,
@@ -106,11 +113,8 @@ export const insertRequest = (sql: SqlClient, parentId: string, request: NewRequ
       relationship: request.relationship,
       target: request.target,
       scope_json: yield* json("the request scope", scope),
-      input_json: yield* json("the create input", {
-        ...request.input,
-        ...(request.files.length > 0 && { files: sealRequestFiles(sql, id, request.files) }),
-      }),
-      validated_json: yield* json("the validated arguments", request.validated),
+      sealed_input: sealRequestField(sql, id, "input", input),
+      sealed_validated: sealRequestField(sql, id, "validated", validated),
       status: "pending",
       created_at: now,
       expires_at: now + (yield* EnvRequestTtl) * 1000,
@@ -129,7 +133,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
     const envelope = stored[name]
     return envelope === null ? undefined : openRequestScope(sql, row.id, name, envelope)
   }
-  const { files, ...input } = JSON.parse(row.input_json)
+  const { files, ...input } = JSON.parse(openRequestField(sql, row.id, "input", row.sealed_input))
   return {
     id: row.id,
     parentId: row.parent_id,
@@ -139,7 +143,7 @@ const decode = (sql: SqlClient, row: RequestRow): EnvRequest => {
     target: row.target,
     scope: { handoff: part("handoff"), prompt: part("prompt"), tool: part("tool"), edges: edgesOf(row, stored.edges) },
     input,
-    validated: JSON.parse(row.validated_json),
+    validated: JSON.parse(openRequestField(sql, row.id, "validated", row.sealed_validated)),
     files: typeof files === "string" ? openRequestFiles(sql, row.id, files) : [],
     staged: row.sealed_values === null ? undefined : openRequestValues(sql, row.id, row.sealed_values),
   }
@@ -153,7 +157,7 @@ const rowOf = (sql: SqlClient, parentId: string, id: string) =>
 
 // Defect 19: an ended request keeps its row, so a POST can tell a replay from an unknown id, and loses its values. Fix
 // round 1, F3: it loses its input too, which redaction cannot clear of a short classified value.
-const cleared = "input_json = '{}', validated_json = '{}', sealed_values = NULL"
+const cleared = "sealed_input = '', sealed_validated = '', sealed_values = NULL"
 const end = (sql: SqlClient, where: ReturnType<SqlClient["and"]>) =>
   sql`UPDATE env_requests SET status = 'expired', ${sql.literal(cleared)} WHERE status = 'pending' AND ${where}`
 
@@ -196,40 +200,29 @@ const standing = (sql: SqlClient, parentId: string, id: string) =>
     return (late ? "expired" : "conflict") as Ended
   })
 
-// What a POST's create needs from its caller: the policy that writes the child with the staged values, the wait of a
-// blocking relationship whose asking flow still holds the parent, and whether every posted name is in the graph. Fix
-// round 1, F1: bound is a dry run of the same create, true while the request's binding still holds.
+// Recheck the original graph before applying staged values. The child policy checks the posted names
+// against the resulting graph and keeps any blocking wait with the flow that requested it.
 export interface BootPlan<E, R> {
   readonly policy: (singleton: string | undefined, sql: SqlClient) => Effect.Effect<NewChild, E, R>
   readonly wait?: NewWait | undefined
-  readonly accepts: () => boolean
   readonly bound: (sql: SqlClient) => Effect.Effect<boolean, E, R>
 }
 
-class InvalidValues extends Data.TaggedError("InvalidValues") {}
+export class InvalidValues extends Data.TaggedError("InvalidValues") {}
 
 const ended = (sql: SqlClient, id: string) => Effect.as(end(sql, sql.and([sql`id = ${id}`])), "conflict" as Ended)
-class RolledBack extends Data.TaggedError("RolledBack") {}
-
-// A dry run under a savepoint that always rolls back, and its value.
-const rolledBack = <A, E, R>(sql: SqlClient, dry: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    let value: A | undefined
-    const run = Effect.flatMap(dry, (found) => {
-      value = found
-      return Effect.fail(new RolledBack())
-    })
-    yield* sql.withTransaction(run).pipe(Effect.catchTag("RolledBack", () => Effect.void))
-    return value as A
-  })
 
 const readRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.readRequest")(function* (parentId: string, id: string) {
     const row = yield* rowOf(sql, parentId, id)
-    return row === undefined ? undefined : decode(sql, row)
+    if (row === undefined) {
+      return undefined
+    }
+    // Only standing() decides whether a replay is a conflict or an expiry, inside the transaction.
+    return row.status === "pending" ? decode(sql, row) : ("ended" as const)
   }, unyielding)
 
-// Rule 45: what GET answers. A standing request's names come from a dry run of its create, which a savepoint undoes.
+// Rule 45: what GET answers. A standing request's names come from a read of the proposed child graph.
 // Without one, or with no names because its binding no longer holds, the request ends.
 const describeRequest = ({ sql }: Database) =>
   Effect.fn("SubagentStore.describeRequest")(
@@ -242,7 +235,7 @@ const describeRequest = ({ sql }: Database) =>
       if (typeof found === "string") {
         return found
       }
-      const names = dry && (yield* rolledBack(sql, dry(found, sql)))
+      const names = dry && (yield* dry(found, sql))
       return names ?? (yield* ended(sql, id))
     },
     sql.withTransaction,
@@ -279,14 +272,11 @@ const bootRequest = ({ sql, selectRun }: Database, create: CreateChild) =>
       // The transfer reads the values back from the staged envelope, so only what was sealed reaches the child.
       const [staged] = yield* sql<{ sealed_values: string }>`SELECT sealed_values FROM env_requests WHERE id = ${id}`
       const given = staged === undefined ? new Map<string, string>() : openRequestValues(sql, id, staged.sealed_values)
-      const { policy, wait, accepts, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
-      if (!(yield* rolledBack(sql, bound(sql)))) {
+      const { policy, wait, bound } = plan(found, given, (yield* selectRun(parentId)).flow_id)
+      if (!(yield* bound(sql))) {
         return yield* ended(sql, id)
       }
       const created = yield* create(parentId, policy, external, wait)
-      if (!accepts()) {
-        return yield* new InvalidValues()
-      }
       yield* sql`UPDATE env_requests SET status = 'consumed', ${sql.literal(cleared)} WHERE id = ${id}`
       return created
     },
@@ -306,6 +296,3 @@ export const makeRequestStore = (db: Database, create: CreateChild) => ({
   bootRequest: bootRequest(db, create),
   expireRequests: expireRequests(db),
 })
-
-/** @internal */
-export type { InvalidValues }

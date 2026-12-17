@@ -42,6 +42,7 @@ import deletionRoots from "#runtime/store/migrations/0031_deletion_roots.ts"
 import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
 import skills from "#runtime/store/migrations/0033_skills.ts"
 import invocationRounds from "#runtime/store/migrations/0034_invocation_rounds.ts"
+import { sealRequests } from "#runtime/store/migrations/0035_sealed_requests.ts"
 import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
@@ -50,7 +51,7 @@ import { makeSubagentStore, SubagentStore } from "#runtime/store/SubagentStore.t
 import { makeThreadStore, ThreadStore } from "#runtime/store/ThreadStore.ts"
 
 // Fix round 2, item A: a run applies 0001 only when its transaction, which holds the write lock, found no schema, so that
-// run's 0017 records the new file's scrub as done in the same commit.
+// run's 0017 records the new file's scrub as done in the same commit, and its 0035 leaves that record as it is.
 const migrate = Effect.suspend(() => {
   let created = false
   return Migrator.make({})({
@@ -94,6 +95,7 @@ const migrate = Effect.suspend(() => {
       "0032_model_calls": modelCalls,
       "0033_skills": skills,
       "0034_invocation_rounds": invocationRounds,
+      "0035_sealed_requests": Effect.suspend(() => sealRequests(created)),
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.
@@ -169,9 +171,9 @@ const admitAndMigrate = (
   )
 }
 
-// Rule 35 and audit fix round 1, finding 1: 0017 rewrote each legacy row in place, so its plain text stays in free page
+// Rule 35 and audit fix round 1, finding 1: 0017 and 0035 seal rows in place. Plain text can remain in free page
 // space and in WAL frames. VACUUM rebuilds the file from the live rows, and a TRUNCATE checkpoint empties the WAL.
-// binding.scrubbed records that both finished, so an open after a crash between 0017's commit and the scrub runs it
+// binding.scrubbed records that both finished, so an open after a crash between migration and cleanup runs it
 // again. Recheck 1: a reader that holds a transaction past the busy timeout leaves the checkpoint unfinished, so the
 // open refuses rather than report success with legacy bytes on disk, and the next open scrubs again.
 class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
@@ -181,7 +183,7 @@ class ScrubUnfinished extends Data.TaggedError("ScrubUnfinished") {
 }
 
 // Fix round 2, item A: 0017 commits a file its own migrator run created as scrubbed, so a peer that reads during that
-// file's first open does not make it refuse. Every upgraded file scrubs, even with no environment row.
+// file's first open does not make it refuse. Each upgrade to 0017 or 0035 scrubs even empty tables.
 const scrub = (sql: SqlClient) =>
   Effect.gen(function* () {
     const [binding] = yield* sql<{ scrubbed: number }>`SELECT scrubbed FROM binding`

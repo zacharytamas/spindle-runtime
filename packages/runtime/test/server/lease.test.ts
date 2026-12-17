@@ -1,5 +1,5 @@
 import { describe, expect } from "@effect/vitest"
-import { Context, Effect, Layer } from "effect"
+import { Context, Deferred, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { vi } from "vitest"
@@ -92,8 +92,11 @@ describe("server lease admission", () => {
             )
           yield* raw("PRAGMA journal_mode = DELETE")
           yield* raw("ALTER TABLE spindle_schema_migrations RENAME TO spindle_migrations")
+          // The file one behind holds 0034's schema, so the open would run 0035 on it.
           if (behind) {
-            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 34")
+            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 35")
+            yield* raw("ALTER TABLE env_requests RENAME COLUMN sealed_input TO input_json")
+            yield* raw("ALTER TABLE env_requests RENAME COLUMN sealed_validated TO validated_json")
           }
           yield* raw("UPDATE binding SET project_root = NULL")
           // The test process is alive, so its holder row is another live process's work.
@@ -257,7 +260,7 @@ describe("server lease admission", () => {
           expect(yield* sql`SELECT project_root FROM binding`).toEqual([{ project_root: "/project/a" }])
           expect(yield* sql`SELECT id FROM holders ORDER BY id`).toEqual([{ id: "srv-1" }])
           expect(yield* sql`SELECT holder_id FROM server_lease`).toEqual([{ holder_id: "srv-1" }])
-          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 34 }])
+          expect(yield* sql`SELECT COUNT(*) AS count FROM spindle_schema_migrations`).toEqual([{ count: 35 }])
           expect(lease.localHolders.has("srv-1")).toBe(true)
           expect.assert(releaseLease)
           yield* releaseLease
@@ -300,7 +303,7 @@ describe("server lease admission", () => {
               ),
             )
             expect(state).toEqual({
-              migrations: [{ count: 34 }],
+              migrations: [{ count: 35 }],
               holders: [{ id: "srv-wal" }],
               leases: [{ holder_id: "srv-wal" }],
               binding: [{ project_root: "/project/a" }],
@@ -370,9 +373,8 @@ describe("server lease admission", () => {
     }),
   )
 
-  // M4-26 (recheck 2): a contender paused after reading sqlite_schema during preflight (seeing only holders) must not
-  // read another serve's newly committed holders row without its server_lease row; the preflight BEGIN snapshot ignores
-  // the later commit and admitAndMigrate's BEGIN IMMEDIATE refuses with ServerLeased.
+  // Pause the contender in its pre-migration read snapshot. The winner commits its lease during that snapshot,
+  // then waits to scrub until the contender releases the read lock the checkpoint needs.
   leaseTest("a concurrent serve migrating a migration-23 file during preflight still refuses with ServerLeased", (f) =>
     Effect.gen(function* () {
       const key = randomKey()
@@ -380,46 +382,55 @@ describe("server lease admission", () => {
       const raw = <A, E>(eff: (sql: SqlClient) => Effect.Effect<A, E>) =>
         SqlClient.use(eff).pipe(Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))))
       yield* raw((sql) => openPreLease.pipe(Effect.provideService(SqlClient, keyed(sql, bytesOf(key)))))
-      yield* raw((sql) => sql`UPDATE binding SET scrubbed = 1`)
       yield* raw((sql) => sql`PRAGMA journal_mode = WAL`)
 
-      let migratedDuringPreflight = false
+      const reading = yield* Deferred.make<undefined>()
+      const migrated = yield* Deferred.make<undefined>()
+      const refused = yield* Deferred.make<undefined>()
       const contenderDb = wrapSql(f.db, (text, proceed) => {
-        if (!migratedDuringPreflight && text.includes("sqlite_schema") && text.includes("server_lease")) {
-          migratedDuringPreflight = true
+        if (text.includes("sqlite_schema") && text.includes("server_lease")) {
           return Effect.gen(function* () {
             const result = yield* proceed()
-            yield* Layer.buildWithScope(
-              Layer.provide(sealedLayer(bytesOf(key), "/project/a"), SqliteLive({ filename: f.db, disableWAL: true })),
-              scope,
-            ).pipe(
-              Effect.provideService(ServeAdmission, {
-                holder: { id: "winner-srv", pid: 1 },
-                onAcquired: () => {},
-              }),
-              Effect.orDie,
-            )
+            yield* Deferred.succeed(reading, undefined)
+            yield* Deferred.await(migrated)
             return result
           })
         }
         return undefined
       })
-
+      const winnerDb = wrapSql(f.db, (text, proceed) => {
+        if (text === "VACUUM") {
+          return Effect.gen(function* () {
+            yield* Deferred.succeed(migrated, undefined)
+            yield* Deferred.await(refused)
+            return yield* proceed()
+          })
+        }
+        return undefined
+      })
+      const store = sealedLayer(bytesOf(key), "/project/a")
+      const winner = Layer.buildWithScope(Layer.provide(store, winnerDb), scope).pipe(
+        Effect.provideService(ServeAdmission, { holder: { id: "winner-srv", pid: 1 }, onAcquired: () => {} }),
+        Effect.ensuring(Deferred.succeed(migrated, undefined)),
+      )
       let contenderAcquired = false
       const contenderHolder = { id: "contender-srv", pid: processId }
-      const error = yield* Effect.flip(
-        RunStore.pipe(
-          Effect.provide(Layer.provide(sealedLayer(bytesOf(key), "/project/a"), contenderDb)),
-          Effect.provideService(ServeAdmission, {
-            holder: contenderHolder,
-            onAcquired: () => {
-              contenderAcquired = true
-            },
-          }),
-        ),
+      const contender = RunStore.pipe(
+        Effect.provide(Layer.provide(store, contenderDb)),
+        Effect.provideService(ServeAdmission, {
+          holder: contenderHolder,
+          onAcquired: () => {
+            contenderAcquired = true
+          },
+        }),
+        Effect.flip,
+        Effect.ensuring(Deferred.succeed(refused, undefined)),
       )
+      const [error] = yield* Effect.all([contender, Effect.andThen(Deferred.await(reading), winner)], {
+        concurrency: 2,
+      })
       const [winnerLease] = yield* raw((sql) => sql<{ started_at: number }>`SELECT started_at FROM server_lease`)
-      expect(migratedDuringPreflight).toBe(true)
+      expect(yield* raw((sql) => sql`SELECT scrubbed FROM binding`)).toEqual([{ scrubbed: 1 }])
       expect(contenderAcquired).toBe(false)
       expect(lease.localHolders.has(contenderHolder.id)).toBe(false)
       expect(error).toMatchObject({ _tag: "ServerLeased", pid: 1, startedAt: winnerLease?.started_at })
