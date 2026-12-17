@@ -5,3 +5,6 @@ dist/
 *.tsv
 docs/plans/trail/reviews/
 docs/plans/media/
+
+# Astro generated types
+.astro/
