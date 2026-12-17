@@ -74,7 +74,7 @@ Start an interactive multi-turn session until EOF or `Ctrl-C`. Accepts `--dir`, 
 
 ### `spindle send <thread>`
 
-Send `-m <message>` to an existing persisted thread (`--db` required). Runs locally if idle, or queues the message if another process holds the thread. Accepts all shared delivery flags.
+Send `-m <message>` to an existing persisted thread (`--db` required). Runs locally if idle, or queues the message if another process holds the thread. When that process delivers the message, it prints the reply. The waiting sender reports status on stderr and leaves stdout empty. Accepts all shared delivery flags.
 
 ### `spindle status <thread>`
 

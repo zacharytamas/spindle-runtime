@@ -9,12 +9,10 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 ## Decisions
 
 - **Public release.** Choose a release version before publishing. The [runtime package](../packages/runtime/package.json) still declares `0.0.0`.
-- **Takeover scope.** Should a command wait for all work its supervisor took over, or only the addressed subtree? [The quiet check](../packages/runtime/src/execution/tree-work.ts) checks the subtree and all local runs. A decision needs a test with two subtrees and outstanding work in only the other one. See [PR #60](https://github.com/zacharytamas/spindle-runtime/pull/60).
 - **Direct prompt calls.** Decide whether a hook or an at-rest handle should acquire a durable caller for a nested prompt. The current [caller diagnostic](../packages/conformance/DIVERGENCES.md) prevents an unparented invocation. Any replacement needs to define how history and deletion treat that caller.
 
 ### CLI and provider decisions
 
-- **Remote delivery.** When another process handles a queued [send](../packages/runtime/src/cli/run.ts), the owner prints the reply. The waiting sender reports status and prints no reply. Decide whether the sender should also replay the reply. If so, check for duplicate output when ownership changes.
 - **Scripted reasoning.** The [script provider](../packages/runtime/src/providers/script.ts) returns scripted reasoning in both `stream` and `generate` even with `reasoning.exclude` enabled. Decide whether scripts should reproduce the supplied response exactly or honor that option.
 - **Environment diagnostics.** [Definition defaults precede instance values](design/secrets.md). Decide whether the CLI should explain when a default wins without printing either value.
 - **Tool limits.** [The CLI](../packages/runtime/src/cli/shared.ts) accepts hexadecimal seconds and keeps the last general `--tool-timeout`. It rejects duplicate limits for a named tool. Decide whether both forms should follow the same rules.
@@ -26,7 +24,6 @@ These reports come from the [M1 follow-ups](https://github.com/zacharytamas/spin
 
 - **Provider cancellation.** Can a new request overlap a cancelled provider whose `stream()` or `next()` ignores the signal? The [iterator cleanup tests](../packages/runtime/test/execution/call.test.ts) cover a stalled `return()` on failure. Check cancellation before the provider returns an iterator and during a pending read.
 - **Tool result replacement.** [Result storage](../packages/runtime/src/execution/tool-lifecycle.ts) retries an unreadable result with an error. Count `before_create_message` calls when the first attempt fails during commit. If hooks see both drafts, document when hook authors should expect a second call.
-- **Settlement.** Force a database error before a settlement commits. Verify that retrying the transaction settles the run and delivers queued work only once.
 - **Chat under backpressure.** Stall the stdout reader during a transcript write and check whether Ctrl-C still works. During a remote wait, check the [poll loop](../packages/runtime/src/cli/chat.ts) with the consumer stalled. It should wait for acknowledgement before issuing another poll.
 
 ## Engineering follow-ups

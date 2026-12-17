@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 import { PlatformLive, processId, SqliteLive } from "#platform"
 import { CLOSING } from "#runtime/execution/run-status.ts"
-import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
+import { appendMessages, drainEntries } from "#runtime/scripts/store-fixtures.ts"
 import { MessageStore } from "#runtime/store/MessageStore.ts"
 import { CallerHasOpenCalls, external, HandleExpired } from "#runtime/store/model.ts"
 import type { NewMessage, QueueEntry } from "#runtime/store/model.ts"
@@ -223,32 +223,32 @@ describe("ThreadStore claims", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 
-  it.effect(
-    "settle leaves queued work for the next trigger when the run stops, and refuses a flow that holds nothing",
-    () =>
-      Effect.gen(function* () {
-        const threadStore = yield* ThreadStore
-        const runStore = yield* RunStore
-        const thread = yield* threadStore.createThread({ agentId: "assistant" })
-        yield* runStore.admit(thread.id, message("one"), claim("flow-a"), external)
-        const stopped = { state: "idle", reason: "aborted" } as const
-        expect(
-          yield* runStore.settle(thread.id, { flowId: "flow-other" }, stopped, {
-            continueIfQueued: false,
-            closing: "",
-          }),
-        ).toBe("superseded")
-        expect(
-          yield* runStore.settle(thread.id, { flowId: "flow-a" }, stopped, { continueIfQueued: false, closing: "" }),
-        ).toBe("settled")
-        expect(
-          yield* runStore.settle(thread.id, { flowId: "flow-a" }, stopped, { continueIfQueued: false, closing: "" }),
-        ).toBe("superseded")
-        expect([
-          (yield* threadStore.getThread(thread.id)).status.reason,
-          yield* runStore.queueLength(thread.id),
-        ]).toStrictEqual(["aborted", 1])
-      }).pipe(Effect.provide(inMemory)),
+  it.effect("a retried settlement releases the claim once and leaves queued work for the next trigger", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadStore
+      const runs = yield* RunStore
+      const sql = yield* SqlClient
+      const { id } = yield* threads.createThread({ agentId: "assistant" })
+      const { queued } = yield* runs.admit(id, message("one"), claim("flow-a"), external)
+      const settle = (flowId: string) =>
+        runs.settle(id, { flowId }, { state: "idle", reason: "aborted" }, { continueIfQueued: false, closing: "" })
+      expect(yield* settle("flow-other")).toBe("superseded")
+      yield* sql`CREATE TEMP TRIGGER refuse_idle AFTER UPDATE OF run_state ON threads WHEN NEW.run_state = 'idle'
+        BEGIN SELECT RAISE(ABORT, 'refuse settlement'); END`
+      expect(yield* Effect.flip(settle("flow-a"))).toMatchObject({ _tag: "SqlError" })
+      expect([(yield* threads.getThread(id)).status.state, yield* runs.isQueued(id, queued.seq)]).toStrictEqual([
+        "running",
+        true,
+      ])
+      yield* sql`DROP TRIGGER refuse_idle`
+      expect(yield* settle("flow-a")).toBe("settled")
+      expect(yield* settle("flow-a")).toBe("superseded")
+      expect((yield* threads.getThread(id)).status.reason).toBe("aborted")
+      expect(yield* runs.claim(id, claim("flow-b"))).toBe("start")
+      expect(yield* drainEntries(id, "flow-b")).toStrictEqual([queued])
+      expect(yield* rows(id)).toStrictEqual([["user", "one", null]])
+      expect(yield* runs.queueLength(id)).toBe(0)
+    }).pipe(Effect.provide(inMemory)),
   )
 
   it.effect("settle gives each call of the run that has no result an error result and leaves earlier calls alone", () =>

@@ -77,6 +77,13 @@ describe("spindle across processes", () => {
         const human = messages.filter((message) => message.role === "user").map((message) => message.content)
         expect(human.slice(0, 1)).toStrictEqual(["setup"])
         expect([...human.slice(1)].toSorted()).toStrictEqual(["alpha", "beta"])
+        expect(waiter.out).toStrictEqual([])
+        expect(owner.out).toStrictEqual(
+          messages
+            .slice(2)
+            .filter((m) => m.role === "assistant")
+            .map((m) => m.content),
+        )
         expect(waiter.err.at(-1)).toBe(`spindle: idle (stop_on_response), thread ${thread}`)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
