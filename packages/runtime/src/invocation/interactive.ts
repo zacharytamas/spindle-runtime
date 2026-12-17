@@ -3,7 +3,7 @@ import type { Duration, FileSystem, Path } from "effect"
 import { screenJson } from "#runtime/execution/redact.ts"
 import { resolveLoaded } from "#runtime/execution/turn.ts"
 import { decodeCompletion, decodeQuestion, decodeResponse } from "#runtime/invocation/interactive-result.ts"
-import type { InteractiveResponse } from "#runtime/invocation/interactive-result.ts"
+import type { InteractiveResult } from "#runtime/invocation/interactive-result.ts"
 import { runInvocation, settleRoot } from "#runtime/invocation/invoke.ts"
 import type { InvocationHost, Payload } from "#runtime/invocation/invoke.ts"
 import { failure, invalidConfig } from "#runtime/invocation/result.ts"
@@ -24,10 +24,6 @@ export interface TurnHost extends SessionHost, InvocationHost {
 interface InteractiveHost extends TurnHost {
   readonly alias: string
 }
-
-export type InteractiveResult =
-  | { readonly ok: true; readonly response: InteractiveResponse }
-  | ReturnType<typeof failure>
 
 type Target = Effect.Success<ReturnType<typeof interactiveTarget>>
 

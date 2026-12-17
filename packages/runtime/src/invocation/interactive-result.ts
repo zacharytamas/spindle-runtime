@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { StopToolOutcome } from "#runtime/execution/step.ts"
 import { snapshotObject } from "#runtime/invocation/input.ts"
+import { failure, invocationResult } from "#runtime/invocation/result.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 import { parseJson } from "#runtime/store/json.ts"
 
@@ -28,7 +29,25 @@ const interactiveResponse = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("needs_input"), continuation: nonblank, ...turn }),
   z.strictObject({ status: z.literal("completed"), result: resultObject }),
 ])
-export type InteractiveResponse = z.infer<typeof interactiveResponse>
+type InteractiveResponse = z.infer<typeof interactiveResponse>
+
+const retryMessages = {
+  in_progress: "Spindle is processing these answers. Retry with the same continuation and answers.",
+  already_answered: "Spindle already accepted different answers for this continuation.",
+  outcome_unknown:
+    "Spindle accepted these answers but could not confirm the outcome. It will not send the answers again.",
+}
+
+export const retryFailure = (code: keyof typeof retryMessages) => ({
+  ok: false as const,
+  code,
+  message: retryMessages[code],
+})
+
+export type InteractiveResult =
+  | { readonly ok: true; readonly response: InteractiveResponse }
+  | ReturnType<typeof failure>
+  | ReturnType<typeof retryFailure>
 
 const answer = z.strictObject({ id: nonblank, answer: nonblank })
 type Answer = z.infer<typeof answer>
@@ -46,6 +65,18 @@ export const decodeQuestion = (outcome: StopToolOutcome | undefined) =>
 export const decodeCompletion = (text: string | undefined) => snapshotObject(parseJson(text))?.input
 
 export const decodeResponse = (response: unknown) => decode(interactiveResponse, response)
+
+const savedSuccess = z.strictObject({ ok: z.literal(true), response: z.unknown() })
+
+export const decodeReceipt = (saved: string): InteractiveResult | undefined => {
+  const value = parseJson(saved)
+  const savedFailure = invocationResult.safeParse(value).data
+  if (savedFailure?.ok === false) {
+    return savedFailure.message === failure(savedFailure.code).message ? savedFailure : undefined
+  }
+  const response = decodeResponse(savedSuccess.safeParse(value).data?.response)
+  return response && { ok: true, response }
+}
 
 export const decodeAnswers = (input: unknown) => decode(answerRequest, input)
 

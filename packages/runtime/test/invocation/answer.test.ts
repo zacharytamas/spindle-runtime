@@ -6,46 +6,22 @@ import { gate, ok, project } from "#conformance/scenarios/harness.ts"
 import type { Setup } from "#conformance/scenarios/harness.ts"
 import { PlatformLive } from "#platform"
 import { answerInteractive } from "#runtime/invocation/answer.ts"
-import { startInteractive } from "#runtime/invocation/interactive.ts"
 import { openSessionStore } from "#runtime/invocation/session-store.ts"
 import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
-import { hostFor, input, interactiveSetup, sessionFile } from "#runtime/test/invocation/interactive-fixture.ts"
+import {
+  answerHistory,
+  begin,
+  hostFor,
+  input,
+  interactiveSetup,
+  sessionFile,
+  upgrade,
+} from "#runtime/test/invocation/interactive-fixture.ts"
 import { raw } from "#runtime/test/store/sealed-fixtures.ts"
 
 type Host = Effect.Success<ReturnType<typeof hostFor>>
 
-const both = [
-  { id: "target", prompt: "Which Node version does CI run?" },
-  { id: "compat", prompt: "Which older versions must still work?" },
-]
-const target = { id: "target", answer: "24" }
-const compat = { id: "compat", answer: "Keep Node 22" }
-const delivered = JSON.stringify({ answers: [target, compat] })
-
-const begin = Effect.fnUntraced(function* (host: Host) {
-  const result = yield* startInteractive(host, input)
-  expect.assert(result.ok && result.response.status === "needs_input")
-  return result.response.continuation
-})
-
-const stored = Effect.fnUntraced(function* (host: Host) {
-  const file = yield* sessionFile(host)
-  expect.assert(file)
-  return yield* raw(file, (sql) =>
-    Effect.all(
-      {
-        roots: sql<{
-          id: string
-          session_id: string | null
-        }>`SELECT id, session_id FROM threads WHERE parent_id IS NULL`,
-        rounds: sql<{ session: string; state: string; response: string | null }>`
-          SELECT session, state, response FROM invocation_rounds ORDER BY rowid`,
-        answers: sql<{ content: string }>`SELECT content FROM messages WHERE role = 'user' ORDER BY seq`,
-      },
-      { concurrency: 1 },
-    ),
-  )
-})
+const { both, target, compat, delivered } = upgrade
 
 const recordLoads = (host: Host, onLoad: Effect.Effect<void> = Effect.void) => {
   let count = 0
@@ -114,7 +90,7 @@ describe("answer an interactive invocation", () => {
       const conflicting = { ...target, answer: "26" }
       expect(yield* answerInteractive(host, { continuation: first, answers: [conflicting, compat] })).toMatchObject({
         ok: false,
-        code: "invalid_input",
+        code: "already_answered",
       })
       const confirm = { id: "target", answer: "  24 \n" }
       expect(yield* answerInteractive(host, { continuation: second, answers: [confirm] })).toStrictEqual({
@@ -139,20 +115,20 @@ describe("answer an interactive invocation", () => {
         confirmed: { role: "user", content: JSON.stringify({ answers: [confirm] }) },
       })
 
-      const { roots, rounds, answers } = yield* stored(host)
+      const { roots, rounds, answers } = yield* answerHistory(host)
       const session = rounds[0]?.session
-      expect({ roots, rounds, answers: answers.map(({ content }) => content) }).toEqual({
+      expect({ roots, rounds, answers }).toEqual({
         roots: [{ id: expect.any(String), session_id: null }],
         rounds: [
-          { session, state: "published", response: expect.any(String) },
-          { session, state: "published", response: expect.any(String) },
+          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number) },
+          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number) },
         ],
         answers: [input.message, delivered, JSON.stringify({ answers: [confirm] })],
       })
 
       expect(yield* answerInteractive(host, { continuation: second, answers: [target] })).toMatchObject({
         ok: false,
-        code: "invalid_input",
+        code: "already_answered",
       })
       expect(provider.requests).toHaveLength(5)
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -188,7 +164,7 @@ describe("answer an interactive invocation", () => {
       }
       expect(loads()).toBe(0)
       expect(provider.requests).toHaveLength(1)
-      expect((yield* stored(plain)).rounds.map(({ state }) => state)).toEqual(["waiting"])
+      expect((yield* answerHistory(plain)).rounds.map(({ state }) => state)).toEqual(["waiting"])
       expect(yield* answerInteractive(host, { continuation: token, answers: [target, compat] })).toMatchObject({
         ok: true,
         response: { status: "completed" },
@@ -227,20 +203,22 @@ describe("answer an interactive invocation", () => {
         (answers) => answerInteractive(host, { continuation: token, answers }),
         { concurrency: "unbounded" },
       )
-      expect(results.filter((result) => result.ok)).toHaveLength(1)
-      expect(results.filter((result) => !result.ok)).toEqual([
-        expect.objectContaining({ code: "invalid_input" }),
-        expect.objectContaining({ code: "invalid_input" }),
-      ])
+      const { answers, rounds } = yield* answerHistory(plain)
+      const normalized = batches.map((batch) =>
+        JSON.stringify({ answers: [target, batch.find(({ id }) => id === "compat")] }),
+      )
+      const [, accepted] = answers
+      const won = results.find((result) => result.ok)
+      expect.assert(won && accepted !== undefined && normalized.includes(accepted))
+      expect(results).toEqual(
+        normalized.map((message) =>
+          message === accepted
+            ? expect.toBeOneOf([won, expect.objectContaining({ code: "in_progress" })])
+            : expect.objectContaining({ code: "already_answered" }),
+        ),
+      )
       expect(provider.requests).toHaveLength(2)
-      const { answers, rounds } = yield* stored(plain)
-      const winner = batches[results.findIndex((result) => result.ok)]
-      expect.assert(winner)
-      const answer = winner.find(({ id }) => id === "compat")
-      expect(answers.map(({ content }) => content)).toEqual([
-        input.message,
-        JSON.stringify({ answers: [target, answer] }),
-      ])
+      expect(answers).toEqual([input.message, accepted])
       expect(rounds.map(({ state }) => state)).toEqual(["published"])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   })
@@ -262,7 +240,7 @@ describe("answer an interactive invocation", () => {
         })
         expect(loads()).toBe(during ? 1 : 0)
         expect(provider.requests).toHaveLength(1)
-        const { rounds, answers } = yield* stored(plain)
+        const { rounds, answers } = yield* answerHistory(plain)
         expect(rounds.map(({ state }) => state)).toEqual(["waiting"])
         expect(answers).toHaveLength(1)
       }
@@ -287,7 +265,7 @@ describe("answer an interactive invocation", () => {
       )
       expect(yield* answerInteractive(host, request)).toMatchObject({ ok: false, code: "failed" })
       expect(provider.requests).toHaveLength(1)
-      expect((yield* stored(host)).rounds.map(({ state }) => state)).toEqual(["waiting"])
+      expect((yield* answerHistory(host)).rounds.map(({ state }) => state)).toEqual(["waiting"])
       yield* raw(file, (sql) => sql.unsafe("DROP TRIGGER no_queue"))
       expect(yield* answerInteractive(host, request)).toMatchObject({ ok: true, response: { status: "completed" } })
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
@@ -332,7 +310,7 @@ describe("answer an interactive invocation", () => {
         })
         expect(loads(), change).toBe(change === "alias" ? 0 : 1)
         expect(provider.requests).toHaveLength(1)
-        expect((yield* stored(plain)).rounds.map(({ state }) => state)).toEqual(["waiting"])
+        expect((yield* answerHistory(plain)).rounds.map(({ state }) => state)).toEqual(["waiting"])
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
   )
@@ -355,9 +333,9 @@ describe("answer an interactive invocation", () => {
         yield* raw(file, (sql) => sql.unsafe(`CREATE TRIGGER fault ${fault}`))
         expect(yield* answerInteractive(host, request), fault).toMatchObject({ ok: false, code: "failed" })
         expect((yield* answerInteractive(host, request)).ok).toBe(false)
-        const { rounds, answers } = yield* stored(host)
+        const { rounds, answers } = yield* answerHistory(host)
         expect(rounds).toMatchObject([{ state: "accepted", response: null }])
-        expect(answers.map(({ content }) => content)).toEqual([input.message, delivered])
+        expect(answers).toEqual([input.message, delivered])
         expect(provider.requests).toHaveLength(2)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -394,11 +372,11 @@ describe("answer an interactive invocation", () => {
           state: "published",
           response: JSON.stringify(failed),
         })
-        expect((yield* stored(host)).rounds, name).toHaveLength(1)
-        expect(yield* answerInteractive(original, request), name).toMatchObject({
-          ok: false,
-          code: "invalid_input",
-        })
+        expect((yield* answerHistory(host)).rounds, name).toHaveLength(1)
+        const bindingChanged = name.startsWith("binding")
+        expect(yield* answerInteractive(original, request), name).toStrictEqual(
+          bindingChanged ? expect.objectContaining({ ok: false, code: "invalid_config" }) : failed,
+        )
         expect(provider.requests, name).toHaveLength(2)
       }
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
