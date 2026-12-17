@@ -235,7 +235,7 @@ describe("answer an interactive invocation", () => {
         }
         expect(yield* answerInteractive(host, { continuation: token, answers: [target, compat] })).toStrictEqual({
           ok: false,
-          code: "invalid_input",
+          code: "expired",
           message: "The round expired.",
         })
         expect(loads()).toBe(during ? 1 : 0)

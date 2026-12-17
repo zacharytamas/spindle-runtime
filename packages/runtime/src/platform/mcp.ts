@@ -10,25 +10,38 @@ import {
 import { Effect, FiberSet, Option, Semaphore } from "effect"
 import { withinMillis } from "#runtime/execution/deadline.ts"
 import { objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
+import type { InteractiveResult } from "#runtime/invocation/interactive-result.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { runDescribeWorker, runInvokeWorker } from "#runtime/platform/invocation-host.ts"
+import { interactiveTools } from "#runtime/platform/mcp-interactive.ts"
+import type { Sessions } from "#runtime/platform/mcp-interactive.ts"
 import type { Routes } from "#runtime/providers/routes.ts"
+import type { JsonObject } from "#runtime/store/json.ts"
 
 interface Options {
   readonly tools: ReadonlyMap<string, ToolRegistration>
   readonly routes: Routes
   readonly workspace: WorkspaceBinding
   readonly version: string
+  readonly sessions?: Sessions
   readonly timeoutMs: number
 }
 
 // Share a process limit across concurrent lists and calls. Waiting for a slot counts against the request.
 const workerLimit = 4
 
-const reply = (result: InvocationResult) => {
+type Call = (payload: JsonObject, deadline: bigint) => Effect.Effect<InvocationResult | InteractiveResult>
+
+const reply = (result: InvocationResult | InteractiveResult) => {
+  if (result.ok && "response" in result) {
+    return {
+      structuredContent: result.response,
+      content: [{ type: "text" as const, text: JSON.stringify(result.response) }],
+    }
+  }
   const text = result.ok ? result.text : `${result.code}: ${result.message}`
   return { content: [{ type: "text" as const, text }], ...(!result.ok && { isError: true }) }
 }
@@ -63,8 +76,10 @@ const connect = (server: Server) =>
     yield* Effect.promise(() => closed.promise)
   })
 
-export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }: Options) =>
+export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version, sessions }: Options) =>
   Effect.gen(function* () {
+    const routeEntries = [...routes]
+    const interactive = yield* interactiveTools(tools, sessions, workspace, routeEntries)
     const server = new Server({ name: "spindle", version }, { capabilities: { tools: {} } })
     let ready = false
     server.setNotificationHandler(InitializedNotificationSchema, () => {
@@ -76,7 +91,6 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
       }
     }
     const slots = yield* Semaphore.make(workerLimit)
-    const routeEntries = [...routes]
     // Close the SDK connection before the fiber set. The SDK aborts each request, then the
     // scope waits for every worker to be reaped, even if the client has stopped reading.
     const run = yield* FiberSet.makeRuntimePromise()
@@ -104,35 +118,37 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version }:
             `Cannot publish tool. Run spindle tools describe ${alias} for details.`,
           )
         }
-        return item
+        return interactive ? interactive.describe(item) : item
       })
+      if (interactive) {
+        descriptions.push(interactive.answer)
+      }
       return { tools: descriptions.toSorted((a, b) => (a.name < b.name ? -1 : 1)) }
     })
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
-      checkReady()
-      const tool = tools.get(params.name)
+    const resolveCall = (alias: string): Call => {
+      const tool = tools.get(alias)
+      if (interactive && (alias === interactive.answer.name || tool?.completion === "interactive")) {
+        return (payload, deadline) => interactive.call(alias, payload, deadline)
+      }
       if (!tool) {
         throw new McpError(ErrorCode.InvalidParams, "Unknown tool. List tools to see registered names.")
       }
+      return (payload, deadline) => runInvokeWorker({ alias, tool, workspace, payload, routes: routeEntries }, deadline)
+    }
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+      checkReady()
+      const call = resolveCall(params.name)
       const result = await run(
         withinMillis(timeoutMs, (deadline) => {
           const snapshot = snapshotObject(params.arguments ?? {})
           if (!snapshot) {
             return Effect.succeed(failure("invalid_input", objectInputError))
           }
-          return slots.withPermits(1)(
-            runInvokeWorker(
-              { alias: params.name, tool, workspace, payload: snapshot.input, routes: routeEntries },
-              deadline,
-            ),
-          )
+          return slots.withPermits(1)(call(snapshot.input, deadline))
         }),
         { signal },
       )
-      if (Option.isNone(result)) {
-        return reply(failure("timeout"))
-      }
-      return reply(result.value)
+      return reply(Option.getOrElse(result, () => failure("timeout")))
     })
     yield* connect(server)
   }).pipe(Effect.scoped)

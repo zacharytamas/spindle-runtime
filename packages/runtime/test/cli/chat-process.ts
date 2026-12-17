@@ -24,7 +24,7 @@ export interface Session extends Pick<Child, "pid" | "exit" | "signal"> {
   readonly end: Effect.Effect<void>
 }
 
-const launch = (gate: string, words: readonly string[], env: Record<string, string> = {}) =>
+export const launch = (gate: string, words: readonly string[], env: Record<string, string> = {}) =>
   Effect.gen(function* () {
     const keys = yield* Queue.unbounded<Uint8Array, Cause.Done>()
     const output = { out: "", err: "" }
