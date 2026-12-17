@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "spindle-docs-www",
+  "compatibility_date": "2026-12-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "www.spindle.tools", "custom_domain": true }],
+  "assets": { "directory": "./redirect" },
+}

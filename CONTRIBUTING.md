@@ -2,6 +2,8 @@
 
 Run `pnpm install --frozen-lockfile` and `pnpm check` from the repository root. For runtime changes, also run `bun --bun run check`.
 
+For site builds, Cloudflare setup and rollback, see [Deploy the Spindle docs](packages/web/README.md).
+
 ## Describe a release
 
 Run `pnpm changeset` when a change affects users of the CLI or library. Select `spindle-runtime`, choose a version bump, and describe what users can do after the change. Include migration steps for breaking changes. Commit the generated Markdown file with the change.

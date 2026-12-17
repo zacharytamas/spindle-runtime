@@ -12,6 +12,8 @@
     "preview": "astro preview",
     "verify": "node ./scripts/verify-site.mjs",
     "verify:examples": "node ./scripts/verify-examples.mjs",
+    "verify:deploy": "wrangler deploy --dry-run --env '' && wrangler deploy --dry-run --env production && wrangler deploy --dry-run --config wrangler.www.jsonc",
+    "smoke": "node ./scripts/smoke.mjs",
     "benchmark": "node ./scripts/benchmark-runtime.mjs"
   },
   "dependencies": {
@@ -19,6 +21,7 @@
     "astro": "7.5.2"
   },
   "devDependencies": {
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "wrangler": "4.173.1"
   }
 }
