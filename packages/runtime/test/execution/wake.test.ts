@@ -16,6 +16,7 @@ import { query, setupWithPrefix, spawn, spindle, storeProbe, threadIn, until } f
 import {
   claimsOf,
   createChild,
+  heldSend,
   invoke,
   rejecting,
   row,
@@ -502,6 +503,36 @@ it.effect("decision 5 a terminated thread inside the subtree still connects its 
     expect(yield* runs.subtreeBusy(id)).toStrictEqual({ running: 1, waiting: 0, held: false })
   }).pipe(Effect.provide(treeSetup().layer)),
 )
+
+it.effect("decision 5 waits for a local sibling but leaves a remote sibling to its owner", () => {
+  const held = heldSend()
+  const { layer } = treeSetup({ byModel: { watcher: { responses: [held.reply] } } })
+  return Effect.gen(function* () {
+    const { id } = yield* createThread("assistant")
+    const addressed = yield* seedChild(id)
+    const remote = yield* seedChild(id, "notes")
+    const sql = yield* SqlClient
+    const supervisor = yield* ThreadSupervisor
+    const holder = { id: "other-supervisor", pid: processId }
+    yield* RunStore.use((runs) => runs.acquireHolder(holder))
+    yield* sql`UPDATE threads SET initialized_at=1 WHERE parent_id=${id}`
+    yield* sql`UPDATE threads SET run_state='running',holder_id=${holder.id},flow_id=${claim.flowId} WHERE id=${remote.id}`
+    const waiting = yield* held.during(
+      id,
+      new Set(),
+      Effect.gen(function* () {
+        const wait = yield* Effect.forkScoped(supervisor.awaitQuiet(addressed.id))
+        yield* TestClock.adjust("250 millis")
+        expect(wait.pollUnsafe()).toBeUndefined()
+        return wait
+      }),
+    )
+    yield* TestClock.adjust("250 millis")
+    expect(waiting.pollUnsafe()).toBeDefined()
+    expect(yield* Fiber.join(waiting)).toBe(0)
+    expect(yield* row(remote.id)).toMatchObject({ run_state: "running", holder_id: holder.id })
+  }).pipe(Effect.provide(layer))
+})
 
 it.effect(
   "decision 5 awaitQuiet holds across a pending wake and a remotely held run and releases after both clear",

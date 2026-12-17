@@ -9,8 +9,91 @@ import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
+import { child, need, page } from "#runtime/test/execution/parent-hook-fixtures.ts"
+import { makeLayer, registryOf, spindleDriver } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
+
+for (const write of ["create", "update"] as const) {
+  it.effect(`does not start before_${write}_message after the tool that submitted the write has settled`, () => {
+    const selecting = gate()
+    const release = gate()
+    const seen: unknown[] = []
+    let pause = false
+    let submitted: Promise<string> | undefined
+    const trace =
+      write === "create"
+        ? defineHook({
+            id: "trace",
+            hook: "before_create_message",
+            execute: async (_state, message) => {
+              if (message.role === "user") {
+                seen.push(message.content)
+              }
+              return message
+            },
+          })
+        : defineHook({
+            id: "trace",
+            hook: "before_update_message",
+            execute: async (_state, _id, patch) => {
+              seen.push(patch.content)
+              return patch
+            },
+          })
+    const submit = defineTool({
+      description: "Submit a message without waiting for it",
+      execute: async (state) => {
+        if (write === "create") {
+          pause = true
+          submitted = attempt(() => state.injectMessage({ role: "user", content: "late" }))
+        } else {
+          const message = await state.injectMessage({ role: "user", content: "original" })
+          await state.updateMessage(message.id, { content: "go" })
+          pause = true
+          submitted = attempt(() => state.updateMessage(message.id, { content: "late" }))
+        }
+        await selecting.opened
+        return ok("done")
+      },
+    })
+    const stores = Layer.effect(
+      ThreadStore,
+      ThreadStore.use((store) =>
+        Effect.succeed({
+          ...store,
+          getEnv: (...args: Parameters<typeof store.getEnv>) =>
+            Effect.gen(function* () {
+              const value = yield* store.getEnv(...args)
+              if (pause && args[1] === "ENABLED") {
+                pause = false
+                selecting.release()
+                yield* Effect.promise(() => release.opened)
+              }
+              return value
+            }),
+        }),
+      ),
+    ).pipe(Layer.provideMerge(inMemory))
+    const runtime = makeLayer(
+      {
+        provider: new ScriptedProvider([{ toolCalls: [{ id: "1", name: "submit", arguments: {} }] }, { text: "done" }]),
+        tools: { submit },
+        hooks: [trace],
+        agents: [child("worker", [need("trace")])],
+        side: { stopOnResponse: true, subagents: [{ agent: "worker", optional: "ENABLED" }] },
+        prompts: [page("worker")],
+      },
+      { stores, instanceEnv: { ENABLED: "yes" } },
+    )
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      expect((yield* sendMessage(id, "go")).outcome?.reason).toBe("stop_on_response")
+      release.release()
+      expect(yield* Effect.promise(async () => submitted)).toMatch(/^(?:FlowEnded|HandleExpired)$/u)
+      expect(seen).toStrictEqual(["go"])
+    }).pipe(Effect.ensuring(Effect.sync(release.release)), Effect.provide(runtime))
+  })
+}
 
 it.effect("refuses a write submitted by a hook before its timeout that reaches SQLite after settlement", () => {
   const entered = gate()

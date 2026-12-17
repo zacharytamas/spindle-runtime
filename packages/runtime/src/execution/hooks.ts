@@ -23,7 +23,7 @@ import type { Loaded, PromptSideValue } from "#runtime/execution/turn.ts"
 import type { Definition } from "#runtime/registry/definition.ts"
 import { parseJson, toJson } from "#runtime/store/json.ts"
 import type { JsonValue } from "#runtime/store/json.ts"
-import type { Chain } from "#runtime/store/model.ts"
+import type { Chain, WriteOrigin } from "#runtime/store/model.ts"
 import { isAttachmentRef } from "#runtime/store/schema.ts"
 import { everyIndex } from "#runtime/untrusted.ts"
 
@@ -66,6 +66,7 @@ type Prefix<K> = K extends "before_update_message"
     : []
 
 const INVALID = Symbol("invalid")
+const EXPIRED = Symbol("expired")
 
 interface Transform<V> {
   readonly where: string
@@ -432,11 +433,15 @@ const invoke = Effect.fnUntraced(function* (
   args: (state: ThreadState) => readonly unknown[],
   timeout: Duration.Duration,
   progress: Progress | undefined,
+  origin: WriteOrigin | undefined,
 ) {
   if (scope.enter) {
     yield* scope.enter
   }
   const execute = () => {
+    if (origin?.kind === "handle" && origin.expired()) {
+      return EXPIRED
+    }
     if (progress) {
       progress.invoked++
     }
@@ -463,6 +468,7 @@ const invoke = Effect.fnUntraced(function* (
 })
 
 interface HookOptions<V> {
+  origin?: WriteOrigin
   cleanup?: boolean
   copyInitial?: (value: V) => V
   depth?: number
@@ -517,6 +523,17 @@ export const selectPosition = (scope: HookScope, position: Position, progress?: 
 const warn = (scope: HookScope, text: string) =>
   Effect.logWarning(redactor(scope.execution?.secrets ?? scope.secrets ?? new Set())(text))
 
+const hookCall = Effect.fnUntraced(function* (
+  scope: HookScope,
+  hook: SelectedHook,
+  position: Position,
+  options: Pick<HookOptions<unknown>, "cleanup" | "depth">,
+) {
+  const deadline = scope.deadlineNanos
+  const cleanup = options.cleanup === true && deadline !== undefined && (yield* Clock.monotonicTimeNanos) >= deadline
+  return Object.assign(new Callback(deadline), { cleanup, hook: hook.id, position, depth: (options.depth ?? 0) + 1 })
+})
+
 const pipeline = <V, E = never>(
   scope: HookScope,
   position: Position,
@@ -532,16 +549,7 @@ const pipeline = <V, E = never>(
     const transform = typeof contract === "string" ? undefined : contract
     let current = initial
     for (const hook of hooks) {
-      const cleanup =
-        options.cleanup === true &&
-        scope.deadlineNanos !== undefined &&
-        (yield* Clock.monotonicTimeNanos) >= scope.deadlineNanos
-      const call = Object.assign(new Callback(scope.deadlineNanos), {
-        cleanup,
-        hook: hook.id,
-        position,
-        depth: (options.depth ?? 0) + 1,
-      })
+      const call = yield* hookCall(scope, hook, position, options)
       const value = current
       const returned = yield* invoke(
         scope,
@@ -564,7 +572,12 @@ const pipeline = <V, E = never>(
         },
         timeout,
         options.progress,
+        options.origin,
       )
+      if (returned.value === EXPIRED) {
+        // The store decides whether the expired writer lost its flow or only its handle.
+        return current
+      }
       let { problem } = returned
       if (problem === undefined) {
         if (!transform) {
