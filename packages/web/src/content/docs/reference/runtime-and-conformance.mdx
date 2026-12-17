@@ -32,27 +32,27 @@ Where the specification leaves operational bounds to the runtime, Spindle enforc
 
 | Boundary | Default or cap | Failure or override behavior |
 | --- | --- | --- |
-| Hook call timeout | `30` seconds | Fails hook call and expires `state` (`HookExpired`); override via `--hook-timeout` |
+| Hook call timeout | `30` seconds | Fails hook call and expires `state` (`HookExpired`). Override with `--hook-timeout` |
 | Nested hook writes | Depth `8` | Rejects deeper `injectMessage` chains with `NestedWriteTooDeep` |
-| Endpoint request body | `16` MiB | Returns HTTP `413 body_too_large`; override via `--max-body` |
-| Endpoint deadline | `30` seconds | Returns `408 body_timeout` or `504 endpoint_timeout`; override via `--endpoint-timeout` |
+| Endpoint request body | `16` MiB | Returns HTTP `413 body_too_large`. Override with `--max-body` |
+| Endpoint deadline | `30` seconds | Returns `408 body_timeout` or `504 endpoint_timeout`. Override with `--endpoint-timeout` |
 | KV and JSON nesting | `1,000` levels | Rejects deeper containers, non-JSON types, and lone surrogates (`ValueNotJson`, `KeyNotWellFormed`) |
 | Virtual file storage | `1` MiB chunks, `256` MiB max write | Rejects writes above `256` MiB before taking the SQLite write lock |
 | Request images | `1` byte to `5` MiB each, `20` MiB total | Out-of-range or older images keep text descriptions inside `recentImageThreshold` (`10`) |
 | Execution turn cap | `1,000` turns | Parks idle as `max_total_turns` when `maxSessionTurns` is unset |
 | Thread tags | `100` tags, `256` code points each | Returns HTTP `400 invalid_body` on create or patch |
-| Secret redaction floor | `8` Unicode code points | Substring replacement skips shorter secrets; direct env prompt parts still block them |
+| Secret redaction floor | `8` Unicode code points | Substring replacement skips shorter secrets, while direct env prompt parts still block them |
 | QuickJS WASM worker | `64` MiB heap | Configurable via `memoryLimitBytes`, `stackLimitBytes`, and `timeoutMs` in `runCode` |
 
 ## Spec and package divergences
 
 When the specification prose disagrees with TypeScript declarations in `@standardagents/spec`, Spindle follows the specification text for behavior, follows the package types for signatures, and logs the rule in `packages/conformance/DIVERGENCES.md`.
 
-- **Always-present message columns**: `Message` in `@standardagents/spec` marks several fields optional, whereas Spindle always returns explicit values (`null`, `false`, `0`, or `{}`) matching the spec schema.
-- **Draft user hooks rejected**: `defineHook` types allow `user_client_attached`, `user_client_detached`, and `user_value_changed`, but `spindle validate` reports `hook_type_invalid` because Users is Draft in `0.2.0`.
-- **Spaces in model names rejected**: `defineModel` checks non-empty strings, while `spindle validate` rejects whitespace with `model_name_invalid`.
-- **`invokeTool` returns error results**: When a tool invokes an unlisted target outside `uses`, Spindle returns `{ status: "error" }` per the spec text instead of throwing as described in the package JSDoc.
-- **Full history preservation**: `prompt.historyLimit` is ignored so execution hooks (`filter_messages`) and provider requests retain complete thread history.
+- Always-present message columns. `Message` in `@standardagents/spec` marks several fields optional, whereas Spindle always returns explicit values (`null`, `false`, `0`, or `{}`) matching the spec schema.
+- Draft user hooks rejected. `defineHook` types allow `user_client_attached`, `user_client_detached`, and `user_value_changed`, but `spindle validate` reports `hook_type_invalid` because Users is Draft in `0.2.0`.
+- Spaces in model names rejected. `defineModel` checks non-empty strings, while `spindle validate` rejects whitespace with `model_name_invalid`.
+- `invokeTool` returns error results. When a tool invokes an unlisted target outside `uses`, Spindle returns `{ status: "error" }` per the spec text instead of throwing as described in the package JSDoc.
+- Full history preservation. `prompt.historyLimit` is ignored so execution hooks (`filter_messages`) and provider requests retain complete thread history.
 
 ## Run verification locally
 

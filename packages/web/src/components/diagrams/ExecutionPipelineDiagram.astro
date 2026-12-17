@@ -70,3 +70,22 @@
     Each step runs under a single active flow lock so crash recovery closes unfinished tool calls without re-running them.
   </text>
 </svg>
+
+<dl>
+  <div>
+    <dt>1. Drain and assemble</dt>
+    <dd>Commit queued input, assemble the prompt and apply hooks and history filters.</dd>
+  </div>
+  <div>
+    <dt>2. Call the provider</dt>
+    <dd>Redact secrets and pair tool calls with results before dispatch. Apply retries and fallbacks as configured.</dd>
+  </div>
+  <div>
+    <dt>3. Record the reply and run tools</dt>
+    <dd>Persist the response, record model usage and execute tool calls with their hooks.</dd>
+  </div>
+  <div>
+    <dt>4. Commit and check stop rules</dt>
+    <dd>Write tool results in a SQLite transaction, then yield or start the next step.</dd>
+  </div>
+</dl>

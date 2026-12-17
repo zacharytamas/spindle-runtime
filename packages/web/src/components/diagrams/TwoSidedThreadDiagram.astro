@@ -55,3 +55,22 @@
     and never sees the opposite side's tool calls or tool results.
   </text>
 </svg>
+
+<dl>
+  <div>
+    <dt>Side A</dt>
+    <dd>A prompt or handler runs steps until a stop rule applies. Its messages are stored as assistant messages.</dd>
+  </div>
+  <div>
+    <dt>Shared thread</dt>
+    <dd>The two sides share history, queued messages, key-value state, files and environment values.</dd>
+  </div>
+  <div>
+    <dt>Side B</dt>
+    <dd>A human, prompt or handler takes the other turn. Its messages are stored as user messages.</dd>
+  </div>
+  <div>
+    <dt>Each prompt’s view</dt>
+    <dd>Each prompt sees itself as the assistant and its peer as the user. The peer’s tool calls and results stay hidden.</dd>
+  </div>
+</dl>

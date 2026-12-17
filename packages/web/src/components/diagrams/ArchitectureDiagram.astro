@@ -71,3 +71,18 @@
   <text x="578" y="214" font-size="13" font-weight="700" fill="var(--sp-ink)">HTTP and WebSocket</text>
   <text x="578" y="234" font-size="11.5" fill="var(--sp-ink-muted)">spindle serve --db</text>
 </svg>
+
+<dl>
+  <div>
+    <dt>1. Agent project</dt>
+    <dd>Define agents, prompts, models, tools, hooks and handlers in TypeScript under <code>agents/</code>.</dd>
+  </div>
+  <div>
+    <dt>2. Spindle runtime</dt>
+    <dd>Spindle validates definitions, generates types and runs the agent loop. SQLite stores threads and files. QuickJS isolates <code>runCode</code> scripts.</dd>
+  </div>
+  <div>
+    <dt>3. Interfaces</dt>
+    <dd>Run the CLI, expose tools over MCP or serve threads over HTTP and WebSocket.</dd>
+  </div>
+</dl>

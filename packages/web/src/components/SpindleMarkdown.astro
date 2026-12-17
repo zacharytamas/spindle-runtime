@@ -1,0 +1,82 @@
+---
+import MarkdownContent from "@astrojs/starlight/components/MarkdownContent.astro"
+---
+
+<MarkdownContent><slot /></MarkdownContent>
+
+<script>
+  // Keep the native table as the fallback for complex headers and non-scripted clients.
+  for (const table of document.querySelectorAll<HTMLTableElement>(".sl-markdown-content table")) {
+    const head = table.tHead
+    if (!head || head.rows.length !== 1) {
+      continue
+    }
+    const labels = Array.from(head.rows[0].cells, (cell) => cell.textContent.trim())
+    const rows = [...table.tBodies].flatMap((body) => [...body.rows])
+    if (labels.length < 2 || rows.some((row) => row.cells.length !== labels.length)) {
+      continue
+    }
+    for (const row of rows) {
+      for (const cell of row.cells) {
+        cell.dataset.label = labels[cell.cellIndex]
+      }
+    }
+    table.classList.add("sp-stack")
+  }
+</script>
+
+<style is:global>
+  .sl-markdown-content table.sp-stack {
+    container-type: inline-size;
+  }
+
+  @container (max-width: 33rem) {
+    .sp-stack thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .sp-stack tbody,
+    .sp-stack tbody tr,
+    .sl-markdown-content .sp-stack tbody td {
+      display: block;
+    }
+
+    .sp-stack tbody tr {
+      border: 1px solid var(--sp-border);
+      border-radius: 0.625rem;
+      overflow: hidden;
+    }
+
+    .sp-stack tbody tr + tr {
+      margin-block-start: 1rem;
+    }
+
+    .sl-markdown-content .sp-stack tbody td {
+      margin: 0;
+      padding: 0.5rem 0.75rem;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .sp-stack td:first-child {
+      background: var(--sp-surface-alt);
+      font-weight: 600;
+    }
+
+    .sp-stack td:empty::after {
+      content: "—";
+    }
+
+    .sp-stack td::before {
+      content: attr(data-label) / "";
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--sp-ink-muted);
+    }
+  }
+</style>

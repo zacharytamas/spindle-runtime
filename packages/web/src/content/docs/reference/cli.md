@@ -22,7 +22,7 @@ Any file-backed `--db <path>` (other than `:memory:`) requires exactly one of `S
 | `--dir` | | `"."` | `run`, `send`, `chat` | Project directory containing `agents/` |
 | `--db` | | `":memory:"` (`run`/`chat`), required (`send`) | `run`, `send`, `chat` | SQLite database path |
 | `--script` | | None | `run`, `send`, `chat` | JSON script supplying deterministic responses |
-| `--trace` | | `false` | `run`, `send`, `chat` | Print execution phase traces to stderr |
+| `--trace` | | `false` | `run`, `send`, `chat` | Print execution phase traces to stdout |
 | `--dump-requests` | | `false` | `run`, `send`, `chat` | Print redacted JSON provider requests |
 | `--load-timeout` | | `30` | `run`, `send`, `chat`, `validate`, `serve` | Seconds per definition module loader |
 | `--tool-timeout` | | Unlimited | `run`, `send`, `chat` | Repeatable: `SECONDS` or `NAME=SECONDS` |

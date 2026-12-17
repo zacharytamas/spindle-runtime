@@ -1,0 +1,81 @@
+---
+title: Portability and exit checklist
+description: Practical exit checklist distinguishing portable Standard Agent definitions from Spindle-specific imports, routing, types, HTTP APIs, SQLite state, and what interoperability is tested.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import { LEDGER, SPEC_PACKAGE_VERSION, SPEC_VERSION } from "#web/facts.ts"
+
+Standard Agent Specification {SPEC_VERSION} separates your agent definitions from the runtime that executes them. Any real deployment still touches provider wiring, operator routing, HTTP clients, and stored SQLite state.
+
+Use this breakdown to see what transfers directly, what needs replacement if you move off Spindle, and what interoperability CI verifies.
+
+## Portability by layer
+
+### Portable as-is
+
+- Domain logic and Zod schemas (`lib/` and shared workspace packages). Plain TypeScript and `zod` stay untouched regardless of runtime or framework.
+
+### Portable to Standard Agent Specification {SPEC_VERSION}
+
+- Spec definitions (`agents/agents/`, `prompts/`, `tools/`, `hooks/`, `handlers/`, `effects/`, `api/`). These modules import only `@standardagents/spec` and `zod`. Moving to a non-Standard-Agent framework such as Vercel AI SDK or LangGraph requires thin adapters around `execute(state, args)`.
+- Core HTTP and WebSocket thread routes (`/threads`, `/messages`, `/fs`, `/stream`). These routes follow the Spec {SPEC_VERSION} Client API. API key management (`spindle key`), `/admin/*` endpoints, WebSocket tickets, and Spindle error codes remain runtime-specific.
+
+### Inspectable SQLite state
+
+- Conversation tables (`threads`, `messages`, `kv`, `files`, `file_chunks`, and `model_calls` in `--db <file>`). Stored as standard plaintext SQLite tables readable with `sqlite3`. Moving to another database requires a one-time SQL export script mapping columns to your target schema.
+- Runtime operational tables (`queue` and `effects` in `--db <file>`). Drain active runs before cutover, then re-enqueue any pending work or scheduled effects in the target system.
+
+### Spindle-specific runtime code and configuration
+
+- Provider imports (`agents/models/*.ts` importing `openrouter`, `anthropic`, or `openaiCompatible` from `spindle-runtime`). Swap these imports to your target runtime's provider factories or custom `defineProvider` wrappers.
+- Custom endpoint redaction helper (`publicMessages` imported from `spindle-runtime` in `agents/api/`). Replace with the target runtime's redaction helper or your own projection function.
+- Operator routing and tool aliases (`~/.config/spindle/config.toml`, `SPINDLE_CONFIG`, and workspace `agents.toml`). Translate `[providers.*]`, `[[routes]]` gateway URLs, and `[tools.*]` MCP registrations to your target runtime or environment variables.
+- Generated ambient types (`.agents/types.d.ts` from `spindle types`). Delete `.agents/types.d.ts` and regenerate it with the target runtime's typegen, or maintain your own `StandardAgentSpec` declaration.
+- Sealed `thread_env` secrets (encrypted with `SPINDLE_ENCRYPTION_KEY*`). Values are sealed with Spindle's AES-256-GCM envelope bound to thread ID and variable name. Re-provision credentials in the destination runtime instead of copying raw ciphertext rows.
+
+## Practical exit checklist
+
+Work through these steps in order if you migrate off Spindle so active threads and credentials are not dropped.
+
+1. Keep business logic outside `agents/` from day one. Place database queries, domain validators, and external API clients in `lib/` or shared workspace packages, and keep `agents/tools/*.ts` as thin wrappers calling those functions.
+2. Audit `spindle-runtime` imports. Run `git grep "spindle-runtime"` across your repository to list every model provider file (`agents/models/`) and `publicMessages` call that needs a replacement adapter.
+3. Export operator configuration. Copy gateway URLs, API key variable names, and workspace settings out of `~/.config/spindle/config.toml` and `agents.toml` into your target runtime's configuration.
+4. Stop accepting new traffic and drain active threads. Pause upstream callers, wait for running threads in `spindle serve` to settle `idle`, and inspect remaining rows in `queue` and scheduled `effects` before stopping the server.
+5. Take a WAL-consistent SQLite backup before exporting data. Run `sqlite3 -readonly "$db" '.backup export.sqlite'`, then export `threads`, `messages`, `kv`, `files`, `file_chunks` (the stored file bytes), and `model_calls` to your destination store.
+6. Re-provision secrets cleanly. Rotate or re-inject per-thread environment variables in the target system instead of porting encrypted `thread_env` records, and destroy old `SPINDLE_ENCRYPTION_KEY` material once backups expire.
+7. Remove Spindle tooling. Delete `.agents/types.d.ts` and its `tsconfig.json` include entry, remove `spindle-runtime` from `package.json`, remove CI `spindle validate` and `spindle types` steps, and remove MCP server entries in Codex or Claude Code.
+
+## Tested interoperability
+
+### Verified in CI
+
+- Clean-room conformance against Standard Agent Specification <code>{SPEC_VERSION}</code> (<code>{LEDGER.covered}</code> of <code>{LEDGER.testableNonDraft}</code> testable non-draft statements backed by passing tests on Node and Bun).
+- Type compatibility with `@standardagents/spec` <code>{SPEC_PACKAGE_VERSION}</code>, with every discrepancy between spec prose and package types recorded in `packages/conformance/DIVERGENCES.md`.
+- Standalone npm packaging and isolated installation checks via `spindle validate --package` and `scripts/check-package.sh`.
+
+### Not verified in CI
+
+- Cross-runtime execution in other Standard Agent runtimes. Spindle is developed clean-room and does not install or run tests against proprietary or third-party Standard Agent runtimes. Verify your project against a second runtime before relying on drop-in portability.
+- Automated database migration out of Spindle SQLite. Spindle ships no built-in exporter to Postgres, LangGraph checkpoints, or another runtime's thread schema. Export rows directly with `sqlite3` or a script against the SQLite tables.
+
+<Aside type="note" title="Clean-room rule">
+  Spindle implements Standard Agent Specification {SPEC_VERSION} solely from the public specification text and the MIT
+  package `@standardagents/spec`. Where specification prose and package types disagree, [Conformance and
+  limits](/reference/runtime-and-conformance/) documents the exact choice Spindle makes.
+</Aside>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Adopt in an existing app"
+    description="See how to isolate one Spindle agent in a pnpm workspace so rollback is a single directory removal."
+    href="/guides/incremental-adoption/"
+  />
+  <LinkCard
+    title="Packaging and distribution"
+    description="How standardagent npm packages and spindle validate --package enforce package boundaries."
+    href="/concepts/packaging/"
+  />
+</CardGrid>

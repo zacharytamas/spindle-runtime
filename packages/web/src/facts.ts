@@ -12,7 +12,9 @@ interface SpecLock {
 
 interface PackageManifest {
   readonly version?: string
+  readonly license?: string
   readonly engines?: { readonly node?: string }
+  readonly dependencies?: Readonly<Record<string, string>>
   readonly devDependencies?: Readonly<Record<string, string>>
 }
 
@@ -43,10 +45,20 @@ const ledger = readJson<Record<string, LedgerEntry>>("packages/conformance/ledge
 export const SPEC_VERSION = specLock.path.replace(/^content\//u, "")
 export const SPEC_COMMIT = specLock.commit
 export const SPEC_REPO_URL = "https://standardagentspec.org/"
+export const SPEC_PACKAGE_VERSION = (runtimeManifest.dependencies?.["@standardagents/spec"] ?? "0.45.13").replace(
+  /^[\^~]/u,
+  "",
+)
 
 export const RUNTIME_VERSION = runtimeManifest.version ?? "0.2.0"
+export const LICENSE_NAME = runtimeManifest.license ?? "MIT"
 export const NODE_MIN = (runtimeManifest.engines?.node ?? ">=22.19.0").replace(/^>=\s*/u, "")
 export const BUN_TESTED = (rootManifest.devDependencies?.["@types/bun"] ?? "1.4.5").replace(/^[\^~]/u, "")
+
+export const REPO_URL = "https://github.com/zacharytamas/spindle-runtime"
+export const RELEASES_URL = `${REPO_URL}/releases`
+export const CHANGELOG_URL = `${REPO_URL}/blob/main/packages/runtime/CHANGELOG.md`
+export const ISSUES_URL = `${REPO_URL}/issues`
 
 const counts = { covered: 0, partial: 0, deferred: 0, notTestable: 0, planned: 0 }
 for (const entry of Object.values(ledger)) {

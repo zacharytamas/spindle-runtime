@@ -1,0 +1,215 @@
+---
+title: Troubleshooting and dev loop
+description: Diagnose real Spindle validation, type generation, SQLite key, provider, and tool errors with exact CLI outputs, --trace walkthroughs, and server restart steps.
+---
+
+import { Aside, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components"
+
+Match common `spindle` CLI error messages to their fixes, read `--trace` step output, and follow the local edit-and-restart loop.
+
+## Validation and type generation failures
+
+### Missing model or tool reference (`spindle validate`)
+
+If a prompt references a model or tool name that does not exist in `agents/`, `spindle validate .` exits `1` and names the file and property path.
+
+```text
+prompt_model_undefined error agents/prompts/demo.ts:model model missing_model is not defined
+prompt_tool_undefined error agents/prompts/demo.ts:tools[0] tool missing_tool is not defined
+agents 1, prompts 2, tools 1, models 1, hooks 0, handlers 0, effects 0
+2 errors, 0 warnings
+```
+
+Run `spindle validate . --list` to print every registered `QUALIFIED NAME` and visibility (`global`, `entry`, `internal`). Agents, prompts, and models register by their `name` property (hooks by `id`), while tools, handlers, and effects register by filename or export key in a package.
+
+### Missing or stale `.agents/types.d.ts` (`spindle types --check`)
+
+Running `spindle types . --check` before generating ambient declarations, or after adding or renaming a definition, exits `1`.
+
+```text
+spindle: /path/to/project/.agents/types.d.ts does not exist. Run spindle types to generate it.
+```
+
+If `.agents/types.d.ts` exists but is not matched by `tsconfig.json`, `spindle types` reports the missing include.
+
+```text
+spindle: /path/to/project/tsconfig.json does not include /path/to/project/.agents/types.d.ts. Add it to the config's "include" or "files".
+```
+
+Run `spindle types .` and confirm that `"include"` in `tsconfig.json` contains `".agents/types.d.ts"` alongside `"agents/**/*.ts"`.
+
+## Encryption key and SQLite database errors
+
+### Missing or conflicting encryption key with `--db`
+
+Passing `--db <file>` without a key, or with both `SPINDLE_ENCRYPTION_KEY` and `SPINDLE_ENCRYPTION_KEY_FILE` set, exits `1`.
+
+```text
+spindle: the encryption key cannot be used: set SPINDLE_ENCRYPTION_KEY or SPINDLE_ENCRYPTION_KEY_FILE, not both
+```
+
+Set one of the two variables to a 32-byte canonical padded base64 key. For a new local test database, generate a key file like this.
+
+```sh
+unset SPINDLE_ENCRYPTION_KEY
+export SPINDLE_ENCRYPTION_KEY_FILE="$PWD/.local-spindle-key"
+(umask 077 && openssl rand -base64 32 > "$SPINDLE_ENCRYPTION_KEY_FILE")
+```
+
+Never overwrite the key for an existing durable database. Losing the original key makes `thread_env` records unreadable.
+
+### Database refused while `spindle serve` is running
+
+While `spindle serve --db <file>` is running, it holds an exclusive `server_lease`. CLI commands that write to the same database (`run`, `send`, `chat`, `recover`, or a second `serve`) refuse to open it.
+
+Send messages through `spindle serve`'s HTTP API while the server is running, or stop `spindle serve` cleanly before running CLI writers or `spindle recover`. See [Operate Spindle in production](/guides/operations/) for lost-execution recovery and `--force`.
+
+## Provider configuration and upstream errors
+
+### Missing provider API key
+
+Starting a live run without `--script` when the model's required credential environment variable is unset fails before consuming your message.
+
+```text
+spindle: failed (fatal_error) after 0 steps, thread 22828747-d650-4f95-85f4-f015ef9c2510
+spindle: Your message is still queued and the next run of this thread will deliver it.
+spindle: The provider of model default needs OPENROUTER_API_KEY, which has no value
+```
+
+Run `spindle validate . --routes` to inspect which provider, origin URL, connection, and credential status each model resolves to without making network calls.
+
+```text
+Provider configuration (connectivity not tested)
+KIND    DEFINITION  PROVIDER    MODEL                CONNECTION  ORIGIN                 CREDENTIALS
+direct  default     openrouter  openai/gpt-4.1-mini  -           https://openrouter.ai  missing
+agents 1, prompts 1, tools 1, models 1, hooks 0, handlers 0, effects 0
+0 errors, 0 warnings
+```
+
+Export the missing environment variable (or route the model to a configured connection in `~/.config/spindle/config.toml`), then re-run `spindle validate . --routes` until `CREDENTIALS` shows `present` (or `not required` for keyless local OpenAI-compatible servers).
+
+### Upstream rate limit or retry exhaustion (HTTP 429 or 5xx)
+
+When retries and any declared `fallbacks` exhaust on an upstream error such as HTTP `429`, Spindle settles the thread as failed.
+
+```text
+spindle: failed (step_error) after 0 steps, thread 6ed719a4-1a5e-41d8-bce2-ba7014f2f08d
+spindle: Rate limit exceeded
+```
+
+Define a fallback model in `agents/models/` and list it in `fallbacks: ["backup_model"]` on your primary `defineModel`, or route traffic through another gateway in `~/.config/spindle/config.toml`.
+
+## Tool validation, runtime exceptions, and timeouts
+
+Unlike fatal provider errors, tool failures do not crash the run. Spindle records `{ status: "error" }` as the tool result and hands control back to the model so it can correct its arguments or choose another path.
+
+### Zod argument validation mismatch
+
+```text
+[tool call] save_note {"key":"status"}
+[tool result] save_note error: The arguments for save_note do not match its schema. value: Invalid input: expected string, received undefined
+Recovered after invalid args.
+```
+
+Add `.describe(...)` hints on each Zod field in `args`, and keep optional parameters `.optional()` rather than nullable unless the model should pass `null`.
+
+### Uncaught exception thrown inside `execute`
+
+```text
+[tool call] save_note {"key":"status","value":"ready"}
+[tool result] save_note error: Tool save_note threw: upstream db unreachable
+```
+
+Catch expected domain errors inside `execute` and return `{ status: "error", result: "..." }` with concise guidance the model can act on, reserving thrown errors for unexpected failures.
+
+### Tool execution timeout (`--tool-timeout`)
+
+```text
+[tool call] save_note {"key":"status","value":"ready"}
+[tool result] save_note error: Tool save_note timed out after 50ms
+```
+
+Set per-tool deadlines such as `--tool-timeout 60 --tool-timeout lookup_order=10` for slow tools, and pass `state.execution?.abortSignal` to `fetch` or subprocess calls so timed-out work stops cleanly instead of lingering in the background.
+
+## Trace execution phases and outgoing payloads
+
+Pass `--trace` to print every phase of every step to stdout (interleaved with `[tool call]`, `[tool result]`, and model replies), while the final summary line (`spindle: idle ...`) prints to stderr.
+
+```sh
+spindle run demo --script scripts/sample.json --trace -m "Save status as ready"
+```
+
+```text
+step 1 drain            message 081bd5bf-73e6-4c58-83e9-ce401c8b03e7
+step 1 assemble         interpolate the system prompt
+step 1 assemble         after_system_message, 0 hooks
+step 1 assemble         snapshot, 1 messages
+step 1 assemble         filter_messages, 0 hooks
+step 1 assemble         transform, 1 provider messages
+step 1 assemble         prefilter_llm_history, 0 hooks
+step 1 assemble         dispatch, 2 messages, 1 tools
+step 1 call             script openai/gpt-4.1-mini attempt 1
+step 1 persist-response 37a46f62-93a4-45b6-a338-a8e1089221be, 1 tool calls
+[tool call] save_note {"key":"status","value":"ready"}
+step 1 tools            save_note call_1
+step 1 persist-results  call_1 success
+[tool result] save_note success: {"saved":"status","value":"ready"}
+step 1 stop             continue
+step 2 drain            none
+...
+step 2 stop             stop_on_response
+```
+
+Add `--dump-requests` to inspect the redacted JSON body sent to the provider, including system prompt text, messages, and tool schemas.
+
+<Aside type="caution" title="Keep diagnostic output private">
+  `--trace` and `--dump-requests` redact classified secrets, but still print user prompts and ordinary tool output.
+  Avoid pasting raw captures into public tickets.
+</Aside>
+
+## Development feedback loop (edit, types, test, restart)
+
+`spindle serve` does not run a file watcher or hot-module reloader. Use this loop while iterating on an agent.
+
+<Steps>
+
+1. Edit files under `agents/` or `lib/`.
+
+2. Regenerate types whenever you add, rename, or remove a definition.
+
+   ```sh
+   spindle validate . --list
+   spindle types .
+   npx tsc --noEmit
+   ```
+
+   If you only edited prompt text or tool implementation bodies without changing definition names or schemas, `spindle types .` is a no-op and you can jump straight to offline testing.
+
+3. Run your deterministic offline loop first.
+
+   ```sh
+   spindle run demo --script scripts/sample.json --trace -m "Save status as ready"
+   ```
+
+   CLI commands load fresh project modules on every invocation, so edits take effect immediately.
+
+4. Restart `spindle serve` or `spindle mcp` after code or `config.toml` changes.
+
+   `spindle serve` loads `agents/` and `~/.config/spindle/config.toml` once at startup. Send `SIGTERM` or `Ctrl-C`, wait for exit `0`, and start `spindle serve` again so new definitions and routes take effect.
+
+</Steps>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="CLI reference"
+    description="All 14 commands, exit codes, duration flags, and --script JSON schema."
+    href="/reference/cli/"
+  />
+  <LinkCard
+    title="Operate Spindle in production"
+    description="Recover stopped executions, rehearse upgrades, and back up SQLite safely."
+    href="/guides/operations/"
+  />
+</CardGrid>

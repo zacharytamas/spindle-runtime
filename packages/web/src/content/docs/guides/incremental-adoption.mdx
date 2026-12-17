@@ -1,0 +1,337 @@
+---
+title: Adopt Spindle in an existing app
+description: Add one Spindle agent to an existing TypeScript monorepo, reuse domain logic and Zod schemas, keep your auth and primary database, call it over HTTP from TypeScript, Python, or Go, and roll back cleanly.
+---
+
+import { Aside, CardGrid, FileTree, LinkCard, Steps, TabItem, Tabs } from "@astrojs/starlight/components"
+import { BUN_TESTED, NODE_MIN } from "#web/facts.ts"
+
+You do not need to rewrite an application or migrate your primary database to try Spindle. Add one small agent package inside your existing workspace, keep your domain code and auth boundary where they live, and run Spindle as a focused sidecar or CLI tool.
+
+## Recommended monorepo layout (`pnpm` workspace)
+
+Keep your web server, end-user authentication, and primary database in your existing app packages. Add a dedicated workspace package (for example `packages/support-agent`) that imports shared domain functions and Zod schemas from your existing libraries.
+
+<FileTree>
+
+- pnpm-workspace.yaml
+- apps/
+  - web/ existing backend, auth, and UI
+- packages/
+  - domain/ existing business logic, DB repositories, and Zod schemas
+    - src/
+      - orders.ts
+  - support-agent/ new isolated Spindle workspace
+    - package.json
+    - tsconfig.json
+    - agents/
+      - agents/
+        - refund_triage.ts
+      - models/
+        - default.ts
+      - prompts/
+        - refund_triage.ts
+      - tools/
+        - lookup_order.ts thin wrapper around @acme/domain
+    - scripts/
+      - approve-order.json deterministic offline CI fixture
+
+</FileTree>
+
+## Replacing a hand-written tool loop
+
+Most TypeScript teams start with a manual loop around a provider SDK. Notice how the domain function (`lookupOrder`) and Zod schema (`OrderIdSchema`) stay identical while Spindle handles the loop, schema validation, state persistence, secret redaction, and crash recovery.
+
+<Tabs>
+  <TabItem label="Before (hand-written loop)">
+
+```ts
+// apps/web/src/agent-loop.ts
+import OpenAI from "openai"
+import { lookupOrder, OrderIdSchema } from "@acme/domain/orders"
+
+export const runSupportLoop = async (userMessage: string) => {
+  const client = new OpenAI()
+  const messages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: "Check the order before answering." },
+    { role: "user", content: userMessage },
+  ]
+
+  for (let step = 0; step < 6; step += 1) {
+    const res = await client.chat.completions.create({
+      model: "gpt-4.1-mini",
+      messages,
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "lookup_order",
+            description: "Read order details by ID",
+            parameters: {
+              type: "object",
+              properties: { orderId: { type: "string" } },
+              required: ["orderId"],
+            },
+          },
+        },
+      ],
+    })
+    const choice = res.choices[0]?.message
+    if (!choice) {
+      throw new Error("Empty model response")
+    }
+    messages.push(choice)
+    if (!choice.tool_calls?.length) {
+      return choice.content ?? ""
+    }
+    for (const call of choice.tool_calls) {
+      if (call.type !== "function") {
+        throw new Error("Expected a function call")
+      }
+      // Manual JSON.parse, manual Zod check, no SQLite durability,
+      // no thread lock, no secret redaction, no offline replay.
+      const parsed = OrderIdSchema.parse(JSON.parse(call.function.arguments))
+      const order = await lookupOrder(parsed.orderId)
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(order) })
+    }
+  }
+  throw new Error("Exceeded step limit")
+}
+```
+
+  </TabItem>
+  <TabItem label="After (Spindle tool reusing @acme/domain)">
+
+```ts
+// packages/support-agent/agents/tools/lookup_order.ts
+import { defineTool } from "@standardagents/spec"
+import { lookupOrder, OrderIdSchema } from "@acme/domain/orders"
+
+export default defineTool({
+  description: "Read order details by ID from the application domain layer.",
+  args: OrderIdSchema,
+  execute: async (_state, { orderId }) => {
+    const order = await lookupOrder(orderId)
+    if (!order) {
+      return { status: "error", result: `Order ${orderId} not found.` }
+    }
+    return { status: "success", result: JSON.stringify(order) }
+  },
+})
+```
+
+Spindle supplies the step loop, Zod validation errors fed back to the model, single-writer SQLite persistence, crash recovery, redaction, `model_calls` cost logging, and offline `--script` replay without duplicating `lookupOrder` or `OrderIdSchema`.
+
+  </TabItem>
+</Tabs>
+
+## Keep ownership of auth and your primary database
+
+Keep Spindle's SQLite database scoped to agent thread state while your application retains ownership of its primary database and authentication layer.
+
+- Primary database ownership stays in your app. Domain tools read from and write to your existing Postgres, MySQL, or internal service APIs through `@acme/domain`. Store only conversation messages, agent scratchpad `kv`, attachments, and `model_calls` in Spindle's SQLite file.
+- End-user auth stays in your backend. Do not issue Spindle owner API keys directly to end-user browsers unless each tenant maps to a distinct `spindle key add` owner key. In most apps, your backend verifies the user session or JWT, checks tenant ownership of the `threadId` in your own database, and forwards authorized calls to `spindle serve` on `127.0.0.1` (or a private network) using a backend-held bearer token.
+- Pass per-thread secrets explicitly. If a tool needs a scoped tenant credential, pass it via thread `env` on creation or `state.setEnv` (sealed in SQLite with AES-256-GCM) rather than embedding tokens inside prompt text.
+
+## Integrate over HTTP from any language
+
+When `spindle serve` runs beside your main application, services written in TypeScript, Python, Go, or any other language call the same plain JSON HTTP API and optional WebSocket stream.
+
+<Tabs syncKey="client-lang">
+  <TabItem label="TypeScript (fetch)">
+
+```ts
+const baseUrl = "http://127.0.0.1:3000"
+const headers = {
+  Authorization: `Bearer ${process.env.SPINDLE_API_KEY}`,
+  "Content-Type": "application/json",
+}
+
+// 1. Create a thread (starts no run yet)
+const response = await fetch(`${baseUrl}/threads`, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ agent_id: "refund_triage", tags: ["ticket:4821"] }),
+})
+if (!response.ok) {
+  throw new Error(`Thread creation failed with HTTP ${response.status}`)
+}
+const created = await response.json()
+
+// 2. Queue a user message (returns 202 with reserved messageId)
+const queued = await fetch(`${baseUrl}/threads/${created.threadId}/messages`, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ role: "user", content: "Check refund eligibility for ORD-1001" }),
+})
+
+if (queued.status !== 202) {
+  throw new Error(`Queueing failed with HTTP ${queued.status}`)
+}
+console.log("Queued", (await queued.json()).messageId, "on thread", created.threadId)
+```
+
+  </TabItem>
+  <TabItem label="Python (httpx)">
+
+```python
+import os
+import httpx
+
+BASE_URL = "http://127.0.0.1:3000"
+HEADERS = {"Authorization": f"Bearer {os.environ['SPINDLE_API_KEY']}"}
+
+with httpx.Client(base_url=BASE_URL, headers=HEADERS, timeout=30.0) as client:
+    created = client.post(
+        "/threads",
+        json={"agent_id": "refund_triage", "tags": ["ticket:4821"]},
+    )
+    created.raise_for_status()
+    thread_id = created.json()["threadId"]
+
+    queued = client.post(
+        f"/threads/{thread_id}/messages",
+        json={"role": "user", "content": "Check refund eligibility for ORD-1001"},
+    )
+    queued.raise_for_status()  # 202 Accepted
+
+    # Acceptance confirms queueing only. Keep the ID for tracking the turn.
+    print("Queued", queued.json()["messageId"], "on thread", thread_id)
+```
+
+  </TabItem>
+  <TabItem label="Go (net/http)">
+
+```go
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+)
+
+func main() {
+	baseURL := "http://127.0.0.1:3000"
+	token := os.Getenv("SPINDLE_API_KEY")
+	client := &http.Client{}
+
+	// 1. Create a thread
+	createBody, _ := json.Marshal(map[string]any{
+		"agent_id": "refund_triage",
+		"tags":     []string{"ticket:4821"},
+	})
+	req, _ := http.NewRequest("POST", baseURL+"/threads", bytes.NewReader(createBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer resp.Body.Close()
+
+	var created struct {
+		ThreadID string `json:"threadId"`
+	}
+	if resp.StatusCode != http.StatusOK {
+		panic(resp.Status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		panic(err)
+	}
+
+	// 2. Queue a user message (202 Accepted)
+	msgBody, _ := json.Marshal(map[string]any{
+		"role":    "user",
+		"content": "Check refund eligibility for ORD-1001",
+	})
+	msgReq, _ := http.NewRequest("POST", baseURL+"/threads/"+created.ThreadID+"/messages", bytes.NewReader(msgBody))
+	msgReq.Header.Set("Authorization", "Bearer "+token)
+	msgReq.Header.Set("Content-Type", "application/json")
+	msgResp, err := client.Do(msgReq)
+	if err != nil {
+		panic(err)
+	}
+	defer msgResp.Body.Close()
+	if msgResp.StatusCode != http.StatusAccepted {
+		panic(msgResp.Status)
+	}
+	fmt.Println("Queued status:", msgResp.StatusCode, "thread:", created.ThreadID)
+}
+```
+
+  </TabItem>
+</Tabs>
+
+## Add offline checks to CI
+
+Validate definitions, ambient types, TypeScript compilation, and offline tool loops in CI without storing model API keys in your CI environment.
+
+<Steps>
+
+1. Add validation and offline test scripts to `packages/support-agent/package.json`.
+
+   ```json
+   {
+     "scripts": {
+       "agent:validate": "spindle validate . --list",
+       "agent:types": "spindle types . --check",
+       "agent:typecheck": "tsc --noEmit",
+       "agent:test:offline": "spindle run refund_triage --script scripts/approve-order.json -m \"Check ORD-1001\""
+     }
+   }
+   ```
+
+2. Run them in CI on every pull request.
+
+   ```sh
+   pnpm --filter @acme/support-agent agent:validate
+   pnpm --filter @acme/support-agent agent:types
+   pnpm --filter @acme/support-agent agent:typecheck
+   pnpm --filter @acme/support-agent agent:test:offline
+   ```
+
+   Remember that `--script` replaces model calls only. Mock or point any external network dependencies in `@acme/domain` at local fixtures during CI runs.
+
+</Steps>
+
+## Supported runtimes, package managers, CI, and language boundaries
+
+| Dimension | Supported today | Notes and boundaries |
+| --- | --- | --- |
+| JavaScript runtimes | Node.js <code>{NODE_MIN}+</code> (tested on `22.19.0` and `24` in CI) and Bun <code>{BUN_TESTED}</code> | Both runtimes pass the full conformance suite. |
+| Package managers | `npm`, `pnpm`, `bun` for installing `spindle-runtime` and workspace deps | `spindle validate --package` shells out to `npm pack` and `npm install --ignore-scripts`, so `npm` must be on `PATH` when validating publishable agent packages. |
+| CI environments | Linux and macOS runners with Node <code>{NODE_MIN}+</code> or Bun <code>{BUN_TESTED}</code> | Offline `--script` tests need no API keys and use in-memory thread storage by default. Project code can still write to disk. |
+| Authoring language (`agents/`) | TypeScript or JavaScript ESM modules | Tools, hooks, handlers, effects, and `agents/api/` run in-process on Node or Bun. |
+| Calling languages | Any language with HTTP, WebSocket, CLI, or MCP support (TS, Python, Go, Rust, browsers) | Call `spindle serve` over HTTP or WebSocket, invoke `spindle invoke <alias> --json`, or connect via `spindle mcp`. |
+
+## Clean rollback and removal
+
+Because your domain functions and Zod schemas remain in `packages/domain/` and your primary data remains in your own database, you can roll back the trial in stages.
+
+1. Stop `spindle serve`, or remove the `spindle mcp` registration from `~/.config/spindle/config.toml`.
+2. Export any thread transcripts or `model_calls` audit rows you want to keep from the SQLite file using `sqlite3`.
+3. Delete `packages/support-agent/` (including `.agents/types.d.ts`), remove its CI steps, and remove `spindle-runtime` from workspace dependencies.
+4. Keep `packages/domain/` and your application backend untouched.
+
+<Aside type="note" title="Planning a larger migration?">
+  See the [Portability and exit checklist](/evaluate/portability-and-exit/) for a full breakdown of what moves cleanly
+  to another Standard Agent runtime versus what is Spindle-specific.
+</Aside>
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Serve threads over HTTP and WebSocket"
+    description="API keys, Bearer auth, WebSocket streaming tickets, and custom agents/api/ routes."
+    href="/guides/http-and-websocket-server/"
+  />
+  <LinkCard
+    title="Troubleshooting and dev loop"
+    description="Real CLI error messages, --trace walkthroughs, and server restart workflows."
+    href="/guides/troubleshooting/"
+  />
+</CardGrid>

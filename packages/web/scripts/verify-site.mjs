@@ -13,7 +13,8 @@ const EMOJI_PATTERN = /\p{Extended_Pictographic}/u
 const BROKEN_RELATIVE_LINK_PATTERN = /(?:\.\.\/(?:design|guides|specs)\/|\]\((?:[^)#\s]+\.mdx?(?:#[^)]*)?)\))/u
 const REDIRECT_META_PATTERN =
   /<meta\s+http-equiv=(?:"refresh"|'refresh')[^>]*\bcontent=(?:"[^"]*url=(?<dq>[^"]+)"|'[^']*url=(?<sq>[^']+)')/iu
-const LEAKED_INTERPOLATION_PATTERN = /\{(?:LEDGER\.|SPEC_|NODE_|BUN_|RUNTIME_)/u
+const LEAKED_INTERPOLATION_PATTERN =
+  /\{(?:LEDGER\.|SPEC_|NODE_|BUN_|RUNTIME_|LICENSE_|REPO_URL|RELEASES_URL|CHANGELOG_URL|ISSUES_URL)/u
 
 const OUTSIDE_CODE_MARKERS = [
   ":::note",
@@ -187,6 +188,19 @@ const checkSidebarCoverage = (failures) => {
   const pagefindPath = path.join(DIST_DIR, "pagefind", "pagefind.js")
   if (!existsSync(pagefindPath)) {
     failures.push(`Missing Pagefind search index at ${pagefindPath}`)
+  }
+
+  const homePath = path.join(DIST_DIR, "index.html")
+  if (existsSync(homePath)) {
+    const homeHtml = readFileSync(homePath, "utf8")
+    const primaryNav = /<nav\b[^>]*\baria-label="Primary"[^>]*>(?<nav>[\s\S]*?)<\/nav>/iu.exec(homeHtml)
+    const primaryNavBody = primaryNav?.groups?.nav ?? ""
+    if (!primaryNavBody.includes('href="/start/getting-started/"') || !primaryNavBody.includes(">Docs<")) {
+      failures.push(`${homePath}: missing Docs link in primary header nav`)
+    }
+    if (!primaryNavBody.includes('href="/evaluate/why-spindle/"') || !primaryNavBody.includes(">Evaluate<")) {
+      failures.push(`${homePath}: missing Evaluate link in primary header nav`)
+    }
   }
 
   return docSlugs.length

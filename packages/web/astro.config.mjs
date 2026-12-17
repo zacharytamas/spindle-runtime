@@ -6,11 +6,12 @@ export default defineConfig({
   site: "https://spindle.tools",
   redirects: {
     "/guides/getting-started": "/start/getting-started/",
+    "/releases": "/evaluate/project-and-releases/",
   },
   integrations: [
     starlight({
       title: "Spindle",
-      description: "Self-hosted runtime for Standard Agent Specification 0.2.0 on Node and Bun.",
+      description: "Self-hosted TypeScript runtime for Standard Agent Specification 0.2.0 on Node and Bun.",
       favicon: "/favicon.svg",
       logo: {
         light: "./src/assets/spindle.svg",
@@ -23,6 +24,8 @@ export default defineConfig({
       },
       customCss: ["./src/styles/spindle.css"],
       components: {
+        MarkdownContent: "./src/components/SpindleMarkdown.astro",
+        Header: "./src/components/SpindleHeader.astro",
         Hero: "./src/components/SpindleHero.astro",
       },
       expressiveCode: {
@@ -48,6 +51,16 @@ export default defineConfig({
           items: [{ slug: "start/introduction" }, { slug: "start/getting-started" }, { slug: "start/project-layout" }],
         },
         {
+          label: "Evaluate Spindle",
+          items: [
+            { slug: "evaluate/why-spindle" },
+            { slug: "evaluate/architecture-and-limits" },
+            { slug: "evaluate/portability-and-exit" },
+            { slug: "evaluate/license-and-data" },
+            { slug: "evaluate/project-and-releases" },
+          ],
+        },
+        {
           label: "Concepts",
           items: [
             { slug: "concepts/standard-agents" },
@@ -69,6 +82,7 @@ export default defineConfig({
         {
           label: "Guides",
           items: [
+            { slug: "guides/incremental-adoption" },
             { slug: "guides/models-and-providers" },
             { slug: "guides/tools-files-and-skills" },
             { slug: "guides/hooks-handlers-and-effects" },
@@ -78,6 +92,8 @@ export default defineConfig({
             { slug: "guides/coding-agents-and-mcp" },
             { slug: "guides/http-and-websocket-server" },
             { slug: "guides/operations" },
+            { slug: "guides/benchmarks" },
+            { slug: "guides/troubleshooting" },
           ],
         },
         {

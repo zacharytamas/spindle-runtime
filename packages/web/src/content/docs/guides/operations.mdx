@@ -9,14 +9,14 @@ This runbook covers pre-flight checks, encryption key stewardship, consistent SQ
 
 ## Before starting
 
-Check every operational invariant before opening a production database:
+Check these operational invariants before opening a production database.
 
-- **Configure exactly one encryption key variable.** Set either `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY` (32 random bytes, canonical padded base64). Keep an offline backup of that key. Changing or losing the key makes existing `thread_env` records unreadable.
-- **Protect the entire database and backups.** Spindle seals `thread_env` and secret classifications with AES-256-GCM, while messages, KV values, and thread files remain plaintext in SQLite. Restrict file permissions (`umask 077`).
-- **Keep the canonical project path stable.** Spindle binds each database to the canonical realpath of the project root on first open. Changing a symlink target to another directory rejects startup.
-- **Run one server per database behind TLS.** Terminate TLS at a reverse proxy configured to forward WebSocket upgrades alongside HTTP.
+- Configure one encryption key variable. Set either `SPINDLE_ENCRYPTION_KEY_FILE` or `SPINDLE_ENCRYPTION_KEY` (32 random bytes, canonical padded base64). Keep an offline backup of that key, because changing or losing the key makes existing `thread_env` records unreadable.
+- Protect the entire database and backups. Spindle seals `thread_env` and secret classifications with AES-256-GCM, while messages, KV values, and thread files remain plaintext in SQLite. Restrict file permissions with `umask 077`.
+- Keep the canonical project path stable. Spindle binds each database to the canonical realpath of the project root on first open. Changing a symlink target to another directory rejects startup.
+- Run one server per database behind TLS. Terminate TLS at a reverse proxy configured to forward WebSocket upgrades alongside HTTP.
 
-Validate definitions and check generated types before starting:
+Validate definitions and check generated types before starting.
 
 ```sh
 spindle --version
@@ -69,7 +69,7 @@ Never copy a live `.sqlite` main file alone, because committed transactions can 
 
 ## Recover a stopped execution
 
-When a server or CLI process stops unexpectedly mid-run, inspect the thread first:
+When a server or CLI process stops unexpectedly mid-run, inspect the thread first.
 
 ```sh
 spindle status "$thread" --db "$db"
@@ -77,7 +77,7 @@ spindle status "$thread" --db "$db"
 
 While `spindle serve` owns the database, it manages recovery automatically and CLI `recover` refuses to run. When the server is stopped, `spindle status` can itself settle a run whose holder process no longer exists.
 
-If the status output still reports an active or lost holder, recover the thread and inspect it again:
+If the status output still reports an active or lost holder, recover the thread and inspect it again.
 
 ```sh
 spindle recover "$thread" --db "$db"
@@ -86,5 +86,5 @@ spindle status "$thread" --db "$db"
 
 A recovered run settles as `failed` with reason `execution_lost` and closes any open tool calls without re-running them. Inspect external tool side effects before queuing another message.
 
-- Pass **`--force`** only after confirming that a holder PID that appears alive is actually frozen or was recycled by the OS. Forcing recovery fences the prior writer.
-- Pass **`--discard-failed <seq>`** only to remove a specific failed queue delivery entry that can no longer run, keeping the rest of the thread intact.
+- Pass `--force` only after confirming that a holder PID that appears alive is actually frozen or was recycled by the OS. Forcing recovery fences the prior writer.
+- Pass `--discard-failed <seq>` only to remove a specific failed queue delivery entry that can no longer run, keeping the rest of the thread intact.

@@ -24,9 +24,9 @@ This quickstart creates a Standard Agent project with `spindle init` and runs it
 Choose how you want to run `spindle`.
 
 <Tabs syncKey="install">
-  <TabItem label="npm (recommended)" icon="npm">
+  <TabItem label="npm" icon="npm">
 
-Install the CLI globally from npm, then verify the installed version.
+For everyday use, we recommend a global npm install. Check the installed version before creating your first project.
 
 ```sh
 npm install -g spindle-runtime
@@ -69,7 +69,7 @@ spindle --version
 
 ## Build and run your first agent
 
-`spindle init demo` creates seven starter files:
+`spindle init demo` creates seven starter files.
 
 <FileTree>
 
@@ -132,11 +132,11 @@ spindle --version
    spindle run demo --script scripts/sample.json --trace --dump-requests -m "Save status as ready"
    ```
 
-   `--trace` prints each step phase (`drain`, `assemble`, `call`, `persist-response`, `tools`, `persist-results`, `session`, `stop`) on stderr. `--dump-requests` prints the assembled JSON request after secret redaction.
+   `--trace` prints each step phase (`drain`, `assemble`, `call`, `persist-response`, `tools`, `persist-results`, `session`, `stop`) to stdout alongside tool calls and replies, while the final run status line prints to stderr. `--dump-requests` prints the assembled JSON request after secret redaction.
 
    <Aside type="caution" title="Treat diagnostic output as sensitive">
      `--trace` and `--dump-requests` print prompt and message text to your terminal. Spindle redacts classified secrets,
-     yet user messages and plaintext tool output remain visible.
+     but user messages and plaintext tool output remain visible.
    </Aside>
 
 </Steps>

@@ -43,3 +43,22 @@
     Relayed ThreadState handles fence both threads and refuse caller secrets in relayed arguments or data writes.
   </text>
 </svg>
+
+<dl>
+  <div>
+    <dt>Parent thread</dt>
+    <dd>The lead agent creates children and sends messages. Each child has its own history and key-value state.</dd>
+  </div>
+  <div>
+    <dt>Researcher</dt>
+    <dd>The parent can pass scoped environment values. The child can notify the parent with <code>stopSession</code>.</dd>
+  </div>
+  <div>
+    <dt>Reviewer</dt>
+    <dd>The parent waits for one reviewer with <code>maxInstances: 1</code>. Spindle checks for wait cycles.</dd>
+  </div>
+  <div>
+    <dt>Immediate child</dt>
+    <dd>This child starts with its parent. Parent hooks and cascading termination connect their lifetimes.</dd>
+  </div>
+</dl>

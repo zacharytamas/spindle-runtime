@@ -1,0 +1,90 @@
+---
+title: Project, maturity, and releases
+description: Maintainership, release history, pre-1.0 compatibility expectations, issue reporting, and links to changelog and conformance data.
+---
+
+import { Aside, CardGrid, LinkCard } from "@astrojs/starlight/components"
+import {
+  BUN_TESTED,
+  CHANGELOG_URL,
+  ISSUES_URL,
+  LEDGER,
+  LICENSE_NAME,
+  NODE_MIN,
+  RELEASES_URL,
+  REPO_URL,
+  RUNTIME_VERSION,
+  SPEC_COMMIT,
+  SPEC_PACKAGE_VERSION,
+  SPEC_VERSION,
+} from "#web/facts.ts"
+
+Spindle is a pre-1.0, {LICENSE_NAME}-licensed open-source project maintained on GitHub and published to npm as `spindle-runtime`.
+
+## Maintainership and repository
+
+| Field | Value |
+| --- | --- |
+| Repository | <a href={REPO_URL}>github.com/zacharytamas/spindle-runtime</a> |
+| Primary maintainer | `zacharytamas` (listed as author in `packages/runtime/package.json`) |
+| License | {LICENSE_NAME} (`LICENSE` in repository root) |
+| Initial commit | `2026-11-25` |
+| CI checks | Lint, Effect diagnostics, requirement checks, docs build and verification, dead-code analysis, and packed tarball checks on Node {NODE_MIN}, plus Vitest conformance tests, ledger verification, and builds across Node {NODE_MIN}, Node 24, and Bun {BUN_TESTED} |
+| Release workflow | Changesets and GitHub Actions (`.github/workflows/release.yml`), verifying the packed `.tgz` artifact with `scripts/check-package.sh` before publishing `spindle-runtime` to npm with provenance |
+
+## Release history
+
+Published tags and changelog entries come from <a href={CHANGELOG_URL}><code>packages/runtime/CHANGELOG.md</code></a> and <a href={RELEASES_URL}>GitHub Releases</a>.
+
+| Version | Date | Summary |
+| --- | --- | --- |
+| `spindle-runtime@0.2.0` | `2026-12-16` | Added `spindle invoke`, `spindle mcp`, `spindle tools list/describe`, structured inputs and workspace `agents.toml` settings, `config.toml` provider routing (`validate --routes`), and `spindle validate --package`. |
+| `spindle-runtime@0.1.1` | `2026-12-15` | Updated `spindle init` next steps to use `npm install` so starter projects work without pnpm. |
+| `spindle-runtime@0.1.0` | `2026-12-14` | Initial npm release of Spindle implementing Standard Agent Specification 0.2.0 on Node and Bun with the `spindle` CLI. |
+
+Browse the full <a href={CHANGELOG_URL}>changelog</a> and <a href={RELEASES_URL}>GitHub Releases</a> for tag commits and upgrade notes.
+
+## Maturity and compatibility
+
+- `spindle-runtime` is at <code>v{RUNTIME_VERSION}</code>, implementing Standard Agent Specification <code>{SPEC_VERSION}</code> (pinned commit <code>{SPEC_COMMIT.slice(0, 12)}</code>) and `@standardagents/spec` <code>{SPEC_PACKAGE_VERSION}</code>.
+- Spindle is pre-1.0 (`0.x`) software, so breaking CLI, configuration, or SQLite schema changes can occur in minor releases. Per `CONTRIBUTING.md`, breaking changes must include migration steps in the Changesets changelog entry, and [Operate Spindle in production](/guides/operations/) documents how to rehearse upgrades against a disposable SQLite backup before touching production state.
+- There is no commercial support contract, paid SLA, or guaranteed response time. Bug reports and questions are handled on a best-effort basis through <a href={ISSUES_URL}>GitHub Issues</a>.
+- There is no status page because Spindle has no hosted service or cloud control plane. Availability depends on your host environment and your chosen model providers.
+
+## Reporting issues, contributing, and security
+
+- Open bug reports and feature requests at <a href={ISSUES_URL}>github.com/zacharytamas/spindle-runtime/issues</a>. Include `spindle --version`, your Node or Bun version, OS, and a minimal offline `--script` reproduction when possible.
+- Before contributing, read <a href={`${REPO_URL}/blob/main/CONTRIBUTING.md`}><code>CONTRIBUTING.md</code></a> and <a href={`${REPO_URL}/blob/main/AGENTS.md`}><code>AGENTS.md</code></a>. Run `pnpm install --frozen-lockfile` and `pnpm check` (plus `bun --bun run check` for runtime changes), and follow the clean-room rule.
+- The repository does not include a `SECURITY.md` file or dedicated security email address. Before disclosing a potential vulnerability publicly, check the repository's Security tab on GitHub for private vulnerability reporting. If private reporting is unavailable, open a minimal issue asking the maintainer for a private channel without posting exploit payloads or secrets.
+
+<Aside type="note" title="Verify claims directly in the repository">
+  Every conformance number on this site is computed at build time from `packages/conformance/ledger.json`, and every
+  runtime benchmark is reproducible locally via `pnpm --filter spindle-web benchmark`.
+</Aside>
+
+## Conformance and issue tracking
+
+- Conformance ledger tracks <code>{LEDGER.covered}</code> of <code>{LEDGER.testableNonDraft}</code> testable non-draft statements (<code>{LEDGER.coveredTestablePercent}%</code>) backed by passing tests on Node and Bun ([Conformance and limits](/reference/runtime-and-conformance/)).
+- Every disagreement between spec prose and `@standardagents/spec` is recorded in <a href={`${REPO_URL}/blob/main/packages/conformance/DIVERGENCES.md`}><code>packages/conformance/DIVERGENCES.md</code></a>.
+- Known low-level edge cases and deferred decisions are tracked in <a href={`${REPO_URL}/blob/main/docs/follow-ups.md`}><code>docs/follow-ups.md</code></a>.
+- Local measurements for startup, validation, offline loops, SQLite overhead, memory, long histories, and concurrency live on [Runtime benchmarks](/guides/benchmarks/).
+
+## Related pages
+
+<CardGrid>
+  <LinkCard
+    title="Conformance and limits"
+    description="Build-time requirement ledger table, enforced caps, and spec divergences."
+    href="/reference/runtime-and-conformance/"
+  />
+  <LinkCard
+    title="Runtime benchmarks"
+    description="Measured runtime numbers, environment specs, and reproducible command."
+    href="/guides/benchmarks/"
+  />
+  <LinkCard
+    title="License and data handling"
+    description="MIT license, where provider and host costs go, outbound network behavior, and SQLite encryption."
+    href="/evaluate/license-and-data/"
+  />
+</CardGrid>

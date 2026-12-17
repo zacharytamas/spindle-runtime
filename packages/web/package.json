@@ -11,7 +11,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "verify": "node ./scripts/verify-site.mjs",
-    "verify:examples": "node ./scripts/verify-examples.mjs"
+    "verify:examples": "node ./scripts/verify-examples.mjs",
+    "benchmark": "node ./scripts/benchmark-runtime.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.3",

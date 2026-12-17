@@ -168,11 +168,31 @@ const verifyHeroMatchesInit = (failures) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "spindle-web-hero-"))
   try {
     runCli(["init", "demo"], { cwd: tempRoot })
+    const demoDir = path.join(tempRoot, "demo")
     const templateFiles = ["agents/agents/demo.ts", "agents/prompts/demo.ts", "agents/tools/save_note.ts"]
     for (const relFile of templateFiles) {
-      const expected = readFileSync(path.join(tempRoot, "demo", relFile), "utf8").trim()
+      const expected = readFileSync(path.join(demoDir, relFile), "utf8").trim()
       if (!heroSource.includes(expected)) {
         failures.push(`${HERO_PATH}: does not match current \`spindle init demo\` output for ${relFile}`)
+      }
+    }
+
+    const demoNm = path.join(demoDir, "node_modules")
+    mkdirSync(demoNm, { recursive: true })
+    symlinkSync(
+      path.join(REPO_ROOT, "packages", "runtime", "node_modules", "@standardagents"),
+      path.join(demoNm, "@standardagents"),
+      "dir",
+    )
+    symlinkSync(path.join(REPO_ROOT, "packages", "runtime", "node_modules", "zod"), path.join(demoNm, "zod"), "dir")
+    symlinkSync(path.join(REPO_ROOT, "packages", "runtime"), path.join(demoNm, "spindle-runtime"), "dir")
+
+    const runRes = runCli(["run", "demo", "--script", "scripts/sample.json", "-m", "Save status as ready"], {
+      cwd: demoDir,
+    })
+    for (const line of runRes.stdout.trim().split(/\r?\n/u)) {
+      if (!heroSource.includes(`# ${line}`)) {
+        failures.push(`${HERO_PATH}: offline terminal block missing real CLI stdout line "${line}"`)
       }
     }
   } catch (error) {

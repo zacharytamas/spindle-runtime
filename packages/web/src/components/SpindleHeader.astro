@@ -1,0 +1,148 @@
+---
+import config from "virtual:starlight/user-config"
+
+import LanguageSelect from "virtual:starlight/components/LanguageSelect"
+import Search from "virtual:starlight/components/Search"
+import SiteTitle from "virtual:starlight/components/SiteTitle"
+import SocialIcons from "virtual:starlight/components/SocialIcons"
+import ThemeSelect from "virtual:starlight/components/ThemeSelect"
+
+const shouldRenderSearch =
+  config.pagefind || config.components.Search !== "@astrojs/starlight/components/Search.astro"
+
+const currentPath = Astro.url.pathname
+const isEvaluateActive = currentPath.startsWith("/evaluate/")
+const isDocsActive = currentPath !== "/" && !isEvaluateActive && Astro.response.status !== 404
+---
+
+<div class="header">
+  <div class="title-and-nav sl-flex">
+    <div class="title-wrapper sl-flex"><SiteTitle /></div>
+    <nav class="sp-header-nav print:hidden" aria-label="Primary">
+      <a href="/start/getting-started/" aria-current={isDocsActive ? "location" : undefined}>Docs</a>
+      <a class="sp-nav-desktop" href="/evaluate/why-spindle/" aria-current={isEvaluateActive ? "location" : undefined}>
+        Evaluate
+      </a>
+    </nav>
+  </div>
+  <div class="sl-flex print:hidden">{shouldRenderSearch && <Search />}</div>
+  <div class="sl-hidden md:sl-flex print:hidden right-group">
+    <div class="sl-flex social-icons"><SocialIcons /></div>
+    <ThemeSelect />
+    <LanguageSelect />
+  </div>
+</div>
+
+<style>
+  @layer starlight.core {
+    .header {
+      display: flex;
+      gap: var(--sl-nav-gap);
+      justify-content: space-between;
+      align-items: center;
+      height: 100%;
+    }
+
+    .title-and-nav {
+      align-items: center;
+      gap: 1.25rem;
+      min-width: 0;
+    }
+
+    .title-wrapper {
+      overflow: clip;
+      padding: 0.25rem;
+      margin: -0.25rem;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+
+    .sp-header-nav {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      font-size: var(--sl-text-sm);
+      font-weight: 550;
+    }
+
+    .sp-header-nav a {
+      color: var(--sl-color-gray-2);
+      text-decoration: none;
+      padding: 0.25rem 0.35rem;
+      border-radius: 0.375rem;
+      white-space: nowrap;
+      transition: color 120ms ease;
+    }
+
+    .sp-header-nav a:hover,
+    .sp-header-nav a:focus-visible {
+      color: var(--sl-color-white);
+    }
+
+    .sp-header-nav a[aria-current] {
+      color: var(--sp-accent);
+      font-weight: 650;
+    }
+
+    .sp-nav-desktop {
+      display: none;
+    }
+
+    .right-group,
+    .social-icons {
+      gap: 1rem;
+      align-items: center;
+    }
+
+    .social-icons::after {
+      content: "";
+      height: 2rem;
+      border-inline-end: 1px solid var(--sl-color-gray-5);
+    }
+
+    @media (min-width: 50rem) {
+      .sp-nav-desktop {
+        display: inline-block;
+      }
+
+      :global(:root[data-has-sidebar]) {
+        --__sidebar-pad: calc(2 * var(--sl-nav-pad-x));
+      }
+      :global(:root:not([data-has-toc])) {
+        --__toc-width: 0rem;
+      }
+      .header {
+        --__sidebar-width: max(0rem, var(--sl-content-inline-start, 0rem) - var(--sl-nav-pad-x));
+        --__main-column-fr: calc(
+          (
+              100% + var(--__sidebar-pad, 0rem) - var(--__toc-width, var(--sl-sidebar-width)) -
+                (2 * var(--__toc-width, var(--sl-nav-pad-x))) - var(--sl-content-inline-start, 0rem) -
+                var(--sl-content-width)
+            ) / 2
+        );
+        display: grid;
+        grid-template-columns:
+          minmax(calc(var(--__sidebar-width) + max(0rem, var(--__main-column-fr) - var(--sl-nav-gap))), auto)
+          1fr
+          auto;
+        align-content: center;
+      }
+    }
+
+    @media (max-width: 22rem) {
+      :global(:root[data-has-sidebar]) .sp-header-nav {
+        display: none;
+      }
+    }
+
+    @media (max-width: 30rem) {
+      .title-and-nav {
+        gap: 0.65rem;
+      }
+      .sp-header-nav {
+        gap: 0.45rem;
+        font-size: 0.85rem;
+      }
+    }
+  }
+</style>

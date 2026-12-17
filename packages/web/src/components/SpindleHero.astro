@@ -1,7 +1,7 @@
 ---
 import { Badge, Code, LinkButton, TabItem, Tabs } from "@astrojs/starlight/components"
 import DefaultHero from "@astrojs/starlight/components/Hero.astro"
-import { BUN_TESTED, NODE_MIN, SPEC_VERSION } from "#web/facts.ts"
+import { BUN_TESTED, LICENSE_NAME, NODE_MIN, REPO_URL, SPEC_VERSION } from "#web/facts.ts"
 
 const { entry } = Astro.locals.starlightRoute
 const isHome = entry.id === ""
@@ -9,7 +9,7 @@ const heroData = entry.data.hero
 const title = heroData?.title ?? entry.data.title
 const lead =
   heroData?.tagline ??
-  `Write portable agents in TypeScript against Standard Agent Specification ${SPEC_VERSION}.`
+  `Self-hosted TypeScript runtime for durable AI agents built against Standard Agent Specification ${SPEC_VERSION}.`
 
 const agentCode = `import { defineAgent } from "@standardagents/spec"
 
@@ -53,7 +53,8 @@ npm install
 spindle validate . --list
 spindle types .
 spindle run demo --script scripts/sample.json -m "Save status as ready"
-# [tool] save_note({"key":"status","value":"ready"})
+# [tool call] save_note {"key":"status","value":"ready"}
+# [tool result] save_note success: {"saved":"status","value":"ready"}
 # Saved status as ready.`
 ---
 
@@ -64,6 +65,7 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
     <section class="sp-hero not-content">
       <div class="sp-hero-copy">
         <div class="sp-hero-badges">
+          <Badge text={`${LICENSE_NAME} licensed`} variant="success" size="medium" />
           <Badge text={`Spec ${SPEC_VERSION}`} variant="tip" size="medium" />
           <Badge text={`Node ${NODE_MIN}+ & Bun ${BUN_TESTED}`} variant="default" size="medium" />
         </div>
@@ -75,15 +77,15 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
           <LinkButton href="/start/getting-started/" variant="primary" icon="right-arrow">
             Get started
           </LinkButton>
-          <LinkButton href="/concepts/standard-agents/" variant="secondary">
-            Learn the spec
+          <LinkButton href="/evaluate/why-spindle/" variant="secondary">
+            Evaluate Spindle
           </LinkButton>
-          <LinkButton href="https://github.com/zacharytamas/spindle-runtime" variant="minimal" icon="external">
+          <LinkButton href={REPO_URL} variant="minimal" icon="external">
             GitHub
           </LinkButton>
         </div>
         <div class="sp-install-code">
-          <Code code="npm install -g spindle-runtime && spindle init demo" lang="sh" frame="terminal" />
+          <Code code={"npm install -g spindle-runtime\nspindle init demo"} lang="sh" frame="none" />
         </div>
       </div>
 
@@ -96,6 +98,9 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
         </div>
         <div class="sp-showcase-body">
           <Tabs>
+            <TabItem label="Run offline" icon="seti:shell">
+              <Code code={runCommands} lang="sh" title="terminal" />
+            </TabItem>
             <TabItem label="demo.ts" icon="seti:typescript">
               <Code code={agentCode} lang="ts" title="agents/agents/demo.ts" />
             </TabItem>
@@ -104,9 +109,6 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
             </TabItem>
             <TabItem label="save_note.ts" icon="puzzle">
               <Code code={toolCode} lang="ts" title="agents/tools/save_note.ts" />
-            </TabItem>
-            <TabItem label="Run offline" icon="seti:shell">
-              <Code code={runCommands} lang="sh" title="terminal" />
             </TabItem>
           </Tabs>
         </div>
@@ -139,7 +141,7 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
 
   .sp-hero-copy h1 {
     margin: 0;
-    font-size: clamp(2.15rem, 3.8vw, 3.25rem);
+    font-size: clamp(2.1rem, 3.6vw, 3.1rem);
     line-height: 1.08;
     font-weight: 750;
     color: var(--sl-color-white);
@@ -147,10 +149,10 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
 
   .sp-hero-lead {
     margin: 0;
-    font-size: 1.08rem;
+    font-size: 1.06rem;
     line-height: 1.65;
     color: var(--sp-ink-muted);
-    max-width: 52ch;
+    max-width: 54ch;
   }
 
   .sp-hero-actions {
@@ -196,12 +198,41 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
     color: var(--sp-ink-muted);
   }
 
+  .sp-hero :global(.expressive-code .ec-line .code) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .sp-showcase-body {
+    container-type: inline-size;
     padding: 0.75rem 1rem 1rem;
   }
 
   .sp-showcase-body :global(.expressive-code) {
     margin-top: 0.6rem;
+  }
+
+  .sp-showcase-body :global([role="tab"]) {
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.625rem;
+    width: 100%;
+  }
+
+  @container (max-width: 32rem) {
+    .sp-showcase-body :global([role="tablist"]) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .sp-showcase-body :global([role="tab"] svg) {
+      display: none;
+    }
+
+    .sp-showcase-body :global([role="tab"]) {
+      font-size: 0.875rem;
+      padding-inline: 0.25rem;
+    }
   }
 
   @media (max-width: 64rem) {
@@ -213,6 +244,14 @@ spindle run demo --script scripts/sample.json -m "Save status as ready"
   }
 
   @media (max-width: 50rem) {
+    .sp-hero :global(.expressive-code pre code) {
+      font-size: clamp(0.75rem, 3.6vw, 0.875rem);
+    }
+
+    .sp-install-code :global(.expressive-code .ec-line .code) {
+      padding-inline: 0.5rem 2.625rem;
+    }
+
     .sp-hero-actions :global(.sl-link-button) {
       width: 100%;
       justify-content: center;
