@@ -17,6 +17,8 @@ The [Client API](client-api.md#9-changes-to-earlier-notes) adds an exclusive ser
 
    Before settling a success or failure, or continuing with queued work, the flow waits for every callback it started to return or time out, including nested tools and hooks started by unawaited writes. A nested tool can still write through its live handle during the wait, and an abort follows the rules above.
 
+   A provider request uses cooperative cancellation. Spindle signals abort and stops waiting for the provider. A pending `stream()` or iterator read can still be running when the next send starts. Providers should stop external work on abort. Spindle discards the late reply.
+
    If the process is killed while waiting, the thread reads `failed` with `execution_lost` and queued work waits for the next trigger. Nothing is persisted to wake it.
 6. A handle given to a tool or hook stops working when that tool or hook returns, rejects, times out, or is aborted. Spindle checks the handle immediately before each create or update hook that can change a draft. An expired handle cannot start another such hook. The store checks again at commit and refuses a late write. (Operator decision.)
 7. Recovery identifies open calls from facts the runtime wrote, never from fields hooks or user code can change. Two columns on `messages` hold them: `flow_id` (set when the runtime inserts a message for an execution) and `caller_seq` (set on a tool result to name the message holding its call). An open call is an entry in `tool_calls` on a message with the lost flow's `flow_id` that has no result matching that `caller_seq` and call ID. Call IDs compare as bytes on both drivers. Request assembly and delete cascades pair results with calls through `caller_seq` as well.
