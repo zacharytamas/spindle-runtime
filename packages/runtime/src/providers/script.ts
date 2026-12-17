@@ -1,5 +1,10 @@
 import { ProviderError } from "@standardagents/spec"
-import type { LLMProviderInterface, ProviderStreamChunk, ProviderToolCallPart } from "@standardagents/spec"
+import type {
+  LLMProviderInterface,
+  ProviderRequest,
+  ProviderStreamChunk,
+  ProviderToolCallPart,
+} from "@standardagents/spec"
 import { Schema } from "effect"
 import { ProviderErrorCodeSchema, providerErrorCode } from "#runtime/providers/errors.ts"
 
@@ -44,7 +49,7 @@ const failure = (message: string, code: string | undefined) =>
 export const scriptedProvider = (script: Script): LLMProviderInterface => {
   const cursors = new Map<List, number>()
   let calls = 0
-  const nextChunks = (model: string) => {
+  const responseChunks = (model: string) => {
     const keyed =
       script.byModel !== undefined && Object.hasOwn(script.byModel, model) ? script.byModel[model] : undefined
     const list = keyed ?? script
@@ -89,11 +94,27 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
     chunks.push({ type: "finish", finishReason, usage })
     return chunks
   }
+  const nextChunks = (request: ProviderRequest) => {
+    const chunks = responseChunks(request.model)
+    if (!request.reasoning?.exclude) {
+      return chunks
+    }
+    const visible: ProviderStreamChunk[] = []
+    for (const chunk of chunks) {
+      if (chunk.type === "finish") {
+        const { reasoningDetails: _, ...finish } = chunk
+        visible.push(finish)
+      } else if (chunk.type !== "reasoning-delta" && chunk.type !== "reasoning-done") {
+        visible.push(chunk)
+      }
+    }
+    return visible
+  }
   return {
     name: "script",
     specificationVersion: "1",
     stream: async (request) => {
-      const chunks = nextChunks(request.model)
+      const chunks = nextChunks(request)
       return (async function* () {
         yield* chunks
       })()
@@ -103,7 +124,7 @@ export const scriptedProvider = (script: Script): LLMProviderInterface => {
       let reasoning: string | undefined
       let finish: Extract<ProviderStreamChunk, { type: "finish" }> | undefined
       const toolCalls = new Map<string, ProviderToolCallPart>()
-      for (const chunk of nextChunks(request.model)) {
+      for (const chunk of nextChunks(request)) {
         if (chunk.type === "content-delta") {
           content = (content ?? "") + chunk.delta
         } else if (chunk.type === "reasoning-delta") {

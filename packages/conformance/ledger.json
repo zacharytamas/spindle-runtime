@@ -8042,7 +8042,8 @@
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
-			"packages/runtime/test/providers/openai-compatible.test.ts > openaiCompatible > returns no reasoning from generate or stream when the request excludes it"
+			"packages/runtime/test/providers/openai-compatible.test.ts > openaiCompatible > returns no reasoning from generate or stream when the request excludes it",
+			"packages/runtime/test/providers/script.test.ts > scriptedProvider > honors reasoning.exclude for scripted text and explicit chunks without changing a repeat"
 		],
 		"reason": ""
 	},
@@ -8102,7 +8103,8 @@
 		"milestone": "M1",
 		"tests": [
 			"packages/runtime/test/conformance.test.ts > step loop > S06b carries the prompt's reasoning level, token limit, and exclusion with the model's declared levels",
-			"packages/runtime/test/providers/openai-compatible.test.ts > openaiCompatible > returns no reasoning from generate or stream when the request excludes it"
+			"packages/runtime/test/providers/openai-compatible.test.ts > openaiCompatible > returns no reasoning from generate or stream when the request excludes it",
+			"packages/runtime/test/providers/script.test.ts > scriptedProvider > honors reasoning.exclude for scripted text and explicit chunks without changing a repeat"
 		],
 		"reason": ""
 	},

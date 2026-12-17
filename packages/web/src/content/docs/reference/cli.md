@@ -146,6 +146,8 @@ Start the HTTP and WebSocket server holding an exclusive SQLite lease.
 
 ## `--script` JSON schema
 
+With `reasoning.exclude` enabled, Spindle omits scripted reasoning text, reasoning chunks, and the finish chunk's `reasoningDetails`. Other requests can still replay the original script.
+
 Offline script files passed via `--script <file>` accept `{ responses, repeat?, byModel? }`:
 
 ```json
