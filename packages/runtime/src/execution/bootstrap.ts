@@ -38,7 +38,10 @@ interface Prepared {
 // The parent's current agent must still declare the relationship and its target. Undefined when it does not, and the
 // request can no longer be completed. Fix round 1, F8: the files are the selector the caller named, which the request
 // kept sealed, so a path resolves at boot as a create's does and a reference keeps its version.
-const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
+const prepare = Effect.fnUntraced(function* (request: EnvRequest | "ended") {
+  if (request === "ended") {
+    return undefined
+  }
   const threads = yield* ThreadStore
   const thread = yield* threads.getThread(request.parentId)
   const agent = yield* assignedAgent(thread.agentId)
@@ -49,9 +52,9 @@ const prepare = Effect.fnUntraced(function* (request: EnvRequest) {
     return undefined
   }
   // Fix round 2, F8: a request of the previous format names files in its arguments without the sealed selector, so no
-  // boot can copy exactly what its caller named. An ended request's input is empty.
+  // boot can copy exactly what its caller named.
   const property = relationship.declared.initAttachmentsProperty
-  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments?.[property]).length > 0) {
+  if (property !== undefined && request.files.length === 0 && itemsOf(request.input.arguments[property]).length > 0) {
     return undefined
   }
   const control = (yield* ThreadSupervisor).control(thread.id)
