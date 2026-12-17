@@ -1,8 +1,8 @@
 import { Effect, Path } from "effect"
 import { ZodDefault, ZodNever, ZodObject, ZodOptional, ZodString } from "zod"
-import { resolveLoaded, SetupError } from "#runtime/execution/turn.ts"
+import { lookupCallable, resolveLoaded, SetupError } from "#runtime/execution/turn.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
-import type { Registry } from "#runtime/registry/service.ts"
+import { Registry } from "#runtime/registry/service.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // Inspect only declarations. Probing with a sample value would run defaults and refinements.
@@ -73,4 +73,27 @@ export const registeredTarget = Effect.fnUntraced(function* (
     })
   }
   return { agent, prompt, settings: { configId: tool.configId, fields } }
+})
+
+export const interactiveTarget = Effect.fnUntraced(function* (tool: ToolRegistration) {
+  const { agent, prompt } = yield* registeredTarget(tool, yield* Registry)
+  const { stopTool, stopToolResponseProperty } = agent.value.sideA
+  if (
+    typeof stopTool !== "string" ||
+    !stopTool ||
+    typeof stopToolResponseProperty !== "string" ||
+    !stopToolResponseProperty
+  ) {
+    return yield* new SetupError({ message: "Side A must declare a stopTool and stopToolResponseProperty" })
+  }
+  const questionTool = yield* lookupCallable(stopTool, agent)
+  if (questionTool) {
+    for (const entry of prompt.value.tools ?? []) {
+      const name = typeof entry === "string" ? entry : entry.name
+      if ((yield* lookupCallable(name, prompt)) === questionTool) {
+        return { agent, questionTool, binding: { stopTool, stopToolResponseProperty } }
+      }
+    }
+  }
+  return yield* new SetupError({ message: "Side A's prompt must offer the configured stopTool" })
 })

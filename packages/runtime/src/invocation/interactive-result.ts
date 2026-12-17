@@ -28,6 +28,7 @@ const interactiveResponse = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("needs_input"), continuation: nonblank, ...turn }),
   z.strictObject({ status: z.literal("completed"), result: resultObject }),
 ])
+export type InteractiveResponse = z.infer<typeof interactiveResponse>
 
 const answer = z.strictObject({ id: nonblank, answer: nonblank })
 type Answer = z.infer<typeof answer>

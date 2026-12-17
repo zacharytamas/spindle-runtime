@@ -7,21 +7,23 @@ import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
 
 const question = z.object({ id: z.string(), prompt: z.string() })
 
+export const askCaller = defineTool({
+  description: "Ask the caller one batch of questions",
+  args: z.object({
+    questions: z.array(question),
+    progress: z.string().optional(),
+    result: z.record(z.string(), z.unknown()).optional(),
+  }),
+  execute: async (_state, turn) => ok(JSON.stringify({ turn })),
+})
+
 export const interactiveSetup = (steps: readonly ScriptStep[]) => {
   const provider = new ScriptedProvider(steps)
   const setup: Setup = {
     provider,
     side: { stopTool: "ask_caller", stopToolResponseProperty: "turn" },
     tools: {
-      ask_caller: defineTool({
-        description: "Ask the caller one batch of questions",
-        args: z.object({
-          questions: z.array(question),
-          progress: z.string().optional(),
-          result: z.record(z.string(), z.unknown()).optional(),
-        }),
-        execute: async (_state, turn) => ok(JSON.stringify({ turn })),
-      }),
+      ask_caller: askCaller,
       finish: defineTool({
         description: "Close the session with the final result",
         args: z.object({ result: z.record(z.string(), z.unknown()) }),

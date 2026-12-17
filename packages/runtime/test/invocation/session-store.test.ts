@@ -62,6 +62,26 @@ const start = (host: SessionHost, alias = "alpha") =>
 const refusal = (host: SessionHost, token: string) => Effect.flip(Effect.scoped(openSessionStore(host, token)))
 
 describe("private conversation store", () => {
+  it.effect("refuses publication if the registration, workspace or open store changed during a turn", () =>
+    Effect.gen(function* () {
+      const { host, fs, path, a, b } = yield* fixture
+      const session = yield* createSessionStore(host, "alpha")
+      yield* session.recheck(host)
+      host.tools.set("alpha", b)
+      expect((yield* Effect.flip(session.recheck(host))).reason).toBe("binding_changed")
+      host.tools.set("alpha", a)
+      const { root } = host.workspace
+      yield* fs.rename(root, `${root}.old`)
+      yield* fs.makeDirectory(root)
+      expect((yield* Effect.flip(session.recheck(host))).reason).toBe("binding_changed")
+      yield* fs.remove(root)
+      yield* fs.rename(`${root}.old`, root)
+      const file = path.join(host.directory, `${session.id}.sqlite`)
+      yield* fs.rename(file, `${file}.old`)
+      expect((yield* Effect.flip(session.recheck(host))).reason).toBe("store_missing")
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.live("a fresh process finds just the issued conversation for two registrations of the same agent", () =>
     Effect.gen(function* () {
       const { host, key, fs, path, base } = yield* fixture
