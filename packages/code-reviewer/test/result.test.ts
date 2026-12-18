@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
 import { fit, incompleteResult, interviewOf, reviewedOf } from "#code-reviewer/result.ts"
+import type { IncompleteResult } from "#code-reviewer/result.ts"
 import type { Finding, Review } from "#code-reviewer/review.ts"
 
 const finding = (overrides: Partial<Finding> = {}): Finding => ({
@@ -117,7 +118,7 @@ test("incomplete keeps interview answers, cut at 4000 characters", () => {
 })
 
 test("fit leaves a small value untouched", () => {
-  const value = { status: "complete", verdict: "approve", summary: "Fine." }
+  const value = incompleteResult(undefined, "Stopped.", null)
   const text = fit(value, 1024)
   expect(text).toBe(JSON.stringify(value))
   expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(1024)
@@ -141,20 +142,39 @@ test("fit bounds a huge result and reports what it cut", () => {
 })
 
 test("fit cuts a string without splitting a surrogate pair", () => {
-  const value = {
+  const value: IncompleteResult = {
     status: "incomplete",
     reason: "Stopped.",
-    note: `${"a".repeat(119)}😀${"b".repeat(5000)}`,
+    preliminary: {
+      note: `${"a".repeat(119)}😀${"b".repeat(5000)}`,
+      summary: "",
+      findings: [],
+      uncertainties: [],
+    },
+    interview: [],
   }
   const text = fit(value, 350)
-  const parsed = JSON.parse(text) as { note: string; truncated: unknown }
-  expect(parsed.note).toBe(`${"a".repeat(119)} [cut]`)
+  const parsed = JSON.parse(text) as { preliminary: { note: string }; truncated: unknown }
+  expect(parsed.preliminary.note).toBe(`${"a".repeat(119)} [cut]`)
   expect(parsed.truncated).toStrictEqual({ texts: 1, items: 0 })
 })
 
 test("fit falls back to a minimal result when no level fits", () => {
-  const extra = Object.fromEntries(Array.from({ length: 2000 }, (_, index) => [`k${index}`, index]))
-  const value = { status: "incomplete", reason: "r".repeat(5000), extra }
+  const findings = Array.from({ length: 100 }, (_, index) =>
+    finding({
+      id: `F${index + 1}`,
+      title: "t".repeat(5000),
+      claim: "c".repeat(5000),
+      evidence: "e".repeat(5000),
+      location: { path: "p".repeat(5000), start: 1, end: 1 },
+    }),
+  )
+  const value: IncompleteResult = {
+    status: "incomplete",
+    reason: "r".repeat(5000),
+    preliminary: { note: "Preliminary.", summary: "Big.", findings, uncertainties: [] },
+    interview: [],
+  }
   const text = fit(value, 4096)
   expect(JSON.parse(text)).toStrictEqual({
     status: "incomplete",
@@ -162,4 +182,24 @@ test("fit falls back to a minimal result when no level fits", () => {
     truncated: { result: true },
   })
   expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(4096)
+})
+
+test("fit fallback honors the byte budget with a multibyte reason", () => {
+  const findings = Array.from({ length: 50 }, (_, index) => finding({ id: `F${index + 1}` }))
+  const value = incompleteResult(
+    baseReview({ assessment: { summary: "Big.", findings, skipped: [], unverified: [] } }),
+    "😀".repeat(5000),
+    null,
+  )
+  const text = fit(value, 350)
+  const parsed = JSON.parse(text) as { reason: string; truncated: unknown }
+  expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(350)
+  expect(parsed.truncated).toStrictEqual({ result: true })
+  expect(parsed.reason).toBe("😀".repeat(30))
+})
+
+test("fit throws when maxBytes cannot hold even an empty reason", () => {
+  const value = incompleteResult(undefined, "Stopped.", null)
+  expect(() => fit(value, 16)).toThrow(RangeError)
+  expect(() => fit(value, 16)).toThrow("maxBytes is too small for an incomplete result.")
 })

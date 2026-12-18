@@ -5,7 +5,7 @@ import type { Finding, Review } from "#code-reviewer/review.ts"
 const MAX_ANSWER_CHARS = 4000
 const PRELIMINARY_NOTE = "Preliminary and unreconciled: the reviewer did not finish, so this is not a verdict."
 const CUT_SUFFIX = " [cut]"
-const FALLBACK_REASON_CHARS = 1000
+const FALLBACK_REASON_LENGTHS = [1000, 250, 60, 0] as const
 const LEVELS = [
   { text: 2000, items: 200 },
   { text: 500, items: 50 },
@@ -106,13 +106,17 @@ interface Counts {
   items: number
 }
 
-const shrink = (value: unknown, level: (typeof LEVELS)[number], counts: Counts, top = false): unknown => {
+const shrinkText = (value: string, level: (typeof LEVELS)[number], counts: Counts): string => {
+  if (value.length > level.text) {
+    counts.texts += 1
+    return `${head(value, level.text)}${CUT_SUFFIX}`
+  }
+  return value
+}
+
+const shrink = (value: unknown, level: (typeof LEVELS)[number], counts: Counts): unknown => {
   if (typeof value === "string") {
-    if (value.length > level.text) {
-      counts.texts += 1
-      return `${head(value, level.text)}${CUT_SUFFIX}`
-    }
-    return value
+    return shrinkText(value, level, counts)
   }
   if (Array.isArray(value)) {
     const kept = value.slice(0, level.items)
@@ -122,30 +126,46 @@ const shrink = (value: unknown, level: (typeof LEVELS)[number], counts: Counts, 
   if (value !== null && typeof value === "object") {
     const copy: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value)) {
-      // The status must stay exact so a cut result can never be mistaken for another outcome.
-      copy[key] = top && key === "status" ? item : shrink(item, level, counts)
+      copy[key] = shrink(item, level, counts)
     }
     return copy
   }
   return value
 }
 
-export const fit = (value: object, maxBytes: number): string => {
+export const fit = (value: IncompleteResult, maxBytes: number): string => {
   const encoder = new TextEncoder()
   const bytes = (text: string) => encoder.encode(text).length
   const original = JSON.stringify(value)
   if (bytes(original) <= maxBytes) {
     return original
   }
+  const { status, reason, ...rest } = value
   for (const level of LEVELS) {
     const counts: Counts = { texts: 0, items: 0 }
-    const shrunk = shrink(value, level, counts, true) as Record<string, unknown>
-    const text = JSON.stringify({ ...shrunk, truncated: { texts: counts.texts, items: counts.items } })
+    const shrunkRest: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(rest)) {
+      shrunkRest[key] = shrink(item, level, counts)
+    }
+    const text = JSON.stringify({
+      status,
+      reason: shrinkText(reason, level, counts),
+      ...shrunkRest,
+      truncated: { texts: counts.texts, items: counts.items },
+    })
     if (bytes(text) <= maxBytes) {
       return text
     }
   }
-  const source = value as { readonly status?: unknown; readonly reason?: unknown }
-  const reason = typeof source.reason === "string" ? head(source.reason, FALLBACK_REASON_CHARS) : ""
-  return JSON.stringify({ status: source.status, reason, truncated: { result: true } })
+  for (const length of FALLBACK_REASON_LENGTHS) {
+    const text = JSON.stringify({
+      status,
+      reason: head(reason, length),
+      truncated: { result: true },
+    })
+    if (bytes(text) <= maxBytes) {
+      return text
+    }
+  }
+  throw new RangeError("maxBytes is too small for an incomplete result.")
 }
