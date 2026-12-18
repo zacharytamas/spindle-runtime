@@ -5,12 +5,12 @@
   "format": "oxfmt",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "ignore": ["spindle-conformance"],
+  "ignore": [],
   "fixed": [],
   "linked": [],
   "updateInternalDependencies": "patch",
   "privatePackages": {
-    "version": true,
+    "version": false,
     "tag": false
   }
 }
