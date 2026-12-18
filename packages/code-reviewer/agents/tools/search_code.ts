@@ -1,7 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
-import { capped, ensureReview, guarded, MAX_SEARCH_LINES, withheldIn } from "#code-reviewer/workflow.ts"
+import { withheldFor } from "#code-reviewer/withheld.ts"
+import { capped, ensureReview, guarded, MAX_SEARCH_LINES } from "#code-reviewer/workflow.ts"
 
 const search = defineTool({
   description:
@@ -14,7 +15,7 @@ const search = defineTool({
     const { review, repo } = await ensureReview(state)
     const hits = git
       .grep(repo, review.snapshot.head, pattern, paths)
-      .filter((hit) => withheldIn(review.snapshot, hit.file) === undefined)
+      .filter((hit) => withheldFor(review.snapshot.withheld, hit.file) === undefined)
     if (hits.length === 0) {
       return "No matches."
     }

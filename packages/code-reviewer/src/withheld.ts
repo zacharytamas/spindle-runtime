@@ -1,5 +1,4 @@
 import path from "node:path"
-import type { ChangedFile } from "#code-reviewer/git.ts"
 
 // Best effort: file names that usually hold credentials. The reviewer never shows such a file's contents, whatever the
 // review target. A secret in a file with an ordinary name is not caught.
@@ -23,16 +22,21 @@ export const credentialReason = (file: string): string | undefined => {
   return PUBLIC_ENV.test(name) ? undefined : RULES.find((rule) => rule.name.test(name))?.reason
 }
 
-// Files withheld from a review, from path to the reason. Both names of a withheld rename or copy are listed.
-export type Withheld = Readonly<Record<string, string>>
+// A file withheld from a review, with why. Both names of a withheld rename or copy are listed.
+export interface WithheldFile {
+  readonly path: string
+  readonly reason: string
+}
 
 // Splits the changed files into those the reviewer reads and those it withholds. A rename or copy shows both versions
 // in one diff, so either name withholds both. `unread` names working-copy files the snapshot left out, which never
 // appear as changed. Independent of how the review target was chosen.
-export const withhold = (changed: readonly ChangedFile[], unread: readonly string[] = []) => {
-  // No prototype, so a file named "__proto__" is an entry like any other.
-  const withheld: Record<string, string> = Object.create(null)
-  const files: ChangedFile[] = []
+export const withhold = <F extends { readonly path: string; readonly from?: string; readonly status: string }>(
+  changed: readonly F[],
+  unread: readonly string[] = [],
+): { files: F[]; withheld: readonly WithheldFile[] } => {
+  const reasons = new Map<string, string>()
+  const files: F[] = []
   for (const file of changed) {
     const own = credentialReason(file.path)
     const old = file.from === undefined ? undefined : credentialReason(file.from)
@@ -40,20 +44,27 @@ export const withhold = (changed: readonly ChangedFile[], unread: readonly strin
       files.push(file)
       continue
     }
-    withheld[file.path] = own ?? `${file.status} from ${file.from}, ${old}`
-    if (file.from !== undefined) {
-      withheld[file.from] ??= old ?? `${file.status} to ${file.path}, ${own}`
+    reasons.set(file.path, own ?? `${file.status} from ${file.from}, ${old}`)
+    if (file.from !== undefined && !reasons.has(file.from)) {
+      reasons.set(file.from, old ?? `${file.status} to ${file.path}, ${own}`)
     }
   }
   for (const file of unread) {
-    withheld[file] ??= `${credentialReason(file) ?? "a credentials file"}, left out of the snapshot unread`
+    const reason = credentialReason(file)
+    if (reason !== undefined && !reasons.has(file)) {
+      reasons.set(file, `${reason}, left out of the snapshot unread`)
+    }
   }
-  return { files, withheld: withheld as Withheld }
+  // Paths are unique, so no two compare equal. Byte order, as Git lists them.
+  const withheld = [...reasons]
+    .toSorted(([a], [b]) => (a < b ? -1 : 1))
+    .map(([file, reason]) => ({ path: file, reason }))
+  return { files, withheld }
 }
 
 // Why the review withholds this file, by the change that produced it or by its name. Undefined when it may be read.
-export const withheldFor = (withheld: Withheld, file: string) =>
-  (Object.hasOwn(withheld, file) ? withheld[file] : undefined) ?? credentialReason(file)
+export const withheldFor = (withheld: readonly WithheldFile[], file: string) =>
+  withheld.find((item) => item.path === file)?.reason ?? credentialReason(file)
 
 export const withheldNote = (file: string, reason: string) =>
   `[withheld: ${file} is ${reason}. The reviewer does not read its contents.]`

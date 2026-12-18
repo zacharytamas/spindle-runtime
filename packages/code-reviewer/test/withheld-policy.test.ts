@@ -61,24 +61,32 @@ describe("withhold", () => {
     })
     const result = withhold([rename])
     expect(result.files).toStrictEqual([])
-    expect(Object.keys(result.withheld).toSorted()).toStrictEqual([".env", ".env.example"])
-    expect(result.withheld[".env.example"]).toMatch(/from \.env\b/u)
-    expect(result.withheld[".env"]).toContain("environment file")
+    expect(result.withheld).toStrictEqual([
+      { path: ".env", reason: expect.stringContaining("environment file") },
+      { path: ".env.example", reason: expect.stringMatching(/from \.env\b/u) },
+    ])
   })
 
   it("passes an ordinary file through", () => {
     const file = changed("src/average.js")
     const result = withhold([file])
     expect(result.files).toStrictEqual([file])
-    expect(Object.keys(result.withheld)).toStrictEqual([])
+    expect(result.withheld).toStrictEqual([])
   })
 
   it("lists unread working-copy files as withheld", () => {
     const result = withhold([], [".env", "secrets/id_rsa"])
     expect(result.files).toStrictEqual([])
-    expect(Object.keys(result.withheld).toSorted()).toStrictEqual([".env", "secrets/id_rsa"])
-    for (const reason of Object.values(result.withheld)) {
+    expect(result.withheld.map((item) => item.path)).toStrictEqual([".env", "secrets/id_rsa"])
+    for (const { reason } of result.withheld) {
       expect(reason).toContain("left out of the snapshot")
     }
+  })
+
+  it("keeps one entry when an unread path is already withheld by a change", () => {
+    const file = changed(".env")
+    const result = withhold([file], [".env"])
+    expect(result.files).toStrictEqual([])
+    expect(result.withheld).toStrictEqual([{ path: ".env", reason: credentialReason(".env") }])
   })
 })

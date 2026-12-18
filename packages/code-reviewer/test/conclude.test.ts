@@ -58,6 +58,7 @@ const review = (interview: Round[] = rounds): Review => ({
     files: ["src/average.js"],
     renamed: {},
     filtered: {},
+    withheld: [],
   },
   viewed: ["src/average.js"],
   methodologies: [],

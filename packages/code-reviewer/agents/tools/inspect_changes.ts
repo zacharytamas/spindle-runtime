@@ -37,10 +37,7 @@ const inspectChanges = defineTool({
       unreviewed.length === 0
         ? ""
         : `Not reviewed: these files may have changed. Only running their filter driver could confirm it. The diff shows tracked files at their staged version and omits untracked files:\n${unreviewed.join("\n")}`
-    const withheldReasons = snapshot.withheld ?? {}
-    const withheldRows = Object.keys(withheldReasons)
-      .toSorted()
-      .map((file) => `${file}\t${withheldReasons[file] ?? ""}`)
+    const withheldRows = snapshot.withheld.map((item) => `${item.path}\t${item.reason}`)
     const withheld =
       withheldRows.length === 0
         ? ""

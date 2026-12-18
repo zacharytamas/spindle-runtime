@@ -1,7 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
-import { withheldNote } from "#code-reviewer/withheld.ts"
+import { withheldFor, withheldNote } from "#code-reviewer/withheld.ts"
 import {
   capped,
   ensureReview,
@@ -10,7 +10,6 @@ import {
   RefusedError,
   renamedFrom,
   viewing,
-  withheldIn,
 } from "#code-reviewer/workflow.ts"
 
 const readDiff = defineTool({
@@ -21,7 +20,7 @@ const readDiff = defineTool({
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
     if (path !== undefined) {
-      const reason = withheldIn(snapshot, path)
+      const reason = withheldFor(snapshot.withheld, path)
       if (reason !== undefined) {
         return withheldNote(path, reason)
       }
@@ -29,27 +28,29 @@ const readDiff = defineTool({
         throw new RefusedError(`${path} is not a changed file. Pick one listed by inspect_changes, or omit path.`)
       }
     }
-    const withheldCount = Object.keys(snapshot.withheld ?? {}).length
-    const withheldLine =
+    const withheldCount = snapshot.withheld.length
+    const note =
       path === undefined && withheldCount > 0
         ? `[withheld: ${withheldCount} files whose names suggest credentials. inspect_changes lists them.]`
         : undefined
+    let body: string
     if (snapshot.files.length === 0) {
-      return withheldLine ?? "No differences."
+      body = "No differences."
+    } else {
+      const from = renamedFrom(snapshot, path)
+      const files =
+        path === undefined
+          ? snapshot.files.flatMap((file) => [file, renamedFrom(snapshot, file) ?? []].flat())
+          : [path, ...(from === undefined ? [] : [from])]
+      const text = git.diff(repo, snapshot.base, snapshot.head, files)
+      if (text.length <= MAX_OUTPUT_CHARS) {
+        await viewing(state, review, path === undefined ? review.snapshot.files : [path])
+        body = text || "No differences."
+      } else {
+        body = capped(text, "Read one file at a time.")
+      }
     }
-    const from = renamedFrom(snapshot, path)
-    const files =
-      path === undefined
-        ? snapshot.files.flatMap((file) => [file, renamedFrom(snapshot, file) ?? []].flat())
-        : [path, ...(from === undefined ? [] : [from])]
-    const text = git.diff(repo, snapshot.base, snapshot.head, files)
-    if (text.length <= MAX_OUTPUT_CHARS) {
-      await viewing(state, review, path === undefined ? review.snapshot.files : [path])
-      const body = text || "No differences."
-      return withheldLine === undefined ? body : `${body}\n${withheldLine}`
-    }
-    const body = capped(text, "Read one file at a time.")
-    return withheldLine === undefined ? body : `${body}\n${withheldLine}`
+    return note === undefined ? body : `${body}\n${note}`
   }),
 })
 

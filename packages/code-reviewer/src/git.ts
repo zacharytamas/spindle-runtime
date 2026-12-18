@@ -516,15 +516,16 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   seedChanged(repo, store, config, headCommit(repo))
   // No prototype, so a file named "__proto__" is an entry like any other.
   const excluded: Record<string, string> = Object.create(null)
-  const withheld: string[] = []
+  const candidates =
+    kind === "uncommitted"
+      ? exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
+          .split("\0")
+          .filter(Boolean)
+      : []
+  const withheld = candidates.filter((file) => credentialReason(file) !== undefined).toSorted()
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
-    const candidates = exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
-      .split("\0")
-      .filter(Boolean)
-    withheld.push(...candidates.filter((file) => credentialReason(file) !== undefined))
-    withheld.sort()
     const regular = candidates.filter((file) => isRegularFile(path.join(repo.root, file)))
     const attributes = exec(
       repo.root,

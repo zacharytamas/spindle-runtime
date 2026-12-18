@@ -20,7 +20,7 @@ import type {
   Target,
 } from "#code-reviewer/review.ts"
 import { policy } from "#code-reviewer/settings.ts"
-import { withhold, withheldFor } from "#code-reviewer/withheld.ts"
+import { withhold } from "#code-reviewer/withheld.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -204,9 +204,6 @@ export const ensureReview = async (state: ThreadState) => {
 // Own entries only, so a file named "constructor" or "toString" is not mistaken for a rename.
 export const renamedFrom = (snapshot: Snapshot, file: string | undefined) =>
   file !== undefined && Object.hasOwn(snapshot.renamed, file) ? snapshot.renamed[file] : undefined
-
-// Why the review withholds this file's contents, or undefined when it may be read.
-export const withheldIn = (snapshot: Snapshot, file: string) => withheldFor(snapshot.withheld ?? {}, file)
 
 export const viewing = async (state: ThreadState, review: Review, files: readonly string[]) => {
   const fresh = files.filter((file) => review.snapshot.files.includes(file) && !review.viewed.includes(file))
