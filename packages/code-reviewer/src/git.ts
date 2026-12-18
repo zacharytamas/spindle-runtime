@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -127,7 +127,11 @@ const inside = (child: string, parent: string) => {
 // A directory only this user can enter, outside the reviewed repository. Another local user could otherwise create it
 // first and plant alternates that the review would read as the repository.
 const privateRoot = (avoid: readonly string[]) => {
-  mkdirSync(tmpdir(), { recursive: true })
+  // Never created here: a missing TMPDIR could name a path inside the reviewed repository, and creating it would write
+  // there before the containment check could refuse.
+  if (!existsSync(tmpdir())) {
+    throw new GitError(`The temporary directory ${tmpdir()} does not exist. Create it or point TMPDIR elsewhere.`)
+  }
   const temporary = realpathSync(tmpdir())
   if (avoid.some((dir) => inside(temporary, realpathSync(dir)))) {
     throw new GitError(

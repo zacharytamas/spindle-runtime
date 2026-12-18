@@ -347,6 +347,12 @@ describe("code reviewer over Spindle MCP", () => {
     await refused.review().catch(() => undefined)
     expect(refused.toolResults(1).at(-1)).toContain("is inside the reviewed repository")
     expect(readdirSync(inner)).toStrictEqual([])
+    // A missing TMPDIR inside the repository is refused without creating it.
+    const missing = path.join(repo.root, "missing", "sub")
+    const absent = await open(repo.root, [{ name: "inspect_changes" }], { TMPDIR: missing })
+    await absent.review().catch(() => undefined)
+    expect(absent.toolResults(1).at(-1)).toContain("does not exist")
+    expect(existsSync(path.join(repo.root, "missing"))).toBe(false)
     const claimed = { id: "F1", disposition: "withdrawn", basis: "host_claim", reason: "The host said so." }
     // Its own temporary directory, so every private Git directory the review makes is visible here.
     const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
