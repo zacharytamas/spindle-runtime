@@ -192,7 +192,8 @@ const readDiff = defineTool({
   execute: guarded(async (state, { path }) => {
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
-    if (path !== undefined && snapshot.outside.includes(path)) {
+    // A submodule can be both: its commit change is reviewable, its own uncommitted edits are not.
+    if (path !== undefined && snapshot.outside.includes(path) && !snapshot.files.includes(path)) {
       throw new RefusedError(`${path} is not reviewable here. Report it as such.`)
     }
     if (path !== undefined && !snapshot.files.includes(path)) {
@@ -207,7 +208,7 @@ const readDiff = defineTool({
       path === undefined
         ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
         : [path, ...(from === undefined ? [] : [from])]
-    const text = git.diff(repo, snapshot.base, snapshot.head, files)
+    const text = git.diff(repo, snapshot.base, snapshot.head, files, snapshot.outside)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."

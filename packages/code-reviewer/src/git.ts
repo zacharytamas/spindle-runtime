@@ -302,6 +302,36 @@ const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
   }
 }
 
+// Copies the indexed blobs of modified tracked files into the private store. Reading them leaves the repository's
+// objects untouched, and unpacking into the private store skips any it already holds.
+// shortcut: the pack passes through memory, so modified files over 64 MiB in total fail the review. Stream it if needed.
+const seedIndexed = (repo: Repo, env: Record<string, string>) => {
+  const oids = git(repo, ["ls-files", "-z", "--stage", "--modified"], [], env)
+    .split("\0")
+    .flatMap((entry) => {
+      const [mode, oid] = entry.split(" ")
+      return oid && mode !== "160000" ? [oid] : []
+    })
+  if (oids.length === 0) {
+    return
+  }
+  const run = (args: readonly string[], input: string | Buffer, store: Record<string, string>) => {
+    try {
+      return execFileSync("git", [...READ_ONLY, ...args], {
+        cwd: repo.root,
+        input,
+        maxBuffer: MAX_OUTPUT,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...baseEnv(), ...repo.noFilters, ...store },
+      })
+    } catch (error) {
+      throw new GitError(error instanceof Error ? error.message : "git failed")
+    }
+  }
+  const pack = run(["pack-objects", "--stdout", "-q"], `${[...new Set(oids)].join("\n")}\n`, storeEnv(repo))
+  run(["unpack-objects", "-q"], pack, { GIT_OBJECT_DIRECTORY: repo.snapshots })
+}
+
 // One content-addressed tree of the index, or of the whole working tree when `worktree` is set: tracked edits, staged
 // changes and untracked files that are not ignored. The real index, its shared files, refs and the object store stay
 // untouched, and no hook or filter runs.
@@ -319,6 +349,9 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
           [],
           paths,
         )
+      // Line-ending conversion reads a file's indexed blob to decide whether to keep its CRLF. Writes cannot see the
+      // repository's store, so those blobs are copied into the private one first.
+      seedIndexed(repo, env)
       // Entries marked assume-unchanged hide their edits from --modified. Sparse entries (skip-worktree) stay as they are.
       update(
         ["--no-assume-unchanged"],
@@ -446,31 +479,32 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
 // Exact repository-relative paths, and everything below them, left out of a search.
 const excluding = (paths: readonly string[]) => paths.map((file) => `:(top,literal,exclude)${file}`)
 
-const GLOB_SPECIAL = /[*?[\]\\]/gu
-
-// The diff of exactly these files. A path names its descendants too when it was a file in one version and a directory
-// in the other, and those may be not reviewable, so they are excluded with an escaped glob. A literal "file/" exclude
-// would also hide a submodule's own commit change.
-export const diff = (repo: Repo, base: string, head: string, files: readonly string[]) =>
+// The diff of exactly these files. A path also names its descendants when it was a file in one version and a directory
+// in the other, so not-reviewable paths below a requested one are excluded. An exclude covers its own descendants too,
+// so only those strictly below a requested path are passed, never an ancestor of one.
+export const diff = (repo: Repo, base: string, head: string, files: readonly string[], outside: readonly string[]) =>
   git(repo, [
     "diff",
     ...DIFF_FLAGS,
     base,
     head,
     "--",
-    ...files.flatMap((file) => [
-      `:(top,literal)${file}`,
-      `:(top,glob,exclude)${file.replaceAll(GLOB_SPECIAL, String.raw`\$&`)}/**`,
-    ]),
+    ...files.map((file) => `:(top,literal)${file}`),
+    ...excluding(outside.filter((item) => files.some((file) => item.startsWith(`${file}/`)))),
   ])
 
 // The repository-relative spelling Git uses for a file in a tree, so "./a" and "a//b" match the names the review
 // lists. Undefined unless the path names a file itself: Git would otherwise list a directory's children for it.
 export const canonical = (repo: Repo, tree: string, file: string) => {
-  const [info = "", name] = (
-    git(repo, [...literal, "ls-tree", "-z", "--full-tree", tree, "--", file]).split("\0")[0] ?? ""
-  ).split("\t")
-  return info.split(" ")[1] === "blob" && name === path.posix.normalize(file).replace(/^\.\//u, "") ? name : undefined
+  // Each entry is "<mode> <type> <oid>\t<path>", and a path may itself contain tabs.
+  const entry = git(repo, [...literal, "ls-tree", "-z", "--full-tree", tree, "--", file]).split("\0")[0] ?? ""
+  const tab = entry.indexOf("\t")
+  const name = entry.slice(tab + 1)
+  return tab > 0 &&
+    entry.slice(0, tab).split(" ")[1] === "blob" &&
+    name === path.posix.normalize(file).replace(/^\.\//u, "")
+    ? name
+    : undefined
 }
 
 // Undefined when the path is not a file in the tree.

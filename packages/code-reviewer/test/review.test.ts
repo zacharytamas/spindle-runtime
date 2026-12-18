@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -492,24 +493,57 @@ describe("code reviewer over Spindle MCP", () => {
     expect(filesUnder(objects)).toStrictEqual(before)
   }, 60_000)
 
+  it("keeps CRLF as Git would and shows both sides of a file that became a directory", async () => {
+    const repo = repository({}, { "crlf.txt": "a\r\nb\r\n", shape: "old\n" })
+    repo.write(".gitattributes", "crlf.txt text=auto\n")
+    repo.write("crlf.txt", "a\r\nb\r\nc\r\n")
+    rmSync(path.join(repo.root, "shape"))
+    repo.write("shape/child", "new\n")
+    // What `git add -A` would store, computed on a copy of the index so the repository stays as it is.
+    const index = path.join(repo.root, "..", `${path.basename(repo.root)}-index`)
+    copyFileSync(path.join(repo.root, ".git", "index"), index)
+    const real = execFileSync("sh", ["-c", "git add -A && git write-tree"], {
+      cwd: repo.root,
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: index },
+    }).trim()
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Reshapes files.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { head: real } } })
+    expect(server.toolResults(2).at(-1)).toMatch(
+      /\+\+\+ \/dev\/null\n@@ -1 \+0,0 @@\n-old[\s\S]*\+\+\+ b\/shape\/child/u,
+    )
+  }, 60_000)
+
   it("diffs a deleted file whose directory became a filtered file, and refuses a directory as a file", async () => {
-    const repo = repository({}, { ".gitattributes": "config filter=probe\n", "config/value": "v\n" })
+    const repo = repository(
+      { "a\tb.js": "tabbed\n" },
+      { ".gitattributes": "config filter=probe\n", "config/value": "v\n" },
+    )
     repo.git("config", "filter.probe.clean", "cat")
     rmSync(path.join(repo.root, "config"), { recursive: true })
     repo.write("config", "replaced\n")
+    const onTabbed = { ...emptyList, location: { path: "a\tb.js", start: 1, end: 1 } }
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff", args: { path: "config/value" } },
       { name: "read_file", args: { path: "src/" } },
       { name: "read_file", args: { path: "." } },
-      { name: "record_assessment", args: { summary: "Moves config.", findings: [] } },
-      finish("approve", []),
+      { name: "read_file", args: { path: "a\tb.js" } },
+      { name: "record_assessment", args: { summary: "Moves config.", findings: [onTabbed] } },
+      finish("request_changes", [kept]),
     ])
     await expect(server.review()).resolves.toMatchObject({
-      result: { reviewed: { files: 1, notReviewed: ["config"] } },
+      result: { reviewed: { files: 2, notReviewed: ["config"] }, findings: [{ location: { path: "a\tb.js" } }] },
     })
     expect(server.toolResults(2).at(-1)).toContain("-v")
     expect(server.toolResults(3).at(-1)).toContain("src/ is not a file")
     expect(server.toolResults(4).at(-1)).toContain(". is not a file")
+    // A tab is part of the name, not a separator.
+    expect(server.toolResults(5).at(-1)).toContain("1\ttabbed")
   }, 60_000)
 })
