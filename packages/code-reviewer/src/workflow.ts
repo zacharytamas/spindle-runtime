@@ -19,6 +19,7 @@ import type {
   Snapshot,
   Target,
 } from "#code-reviewer/review.ts"
+import { policy } from "#code-reviewer/settings.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -59,7 +60,7 @@ export const settings = (state: ThreadState) => {
   return {
     workspace: parsed.data.workspace,
     input: parsed.data.input,
-    interview: parsed.data.config?.interview ?? true,
+    policy: policy(parsed.data.config),
   }
 }
 
@@ -244,9 +245,17 @@ export const checkFindings = (repo: git.Repo, snapshot: Snapshot, findings: read
   }
 }
 
-export const stage = (findings: readonly Finding[], questions: readonly QuestionInput[], interview: boolean): Round => {
-  if (!interview) {
+export const stage = (
+  findings: readonly Finding[],
+  prior: readonly Round[],
+  questions: readonly QuestionInput[],
+  rounds: number,
+): Round => {
+  if (rounds === 0) {
     throw new RefusedError("This repository disabled the interview. Record the assessment without questions.")
+  }
+  if (prior.length >= rounds) {
+    throw new RefusedError("No more rounds. Finish the review and list what stays uncertain.")
   }
   if (questions.length > MAX_QUESTIONS) {
     throw new RefusedError(
@@ -262,7 +271,11 @@ export const stage = (findings: readonly Finding[], questions: readonly Question
   if (unknown.length > 0) {
     throw new RefusedError(`affects names unknown findings: ${unknown.join(", ")}`)
   }
-  return { questions: questions.map((item, index) => ({ ...item, id: `${item.audience}-${index + 1}` })), asked: false }
+  const offset = prior.reduce((sum, item) => sum + item.questions.length, 0)
+  return {
+    questions: questions.map((item, index) => ({ ...item, id: `${item.audience}-${offset + index + 1}` })),
+    asked: false,
+  }
 }
 
 const parseJson = (text: string): unknown => {

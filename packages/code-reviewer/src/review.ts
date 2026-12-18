@@ -1,11 +1,11 @@
 import { z } from "zod"
+import { config } from "#code-reviewer/settings.ts"
 
 // The review lives in one durable value. Each interactive turn runs in a fresh worker, so the workflow keeps nothing in
 // memory between tool calls.
 export const STATE_KEY = "code_reviewer.review"
 export const MAX_QUESTIONS = 5
 export const MAX_OPERATOR_QUESTIONS = 2
-export const MAX_ROUNDS = 2
 
 const nonblank = z.string().regex(/\S/u)
 
@@ -35,11 +35,7 @@ export type Target =
 export const requiredSchema = z.object({
   input,
   workspace: z.string().optional(),
-  config: z
-    .strictObject({
-      interview: z.boolean().optional().describe("Set false to review without asking the host any questions"),
-    })
-    .optional(),
+  config: config.optional(),
 })
 
 const severity = z.enum(["critical", "high", "medium", "low"])
@@ -75,7 +71,11 @@ export const question = z.strictObject({
   audience: z
     .enum(["host", "operator"])
     .describe("host: the implementing agent can answer from its work. operator: needs a product or priority decision."),
-  prompt: nonblank.max(1000),
+  prompt: nonblank
+    .max(1000)
+    .describe(
+      "Ask neutrally. Do not reveal your findings, their severity or your verdict: ask what should happen, not whether something is a bug.",
+    ),
   affects: z.array(nonblank).describe("Ids of preliminary findings whose outcome depends on the answer"),
 })
 export type QuestionInput = z.infer<typeof question>

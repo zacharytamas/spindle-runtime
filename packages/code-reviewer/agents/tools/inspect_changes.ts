@@ -1,9 +1,9 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
-import { methodologies } from "#code-reviewer/methodologies.ts"
 import type { Snapshot } from "#code-reviewer/review.ts"
-import { ensureReview, guarded } from "#code-reviewer/workflow.ts"
+import { briefing } from "#code-reviewer/settings.ts"
+import { ensureReview, guarded, settings } from "#code-reviewer/workflow.ts"
 
 const subjectOf = (snapshot: Snapshot) => {
   const { target } = snapshot
@@ -22,6 +22,7 @@ const inspectChanges = defineTool({
   args: z.object({}),
   execute: guarded(async (state) => {
     const { review, repo } = await ensureReview(state)
+    const { policy } = settings(state)
     const { snapshot } = review
     const files = git
       .changedFiles(repo, snapshot.base, snapshot.head)
@@ -30,7 +31,6 @@ const inspectChanges = defineTool({
       const counts = file.added === null ? "binary" : `+${file.added} -${file.removed}`
       return `${file.status}\t${counts}\t${file.from ? `${file.from} -> ` : ""}${file.path}`
     })
-    const catalog = [...methodologies.values()].map((item) => `- ${item.name}: ${item.description}`)
     const subject = subjectOf(snapshot)
     const unreviewed = Object.keys(snapshot.filtered).toSorted()
     const filtered =
@@ -41,7 +41,7 @@ const inspectChanges = defineTool({
       `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
       filtered,
-      `Methodologies you can load with load_methodology:\n${catalog.join("\n")}`,
+      briefing(policy),
     ]
       .filter(Boolean)
       .join("\n\n")
