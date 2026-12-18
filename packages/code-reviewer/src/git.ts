@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -69,13 +69,19 @@ const baseEnv = () => ({
   GIT_TERMINAL_PROMPT: "0",
 })
 
-const exec = (cwd: string, args: readonly string[], env: Record<string, string>, allowed: readonly number[] = []) => {
+const exec = (
+  cwd: string,
+  args: readonly string[],
+  env: Record<string, string>,
+  allowed: readonly number[] = [],
+  input?: string,
+) => {
   try {
     return execFileSync("git", [...READ_ONLY, ...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: MAX_OUTPUT,
-      stdio: ["ignore", "pipe", "pipe"],
+      ...(input === undefined ? { stdio: ["ignore", "pipe", "pipe"] } : { input, stdio: ["pipe", "pipe", "pipe"] }),
       env: { ...baseEnv(), ...env },
     })
   } catch (error) {
@@ -104,6 +110,7 @@ const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = [
 const literal = ["--literal-pathspecs"]
 
 const FILTER = /^filter\.(?<name>.+)\.(?:clean|process)$/u
+const FILTER_SETTING = /^filter\.(?<name>.+)\.clean=$/u
 
 export const openRepo = (workspace: string): Repo => {
   const [root, objects, index] = exec(
@@ -137,6 +144,25 @@ export const openRepo = (workspace: string): Repo => {
   return { root, objects, snapshots, index, emptyTree, noFilters }
 }
 
+// Files whose attributes name a filter the repository configures. With filters off, their working bytes are not what
+// Git would store, so the reviewer reports them as not reviewable rather than as changed.
+export const filtered = (repo: Repo, files: readonly string[]) => {
+  if (repo.noFilters.length === 0 || files.length === 0) {
+    return []
+  }
+  const fields = withIndex(repo, (env) =>
+    git(repo, [...literal, "check-attr", "-z", "filter", "--", ...files], [], env),
+  ).split("\0")
+  const names = new Set(repo.noFilters.flatMap((setting) => FILTER_SETTING.exec(setting)?.groups?.name ?? []))
+  const hits: string[] = []
+  for (let at = 0; at + 2 < fields.length; at += 3) {
+    if (names.has(fields[at + 2] ?? "")) {
+      hits.push(fields[at] ?? "")
+    }
+  }
+  return hits
+}
+
 // Undefined when the revision does not exist.
 export const revision = (repo: Repo, rev: string) =>
   git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", rev], [1]).trim() || undefined
@@ -157,33 +183,72 @@ export const mergeBase = (repo: Repo, a: string, b: string) => {
   return oid
 }
 
-// One content-addressed tree of the index, or of the whole working tree when `worktree` is set: tracked edits, staged
-// changes and untracked files that are not ignored. It works on a standalone copy of the real index, which keeps the
-// stat cache. The real index, its shared files, refs and the object store stay untouched, and no hook or filter runs.
-export const snapshot = (repo: Repo, worktree: boolean) => {
-  const index = path.join(path.dirname(repo.snapshots), `index-${randomUUID()}`)
+// A standalone copy of the repository's index in a private directory. Git refreshes a split index's shared file
+// whenever it reads it, so the copy is unsplit inside a throwaway Git directory before anything else reads it. Every
+// index read the reviewer makes goes through this copy, and the caller removes it.
+const privateIndex = (repo: Repo) => {
+  const scratch = path.join(path.dirname(repo.snapshots), `index-${randomUUID()}`)
+  const index = path.join(scratch, "index")
+  mkdirSync(path.join(scratch, "objects", "info"), { recursive: true, mode: 0o700 })
   const env = { GIT_INDEX_FILE: index }
+  if (!existsSync(repo.index)) {
+    // No index yet: start from HEAD, or from nothing before the first commit.
+    git(repo, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], [], env)
+    return { scratch, env }
+  }
+  copyFileSync(repo.index, index)
+  const gitDir = path.dirname(repo.index)
+  const shared = readdirSync(gitDir).filter((entry) => entry.startsWith("sharedindex."))
+  if (shared.length > 0) {
+    for (const name of shared) {
+      copyFileSync(path.join(gitDir, name), path.join(scratch, name))
+    }
+    writeFileSync(path.join(scratch, "HEAD"), "ref: refs/heads/main\n")
+    writeFileSync(path.join(scratch, "config"), "[core]\n\trepositoryformatversion = 0\n")
+    mkdirSync(path.join(scratch, "refs"))
+    writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${repo.objects}\n`)
+    exec(repo.root, ["update-index", "--no-split-index"], { GIT_DIR: scratch, GIT_WORK_TREE: repo.root, ...env })
+    for (const name of readdirSync(scratch).filter((entry) => entry.startsWith("sharedindex."))) {
+      rmSync(path.join(scratch, name))
+    }
+  }
+  return { scratch, env }
+}
+
+const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
+  const { scratch, env } = privateIndex(repo)
   try {
-    try {
-      copyFileSync(repo.index, index)
-    } catch {
-      // No index yet: start from HEAD, or from nothing before the first commit.
-      git(repo, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], [], env)
-    }
-    if (worktree) {
-      git(repo, ["add", "--all"], [], env)
-    }
-    return git(repo, ["write-tree"], [], env).trim()
+    return use(env)
   } finally {
-    rmSync(index, { force: true })
+    rmSync(scratch, { recursive: true, force: true })
   }
 }
+
+// One content-addressed tree of the index, or of the whole working tree when `worktree` is set: tracked edits, staged
+// changes and untracked files that are not ignored. The real index, its shared files, refs and the object store stay
+// untouched, and no hook or filter runs.
+export const snapshot = (repo: Repo, worktree: boolean) =>
+  withIndex(repo, (env) => {
+    if (worktree) {
+      // The same result as `git add --all`, but `add` refreshes the modification time of objects the repository
+      // already holds. update-index writes new objects to the private store and leaves existing ones alone.
+      const paths = git(repo, ["ls-files", "-z", "--modified", "--others", "--deleted", "--exclude-standard"], [], env)
+      exec(
+        repo.root,
+        [...repo.noFilters, "update-index", "-z", "--add", "--remove", "--stdin"],
+        { ...storeEnv(repo), ...env },
+        [],
+        paths,
+      )
+    }
+    return git(repo, ["write-tree"], [], env).trim()
+  })
 
 // Checked-out submodules whose own working tree has edits. A tree records only a submodule's commit, so a snapshot
 // misses them. `git status` in the superproject would re-hash racily clean files through the project's clean filters,
 // so this lists gitlinks from the index and asks each submodule about its own files only.
 export const dirtySubmodules = (repo: Repo) =>
-  git(repo, ["ls-files", "--stage", "-z"])
+  withIndex(repo, (env) => git(repo, ["ls-files", "--stage", "-z"], [], env))
     .split("\0")
     .flatMap((entry) => (entry.startsWith("160000 ") ? [entry.slice(entry.indexOf("\t") + 1)] : []))
     .filter((file) => {
@@ -193,7 +258,8 @@ export const dirtySubmodules = (repo: Repo) =>
       }
       const submodule = openRepo(dir)
       return (
-        exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=no"], {}, [128]).trim() !== ""
+        exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], {}, [128]).trim() !==
+        ""
       )
     })
 
@@ -247,23 +313,7 @@ export const blob = (repo: Repo, tree: string, file: string) => {
 
 // Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
 export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
-  git(
-    repo,
-    [
-      "--glob-pathspecs",
-      "grep",
-      "-n",
-      "-I",
-      "--no-color",
-      "-E",
-      "-e",
-      pattern,
-      tree,
-      "--",
-      ...paths.map((item) => (item.endsWith("/") ? `${item}**` : item)),
-    ],
-    [1],
-  )
+  git(repo, ["grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths], [1])
     .split("\n")
     .filter(Boolean)
     .map((line) => line.slice(tree.length + 1))

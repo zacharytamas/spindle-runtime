@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
@@ -40,7 +49,7 @@ const open = async (workspace: string, script: readonly Call[]) => {
   return server
 }
 
-// Every file under the Git directory with its content hash, to show that a review wrote nothing there.
+// Every file under the Git directory with its content hash and modification time, to show that a review wrote nothing.
 const gitDirectory = (root: string) => {
   const files: string[] = []
   const walk = (dir: string) => {
@@ -49,7 +58,8 @@ const gitDirectory = (root: string) => {
       if (statSync(full).isDirectory()) {
         walk(full)
       } else {
-        files.push(`${path.relative(root, full)} ${createHash("sha256").update(readFileSync(full)).digest("hex")}`)
+        const hash = createHash("sha256").update(readFileSync(full)).digest("hex")
+        files.push(`${path.relative(root, full)} ${hash} ${statSync(full).mtimeMs}`)
       }
     }
   }
@@ -121,17 +131,24 @@ describe("code reviewer over Spindle MCP", () => {
     const hook = path.join(repo.root, ".git", "hooks", "post-index-change")
     writeFileSync(hook, `#!/bin/sh\necho hook >> ${ran}\n`)
     chmodSync(hook, 0o755)
+    // Age every file, so a read that only refreshes a modification time shows up.
+    const old = new Date("2020-01-01T00:00:00Z")
+    for (const file of gitDirectory(repo.root)) {
+      utimesSync(path.join(repo.root, file.split(" ")[0] ?? ""), old, old)
+    }
     const before = gitDirectory(repo.root)
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },
-      { name: "record_assessment", args: { summary: "Adds half and notes.", findings: [] } },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
       finish("approve", []),
     ])
+    // The filtered file is reported as not reviewable instead of being compared byte for byte.
     await expect(server.review({ target: "branch", base: "main" })).resolves.toMatchObject({
       status: "completed",
-      result: { verdict: "approve", reviewed: { files: 2 } },
+      result: { verdict: "approve", reviewed: { files: 1, notReviewed: ["notes.dat"] } },
     })
+    expect(server.toolResults(1).at(-1)).toContain("Not reviewable here: notes.dat")
     expect(gitDirectory(repo.root)).toStrictEqual(before)
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
   }, 60_000)

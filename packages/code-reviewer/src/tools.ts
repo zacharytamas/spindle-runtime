@@ -29,7 +29,7 @@ const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
 const MAX_DRIFT = 200
 // Spindle refuses a final result over 1 MiB, after the session has already stopped. Stay well below it.
-const MAX_RESULT_CHARS = 512 * 1024
+const MAX_RESULT_BYTES = 512 * 1024
 const MAX_READ_LINES = 400
 const MAX_SEARCH_LINES = 200
 
@@ -106,12 +106,20 @@ const ensureReview = async (state: ThreadState) => {
   const repo = git.openRepo(workspace)
   const target = { ...input, target: input.target ?? "worktree" }
   const { base, head, history } = resolveTarget(repo, target)
-  const changed = git.changedFiles(repo, base, head)
+  const worktree = target.target !== "commit" && target.target !== "staged"
+  // Filtered files: with the project's filters off, their working bytes are not what Git stores, so they are excluded.
+  const unfiltered = worktree
+    ? git.filtered(
+        repo,
+        git.changedFiles(repo, base, head).map((file) => file.path),
+      )
+    : []
+  const changed = git.changedFiles(repo, base, head).filter((file) => !unfiltered.includes(file.path))
   const files = changed.map((file) => file.path)
   const renamed = Object.fromEntries(
     changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
   )
-  const outside = target.target === "commit" ? [] : git.dirtySubmodules(repo)
+  const outside = [...(target.target === "commit" ? [] : git.dirtySubmodules(repo)), ...unfiltered]
   const review: Review = {
     snapshot: { target, root: repo.root, base, head, history, files, renamed, outside },
     viewed: [],
@@ -161,7 +169,7 @@ const inspectChanges = defineTool({
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
       snapshot.outside.length === 0
         ? ""
-        : `These submodules have uncommitted edits that this review cannot see: ${snapshot.outside.join(", ")}`,
+        : `Not reviewable here: ${snapshot.outside.join(", ")}. These are submodules with uncommitted edits or files that pass through a Git filter. Say so in the review.`,
       `Methodologies you can load with load_methodology:\n${catalog.join("\n")}`,
     ]
       .filter(Boolean)
@@ -206,8 +214,8 @@ const readFile = defineTool({
       await viewing(state, review, [path])
       return `${path} (${version}) is empty.`
     }
-    if (start > lines.length) {
-      throw new RefusedError(`${path} has ${lines.length} lines.`)
+    if (start > lines.length || (end !== undefined && end < start)) {
+      throw new RefusedError(`${path} has ${lines.length} lines. Ask for a range from 1 to ${lines.length}.`)
     }
     await viewing(state, review, [path])
     const last = Math.min(end ?? start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, lines.length)
@@ -452,7 +460,9 @@ const driftSince = (repo: git.Repo, snapshot: Snapshot) => {
     return []
   }
   const now = git.snapshot(repo, snapshot.target.target !== "staged")
-  return now === snapshot.head ? [] : git.changedPaths(repo, snapshot.head, now)
+  const changed = now === snapshot.head ? [] : git.changedPaths(repo, snapshot.head, now)
+  const submodules = git.dirtySubmodules(repo).filter((file) => !snapshot.outside.includes(file))
+  return [...changed, ...submodules]
 }
 
 const finishReview = defineTool({
@@ -483,8 +493,9 @@ const finishReview = defineTool({
       ...(drift.length ? { changedSinceReview: drift.slice(0, MAX_DRIFT) } : {}),
     }
     const result = JSON.stringify({ ...concluded, reviewed })
-    if (result.length > MAX_RESULT_CHARS) {
-      throw new RefusedError(`The review is ${result.length} characters. Shorten it below ${MAX_RESULT_CHARS}.`)
+    const bytes = new TextEncoder().encode(result).length
+    if (bytes > MAX_RESULT_BYTES) {
+      throw new RefusedError(`The review is ${bytes} bytes. Shorten it below ${MAX_RESULT_BYTES}.`)
     }
     await state.stopSession({ result })
     return "Delivered."

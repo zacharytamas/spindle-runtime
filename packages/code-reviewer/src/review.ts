@@ -107,7 +107,7 @@ export interface Snapshot {
   readonly files: readonly string[]
   // Renamed files, from new path to old path.
   readonly renamed: Readonly<Record<string, string>>
-  // Submodules with uncommitted edits, which the snapshot cannot hold.
+  // Paths the snapshot cannot hold faithfully: submodules with uncommitted edits, and files that pass through a filter.
   readonly outside: readonly string[]
 }
 
