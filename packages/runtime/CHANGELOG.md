@@ -1,5 +1,27 @@
 # spindle-runtime
 
+## 0.2.1
+
+### Patch Changes
+
+- bf23757: Add internal support for answering a pending batch of questions on the original agent session. Spindle accepts a complete batch once and saves the result and any next question together. MCP registration will follow separately.
+- 7c98df6: Ignore non-decimal numeric `Retry-After` headers such as `0x10` and `1e3`. HTTP dates and decimal seconds, including fractions, still work.
+- ecd23bc: Store each interactive question round in the conversation's SQLite database. Only one worker can accept a batch of answers, and only while the root's message history is unchanged. Spindle saves the response and any next question in one transaction so a restart cannot leave them out of sync.
+- 4f9ece9: Register a specialist with `completion = "interactive"` to let MCP callers answer questions across calls and server restarts. Start `spindle mcp` with a private `--sessions-dir`, a `--session-ttl` in seconds and a database encryption key. Use `spindle_answer` to continue the conversation or recover a saved reply.
+- 7c98df6: Honor `reasoning.exclude` for scripted responses and explicit chunks in both `stream` and `generate`.
+- b3100ba: Add internal MCP support for specialists that ask questions across calls. The adapter returns structured results and accepts answers through a shared `spindle_answer` tool. Operator configuration remains unchanged.
+- e781f6d: Add internal validation for interactive agent turns. Spindle distinguishes a request for input from a completed JSON result and matches each answer to its question by ID. Existing MCP tools keep their current behavior.
+- d0f5c5f: Run each interactive start or answer in a separate worker. The host validates the reply and waits for the worker to exit before returning, so no worker stays open between questions.
+- cf6d196: Track transactions through the safe SQL client and clear the transaction marker before running post-commit callbacks.
+- a47f164: Mask the full span of overlapping secrets in stored and streamed text. Keep masking short assignments when another transferred value hides the variable name.
+- f7d0382: Add private SQLite storage for interactive agent conversations. A fresh worker can reopen the same database using a sealed continuation. Spindle checks the tool registration, project, workspace, and database file identity before returning the store.
+- 0b7f0ee: Let internal callers retry the same answers to recover a saved response, including its original continuation. Spindle reports when work is still in progress, the outcome is unknown, or the answers conflict. A retry never sends accepted answers to the agent again.
+- 562a493: Encrypt pending bootstrap inputs and validated arguments before writing them to SQLite. Check the proposed child tree in memory so rejected creates and request lookups leave no provisional child data in the write-ahead log.
+  
+  Stop older writers before upgrading. The first open uses the existing key to migrate pending requests, rebuilds the database with `VACUUM`, and truncates the write-ahead log. Allow time and disk space for this step. To roll back, restore a protected pre-upgrade backup with the older runtime.
+- cd8cbeb: Skip create and update hooks that have yet to start when the writer's handle expires.
+- 9657f78: Add internal support for starting an interactive invocation. The first turn can return a final JSON object or save questions and the open session before returning a continuation. MCP registration for interactive agents will follow separately.
+
 ## 0.2.0
 
 ### Minor Changes
