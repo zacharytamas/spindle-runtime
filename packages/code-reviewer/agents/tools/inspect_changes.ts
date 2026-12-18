@@ -42,9 +42,14 @@ const inspectChanges = defineTool({
       withheldRows.length === 0
         ? ""
         : `Withheld: names suggest credentials, so their contents are never shown and they need no review:\n${withheldRows.join("\n")}`
+    const unsupported =
+      snapshot.unsupported.length === 0
+        ? ""
+        : `No text diff: binary changes. They need no read and are reported in reviewed.coverage.unsupported:\n${snapshot.unsupported.join("\n")}`
     return [
       `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
+      unsupported,
       filtered,
       withheld,
       briefing(policy),

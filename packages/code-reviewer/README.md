@@ -18,7 +18,7 @@ The tools also check each resolution against the record.
 
 - A defect stays unless the reviewer verified evidence against it. An answer cannot withdraw it, lower its severity or move it to another category. If you accept a defect's risk, the reviewer keeps the finding and records your answer with it.
 - An answer can settle a risk, design, simplification or tests concern. The resolution must cite the answer's question id. That question must have gone to the right audience, listed the finding in `affects`, and received a usable answer. A blank answer, or one that is `unknown` or `unavailable` (with or without the `Operator:` prefix), settles nothing. The questions ask the host to answer `unknown:` with a reason when nobody knows, so the reviewer can recognize it.
-- The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings, `approve_with_comments` allows `medium` or lower, and `request_changes` needs at least one finding. `inconclusive` is always allowed.
+- The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings, `approve_with_comments` allows `medium` or lower, and `request_changes` needs at least one finding. `approve` and `approve_with_comments` also need every readable file fully read. `inconclusive` is always allowed.
 
 ## What it reviews
 
@@ -48,7 +48,20 @@ The reviewer withholds files whose names look like credentials, in every review 
 
 Inspection, diffs, file reads and searches never show a withheld file's contents. In uncommitted, staged and branch reviews, a changed credential file is kept at its committed version in the private snapshot, so neither its staged nor its working bytes are copied to disk; its committed version stays in Git's own object store and is withheld too. An uncommitted withheld file also keeps the default review on the uncommitted changes. The final result lists withheld files in `reviewed.withheld`, each with a reason.
 
-This is not a secret scanner. A secret in an ordinarily named file, such as a copy of `.env`, is still read. Ignored files are never snapshotted anyway. Withheld file names remain visible, and line counts in `inspect_changes` cover the other files only. Withholding does not count as review coverage: a later change decides how coverage and the verdict treat it.
+This is not a secret scanner. A secret in an ordinarily named file, such as a copy of `.env`, is still read. Ignored files are never snapshotted anyway. Withheld file names remain visible, and line counts in `inspect_changes` cover the other files only. [Withholding does not count as review coverage](#review-coverage).
+
+## Review coverage
+
+Review coverage comes only from `read_diff`. `read_file` and `search_code` never count as reading a change.
+
+- A whole-change `read_diff` that fits in one result covers every readable file in the snapshot. A cut one covers none.
+- A large file's diff is read in pages with `page`. The file counts once every page has been delivered, in any order. Repeats are harmless.
+- Before `record_assessment`, every readable file must be fully read or listed in `skipped` with a reason. Partially read files are included.
+- Reads after `record_assessment` do not change coverage.
+- `approve` and `approve_with_comments` need every readable file fully read. `request_changes` and `inconclusive` do not.
+- Binary files have no text diff. They are reported as unsupported.
+- Withheld and filter-excluded files are reported apart. They do not block approval when every readable file is covered.
+- A nonempty target with nothing readable cannot be approved. An empty target can.
 
 ## Install with Spindle
 
@@ -127,6 +140,7 @@ A completed review returns an object like this.
     "base": "…",
     "head": "…",
     "files": 1,
+    "coverage": { "readable": 1, "inspected": 1, "partial": [], "unsupported": [] },
     "skipped": [],
     "withheld": [],
     "methodologies": ["correctness"],
@@ -139,7 +153,8 @@ A completed review returns an object like this.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists the preliminary findings that the reviewer revised or withdrew, plus those it kept because of an answer. Each entry gives the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`. A claim also gives `answerId`, which matches an `id` in `interview`.
 - `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }`, `{ "kind": "staged" }` or `{ "kind": "branch", "base": "origin/main" }`, as you named it. `base` is the commit or tree the change is compared with: the merge base for a branch review. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
-- `reviewed.withheld` lists the files the reviewer did not read, sorted by path, each as `{ "path": "…", "reason": "…" }`. Withheld files are not counted in `reviewed.files` and need no view before the assessment.
+- `reviewed.coverage` reports reading: `readable` is the count of readable changed files, `inspected` the count fully read, `partial` lists partly read files as `{ "path": "…", "read": 2, "pages": 4 }` where `read` is a count of delivered pages, and `unsupported` lists binary files. `reviewed.files` still counts every changed readable or binary file in the snapshot, excluding withheld files.
+- `reviewed.withheld` lists the files the reviewer did not read, sorted by path, each as `{ "path": "…", "reason": "…" }`. Withheld files are not counted in `reviewed.files` and need no read.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability

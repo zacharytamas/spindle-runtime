@@ -17,6 +17,7 @@ import {
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { afterEach } from "vitest"
 
 const packageRoot = path.resolve(import.meta.dirname, "..")
 const cli = path.resolve(packageRoot, "../runtime/src/cli/main.ts")
@@ -262,4 +263,31 @@ via = "script"
       rmSync(home, { recursive: true, force: true })
     },
   }
+}
+
+// Closes every server opened through the returned helper when the test ends.
+export const reviewers = () => {
+  const servers: { close: () => Promise<void> }[] = []
+  afterEach(async () => await Promise.all(servers.splice(0).map((server) => server.close())))
+  const open = async (workspace: string, script: readonly Call[], env: Record<string, string> = {}) => {
+    const server = await reviewer(workspace, script, env)
+    servers.push(server)
+    return server
+  }
+  return open
+}
+
+export const lastResult = (server: Awaited<ReturnType<typeof reviewer>>, index: number) =>
+  server.toolResults(index).at(-1) ?? ""
+
+export const halved =
+  "export const average = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length\nexport const half = (n) => n / 2\n"
+
+// 3000 lines of 42 characters: the diff is about 132,000 characters, so it takes three pages of at most 50,000.
+export const largeText = (count = 3000) => {
+  const lines = Array.from(
+    { length: count },
+    (_, index) => `export const line${String(index + 1).padStart(4, "0")} = "${"x".repeat(16)}"`,
+  )
+  return `${lines.join("\n")}\n`
 }
