@@ -144,6 +144,7 @@ export interface StopToolOutcome {
   readonly callId: string
   readonly status: "success" | "error"
   readonly value: unknown
+  readonly ambiguous?: true
 }
 
 export interface RunOutcome {

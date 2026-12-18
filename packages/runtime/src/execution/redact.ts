@@ -335,19 +335,21 @@ export const scanLong = (
   return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
 }
 
-export const redactor = (secrets: ReadonlySet<string>) => (input: string) => {
-  const patterns = secretPatterns(secrets).filter((pattern) => input.includes(pattern))
-  const short = shortRules(secrets)
-  if (patterns.length === 0) {
+const redactText = (input: string, patterns: readonly string[], short: ShortRules | undefined) => {
+  const matches = patterns.filter((pattern) => input.includes(pattern))
+  if (matches.length === 0) {
     return short === undefined ? input : redactShort(short, input)
   }
   const render = (span: string) => (short === undefined ? span : scanShort(short, shortState(), span, true).out)
   let out = ""
-  const { plain } = scanLong(patterns, input, true, 0, (span) => {
+  const { plain } = scanLong(matches, input, true, 0, (span) => {
     out += render(span) + REDACTED
   })
   return out + render(plain)
 }
+
+export const redactor = (secrets: ReadonlySet<string>) => (input: string) =>
+  redactText(input, secretPatterns(secrets), shortRules(secrets))
 
 export const isPlain = (value: object) => {
   const prototype = Object.getPrototypeOf(value)
@@ -360,22 +362,53 @@ export const mapStrings = <A>(
   value: A,
   map: (text: string) => string,
   mapKey: (key: string) => string = (key) => key,
+  checks?: { readonly onCollision: () => void; readonly onLiteral?: (value: number | boolean | null) => void },
 ): A => {
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
     if (typeof item === "string") {
       return map(item)
     }
+    if (checks?.onLiteral && (typeof item === "number" || typeof item === "boolean" || item === null)) {
+      checks.onLiteral(item)
+    }
     if (typeof item !== "object" || item === null || ancestors.has(item) || !isPlain(item)) {
       return item
     }
     ancestors.add(item)
-    const copy = Array.isArray(item)
-      ? item.map((member) => walk(member, ancestors))
-      : Object.fromEntries(Object.entries(item).map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
+    let copy: object
+    if (Array.isArray(item)) {
+      copy = item.map((member) => walk(member, ancestors))
+    } else {
+      const entries = Object.entries(item)
+      copy = Object.fromEntries(entries.map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
+      if (checks && Object.keys(copy).length !== entries.length) {
+        checks.onCollision()
+      }
+    }
     ancestors.delete(item)
     return copy
   }
   return walk(value, new Set()) as A
+}
+
+export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undefined => {
+  const patterns = secretPatterns(secrets)
+  const short = shortRules(secrets)
+  if (patterns.length === 0 && !short) {
+    return value
+  }
+  const redact = (text: string) => redactText(text, patterns, short)
+  let unsafe = false
+  const screened = mapStrings(value, redact, redact, {
+    onCollision: () => {
+      unsafe = true
+    },
+    onLiteral: (literal) => {
+      const text = String(literal)
+      unsafe ||= redact(text) !== text
+    },
+  })
+  return unsafe ? undefined : screened
 }
 
 // M4-5 fix rounds 1 to 3, F4: a text that contains an eligible value of the set, or that is a nonblank value of the set

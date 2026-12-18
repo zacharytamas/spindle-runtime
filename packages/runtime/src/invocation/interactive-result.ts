@@ -28,6 +28,7 @@ const interactiveResponse = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("needs_input"), continuation: nonblank, ...turn }),
   z.strictObject({ status: z.literal("completed"), result: resultObject }),
 ])
+export type InteractiveResponse = z.infer<typeof interactiveResponse>
 
 const answer = z.strictObject({ id: nonblank, answer: nonblank })
 type Answer = z.infer<typeof answer>
@@ -40,7 +41,7 @@ const decode = <T>(schema: z.ZodType<T>, value: unknown) => {
 }
 
 export const decodeQuestion = (outcome: StopToolOutcome | undefined) =>
-  outcome?.status === "success" ? decode(questionTurn, outcome.value) : undefined
+  outcome?.status === "success" && !outcome.ambiguous ? decode(questionTurn, outcome.value) : undefined
 
 export const decodeCompletion = (text: string | undefined) => snapshotObject(parseJson(text))?.input
 

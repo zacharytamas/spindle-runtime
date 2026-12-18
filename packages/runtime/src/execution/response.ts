@@ -250,10 +250,17 @@ export const stopToolOutcome = (
   } else if (Predicate.isObject(parsed) && Object.hasOwn(parsed, property)) {
     value = parsed[property]
   }
+  let ambiguous = calls.findLastIndex((other) => other.name === call.name) !== index
+  const screened = mapStrings(value, redact, redact, {
+    onCollision: () => {
+      ambiguous = true
+    },
+  })
   return {
     tool: call.name,
     callId: call.id,
     status: result.status,
-    value: mapStrings(value, redact, redact),
+    value: screened,
+    ...(ambiguous && { ambiguous: true as const }),
   } satisfies StopToolOutcome
 }

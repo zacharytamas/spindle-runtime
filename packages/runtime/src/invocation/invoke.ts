@@ -25,19 +25,24 @@ import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
 // The host selects all of these before accepting input. Loading the registry layer is part of the deadline.
-interface Invocation {
-  readonly alias: string
-  readonly tool: ToolRegistration
-  readonly workspace: WorkspaceBinding
+export interface InvocationHost {
   readonly registry: Layer.Layer<Registry, unknown, FileSystem.FileSystem | Path.Path>
   readonly deadline: bigint
   readonly signal?: AbortSignal
 }
 
-interface Payload {
+interface Invocation extends InvocationHost {
+  readonly alias: string
+  readonly tool: ToolRegistration
+  readonly workspace: WorkspaceBinding
+}
+
+export interface Payload {
   readonly message: string
   readonly input?: JsonObject
 }
+
+type Failure = ReturnType<typeof failure>
 
 const snapshot = (mode: ToolRegistration["input"], input: unknown): Payload | undefined => {
   if (mode === "message") {
@@ -88,10 +93,16 @@ const deliver = Effect.fnUntraced(function* (host: Invocation, payload: Payload,
   if (yield* supervisor.awaitQuiet(id)) {
     return failure("failed")
   }
-  return { id, flowId: outcome.flowId, reason: outcome.reason }
+  return {
+    id,
+    holderId: supervisor.holderId,
+    flowId: outcome.flowId,
+    reason: outcome.reason,
+    stopTool: outcome.stopTool,
+  }
 })
 
-const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
+export const settleRoot = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
   const secrets = new Set<string>()
   let latest: Candidate | undefined
   let closeFailed = false
@@ -130,15 +141,31 @@ const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload)
   if (yield* (yield* RunStore).treeHasQueue(result.id)) {
     return failure("failed")
   }
+  return {
+    id: result.id,
+    holderId: result.holderId,
+    reason: result.reason,
+    stopTool: result.stopTool,
+    answer: latest.answer,
+    due: parked[0]?.due,
+    secrets: Effect.map(currentSecrets(result.id), (current) => new Set([...secrets, ...current])),
+  }
+})
+
+const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
+  const settled = yield* settleRoot(host, payload)
+  if ("ok" in settled) {
+    return settled
+  }
+  const { id, answer } = settled
   const reason = host.tool.completion === "session" ? "state_stop_session" : "stop_on_response"
-  if (result.reason !== reason || !latest.answer) {
+  if (settled.reason !== reason || !answer) {
     return failure("no_result")
   }
   // An after_create_message hook can revise or delete the inserted reply before settlement.
-  const { answer } = latest
   let value: string | undefined
   if ("replySeq" in answer) {
-    const reply = yield* (yield* MessageStore).messageAt(result.id, answer.replySeq)
+    const reply = yield* (yield* MessageStore).messageAt(id, answer.replySeq)
     if (reply?.role === "assistant" && reply.status === "completed") {
       value = reply.content ?? undefined
     }
@@ -148,13 +175,11 @@ const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload)
   if (!value?.trim()) {
     return failure("no_result")
   }
-  const current = yield* currentSecrets(result.id)
-  const text = redactor(new Set([...secrets, ...current]))(value)
-  return { ok: true as const, text }
+  return { ok: true as const, text: redactor(yield* settled.secrets)(value) }
 })
 
 const cancelled = (signal: AbortSignal) =>
-  Effect.callback<InvocationResult>((resume) => {
+  Effect.callback<Failure>((resume) => {
     const abort = () => resume(Effect.succeed(failure("cancelled")))
     signal.addEventListener("abort", abort, { once: true })
     if (signal.aborted) {
@@ -163,37 +188,49 @@ const cancelled = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
 
-const runInvocation = Effect.fnUntraced(function* (host: Invocation, payload: Payload | undefined) {
-  const { signal, deadline } = host
-  if (signal?.aborted) {
-    return failure("cancelled")
-  }
-  if ((yield* Clock.monotonicTimeNanos) >= deadline) {
-    return failure("timeout")
-  }
-  if (!payload) {
-    return host.tool.input === "structured" ? failure("invalid_input", objectInputError) : failure("invalid_input")
-  }
-  const run = Effect.gen(function* () {
-    if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {
+// Snapshot before returning the lazy effect. The caller can reuse or mutate its object immediately.
+export const runInvocation = <A, R>(
+  host: InvocationHost,
+  tool: ToolRegistration | undefined,
+  input: unknown,
+  body: (payload: Payload, selected: ToolRegistration) => Effect.Effect<A | Failure, unknown, R | Registry>,
+) => {
+  const payload = tool && !host.signal?.aborted ? snapshot(tool.input, input) : undefined
+  return Effect.gen(function* () {
+    const { signal, deadline } = host
+    if (signal?.aborted) {
+      return failure("cancelled")
+    }
+    if ((yield* Clock.monotonicTimeNanos) >= deadline) {
+      return failure("timeout")
+    }
+    if (!tool) {
       return failure("invalid_config")
     }
-    const db = stores.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
-    return yield* execute(host, payload).pipe(
-      Effect.provide(Layer.fresh(db)),
-      Effect.catchCause(() => Effect.succeed(failure("failed"))),
+    if (!payload) {
+      return tool.input === "structured" ? failure("invalid_input", objectInputError) : failure("invalid_input")
+    }
+    const run = Effect.gen(function* () {
+      if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {
+        return failure("invalid_config")
+      }
+      return yield* body(payload, tool).pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
+    }).pipe(
+      Effect.provide(host.registry),
+      Effect.catchCause(() => Effect.succeed(failure("invalid_config"))),
     )
-  }).pipe(
-    Effect.provide(host.registry),
-    Effect.catchCause(() => Effect.succeed(failure("invalid_config"))),
-  )
-  const result = yield* beforeDeadline(signal ? Effect.raceFirst(cancelled(signal), run) : run, deadline)
-  if (signal?.aborted) {
-    return failure("cancelled")
-  }
-  return Option.isNone(result) ? failure("timeout") : result.value
-})
+    const result = yield* beforeDeadline(signal ? Effect.raceFirst(cancelled(signal), run) : run, deadline)
+    if (signal?.aborted) {
+      return failure("cancelled")
+    }
+    return Option.isNone(result) ? failure("timeout") : result.value
+  })
+}
 
-// Snapshot before returning the lazy effect. The caller can reuse or mutate its object immediately.
-export const invoke = (host: Invocation, input: unknown) =>
-  runInvocation(host, host.signal?.aborted ? undefined : snapshot(host.tool.input, input))
+const memory = stores.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))
+
+export const invoke = (
+  host: Invocation,
+  input: unknown,
+): Effect.Effect<InvocationResult, never, FileSystem.FileSystem | Path.Path> =>
+  runInvocation(host, host.tool, input, (payload) => execute(host, payload).pipe(Effect.provide(Layer.fresh(memory))))

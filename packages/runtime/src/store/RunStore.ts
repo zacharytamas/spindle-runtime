@@ -1038,6 +1038,9 @@ export const makeRunStore = (db: Database) => {
       unyielding,
     ),
 
+    hasHolder: (id: string) =>
+      unyielding(Effect.map(sql`SELECT 1 FROM holders WHERE id = ${id}`, (rows) => rows.length !== 0)),
+
     holderOf: Effect.fn("RunStore.holderOf")(function* (threadId: string) {
       const [holder] = yield* sql<Holder>`SELECT h.id, h.pid FROM threads t JOIN holders h ON h.id = t.holder_id
         WHERE t.id = ${threadId} AND ${running}`
