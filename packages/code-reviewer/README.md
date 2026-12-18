@@ -16,16 +16,20 @@ The tools enforce this order. The reviewer cannot ask a question before its asse
 
 ## What it reviews
 
-One commit against its first parent. Commit the change first, then pass the commit, or nothing for `HEAD`.
+Your uncommitted changes, by default, or one commit against its first parent.
 
 | Input | Reviews |
 | --- | --- |
-| `{}` | `HEAD` |
+| `{}` | Everything `git add -A` would record, compared with `HEAD`. With nothing uncommitted, `HEAD` itself. |
+| `{"changes":"uncommitted"}` | Everything `git add -A` would record, even when that is nothing. |
+| `{"changes":"staged"}` | Only what is staged, compared with `HEAD`. |
 | `{"commit":"abc123"}` | That commit. A branch, tag or `:/message` search works too. |
 
-The commit is resolved once, when the review starts. If the branch moves while you answer questions, the review still covers the commit it started with.
+The target is fixed once, when the review starts. Uncommitted work is snapshot into a private Git directory, so files you edit while answering questions don't change what is reviewed. The final review lists the files that changed since the snapshot in `reviewed.changedSince`. For a commit, the branch can move without changing the review.
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. Every read after the commit is resolved runs in a private, empty Git directory that reads the repository's objects. No repository, user or system Git setting applies there, so the reviewer runs no hook, filter, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. That directory lives under the system temporary directory, in a folder only your user can open, and each tool call removes the ones it made.
+The snapshot honors your ignore rules (`.gitignore`, `.git/info/exclude` and your global ignore file) and the repository's line-ending and file-mode settings. A file a filter driver rewrites, such as a Git LFS or git-crypt file, is not reviewed: the review lists it and shows its staged version. A checkout that uses a sparse index can't be snapshot; review a commit instead.
+
+The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. It reads the few settings that change what `git add -A` records, and runs nothing to do so. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made, and a snapshot is removed when its review finishes, or after a week if the review never does.
 
 Git's `safe.directory` setting is read only from user and system config, which the reviewer never reads. A repository owned by another user is therefore refused.
 
@@ -92,13 +96,22 @@ A completed review returns an object like this.
   "resolved": [],
   "uncertainties": [],
   "interview": [{ "id": "host-1", "audience": "host", "question": "…", "answer": "…" }],
-  "reviewed": { "target": { "commit": "HEAD" }, "base": "…", "head": "…", "files": 1, "skipped": [], "methodologies": ["correctness"] }
+  "reviewed": {
+    "target": { "kind": "uncommitted" },
+    "base": "…",
+    "head": "…",
+    "files": 1,
+    "skipped": [],
+    "methodologies": ["correctness"],
+    "changedSince": []
+  }
 }
 ```
 
 - `verdict` is `approve`, `approve_with_comments`, `request_changes` or `inconclusive`. The reviewer cannot approve while a `critical` or `high` finding stands.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists preliminary findings that the reviewer revised or withdrew, with the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`.
+- `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }` or `{ "kind": "staged" }`. `head` is the commit, or the tree the uncommitted work was snapshot as. `changedSince` lists files edited after the snapshot, which the review did not see.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability
