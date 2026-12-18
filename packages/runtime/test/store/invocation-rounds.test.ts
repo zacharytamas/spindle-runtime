@@ -177,20 +177,48 @@ describe("invocation rounds", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 
-  it.effect("a lost worker's reservation expires without reopening admission or allowing a late publication", () =>
+  it.effect("starts a lost owner's retention once, without reopening admission or allowing a late publication", () =>
     Effect.gen(function* () {
-      const { store, sql } = yield* parked
+      const { store } = yield* parked
+      yield* store.markLost("first", owner, ttl)
+      expect(yield* store.get("first")).toMatchObject({ state: "waiting", expiresAt: Duration.toMicros(ttl) })
       expect(yield* store.accept("first", answers, owner)).toBe(true)
-      yield* sql`UPDATE invocation_rounds SET expires_at = ${Duration.toMicros(ttl)} WHERE id = 'first'`
-      yield* TestClock.adjust(justBefore)
-      expect(yield* store.get("first")).toMatchObject({ state: "accepted", expiresAt: Duration.toMicros(ttl) })
+      yield* TestClock.adjust("1 second")
+      for (const other of [
+        { worker: "worker-2", pid: owner.pid },
+        { worker: owner.worker, pid: 202 },
+      ]) {
+        yield* store.markLost("first", other, ttl)
+      }
+      expect(yield* store.get("first")).toMatchObject({ state: "accepted", expiresAt: null })
+      yield* store.markLost("first", owner, ttl)
+      const expiresAt = 1_000_000 + Duration.toMicros(ttl)
+      yield* TestClock.adjust("1 second")
+      yield* store.markLost("first", owner, ttl)
+      expect(yield* store.get("first")).toMatchObject({ state: "accepted", owner, expiresAt })
       expect(yield* store.accept("first", answers, owner)).toBe(false)
       expect(yield* Effect.flip(store.publish("first", { owner, response: "{}", ttl }))).toMatchObject(
         refusal("conflict"),
       )
+      yield* TestClock.adjust(Duration.subtract(justBefore, Duration.seconds(1)))
+      expect(yield* store.get("first")).toMatchObject({ state: "accepted", expiresAt })
       yield* TestClock.adjust(Duration.micros(1n))
       expect(yield* Effect.flip(store.get("first"))).toMatchObject(refusal("expired"))
       expect(yield* store.accept("first", answers, owner)).toBe(false)
+    }).pipe(Effect.provide(inMemory)),
+  )
+
+  it.effect("leaves a published round and a deleting root's round as they are when an owner is marked lost", () =>
+    Effect.gen(function* () {
+      const { root, store } = yield* parked
+      expect(yield* store.accept("first", answers, owner)).toBe(true)
+      yield* store.publish("first", { owner, response: "once", ttl, next: { id: "second", questionIds: ["compat"] } })
+      yield* TestClock.adjust("1 second")
+      yield* store.markLost("first", owner, ttl)
+      expect(yield* store.get("first")).toMatchObject({ state: "published", response: "once", expiresAt: 10_000_000 })
+      expect(yield* store.accept("second", answers, owner)).toBe(true)
+      yield* (yield* ThreadStore).markDeletion(root, Effect.void)
+      expect(yield* Effect.flip(store.markLost("second", owner, ttl))).toMatchObject(refusal("binding"))
     }).pipe(Effect.provide(inMemory)),
   )
 
@@ -308,6 +336,7 @@ describe("invocation rounds", () => {
       yield* Effect.gen(function* () {
         yield* store.get("first")
         expect(yield* store.accept("first", answers, owner)).toBe(true)
+        yield* store.markLost("first", { worker: "worker-2", pid: owner.pid }, ttl)
         yield* store.publish("first", { owner, response: "{}", ttl, next: { id: "second", questionIds: ["compat"] } })
       }).pipe(
         Effect.provideService(CurrentTransformer, (statement) => {

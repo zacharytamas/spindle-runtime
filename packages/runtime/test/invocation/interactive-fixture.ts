@@ -5,6 +5,7 @@ import { ok } from "#conformance/scenarios/harness.ts"
 import type { project, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { startInteractive } from "#runtime/invocation/interactive.ts"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
@@ -104,4 +105,45 @@ export const committed = Effect.fnUntraced(function* (host: Host) {
       { concurrency: 1 },
     ),
   )
+})
+
+const both = [
+  { id: "target", prompt: "Which Node version does CI run?" },
+  { id: "compat", prompt: "Which older versions must still work?" },
+]
+const target = { id: "target", answer: "24" }
+const compat = { id: "compat", answer: "Keep Node 22" }
+const delivered = JSON.stringify({ answers: [target, compat] })
+
+export const upgrade = { both, target, compat, delivered }
+
+export const begin = Effect.fnUntraced(function* (host: Host) {
+  const result = yield* startInteractive(host, input)
+  if (!result.ok || result.response.status !== "needs_input") {
+    throw new Error("Expected a question")
+  }
+  return result.response.continuation
+})
+
+export const answerHistory = Effect.fnUntraced(function* (host: Host) {
+  const file = yield* sessionFile(host)
+  if (!file) {
+    throw new Error("Expected a session file")
+  }
+  const state = yield* raw(file, (sql) =>
+    Effect.all(
+      {
+        roots: sql<{
+          id: string
+          session_id: string | null
+        }>`SELECT id, session_id FROM threads WHERE parent_id IS NULL`,
+        rounds: sql<{ session: string; state: string; expires_at: number | null; response: string | null }>`
+          SELECT session, state, expires_at, response FROM invocation_rounds ORDER BY rowid`,
+        holders: sql`SELECT id FROM holders`,
+        answers: sql<{ content: string }>`SELECT content FROM messages WHERE role = 'user' ORDER BY seq`,
+      },
+      { concurrency: 1 },
+    ),
+  )
+  return { ...state, answers: state.answers.map(({ content }) => content) }
 })
