@@ -24,8 +24,10 @@ type Waiting = Extract<Round, { readonly state: "waiting" }>
 
 const BATCH = "Expected a continuation and one nonblank answer for each current question."
 
-const refusal = (error: RoundRefused) => failure("invalid_input", error.message)
-const conflict = new RoundRefused({ reason: "conflict" })
+const refusal = (error: RoundRefused) =>
+  error.reason === "expired" || error.reason === "conflict"
+    ? retryFailure(error.reason)
+    : failure("invalid_input", error.message)
 
 const publishingWorkers = new Set<string>()
 
@@ -82,7 +84,7 @@ const deliver = Effect.fnUntraced(function* (host: TurnHost, session: Session, r
   const admitIf = session.rounds.accept(round.id, message, owner)
   const exit = yield* Effect.exit(
     settleRoot({ root: round.root, message, admitIf }).pipe(
-      Effect.catchTag("QueueRefused", () => Effect.succeed(refusal(conflict))),
+      Effect.catchTag("QueueRefused", () => Effect.succeed(retryFailure("conflict"))),
     ),
   )
   const current = yield* session.rounds.get(round.id).pipe(Effect.catchTag("RoundRefused", Effect.succeed))

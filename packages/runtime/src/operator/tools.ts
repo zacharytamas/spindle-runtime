@@ -8,7 +8,7 @@ export interface ToolRegistration {
   readonly description?: string
   readonly configId?: string
   readonly input: "message" | "structured"
-  readonly completion: "session" | "reply"
+  readonly completion: "session" | "reply" | "interactive"
 }
 
 const FIELDS: ReadonlySet<string> = new Set(["project", "agent", "description", "config_id", "input", "completion"])

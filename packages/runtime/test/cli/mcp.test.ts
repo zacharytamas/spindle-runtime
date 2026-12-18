@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
 import { spindleWith } from "#runtime/test/cli/chat-process.ts"
+import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
 import { linesOf, spindle, until } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
@@ -66,34 +67,12 @@ export default {name:"echo",model:"echo",provider:()=>({
   return { ...files, settings, env }
 })
 
-// Drive ordinary JSON-RPC lines so the tests also catch extra stdout and late cancellation replies.
 const session = Effect.fnUntraced(function* (timeout = "30") {
   const files = yield* fixture
   const { root, at, env } = files
   const child = yield* spindleWith(root, ["mcp", "--workspace", at("work"), "--timeout", timeout], env)
-  const send = (method: string, params: unknown, id?: number) =>
-    child.type(`${JSON.stringify({ jsonrpc: "2.0", method, id, params })}\n`)
-  const call = (id: number, name: string, args: unknown) => send("tools/call", { name, arguments: args }, id)
-  const response = (id: number) =>
-    Effect.gen(function* () {
-      const read = () =>
-        linesOf(child.out())
-          .map((line) => JSON.parse(line))
-          .find((row) => row.id === id)
-      yield* until(
-        `response ${id}`,
-        Effect.sync(() => read() !== undefined),
-      )
-      return read()
-    })
-  yield* send(
-    "initialize",
-    { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
-    1,
-  )
-  const initialized = yield* response(1)
-  yield* send("notifications/initialized", {})
-  return { ...files, child, send, call, response, initialized }
+  const client = mcpClient(child)
+  return { ...files, child, ...client, initialized: yield* client.initialize }
 })
 
 describe("spindle mcp", () => {
@@ -144,6 +123,30 @@ describe("spindle mcp", () => {
         expect(child.err()).toBe("")
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     35_000,
+  )
+
+  it.live(
+    "keeps spindle_answer available as an ordinary alias on a legacy server",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, env, write } = yield* fixture
+        yield* write(
+          "operator.toml",
+          `[tools.spindle_answer]
+project = ${JSON.stringify(root)}
+agent = "ask"
+config_id = "example.expert"
+completion = "reply"`,
+        )
+        const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+        const { initialize, call, response } = mcpClient(child)
+        yield* initialize
+        yield* call(2, "spindle_answer", { message: "legacy" })
+        expect((yield* response(2)).result).toStrictEqual({ content: [{ type: "text", text: "brief:legacy" }] })
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   it.live(

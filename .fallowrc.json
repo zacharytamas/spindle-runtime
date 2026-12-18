@@ -9,6 +9,7 @@
     "packages/runtime/src/platform/code-worker.ts",
     "packages/runtime/src/platform/invocation-worker.ts",
     "packages/runtime/src/platform/typegen-worker.ts",
+    "packages/runtime/test/cli/mcp-server.ts",
     "packages/runtime/test/execution/code-alias-peer.ts",
     "packages/runtime/test/execution/stream-exit-peer.ts",
     "packages/runtime/test/store/sealed-peer.ts",

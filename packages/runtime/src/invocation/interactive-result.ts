@@ -33,6 +33,8 @@ const interactiveResponse = z.discriminatedUnion("status", [
 type InteractiveResponse = z.infer<typeof interactiveResponse>
 
 const retryMessages = {
+  expired: "The round expired.",
+  conflict: "The conversation changed and can no longer accept these answers.",
   in_progress: "Spindle is processing these answers. Retry with the same continuation and answers.",
   already_answered: "Spindle already accepted different answers for this continuation.",
   outcome_unknown:
@@ -54,6 +56,17 @@ const answer = z.strictObject({ id: nonblank, answer: nonblank })
 type Answer = z.infer<typeof answer>
 
 const answerRequest = z.strictObject({ continuation: nonblank, answers: z.array(answer).min(1) })
+
+export const interactiveSchemas = (): {
+  inputSchema: Record<string, unknown>
+  outputSchema: Record<string, unknown>
+} => {
+  const { $schema: _, ...inputSchema } = answerRequest.toJSONSchema({ io: "input" })
+  const { $schema: _dialect, ...response } = interactiveResponse.toJSONSchema({
+    unrepresentable: ({ zodSchema }) => (zodSchema === resultObject ? { type: "object" } : "throw"),
+  })
+  return { inputSchema, outputSchema: { ...response, type: "object" } }
+}
 
 const decode = <T>(schema: z.ZodType<T>, value: unknown) => {
   const snapshot = snapshotObject(value)

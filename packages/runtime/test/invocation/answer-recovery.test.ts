@@ -29,7 +29,7 @@ const livePid = 1
 const deadPid = 2_147_483_647
 
 const retried = (code: string) => ({ ok: false, code, message: expect.any(String) })
-const expired = { ok: false, code: "invalid_input", message: "The round expired." }
+const expired = { ok: false, code: "expired", message: "The round expired." }
 
 const pauseNextRealPath = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem
