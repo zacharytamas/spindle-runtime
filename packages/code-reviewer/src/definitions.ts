@@ -37,7 +37,7 @@ const prompt = definePrompt({
 const agent = defineAgent({
   name: AGENT,
   toolDescription:
-    "Have an independent reviewer examine code changes in this repository: uncommitted work (default), staged changes, a branch against its base, or one commit. It reads the code on its own, may ask you (and, through you, the user) a few questions about intent, then returns a structured review with located findings and a verdict. Pass only the target; do not explain the change up front.",
+    "Have an independent reviewer examine one commit in this repository (HEAD by default). It reads the code on its own, may ask you (and, through you, the user) a few questions about intent, then returns a structured review with located findings and a verdict. Commit the change first. Pass only the commit; do not explain the change up front.",
   sideA: {
     prompt: PROMPT,
     stopOnResponse: false,

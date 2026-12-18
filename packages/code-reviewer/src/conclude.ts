@@ -84,7 +84,6 @@ export const conclude = (review: Review, args: Conclusion) => {
       files: snapshot.files.length,
       skipped: assessment?.skipped ?? [],
       methodologies: review.methodologies,
-      ...(snapshot.outside.length > 0 ? { notReviewed: snapshot.outside } : {}),
     },
   }
 }

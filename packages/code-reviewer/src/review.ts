@@ -11,30 +11,11 @@ const nonblank = z.string().regex(/\S/u)
 
 // The public input. Only the review target crosses from the host, so its account of the work cannot reach the
 // independent pass.
-const input = z
-  .strictObject({
-    target: z
-      .enum(["worktree", "staged", "branch", "commit"])
-      .optional()
-      .describe(
-        "worktree (default): uncommitted and untracked changes against HEAD. staged: the index against HEAD. branch: everything since the merge base with base, including uncommitted work. commit: one commit against its first parent.",
-      ),
-    base: nonblank.optional().describe("For branch: the ref to compare against. Defaults to origin/HEAD."),
-    commit: nonblank.optional().describe("For commit: the commit to review."),
-  })
-  .superRefine((value, context) => {
-    const target = value.target ?? "worktree"
-    if (value.base !== undefined && target !== "branch") {
-      context.addIssue({ code: "custom", path: ["base"], message: "base applies only to the branch target" })
-    }
-    if ((value.commit !== undefined) !== (target === "commit")) {
-      context.addIssue({
-        code: "custom",
-        path: ["commit"],
-        message: "commit is required for, and only for, the commit target",
-      })
-    }
-  })
+const input = z.strictObject({
+  commit: nonblank
+    .optional()
+    .describe("The commit to review against its first parent: a hash, branch, tag or :/message. Defaults to HEAD."),
+})
 export type Input = z.infer<typeof input>
 
 export const requiredSchema = z.object({
@@ -98,17 +79,16 @@ export interface Round {
 }
 
 export interface Snapshot {
-  readonly target: Required<Pick<Input, "target">> & Omit<Input, "target">
+  // The commit as the host named it.
+  readonly target: Required<Input>
   readonly root: string
+  // The first parent, or the empty tree for a root commit.
   readonly base: string
+  // The reviewed commit, resolved once so a moving branch cannot change it mid-review.
   readonly head: string
-  // The commit whose history explains the reviewed code.
-  readonly history: string
   readonly files: readonly string[]
   // Renamed files, from new path to old path.
   readonly renamed: Readonly<Record<string, string>>
-  // Paths the snapshot cannot hold faithfully: submodules with uncommitted edits, and files that pass through a filter.
-  readonly outside: readonly string[]
 }
 
 export interface Assessment {

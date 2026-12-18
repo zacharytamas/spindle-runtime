@@ -27,7 +27,6 @@ import type {
 
 const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
-const MAX_DRIFT = 200
 // Spindle refuses a final result over 1 MiB, after the session has already stopped. Stay well below it.
 const MAX_RESULT_BYTES = 512 * 1024
 const MAX_READ_LINES = 400
@@ -74,29 +73,8 @@ const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, r
 
 const open = (review: Review) => git.openRepo(review.snapshot.root)
 
-const resolveTarget = (repo: git.Repo, input: Snapshot["target"]) => {
-  switch (input.target) {
-    case "staged": {
-      const head = git.revision(repo, "HEAD^{commit}")
-      return { base: head ?? repo.emptyTree, head: git.snapshot(repo, false), history: head ?? repo.emptyTree }
-    }
-    case "commit": {
-      const head = git.commit(repo, input.commit ?? "HEAD")
-      return { base: git.revision(repo, `${head}^1`) ?? repo.emptyTree, head, history: head }
-    }
-    case "branch": {
-      const base = git.mergeBase(repo, git.commit(repo, input.base ?? "origin/HEAD"), git.commit(repo, "HEAD"))
-      return { base, head: git.snapshot(repo, true), history: git.commit(repo, "HEAD") }
-    }
-    default: {
-      const head = git.revision(repo, "HEAD^{commit}")
-      return { base: head ?? repo.emptyTree, head: git.snapshot(repo, true), history: head ?? repo.emptyTree }
-    }
-  }
-}
-
-// The first inspection fixes the reviewed content. Later reads use the stored trees, so edits made while the host
-// answers questions cannot change what was reviewed.
+// The first inspection resolves the commit once. Later reads use the stored oids, so a branch that moves during the
+// interview cannot change what was reviewed.
 const ensureReview = async (state: ThreadState) => {
   const existing = await load(state)
   if (existing) {
@@ -104,29 +82,19 @@ const ensureReview = async (state: ThreadState) => {
   }
   const { workspace, input } = settings(state)
   const repo = git.openRepo(workspace)
-  const target = { ...input, target: input.target ?? "worktree" }
-  const { base, head, history } = resolveTarget(repo, target)
-  const worktree = target.target !== "commit" && target.target !== "staged"
-  // Filtered files: with the project's filters off, their working bytes are not what Git stores, so they are excluded.
-  // A deletion compares stored content only, so it stays reviewable.
-  const all = git.changedFiles(repo, base, head)
-  const unfiltered = worktree
-    ? git.filtered(
-        repo,
-        all.filter((file) => file.status !== "deleted").map((file) => file.path),
-      )
-    : []
-  const changed = all.filter((file) => !unfiltered.includes(file.path))
-  const files = changed.map((file) => file.path)
-  const renamed = Object.fromEntries(
-    changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
-  )
-  const outside = [
-    ...(target.target === "commit" ? [] : git.dirtySubmodules(repo, target.target === "staged")),
-    ...unfiltered,
-  ]
+  const target = { commit: input.commit ?? "HEAD" }
+  const head = git.resolveCommit(repo, target.commit)
+  const base = git.parentOf(repo, head)
+  const changed = git.changedFiles(repo, base, head)
   const review: Review = {
-    snapshot: { target, root: repo.root, base, head, history, files, renamed, outside },
+    snapshot: {
+      target,
+      root: repo.root,
+      base,
+      head,
+      files: changed.map((file) => file.path),
+      renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
+    },
     viewed: [],
     methodologies: [],
     rounds: [],
@@ -172,21 +140,14 @@ const inspectChanges = defineTool({
     })
     const catalog = [...methodologies.values()].map((item) => `- ${item.name}: ${item.description}`)
     return [
-      `Reviewing ${snapshot.target.target} (base ${snapshot.base.slice(0, 12)}, head ${snapshot.head.slice(0, 12)}).`,
+      `Reviewing commit ${snapshot.head.slice(0, 12)} (${snapshot.target.commit}) against ${snapshot.base.slice(0, 12)}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
-      snapshot.outside.length === 0
-        ? ""
-        : `Not reviewable here: ${snapshot.outside.join(", ")}. These are submodules with uncommitted edits or files that pass through a Git filter. Say so in the review.`,
       `Methodologies you can load with load_methodology:\n${catalog.join("\n")}`,
     ]
       .filter(Boolean)
       .join("\n\n")
   }),
 })
-
-// A not-reviewable path, or a file inside a not-reviewable submodule.
-const unreviewable = (snapshot: Snapshot, name: string) =>
-  snapshot.outside.some((file) => name === file || name.startsWith(`${file}/`))
 
 const readDiff = defineTool({
   description:
@@ -195,23 +156,18 @@ const readDiff = defineTool({
   execute: guarded(async (state, { path }) => {
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
-    // A submodule can be both: its commit change is reviewable, its own uncommitted edits are not.
-    if (path !== undefined && snapshot.outside.includes(path) && !snapshot.files.includes(path)) {
-      throw new RefusedError(`${path} is not reviewable here. Report it as such.`)
-    }
     if (path !== undefined && !snapshot.files.includes(path)) {
       throw new RefusedError(`${path} is not a changed file. Pick one listed by inspect_changes, or omit path.`)
     }
     if (snapshot.files.length === 0) {
       return "No differences."
     }
-    // Only the reviewable files: a filtered file's raw bytes would show a change that Git would not store.
     const from = path === undefined ? undefined : snapshot.renamed[path]
     const files =
       path === undefined
         ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
         : [path, ...(from === undefined ? [] : [from])]
-    const text = git.diff(repo, snapshot.base, snapshot.head, files, snapshot.outside)
+    const text = git.diff(repo, snapshot.base, snapshot.head, files)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."
@@ -232,9 +188,6 @@ const readFile = defineTool({
     const { review, repo } = await ensureReview(state)
     const tree = version === "head" ? review.snapshot.head : review.snapshot.base
     const name = git.canonical(repo, tree, path)
-    if (version === "head" && name !== undefined && unreviewable(review.snapshot, name)) {
-      throw new RefusedError(`${path} is not reviewable here. Its reviewed bytes are not what Git would store.`)
-    }
     const text = name === undefined ? undefined : git.blob(repo, tree, name)
     if (text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
@@ -263,8 +216,7 @@ const search = defineTool({
   }),
   execute: guarded(async (state, { pattern, paths = [] }) => {
     const { review, repo } = await ensureReview(state)
-    // Matches in not-reviewable files would show bytes the review cannot vouch for.
-    const hits = git.grep(repo, review.snapshot.head, pattern, paths, review.snapshot.outside)
+    const hits = git.grep(repo, review.snapshot.head, pattern, paths)
     if (hits.length === 0) {
       return "No matches."
     }
@@ -283,7 +235,7 @@ const history = defineTool({
   args: z.object({ path: z.string().min(1), limit: z.number().int().min(1).max(30).optional() }),
   execute: guarded(async (state, { path, limit = 10 }) => {
     const { review, repo } = await ensureReview(state)
-    return git.log(repo, review.snapshot.history, path, limit) || "No history."
+    return git.log(repo, review.snapshot.head, path, limit) || "No history."
   }),
 })
 
@@ -310,9 +262,6 @@ const checkLocation = (repo: git.Repo, snapshot: Snapshot, location: Location) =
   }
   for (const tree of [snapshot.head, snapshot.base]) {
     const name = git.canonical(repo, tree, location.path)
-    if (name !== undefined && unreviewable(snapshot, name)) {
-      return `${location.path} is not reviewable here. Mention it in uncertainties instead.`
-    }
     const text = name === undefined ? undefined : git.blob(repo, tree, name)
     // An empty file has no lines, so line 1 names the file itself.
     if (text !== undefined && location.end <= Math.max(1, linesOf(text).length)) {
@@ -490,19 +439,6 @@ const followUp = defineTool({
   }),
 })
 
-// Files that changed in the working tree after the snapshot. The review stays about the snapshot.
-const driftSince = (repo: git.Repo, snapshot: Snapshot) => {
-  if (snapshot.target.target === "commit") {
-    return []
-  }
-  const now = git.snapshot(repo, snapshot.target.target !== "staged")
-  const changed = now === snapshot.head ? [] : git.changedPaths(repo, snapshot.head, now)
-  const submodules = git
-    .dirtySubmodules(repo, snapshot.target.target === "staged")
-    .filter((file) => !snapshot.outside.includes(file))
-  return [...changed, ...submodules]
-}
-
 const finishReview = defineTool({
   description:
     "Deliver the final review. Resolve every preliminary finding: keep it, revise it, or withdraw it. Withdraw a defect only on evidence you verified, not on an explanation alone. A clean change gets an approve verdict and a one or two sentence summary.",
@@ -525,12 +461,7 @@ const finishReview = defineTool({
       throw new RefusedError(concluded)
     }
     checkFindings(repo, review.snapshot, concluded.findings)
-    const drift = driftSince(repo, review.snapshot)
-    const reviewed = {
-      ...concluded.reviewed,
-      ...(drift.length ? { changedSinceReview: drift.slice(0, MAX_DRIFT) } : {}),
-    }
-    const result = JSON.stringify({ ...concluded, reviewed })
+    const result = JSON.stringify(concluded)
     const bytes = new TextEncoder().encode(result).length
     if (bytes > MAX_RESULT_BYTES) {
       throw new RefusedError(`The review is ${bytes} bytes. Shorten it below ${MAX_RESULT_BYTES}.`)

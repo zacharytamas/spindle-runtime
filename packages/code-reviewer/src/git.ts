@@ -1,40 +1,12 @@
 import { execFileSync } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
 const MAX_OUTPUT = 64 * 1024 * 1024
-// --ignore-submodules=none: otherwise Git reads the real index to look up each submodule's ignore setting, and an
-// "ignore = all" there would hide a submodule's commit change.
+// --ignore-submodules=none: a submodule's commit change is part of the reviewed commit.
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--ignore-submodules=none"]
-
-// Settings that would let Git write into the repository or run project-configured programs while the reviewer reads.
-// Hooks run on index changes; a split or untracked cache writes shared files into the Git directory; maintenance and
-// fsmonitor start other processes.
-const READ_ONLY = [
-  "core.hooksPath=/dev/null",
-  "core.fsmonitor=false",
-  "core.untrackedCache=false",
-  "core.splitIndex=false",
-  "gc.auto=0",
-  "maintenance.auto=false",
-  "index.threads=1",
-  // A signed commit in history would otherwise run the repository's gpg.program.
-  "log.showSignature=false",
-  // Otherwise a submodule's diff runs inside it, under its own diff and textconv settings.
-  "diff.submodule=short",
-].flatMap((setting) => ["-c", setting])
 
 export class GitError extends Error {
   override name = "GitError"
@@ -42,19 +14,11 @@ export class GitError extends Error {
 
 export interface Repo {
   readonly root: string
-  // The repository's object store, read through alternates.
-  readonly objects: string
-  // A private object store outside the repository. Snapshot objects land here, so the project is never written.
-  readonly snapshots: string
-  readonly index: string
-  // sha1 or sha256. A private Git directory must declare it to read the repository's index.
-  readonly format: string
+  // A private, empty Git directory that reads the repository's objects through alternates. Every read after the
+  // commit is resolved runs here, where no repository, user or system setting exists: no hook, filter, textconv,
+  // external diff, pager or signature program can run, and no replace ref can change what the reviewer sees.
+  readonly gitDir: string
   readonly emptyTree: string
-  // Environment that disables every filter the repository configures, so no Git command runs a project program.
-  // Passed as GIT_CONFIG_* variables because a driver name may contain "=", which `-c` would split on.
-  readonly noFilters: Readonly<Record<string, string>>
-  // The names of those filters.
-  readonly filters: readonly string[]
 }
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed"
@@ -83,33 +47,40 @@ interface ExecFailure {
   readonly stderr?: string
 }
 
-// Inherited GIT_* variables would point these commands at another index, work tree or repository.
-const baseEnv = () => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
-  GIT_OPTIONAL_LOCKS: "0",
-  // A partial clone would otherwise fetch a missing object from its configured remote. Git 2.45 honors the first;
-  // older versions refuse every transport through the second, which repository config cannot widen.
-  GIT_NO_LAZY_FETCH: "1",
-  GIT_ALLOW_PROTOCOL: "none",
-  // A replace ref would show other bytes than the ones reviewed.
+// Only PATH passes through. Inherited GIT_* variables would point Git at another repository, and the user's and
+// system configuration are never read.
+const cleanEnv = (extra: Record<string, string>) => ({
+  PATH: process.env.PATH ?? "",
+  ...(process.env.SYSTEMROOT === undefined ? {} : { SYSTEMROOT: process.env.SYSTEMROOT }),
+  HOME: tmpdir(),
+  LC_ALL: "C",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+  GIT_ATTR_NOSYSTEM: "1",
   GIT_NO_REPLACE_OBJECTS: "1",
+  // A partial clone would otherwise fetch a missing object from its remote.
+  GIT_NO_LAZY_FETCH: "1",
+  // Git before 2.45 ignores the variable above; refusing every transport stops the fetch there too.
+  GIT_ALLOW_PROTOCOL: "none",
   GIT_TERMINAL_PROMPT: "0",
+  GIT_OPTIONAL_LOCKS: "0",
+  ...extra,
 })
 
 const exec = (
   cwd: string,
   args: readonly string[],
-  env: Record<string, string>,
+  env: Record<string, string> = {},
   allowed: readonly number[] = [],
   input?: string,
 ) => {
   try {
-    return execFileSync("git", [...READ_ONLY, ...args], {
+    return execFileSync("git", args, {
       cwd,
       encoding: "utf8",
       maxBuffer: MAX_OUTPUT,
       ...(input === undefined ? { stdio: ["ignore", "pipe", "pipe"] } : { input, stdio: ["pipe", "pipe", "pipe"] }),
-      env: { ...baseEnv(), ...env },
+      env: cleanEnv(env),
     })
   } catch (error) {
     const failure = error as ExecFailure
@@ -120,26 +91,14 @@ const exec = (
   }
 }
 
-// Git reads alternates as a colon-separated list unless an entry is quoted.
-const quoted = (dir: string) => `"${dir.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
-
-const storeEnv = (repo: Repo) => ({
-  GIT_OBJECT_DIRECTORY: repo.snapshots,
-  GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted(repo.objects),
-})
-
-// Every command uses the private store so it sees snapshot objects as well as the repository's own. Any command that
-// looks at the work tree may re-hash a racily clean file, so each one runs with the project's filters off.
-const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = [], env: Record<string, string> = {}) =>
-  exec(repo.root, args, { ...repo.noFilters, ...storeEnv(repo), ...env }, allowed)
+const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = []) =>
+  exec(repo.gitDir, args, { GIT_DIR: repo.gitDir }, allowed)
 
 // Paths the model names are literal: ":(top)x" or "*.ts" means that exact file.
 const literal = ["--literal-pathspecs"]
 
-const FILTER = /^filter\.(?<name>.+)\.(?:clean|process)$/u
-
-// A temporary directory only this user can enter. Another local user could otherwise create it first, or a link in its
-// place, and plant objects the review would read as the snapshot.
+// A directory only this user can enter. Another local user could otherwise create it first and plant alternates that
+// the review would read as the repository.
 const privateRoot = () => {
   const dir = path.join(tmpdir(), `spindle-code-reviewer-${process.getuid?.() ?? "user"}`)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -152,328 +111,69 @@ const privateRoot = () => {
   return dir
 }
 
+// One private Git directory per object store, made once and reused by every turn. It holds no refs and no objects of
+// its own; reads never write, so the repository's objects keep their modification times.
+const isolated = (objects: string, format: string) => {
+  const key = createHash("sha256").update(`${format}\0${objects}`).digest("hex").slice(0, 16)
+  const dir = path.join(privateRoot(), key)
+  if (existsSync(dir)) {
+    return dir
+  }
+  // Built aside and renamed into place, so a concurrent turn never sees a half-made directory.
+  const scratch = mkdtempSync(`${dir}-`)
+  exec(scratch, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, scratch])
+  mkdirSync(path.join(scratch, "objects", "info"), { recursive: true })
+  // Git reads alternates as one path per line unless the entry is quoted.
+  const quoted = `"${objects.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`
+  writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${quoted}\n`)
+  try {
+    renameSync(scratch, dir)
+  } catch {
+    // Another turn finished first.
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  return dir
+}
+
+// Reads where the repository lives. These are the only commands that run in the repository itself, and none of them
+// reads the index, the working tree or a setting that runs a program.
 export const openRepo = (workspace: string): Repo => {
-  const [format, root, objects, index] = exec(
-    workspace,
-    [
-      "rev-parse",
-      "--show-object-format",
-      "--path-format=absolute",
-      "--show-toplevel",
-      "--git-path",
-      "objects",
-      "--git-path",
-      "index",
-    ],
-    {},
-  )
+  const [format, root, objects] = exec(workspace, [
+    "rev-parse",
+    "--show-object-format",
+    "--path-format=absolute",
+    "--show-toplevel",
+    "--git-path",
+    "objects",
+  ])
     .trim()
     .split("\n")
-  if (!format || !root || !objects || !index) {
+  if (!format || !root || !objects) {
     throw new GitError("The workspace is not inside a Git work tree")
   }
-  const filters = [
-    ...new Set(
-      exec(root, ["config", "--name-only", "--get-regexp", String.raw`^filter\..*\.(clean|process)$`], {}, [1])
-        .split("\n")
-        .flatMap((key) => FILTER.exec(key)?.groups?.name ?? []),
-    ),
-  ]
-  const settings = filters.flatMap((name) =>
-    ["clean", "process", "required"].map((key) => [`filter.${name}.${key}`, key === "required" ? "false" : ""]),
-  )
-  const noFilters = Object.fromEntries([
-    ["GIT_CONFIG_COUNT", String(settings.length)],
-    ...settings.flatMap(([key, value], at) => [
-      [`GIT_CONFIG_KEY_${at}`, key],
-      [`GIT_CONFIG_VALUE_${at}`, value],
-    ]),
-  ])
-  // shortcut: snapshot objects live in the OS temporary directory, so clearing it mid-interview loses the snapshot.
-  // Move them into an operator-owned state directory if that happens in practice.
-  const key = createHash("sha256").update(objects).digest("hex").slice(0, 16)
-  const snapshots = path.join(privateRoot(), key, "objects")
-  mkdirSync(snapshots, { recursive: true, mode: 0o700 })
-  // Hashed in the repository, so it matches its object format (SHA-1 or SHA-256).
-  const emptyTree = exec(root, ["hash-object", "-t", "tree", "--stdin"], {}).trim()
-  return { root, objects, snapshots, index, format, emptyTree, noFilters, filters }
+  const gitDir = isolated(objects, format)
+  const emptyTree = exec(gitDir, ["hash-object", "-t", "tree", "--stdin"], { GIT_DIR: gitDir }, [], "").trim()
+  return { root, gitDir, emptyTree }
 }
 
-// Files whose attributes name a filter the repository configures. With filters off, their working bytes are not what
-// Git would store, so the reviewer reports them as not reviewable rather than as changed.
-export const filtered = (repo: Repo, files: readonly string[]) => {
-  if (repo.filters.length === 0 || files.length === 0) {
-    return []
-  }
-  const fields = withIndex(repo, (env) =>
-    git(repo, [...literal, "check-attr", "-z", "filter", "--", ...files], [], env),
-  ).split("\0")
-  const hits: string[] = []
-  for (let at = 0; at + 2 < fields.length; at += 3) {
-    if (repo.filters.includes(fields[at + 2] ?? "")) {
-      hits.push(fields[at] ?? "")
-    }
-  }
-  return hits
-}
-
-// Undefined when the revision does not exist. A revision like ":path" or ":0:path" names an index entry, and reading the
-// real index would refresh a split index's shared file, so the reviewer never resolves one. ":/text" searches commit
-// messages and stays allowed.
-export const revision = (repo: Repo, rev: string) =>
-  rev.startsWith(":") && !rev.startsWith(":/")
-    ? undefined
-    : git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", rev], [1]).trim() || undefined
-
-// The commit a revision names. It is resolved before peeling, since ":/text^{commit}" would search for that whole text.
-export const commit = (repo: Repo, ref: string) => {
-  const named = revision(repo, ref)
-  const oid = named && revision(repo, `${named}^{commit}`)
+// The commit a revision names in the repository. ":path" and ":0:path" name index entries and are refused, so the
+// index is never read; ":/text" searches commit messages and stays allowed. The name is resolved before peeling, since
+// ":/text^{commit}" would search for that whole text.
+export const resolveCommit = (repo: Repo, ref: string) => {
+  const resolve = (name: string) =>
+    exec(repo.root, ["rev-parse", "--verify", "--quiet", "--end-of-options", name], {}, [1]).trim() || undefined
+  const indexed = ref.startsWith(":") && !ref.startsWith(":/")
+  const named = indexed ? undefined : resolve(ref)
+  const oid = named && resolve(`${named}^{commit}`)
   if (!oid) {
     throw new GitError(`Cannot resolve ${JSON.stringify(ref)} to a commit`)
   }
   return oid
 }
 
-export const mergeBase = (repo: Repo, a: string, b: string) => {
-  const oid = git(repo, ["merge-base", "--end-of-options", a, b], [1]).trim()
-  if (!oid) {
-    throw new GitError(`${a} and ${b} share no history`)
-  }
-  return oid
-}
-
-// A standalone copy of the repository's index in a private directory. Git refreshes a split index's shared file
-// whenever it reads it, so the copy is unsplit inside a throwaway Git directory before anything else reads it. Every
-// index read the reviewer makes goes through this copy, and the caller removes it.
-const privateIndex = (repo: Repo) => {
-  const scratch = path.join(path.dirname(repo.snapshots), `index-${randomUUID()}`)
-  const index = path.join(scratch, "index")
-  mkdirSync(path.join(scratch, "objects", "info"), { recursive: true, mode: 0o700 })
-  const env = { GIT_INDEX_FILE: index }
-  if (!existsSync(repo.index)) {
-    // No index yet: start from HEAD, or from nothing before the first commit.
-    git(repo, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], [], env)
-    return { scratch, env }
-  }
-  // Keep the index's modification time. Git treats an entry written in the same second as its index as possibly stale
-  // and re-reads the file; a copy with a fresh time would hide a same-size edit made in that second.
-  copyFileSync(repo.index, index)
-  const { atime, mtime } = statSync(repo.index)
-  utimesSync(index, atime, mtime)
-  const gitDir = path.dirname(repo.index)
-  const shared = readdirSync(gitDir).filter((entry) => entry.startsWith("sharedindex."))
-  if (shared.length > 0) {
-    for (const name of shared) {
-      copyFileSync(path.join(gitDir, name), path.join(scratch, name))
-    }
-    writeFileSync(path.join(scratch, "HEAD"), "ref: refs/heads/main\n")
-    writeFileSync(
-      path.join(scratch, "config"),
-      `[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = ${repo.format}\n`,
-    )
-    mkdirSync(path.join(scratch, "refs"))
-    writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${repo.objects}\n`)
-    exec(repo.root, ["update-index", "--no-split-index"], { GIT_DIR: scratch, GIT_WORK_TREE: repo.root, ...env })
-    utimesSync(index, atime, mtime)
-    for (const name of readdirSync(scratch).filter((entry) => entry.startsWith("sharedindex."))) {
-      rmSync(path.join(scratch, name))
-    }
-  }
-  return { scratch, env }
-}
-
-// Whether a tracked path still names a file or link in the work tree, reached through real directories only. A
-// directory replaced by a link would otherwise expose the link's target as tracked files.
-const isFileOrLink = (root: string, file: string) => {
-  try {
-    const parts = file.split("/")
-    for (let at = 1; at < parts.length; at++) {
-      if (!lstatSync(path.join(root, ...parts.slice(0, at))).isDirectory()) {
-        return false
-      }
-    }
-    const stat = lstatSync(path.join(root, file))
-    return stat.isFile() || stat.isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
-const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
-  const { scratch, env } = privateIndex(repo)
-  try {
-    return use(env)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
-
-// Copies the indexed blobs of modified tracked files into the private store. Reading them leaves the repository's
-// objects untouched, and unpacking into the private store skips any it already holds.
-// shortcut: the pack passes through memory, so modified files over 64 MiB in total fail the review. Stream it if needed.
-const seedIndexed = (repo: Repo, env: Record<string, string>) => {
-  // --stage with --modified would list every entry, so the stage listing is filtered to the modified paths.
-  const modified = new Set(git(repo, ["ls-files", "-z", "--modified"], [], env).split("\0").filter(Boolean))
-  const oids =
-    modified.size === 0
-      ? []
-      : git(repo, ["ls-files", "-z", "--stage"], [], env)
-          .split("\0")
-          .flatMap((entry) => {
-            const [mode, oid] = entry.split(" ")
-            return oid && mode !== "160000" && modified.has(entry.slice(entry.indexOf("\t") + 1)) ? [oid] : []
-          })
-  if (oids.length === 0) {
-    return
-  }
-  const run = (args: readonly string[], input: string | Buffer, store: Record<string, string>) => {
-    try {
-      return execFileSync("git", [...READ_ONLY, ...args], {
-        cwd: repo.root,
-        input,
-        maxBuffer: MAX_OUTPUT,
-        stdio: ["pipe", "pipe", "pipe"],
-        env: { ...baseEnv(), ...repo.noFilters, ...store },
-      })
-    } catch (error) {
-      throw new GitError(error instanceof Error ? error.message : "git failed")
-    }
-  }
-  const pack = run(["pack-objects", "--stdout", "-q"], `${[...new Set(oids)].join("\n")}\n`, storeEnv(repo))
-  run(["unpack-objects", "-q"], pack, { GIT_OBJECT_DIRECTORY: repo.snapshots })
-}
-
-// One content-addressed tree of the index, or of the whole working tree when `worktree` is set: tracked edits, staged
-// changes and untracked files that are not ignored. The real index, its shared files, refs and the object store stay
-// untouched, and no hook or filter runs.
-export const snapshot = (repo: Repo, worktree: boolean) =>
-  withIndex(repo, (env) => {
-    if (worktree) {
-      // The same tree as `git add --all`. Git refreshes the modification time of an object it finds already stored, so
-      // these writes see only the private store, never the repository's objects. Paths whose file became a directory, or
-      // the reverse, are removed first so their replacements do not collide.
-      const update = (args: readonly string[], paths: string) =>
-        exec(
-          repo.root,
-          ["update-index", "-z", ...args],
-          { ...repo.noFilters, ...env, GIT_OBJECT_DIRECTORY: repo.snapshots },
-          [],
-          paths,
-        )
-      // Line-ending conversion reads a file's indexed blob to decide whether to keep its CRLF. Writes cannot see the
-      // repository's store, so those blobs are copied into the private one first.
-      seedIndexed(repo, env)
-      // Entries marked assume-unchanged hide their edits from --modified. Skip-worktree entries do too, and stay hidden
-      // only inside a sparse checkout, where they are absent on purpose.
-      const sparse = git(repo, ["config", "--bool", "core.sparseCheckout"], [1]).trim() === "true"
-      const hidden = git(repo, ["ls-files", "-v", "-z"], [], env)
-        .split("\0")
-        .filter((entry) => /^[a-z] /u.test(entry) || (!sparse && entry.startsWith("S ")))
-      // update-index applies only the last of these flags to each path, so each bit is cleared in its own pass.
-      const paths = hidden.map((entry) => `${entry.slice(2)}\0`).join("")
-      update(["--no-assume-unchanged", "--stdin"], paths)
-      update(["--no-skip-worktree", "--stdin"], paths)
-      // Each entry is "<tag> <mode> <oid> <stage>\t<path>". Gitlinks are directories by nature, and entries tagged S sit
-      // outside a sparse checkout on purpose. Both stay as recorded.
-      const gone = git(repo, ["ls-files", "-v", "--stage", "-z"], [], env)
-        .split("\0")
-        .flatMap((entry) => {
-          const [tag = "", mode = ""] = entry.split(" ")
-          return entry === "" || mode === "160000" || (sparse && tag.toUpperCase() === "S")
-            ? []
-            : [entry.slice(entry.indexOf("\t") + 1)]
-        })
-        .filter((file) => !isFileOrLink(repo.root, file))
-      update(["--force-remove", "--stdin"], gone.map((file) => `${file}\0`).join(""))
-      // An untracked directory holding its own repository is listed as "name/", which update-index ignores. `git add`
-      // records it as a gitlink at its checked-out commit, so the snapshot does the same.
-      const listed = git(repo, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], [], env).split("\0")
-      update(
-        ["--add", "--replace", "--remove", "--stdin"],
-        listed
-          .filter((file) => file !== "" && !file.endsWith("/"))
-          .map((file) => `${file}\0`)
-          .join(""),
-      )
-      const embedded = listed.flatMap((file) => {
-        if (!file.endsWith("/")) {
-          return []
-        }
-        const head = exec(path.join(repo.root, file), ["rev-parse", "--verify", "--quiet", "HEAD"], {}, [1]).trim()
-        if (!head) {
-          throw new GitError(`${file} is a repository without a commit checked out`)
-        }
-        return [`160000 ${head}\t${file.slice(0, -1)}\0`]
-      })
-      update(["--index-info"], embedded.join(""))
-    }
-    // Trees the repository already holds count as present without being touched, so no existing object is refreshed.
-    return exec(repo.root, ["write-tree", "--missing-ok"], {
-      ...repo.noFilters,
-      ...env,
-      GIT_OBJECT_DIRECTORY: repo.snapshots,
-    }).trim()
-  })
-
-// Checked-out gitlinks in an index, with the commit each records. Entries are "<mode> <oid> <stage>\t<path>".
-const gitlinks = (repo: Repo, env: Record<string, string>) =>
-  git(repo, ["ls-files", "--stage", "-z"], [], env)
-    .split("\0")
-    .flatMap((entry) => {
-      const [mode, oid = ""] = entry.split(" ")
-      const name = entry.slice(entry.indexOf("\t") + 1)
-      const dir = path.join(repo.root, name)
-      return mode === "160000" && existsSync(path.join(dir, ".git")) ? [{ name, dir, oid }] : []
-    })
-
-const moved = (link: { dir: string; oid: string }) => {
-  try {
-    return exec(link.dir, ["rev-parse", "--verify", "HEAD"], {}).trim() !== link.oid
-  } catch (error) {
-    if (error instanceof GitError) {
-      return true
-    }
-    throw error
-  }
-}
-
-// A submodule has edits when its own files changed, when a gitlink inside it moved (staged or not), or when a submodule
-// inside it has edits. Each level reads its own private index. `--ignore-submodules=dirty` still reports gitlink commit
-// changes, which need only the nested HEAD, but skips the nested work trees, whose status would read and refresh every
-// nested index. Those are walked here instead, each through its own private copy.
-const submoduleDirty = (dir: string): boolean => {
-  try {
-    const submodule = openRepo(dir)
-    // A broken .git makes Git find the enclosing repository instead, whose walk would reach this path again.
-    if (path.resolve(submodule.root) !== path.resolve(dir)) {
-      return true
-    }
-    return withIndex(submodule, (env) => {
-      const status = exec(dir, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"], {
-        ...submodule.noFilters,
-        ...env,
-      })
-      return status.trim() !== "" || gitlinks(submodule, env).some((link) => submoduleDirty(link.dir))
-    })
-  } catch (error) {
-    // A submodule Git cannot read is not known to be clean.
-    if (error instanceof GitError) {
-      return true
-    }
-    throw error
-  }
-}
-
-// Checked-out submodules whose working trees have edits, or whose state Git cannot read. A tree records only a
-// submodule's commit, so a snapshot misses them. `git status` in the superproject would re-hash racily clean files
-// through the project's clean filters, so this lists gitlinks from the index and asks each submodule about its files.
-// A submodule checked out at another commit than the index records is missing from a working-tree snapshot, but not
-// from a staged one, which is the index. Names stay in Git's own spelling, so they match the paths the review lists.
-export const dirtySubmodules = (repo: Repo, staged = false) =>
-  withIndex(repo, (env) => gitlinks(repo, env))
-    .filter((link) => (!staged && moved(link)) || submoduleDirty(link.dir))
-    .map((link) => link.name)
+// The first parent, or the empty tree for a root commit.
+export const parentOf = (repo: Repo, commit: string) =>
+  git(repo, ["rev-parse", "--verify", "--quiet", `${commit}^1^{commit}`], [1]).trim() || repo.emptyTree
 
 const count = (value: string) => (value === "-" ? null : Number(value))
 
@@ -511,13 +211,11 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   return files
 }
 
-// Exact repository-relative paths, and everything below them, left out of a search.
-const excluding = (paths: readonly string[]) => paths.map((file) => `:(top,literal,exclude)${file}`)
+const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
 
-// The diff of exactly these files. A path also names its descendants when it was a file in one version and a directory
-// in the other, so not-reviewable paths below a requested one are excluded. An exclude covers its own descendants too,
-// so only those strictly below a requested path are passed, never an ancestor of one.
-export const diff = (repo: Repo, base: string, head: string, files: readonly string[], outside: readonly string[]) =>
+// The diff of exactly these files. A path that was a file in one version and a directory in the other also names its
+// descendants, so those not requested are excluded. A gitlink is not a directory to Git, so the exclude spares it.
+export const diff = (repo: Repo, base: string, head: string, files: readonly string[]) =>
   git(repo, [
     "diff",
     ...DIFF_FLAGS,
@@ -525,7 +223,9 @@ export const diff = (repo: Repo, base: string, head: string, files: readonly str
     head,
     "--",
     ...files.map((file) => `:(top,literal)${file}`),
-    ...excluding(outside.filter((item) => files.some((file) => item.startsWith(`${file}/`)))),
+    ...files
+      .filter((file) => !files.some((other) => other.startsWith(`${file}/`)))
+      .map((file) => `:(top,glob,exclude)${globEscape(file)}/**`),
   ])
 
 // The repository-relative spelling Git uses for a file in a tree, so "./a" and "a//b" match the names the review
@@ -552,26 +252,10 @@ export const blob = (repo: Repo, tree: string, file: string) => {
 }
 
 // Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
-// Matches print with unquoted paths, and `outside` paths stay out of the search itself.
-export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[], outside: readonly string[]) =>
+export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
   git(
     repo,
-    [
-      "-c",
-      "core.quotePath=false",
-      "grep",
-      "--no-recurse-submodules",
-      "-n",
-      "-I",
-      "--no-color",
-      "-E",
-      "-e",
-      pattern,
-      tree,
-      "--",
-      ...paths,
-      ...excluding(outside),
-    ],
+    ["-c", "core.quotePath=false", "grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
     [1],
   )
     .split("\n")
@@ -590,8 +274,3 @@ export const log = (repo: Repo, from: string, file: string, limit: number) =>
     "--",
     file,
   ])
-
-export const changedPaths = (repo: Repo, from: string, to: string) =>
-  git(repo, ["diff", ...DIFF_FLAGS, "--name-only", "-z", from, to])
-    .split("\0")
-    .filter(Boolean)

@@ -16,21 +16,16 @@ The tools enforce this order. The reviewer cannot ask a question before its asse
 
 ## What it reviews
 
-Pass one of these targets. Each call reviews a fixed snapshot of the content. If files change while you answer questions, the review still covers the snapshot and lists the paths that changed since.
+One commit against its first parent. Commit the change first, then pass the commit, or nothing for `HEAD`.
 
 | Input | Reviews |
 | --- | --- |
-| `{}` or `{"target":"worktree"}` | Uncommitted and untracked changes against `HEAD` |
-| `{"target":"staged"}` | The index against `HEAD` |
-| `{"target":"branch","base":"origin/main"}` | Everything since the merge base with `base`, including uncommitted work. `base` defaults to `origin/HEAD`. |
-| `{"target":"commit","commit":"abc123"}` | One commit against its first parent |
+| `{}` | `HEAD` |
+| `{"commit":"abc123"}` | That commit. A branch, tag or `:/message` search works too. |
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. It never writes to the working tree, the index or its shared files, refs or the repository's object store, including the modification times of objects already there. It runs no hook, filter, signature check or submodule diff the repository configures, ignores replace refs, and never fetches a missing object in a partial clone. Snapshot objects go to a private store under the system temporary directory, in a folder only your user can open.
+The commit is resolved once, when the review starts. If the branch moves while you answer questions, the review still covers the commit it started with.
 
-Some content cannot be reviewed faithfully from a snapshot. The reviewer lists it in `reviewed.notReviewed` and says so in the review.
-
-- **Submodules with uncommitted edits.** The superproject records only the submodule's commit.
-- **Files that pass through a Git filter**, such as Git LFS. With the filters off, the working bytes are not what Git stores.
+The reviewer reads files through Git, so it works on any language. It does not change the project. Every read after the commit is resolved runs in a private, empty Git directory that reads the repository's objects. No repository, user or system Git setting applies there, so the reviewer runs no hook, filter, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. That directory lives under the system temporary directory, in a folder only your user can open.
 
 ## Install with Spindle
 
@@ -95,15 +90,13 @@ A completed review returns an object like this.
   "resolved": [],
   "uncertainties": [],
   "interview": [{ "id": "host-1", "audience": "host", "question": "…", "answer": "…" }],
-  "reviewed": { "target": { "target": "worktree" }, "base": "…", "head": "…", "files": 1, "skipped": [], "methodologies": ["correctness"] }
+  "reviewed": { "target": { "commit": "HEAD" }, "base": "…", "head": "…", "files": 1, "skipped": [], "methodologies": ["correctness"] }
 }
 ```
 
 - `verdict` is `approve`, `approve_with_comments`, `request_changes` or `inconclusive`. The reviewer cannot approve while a `critical` or `high` finding stands.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists preliminary findings that the reviewer revised or withdrew, with the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`.
-- `reviewed.changedSinceReview` lists paths that changed after the snapshot.
-- `reviewed.notReviewed` lists submodules and filtered files the review could not cover.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability

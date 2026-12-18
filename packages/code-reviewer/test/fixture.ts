@@ -44,6 +44,14 @@ export const repository = (
   return { root, write, git: (...args: string[]) => sh(root, ...args) }
 }
 
+// A repository whose second commit writes `files` on top of the first.
+export const committed = (files: Record<string, string>, message = "change") => {
+  const repo = repository(files)
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", message)
+  return repo
+}
+
 export const settings = (fields: Record<string, unknown>) =>
   `[agents."${CONFIG_ID}"]\n${Object.entries(fields)
     .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
