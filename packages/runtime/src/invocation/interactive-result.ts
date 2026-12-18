@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { screenJson } from "#runtime/execution/redact.ts"
 import type { StopToolOutcome } from "#runtime/execution/step.ts"
 import { snapshotObject } from "#runtime/invocation/input.ts"
 import { failure, invocationResult } from "#runtime/invocation/result.ts"
@@ -95,4 +96,15 @@ export const normalizeAnswers = (expected: readonly string[], answers: readonly 
     ordered.push(item)
   }
   return ordered
+}
+
+// Only agent content is subject to redaction. Spindle supplies the status and continuation.
+export const screenResponse = (response: InteractiveResponse, secrets: ReadonlySet<string>) => {
+  if (response.status === "completed") {
+    const result = screenJson(response.result, secrets)
+    return result && decodeResponse({ status: response.status, result })
+  }
+  const { status, continuation, ...content } = response
+  const screened = screenJson(content, secrets)
+  return screened && decodeResponse({ status, continuation, ...screened })
 }

@@ -2,8 +2,13 @@ import { Effect, Exit, Result } from "effect"
 import type { FileSystem, Path } from "effect"
 import { processAlive, processId } from "#platform"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
-import { screenJson } from "#runtime/execution/redact.ts"
-import { decodeAnswers, decodeReceipt, normalizeAnswers, retryFailure } from "#runtime/invocation/interactive-result.ts"
+import {
+  decodeAnswers,
+  decodeReceipt,
+  normalizeAnswers,
+  retryFailure,
+  screenResponse,
+} from "#runtime/invocation/interactive-result.ts"
 import type { InteractiveResult } from "#runtime/invocation/interactive-result.ts"
 import { currentTarget, respond } from "#runtime/invocation/interactive.ts"
 import type { TurnHost } from "#runtime/invocation/interactive.ts"
@@ -58,8 +63,11 @@ const recover = Effect.fnUntraced(
       return retryFailure(current.expiresAt === null ? "in_progress" : "outcome_unknown")
     }
     const saved = decodeReceipt(current.response)
-    const screened = saved && screenJson(saved, yield* currentSecrets(current.root))
-    return screened && JSON.stringify(screened) === current.response ? screened : failure("failed")
+    if (!saved?.ok) {
+      return saved && JSON.stringify(saved) === current.response ? saved : failure("failed")
+    }
+    const response = screenResponse(saved.response, yield* currentSecrets(current.root))
+    return response && JSON.stringify({ ok: true, response }) === current.response ? saved : failure("failed")
   },
   Effect.catchTag("RoundRefused", (error) => Effect.succeed(refusal(error))),
 )

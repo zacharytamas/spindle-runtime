@@ -1,8 +1,7 @@
 import { Effect, Result } from "effect"
 import type { Duration, FileSystem, Path } from "effect"
-import { screenJson } from "#runtime/execution/redact.ts"
 import { resolveLoaded } from "#runtime/execution/turn.ts"
-import { decodeCompletion, decodeQuestion, decodeResponse } from "#runtime/invocation/interactive-result.ts"
+import { decodeCompletion, decodeQuestion, screenResponse } from "#runtime/invocation/interactive-result.ts"
 import type { InteractiveResult } from "#runtime/invocation/interactive-result.ts"
 import { runInvocation, settleRoot } from "#runtime/invocation/invoke.ts"
 import type { InvocationHost, Payload } from "#runtime/invocation/invoke.ts"
@@ -80,8 +79,7 @@ export const respond = Effect.fnUntraced(function* (
     if (!result) {
       return end(failure("no_result"))
     }
-    const screened = screenJson(result, yield* secrets)
-    const response = screened && decodeResponse({ status: "completed", result: screened })
+    const response = screenResponse({ status: "completed", result }, yield* secrets)
     return end(response ? { ok: true, response } : failure("failed"))
   }
   if (reason !== "stop_tool") {
@@ -94,9 +92,8 @@ export const respond = Effect.fnUntraced(function* (
   if (settled.due !== "b" || stopTool?.tool !== expected.questionTool.name) {
     return end(failure("failed"))
   }
-  const screened = screenJson(question, yield* secrets)
   const { round, token } = session.issue()
-  const response = screened && decodeResponse({ status: "needs_input", continuation: token, ...screened })
+  const response = screenResponse({ status: "needs_input", continuation: token, ...question }, yield* secrets)
   if (response?.status !== "needs_input") {
     return end(failure("failed"))
   }

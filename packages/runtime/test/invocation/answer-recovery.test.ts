@@ -140,6 +140,29 @@ describe("recover an interactive answer", () => {
     }).pipe(Effect.scoped, Effect.provide(PlatformLive))
   })
 
+  it.effect("replays the next continuation and completion when 'response' is already secret", () => {
+    const classify = fnTool(async (state) => state.setEnv("KEY", "response", { type: "secret" }))
+    const { setup, provider } = interactiveSetup([
+      calls("ask_caller", { questions: both }),
+      calls("classify"),
+      calls("ask_caller", { questions: [{ id: "target", prompt: "Confirm the CI version" }] }),
+      calls("finish", { result }),
+    ])
+    return Effect.gen(function* () {
+      const host = yield* hostFor(project({ ...setup, tools: { ...setup.tools, classify } }))
+      const request = { continuation: yield* begin(host), answers: [target, compat] }
+      const asked = yield* answerInteractive(host, request)
+      expect.assert(asked.ok && asked.response.status === "needs_input")
+      expect(yield* answerInteractive(host, request)).toStrictEqual(asked)
+
+      const next = { continuation: asked.response.continuation, answers: [target] }
+      const done = yield* answerInteractive(host, next)
+      expect(done).toStrictEqual({ ok: true, response: { status: "completed", result } })
+      expect(yield* answerInteractive(host, next)).toStrictEqual(done)
+      expect(provider.requests).toHaveLength(4)
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive))
+  })
+
   it.effect("tracks a live worker through holder release and replays after publication", () => {
     const entered = gate()
     const proceed = gate()
