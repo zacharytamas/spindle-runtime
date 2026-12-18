@@ -102,10 +102,14 @@ describe("code reviewer over Spindle MCP", () => {
     const repo = repository({})
     const server = await open(repo.root, [])
     const { result } = (await server.list()) as unknown as {
-      result: { tools: { name: string; inputSchema: { properties: object } }[] }
+      result: { tools: { name: string; description: string; inputSchema: { properties: object } }[] }
     }
     const tool = result.tools.find((item) => item.name === "review_code")
     expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit"])
+    // The host learns it can review work in place, without committing it first.
+    expect(tool?.description).toContain("no need to commit or stage first")
+    expect(tool?.description).toContain('{"changes":"staged"}')
+    expect(tool?.description).not.toMatch(/Commit the change first/u)
     expect(result.tools.map((item) => item.name)).toContain("spindle_answer")
   }, 30_000)
 
