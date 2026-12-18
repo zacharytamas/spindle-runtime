@@ -22,6 +22,7 @@ import type {
   Target,
 } from "#code-reviewer/review.ts"
 import { policy } from "#code-reviewer/settings.ts"
+import { withGitBudget } from "#code-reviewer/subprocess.ts"
 import { withhold } from "#code-reviewer/withheld.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
@@ -41,7 +42,7 @@ export const guarded =
   <A>(run: (state: ThreadState, args: A) => Promise<string>) =>
   async (state: ThreadState, args: A): Promise<ToolResult> => {
     try {
-      return success(await run(state, args))
+      return success(await withGitBudget(state.execution?.abortSignal, () => run(state, args)))
     } catch (error) {
       if (error instanceof RefusedError || error instanceof git.GitError) {
         return refuse(error.message)
