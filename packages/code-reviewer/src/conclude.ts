@@ -18,8 +18,9 @@ export type Conclusion = z.infer<typeof conclusion>
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 // The host's answers are repeated in the result for the operator. A long one is cut, not dropped.
 const MAX_ANSWER_CHARS = 4000
-// The host relays the operator's words after "Operator:", and answers "unavailable" when it cannot reach them.
-const UNUSABLE = /^\s*(?:operator\s*:\s*)?(?:(?:unknown|unavailable)\b.*)?$/isu
+// The host relays the operator's words after "Operator:", and answers "unavailable" when it cannot reach them. The word
+// must stand alone or before punctuation, so "Unknown keys are rejected" is still an answer.
+const UNUSABLE = /^\s*(?:operator\s*:\s*)?(?:(?:unknown|unavailable)\s*(?:[:.,;!()\-–—].*)?)?$/isu
 
 // What each verdict allows to stand. Every finding counts, added ones included.
 const VERDICT_RULES: Record<Verdict, (findings: readonly Finding[]) => string | undefined> = {

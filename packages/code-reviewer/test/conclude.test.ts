@@ -89,6 +89,19 @@ const conclusion = (verdict: Conclusion["verdict"], resolutions: Resolution[], a
 
 const refusal = (value: ReturnType<typeof conclude>) => (typeof value === "string" ? value : "")
 
+// Withdraws the design concern on the operator's one answer.
+const settleOn = (answer: string) => {
+  const single: Round[] = [{ questions: [ask("operator-1", ["F2"])], asked: true, answers: { "operator-1": answer } }]
+  const settled: Resolution = {
+    id: "F2",
+    disposition: "withdrawn",
+    basis: "operator_claim",
+    answerId: "operator-1",
+    reason: "x",
+  }
+  return conclude(review(single), conclusion("request_changes", [keep("F1"), settled]))
+}
+
 describe("evidence-backed reconciliation", () => {
   it("keeps a defect the operator accepted, with the cited answer in the result", () => {
     const result = conclude(
@@ -256,18 +269,17 @@ describe("evidence-backed reconciliation", () => {
     "Operator: unavailable",
     "operator:  UNKNOWN.",
     "Operator:",
+    "Unavailable - they are on leave",
   ])("refuses to settle a concern on the unusable answer %j", (answer) => {
-    const single: Round[] = [{ questions: [ask("operator-1", ["F2"])], asked: true, answers: { "operator-1": answer } }]
-    const settled: Resolution = {
-      id: "F2",
-      disposition: "withdrawn",
-      basis: "operator_claim",
-      answerId: "operator-1",
-      reason: "x",
-    }
-    expect(refusal(conclude(review(single), conclusion("request_changes", [keep("F1"), settled])))).toContain(
-      "F2: operator-1 has no usable answer",
-    )
+    expect(refusal(settleOn(answer))).toContain("F2: operator-1 has no usable answer")
+  })
+
+  it.each([
+    "Unknown keys are rejected by the schema, so this is intended.",
+    "Operator: unavailable features are hidden on purpose.",
+    "Yes, unknown input is handled upstream.",
+  ])("settles a concern on the answer %j even though it mentions unknown or unavailable", (answer) => {
+    expect(settleOn(answer)).toMatchObject({ resolved: [{ id: "F2", answerId: "operator-1" }] })
   })
 
   it.each([
