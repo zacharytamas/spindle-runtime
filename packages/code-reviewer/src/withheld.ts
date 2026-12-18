@@ -29,8 +29,8 @@ export interface WithheldFile {
 }
 
 // Splits the changed files into those the reviewer reads and those it withholds. A rename shows both versions in one
-// diff, so either name withholds both. `unread` names working-copy files the snapshot left out, which never
-// appear as changed. Independent of how the review target was chosen.
+// diff, so either name withholds both. `unread` names files the snapshot left out, which never appear as changed.
+// Independent of how the review target was chosen.
 export const withhold = <F extends { readonly path: string; readonly from?: string; readonly status: string }>(
   changed: readonly F[],
   unread: readonly string[] = [],
@@ -52,7 +52,7 @@ export const withhold = <F extends { readonly path: string; readonly from?: stri
   for (const file of unread) {
     const reason = credentialReason(file)
     if (reason !== undefined && !reasons.has(file)) {
-      reasons.set(file, `${reason}, left out of the snapshot unread`)
+      reasons.set(file, `${reason}, left out of the snapshot`)
     }
   }
   // Paths are unique, so no two compare equal. Byte order, as Git lists them.

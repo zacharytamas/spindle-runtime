@@ -7,6 +7,7 @@ import {
   changedFiles,
   closeAll,
   grep,
+  keep,
   openRepo,
   reopenRepo,
   resolveCommit,
@@ -45,11 +46,73 @@ test("keeps a staged .env secret and its working copy out of the snapshot store"
   const shot = snapshot(opened, "uncommitted")
   expect(shot.withheld).toStrictEqual([".env"])
   const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
-  expect(blob(reopened, shot.tree, ".env")).toBe("TOKEN=staged-secret\n")
+  expect(blob(reopened, shot.tree, ".env")).toBe("TOKEN=committed-secret\n")
   const objects = storeObjects(shot.store)
   expect(objects).not.toContain("staged-secret")
   expect(objects).not.toContain("working-secret")
   expect(objects).not.toContain("committed-secret")
+})
+
+test("keeps a staged .env secret equal to its working copy out of the snapshot store", () => {
+  const repo = repository({}, { ".env": "TOKEN=committed-secret\n" })
+  repo.write(".env", "TOKEN=staged-secret\n")
+  repo.git("add", ".env")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual([".env"])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  expect(blob(reopened, shot.tree, ".env")).toBe("TOKEN=committed-secret\n")
+  const objects = storeObjects(shot.store)
+  expect(objects).not.toContain("staged-secret")
+  expect(objects).not.toContain("committed-secret")
+})
+
+test("keeps a staged .env secret out of a staged snapshot store", () => {
+  const repo = repository({}, { ".env": "TOKEN=committed-secret\n" })
+  repo.write(".env", "TOKEN=staged-secret\n")
+  repo.git("add", ".env")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "staged")
+  expect(shot.withheld).toStrictEqual([".env"])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  expect(blob(reopened, shot.tree, ".env")).toBe("TOKEN=committed-secret\n")
+  const objects = storeObjects(shot.store)
+  expect(objects).not.toContain("staged-secret")
+  expect(objects).not.toContain("committed-secret")
+})
+
+test("leaves a newly added staged credential file out of a staged snapshot", () => {
+  const repo = repository({})
+  repo.write(".env", "TOKEN=new-secret\n")
+  repo.git("add", ".env")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "staged")
+  expect(shot.withheld).toStrictEqual([".env"])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  expect(blob(reopened, shot.tree, ".env")).toBeUndefined()
+  expect(storeObjects(shot.store)).not.toContain("new-secret")
+})
+
+test("stays readable after a staged credential file is replaced and pruned", () => {
+  const repo = repository({}, { ".env": "TOKEN=committed-secret\n", "src/x.js": "export const x = 1\n" })
+  repo.write(".env", "TOKEN=staged-secret\n")
+  repo.git("add", ".env")
+  repo.write(".env", "TOKEN=working-secret\n")
+  repo.write("src/x.js", "export const x = 2\n")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  keep(shot.store)
+  const staged = repo.git("rev-parse", ":.env")
+  repo.write(".env", "TOKEN=replaced-secret\n")
+  repo.git("add", ".env")
+  repo.git("prune", "--expire=now")
+  expect(() => repo.git("cat-file", "-t", staged)).toThrow(/Command failed: git cat-file/u)
+  closeAll()
+  const later = reopenRepo(opened.root, opened.repoDir, shot.store)
+  const base = treeOf(later, resolveCommit(later, "HEAD"))
+  expect(changedFiles(later, base, shot.tree)).toStrictEqual([
+    expect.objectContaining({ path: "src/x.js", status: "modified" }),
+  ])
 })
 
 test("keeps .env.example in the snapshot", () => {
@@ -109,11 +172,11 @@ test("records a deleted credential file as a deletion without withholding it", (
   expect(blob(reopened, shot.tree, ".env")).toBeUndefined()
 })
 
-test("reports no withheld working files for a staged snapshot", () => {
+test("reports a staged credential file as withheld in a staged snapshot", () => {
   const repo = repository({ ".env": "TOKEN=s3cret\n" })
   repo.git("add", ".env")
   const shot = snapshot(openRepo(repo.root), "staged")
-  expect(shot.withheld).toStrictEqual([])
+  expect(shot.withheld).toStrictEqual([".env"])
 })
 
 test("reports grep matches for a path containing a colon", () => {

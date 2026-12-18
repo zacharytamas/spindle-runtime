@@ -421,7 +421,7 @@ export interface Snapshotted {
   // Changed files a filter driver (Git LFS, git-crypt) would rewrite. They keep their staged version, and their working
   // copy's id, so a later edit to one shows up as drift.
   readonly excluded: Readonly<Record<string, string>>
-  // Working-copy files left out because their names look like credentials.
+  // Files left out of the snapshot because their names look like credentials.
   readonly withheld: readonly string[]
 }
 
@@ -513,25 +513,87 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
     copyIfPresent(repo.paths[name], path.join(store, name))
   }
   const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
+  const head = headCommit(repo)
   // No prototype, so a file named "__proto__" is an entry like any other.
   const excluded: Record<string, string> = Object.create(null)
+  // The index copy is compared with HEAD through the private Git directory, whose alternates read committed objects.
+  const staged = exec(repo.root, [...config, "diff", "--cached", "--name-only", "-z", head ?? repo.emptyTree], {
+    GIT_DIR: repo.gitDir,
+    GIT_INDEX_FILE: copy,
+  })
+    .split("\0")
+    .filter(Boolean)
   const candidates =
     kind === "uncommitted"
-      ? exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
-          .split("\0")
-          .filter(Boolean)
-      : []
+      ? [
+          ...new Set([
+            ...staged,
+            ...exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
+              .split("\0")
+              .filter(Boolean),
+          ]),
+        ]
+      : staged
+  const indexed =
+    kind === "staged"
+      ? new Set(
+          exec(repo.root, [...config, "ls-files", "-z"], env)
+            .split("\0")
+            .filter(Boolean),
+        )
+      : undefined
   // Only a file or symlink holds sensitive bytes. A deleted one is recorded as a deletion, which rename detection then
   // pairs so withhold() withholds both names. A directory that replaced one is added, and its own credential-named
-  // files are candidates in their own right.
-  const withheld = candidates
-    .filter((file) => {
-      const entry = entryAt(path.join(repo.root, file))
-      return credentialReason(file) !== undefined && entry !== undefined && !entry.isDirectory()
+  // files are candidates in their own right. A staged deletion is likewise recorded as a deletion.
+  const withheld = [
+    ...new Set(
+      candidates.filter((file) => {
+        if (credentialReason(file) === undefined) {
+          return false
+        }
+        if (kind === "staged") {
+          return indexed?.has(file) === true
+        }
+        const entry = entryAt(path.join(repo.root, file))
+        return entry !== undefined && !entry.isDirectory()
+      }),
+    ),
+  ].toSorted()
+  // Pin each changed credential path in the index copy to its HEAD version, or remove it when HEAD lacks it, so the
+  // tree never names a credential blob that is not committed. Committed blobs stay readable through alternates, and
+  // the store never receives a staged or working secret.
+  if (withheld.length > 0) {
+    const entries = new Map<string, string>()
+    if (head !== undefined) {
+      // Each entry is "<mode> <type> <oid>\t<path>", and a path may itself contain tabs.
+      const listed = git(repo, ["ls-tree", "-r", "-z", head, "--", ...withheld.map((file) => `:(literal,top)${file}`)])
+      for (const entry of listed.split("\0")) {
+        const tab = entry.indexOf("\t")
+        if (tab > 0) {
+          entries.set(entry.slice(tab + 1), entry)
+        }
+      }
+    }
+    const pinned = withheld.flatMap((file) => {
+      const entry = entries.get(file)
+      return entry === undefined ? [] : [`${entry}\0`]
     })
-    .toSorted()
+    if (pinned.length > 0) {
+      exec(repo.root, [...config, "update-index", "-z", "--index-info"], env, [], pinned.join(""))
+    }
+    const removed = withheld.filter((file) => !entries.has(file))
+    if (removed.length > 0) {
+      exec(
+        repo.root,
+        [...config, "update-index", "--force-remove", "-z", "--stdin"],
+        env,
+        [],
+        `${removed.join("\0")}\0`,
+      )
+    }
+  }
   // A rename source is deleted from the snapshot, so add -A never reads its blob and the secret stays out of the store.
-  seedChanged(repo, store, config, headCommit(repo))
+  seedChanged(repo, store, config, head)
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
