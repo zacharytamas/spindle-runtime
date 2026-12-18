@@ -75,6 +75,7 @@ interface Picked {
   readonly base: string
   readonly head: string
   readonly taken?: git.Snapshotted
+  readonly since?: string
 }
 
 const ofCommit = (repo: git.Repo, commit: string): Picked => {
@@ -100,11 +101,20 @@ const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
   const taken = git.snapshot(repo, kind)
   const commit = git.headCommit(repo)
   const base = commit === undefined ? repo.emptyTree : git.treeOf(repo, commit)
-  if (input.changes === undefined && commit !== undefined && taken.tree === base) {
+  // Nothing uncommitted, filtered edits included: review the last commit instead.
+  const clean = taken.tree === base && Object.keys(taken.excluded).length === 0
+  if (input.changes === undefined && commit !== undefined && clean) {
     return ofCommit(repo, "HEAD")
   }
   const withStore = git.reopenRepo(repo.root, repo.repoDir, taken.store)
-  return { target: { kind }, repo: withStore, base, head: taken.tree, taken }
+  return {
+    target: { kind },
+    repo: withStore,
+    base,
+    head: taken.tree,
+    taken,
+    ...(commit === undefined ? {} : { since: commit }),
+  }
 }
 
 // The first inspection fixes what is reviewed: a commit is resolved once, and uncommitted work is snapshot once. Later
@@ -115,7 +125,7 @@ export const ensureReview = async (state: ThreadState) => {
     return { review: existing, repo: open(existing) }
   }
   const { workspace, input } = settings(state)
-  const { target, repo, base, head, taken } = pick(git.openRepo(workspace), workspace, input)
+  const { target, repo, base, head, taken, since } = pick(git.openRepo(workspace), workspace, input)
   const changed = git.changedFiles(repo, base, head)
   const review: Review = {
     snapshot: {
@@ -125,9 +135,10 @@ export const ensureReview = async (state: ThreadState) => {
       base,
       head,
       ...(taken === undefined ? {} : { store: taken.store }),
+      ...(since === undefined ? {} : { since }),
       files: changed.map((file) => file.path),
       renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
-      filtered: taken?.excluded ?? [],
+      filtered: taken?.excluded ?? {},
     },
     viewed: [],
     methodologies: [],

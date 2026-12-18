@@ -442,16 +442,18 @@ describe("code reviewer over Spindle MCP", () => {
     repo.write("notes.txt", "a\r\nb\r\n")
     repo.write(".git/info/exclude", "secret.env\n")
     repo.write("secret.env", "TOKEN=1\n")
-    // The user's own ignore file cannot un-ignore what the repository ignores.
-    const xdg = mkdtempSync(path.join(tmpdir(), "reviewer-xdg-"))
-    mkdirSync(path.join(xdg, "git"))
-    writeFileSync(path.join(xdg, "git", "ignore"), "!secret.env\nscratch.log\n")
+    // The user's own ignore file cannot un-ignore what the repository ignores. Set as a relative path, it is relative to
+    // the work tree, wherever the reviewer runs.
+    repo.git("config", "core.excludesFile", "ignores")
+    repo.write("ignores", "!secret.env\nscratch.log\nignores\n")
     repo.write("scratch.log", "noise\n")
-    // A filter driver would rewrite these, so the reviewer leaves them at their staged version.
-    repo.write(".gitattributes", "*.dat filter=probe\n")
+    // A filter driver would rewrite these, so the reviewer leaves them at their staged version. A driver with no command
+    // rewrites nothing, so its file is reviewed as Git would store it.
+    repo.write(".gitattributes", "*.dat filter=probe\n*.opt filter=optional\n")
     repo.write("keep.dat", "v2\n")
     repo.write("new.dat", "lfs pointer?\n")
-    const env = { XDG_CONFIG_HOME: xdg }
+    repo.write("plain.opt", "kept as is\n")
+    const env = {}
     // Everything git add -A records except the filtered files, which keep their staged version.
     const expected = realTree(repo.root, [":/", ":(exclude)*.dat"], env)
     const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
@@ -481,9 +483,9 @@ describe("code reviewer over Spindle MCP", () => {
     const files = server.toolResults(1).at(-1) ?? ""
     // Ignored files stay out, and filtered files are listed apart rather than as changes.
     expect(files).toContain(
-      "4 changed files:\nadded\t+1 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nmodified\t+1 -0\tnotes.txt\nmodified\t+1 -0\tsrc/average.js\n",
+      "5 changed files:\nadded\t+2 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nmodified\t+1 -0\tnotes.txt\nadded\t+1 -0\tplain.opt\nmodified\t+1 -0\tsrc/average.js\n",
     )
-    expect(files).not.toMatch(/secret\.env|scratch\.log/u)
+    expect(files).not.toMatch(/secret\.env|scratch\.log|ignores/u)
     expect(files).toMatch(/Not reviewed[^\n]*\nkeep\.dat\nnew\.dat/u)
     expect(server.toolResults(2).at(-1)).toContain("+export const half")
     expect(final).toMatchObject({ result: { reviewed: { head: expected } } })
@@ -523,6 +525,52 @@ describe("code reviewer over Spindle MCP", () => {
     })
     expect(snapshots()).toStrictEqual([])
   }, 60_000)
+
+  it("keeps what it reviewed readable and its history fixed while the author commits, stages and prunes", async () => {
+    // The only edit is to a filtered file, which is still uncommitted work, not a reason to review HEAD.
+    const repo = repository({}, { ".gitattributes": "doc filter=upper\n", doc: "before\n" })
+    repo.git("config", "filter.upper.clean", "tr a-z A-Z")
+    repo.write("doc", "edited\n")
+    const filteredOnly = await open(repo.root, [{ name: "inspect_changes" }])
+    await filteredOnly.review({}).catch(() => undefined)
+    expect(filteredOnly.toolResults(1).at(-1)).toMatch(
+      /Reviewing the uncommitted changes[\s\S]*Not reviewed[^\n]*\ndoc/u,
+    )
+    repo.write("doc", "before\n")
+    repo.write("src/average.js", halved)
+    repo.git("add", "src/average.js")
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      { name: "read_file", args: { path: "src/average.js" } },
+      { name: "file_history", args: { path: "src/average.js" } },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review({ changes: "staged" })
+    // The author replaces the staged version, commits, and prunes the object the review was reading.
+    repo.write("src/average.js", "export const average = () => 1\n")
+    repo.git("add", "src/average.js")
+    repo.git("commit", "-qm", "after the interview")
+    repo.git("gc", "--quiet", "--prune=now")
+    await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
+      result: { reviewed: { changedSince: ["src/average.js"] } },
+    })
+    expect(server.toolResults(5).at(-1)).toContain("export const half")
+    expect(server.toolResults(6).at(-1)).not.toContain("after the interview")
+  }, 60_000)
+
+  it("refuses work that the user's Git would refuse to stage", async () => {
+    const repo = repository({})
+    repo.git("config", "core.autocrlf", "true")
+    repo.git("config", "core.safecrlf", "true")
+    repo.write("mixed.txt", "a\nb\r\n")
+    const server = await open(repo.root, [{ name: "inspect_changes" }])
+    await server.review().catch(() => undefined)
+    expect(server.toolResults(1).at(-1)).toContain("LF would be replaced by CRLF")
+  }, 30_000)
 
   it("reviews only staged changes when asked, and an unborn repository", async () => {
     const repo = repository({}, { "src/other.js": "export const x = 1\n" })

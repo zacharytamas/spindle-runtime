@@ -28,9 +28,10 @@ const finishReview = defineTool({
       throw new RefusedError(concluded)
     }
     checkFindings(repo, review.snapshot, concluded.findings)
-    const { target, head, store } = review.snapshot
+    const { target, head, store, filtered } = review.snapshot
     // Files edited since the snapshot. The review covers the snapshot, so the host must know what it did not see.
-    const changedSince = target.kind === "commit" ? [] : git.drift(repo, target.kind, head)
+    const changedSince =
+      target.kind === "commit" ? [] : git.drift(repo, target.kind, { tree: head, excluded: filtered })
     const result = JSON.stringify({ ...concluded, reviewed: { ...concluded.reviewed, changedSince } })
     const bytes = new TextEncoder().encode(result).length
     if (bytes > MAX_RESULT_BYTES) {

@@ -96,11 +96,14 @@ export interface Snapshot {
   readonly head: string
   // A private Git directory holding the uncommitted work's objects, removed when the review finishes.
   readonly store?: string
+  // For uncommitted work, the commit HEAD named when the snapshot was taken, so history stays fixed too. Absent before
+  // the first commit.
+  readonly since?: string
   readonly files: readonly string[]
   // Renamed files, from new path to old path.
   readonly renamed: Readonly<Record<string, string>>
-  // Changed files a filter driver (Git LFS, git-crypt) rewrites. Their working copy is not reviewed.
-  readonly filtered: readonly string[]
+  // Changed files a filter driver (Git LFS, git-crypt) rewrites, with their working copy's id. Not reviewed.
+  readonly filtered: Readonly<Record<string, string>>
 }
 
 export interface Assessment {

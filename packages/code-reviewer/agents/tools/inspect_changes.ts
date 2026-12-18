@@ -24,10 +24,11 @@ const inspectChanges = defineTool({
       target.kind === "commit"
         ? `commit ${snapshot.head.slice(0, 12)} (${target.commit}) against ${snapshot.base.slice(0, 12)}`
         : `the ${target.kind} changes against HEAD, snapshot as tree ${snapshot.head.slice(0, 12)}`
+    const unreviewed = Object.keys(snapshot.filtered).toSorted()
     const filtered =
-      snapshot.filtered.length === 0
+      unreviewed.length === 0
         ? ""
-        : `Not reviewed, because a filter driver (such as Git LFS) rewrites them; the diff shows their staged version:\n${snapshot.filtered.join("\n")}`
+        : `Not reviewed, because a filter driver (such as Git LFS) rewrites them; the diff shows their staged version:\n${unreviewed.join("\n")}`
     return [
       `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
