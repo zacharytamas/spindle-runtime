@@ -118,9 +118,10 @@ describe("code reviewer over Spindle MCP", () => {
   }, 60_000)
 
   it("runs no project hook or filter and writes nothing to a repository with a split index", async () => {
+    // A driver name with "=" in it cannot be switched off through `git -c`, which splits at the first "=".
     const repo = repository(
       { "src/average.js": halved, "notes.dat": "new\n" },
-      { ".gitattributes": "*.dat filter=probe\n" },
+      { ".gitattributes": "*.dat filter=probe=x\n" },
     )
     const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
     repo.git("config", "core.splitIndex", "true")
@@ -128,7 +129,7 @@ describe("code reviewer over Spindle MCP", () => {
     repo.git("update-index", "--split-index")
     // A staged file whose stat no longer matches the index makes plain `git status` re-hash it through the filter.
     repo.write("notes.dat", "new\n")
-    repo.git("config", "filter.probe.clean", `sh -c 'echo filter >> ${ran}; cat'`)
+    repo.git("config", "filter.probe=x.clean", `sh -c 'echo filter >> ${ran}; cat'`)
     // A signed commit in history makes `git log` run gpg.program when log.showSignature is on. As a root commit it adds
     // every file, so the file's history lists it.
     const gpg = path.join(repo.root, "..", `${path.basename(repo.root)}-gpg`)
@@ -390,5 +391,125 @@ describe("code reviewer over Spindle MCP", () => {
     ])
     await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["sub"] } } })
     expect(filesUnder(modules)).toStrictEqual(before)
+  }, 60_000)
+
+  it("reports a submodule whose nested submodule moved to a staged commit", async () => {
+    const leaf = repository({}, { "f.txt": "one\n" })
+    const mid = repository({})
+    mid.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf.root, "leaf")
+    mid.git("commit", "-qm", "add leaf")
+    const repo = repository({})
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", mid.root, "mid")
+    repo.git("commit", "-qm", "add mid")
+    repo.git("-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+    // The leaf moves and mid stages it without committing, so only mid's index and HEAD disagree.
+    const nested = path.join(repo.root, "mid")
+    const git = (dir: string, ...args: string[]) =>
+      execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=T", ...args])
+    git(path.join(nested, "leaf"), "commit", "-q", "--allow-empty", "-m", "advance")
+    git(nested, "add", "leaf")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "record_assessment", args: { summary: "Nothing in the superproject.", findings: [] } },
+      finish("inconclusive", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["mid"] } } })
+  }, 60_000)
+
+  it("reviews a submodule's committed move without running its diff settings, and reports an unstaged move", async () => {
+    const sub = repository({}, { "f.txt": "one\n" })
+    const repo = repository({})
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "sub")
+    repo.git("commit", "-qm", "add sub")
+    const nested = path.join(repo.root, "sub")
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", nested, "-c", "user.email=t@example.com", "-c", "user.name=T", ...args])
+    git("commit", "-q", "--allow-empty", "-m", "advance")
+    repo.git("add", "sub")
+    repo.git("commit", "-qm", "move sub")
+    // diff.submodule=diff would run a diff inside the submodule under its own external diff setting.
+    const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
+    const program = path.join(repo.root, "..", `${path.basename(repo.root)}-diff`)
+    writeFileSync(program, `#!/bin/sh\necho diff >> ${ran}\n`)
+    chmodSync(program, 0o755)
+    repo.git("config", "diff.submodule", "diff")
+    git("config", "diff.external", program)
+    git("commit", "-q", "--allow-empty", "-m", "unstaged move")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "sub" } },
+      { name: "record_assessment", args: { summary: "Moves sub.", findings: [] } },
+      finish("approve", []),
+    ])
+    const sha = repo.git("rev-parse", "HEAD")
+    await expect(server.review({ target: "commit", commit: sha })).resolves.toMatchObject({
+      result: { reviewed: { files: 1 } },
+    })
+    expect(server.toolResults(2).at(-1)).toContain("Subproject commit")
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
+    // The checkout moved past the recorded commit without staging it: the snapshot records the move, and the
+    // submodule's own state is still not reviewable.
+    const worktree = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Moves sub.", findings: [] } },
+      finish("inconclusive", []),
+    ])
+    await expect(worktree.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["sub"] } } })
+  }, 60_000)
+
+  it("reviews the working bytes despite replace refs, assume-unchanged and a directory swapped for a link", async () => {
+    const repo = repository({}, { "src/b.js": "b\n", "vendor/a.js": "a\n", "other/a.js": "o\n" })
+    // An edit Git is told to ignore, and a replace ref that would show other bytes than the ones on disk.
+    repo.git("update-index", "--assume-unchanged", "src/b.js")
+    repo.write("src/b.js", "edited\n")
+    repo.write("src/average.js", halved)
+    const shown = repo.git("hash-object", "-w", "--stdin")
+    repo.git("replace", repo.git("hash-object", "-w", path.join(repo.root, "src/average.js")), shown)
+    rmSync(path.join(repo.root, "vendor"), { recursive: true })
+    execFileSync("ln", ["-s", "other", path.join(repo.root, "vendor")])
+    // Age the object store, so refreshing an object that already exists shows up.
+    const objects = path.join(repo.root, ".git", "objects")
+    const old = new Date("2020-01-01T00:00:00Z")
+    for (const file of filesUnder(objects)) {
+      utimesSync(path.join(objects, file.split(" ")[0] ?? ""), old, old)
+    }
+    repo.write("copy.js", "a\n")
+    const before = filesUnder(objects)
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "read_file", args: { path: "src/average.js" } },
+      { name: "record_assessment", args: { summary: "Several edits.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { files: 4 } } })
+    // copy.js holds the bytes vendor/a.js had, so Git reports a rename.
+    expect(server.toolResults(1).at(-1)).toMatch(
+      /renamed\t\+0 -0\tvendor\/a\.js -> copy\.js\nmodified\t\+1 -0\tsrc\/average\.js\nmodified\t\+1 -1\tsrc\/b\.js\nadded\t\+1 -0\tvendor\n/u,
+    )
+    expect(server.toolResults(3).at(-1)).toContain("export const half")
+    expect(filesUnder(objects)).toStrictEqual(before)
+  }, 60_000)
+
+  it("diffs a deleted file whose directory became a filtered file, and refuses a directory as a file", async () => {
+    const repo = repository({}, { ".gitattributes": "config filter=probe\n", "config/value": "v\n" })
+    repo.git("config", "filter.probe.clean", "cat")
+    rmSync(path.join(repo.root, "config"), { recursive: true })
+    repo.write("config", "replaced\n")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "config/value" } },
+      { name: "read_file", args: { path: "src/" } },
+      { name: "read_file", args: { path: "." } },
+      { name: "record_assessment", args: { summary: "Moves config.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({
+      result: { reviewed: { files: 1, notReviewed: ["config"] } },
+    })
+    expect(server.toolResults(2).at(-1)).toContain("-v")
+    expect(server.toolResults(3).at(-1)).toContain("src/ is not a file")
+    expect(server.toolResults(4).at(-1)).toContain(". is not a file")
   }, 60_000)
 })

@@ -207,8 +207,7 @@ const readDiff = defineTool({
       path === undefined
         ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
         : [path, ...(from === undefined ? [] : [from])]
-    // A deleted file's path can name a directory of not-reviewable files now, so those stay out of the diff too.
-    const text = git.diff(repo, snapshot.base, snapshot.head, files, snapshot.outside)
+    const text = git.diff(repo, snapshot.base, snapshot.head, files)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."

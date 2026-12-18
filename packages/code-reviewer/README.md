@@ -25,7 +25,7 @@ Pass one of these targets. Each call reviews a fixed snapshot of the content. If
 | `{"target":"branch","base":"origin/main"}` | Everything since the merge base with `base`, including uncommitted work. `base` defaults to `origin/HEAD`. |
 | `{"target":"commit","commit":"abc123"}` | One commit against its first parent |
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. It never writes to the working tree, the index or its shared files, refs or the repository's object store, and it runs no hook or filter the repository configures. Snapshot objects go to a private store under the system temporary directory.
+The reviewer reads files through Git, so it works on any language. It does not change the project. It never writes to the working tree, the index or its shared files, refs or the repository's object store, including the modification times of objects already there. It runs no hook, filter, signature check or submodule diff the repository configures, ignores replace refs, and never fetches a missing object in a partial clone. Snapshot objects go to a private store under the system temporary directory, in a folder only your user can open.
 
 Some content cannot be reviewed faithfully from a snapshot. The reviewer lists it in `reviewed.notReviewed` and says so in the review.
 
