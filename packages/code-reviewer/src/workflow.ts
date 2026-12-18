@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs"
 import type { ThreadState, ToolResult } from "@standardagents/spec"
 import * as git from "#code-reviewer/git.ts"
 import {
@@ -7,7 +8,17 @@ import {
   requiredSchema,
   STATE_KEY,
 } from "#code-reviewer/review.ts"
-import type { Finding, FindingInput, Location, QuestionInput, Review, Round, Snapshot } from "#code-reviewer/review.ts"
+import type {
+  Finding,
+  FindingInput,
+  Input,
+  Location,
+  QuestionInput,
+  Review,
+  Round,
+  Snapshot,
+  Target,
+} from "#code-reviewer/review.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -55,20 +66,56 @@ export const settings = (state: ThreadState) => {
 export const load = async (state: ThreadState) => (await state.getValue<Review>(STATE_KEY)) ?? undefined
 export const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, review)
 
-export const open = (review: Review) => git.reopenRepo(review.snapshot.root, review.snapshot.repoDir)
+export const open = (review: Review) =>
+  git.reopenRepo(review.snapshot.root, review.snapshot.repoDir, review.snapshot.store)
 
-// The first inspection resolves the commit once. Later reads use the stored oids, so a branch that moves during the
-// interview cannot change what was reviewed.
+interface Picked {
+  readonly target: Target
+  readonly repo: git.Repo
+  readonly base: string
+  readonly head: string
+  readonly taken?: git.Snapshotted
+}
+
+const ofCommit = (repo: git.Repo, commit: string): Picked => {
+  const head = git.resolveCommit(repo, commit)
+  return { target: { kind: "commit", commit }, repo, base: git.parentOf(repo, head), head }
+}
+
+// Without a target: the uncommitted work when there is any, HEAD otherwise.
+const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
+  if (input.changes !== undefined && input.commit !== undefined) {
+    throw new RefusedError("Pass either changes or commit, not both.")
+  }
+  if (input.commit !== undefined) {
+    return ofCommit(repo, input.commit)
+  }
+  const kind = input.changes ?? "uncommitted"
+  // core.worktree can name another directory as the work tree. Its files are not the workspace's changes.
+  if (kind === "uncommitted" && !git.inside(realpathSync(workspace), realpathSync(repo.root))) {
+    throw new RefusedError(
+      `Git's work tree for this repository is ${repo.root}, outside the workspace. Review a commit or the staged changes.`,
+    )
+  }
+  const taken = git.snapshot(repo, kind)
+  const commit = git.headCommit(repo)
+  const base = commit === undefined ? repo.emptyTree : git.treeOf(repo, commit)
+  if (input.changes === undefined && commit !== undefined && taken.tree === base) {
+    return ofCommit(repo, "HEAD")
+  }
+  const withStore = git.reopenRepo(repo.root, repo.repoDir, taken.store)
+  return { target: { kind }, repo: withStore, base, head: taken.tree, taken }
+}
+
+// The first inspection fixes what is reviewed: a commit is resolved once, and uncommitted work is snapshot once. Later
+// reads use the stored ids, so neither a moving branch nor an edit during the interview changes what was reviewed.
 export const ensureReview = async (state: ThreadState) => {
   const existing = await load(state)
   if (existing) {
     return { review: existing, repo: open(existing) }
   }
   const { workspace, input } = settings(state)
-  const repo = git.openRepo(workspace)
-  const target = { commit: input.commit ?? "HEAD" }
-  const head = git.resolveCommit(repo, target.commit)
-  const base = git.parentOf(repo, head)
+  const { target, repo, base, head, taken } = pick(git.openRepo(workspace), workspace, input)
   const changed = git.changedFiles(repo, base, head)
   const review: Review = {
     snapshot: {
@@ -77,14 +124,20 @@ export const ensureReview = async (state: ThreadState) => {
       repoDir: repo.repoDir,
       base,
       head,
+      ...(taken === undefined ? {} : { store: taken.store }),
       files: changed.map((file) => file.path),
       renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
+      filtered: taken?.excluded ?? [],
     },
     viewed: [],
     methodologies: [],
     rounds: [],
   }
   await save(state, review)
+  // Saved, so later turns can read the snapshot. A failure before here lets the tool call remove it.
+  if (taken !== undefined) {
+    git.keep(taken.store)
+  }
   return { review, repo }
 }
 

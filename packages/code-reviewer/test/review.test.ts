@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -70,15 +72,40 @@ const filesUnder = (root: string) => {
   return files.toSorted()
 }
 
+// The tree real Git would record for a copy of the repository, so the copy's own index and objects absorb the writes.
+// `add` names the pathspecs `git add -A` gets; staged changes are recorded as they stand without it.
+const realTree = (root: string, add?: readonly string[], env: Record<string, string> = {}) => {
+  const copy = path.join(mkdtempSync(path.join(tmpdir(), "reviewer-copy-")), "repo")
+  cpSync(root, copy, { recursive: true })
+  const run = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: copy,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: copy, GIT_CONFIG_NOSYSTEM: "1", ...env },
+    }).trim()
+  if (add !== undefined) {
+    run("add", "-A", "--", ...add)
+  }
+  return run("write-tree")
+}
+
+// Ages every file under a directory, so a later write or refreshed time shows up in filesUnder.
+const age = (root: string) => {
+  const old = new Date("2020-01-01T00:00:00Z")
+  for (const file of filesUnder(root)) {
+    utimesSync(path.join(root, file.split(" ")[0] ?? ""), old, old)
+  }
+}
+
 describe("code reviewer over Spindle MCP", () => {
-  it("publishes only the commit as its input", async () => {
+  it("publishes only the review target as its input", async () => {
     const repo = repository({})
     const server = await open(repo.root, [])
     const { result } = (await server.list()) as unknown as {
       result: { tools: { name: string; inputSchema: { properties: object } }[] }
     }
     const tool = result.tools.find((item) => item.name === "review_code")
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["commit"])
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit"])
     expect(result.tools.map((item) => item.name)).toContain("spindle_answer")
   }, 30_000)
 
@@ -387,13 +414,157 @@ describe("code reviewer over Spindle MCP", () => {
       { name: "read_diff", args: { path: "src/average.js" } },
       finish("request_changes", [kept]),
     ])
-    const first = await server.review()
+    // The uncommitted work would come from the other checkout, so it is refused.
+    const redirected = await open(repo.root, [{ name: "inspect_changes" }])
+    await redirected.review().catch(() => undefined)
+    expect(redirected.toolResults(1).at(-1)).toContain("outside the workspace")
+    const first = await server.review({ commit: "HEAD" })
     expect(server.toolResults(2).at(-1)).toContain("+export const half")
     await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
       result: { verdict: "request_changes" },
     })
     // A fresh worker reopens the review, and still reads this repository.
     expect(server.toolResults(5).at(-1)).toContain("+export const half")
+  }, 60_000)
+
+  it("reviews uncommitted work as git add -A would record it, without running or writing anything", async () => {
+    const repo = repository(
+      { "src/average.js": halved },
+      { "old.txt": "gone\n", "keep.dat": "v1\n", "run.sh": "echo\n", "notes.txt": "a\n" },
+    )
+    rmSync(path.join(repo.root, "old.txt"))
+    // The same bytes as a committed blob, so storing it could refresh that object's time in the real store.
+    repo.write("copy.js", "gone\n")
+    // Repository settings that change what is recorded: a mode change is ignored, and CRLF is stored as LF.
+    repo.git("config", "core.fileMode", "false")
+    chmodSync(path.join(repo.root, "run.sh"), 0o755)
+    repo.git("config", "core.autocrlf", "input")
+    repo.write("notes.txt", "a\r\nb\r\n")
+    repo.write(".git/info/exclude", "secret.env\n")
+    repo.write("secret.env", "TOKEN=1\n")
+    // The user's own ignore file cannot un-ignore what the repository ignores.
+    const xdg = mkdtempSync(path.join(tmpdir(), "reviewer-xdg-"))
+    mkdirSync(path.join(xdg, "git"))
+    writeFileSync(path.join(xdg, "git", "ignore"), "!secret.env\nscratch.log\n")
+    repo.write("scratch.log", "noise\n")
+    // A filter driver would rewrite these, so the reviewer leaves them at their staged version.
+    repo.write(".gitattributes", "*.dat filter=probe\n")
+    repo.write("keep.dat", "v2\n")
+    repo.write("new.dat", "lfs pointer?\n")
+    const env = { XDG_CONFIG_HOME: xdg }
+    // Everything git add -A records except the filtered files, which keep their staged version.
+    const expected = realTree(repo.root, [":/", ":(exclude)*.dat"], env)
+    const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
+    const program = path.join(repo.root, "..", `${path.basename(repo.root)}-program`)
+    writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${ran}\ncat\n`)
+    chmodSync(program, 0o755)
+    for (const key of ["filter.probe.clean", "core.fsmonitor", "core.hooksPath", "diff.external", "core.pager"]) {
+      repo.git("config", key, program)
+    }
+    age(repo.root)
+    const before = filesUnder(repo.root)
+    const server = await open(
+      repo.root,
+      [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        { name: "record_assessment", args: { summary: "Adds half and a copy.", findings: [] } },
+        finish("approve", []),
+      ],
+      env,
+    )
+    const final = await server.review()
+    expect(final).toMatchObject({
+      status: "completed",
+      result: { verdict: "approve", reviewed: { target: { kind: "uncommitted" }, changedSince: [] } },
+    })
+    const files = server.toolResults(1).at(-1) ?? ""
+    // Ignored files stay out, and filtered files are listed apart rather than as changes.
+    expect(files).toContain(
+      "4 changed files:\nadded\t+1 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nmodified\t+1 -0\tnotes.txt\nmodified\t+1 -0\tsrc/average.js\n",
+    )
+    expect(files).not.toMatch(/secret\.env|scratch\.log/u)
+    expect(files).toMatch(/Not reviewed[^\n]*\nkeep\.dat\nnew\.dat/u)
+    expect(server.toolResults(2).at(-1)).toContain("+export const half")
+    expect(final).toMatchObject({ result: { reviewed: { head: expected } } })
+    expect(filesUnder(repo.root)).toStrictEqual(before)
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
+  }, 60_000)
+
+  it("reviews the snapshot it took, reports later edits, and removes the snapshot when done", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(
+      repo.root,
+      [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        record({ questions: [question] }),
+        { name: "ask_host" },
+        { name: "read_file", args: { path: "src/average.js" } },
+        finish("request_changes", [kept]),
+      ],
+      { TMPDIR: temporary },
+    )
+    const first = await server.review()
+    expect(first).toMatchObject({ status: "needs_input" })
+    const [root = ""] = readdirSync(temporary)
+    const snapshots = () => readdirSync(path.join(temporary, root)).filter((name) => name.startsWith("snapshot-"))
+    expect(snapshots()).toHaveLength(1)
+    // The author keeps editing while the reviewer waits for answers.
+    repo.write("src/average.js", "export const average = () => 0\n")
+    repo.write("later.js", "x\n")
+    const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
+    expect(server.toolResults(5).at(-1)).toContain("export const half")
+    expect(final).toMatchObject({
+      status: "completed",
+      result: { verdict: "request_changes", reviewed: { changedSince: ["later.js", "src/average.js"] } },
+    })
+    expect(snapshots()).toStrictEqual([])
+  }, 60_000)
+
+  it("reviews only staged changes when asked, and an unborn repository", async () => {
+    const repo = repository({}, { "src/other.js": "export const x = 1\n" })
+    repo.write("src/average.js", halved)
+    repo.git("add", "src/average.js")
+    repo.write("src/other.js", "export const x = 2\n")
+    repo.write("untracked.js", "u\n")
+    const staged = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(staged.review({ changes: "staged" })).resolves.toMatchObject({
+      result: { reviewed: { target: { kind: "staged" }, files: 1, head: realTree(repo.root) } },
+    })
+    expect(staged.toolResults(1).at(-1)).toMatch(/1 changed files:\nmodified\t\+1 -0\tsrc\/average\.js/u)
+    const unborn = mkdtempSync(path.join(tmpdir(), "reviewer-unborn-"))
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: unborn, env: { PATH: process.env.PATH, HOME: unborn } })
+    writeFileSync(path.join(unborn, "first.js"), "export const first = 1\n")
+    const fresh = await open(unborn, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "file_history", args: { path: "first.js" } },
+      { name: "record_assessment", args: { summary: "First file.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(fresh.review()).resolves.toMatchObject({
+      result: { reviewed: { target: { kind: "uncommitted" }, files: 1 } },
+    })
+    expect(fresh.toolResults(3).at(-1)).toContain("No history.")
+  }, 60_000)
+
+  it("refuses both targets at once and a sparse index", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const both = await open(repo.root, [{ name: "inspect_changes" }])
+    await both.review({ changes: "staged", commit: "HEAD" }).catch(() => undefined)
+    expect(both.toolResults(1).at(-1)).toContain("either changes or commit")
+    repo.git("sparse-checkout", "set", "--sparse-index", "src")
+    const sparse = await open(repo.root, [{ name: "inspect_changes" }])
+    await sparse.review().catch(() => undefined)
+    expect(sparse.toolResults(1).at(-1)).toContain("sparse index")
   }, 60_000)
 
   it("refuses a commit that renames a file whose name is not valid UTF-8", async () => {

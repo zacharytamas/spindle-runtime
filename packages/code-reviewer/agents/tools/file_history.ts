@@ -9,7 +9,10 @@ const history = defineTool({
   args: z.object({ path: z.string().min(1), limit: z.number().int().min(1).max(30).optional() }),
   execute: guarded(async (state, { path, limit = 10 }) => {
     const { review, repo } = await ensureReview(state)
-    return git.log(repo, review.snapshot.head, path, limit) || "No history."
+    const { target, head } = review.snapshot
+    // Uncommitted work has no commit of its own; its history is HEAD's.
+    const from = target.kind === "commit" ? head : git.headCommit(repo)
+    return (from === undefined ? "" : git.log(repo, from, path, limit)) || "No history."
   }),
 })
 

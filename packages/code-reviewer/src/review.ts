@@ -10,13 +10,19 @@ export const MAX_ROUNDS = 2
 const nonblank = z.string().regex(/\S/u)
 
 // The public input. Only the review target crosses from the host, so its account of the work cannot reach the
-// independent pass.
+// independent pass. Neither field reviews the uncommitted work, or HEAD when there is none.
 const input = z.strictObject({
+  changes: z
+    .enum(["uncommitted", "staged"])
+    .optional()
+    .describe("uncommitted: every change git add -A would record. staged: only what is staged. Omit with commit."),
   commit: nonblank
     .optional()
-    .describe("The commit to review against its first parent: a hash, branch, tag or :/message. Defaults to HEAD."),
+    .describe("A commit to review against its first parent: a hash, branch, tag or :/message. Omit with changes."),
 })
 export type Input = z.infer<typeof input>
+
+export type Target = { readonly kind: "commit"; readonly commit: string } | { readonly kind: "uncommitted" | "staged" }
 
 export const requiredSchema = z.object({
   input,
@@ -79,18 +85,22 @@ export interface Round {
 }
 
 export interface Snapshot {
-  // The commit as the host named it.
-  readonly target: Required<Input>
+  // The target as resolved, with a commit as the host named it.
+  readonly target: Target
   readonly root: string
   // The repository's own Git directory. Later turns reopen from it, never from the work tree.
   readonly repoDir: string
-  // The first parent, or the empty tree for a root commit.
+  // A commit's first parent, HEAD for uncommitted work, or the empty tree when there is none.
   readonly base: string
-  // The reviewed commit, resolved once so a moving branch cannot change it mid-review.
+  // The reviewed commit, or the tree of the uncommitted work. Fixed once, so later edits cannot change it mid-review.
   readonly head: string
+  // A private Git directory holding the uncommitted work's objects, removed when the review finishes.
+  readonly store?: string
   readonly files: readonly string[]
   // Renamed files, from new path to old path.
   readonly renamed: Readonly<Record<string, string>>
+  // Changed files a filter driver (Git LFS, git-crypt) rewrites. Their working copy is not reviewed.
+  readonly filtered: readonly string[]
 }
 
 export interface Assessment {
