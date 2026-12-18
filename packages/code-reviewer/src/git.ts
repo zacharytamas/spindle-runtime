@@ -493,16 +493,18 @@ const entryAt = (file: string) => {
 
 // A source renamed on disk into a withheld name is staged as a bare deletion, so Git cannot pair the two names in
 // the snapshot. Against a scratch copy of the index from before `add -A`, an intent-to-add entry for the untracked
-// destination lets `git diff -M` recognize the rename without storing its content. Returns source -> destination.
+// destination lets `git diff -M HEAD` recognize the rename without storing its content, even when its deletion is
+// already staged. Returns source -> destination.
 const renamesInto = (
   repo: Repo,
   store: string,
   config: readonly string[],
   env: Record<string, string>,
   withheld: readonly string[],
+  head: string | undefined,
 ): Readonly<Record<string, string>> => {
   const renamedInto: Record<string, string> = Object.create(null)
-  if (withheld.length === 0) {
+  if (head === undefined) {
     return renamedInto
   }
   const scratch = path.join(store, "index.renames")
@@ -510,33 +512,51 @@ const renamesInto = (
   copyIfPresent(path.join(store, "index"), scratch)
   try {
     const scoped = { ...env, GIT_INDEX_FILE: scratch }
-    const tracked = new Set(
-      exec(repo.root, [...literal, "ls-files", "-z", "--", ...withheld], scoped)
-        .split("\0")
-        .filter(Boolean),
-    )
+    const tracked =
+      withheld.length === 0
+        ? new Set<string>()
+        : new Set(
+            exec(repo.root, [...literal, "ls-files", "-z", "--", ...withheld], scoped)
+              .split("\0")
+              .filter(Boolean),
+          )
     // A tracked withheld path is already in the index and may have no blob in this store.
     const untracked = withheld.filter((file) => !tracked.has(file))
-    if (untracked.length === 0) {
+    // Ignored credential files never enter the snapshot, so they are absent from `withheld`. Probe them as rename
+    // destinations too. --directory collapses a wholly ignored directory, such as node_modules, into one entry.
+    const ignored = exec(
+      repo.root,
+      [...config, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"],
+      scoped,
+    )
+      .split("\0")
+      .filter((file) => {
+        if (file === "" || file.endsWith("/") || credentialReason(file) === undefined) {
+          return false
+        }
+        const entry = entryAt(path.join(repo.root, file))
+        return entry !== undefined && !entry.isDirectory()
+      })
+    const destinations = new Set([...untracked, ...ignored])
+    if (destinations.size === 0) {
       return renamedInto
     }
     exec(
       repo.root,
-      [...config, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      [...config, "add", "-N", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
       scoped,
       [],
-      `${untracked.map((file) => `:(literal,top)${file}`).join("\0")}\0`,
+      `${[...destinations].map((file) => `:(literal,top)${file}`).join("\0")}\0`,
     )
-    // The deleted source blob lives in the repository's own objects; the alternate lets diff read it without copying
-    // it into this store.
+    // The source blob lives in the repository's own objects, and HEAD's tree names a source whose deletion is already
+    // staged. The alternate lets diff read both without copying either into this store.
     writeFileSync(alternates, alternate(repo.paths.objects))
     const excludes = tracked.size === 0 ? [] : ["--", ...[...tracked].map((file) => `:(top,literal,exclude)${file}`)]
     const statuses = exec(
       repo.root,
-      [...config, "diff", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z", ...excludes],
+      [...config, "diff", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z", head, ...excludes],
       scoped,
     ).split("\0")
-    const destinations = new Set(untracked)
     for (let at = 0; at < statuses.length - 1;) {
       const status = statuses[at]?.[0]
       const [from = "", to = ""] = statuses.slice(at + 1, at + 3)
@@ -600,9 +620,11 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
       return credentialReason(file) !== undefined && entry !== undefined && !entry.isDirectory()
     })
     .toSorted()
-  const renamedInto = kind === "uncommitted" ? renamesInto(repo, store, config, env, withheld) : Object.create(null)
+  const head = headCommit(repo)
+  const renamedInto =
+    kind === "uncommitted" ? renamesInto(repo, store, config, env, withheld, head) : Object.create(null)
   // A rename source is deleted from the snapshot, so add -A never reads its blob and the secret stays out of the store.
-  seedChanged(repo, store, config, headCommit(repo), new Set(Object.keys(renamedInto)))
+  seedChanged(repo, store, config, head, new Set(Object.keys(renamedInto)))
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.

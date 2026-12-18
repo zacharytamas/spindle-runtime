@@ -106,6 +106,27 @@ test("withholds an ordinary file renamed on disk to a credential name and pairs 
   expect(storeObjects(shot.store)).not.toContain("s3cret")
 })
 
+test("withholds an ordinary file renamed on disk to a credential name whose deletion is already staged", () => {
+  const repo = repository({}, { "config.txt": "TOKEN=s3cret\nmore\nlines\n" })
+  renameSync(path.join(repo.root, "config.txt"), path.join(repo.root, "credentials.json"))
+  repo.git("rm", "-q", "--cached", "config.txt")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual(["credentials.json"])
+  expect({ ...shot.renamedInto }).toStrictEqual({ "config.txt": "credentials.json" })
+  expect(storeObjects(shot.store)).not.toContain("s3cret")
+})
+
+test("withholds an ordinary file renamed on disk to an ignored credential name", () => {
+  const repo = repository({}, { ".gitignore": ".env\n", "config.txt": "TOKEN=s3cret\nmore\nlines\n" })
+  renameSync(path.join(repo.root, "config.txt"), path.join(repo.root, ".env"))
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual([])
+  expect({ ...shot.renamedInto }).toStrictEqual({ "config.txt": ".env" })
+  expect(storeObjects(shot.store)).not.toContain("s3cret")
+})
+
 test("records a deleted credential file as a deletion without withholding it", () => {
   const repo = repository({}, { ".env": "TOKEN=s3cret\n" })
   unlinkSync(path.join(repo.root, ".env"))
