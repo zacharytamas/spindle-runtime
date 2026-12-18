@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
@@ -112,9 +112,11 @@ describe("code reviewer over Spindle MCP", () => {
     )
     const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
     repo.git("config", "core.splitIndex", "true")
-    repo.git("config", "filter.probe.clean", `sh -c 'echo filter >> ${ran}; cat'`)
-    repo.git("add", "src/average.js")
+    repo.git("add", "src/average.js", "notes.dat")
     repo.git("update-index", "--split-index")
+    // A staged file whose stat no longer matches the index makes plain `git status` re-hash it through the filter.
+    repo.write("notes.dat", "new\n")
+    repo.git("config", "filter.probe.clean", `sh -c 'echo filter >> ${ran}; cat'`)
     mkdirSync(path.join(repo.root, ".git", "hooks"), { recursive: true })
     const hook = path.join(repo.root, ".git", "hooks", "post-index-change")
     writeFileSync(hook, `#!/bin/sh\necho hook >> ${ran}\n`)
@@ -131,7 +133,7 @@ describe("code reviewer over Spindle MCP", () => {
       result: { verdict: "approve", reviewed: { files: 2 } },
     })
     expect(gitDirectory(repo.root)).toStrictEqual(before)
-    expect(() => statSync(ran)).toThrow("ENOENT")
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
   }, 60_000)
 
   it("refuses to approve over a blocking finding or to change one without revising it", async () => {

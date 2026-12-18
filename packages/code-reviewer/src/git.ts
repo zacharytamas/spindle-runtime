@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFileSync, mkdirSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -95,9 +95,10 @@ const storeEnv = (repo: Repo) => ({
   GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted(repo.objects),
 })
 
-// Every read uses the private store so it sees snapshot objects as well as the repository's own.
-const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = []) =>
-  exec(repo.root, args, storeEnv(repo), allowed)
+// Every command uses the private store so it sees snapshot objects as well as the repository's own. Any command that
+// looks at the work tree may re-hash a racily clean file, so each one runs with the project's filters off.
+const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = [], env: Record<string, string> = {}) =>
+  exec(repo.root, [...repo.noFilters, ...args], { ...storeEnv(repo), ...env }, allowed)
 
 // Paths the model names are literal: ":(top)x" or "*.ts" means that exact file.
 const literal = ["--literal-pathspecs"]
@@ -161,34 +162,39 @@ export const mergeBase = (repo: Repo, a: string, b: string) => {
 // stat cache. The real index, its shared files, refs and the object store stay untouched, and no hook or filter runs.
 export const snapshot = (repo: Repo, worktree: boolean) => {
   const index = path.join(path.dirname(repo.snapshots), `index-${randomUUID()}`)
-  const env = { ...storeEnv(repo), GIT_INDEX_FILE: index }
+  const env = { GIT_INDEX_FILE: index }
   try {
     try {
       copyFileSync(repo.index, index)
     } catch {
       // No index yet: start from HEAD, or from nothing before the first commit.
-      exec(repo.root, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env)
+      git(repo, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], [], env)
     }
     if (worktree) {
-      exec(repo.root, [...repo.noFilters, "add", "--all"], env)
+      git(repo, ["add", "--all"], [], env)
     }
-    return exec(repo.root, ["write-tree"], env).trim()
+    return git(repo, ["write-tree"], [], env).trim()
   } finally {
     rmSync(index, { force: true })
   }
 }
 
-// Submodules whose own working tree has edits. A tree records only the submodule's commit, so a snapshot misses them.
+// Checked-out submodules whose own working tree has edits. A tree records only a submodule's commit, so a snapshot
+// misses them. `git status` in the superproject would re-hash racily clean files through the project's clean filters,
+// so this lists gitlinks from the index and asks each submodule about its own files only.
 export const dirtySubmodules = (repo: Repo) =>
-  exec(repo.root, ["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"], {})
+  git(repo, ["ls-files", "--stage", "-z"])
     .split("\0")
-    .flatMap((entry) => {
-      const fields = entry.split(" ")
-      // An ordinary entry: "1 XY S<c><m><u> ...", where the submodule state's m or u marks working-tree edits.
-      const state = fields[2] ?? ""
-      return fields[0] === "1" && state.startsWith("S") && (state[2] === "M" || state[3] === "U")
-        ? [fields.slice(8).join(" ")]
-        : []
+    .flatMap((entry) => (entry.startsWith("160000 ") ? [entry.slice(entry.indexOf("\t") + 1)] : []))
+    .filter((file) => {
+      const dir = path.join(repo.root, file)
+      if (!existsSync(path.join(dir, ".git"))) {
+        return false
+      }
+      const submodule = openRepo(dir)
+      return (
+        exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=no"], {}, [128]).trim() !== ""
+      )
     })
 
 const count = (value: string) => (value === "-" ? null : Number(value))
