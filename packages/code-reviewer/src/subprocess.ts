@@ -1,9 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
 import type { SpawnSyncOptionsWithBufferEncoding } from "node:child_process"
+import { existsSync } from "node:fs"
 
 export class GitError extends Error {
   override name = "GitError"
+}
+
+// Git itself ran and exited non-zero; supervision failures are not this.
+export class GitExitError extends GitError {
+  override name = "GitExitError"
 }
 
 // The caller stopped the work, so it is never read as "Git could not compare".
@@ -77,7 +83,7 @@ interface Failure {
   readonly message: string
 }
 
-const failureError = (name: string, ms: number, failure: Failure) => {
+const failureError = (name: string, ms: number, failure: Failure, cwd: string) => {
   if (failure.code === "ETIMEDOUT") {
     return timeout(name, ms)
   }
@@ -87,7 +93,10 @@ const failureError = (name: string, ms: number, failure: Failure) => {
     )
   }
   if (failure.code === "ENOENT") {
-    return new GitError("Git is not installed or not on PATH.")
+    if (existsSync(cwd)) {
+      return new GitError("Git is not installed or not on PATH.")
+    }
+    return new GitError(`The directory ${cwd} no longer exists, so Git cannot run there.`)
   }
   return new GitError(failure.message)
 }
@@ -122,7 +131,7 @@ export const runGit = (command: GitCommand): Buffer => {
   killGroup(result.pid)
   const failure: Failure | undefined = result.error
   if (failure) {
-    throw failureError(name, budget, failure)
+    throw failureError(name, budget, failure, cwd)
   }
   if (result.status === 0 || (result.status !== null && allowed.includes(result.status))) {
     return result.stdout
@@ -131,5 +140,5 @@ export const runGit = (command: GitCommand): Buffer => {
   const stopped = result.signal
     ? `git ${name} was stopped by ${result.signal}`
     : `git ${name} exited with status ${result.status}`
-  throw new GitError(stderr || stopped)
+  throw new GitExitError(stderr || stopped)
 }

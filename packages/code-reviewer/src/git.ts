@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { GitCancelledError, GitError, runGit } from "#code-reviewer/subprocess.ts"
+import { GitCancelledError, GitError, GitExitError, runGit } from "#code-reviewer/subprocess.ts"
 import { credentialReason } from "#code-reviewer/withheld.ts"
 
 export { GitError } from "#code-reviewer/subprocess.ts"
@@ -270,8 +270,12 @@ export const mergeBase = (repo: Repo, a: string, b: string) => {
   try {
     return git(repo, ["merge-base", a, b], [1]).trim() || undefined
   } catch (error) {
-    const reason = error instanceof Error ? error.message : "git failed"
-    throw new GitError(`Cannot find the merge base: ${reason}. A shallow clone may lack the history; fetch more.`)
+    if (!(error instanceof GitExitError)) {
+      throw error
+    }
+    throw new GitError(
+      `Cannot find the merge base: ${error.message}. A shallow clone may lack the history; fetch more.`,
+    )
   }
 }
 

@@ -2,10 +2,22 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { closeSync, constants, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import type { ThreadState } from "@standardagents/spec"
 import { afterEach, expect, test, vi } from "vitest"
-import { blob, closeAll, drift, openRepo, reopenRepo, snapshot } from "#code-reviewer/git.ts"
+import {
+  blob,
+  closeAll,
+  drift,
+  headCommit,
+  mergeBase,
+  openRepo,
+  reopenRepo,
+  resolveCommit,
+  snapshot,
+} from "#code-reviewer/git.ts"
 import { GitCancelledError, GitError, withGitBudget } from "#code-reviewer/subprocess.ts"
 import { repository } from "#code-reviewer/test/fixture.ts"
+import { guarded } from "#code-reviewer/workflow.ts"
 
 const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
 const fakeDirs: string[] = []
@@ -276,6 +288,79 @@ test("kills a helper process left behind by a successful Git call", async () => 
   const opened = await withGitBudget(undefined, async () => openRepo(repo.root))
   expect(opened.root).toBe(repo.root)
   await assertKilled(fake, started)
+}, 20_000)
+
+test("mergeBase keeps cancellation distinct from missing history", async () => {
+  const repo = repository({})
+  const opened = openRepo(repo.root)
+  const head = resolveCommit(opened, "HEAD")
+  const error = await rejection(() =>
+    withGitBudget(AbortSignal.abort(), async () => mergeBase(opened, head, head), 500),
+  )
+  expect(error).toBeInstanceOf(GitCancelledError)
+}, 20_000)
+
+test("mergeBase keeps a timeout distinct from missing history", async () => {
+  const repo = repository({})
+  const opened = openRepo(repo.root)
+  const head = resolveCommit(opened, "HEAD")
+  const fake = fakeGit("hang", "merge-base")
+  const started = performance.now()
+  const error = await gitFailure(() => withGitBudget(undefined, async () => mergeBase(opened, head, head), 500))
+  expect(error.message).toMatch(timeoutPattern("merge-base"))
+  expect(error.message).not.toMatch(/shallow clone/u)
+  await assertKilled(fake, started)
+}, 20_000)
+
+const missingPaths = [
+  [
+    "a removed checkout",
+    () => {
+      const repo = repository({})
+      const opened = openRepo(repo.root)
+      rmSync(repo.root, { recursive: true, force: true })
+      return () => headCommit(opened)
+    },
+    /no longer exists/u,
+  ],
+  [
+    "Git absent from PATH",
+    () => {
+      const repo = repository({})
+      const empty = realpathSync(mkdtempSync(path.join(tmpdir(), "reviewer-empty-path-")))
+      fakeDirs.push(empty)
+      vi.stubEnv("PATH", empty)
+      return () => openRepo(repo.root)
+    },
+    /Git is not installed or not on PATH/u,
+  ],
+] as const
+
+test.each(missingPaths)("reports ENOENT for %s", async (_label, prepare, pattern) => {
+  const call = prepare()
+  const error = await gitFailure(() => call())
+  expect(error.message).toMatch(pattern)
+})
+
+test("guarded installs the budget and forwards the tool's abort signal", async () => {
+  const repo = repository({})
+  const fake = fakeGit("hang", "rev-parse")
+  const state = { execution: { abortSignal: AbortSignal.abort() } } as unknown as ThreadState
+  const result = await guarded(async () => {
+    openRepo(repo.root)
+    return "unreachable"
+  })(state, {})
+  expect(result).toMatchObject({ status: "error" })
+  expect(result.error).toMatch(/cancelled/u)
+  expect(result.result).toBe(result.error)
+  expect(fake.calls()).toStrictEqual([])
+}, 20_000)
+
+test("guarded runs a tool with a live abort signal", async () => {
+  const repo = repository({})
+  const state = { execution: { abortSignal: new AbortController().signal } } as unknown as ThreadState
+  const result = await guarded(async () => openRepo(repo.root).root)(state, {})
+  expect(result).toStrictEqual({ status: "success", result: repo.root })
 }, 20_000)
 
 test("snapshots and reads a staged new file inside a budget", async () => {
