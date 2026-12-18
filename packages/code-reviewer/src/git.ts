@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -196,7 +206,11 @@ const privateIndex = (repo: Repo) => {
     git(repo, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], [], env)
     return { scratch, env }
   }
+  // Keep the index's modification time. Git treats an entry written in the same second as its index as possibly stale
+  // and re-reads the file; a copy with a fresh time would hide a same-size edit made in that second.
   copyFileSync(repo.index, index)
+  const { atime, mtime } = statSync(repo.index)
+  utimesSync(index, atime, mtime)
   const gitDir = path.dirname(repo.index)
   const shared = readdirSync(gitDir).filter((entry) => entry.startsWith("sharedindex."))
   if (shared.length > 0) {
@@ -208,11 +222,21 @@ const privateIndex = (repo: Repo) => {
     mkdirSync(path.join(scratch, "refs"))
     writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${repo.objects}\n`)
     exec(repo.root, ["update-index", "--no-split-index"], { GIT_DIR: scratch, GIT_WORK_TREE: repo.root, ...env })
+    utimesSync(index, atime, mtime)
     for (const name of readdirSync(scratch).filter((entry) => entry.startsWith("sharedindex."))) {
       rmSync(path.join(scratch, name))
     }
   }
   return { scratch, env }
+}
+
+const isFileOrLink = (file: string) => {
+  try {
+    const stat = lstatSync(file)
+    return stat.isFile() || stat.isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
@@ -230,15 +254,26 @@ const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
 export const snapshot = (repo: Repo, worktree: boolean) =>
   withIndex(repo, (env) => {
     if (worktree) {
-      // The same result as `git add --all`, but `add` refreshes the modification time of objects the repository
-      // already holds. update-index writes new objects to the private store and leaves existing ones alone.
-      const paths = git(repo, ["ls-files", "-z", "--modified", "--others", "--deleted", "--exclude-standard"], [], env)
-      exec(
-        repo.root,
-        [...repo.noFilters, "update-index", "-z", "--add", "--remove", "--stdin"],
-        { ...storeEnv(repo), ...env },
-        [],
-        paths,
+      // The same tree as `git add --all`, but `add` refreshes the modification time of objects the repository already
+      // holds. update-index writes new objects to the private store and leaves existing ones alone. Paths whose file
+      // became a directory, or the reverse, are removed first so their replacements do not collide.
+      const update = (args: readonly string[], paths: string) =>
+        exec(
+          repo.root,
+          [...repo.noFilters, "update-index", "-z", ...args, "--stdin"],
+          { ...storeEnv(repo), ...env },
+          [],
+          paths,
+        )
+      // Gitlinks are directories by nature and stay as recorded.
+      const gone = git(repo, ["ls-files", "--stage", "-z"], [], env)
+        .split("\0")
+        .flatMap((entry) => (entry === "" || entry.startsWith("160000 ") ? [] : [entry.slice(entry.indexOf("\t") + 1)]))
+        .filter((file) => !isFileOrLink(path.join(repo.root, file)))
+      update(["--force-remove"], gone.map((file) => `${file}\0`).join(""))
+      update(
+        ["--add", "--replace", "--remove"],
+        git(repo, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], [], env),
       )
     }
     return git(repo, ["write-tree"], [], env).trim()
@@ -256,10 +291,12 @@ export const dirtySubmodules = (repo: Repo) =>
       if (!existsSync(path.join(dir, ".git"))) {
         return false
       }
+      // A submodule has its own index, so its status reads a private copy too.
       const submodule = openRepo(dir)
       return (
-        exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], {}, [128]).trim() !==
-        ""
+        withIndex(submodule, (env) =>
+          exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], env, [128]),
+        ).trim() !== ""
       )
     })
 

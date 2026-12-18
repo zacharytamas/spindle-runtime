@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
@@ -5,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -49,8 +51,8 @@ const open = async (workspace: string, script: readonly Call[]) => {
   return server
 }
 
-// Every file under the Git directory with its content hash and modification time, to show that a review wrote nothing.
-const gitDirectory = (root: string) => {
+// Every file under a directory with its content hash and modification time, to show that a review wrote nothing.
+const filesUnder = (root: string) => {
   const files: string[] = []
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -63,7 +65,7 @@ const gitDirectory = (root: string) => {
       }
     }
   }
-  walk(path.join(root, ".git"))
+  walk(root)
   return files.toSorted()
 }
 
@@ -133,10 +135,10 @@ describe("code reviewer over Spindle MCP", () => {
     chmodSync(hook, 0o755)
     // Age every file, so a read that only refreshes a modification time shows up.
     const old = new Date("2020-01-01T00:00:00Z")
-    for (const file of gitDirectory(repo.root)) {
-      utimesSync(path.join(repo.root, file.split(" ")[0] ?? ""), old, old)
+    for (const file of filesUnder(path.join(repo.root, ".git"))) {
+      utimesSync(path.join(repo.root, ".git", file.split(" ")[0] ?? ""), old, old)
     }
-    const before = gitDirectory(repo.root)
+    const before = filesUnder(path.join(repo.root, ".git"))
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },
@@ -149,7 +151,7 @@ describe("code reviewer over Spindle MCP", () => {
       result: { verdict: "approve", reviewed: { files: 1, notReviewed: ["notes.dat"] } },
     })
     expect(server.toolResults(1).at(-1)).toContain("Not reviewable here: notes.dat")
-    expect(gitDirectory(repo.root)).toStrictEqual(before)
+    expect(filesUnder(path.join(repo.root, ".git"))).toStrictEqual(before)
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
   }, 60_000)
 
@@ -247,5 +249,48 @@ describe("code reviewer over Spindle MCP", () => {
       },
     })
     expect(final.result).not.toHaveProperty("reviewed.changedSinceReview")
+  }, 60_000)
+
+  it("reviews a file that became a directory and a directory that became a file", async () => {
+    const repo = repository({}, { "lib/util.js": "export const u = 1\n", config: "x\n" })
+    rmSync(path.join(repo.root, "lib"), { recursive: true })
+    repo.write("lib", "export const u = 2\n")
+    rmSync(path.join(repo.root, "config"))
+    repo.write("config/index.js", "export default {}\n")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Moves files.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ status: "completed", result: { reviewed: { files: 4 } } })
+    expect(server.toolResults(1).at(-1)).toMatch(
+      /added\t\+1 -0\tconfig\/index\.js[\s\S]*deleted\t\+0 -1\tlib\/util\.js/u,
+    )
+  }, 60_000)
+
+  it("leaves a split-index submodule untouched while reporting its edits as not reviewable", async () => {
+    const sub = repository({}, { "f.txt": "one\n" })
+    const repo = repository({})
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "sub")
+    repo.git("commit", "-qm", "add sub")
+    const nested = path.join(repo.root, "sub")
+    const git = (...args: string[]) => execFileSync("git", ["-C", nested, ...args], { encoding: "utf8" })
+    git("config", "core.splitIndex", "true")
+    git("update-index", "--split-index")
+    writeFileSync(path.join(nested, "f.txt"), "two\n")
+    const old = new Date("2020-01-01T00:00:00Z")
+    const modules = path.join(repo.root, ".git", "modules")
+    for (const file of filesUnder(modules)) {
+      utimesSync(path.join(modules, file.split(" ")[0] ?? ""), old, old)
+    }
+    const before = filesUnder(modules)
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "record_assessment", args: { summary: "Nothing in the superproject.", findings: [] } },
+      finish("inconclusive", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["sub"] } } })
+    expect(filesUnder(modules)).toStrictEqual(before)
   }, 60_000)
 })

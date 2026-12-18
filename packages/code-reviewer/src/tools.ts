@@ -158,7 +158,9 @@ const inspectChanges = defineTool({
   execute: guarded(async (state) => {
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
-    const files = git.changedFiles(repo, snapshot.base, snapshot.head)
+    const files = git
+      .changedFiles(repo, snapshot.base, snapshot.head)
+      .filter((file) => snapshot.files.includes(file.path))
     const rows = files.map((file) => {
       const counts = file.added === null ? "binary" : `+${file.added} -${file.removed}`
       return `${file.status}\t${counts}\t${file.from ? `${file.from} -> ` : ""}${file.path}`
@@ -183,9 +185,20 @@ const readDiff = defineTool({
   args: z.object({ path: z.string().optional().describe("A changed file. Omit for the whole change.") }),
   execute: guarded(async (state, { path }) => {
     const { review, repo } = await ensureReview(state)
-    const from = path === undefined ? undefined : review.snapshot.renamed[path]
-    const files = path === undefined ? [] : [path, ...(from === undefined ? [] : [from])]
-    const text = git.diff(repo, review.snapshot.base, review.snapshot.head, files)
+    const { snapshot } = review
+    if (path !== undefined && snapshot.outside.includes(path)) {
+      throw new RefusedError(`${path} is not reviewable here. Report it as such.`)
+    }
+    if (snapshot.files.length === 0) {
+      return "No differences."
+    }
+    // Only the reviewable files: a filtered file's raw bytes would show a change that Git would not store.
+    const from = path === undefined ? undefined : snapshot.renamed[path]
+    const files =
+      path === undefined
+        ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
+        : [path, ...(from === undefined ? [] : [from])]
+    const text = git.diff(repo, snapshot.base, snapshot.head, files)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."
