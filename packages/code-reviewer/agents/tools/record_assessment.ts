@@ -2,6 +2,7 @@ import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import { finding, question } from "#code-reviewer/review.ts"
 import type { Finding } from "#code-reviewer/review.ts"
+import { unloaded } from "#code-reviewer/settings.ts"
 import { checkFindings, ensureReview, guarded, RefusedError, save, settings, stage } from "#code-reviewer/workflow.ts"
 
 const recordAssessment = defineTool({
@@ -19,11 +20,11 @@ const recordAssessment = defineTool({
     if (review.assessment) {
       throw new RefusedError("The assessment is already recorded. Continue with finish_review.")
     }
-    const { required, rounds } = settings(state)
-    const unloaded = required.filter((name) => !review.methodologies.includes(name))
-    if (unloaded.length > 0) {
+    const { policy } = settings(state)
+    const pending = unloaded(policy, review.methodologies)
+    if (pending.length > 0) {
       throw new RefusedError(
-        `This repository requires these methodologies. Load them with load_methodology before recording the assessment: ${unloaded.join(", ")}`,
+        `This repository requires these methodologies. Load them with load_methodology before recording the assessment: ${pending.join(", ")}`,
       )
     }
     const skipped = args.skipped ?? []
@@ -40,7 +41,7 @@ const recordAssessment = defineTool({
       origin: "independent",
     }))
     const questions = args.questions ?? []
-    const round = questions.length === 0 ? [] : [stage(findings, questions, rounds, review.rounds.length)]
+    const round = questions.length === 0 ? [] : [stage(findings, [], questions, policy.rounds)]
     await save(state, {
       ...review,
       assessment: { summary: args.summary, findings, skipped, unverified: args.unverified ?? [] },

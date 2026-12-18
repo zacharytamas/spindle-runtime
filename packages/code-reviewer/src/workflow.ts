@@ -3,7 +3,6 @@ import type { ThreadState, ToolResult } from "@standardagents/spec"
 import * as git from "#code-reviewer/git.ts"
 import {
   answers as answersSchema,
-  DEFAULT_ROUNDS,
   MAX_OPERATOR_QUESTIONS,
   MAX_QUESTIONS,
   requiredSchema,
@@ -20,6 +19,7 @@ import type {
   Snapshot,
   Target,
 } from "#code-reviewer/review.ts"
+import { policy } from "#code-reviewer/settings.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -57,15 +57,10 @@ export const settings = (state: ThreadState) => {
   if (!parsed.data.workspace) {
     throw new RefusedError("No workspace was bound to this review. The host must supply the repository path.")
   }
-  const { config } = parsed.data
-  const interview = config?.interview ?? true
   return {
     workspace: parsed.data.workspace,
     input: parsed.data.input,
-    // interview = false always wins over max_rounds.
-    rounds: interview ? (config?.max_rounds ?? DEFAULT_ROUNDS) : 0,
-    required: config?.methodologies ?? [],
-    guidelines: config?.guidelines,
+    policy: policy(parsed.data.config),
   }
 }
 
@@ -252,14 +247,14 @@ export const checkFindings = (repo: git.Repo, snapshot: Snapshot, findings: read
 
 export const stage = (
   findings: readonly Finding[],
+  prior: readonly Round[],
   questions: readonly QuestionInput[],
   rounds: number,
-  staged: number,
 ): Round => {
   if (rounds === 0) {
     throw new RefusedError("This repository disabled the interview. Record the assessment without questions.")
   }
-  if (staged >= rounds) {
+  if (prior.length >= rounds) {
     throw new RefusedError("No more rounds. Finish the review and list what stays uncertain.")
   }
   if (questions.length > MAX_QUESTIONS) {
@@ -276,7 +271,11 @@ export const stage = (
   if (unknown.length > 0) {
     throw new RefusedError(`affects names unknown findings: ${unknown.join(", ")}`)
   }
-  return { questions: questions.map((item, index) => ({ ...item, id: `${item.audience}-${index + 1}` })), asked: false }
+  const offset = prior.reduce((sum, item) => sum + item.questions.length, 0)
+  return {
+    questions: questions.map((item, index) => ({ ...item, id: `${item.audience}-${offset + index + 1}` })),
+    asked: false,
+  }
 }
 
 const parseJson = (text: string): unknown => {

@@ -19,10 +19,8 @@ const followUp = defineTool({
         "There are no answered questions to follow up on. Use record_assessment for the first round.",
       )
     }
-    const round = stage(current.assessment.findings, questions, settings(state).rounds, review.rounds.length)
-    const offset = review.rounds.reduce((sum, item) => sum + item.questions.length, 0)
-    const renumbered = round.questions.map((item, index) => ({ ...item, id: `${item.audience}-${offset + index + 1}` }))
-    await save(state, { ...review, rounds: [...review.rounds, { questions: renumbered, asked: false }] })
+    const round = stage(current.assessment.findings, review.rounds, questions, settings(state).policy.rounds)
+    await save(state, { ...review, rounds: [...review.rounds, round] })
     return "Staged. Call ask_host."
   }),
 })
