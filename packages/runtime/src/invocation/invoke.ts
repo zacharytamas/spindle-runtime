@@ -10,6 +10,7 @@ import type { RootAnswer } from "#runtime/execution/Execution.ts"
 import { redactor, sanitize } from "#runtime/execution/redact.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import type { SendOptions } from "#runtime/execution/ThreadSupervisor.ts"
 import { messageInput, objectInputError, snapshotObject } from "#runtime/invocation/input.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import type { InvocationResult } from "#runtime/invocation/result.ts"
@@ -70,23 +71,9 @@ interface Candidate {
   answer?: RootAnswer
 }
 
-const deliver = Effect.fnUntraced(function* (host: Invocation, payload: Payload, secrets: Set<string>) {
-  const { alias, tool, workspace, deadline } = host
-  yield* learnRegistrySecrets(newSecrets(secrets))
-  const created = yield* Effect.result(
-    createInvocationRoot(alias, tool, workspace, { deadline, secrets, input: payload.input }),
-  )
-  if (Result.isFailure(created)) {
-    const error = created.failure
-    if (error._tag === "SetupError") {
-      const code = error.callerInput ? "invalid_input" : "invalid_config"
-      return failure(code, sanitize(redactor(secrets)(error.message)).slice(0, 512))
-    }
-    return failure("failed")
-  }
-  const { id } = created.success
+const sendToRoot = Effect.fnUntraced(function* (id: string, message: string, options?: SendOptions) {
   const supervisor = yield* ThreadSupervisor
-  const { outcome, stillQueued, failedDelivery } = yield* supervisor.send(id, payload.message)
+  const { outcome, stillQueued, failedDelivery } = yield* supervisor.send(id, message, options)
   if (failedDelivery || stillQueued || !outcome || outcome.status !== "idle") {
     return failure("failed")
   }
@@ -102,7 +89,27 @@ const deliver = Effect.fnUntraced(function* (host: Invocation, payload: Payload,
   }
 })
 
-export const settleRoot = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
+const createAndSend = Effect.fnUntraced(function* (host: Invocation, payload: Payload, secrets: Set<string>) {
+  const { alias, tool, workspace, deadline } = host
+  const created = yield* Effect.result(
+    createInvocationRoot(alias, tool, workspace, { deadline, secrets, input: payload.input }),
+  )
+  if (Result.isFailure(created)) {
+    const error = created.failure
+    if (error._tag === "SetupError") {
+      const code = error.callerInput ? "invalid_input" : "invalid_config"
+      return failure(code, sanitize(redactor(secrets)(error.message)).slice(0, 512))
+    }
+    return failure("failed")
+  }
+  return yield* sendToRoot(created.success.id, payload.message)
+})
+
+type Delivery =
+  | { readonly host: Invocation; readonly payload: Payload }
+  | { readonly root: string; readonly message: string; readonly admitIf: NonNullable<SendOptions["admitIf"]> }
+
+export const settleRoot = Effect.fnUntraced(function* (delivery: Delivery) {
   const secrets = new Set<string>()
   let latest: Candidate | undefined
   let closeFailed = false
@@ -122,7 +129,13 @@ export const settleRoot = Effect.fnUntraced(function* (host: Invocation, payload
       },
     },
   )
-  const result = yield* Effect.raceFirst(blocked, deliver(host, payload, secrets)).pipe(Effect.provide(supervisor))
+  const send =
+    "root" in delivery
+      ? sendToRoot(delivery.root, delivery.message, { admitIf: delivery.admitIf })
+      : createAndSend(delivery.host, delivery.payload, secrets)
+  const result = yield* Effect.raceFirst(blocked, Effect.andThen(learnRegistrySecrets(newSecrets(secrets)), send)).pipe(
+    Effect.provide(supervisor),
+  )
   if (closeFailed) {
     return failure("failed")
   }
@@ -153,7 +166,7 @@ export const settleRoot = Effect.fnUntraced(function* (host: Invocation, payload
 })
 
 const execute = Effect.fnUntraced(function* (host: Invocation, payload: Payload) {
-  const settled = yield* settleRoot(host, payload)
+  const settled = yield* settleRoot({ host, payload })
   if ("ok" in settled) {
     return settled
   }
@@ -188,6 +201,33 @@ const cancelled = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", abort))
   })
 
+export const withinDeadline = <A, R>(host: InvocationHost, run: Effect.Effect<A | Failure, never, R>) =>
+  Effect.gen(function* () {
+    const { signal, deadline } = host
+    if (signal?.aborted) {
+      return failure("cancelled")
+    }
+    if ((yield* Clock.monotonicTimeNanos) >= deadline) {
+      return failure("timeout")
+    }
+    const result = yield* beforeDeadline(signal ? Effect.raceFirst(cancelled(signal), run) : run, deadline)
+    if (signal?.aborted) {
+      return failure("cancelled")
+    }
+    return Option.isNone(result) ? failure("timeout") : result.value
+  })
+
+export const withRegistry = <A, R>(host: InvocationHost, body: Effect.Effect<A | Failure, unknown, R>) =>
+  Effect.gen(function* () {
+    if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {
+      return failure("invalid_config")
+    }
+    return yield* body.pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
+  }).pipe(
+    Effect.provide(host.registry),
+    Effect.catchCause(() => Effect.succeed(failure("invalid_config"))),
+  )
+
 // Snapshot before returning the lazy effect. The caller can reuse or mutate its object immediately.
 export const runInvocation = <A, R>(
   host: InvocationHost,
@@ -196,35 +236,18 @@ export const runInvocation = <A, R>(
   body: (payload: Payload, selected: ToolRegistration) => Effect.Effect<A | Failure, unknown, R | Registry>,
 ) => {
   const payload = tool && !host.signal?.aborted ? snapshot(tool.input, input) : undefined
-  return Effect.gen(function* () {
-    const { signal, deadline } = host
-    if (signal?.aborted) {
-      return failure("cancelled")
-    }
-    if ((yield* Clock.monotonicTimeNanos) >= deadline) {
-      return failure("timeout")
-    }
-    if (!tool) {
-      return failure("invalid_config")
-    }
-    if (!payload) {
-      return tool.input === "structured" ? failure("invalid_input", objectInputError) : failure("invalid_input")
-    }
-    const run = Effect.gen(function* () {
-      if (someIndex((yield* Registry).issues, (issue) => issue.severity === "error")) {
+  return withinDeadline(
+    host,
+    Effect.gen(function* () {
+      if (!tool) {
         return failure("invalid_config")
       }
-      return yield* body(payload, tool).pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
-    }).pipe(
-      Effect.provide(host.registry),
-      Effect.catchCause(() => Effect.succeed(failure("invalid_config"))),
-    )
-    const result = yield* beforeDeadline(signal ? Effect.raceFirst(cancelled(signal), run) : run, deadline)
-    if (signal?.aborted) {
-      return failure("cancelled")
-    }
-    return Option.isNone(result) ? failure("timeout") : result.value
-  })
+      if (!payload) {
+        return tool.input === "structured" ? failure("invalid_input", objectInputError) : failure("invalid_input")
+      }
+      return yield* withRegistry(host, body(payload, tool))
+    }),
+  )
 }
 
 const memory = stores.pipe(Layer.provide(SqliteLive({ filename: ":memory:" })))

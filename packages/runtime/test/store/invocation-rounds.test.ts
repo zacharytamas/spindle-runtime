@@ -22,7 +22,7 @@ import { inMemory, storeAt, user, withDatabaseFile } from "#runtime/test/store/c
 import { openSchema28 } from "#runtime/test/store/schema-28-fixture.ts"
 import { bytesOf, opened, randomKey, raw } from "#runtime/test/store/sealed-fixtures.ts"
 
-const conversation = { store: "0".repeat(32), digest: "registration-digest" }
+const conversation = { store: "0".repeat(32), digest: "registration-digest", agent: "assistant" }
 const question = { stopTool: "ask_caller", stopToolResponseProperty: "question\u0000key" }
 const ttl = Duration.seconds(10)
 const justBefore = Duration.subtract(ttl, Duration.micros(1n))
@@ -194,11 +194,13 @@ describe("invocation rounds", () => {
     }).pipe(Effect.provide(inMemory)),
   )
 
-  it.effect("admits only while the root shows the round's session, due side and position", () =>
+  it.effect("admits only while the root shows the registered agent and the round's session, side and position", () =>
     Effect.gen(function* () {
       const { root, store, sql } = yield* parked
       const attempt = store.accept("first", answers, owner)
-      yield* sql`UPDATE threads SET session_due = 'a' WHERE id = ${root}`
+      yield* sql`UPDATE threads SET agent_id = 'other' WHERE id = ${root}`
+      expect(yield* attempt).toBe(false)
+      yield* sql`UPDATE threads SET agent_id = ${conversation.agent}, session_due = 'a' WHERE id = ${root}`
       expect(yield* attempt).toBe(false)
       yield* sql`UPDATE threads SET session_due = 'b', session_id = 'session-2' WHERE id = ${root}`
       expect(yield* attempt).toBe(false)

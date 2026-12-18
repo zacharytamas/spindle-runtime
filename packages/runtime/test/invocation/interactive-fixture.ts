@@ -1,9 +1,14 @@
 import { defineTool } from "@standardagents/spec"
+import { Clock, Duration, Effect, FileSystem, Layer, Path } from "effect"
 import { z } from "zod"
 import { ok } from "#conformance/scenarios/harness.ts"
-import type { Setup } from "#conformance/scenarios/harness.ts"
+import type { project, Setup } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
 import type { ScriptStep } from "#conformance/ScriptedProvider.ts"
+import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
+import { Registry } from "#runtime/registry/service.ts"
+import { registryOf } from "#runtime/test/spindle-driver.ts"
+import { randomKey, raw, settings } from "#runtime/test/store/sealed-fixtures.ts"
 
 const question = z.object({ id: z.string(), prompt: z.string() })
 
@@ -36,3 +41,67 @@ export const interactiveSetup = (steps: readonly ScriptStep[]) => {
   }
   return { provider, setup }
 }
+
+type Project = ReturnType<typeof project>
+
+export const input = { message: "Plan the web-api upgrade" }
+export const questions = [{ id: "target", prompt: "Which Node version does CI run?" }]
+
+export const hostFor = Effect.fnUntraced(function* (definitions: Project, agent = "assistant") {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+  const root = path.join(base, "project")
+  const workspace = path.join(base, "workspace")
+  const directory = path.join(base, "sessions")
+  for (const dir of [root, workspace, directory]) {
+    yield* fs.makeDirectory(dir, { mode: 0o700 })
+  }
+  const registry = Layer.effect(
+    Registry,
+    Registry.useSync((loaded) => ({ ...loaded, root })),
+  ).pipe(Layer.provide(registryOf(definitions)))
+  const tool = { agent, project: root, input: "message" as const, completion: "session" as const }
+  return {
+    alias: "plan_upgrade",
+    tools: new Map([["plan_upgrade", tool]]),
+    workspace: yield* resolveWorkspace(workspace),
+    directory,
+    settings: settings(randomKey()),
+    registry,
+    deadline: (yield* Clock.monotonicTimeNanos) + 10_000_000_000n,
+    ttl: Duration.minutes(5),
+  }
+})
+
+type Host = Effect.Success<ReturnType<typeof hostFor>>
+
+export const sessionFile = Effect.fnUntraced(function* (host: Host) {
+  const fs = yield* FileSystem.FileSystem
+  // Bun leaves the -wal and -shm files beside a closed database.
+  const files = (yield* fs.readDirectory(host.directory)).filter((name) => name.endsWith(".sqlite"))
+  if (files.length === 0) {
+    return undefined
+  }
+  if (files.length !== 1) {
+    return yield* Effect.die(new Error("Expected one conversation store"))
+  }
+  return (yield* Path.Path).join(host.directory, files[0] ?? "")
+})
+
+export const committed = Effect.fnUntraced(function* (host: Host) {
+  const file = yield* sessionFile(host)
+  if (!file) {
+    return undefined
+  }
+  return yield* raw(file, (sql) =>
+    Effect.all(
+      {
+        roots: sql<{ run_state: string; session_id: string | null; session_due: string | null }>`
+        SELECT run_state, session_id, session_due FROM threads WHERE parent_id IS NULL`,
+        rounds: sql<{ state: string; due: string }>`SELECT state, due FROM invocation_rounds`,
+      },
+      { concurrency: 1 },
+    ),
+  )
+})
