@@ -269,6 +269,22 @@ describe("code reviewer over Spindle MCP", () => {
     )
   }, 60_000)
 
+  it("does not report files outside a sparse checkout as deleted", async () => {
+    const repo = repository({}, { "docs/guide.md": "hi\n" })
+    repo.git("sparse-checkout", "set", "--no-cone", "/src/")
+    repo.write("src/average.js", halved)
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "src" } },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { files: 1 } } })
+    expect(server.toolResults(1).at(-1)).toMatch(/1 changed files:\nmodified\t\+1 -0\tsrc\/average\.js\n/u)
+    expect(server.toolResults(2).at(-1)).toContain("src is not a changed file")
+  }, 60_000)
+
   it("leaves a split-index submodule untouched while reporting its edits as not reviewable", async () => {
     const sub = repository({}, { "f.txt": "one\n" })
     const repo = repository({})

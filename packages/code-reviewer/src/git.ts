@@ -265,10 +265,16 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
           [],
           paths,
         )
-      // Gitlinks are directories by nature and stay as recorded.
-      const gone = git(repo, ["ls-files", "--stage", "-z"], [], env)
+      // Each entry is "<tag> <mode> <oid> <stage>\t<path>". Gitlinks are directories by nature, and entries tagged S sit
+      // outside a sparse checkout on purpose. Both stay as recorded.
+      const gone = git(repo, ["ls-files", "-v", "--stage", "-z"], [], env)
         .split("\0")
-        .flatMap((entry) => (entry === "" || entry.startsWith("160000 ") ? [] : [entry.slice(entry.indexOf("\t") + 1)]))
+        .flatMap((entry) => {
+          const [tag = "", mode = ""] = entry.split(" ")
+          return entry === "" || mode === "160000" || tag.toUpperCase() === "S"
+            ? []
+            : [entry.slice(entry.indexOf("\t") + 1)]
+        })
         .filter((file) => !isFileOrLink(path.join(repo.root, file)))
       update(["--force-remove"], gone.map((file) => `${file}\0`).join(""))
       update(

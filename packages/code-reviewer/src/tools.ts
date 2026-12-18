@@ -189,6 +189,9 @@ const readDiff = defineTool({
     if (path !== undefined && snapshot.outside.includes(path)) {
       throw new RefusedError(`${path} is not reviewable here. Report it as such.`)
     }
+    if (path !== undefined && !snapshot.files.includes(path)) {
+      throw new RefusedError(`${path} is not a changed file. Pick one listed by inspect_changes, or omit path.`)
+    }
     if (snapshot.files.length === 0) {
       return "No differences."
     }
