@@ -37,10 +37,16 @@ const inspectChanges = defineTool({
       unreviewed.length === 0
         ? ""
         : `Not reviewed: these files may have changed. Only running their filter driver could confirm it. The diff shows tracked files at their staged version and omits untracked files:\n${unreviewed.join("\n")}`
+    const withheldRows = snapshot.withheld.map((item) => `${item.path}\t${item.reason}`)
+    const withheld =
+      withheldRows.length === 0
+        ? ""
+        : `Withheld: names suggest credentials, so their contents are never shown and they need no review:\n${withheldRows.join("\n")}`
     return [
       `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
       filtered,
+      withheld,
       briefing(policy),
     ]
       .filter(Boolean)

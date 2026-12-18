@@ -20,6 +20,7 @@ import type {
   Target,
 } from "#code-reviewer/review.ts"
 import { policy } from "#code-reviewer/settings.ts"
+import { withhold } from "#code-reviewer/withheld.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -143,8 +144,8 @@ const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
   const taken = git.snapshot(repo, kind)
   const commit = git.headCommit(repo)
   const base = commit === undefined ? repo.emptyTree : git.treeOf(repo, commit)
-  // Nothing uncommitted, filtered edits included: review the last commit instead.
-  const clean = taken.tree === base && Object.keys(taken.excluded).length === 0
+  // Nothing uncommitted, filtered or withheld edits included: review the last commit instead.
+  const clean = taken.tree === base && Object.keys(taken.excluded).length === 0 && taken.withheld.length === 0
   if (input.changes === undefined && commit !== undefined && clean) {
     return ofCommit(repo, "HEAD")
   }
@@ -171,6 +172,7 @@ export const ensureReview = async (state: ThreadState) => {
   const { workspace, input } = settings(state)
   const { target, repo, base, head, taken, since } = pick(git.openRepo(workspace), workspace, input)
   const changed = git.changedFiles(repo, base, head)
+  const { files: readable, withheld } = withhold(changed, taken?.withheld ?? [])
   const review: Review = {
     snapshot: {
       target,
@@ -180,9 +182,12 @@ export const ensureReview = async (state: ThreadState) => {
       head,
       ...(taken === undefined ? {} : { store: taken.store }),
       ...(since === undefined ? {} : { since }),
-      files: changed.map((file) => file.path),
-      renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
+      files: readable.map((file) => file.path),
+      renamed: Object.fromEntries(
+        readable.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
+      ),
       filtered: taken?.excluded ?? {},
+      withheld,
     },
     viewed: [],
     methodologies: [],

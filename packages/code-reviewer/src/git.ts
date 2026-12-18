@@ -14,6 +14,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { credentialReason } from "#code-reviewer/withheld.ts"
 
 const MAX_OUTPUT = 64 * 1024 * 1024
 // --ignore-submodules=none: a submodule's commit change is part of the reviewed commit.
@@ -420,6 +421,8 @@ export interface Snapshotted {
   // Changed files a filter driver (Git LFS, git-crypt) would rewrite. They keep their staged version, and their working
   // copy's id, so a later edit to one shows up as drift.
   readonly excluded: Readonly<Record<string, string>>
+  // Files left out of the snapshot because their names look like credentials.
+  readonly withheld: readonly string[]
 }
 
 // Copies two kinds of indexed blob from the real store into the snapshot's own: those no commit holds, which a later
@@ -446,7 +449,14 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
   for (const entry of exec(repo.root, [...config, "ls-files", "-s", "-z"], env).split("\0")) {
     const tab = entry.indexOf("\t")
     const [mode, oid] = entry.slice(0, tab).split(" ")
-    if (tab > 0 && mode !== "160000" && oid && (!committed.has(oid) || modified.has(entry.slice(tab + 1)))) {
+    const file = entry.slice(tab + 1)
+    if (
+      tab > 0 &&
+      mode !== "160000" &&
+      oid &&
+      credentialReason(file) === undefined &&
+      (!committed.has(oid) || modified.has(file))
+    ) {
       oids.add(oid)
     }
   }
@@ -463,13 +473,107 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
   })
 }
 
-// False for anything gone, including a file whose parent directory became a file (ENOTDIR).
-const isRegularFile = (file: string) => {
+// The entry on disk, or undefined for anything gone, including a file whose parent directory became a file (ENOTDIR).
+const entryAt = (file: string) => {
   try {
-    return lstatSync(file).isFile()
+    return lstatSync(file)
   } catch {
-    return false
+    return undefined
   }
+}
+
+const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
+
+const lines0 = (text: string) => text.split("\0").filter(Boolean)
+
+const forceRemove = (repo: Repo, config: readonly string[], env: Record<string, string>, files: readonly string[]) => {
+  if (files.length > 0) {
+    exec(repo.root, [...config, "update-index", "--force-remove", "-z", "--stdin"], env, [], `${files.join("\0")}\0`)
+  }
+}
+
+// Sets each path in the snapshot's index to its HEAD entry, or removes it when HEAD lacks it.
+const pinToHead = (
+  repo: Repo,
+  config: readonly string[],
+  env: Record<string, string>,
+  files: readonly string[],
+  head: string | undefined,
+) => {
+  const entries = new Map<string, string>()
+  if (head !== undefined && files.length > 0) {
+    // Each entry is "<mode> <type> <oid>\t<path>", and a path may itself contain tabs.
+    for (const entry of lines0(
+      git(repo, ["ls-tree", "-r", "-z", head, "--", ...files.map((file) => `:(literal,top)${file}`)]),
+    )) {
+      entries.set(entry.slice(entry.indexOf("\t") + 1), entry)
+    }
+  }
+  const pinned = files.flatMap((file) => {
+    const entry = entries.get(file)
+    return entry === undefined ? [] : [`${entry}\0`]
+  })
+  if (pinned.length > 0) {
+    exec(repo.root, [...config, "update-index", "-z", "--index-info"], env, [], pinned.join(""))
+  }
+  forceRemove(
+    repo,
+    config,
+    env,
+    files.filter((file) => !entries.has(file)),
+  )
+}
+
+// Keeps every changed credential path at its committed version in the snapshot's index, so the tree never names a
+// staged or working credential blob: the store never receives one, and no later read depends on one that can be
+// pruned. Committed blobs stay readable through alternates. Returns the paths withheld this way.
+const withholdCredentials = (
+  repo: Repo,
+  kind: SnapshotKind,
+  config: readonly string[],
+  env: Record<string, string>,
+  candidates: readonly string[],
+  head: string | undefined,
+) => {
+  const sensitive = [...new Set(candidates.filter((file) => credentialReason(file) !== undefined))]
+  if (kind === "staged") {
+    // A staged deletion stays recorded as a deletion.
+    const indexed = new Set(lines0(exec(repo.root, [...config, "ls-files", "-z"], env)))
+    const withheld = sensitive.filter((file) => indexed.has(file)).toSorted()
+    pinToHead(repo, config, env, withheld, head)
+    return withheld
+  }
+  // With no file or symlink on disk, the path is recorded as deleted here, since skip-worktree and assume-unchanged
+  // would stop `git add -A` from doing it. Rename detection then pairs the deletion so withhold() withholds both names,
+  // and a directory that replaced the file is added, with its own credential files as candidates.
+  const gone = sensitive.filter((file) => {
+    const entry = entryAt(path.join(repo.root, file))
+    return entry === undefined || entry.isDirectory()
+  })
+  const withheld = sensitive.filter((file) => !gone.includes(file)).toSorted()
+  // A file that replaced a directory is excluded from `git add -A`, which would otherwise record the directory's
+  // deletion, so its old entries are removed here. Git matches and removes them itself, so a name that is not valid
+  // UTF-8 goes too, and the change list then refuses it as it does any such name. `/**` matches only entries beneath the
+  // path, never a submodule at it.
+  if (withheld.length > 0) {
+    exec(
+      repo.root,
+      [
+        ...config,
+        "rm",
+        "--cached",
+        "-r",
+        "-q",
+        "--ignore-unmatch",
+        "--",
+        ...withheld.map((file) => `:(top,glob)${globEscape(file)}/**`),
+      ],
+      env,
+    )
+  }
+  forceRemove(repo, config, env, gone)
+  pinToHead(repo, config, env, withheld, head)
+  return withheld
 }
 
 // The tree `git add -A` (uncommitted) or `git write-tree` (staged) would record, without touching the repository. It
@@ -503,21 +607,35 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
     copyIfPresent(repo.paths[name], path.join(store, name))
   }
   const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
-  seedChanged(repo, store, config, headCommit(repo))
+  const head = headCommit(repo)
   // No prototype, so a file named "__proto__" is an entry like any other.
   const excluded: Record<string, string> = Object.create(null)
+  // The index copy is compared with HEAD through the private Git directory, whose alternates read committed objects.
+  const staged = exec(repo.root, [...config, "diff", "--cached", "--name-only", "-z", head ?? repo.emptyTree], {
+    GIT_DIR: repo.gitDir,
+    GIT_INDEX_FILE: copy,
+  })
+  const candidates =
+    kind === "uncommitted"
+      ? [
+          ...new Set([
+            ...lines0(staged),
+            ...lines0(exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)),
+          ]),
+        ]
+      : lines0(staged)
+  const withheld = withholdCredentials(repo, kind, config, env, candidates, head)
+  seedChanged(repo, store, config, head)
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
-    const candidates = exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
-      .split("\0")
-      .filter((file) => file !== "" && isRegularFile(path.join(repo.root, file)))
+    const regular = candidates.filter((file) => entryAt(path.join(repo.root, file))?.isFile())
     const attributes = exec(
       repo.root,
       [...config, "check-attr", "-z", "--stdin", "filter"],
       env,
       [],
-      candidates.join("\0"),
+      regular.join("\0"),
     ).split("\0")
     for (let at = 0; at + 2 < attributes.length; at += 3) {
       const file = attributes[at] ?? ""
@@ -526,7 +644,10 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
         excluded[file] = exec(repo.root, ["hash-object", "--no-filters", "--", file], env).trim()
       }
     }
-    const pathspecs = [":/", ...Object.keys(excluded).map((file) => `:(exclude,literal,top)${file}`)]
+    const pathspecs = [
+      ":/",
+      ...[...new Set([...Object.keys(excluded), ...withheld])].map((file) => `:(exclude,literal,top)${file}`),
+    ]
     exec(
       repo.root,
       [...config, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
@@ -538,7 +659,7 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   const tree = exec(repo.root, [...config, "write-tree", "--missing-ok"], env).trim()
   // The index copy holds the user's file metadata and is not needed to read the snapshot.
   rmSync(path.join(store, "index"), { force: true })
-  return { tree, store, excluded }
+  return { tree, store, excluded, withheld }
 }
 
 // A snapshot is removed with the tool call's other private directories unless the review keeps it.
@@ -624,11 +745,16 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   return files
 }
 
-const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
-
 // The diff of exactly these files. A path that was a file in one version and a directory in the other also names its
-// descendants, so those not requested are excluded. A gitlink is not a directory to Git, so the exclude spares it.
-export const diff = (repo: Repo, base: string, head: string, files: readonly string[]) =>
+// descendants, so those not requested and those withheld are excluded. A gitlink is not a directory to Git, so the
+// exclude spares it.
+export const diff = (
+  repo: Repo,
+  base: string,
+  head: string,
+  files: readonly string[],
+  withheld: readonly string[] = [],
+) =>
   git(repo, [
     "diff",
     ...DIFF_FLAGS,
@@ -639,6 +765,11 @@ export const diff = (repo: Repo, base: string, head: string, files: readonly str
     ...files
       .filter((file) => !files.some((other) => other.startsWith(`${file}/`)))
       .map((file) => `:(top,glob,exclude)${globEscape(file)}/**`),
+    // Only beneath a requested path: a withheld file can show only there, and its exclude would also hide any
+    // readable descendants it has as a directory in the other version.
+    ...withheld
+      .filter((file) => files.some((other) => file.startsWith(`${other}/`)))
+      .map((file) => `:(top,literal,exclude)${file}`),
   ])
 
 // The repository-relative spelling Git uses for a file in a tree, so "./a" and "a//b" match the names the review
@@ -665,15 +796,40 @@ export const blob = (repo: Repo, tree: string, file: string) => {
 }
 
 // Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
-export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
-  git(
+export const grep = (
+  repo: Repo,
+  tree: string,
+  pattern: string,
+  paths: readonly string[],
+): readonly { readonly file: string; readonly line: string }[] => {
+  const output = git(
     repo,
-    ["-c", "core.quotePath=false", "grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
+    ["-c", "core.quotePath=false", "grep", "-z", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
     [1],
   )
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.slice(tree.length + 1))
+  const matches: { readonly file: string; readonly line: string }[] = []
+  let at = 0
+  while (at < output.length) {
+    // Each match is "<tree>:<path>\0<line number>\0<text>\n"; a path may contain a newline, and the last record may
+    // have no trailing newline.
+    const pathEnd = output.indexOf("\0", at)
+    if (pathEnd === -1) {
+      break
+    }
+    const numberEnd = output.indexOf("\0", pathEnd + 1)
+    if (numberEnd === -1) {
+      break
+    }
+    const newline = output.indexOf("\n", numberEnd + 1)
+    const textEnd = newline === -1 ? output.length : newline
+    const file = output.slice(at + tree.length + 1, pathEnd)
+    const number = output.slice(pathEnd + 1, numberEnd)
+    const text = output.slice(numberEnd + 1, textEnd)
+    matches.push({ file, line: `${file}:${number}:${text}` })
+    at = newline === -1 ? output.length : newline + 1
+  }
+  return matches
+}
 
 export const log = (repo: Repo, from: string, file: string, limit: number) =>
   git(repo, [

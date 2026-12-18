@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { config } from "#code-reviewer/settings.ts"
+import type { WithheldFile } from "#code-reviewer/withheld.ts"
 
 // The review lives in one durable value. Each interactive turn runs in a fresh worker, so the workflow keeps nothing in
 // memory between tool calls.
@@ -113,6 +114,8 @@ export interface Snapshot {
   readonly renamed: Readonly<Record<string, string>>
   // Changed files a filter driver (Git LFS, git-crypt) rewrites, with their working copy's id. Not reviewed.
   readonly filtered: Readonly<Record<string, string>>
+  // Files withheld because their name suggests credentials, sorted by path. Not reviewed.
+  readonly withheld: readonly WithheldFile[]
 }
 
 export interface Assessment {

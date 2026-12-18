@@ -1,6 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
+import { withheldFor, withheldNote } from "#code-reviewer/withheld.ts"
 import {
   capped,
   ensureReview,
@@ -22,10 +23,18 @@ const readFile = defineTool({
   }),
   execute: guarded(async (state, { path, version = "head", start = 1, end }) => {
     const { review, repo } = await ensureReview(state)
-    const tree = version === "head" ? review.snapshot.head : review.snapshot.base
+    const { snapshot } = review
+    const tree = version === "head" ? snapshot.head : snapshot.base
     const name = git.canonical(repo, tree, path)
-    const text = name === undefined ? undefined : git.blob(repo, tree, name)
-    if (name === undefined || text === undefined) {
+    const reason = withheldFor(snapshot.withheld, name ?? path)
+    if (reason !== undefined) {
+      return withheldNote(path, reason)
+    }
+    if (name === undefined) {
+      throw new RefusedError(`${path} is not a file in the ${version} version.`)
+    }
+    const text = git.blob(repo, tree, name)
+    if (text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
     }
     const lines = linesOf(text)
