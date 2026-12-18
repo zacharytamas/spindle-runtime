@@ -15,6 +15,7 @@ import type { TurnHost } from "#runtime/invocation/interactive.ts"
 import { withinDeadline, settleRoot, withRegistry } from "#runtime/invocation/invoke.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import { openSessionStore } from "#runtime/invocation/session-store.ts"
+import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { RoundRefused } from "#runtime/store/invocation-rounds.ts"
 import type { Owner, Round } from "#runtime/store/invocation-rounds.ts"
 
@@ -111,8 +112,12 @@ const deliver = Effect.fnUntraced(function* (host: TurnHost, session: Session, r
   return result
 }, Effect.scoped)
 
+interface RoutedHost extends Omit<TurnHost, "registry"> {
+  readonly registryFor: (tool: ToolRegistration) => TurnHost["registry"]
+}
+
 export const answerInteractive = (
-  host: TurnHost,
+  host: TurnHost | RoutedHost,
   input: unknown,
 ): Effect.Effect<InteractiveResult, never, FileSystem.FileSystem | Path.Path> => {
   const snapshot = host.signal?.aborted ? undefined : decodeAnswers(input)
@@ -140,9 +145,10 @@ export const answerInteractive = (
         return failure("invalid_input", BATCH)
       }
       const message = JSON.stringify({ answers: ordered })
+      const turn = "registryFor" in host ? { ...host, registry: host.registryFor(session.tool) } : host
       const answered =
-        round.state === "waiting" ? deliver(host, session, round, message) : recover(host, session, round, message)
-      return yield* withRegistry(host, answered.pipe(Effect.provide(session.stores)))
+        round.state === "waiting" ? deliver(turn, session, round, message) : recover(turn, session, round, message)
+      return yield* withRegistry(turn, answered.pipe(Effect.provide(session.stores)))
     }).pipe(
       Effect.scoped,
       Effect.catchCause(() => Effect.succeed(failure("failed"))),

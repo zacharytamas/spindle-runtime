@@ -1,7 +1,9 @@
 import { fork } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { Clock, Effect, Predicate } from "effect"
+import { Clock, Effect, Option, Predicate } from "effect"
 import type { ZodType } from "zod"
+import { beforeDeadline } from "#runtime/execution/deadline.ts"
+import { interactiveWorkerReply } from "#runtime/invocation/interactive-result.ts"
 import { descriptionResult, failure, invocationResult } from "#runtime/invocation/result.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
@@ -22,7 +24,22 @@ interface Invocation extends Registration {
   readonly payload: JsonObject
 }
 
-type Request = (Registration & { readonly kind: "describe" }) | (Invocation & { readonly kind: "invoke" })
+interface Turn {
+  readonly workspace: WorkspaceBinding
+  readonly tools: readonly [string, ToolRegistration][]
+  readonly routes: readonly [string, Route][]
+  readonly directory: string
+  readonly ttlSeconds: number
+  readonly payload: JsonObject
+}
+
+type Start = Turn & { readonly alias: string }
+
+type Request =
+  | (Registration & { readonly kind: "describe" })
+  | (Invocation & { readonly kind: "invoke" })
+  | (Start & { readonly kind: "start" })
+  | (Turn & { readonly kind: "answer" })
 
 export type WorkerRequest = Request & {
   readonly id: string
@@ -81,10 +98,20 @@ const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>) =>
         child.kill("SIGKILL")
         return closed.promise
       }),
-  ).pipe(Effect.catchCause(() => Effect.succeed(failure("failed"))))
+  ).pipe(
+    (worker) => beforeDeadline(worker, deadline),
+    Effect.map((reply) => Option.getOrElse(reply, () => failure("timeout"))),
+    Effect.catchCause(() => Effect.succeed(failure("failed"))),
+  )
 
 export const runDescribeWorker = (registration: Registration, deadline: bigint) =>
   runWorker({ ...registration, kind: "describe" }, deadline, descriptionResult)
 
 export const runInvokeWorker = (invocation: Invocation, deadline: bigint) =>
   runWorker({ ...invocation, kind: "invoke" }, deadline, invocationResult)
+
+export const runStartWorker = (operation: Start, deadline: bigint) =>
+  runWorker({ ...operation, kind: "start" }, deadline, interactiveWorkerReply)
+
+export const runAnswerWorker = (operation: Turn, deadline: bigint) =>
+  runWorker({ ...operation, kind: "answer" }, deadline, interactiveWorkerReply)

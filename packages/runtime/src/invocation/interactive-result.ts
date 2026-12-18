@@ -2,7 +2,7 @@ import { z } from "zod"
 import { screenJson } from "#runtime/execution/redact.ts"
 import type { StopToolOutcome } from "#runtime/execution/step.ts"
 import { snapshotObject } from "#runtime/invocation/input.ts"
-import { failure, invocationResult } from "#runtime/invocation/result.ts"
+import { failed, failure, invocationResult, maxMessageLength } from "#runtime/invocation/result.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
 import { parseJson } from "#runtime/store/json.ts"
 
@@ -66,6 +66,23 @@ export const decodeQuestion = (outcome: StopToolOutcome | undefined) =>
 export const decodeCompletion = (text: string | undefined) => snapshotObject(parseJson(text))?.input
 
 export const decodeResponse = (response: unknown) => decode(interactiveResponse, response)
+
+const message = z.string().max(maxMessageLength)
+
+export const interactiveWorkerReply = z.union([
+  z.strictObject({
+    ok: z.literal(true),
+    response: z.custom<InteractiveResponse>((response) => decodeResponse(response) !== undefined),
+  }),
+  failed.extend({ message }),
+  z.strictObject({
+    ok: z.literal(false),
+    code: z.custom<keyof typeof retryMessages>(
+      (code) => typeof code === "string" && Object.hasOwn(retryMessages, code),
+    ),
+    message,
+  }),
+])
 
 const savedSuccess = z.strictObject({ ok: z.literal(true), response: z.unknown() })
 

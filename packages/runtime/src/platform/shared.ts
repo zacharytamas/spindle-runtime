@@ -37,6 +37,18 @@ export const invokeInWorker: Platform["invokeInWorker"] = (invocation, deadline)
     (host) => host.runInvokeWorker(invocation, deadline),
   )
 
+export const startInWorker: Platform["startInWorker"] = (operation, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runStartWorker(operation, deadline),
+  )
+
+export const answerInWorker: Platform["answerInWorker"] = (operation, deadline) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
+    (host) => host.runAnswerWorker(operation, deadline),
+  )
+
 // Keep the MCP SDK out of other commands and their workers.
 export const serveMcp: Platform["serveMcp"] = (options) =>
   Effect.flatMap(

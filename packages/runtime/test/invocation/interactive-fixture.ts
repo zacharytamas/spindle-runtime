@@ -77,7 +77,7 @@ export const hostFor = Effect.fnUntraced(function* (definitions: Project, agent 
 
 type Host = Effect.Success<ReturnType<typeof hostFor>>
 
-export const sessionFile = Effect.fnUntraced(function* (host: Host) {
+export const sessionFile = Effect.fnUntraced(function* (host: Pick<Host, "directory">) {
   const fs = yield* FileSystem.FileSystem
   // Bun leaves the -wal and -shm files beside a closed database.
   const files = (yield* fs.readDirectory(host.directory)).filter((name) => name.endsWith(".sqlite"))
@@ -125,7 +125,7 @@ export const begin = Effect.fnUntraced(function* (host: Host) {
   return result.response.continuation
 })
 
-export const answerHistory = Effect.fnUntraced(function* (host: Host) {
+export const answerHistory = Effect.fnUntraced(function* (host: Pick<Host, "directory">) {
   const file = yield* sessionFile(host)
   if (!file) {
     throw new Error("Expected a session file")

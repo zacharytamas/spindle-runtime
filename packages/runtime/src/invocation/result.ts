@@ -13,7 +13,9 @@ const messages = {
 
 type Code = keyof typeof messages
 
-const failed = z.strictObject({
+export const maxMessageLength = 512
+
+export const failed = z.strictObject({
   ok: z.literal(false),
   code: z.custom<Code>((code) => typeof code === "string" && Object.hasOwn(messages, code)),
   message: z.string(),
@@ -33,4 +35,4 @@ export type InvocationResult = z.infer<typeof invocationResult>
 export const failure = (code: Code, message = messages[code]) => ({ ok: false as const, code, message })
 
 export const invalidConfig = (error: string | { readonly message: string }) =>
-  failure("invalid_config", sanitize(typeof error === "string" ? error : error.message).slice(0, 512))
+  failure("invalid_config", sanitize(typeof error === "string" ? error : error.message).slice(0, maxMessageLength))

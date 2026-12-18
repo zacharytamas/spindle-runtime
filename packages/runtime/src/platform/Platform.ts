@@ -28,6 +28,8 @@ export interface Platform {
   readonly serveMcp: typeof import("#runtime/platform/mcp.ts").runStdioServer
   readonly describeInWorker: typeof import("#runtime/platform/invocation-host.ts").runDescribeWorker
   readonly invokeInWorker: typeof import("#runtime/platform/invocation-host.ts").runInvokeWorker
+  readonly startInWorker: typeof import("#runtime/platform/invocation-host.ts").runStartWorker
+  readonly answerInWorker: typeof import("#runtime/platform/invocation-host.ts").runAnswerWorker
   readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
   // The holder record names the process that runs an execution, so that a person can find it.

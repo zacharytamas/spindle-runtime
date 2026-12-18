@@ -12,7 +12,9 @@ Start M7-11 and M3b-3 in parallel. Both can change what a person receives. Fix c
 
 ### Interactive invocations
 
-- **Interactive worker loss.** If [answerInteractive](../packages/runtime/src/invocation/answer.ts) can save neither the reply nor the worker's loss, the accepted round has no expiry. Other processes see `in_progress` until the original process records the loss on retry or exits. Test the isolated worker by blocking both SQLite writes, restoring writes after it exits, and retrying from a fresh process. Expect `outcome_unknown`, a fixed expiry, and no second delivery ([#212](https://github.com/zacharytamas/spindle-runtime/pull/212)).
+- **Host exit during a blocked turn.** If the host dies while a tool blocks synchronously, the [worker](../packages/runtime/src/platform/invocation-worker.ts) cannot run its IPC disconnect handler. On Node and Bun the child survived the deadline and retries returned `in_progress`. Test a process lifetime guard that works while the event loop is blocked. Kill the host after admission and verify the child exits and a retry reports `outcome_unknown` without repeating the tool.
+- **Reused worker PID.** [Answer recovery](../packages/runtime/src/invocation/answer.ts) checks a remote owner's PID. If another process inherits that number, the accepted round can stay `in_progress` without an expiry. Simulate reuse with an unrelated live process. Verify that recovery distinguishes it from the original worker, sets the loss expiry once and never resends the answers.
+- **Stale execution records.** Killing a worker during a tool leaves the thread marked `running` with its flow and holder in SQLite. The [round](../packages/runtime/src/store/invocation-rounds.ts) still prevents redelivery. Before adding online cleanup, test that it can distinguish a dead owner from a live turn and retire stale records without restarting work or discarding the round before expiry.
 
 ### Redaction
 

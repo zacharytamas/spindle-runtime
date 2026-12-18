@@ -165,12 +165,12 @@ export const openSessionStore = Effect.fnUntraced(function* (host: SessionHost, 
   }
   const { round, ...route } = locator.value
   const { store, fileIdentity } = route
-  const { project, agent } = yield* checkedBinding(host, route)
+  const { project, agent, tool } = yield* checkedBinding(host, route)
   const file = (yield* Path.Path).join(host.directory, `${store}.sqlite`)
   const stores = yield* connect(file, fileIdentity, key, project)
   const session = sessionOf(key, route, agent, stores)
   if (!(yield* session.rounds.matchesStore)) {
     return yield* refused("store_replaced")
   }
-  return { ...session, round }
+  return { ...session, round, tool }
 })
