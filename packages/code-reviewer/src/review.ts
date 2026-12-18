@@ -116,6 +116,23 @@ export interface Snapshot {
   readonly filtered: Readonly<Record<string, string>>
   // Files withheld because their name suggests credentials, sorted by path. Not reviewed.
   readonly withheld: readonly WithheldFile[]
+  // Changed files in `files` whose diff Git cannot show as text (binary), sorted. They need no coverage and are
+  // reported apart.
+  readonly unsupported: readonly string[]
+}
+
+// A file whose own diff was delivered only in part: how many pages it has and which were delivered, ascending.
+export interface PartialRead {
+  readonly path: string
+  readonly pages: number
+  readonly read: readonly number[]
+}
+
+// What read_diff delivered of the readable changes. Both lists are sorted by path and never share a path.
+export interface Coverage {
+  // Files whose whole diff was delivered, in one read or as every page of their own diff.
+  readonly complete: readonly string[]
+  readonly partial: readonly PartialRead[]
 }
 
 export interface Assessment {
@@ -127,7 +144,9 @@ export interface Assessment {
 
 export interface Review {
   readonly snapshot: Snapshot
-  readonly viewed: readonly string[]
+  // What read_diff delivered during the independent pass. Frozen once the assessment is recorded, so later reads
+  // cannot change the coverage the assessment rests on.
+  readonly coverage: Coverage
   readonly methodologies: readonly string[]
   // Absent until the independent pass is recorded. Never changed afterwards.
   readonly assessment?: Assessment
