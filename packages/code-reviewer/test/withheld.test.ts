@@ -1,4 +1,4 @@
-import { renameSync } from "node:fs"
+import { renameSync, rmSync } from "node:fs"
 import path from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { committed, repository, reviewer } from "#code-reviewer/test/fixture.ts"
@@ -185,6 +185,35 @@ test("withholds uncommitted working-copy credential files", async () => {
       status: "complete",
       verdict: "approve",
       reviewed: { files: 1, withheld: [".env", "secrets/id_rsa"].map((path) => ({ path, reason })) },
+    },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
+test("withholds a credential file under a path that changed from file to directory", async () => {
+  const repo = repository({}, { conf: "plain\n" })
+  rmSync(path.join(repo.root, "conf"))
+  repo.write("conf/.env", `TOKEN=${SECRET}\n`)
+  repo.write("conf/app.js", "export const conf = true\n")
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", "replace file with directory")
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    { name: "read_diff" },
+    { name: "read_diff", args: { path: "conf" } },
+    record,
+    approve,
+  ])
+  const final = await server.review({ commit: "HEAD" })
+  expect(result(server, 2)).toContain("+export const conf = true")
+  expect(result(server, 3)).toContain("-plain")
+  expect(result(server, 4)).toContain("Recorded 0 findings")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: {
+      status: "complete",
+      verdict: "approve",
+      reviewed: { withheld: [{ path: "conf/.env", reason }] },
     },
   })
   expectNoSecret(server, final)

@@ -44,11 +44,11 @@ Git's `safe.directory` setting is read only from user and system config, which t
 
 ### Files that look like credentials
 
-The reviewer withholds files whose names look like credentials, in every review target. It matches by file name, as a best effort: `.env` and its variants, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials` and `credentials.json`, SSH private keys such as `id_rsa` and `id_ed25519`, files ending in `.pem` or `.key`, and keystores ending in `.p12`, `.pfx`, `.jks` or `.keystore`. Templates such as `.env.example`, `.env.sample`, `.env.template` and `.env.defaults` stay readable. A rename or copy with a withheld name on either side withholds both names. A working-copy file removed or renamed on disk is recorded as a deletion, so a rename still withholds both names.
+The reviewer withholds files whose names look like credentials, in every review target. It matches by file name, as a best effort: `.env` and its variants, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials` and `credentials.json`, SSH private keys such as `id_rsa` and `id_ed25519`, files ending in `.pem` or `.key`, and keystores ending in `.p12`, `.pfx`, `.jks` or `.keystore`. Templates such as `.env.example`, `.env.sample`, `.env.template` and `.env.defaults` stay readable. A rename with a withheld name on either side withholds both names, including a file renamed on disk without `git mv`. The reviewer does not detect copies: a credential file copied to an ordinary name is read like any other file.
 
 Inspection, diffs, file reads and searches never show a withheld file's contents. Uncommitted working copies of such files are left out of the private snapshot, so they are not copied to disk. Their staged and committed versions stay in Git's own object store and are also withheld. An uncommitted withheld file also keeps the default review on the uncommitted changes. The final result lists withheld files in `reviewed.withheld`, each with a reason.
 
-This is not a secret scanner. A secret in an ordinarily named file is still read. Ignored files are never snapshotted anyway. Withheld file names remain visible, and line counts in `inspect_changes` cover the other files only. Withholding does not count as review coverage: a later change decides how coverage and the verdict treat it.
+This is not a secret scanner. A secret in an ordinarily named file, such as a copy of `.env`, is still read. Ignored files are never snapshotted anyway. Withheld file names remain visible, and line counts in `inspect_changes` cover the other files only. Withholding does not count as review coverage: a later change decides how coverage and the verdict treat it.
 
 ## Install with Spindle
 

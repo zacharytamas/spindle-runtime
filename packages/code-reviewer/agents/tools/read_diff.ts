@@ -42,7 +42,13 @@ const readDiff = defineTool({
         path === undefined
           ? snapshot.files.flatMap((file) => [file, renamedFrom(snapshot, file) ?? []].flat())
           : [path, ...(from === undefined ? [] : [from])]
-      const text = git.diff(repo, snapshot.base, snapshot.head, files)
+      const text = git.diff(
+        repo,
+        snapshot.base,
+        snapshot.head,
+        files,
+        snapshot.withheld.map((item) => item.path),
+      )
       if (text.length <= MAX_OUTPUT_CHARS) {
         await viewing(state, review, path === undefined ? review.snapshot.files : [path])
         body = text || "No differences."

@@ -22,14 +22,14 @@ export const credentialReason = (file: string): string | undefined => {
   return PUBLIC_ENV.test(name) ? undefined : RULES.find((rule) => rule.name.test(name))?.reason
 }
 
-// A file withheld from a review, with why. Both names of a withheld rename or copy are listed.
+// A file withheld from a review, with why. Both names of a withheld rename are listed.
 export interface WithheldFile {
   readonly path: string
   readonly reason: string
 }
 
-// Splits the changed files into those the reviewer reads and those it withholds. A rename or copy shows both versions
-// in one diff, so either name withholds both. `unread` names working-copy files the snapshot left out, which never
+// Splits the changed files into those the reviewer reads and those it withholds. A rename shows both versions in one
+// diff, so either name withholds both. `unread` names working-copy files the snapshot left out, which never
 // appear as changed. Independent of how the review target was chosen.
 export const withhold = <F extends { readonly path: string; readonly from?: string; readonly status: string }>(
   changed: readonly F[],

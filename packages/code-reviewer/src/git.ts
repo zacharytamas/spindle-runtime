@@ -649,8 +649,15 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
 const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
 
 // The diff of exactly these files. A path that was a file in one version and a directory in the other also names its
-// descendants, so those not requested are excluded. A gitlink is not a directory to Git, so the exclude spares it.
-export const diff = (repo: Repo, base: string, head: string, files: readonly string[]) =>
+// descendants, so those not requested and those withheld are excluded. A gitlink is not a directory to Git, so the
+// exclude spares it.
+export const diff = (
+  repo: Repo,
+  base: string,
+  head: string,
+  files: readonly string[],
+  withheld: readonly string[] = [],
+) =>
   git(repo, [
     "diff",
     ...DIFF_FLAGS,
@@ -661,6 +668,7 @@ export const diff = (repo: Repo, base: string, head: string, files: readonly str
     ...files
       .filter((file) => !files.some((other) => other.startsWith(`${file}/`)))
       .map((file) => `:(top,glob,exclude)${globEscape(file)}/**`),
+    ...withheld.map((file) => `:(top,literal,exclude)${file}`),
   ])
 
 // The repository-relative spelling Git uses for a file in a tree, so "./a" and "a//b" match the names the review
