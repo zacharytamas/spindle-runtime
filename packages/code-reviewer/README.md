@@ -25,7 +25,12 @@ Pass one of these targets. Each call reviews a fixed snapshot of the content. If
 | `{"target":"branch","base":"origin/main"}` | Everything since the merge base with `base`, including uncommitted work. `base` defaults to `origin/HEAD`. |
 | `{"target":"commit","commit":"abc123"}` | One commit against its first parent |
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. It never writes to the working tree, the index, refs or the repository's object store. Snapshot objects go to a private store under the system temporary directory.
+The reviewer reads files through Git, so it works on any language. It does not change the project. It never writes to the working tree, the index or its shared files, refs or the repository's object store, and it runs no hook or filter the repository configures. Snapshot objects go to a private store under the system temporary directory.
+
+Some content cannot be reviewed faithfully from a snapshot. The reviewer lists it in `reviewed.notReviewed` and says so in the review.
+
+- **Submodules with uncommitted edits.** The superproject records only the submodule's commit.
+- **Files that pass through a Git filter**, such as Git LFS. With the filters off, the working bytes are not what Git stores.
 
 ## Install with Spindle
 
@@ -98,6 +103,7 @@ A completed review returns an object like this.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists preliminary findings that the reviewer revised or withdrew, with the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`.
 - `reviewed.changedSinceReview` lists paths that changed after the snapshot.
+- `reviewed.notReviewed` lists submodules and filtered files the review could not cover.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability
