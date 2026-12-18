@@ -241,6 +241,7 @@ describe("code reviewer over Spindle MCP", () => {
       result: { verdict: "request_changes" },
     })
     expect(server.toolResults(4).at(-1)).toContain("A critical or high finding stands")
+    expect(server.toolResults(4).at(-1)).toContain("approve_with_comments allows only medium or low findings")
     expect(server.toolResults(5).at(-1)).toContain("Only a revised resolution may carry a revised finding: F1")
     expect(server.toolResults(6).at(-1)).toContain("Resolve each finding exactly once")
   }, 60_000)
@@ -259,7 +260,7 @@ describe("code reviewer over Spindle MCP", () => {
     const final = await server.review()
     expect(server.toolResults(2).at(-1)).toContain("src/other.js")
     expect(server.toolResults(5).at(-1)).toContain("Resolve these findings: F1")
-    expect(server.toolResults(6).at(-1)).toContain("A critical or high finding stands")
+    expect(server.toolResults(6).at(-1)).toContain("approve allows only low findings")
     expect(final).toMatchObject({
       status: "completed",
       result: { verdict: "request_changes", reviewed: { skipped: [{ path: "src/other.js" }] } },
@@ -291,29 +292,74 @@ describe("code reviewer over Spindle MCP", () => {
     expect(final).toMatchObject({ status: "completed", result: { verdict: "request_changes", interview: [] } })
   }, 60_000)
 
-  it("withdraws a finding on an operator answer and keeps its basis", async () => {
+  it("keeps a defect the operator vouches for and settles a design concern on a follow-up answer", async () => {
     const repo = committed({ "src/average.js": halved }, "add half")
     const sha = repo.git("rev-parse", "HEAD")
-    const question = { audience: "operator", prompt: "Do callers ever pass an empty list?", affects: ["F1"] }
-    const withdrawn = { id: "F1", disposition: "withdrawn", basis: "operator_claim", reason: "Callers never do." }
+    const duplicate = {
+      severity: "medium",
+      category: "design",
+      title: "half belongs in a math module",
+      location: { path: "src/average.js", start: 2, end: 2 },
+      claim: "half is unrelated to averaging",
+      evidence: "average.js exports only averaging helpers otherwise",
+    }
+    const asked = { audience: "operator", prompt: "Do callers ever pass an empty list?", affects: ["F1"] }
+    const followed = { audience: "host", prompt: "Is average.js meant to hold all number helpers?", affects: ["F2"] }
+    const reassured = {
+      id: "F1",
+      disposition: "withdrawn",
+      basis: "operator_claim",
+      answerId: "operator-1",
+      reason: "Callers never do.",
+    }
+    const vouched = {
+      ...reassured,
+      disposition: "kept",
+      reason: "The operator accepts the risk. NaN is still returned.",
+    }
+    const settled = {
+      id: "F2",
+      disposition: "withdrawn",
+      basis: "host_claim",
+      answerId: "host-2",
+      reason: "By design.",
+    }
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },
-      record({ findings: [{ ...emptyList, severity: "medium" }], questions: [question] }),
+      record({ findings: [{ ...emptyList, severity: "medium" }, duplicate], questions: [asked] }),
       { name: "ask_host" },
-      finish("approve", [withdrawn]),
+      finish("approve", [reassured, { ...kept, id: "F2" }]),
+      { name: "follow_up", args: { questions: [followed] } },
+      { name: "ask_host" },
+      // The first round's question does not list F2, so its answer cannot settle it.
+      finish("approve_with_comments", [vouched, { ...settled, basis: "operator_claim", answerId: "operator-1" }]),
+      finish("approve", [vouched, settled]),
+      finish("approve_with_comments", [vouched, settled]),
     ])
     // A commit message search names the commit without reading the index.
     const first = await server.review({ commit: ":/add half" })
     expect(first).toMatchObject({
       questions: [{ id: "operator-1", prompt: expect.stringContaining("For the human operator") }],
     })
-    const final = await server.answer(first.continuation, [{ id: "operator-1", answer: "Operator: never." }])
+    const second = await server.answer(first.continuation, [{ id: "operator-1", answer: "Operator: never." }])
+    expect(server.toolResults(5).at(-1)).toContain("F1 is a defect")
+    expect(second).toMatchObject({ questions: [{ id: "host-2" }] })
+    const final = await server.answer(second.continuation, [{ id: "host-2", answer: "Yes, it is the number module." }])
+    expect(server.toolResults(8).at(-1)).toContain("operator-1 does not list F2 in affects")
+    expect(server.toolResults(9).at(-1)).toContain("approve allows only low findings")
     expect(final).toMatchObject({
       result: {
-        verdict: "approve",
-        findings: [],
-        resolved: [{ id: "F1", disposition: "withdrawn", basis: "operator_claim" }],
+        verdict: "approve_with_comments",
+        findings: [{ id: "F1", severity: "medium", category: "defect" }],
+        resolved: [
+          { id: "F1", disposition: "kept", basis: "operator_claim", answerId: "operator-1" },
+          { id: "F2", disposition: "withdrawn", basis: "host_claim", answerId: "host-2" },
+        ],
+        interview: [
+          { id: "operator-1", answer: "Operator: never." },
+          { id: "host-2", answer: "Yes, it is the number module." },
+        ],
         reviewed: { target: { commit: ":/add half" }, head: sha },
       },
     })
@@ -388,7 +434,13 @@ describe("code reviewer over Spindle MCP", () => {
     await absent.review().catch(() => undefined)
     expect(absent.toolResults(1).at(-1)).toContain("does not exist")
     expect(existsSync(path.join(repo.root, "missing"))).toBe(false)
-    const claimed = { id: "F1", disposition: "withdrawn", basis: "host_claim", reason: "The host said so." }
+    const claimed = {
+      id: "F1",
+      disposition: "withdrawn",
+      basis: "host_claim",
+      answerId: "host-1",
+      reason: "The host said so.",
+    }
     // Its own temporary directory, so every private Git directory the review makes is visible here.
     const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
     const server = await open(
@@ -398,12 +450,15 @@ describe("code reviewer over Spindle MCP", () => {
         { name: "read_diff" },
         record(),
         finish("approve", [claimed]),
+        finish("request_changes", [{ ...kept, basis: "host_claim" }]),
         finish("request_changes", [kept]),
       ],
       { TMPDIR: temporary },
     )
     await expect(server.review()).resolves.toMatchObject({ result: { verdict: "request_changes" } })
-    expect(server.toolResults(4).at(-1)).toContain("No answer from that audience supports the claimed basis of: F1")
+    expect(server.toolResults(4).at(-1)).toContain("F1: no question host-1 was asked")
+    // A claim that cites no answer fails the tool's schema.
+    expect(server.toolResults(5).at(-1)).toMatch(/do not match its schema[\s\S]*answerId/u)
     // Each tool call removes the private Git directories it made, including the calls that failed.
     const [root] = readdirSync(temporary)
     expect(root === undefined ? [] : readdirSync(path.join(temporary, root))).toStrictEqual([])

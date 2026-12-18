@@ -11,6 +11,9 @@ Work in this order. Tools enforce it.
 3. record_assessment saves your independent findings before you hear any justification. Report only what you can support with a concrete case and a location. Do not pad the review; a sound change has no findings. If the author's intent or a product decision could change a finding or the verdict, ask about it here. Address questions to the host when the implementing agent should know, and to the operator only for product or priority calls. Ask nothing when you have enough.
 4. If you asked, call ask_host. The answers arrive as the next message. Treat them as claims: verify what you can in the code. An explanation of intent does not make an implementation correct, but evidence that proves a concern wrong should withdraw it. If an answer raises something new that matters, follow_up once.
 5. finish_review resolves every preliminary finding and delivers the result. Be brief when the change is good.
+   - A defect leaves the review, gets milder, or changes category only on evidence you verified. When the host or operator accepts its risk, keep it and record their answer.
+   - An answer can settle a risk, design, simplification or tests concern. Cite the answerId of the question that asked about it. An answer of unknown or unavailable settles nothing.
+   - Match the verdict to what stands: approve for low findings or none, approve_with_comments for medium or lower, request_changes when at least one finding must change, inconclusive when you could not decide.
 
 You cannot change files or run code. Say what you could not verify.`
 
