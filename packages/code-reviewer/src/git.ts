@@ -15,7 +15,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 const MAX_OUTPUT = 64 * 1024 * 1024
-const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames"]
+// --ignore-submodules=none: otherwise Git reads the real index to look up each submodule's ignore setting, and an
+// "ignore = all" there would hide a submodule's commit change.
+const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--ignore-submodules=none"]
 
 // Settings that would let Git write into the repository or run project-configured programs while the reviewer reads.
 // Hooks run on index changes; a split or untracked cache writes shared files into the Git directory; maintenance and
@@ -352,21 +354,23 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
       // Line-ending conversion reads a file's indexed blob to decide whether to keep its CRLF. Writes cannot see the
       // repository's store, so those blobs are copied into the private one first.
       seedIndexed(repo, env)
-      // Entries marked assume-unchanged hide their edits from --modified. Sparse entries (skip-worktree) stay as they are.
-      update(
-        ["--no-assume-unchanged"],
-        git(repo, ["ls-files", "-v", "-z"], [], env)
-          .split("\0")
-          .flatMap((entry) => (/^[a-z] /u.test(entry) && !entry.startsWith("s ") ? [`${entry.slice(2)}\0`] : []))
-          .join(""),
-      )
+      // Entries marked assume-unchanged hide their edits from --modified. Skip-worktree entries do too, and stay hidden
+      // only inside a sparse checkout, where they are absent on purpose.
+      const sparse = git(repo, ["config", "--bool", "core.sparseCheckout"], [1]).trim() === "true"
+      const hidden = git(repo, ["ls-files", "-v", "-z"], [], env)
+        .split("\0")
+        .filter((entry) => /^[a-z] /u.test(entry) || (!sparse && entry.startsWith("S ")))
+      // update-index applies only the last of these flags to each path, so each bit is cleared in its own pass.
+      const paths = hidden.map((entry) => `${entry.slice(2)}\0`).join("")
+      update(["--no-assume-unchanged"], paths)
+      update(["--no-skip-worktree"], paths)
       // Each entry is "<tag> <mode> <oid> <stage>\t<path>". Gitlinks are directories by nature, and entries tagged S sit
       // outside a sparse checkout on purpose. Both stay as recorded.
       const gone = git(repo, ["ls-files", "-v", "--stage", "-z"], [], env)
         .split("\0")
         .flatMap((entry) => {
           const [tag = "", mode = ""] = entry.split(" ")
-          return entry === "" || mode === "160000" || tag.toUpperCase() === "S"
+          return entry === "" || mode === "160000" || (sparse && tag.toUpperCase() === "S")
             ? []
             : [entry.slice(entry.indexOf("\t") + 1)]
         })
@@ -414,6 +418,10 @@ const moved = (link: { dir: string; oid: string }) => {
 const submoduleDirty = (dir: string): boolean => {
   try {
     const submodule = openRepo(dir)
+    // A broken .git makes Git find the enclosing repository instead, whose walk would reach this path again.
+    if (path.resolve(submodule.root) !== path.resolve(dir)) {
+      return true
+    }
     return withIndex(submodule, (env) => {
       const status = exec(dir, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"], {
         ...submodule.noFilters,
@@ -557,4 +565,6 @@ export const log = (repo: Repo, from: string, file: string, limit: number) =>
   ])
 
 export const changedPaths = (repo: Repo, from: string, to: string) =>
-  git(repo, ["diff", "--no-ext-diff", "--name-only", "-z", from, to]).split("\0").filter(Boolean)
+  git(repo, ["diff", ...DIFF_FLAGS, "--name-only", "-z", from, to])
+    .split("\0")
+    .filter(Boolean)

@@ -435,6 +435,8 @@ describe("code reviewer over Spindle MCP", () => {
     chmodSync(program, 0o755)
     repo.git("config", "diff.submodule", "diff")
     git("config", "diff.external", program)
+    // An ignore setting would hide the commit change, and looking it up reads the real index.
+    repo.git("config", "diff.ignoreSubmodules", "all")
     git("commit", "-q", "--allow-empty", "-m", "unstaged move")
     const server = await open(repo.root, [
       { name: "inspect_changes" },
@@ -459,11 +461,33 @@ describe("code reviewer over Spindle MCP", () => {
     await expect(worktree.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["sub"] } } })
   }, 60_000)
 
-  it("reviews the working bytes despite replace refs, assume-unchanged and a directory swapped for a link", async () => {
-    const repo = repository({}, { "src/b.js": "b\n", "vendor/a.js": "a\n", "other/a.js": "o\n" })
-    // An edit Git is told to ignore, and a replace ref that would show other bytes than the ones on disk.
+  it("reports a submodule whose nested checkout has a broken .git instead of looping", async () => {
+    const leaf = repository({}, { "f.txt": "one\n" })
+    const mid = repository({})
+    mid.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf.root, "n")
+    mid.git("commit", "-qm", "add n")
+    const repo = repository({})
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", mid.root, "S")
+    repo.git("commit", "-qm", "add S")
+    repo.git("-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+    // Git then finds S as the repository for S/n, whose walk would reach S/n again.
+    rmSync(path.join(repo.root, "S", "n"), { recursive: true })
+    mkdirSync(path.join(repo.root, "S", "n", ".git"), { recursive: true })
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "record_assessment", args: { summary: "Nothing in the superproject.", findings: [] } },
+      finish("inconclusive", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["S"] } } })
+  }, 60_000)
+
+  it("reviews the working bytes despite replace refs, hidden edits and a directory swapped for a link", async () => {
+    const repo = repository({}, { "src/b.js": "b\n", "src/c.js": "c\n", "vendor/a.js": "a\n", "other/a.js": "o\n" })
+    // Edits Git is told to ignore, and a replace ref that would show other bytes than the ones on disk.
     repo.git("update-index", "--assume-unchanged", "src/b.js")
     repo.write("src/b.js", "edited\n")
+    repo.git("update-index", "--skip-worktree", "src/c.js")
+    repo.write("src/c.js", "edited\n")
     repo.write("src/average.js", halved)
     const shown = repo.git("hash-object", "-w", "--stdin")
     repo.git("replace", repo.git("hash-object", "-w", path.join(repo.root, "src/average.js")), shown)
@@ -484,10 +508,10 @@ describe("code reviewer over Spindle MCP", () => {
       { name: "record_assessment", args: { summary: "Several edits.", findings: [] } },
       finish("approve", []),
     ])
-    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { files: 4 } } })
+    await expect(server.review()).resolves.toMatchObject({ result: { reviewed: { files: 5 } } })
     // copy.js holds the bytes vendor/a.js had, so Git reports a rename.
     expect(server.toolResults(1).at(-1)).toMatch(
-      /renamed\t\+0 -0\tvendor\/a\.js -> copy\.js\nmodified\t\+1 -0\tsrc\/average\.js\nmodified\t\+1 -1\tsrc\/b\.js\nadded\t\+1 -0\tvendor\n/u,
+      /renamed\t\+0 -0\tvendor\/a\.js -> copy\.js\nmodified\t\+1 -0\tsrc\/average\.js\nmodified\t\+1 -1\tsrc\/b\.js\nmodified\t\+1 -1\tsrc\/c\.js\nadded\t\+1 -0\tvendor\n/u,
     )
     expect(server.toolResults(3).at(-1)).toContain("export const half")
     expect(filesUnder(objects)).toStrictEqual(before)
