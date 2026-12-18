@@ -4,9 +4,9 @@ import type { Question } from "#code-reviewer/review.ts"
 import { load, save, success } from "#code-reviewer/workflow.ts"
 
 const LABEL = {
-  host: "For you, the implementing agent. Answer from your own work.",
+  host: "For you, the implementing agent. Answer from your own work. If you do not know, answer 'unknown:' and why.",
   operator:
-    "For the human operator. Ask them and relay their words, prefixed with 'Operator:'. If you cannot reach them, answer 'unavailable'. Do not answer for them.",
+    "For the human operator. Ask them and relay their words, prefixed with 'Operator:'. If you cannot reach them, answer 'unavailable'. If they do not know, answer 'Operator: unknown:' and why. Do not answer for them.",
 }
 
 // The stop tool takes nothing and cannot fail. Questions were validated when they were staged, so a premature call

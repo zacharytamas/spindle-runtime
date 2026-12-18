@@ -18,9 +18,12 @@ export type Conclusion = z.infer<typeof conclusion>
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 // The host's answers are repeated in the result for the operator. A long one is cut, not dropped.
 const MAX_ANSWER_CHARS = 4000
-// The host relays the operator's words after "Operator:", and answers "unavailable" when it cannot reach them. When a
-// word follows directly, the keyword starts a sentence: "Unknown keys are rejected" counts, "Unknown?" does not.
-const UNUSABLE = /^\s*(?:operator\s*:\s*)?(?:(?:unknown|unavailable)(?!\s+[\p{L}\p{N}])(?![\p{L}\p{N}_]).*)?$/isu
+// The host relays the operator's words after "Operator:", and answers "unavailable" when it cannot reach them, and
+// "unknown:" with a reason when nobody knows (ask_host tells it so). The keyword is a non-answer when it stands alone,
+// carries punctuation ("Unknown?", "unknown/unsure"), or is followed by a spaced dash or colon. Followed by a space and
+// anything else it opens a sentence ("Unknown `foo` keys are rejected"). Wording cannot tell "Unknown at this time"
+// from that, so the label's convention, not this pattern, is what makes a non-answer recognizable.
+const UNUSABLE = /^\s*(?:operator\s*:\s*)?(?:(?:unknown|unavailable)(?:\s*|[^\s\p{L}\p{N}_].*|\s+[-–—:].*))?$/isu
 
 // What each verdict allows to stand. Every finding counts, added ones included.
 const VERDICT_RULES: Record<Verdict, (findings: readonly Finding[]) => string | undefined> = {

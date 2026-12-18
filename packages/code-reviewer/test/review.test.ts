@@ -134,6 +134,8 @@ describe("code reviewer over Spindle MCP", () => {
       status: "needs_input",
       questions: [{ id: "host-1", prompt: expect.stringContaining("Must average accept an empty list?") }],
     })
+    // The host learns the form of a non-answer the reviewer can recognize.
+    expect(first).toMatchObject({ questions: [{ prompt: expect.stringContaining("answer 'unknown:' and why") }] })
     // The author commits again before answering.
     repo.write("src/average.js", "export const average = () => 0\n")
     repo.git("commit", "-qam", "rewrite")

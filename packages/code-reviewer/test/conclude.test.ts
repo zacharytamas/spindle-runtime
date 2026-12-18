@@ -282,6 +282,9 @@ describe("evidence-backed reconciliation", () => {
     "Unknown keys are rejected by the schema, so this is intended.",
     "Operator: unavailable features are hidden on purpose.",
     "Yes, unknown input is handled upstream.",
+    "Unknown `foo` keys are rejected by the parser.",
+    'Unavailable "legacy" flags are dropped on load.',
+    "Unknown [x] entries pass through unchanged.",
   ])("settles a concern on the answer %j even though it mentions unknown or unavailable", (answer) => {
     expect(settleOn(answer)).toMatchObject({ resolved: [{ id: "F2", answerId: "operator-1" }] })
   })

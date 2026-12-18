@@ -17,7 +17,7 @@ The tools enforce this order. The reviewer cannot ask a question before its asse
 The tools also check each resolution against the record.
 
 - A defect stays unless the reviewer verified evidence against it. An answer cannot withdraw it, lower its severity or move it to another category. If you accept a defect's risk, the reviewer keeps the finding and records your answer with it.
-- An answer can settle a risk, design, simplification or tests concern. The resolution must cite the answer's question id. That question must have gone to the right audience, listed the finding in `affects`, and received a usable answer. A blank answer, or one that is `unknown` or `unavailable` (with or without the `Operator:` prefix), settles nothing.
+- An answer can settle a risk, design, simplification or tests concern. The resolution must cite the answer's question id. That question must have gone to the right audience, listed the finding in `affects`, and received a usable answer. A blank answer, or one that is `unknown` or `unavailable` (with or without the `Operator:` prefix), settles nothing. The questions ask the host to answer `unknown:` with a reason when nobody knows, so the reviewer can recognize it.
 - The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings, `approve_with_comments` allows `medium` or lower, and `request_changes` needs at least one finding. `inconclusive` is always allowed.
 
 ## What it reviews
