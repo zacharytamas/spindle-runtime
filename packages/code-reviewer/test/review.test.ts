@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
@@ -37,6 +38,23 @@ const open = async (workspace: string, script: readonly Call[]) => {
   const server = await reviewer(workspace, script)
   servers.push(server)
   return server
+}
+
+// Every file under the Git directory with its content hash, to show that a review wrote nothing there.
+const gitDirectory = (root: string) => {
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name)
+      if (statSync(full).isDirectory()) {
+        walk(full)
+      } else {
+        files.push(`${path.relative(root, full)} ${createHash("sha256").update(readFileSync(full)).digest("hex")}`)
+      }
+    }
+  }
+  walk(path.join(root, ".git"))
+  return files.toSorted()
 }
 
 describe("code reviewer over Spindle MCP", () => {
@@ -85,6 +103,56 @@ describe("code reviewer over Spindle MCP", () => {
     // The review wrote nothing to the project: no index change, no new objects, no stray files.
     expect(repo.git("status", "--porcelain")).toBe("M src/average.js")
     expect(repo.git("count-objects")).toBe(objects)
+  }, 60_000)
+
+  it("runs no project hook or filter and writes nothing to a repository with a split index", async () => {
+    const repo = repository(
+      { "src/average.js": halved, "notes.dat": "new\n" },
+      { ".gitattributes": "*.dat filter=probe\n" },
+    )
+    const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
+    repo.git("config", "core.splitIndex", "true")
+    repo.git("config", "filter.probe.clean", `sh -c 'echo filter >> ${ran}; cat'`)
+    repo.git("add", "src/average.js")
+    repo.git("update-index", "--split-index")
+    mkdirSync(path.join(repo.root, ".git", "hooks"), { recursive: true })
+    const hook = path.join(repo.root, ".git", "hooks", "post-index-change")
+    writeFileSync(hook, `#!/bin/sh\necho hook >> ${ran}\n`)
+    chmodSync(hook, 0o755)
+    const before = gitDirectory(repo.root)
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half and notes.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review({ target: "branch", base: "main" })).resolves.toMatchObject({
+      status: "completed",
+      result: { verdict: "approve", reviewed: { files: 2 } },
+    })
+    expect(gitDirectory(repo.root)).toStrictEqual(before)
+    expect(() => statSync(ran)).toThrow("ENOENT")
+  }, 60_000)
+
+  it("refuses to approve over a blocking finding or to change one without revising it", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const softened = { ...kept, revised: { ...emptyList, severity: "low" } }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record(),
+      finish("approve_with_comments", [kept]),
+      finish("approve", [softened]),
+      finish("request_changes", [kept, kept]),
+      finish("request_changes", [kept]),
+    ])
+    await expect(server.review()).resolves.toMatchObject({
+      status: "completed",
+      result: { verdict: "request_changes" },
+    })
+    expect(server.toolResults(4).at(-1)).toContain("A critical or high finding stands")
+    expect(server.toolResults(5).at(-1)).toContain("Only a revised resolution may carry a revised finding: F1")
+    expect(server.toolResults(6).at(-1)).toContain("Resolve each finding exactly once")
   }, 60_000)
 
   it("refuses an assessment that skips a changed file, then a forgotten or contradictory finish", async () => {

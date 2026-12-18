@@ -25,7 +25,11 @@ import type {
   Snapshot,
 } from "#code-reviewer/review.ts"
 
-const MAX_DIFF_CHARS = 60_000
+const MAX_OUTPUT_CHARS = 60_000
+const ANSWER_PAGE = 50
+const MAX_DRIFT = 200
+// Spindle refuses a final result over 1 MiB, after the session has already stopped. Stay well below it.
+const MAX_RESULT_CHARS = 512 * 1024
 const MAX_READ_LINES = 400
 const MAX_SEARCH_LINES = 200
 
@@ -73,12 +77,12 @@ const open = (review: Review) => git.openRepo(review.snapshot.root)
 const resolveTarget = (repo: git.Repo, input: Snapshot["target"]) => {
   switch (input.target) {
     case "staged": {
-      const head = git.commit(repo, "HEAD")
-      return { base: head, head: git.snapshot(repo, false), history: head }
+      const head = git.revision(repo, "HEAD^{commit}")
+      return { base: head ?? repo.emptyTree, head: git.snapshot(repo, false), history: head ?? repo.emptyTree }
     }
     case "commit": {
       const head = git.commit(repo, input.commit ?? "HEAD")
-      return { base: git.revision(repo, `${head}^1`) ?? git.EMPTY_TREE, head, history: head }
+      return { base: git.revision(repo, `${head}^1`) ?? repo.emptyTree, head, history: head }
     }
     case "branch": {
       const base = git.mergeBase(repo, git.commit(repo, input.base ?? "origin/HEAD"), git.commit(repo, "HEAD"))
@@ -86,7 +90,7 @@ const resolveTarget = (repo: git.Repo, input: Snapshot["target"]) => {
     }
     default: {
       const head = git.revision(repo, "HEAD^{commit}")
-      return { base: head ?? git.EMPTY_TREE, head: git.snapshot(repo, true), history: head ?? git.EMPTY_TREE }
+      return { base: head ?? repo.emptyTree, head: git.snapshot(repo, true), history: head ?? repo.emptyTree }
     }
   }
 }
@@ -102,9 +106,14 @@ const ensureReview = async (state: ThreadState) => {
   const repo = git.openRepo(workspace)
   const target = { ...input, target: input.target ?? "worktree" }
   const { base, head, history } = resolveTarget(repo, target)
-  const files = git.changedFiles(repo, base, head).map((file) => file.path)
+  const changed = git.changedFiles(repo, base, head)
+  const files = changed.map((file) => file.path)
+  const renamed = Object.fromEntries(
+    changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
+  )
+  const outside = target.target === "commit" ? [] : git.dirtySubmodules(repo)
   const review: Review = {
-    snapshot: { target, root: repo.root, base, head, history, files },
+    snapshot: { target, root: repo.root, base, head, history, files, renamed, outside },
     viewed: [],
     methodologies: [],
     rounds: [],
@@ -126,7 +135,13 @@ const numbered = (text: string, start: number) =>
     .map((line, index) => `${start + index}\t${line}`)
     .join("\n")
 
-const lineCount = (text: string) => (text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length)
+// A file's lines, without the empty entry a final newline leaves. An empty file has none.
+const linesOf = (text: string) => (text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n"))
+
+const capped = (text: string, hint: string) =>
+  text.length <= MAX_OUTPUT_CHARS
+    ? text
+    : `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut at ${MAX_OUTPUT_CHARS} of ${text.length} characters. ${hint}]`
 
 const inspectChanges = defineTool({
   description:
@@ -144,8 +159,13 @@ const inspectChanges = defineTool({
     return [
       `Reviewing ${snapshot.target.target} (base ${snapshot.base.slice(0, 12)}, head ${snapshot.head.slice(0, 12)}).`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
+      snapshot.outside.length === 0
+        ? ""
+        : `These submodules have uncommitted edits that this review cannot see: ${snapshot.outside.join(", ")}`,
       `Methodologies you can load with load_methodology:\n${catalog.join("\n")}`,
-    ].join("\n\n")
+    ]
+      .filter(Boolean)
+      .join("\n\n")
   }),
 })
 
@@ -155,12 +175,14 @@ const readDiff = defineTool({
   args: z.object({ path: z.string().optional().describe("A changed file. Omit for the whole change.") }),
   execute: guarded(async (state, { path }) => {
     const { review, repo } = await ensureReview(state)
-    const text = git.diff(repo, review.snapshot.base, review.snapshot.head, path)
-    if (text.length <= MAX_DIFF_CHARS) {
+    const from = path === undefined ? undefined : review.snapshot.renamed[path]
+    const files = path === undefined ? [] : [path, ...(from === undefined ? [] : [from])]
+    const text = git.diff(repo, review.snapshot.base, review.snapshot.head, files)
+    if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."
     }
-    return `${text.slice(0, MAX_DIFF_CHARS)}\n[cut at ${MAX_DIFF_CHARS} of ${text.length} characters. Read one file at a time.]`
+    return capped(text, "Read one file at a time.")
   }),
 })
 
@@ -179,13 +201,18 @@ const readFile = defineTool({
     if (text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
     }
-    await viewing(state, review, [path])
-    const lines = text.split("\n")
-    const last = Math.min(end ?? start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, lines.length)
-    if (start > lines.length) {
-      throw new RefusedError(`${path} has ${lineCount(text)} lines.`)
+    const lines = linesOf(text)
+    if (lines.length === 0) {
+      await viewing(state, review, [path])
+      return `${path} (${version}) is empty.`
     }
-    return `${path} (${version}, lines ${start}-${last} of ${lineCount(text)})\n${numbered(lines.slice(start - 1, last).join("\n"), start)}`
+    if (start > lines.length) {
+      throw new RefusedError(`${path} has ${lines.length} lines.`)
+    }
+    await viewing(state, review, [path])
+    const last = Math.min(end ?? start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, lines.length)
+    const body = numbered(lines.slice(start - 1, last).join("\n"), start)
+    return capped(`${path} (${version}, lines ${start}-${last} of ${lines.length})\n${body}`, "Read fewer lines.")
   }),
 })
 
@@ -203,9 +230,11 @@ const search = defineTool({
       return "No matches."
     }
     const shown = hits.slice(0, MAX_SEARCH_LINES).join("\n")
-    return hits.length > MAX_SEARCH_LINES
-      ? `${shown}\n[${hits.length - MAX_SEARCH_LINES} more matches. Narrow the search.]`
-      : shown
+    const listed =
+      hits.length > MAX_SEARCH_LINES
+        ? `${shown}\n[${hits.length - MAX_SEARCH_LINES} more matches. Narrow the search.]`
+        : shown
+    return capped(listed, "Narrow the search.")
   }),
 })
 
@@ -242,7 +271,7 @@ const checkLocation = (repo: git.Repo, snapshot: Snapshot, location: Location) =
   }
   for (const tree of [snapshot.head, snapshot.base]) {
     const text = git.blob(repo, tree, location.path)
-    if (text !== undefined && location.end <= lineCount(text)) {
+    if (text !== undefined && location.end <= linesOf(text).length) {
       return undefined
     }
   }
@@ -359,18 +388,22 @@ const parseJson = (text: string): unknown => {
 }
 
 // The host's answers arrive as the latest user message. The tool reads them itself, so the model cannot misquote them.
+// The runtime delivers each answer batch as the newest user message, however much the reviewer did after it.
 const latestAnswers = async (state: ThreadState, round: Round) => {
-  const { messages } = await state.getMessages({ order: "desc", limit: 20 })
-  for (const message of messages) {
-    if (message.role !== "user" || message.content === null) {
-      continue
+  for (let offset = 0; ; offset += ANSWER_PAGE) {
+    const { messages, hasMore } = await state.getMessages({ order: "desc", limit: ANSWER_PAGE, offset })
+    const message = messages.find((item) => item.role === "user")
+    if (message) {
+      const parsed = answersSchema.safeParse(parseJson(message.content ?? ""))
+      const matches =
+        parsed.success &&
+        parsed.data.answers.every((item) => round.questions.some((question) => question.id === item.id))
+      return matches ? Object.fromEntries(parsed.data.answers.map((item) => [item.id, item.answer])) : undefined
     }
-    const parsed = answersSchema.safeParse(parseJson(message.content))
-    if (parsed.success && parsed.data.answers.every((item) => round.questions.some((q) => q.id === item.id))) {
-      return Object.fromEntries(parsed.data.answers.map((item) => [item.id, item.answer]))
+    if (!hasMore) {
+      return undefined
     }
   }
-  return undefined
 }
 
 const recordAnswers = async (state: ThreadState, review: Review) => {
@@ -445,8 +478,15 @@ const finishReview = defineTool({
     }
     checkFindings(repo, review.snapshot, concluded.findings)
     const drift = driftSince(repo, review.snapshot)
-    const reviewed = { ...concluded.reviewed, ...(drift.length ? { changedSinceReview: drift } : {}) }
-    await state.stopSession({ result: JSON.stringify({ ...concluded, reviewed }) })
+    const reviewed = {
+      ...concluded.reviewed,
+      ...(drift.length ? { changedSinceReview: drift.slice(0, MAX_DRIFT) } : {}),
+    }
+    const result = JSON.stringify({ ...concluded, reviewed })
+    if (result.length > MAX_RESULT_CHARS) {
+      throw new RefusedError(`The review is ${result.length} characters. Shorten it below ${MAX_RESULT_CHARS}.`)
+    }
+    await state.stopSession({ result })
     return "Delivered."
   }),
 })

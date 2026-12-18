@@ -105,6 +105,10 @@ export interface Snapshot {
   // The commit whose history explains the reviewed code.
   readonly history: string
   readonly files: readonly string[]
+  // Renamed files, from new path to old path.
+  readonly renamed: Readonly<Record<string, string>>
+  // Submodules with uncommitted edits, which the snapshot cannot hold.
+  readonly outside: readonly string[]
 }
 
 export interface Assessment {
@@ -130,7 +134,7 @@ export const resolution = z.strictObject({
     .enum(["evidence", "host_claim", "operator_claim"])
     .describe("evidence: you verified it in the code. A claim explains intent but does not prove correctness."),
   reason: nonblank,
-  revised: finding.optional().describe("The finding as it now stands. Required when disposition is revised."),
+  revised: finding.optional().describe("The finding as it now stands. Required with revised, refused otherwise."),
 })
 
 export const verdict = z.enum(["approve", "approve_with_comments", "request_changes", "inconclusive"])

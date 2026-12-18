@@ -4,10 +4,21 @@ import { copyFileSync, mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-// Git's empty tree, the base of a root commit.
-export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 const MAX_OUTPUT = 64 * 1024 * 1024
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames"]
+
+// Settings that would let Git write into the repository or run project-configured programs while the reviewer reads.
+// Hooks run on index changes; a split or untracked cache writes shared files into the Git directory; maintenance and
+// fsmonitor start other processes.
+const READ_ONLY = [
+  "core.hooksPath=/dev/null",
+  "core.fsmonitor=false",
+  "core.untrackedCache=false",
+  "core.splitIndex=false",
+  "gc.auto=0",
+  "maintenance.auto=false",
+  "index.threads=1",
+].flatMap((setting) => ["-c", setting])
 
 export class GitError extends Error {
   override name = "GitError"
@@ -20,6 +31,9 @@ export interface Repo {
   // A private object store outside the repository. Snapshot objects land here, so the project is never written.
   readonly snapshots: string
   readonly index: string
+  readonly emptyTree: string
+  // Disables every clean filter the repository configures, so `git add` runs no project program.
+  readonly noFilters: readonly string[]
 }
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed"
@@ -57,7 +71,7 @@ const baseEnv = () => ({
 
 const exec = (cwd: string, args: readonly string[], env: Record<string, string>, allowed: readonly number[] = []) => {
   try {
-    return execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
+    return execFileSync("git", [...READ_ONLY, ...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: MAX_OUTPUT,
@@ -73,14 +87,22 @@ const exec = (cwd: string, args: readonly string[], env: Record<string, string>,
   }
 }
 
+// Git reads alternates as a colon-separated list unless an entry is quoted.
+const quoted = (dir: string) => `"${dir.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+
 const storeEnv = (repo: Repo) => ({
   GIT_OBJECT_DIRECTORY: repo.snapshots,
-  GIT_ALTERNATE_OBJECT_DIRECTORIES: repo.objects,
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted(repo.objects),
 })
 
 // Every read uses the private store so it sees snapshot objects as well as the repository's own.
 const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = []) =>
   exec(repo.root, args, storeEnv(repo), allowed)
+
+// Paths the model names are literal: ":(top)x" or "*.ts" means that exact file.
+const literal = ["--literal-pathspecs"]
+
+const FILTER = /^filter\.(?<name>.+)\.(?:clean|process)$/u
 
 export const openRepo = (workspace: string): Repo => {
   const [root, objects, index] = exec(
@@ -93,12 +115,25 @@ export const openRepo = (workspace: string): Repo => {
   if (!root || !objects || !index) {
     throw new GitError("The workspace is not inside a Git work tree")
   }
-  // shortcut: snapshot objects live in the OS temp directory, so clearing it mid-interview loses the snapshot. Move them
-  // into an operator-owned state directory if that happens in practice.
+  const drivers = new Set(
+    exec(root, ["config", "--name-only", "--get-regexp", String.raw`^filter\..*\.(clean|process)$`], {}, [1])
+      .split("\n")
+      .flatMap((key) => FILTER.exec(key)?.groups?.name ?? []),
+  )
+  const noFilters = [...drivers].flatMap((name) =>
+    ["clean", "process", "required"].flatMap((key) => [
+      "-c",
+      `filter.${name}.${key}=${key === "required" ? "false" : ""}`,
+    ]),
+  )
+  // shortcut: snapshot objects live in the OS temporary directory, so clearing it mid-interview loses the snapshot.
+  // Move them into an operator-owned state directory if that happens in practice.
   const key = createHash("sha256").update(objects).digest("hex").slice(0, 16)
   const snapshots = path.join(tmpdir(), "spindle-code-reviewer", key, "objects")
   mkdirSync(snapshots, { recursive: true, mode: 0o700 })
-  return { root, objects, snapshots, index }
+  // Hashed in the repository, so it matches its object format (SHA-1 or SHA-256).
+  const emptyTree = exec(root, ["hash-object", "-t", "tree", "--stdin"], {}).trim()
+  return { root, objects, snapshots, index, emptyTree, noFilters }
 }
 
 // Undefined when the revision does not exist.
@@ -122,32 +157,39 @@ export const mergeBase = (repo: Repo, a: string, b: string) => {
 }
 
 // One content-addressed tree of the index, or of the whole working tree when `worktree` is set: tracked edits, staged
-// changes and untracked files that are not ignored. It works on a copy of the real index, which keeps the stat cache.
-// The real index, refs and object store stay untouched.
+// changes and untracked files that are not ignored. It works on a standalone copy of the real index, which keeps the
+// stat cache. The real index, its shared files, refs and the object store stay untouched, and no hook or filter runs.
 export const snapshot = (repo: Repo, worktree: boolean) => {
   const index = path.join(path.dirname(repo.snapshots), `index-${randomUUID()}`)
   const env = { ...storeEnv(repo), GIT_INDEX_FILE: index }
-  const write = () => {
+  try {
+    try {
+      copyFileSync(repo.index, index)
+    } catch {
+      // No index yet: start from HEAD, or from nothing before the first commit.
+      exec(repo.root, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env)
+    }
     if (worktree) {
-      exec(repo.root, ["add", "--all"], env)
+      exec(repo.root, [...repo.noFilters, "add", "--all"], env)
     }
     return exec(repo.root, ["write-tree"], env).trim()
-  }
-  try {
-    copyFileSync(repo.index, index)
-    return write()
-  } catch (error) {
-    // A missing index or one split across shared files: rebuild from HEAD. Staged-only snapshots need the real index.
-    if (!worktree) {
-      throw error instanceof GitError ? error : new GitError("Cannot read the index")
-    }
-    rmSync(index, { force: true })
-    exec(repo.root, revision(repo, "HEAD^{commit}") ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env)
-    return write()
   } finally {
     rmSync(index, { force: true })
   }
 }
+
+// Submodules whose own working tree has edits. A tree records only the submodule's commit, so a snapshot misses them.
+export const dirtySubmodules = (repo: Repo) =>
+  exec(repo.root, ["status", "--porcelain=v2", "-z", "--untracked-files=no", "--ignore-submodules=none"], {})
+    .split("\0")
+    .flatMap((entry) => {
+      const fields = entry.split(" ")
+      // An ordinary entry: "1 XY S<c><m><u> ...", where the submodule state's m or u marks working-tree edits.
+      const state = fields[2] ?? ""
+      return fields[0] === "1" && state.startsWith("S") && (state[2] === "M" || state[3] === "U")
+        ? [fields.slice(8).join(" ")]
+        : []
+    })
 
 const count = (value: string) => (value === "-" ? null : Number(value))
 
@@ -155,14 +197,17 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   const counts = new Map<string, { added: number | null; removed: number | null }>()
   const numstat = git(repo, ["diff", ...DIFF_FLAGS, "--numstat", "-z", base, head]).split("\0")
   for (let at = 0; at < numstat.length; at++) {
-    const [added = "", removed = "", file] = (numstat[at] ?? "").split("\t")
-    if (file === undefined) {
+    const record = numstat[at] ?? ""
+    const first = record.indexOf("\t")
+    const second = record.indexOf("\t", first + 1)
+    if (first === -1 || second === -1) {
       continue
     }
-    // A rename prints an empty name followed by the old and new paths.
+    // A file name may hold tabs. A rename prints an empty name followed by the old and new paths.
+    const file = record.slice(second + 1)
     const target = file === "" ? (numstat[at + 2] ?? "") : file
     at += file === "" ? 2 : 0
-    counts.set(target, { added: count(added), removed: count(removed) })
+    counts.set(target, { added: count(record.slice(0, first)), removed: count(record.slice(first + 1, second)) })
   }
   const files: ChangedFile[] = []
   const names = git(repo, ["diff", ...DIFF_FLAGS, "--name-status", "-z", base, head]).split("\0")
@@ -182,8 +227,8 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   return files
 }
 
-export const diff = (repo: Repo, base: string, head: string, file?: string) =>
-  git(repo, ["diff", ...DIFF_FLAGS, base, head, "--", ...(file === undefined ? [] : [file])])
+export const diff = (repo: Repo, base: string, head: string, files: readonly string[] = []) =>
+  git(repo, [...literal, "diff", ...DIFF_FLAGS, base, head, "--", ...files])
 
 // Undefined when the path is not a file in the tree.
 export const blob = (repo: Repo, tree: string, file: string) => {
@@ -194,14 +239,41 @@ export const blob = (repo: Repo, tree: string, file: string) => {
   return git(repo, ["cat-file", "blob", spec])
 }
 
+// Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
 export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
-  git(repo, ["grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths], [1])
+  git(
+    repo,
+    [
+      "--glob-pathspecs",
+      "grep",
+      "-n",
+      "-I",
+      "--no-color",
+      "-E",
+      "-e",
+      pattern,
+      tree,
+      "--",
+      ...paths.map((item) => (item.endsWith("/") ? `${item}**` : item)),
+    ],
+    [1],
+  )
     .split("\n")
     .filter(Boolean)
     .map((line) => line.slice(tree.length + 1))
 
 export const log = (repo: Repo, from: string, file: string, limit: number) =>
-  git(repo, ["log", "--no-color", "--date=short", "--format=%h %ad %an%n  %s", `-n${limit}`, from, "--", file])
+  git(repo, [
+    ...literal,
+    "log",
+    "--no-color",
+    "--date=short",
+    "--format=%h %ad %an%n  %s",
+    `-n${limit}`,
+    from,
+    "--",
+    file,
+  ])
 
 export const changedPaths = (repo: Repo, from: string, to: string) =>
   git(repo, ["diff", "--no-ext-diff", "--name-only", "-z", from, to]).split("\0").filter(Boolean)

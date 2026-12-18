@@ -15,6 +15,8 @@ export const conclusion = z.object({
 export type Conclusion = z.infer<typeof conclusion>
 
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
+// The host's answers are repeated in the result for the operator. A long one is cut, not dropped.
+const MAX_ANSWER_CHARS = 4000
 
 // Reconcile the preliminary findings with the final decisions. Returns the problems to fix as one message, or the
 // result. A finding the model forgets to resolve is refused rather than dropped or kept silently.
@@ -26,10 +28,13 @@ export const conclude = (review: Review, args: Conclusion) => {
   const unrevised = args.resolutions
     .filter((item) => item.disposition === "revised" && !item.revised)
     .map((item) => item.id)
+  const stray = args.resolutions.filter((item) => item.disposition !== "revised" && item.revised).map((item) => item.id)
   const problems = [
     unresolved.length > 0 ? `Resolve these findings: ${unresolved.join(", ")}` : "",
     unknown.length > 0 ? `Unknown finding ids: ${unknown.join(", ")}` : "",
     unrevised.length > 0 ? `Give the revised finding for: ${unrevised.join(", ")}` : "",
+    stray.length > 0 ? `Only a revised resolution may carry a revised finding: ${stray.join(", ")}` : "",
+    args.resolutions.length > decided.size ? "Resolve each finding exactly once." : "",
   ].filter(Boolean)
   if (problems.length > 0) {
     return problems.join("\n")
@@ -47,7 +52,7 @@ export const conclude = (review: Review, args: Conclusion) => {
     origin: "interview",
   }))
   const findings = [...kept, ...added].toSorted((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
-  if (args.verdict === "approve" && findings.some((item) => BLOCKING.has(item.severity))) {
+  if (args.verdict.startsWith("approve") && findings.some((item) => BLOCKING.has(item.severity))) {
     return "A critical or high finding stands. Use request_changes, or withdraw it on verified evidence."
   }
   const { snapshot, assessment } = review
@@ -71,7 +76,7 @@ export const conclude = (review: Review, args: Conclusion) => {
         id: item.id,
         audience: item.audience,
         question: item.prompt,
-        answer: round.answers?.[item.id] ?? null,
+        answer: round.answers?.[item.id]?.slice(0, MAX_ANSWER_CHARS) ?? null,
       })),
     ),
     reviewed: {
@@ -81,6 +86,7 @@ export const conclude = (review: Review, args: Conclusion) => {
       files: snapshot.files.length,
       skipped: assessment?.skipped ?? [],
       methodologies: review.methodologies,
+      ...(snapshot.outside.length > 0 ? { notReviewed: snapshot.outside } : {}),
     },
   }
 }
