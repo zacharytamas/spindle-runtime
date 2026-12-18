@@ -66,7 +66,7 @@ export const committed = (files: Record<string, string>, message = "change") => 
   return repo
 }
 
-export const settings = (fields: Record<string, unknown>) =>
+export const agentsToml = (fields: Record<string, unknown>) =>
   `[agents."${CONFIG_ID}"]\n${Object.entries(fields)
     .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
     .join("\n")}\n`

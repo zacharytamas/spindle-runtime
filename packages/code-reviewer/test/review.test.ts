@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { age, committed, filesUnder, realTree, repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
+import { age, committed, filesUnder, realTree, repository, reviewer, agentsToml } from "#code-reviewer/test/fixture.ts"
 import type { Call } from "#code-reviewer/test/fixture.ts"
 
 const halved =
@@ -229,7 +229,7 @@ describe("code reviewer over Spindle MCP", () => {
 
   it("rejects invented locations, and questions when the repository turns the interview off", async () => {
     const repo = committed({ "src/average.js": halved })
-    writeFileSync(path.join(repo.root, "agents.toml"), settings({ interview: false }))
+    writeFileSync(path.join(repo.root, "agents.toml"), agentsToml({ interview: false }))
     const invented = { ...emptyList, location: { path: "src/average.js", start: 40, end: 41 } }
     const question = { audience: "operator", prompt: "Is NaN acceptable?", affects: ["F1"] }
     const server = await open(repo.root, [
