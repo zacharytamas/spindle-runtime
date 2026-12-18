@@ -423,6 +423,8 @@ export interface Snapshotted {
   readonly excluded: Readonly<Record<string, string>>
   // Working-copy files left out because their names look like credentials.
   readonly withheld: readonly string[]
+  // Ordinary paths renamed on disk into a withheld name, source -> destination.
+  readonly renamedInto: Readonly<Record<string, string>>
 }
 
 // Copies two kinds of indexed blob from the real store into the snapshot's own: those no commit holds, which a later
@@ -430,7 +432,13 @@ export interface Snapshotted {
 // which Git reads for `text=auto` to keep CRLF in a file staged with it. Both are only the change, not the repository;
 // committed blobs stay readable through alternates. A pack is written, so no real object's time is refreshed. Objects
 // the real store lacks (a partial clone) are skipped.
-const seedChanged = (repo: Repo, store: string, config: readonly string[], head: string | undefined) => {
+const seedChanged = (
+  repo: Repo,
+  store: string,
+  config: readonly string[],
+  head: string | undefined,
+  skip: ReadonlySet<string>,
+) => {
   const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
   const modified = new Set(
     exec(repo.root, [...config, "ls-files", "-m", "-z"], env)
@@ -454,6 +462,7 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
       tab > 0 &&
       mode !== "160000" &&
       oid &&
+      !skip.has(file) &&
       credentialReason(file) === undefined &&
       (!committed.has(oid) || modified.has(file))
     ) {
@@ -480,6 +489,67 @@ const entryAt = (file: string) => {
   } catch {
     return undefined
   }
+}
+
+// A source renamed on disk into a withheld name is staged as a bare deletion, so Git cannot pair the two names in
+// the snapshot. Against a scratch copy of the index from before `add -A`, an intent-to-add entry for the untracked
+// destination lets `git diff -M` recognize the rename without storing its content. Returns source -> destination.
+const renamesInto = (
+  repo: Repo,
+  store: string,
+  config: readonly string[],
+  env: Record<string, string>,
+  withheld: readonly string[],
+): Readonly<Record<string, string>> => {
+  const renamedInto: Record<string, string> = Object.create(null)
+  if (withheld.length === 0) {
+    return renamedInto
+  }
+  const scratch = path.join(store, "index.renames")
+  const alternates = path.join(store, "objects", "info", "alternates")
+  copyIfPresent(path.join(store, "index"), scratch)
+  try {
+    const scoped = { ...env, GIT_INDEX_FILE: scratch }
+    const tracked = new Set(
+      exec(repo.root, [...literal, "ls-files", "-z", "--", ...withheld], scoped)
+        .split("\0")
+        .filter(Boolean),
+    )
+    // A tracked withheld path is already in the index and may have no blob in this store.
+    const untracked = withheld.filter((file) => !tracked.has(file))
+    if (untracked.length === 0) {
+      return renamedInto
+    }
+    exec(
+      repo.root,
+      [...config, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      scoped,
+      [],
+      `${untracked.map((file) => `:(literal,top)${file}`).join("\0")}\0`,
+    )
+    // The deleted source blob lives in the repository's own objects; the alternate lets diff read it without copying
+    // it into this store.
+    writeFileSync(alternates, alternate(repo.paths.objects))
+    const excludes = tracked.size === 0 ? [] : ["--", ...[...tracked].map((file) => `:(top,literal,exclude)${file}`)]
+    const statuses = exec(
+      repo.root,
+      [...config, "diff", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z", ...excludes],
+      scoped,
+    ).split("\0")
+    const destinations = new Set(untracked)
+    for (let at = 0; at < statuses.length - 1;) {
+      const status = statuses[at]?.[0]
+      const [from = "", to = ""] = statuses.slice(at + 1, at + 3)
+      if (status === "R" && destinations.has(to)) {
+        renamedInto[from] = to
+      }
+      at += status === "R" || status === "C" ? 3 : 2
+    }
+  } finally {
+    rmSync(alternates, { force: true })
+    rmSync(scratch, { force: true })
+  }
+  return renamedInto
 }
 
 // The tree `git add -A` (uncommitted) or `git write-tree` (staged) would record, without touching the repository. It
@@ -513,7 +583,6 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
     copyIfPresent(repo.paths[name], path.join(store, name))
   }
   const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
-  seedChanged(repo, store, config, headCommit(repo))
   // No prototype, so a file named "__proto__" is an entry like any other.
   const excluded: Record<string, string> = Object.create(null)
   const candidates =
@@ -527,6 +596,9 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   const withheld = candidates
     .filter((file) => credentialReason(file) !== undefined && entryAt(path.join(repo.root, file)) !== undefined)
     .toSorted()
+  const renamedInto = kind === "uncommitted" ? renamesInto(repo, store, config, env, withheld) : Object.create(null)
+  // A rename source is deleted from the snapshot, so add -A never reads its blob and the secret stays out of the store.
+  seedChanged(repo, store, config, headCommit(repo), new Set(Object.keys(renamedInto)))
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
@@ -560,7 +632,7 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   const tree = exec(repo.root, [...config, "write-tree", "--missing-ok"], env).trim()
   // The index copy holds the user's file metadata and is not needed to read the snapshot.
   rmSync(path.join(store, "index"), { force: true })
-  return { tree, store, excluded, withheld }
+  return { tree, store, excluded, withheld, renamedInto }
 }
 
 // A snapshot is removed with the tool call's other private directories unless the review keeps it.
@@ -668,7 +740,11 @@ export const diff = (
     ...files
       .filter((file) => !files.some((other) => other.startsWith(`${file}/`)))
       .map((file) => `:(top,glob,exclude)${globEscape(file)}/**`),
-    ...withheld.map((file) => `:(top,literal,exclude)${file}`),
+    // Only beneath a requested path: a withheld file can show only there, and its exclude would also hide any
+    // readable descendants it has as a directory in the other version.
+    ...withheld
+      .filter((file) => files.some((other) => file.startsWith(`${other}/`)))
+      .map((file) => `:(top,literal,exclude)${file}`),
   ])
 
 // The repository-relative spelling Git uses for a file in a tree, so "./a" and "a//b" match the names the review

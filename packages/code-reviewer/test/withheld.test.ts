@@ -103,6 +103,40 @@ test("withholds both names of a committed rename", async () => {
   expectNoSecret(server, final)
 }, 60_000)
 
+test("withholds an ordinary file renamed on disk to a credential name", async () => {
+  const repo = repository({}, { "config.txt": `TOKEN=${SECRET}\nmore\nlines\n` })
+  renameSync(path.join(repo.root, "config.txt"), path.join(repo.root, "credentials.json"))
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    { name: "read_diff" },
+    { name: "read_diff", args: { path: "config.txt" } },
+    { name: "read_file", args: { path: "config.txt", version: "base" } },
+    { name: "search_code", args: { pattern: SECRET } },
+    record,
+    approve,
+  ])
+  const final = await server.review()
+  const inspect = result(server, 1)
+  expect(inspect).toMatch(/^Withheld:/mu)
+  expect(inspect).toContain("\nconfig.txt\t")
+  expect(inspect).toContain("\ncredentials.json\t")
+  expect(rowPaths(inspect)).toStrictEqual([])
+  expect(result(server, 2)).not.toContain(SECRET)
+  expect(result(server, 3)).toContain("[withheld: config.txt")
+  expect(result(server, 4)).toContain("[withheld: config.txt")
+  expect(result(server, 5)).not.toContain(SECRET)
+  expect(result(server, 6)).toContain("Recorded 0 findings")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: {
+      status: "complete",
+      verdict: "approve",
+      reviewed: { files: 0, withheld: ["config.txt", "credentials.json"].map((path) => ({ path, reason })) },
+    },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
 test("withholds both names of an uncommitted working-copy rename", async () => {
   const repo = repository({}, { ".env": `TOKEN=${SECRET}\n` })
   renameSync(path.join(repo.root, ".env"), path.join(repo.root, ".env.example"))
@@ -215,6 +249,22 @@ test("withholds a credential file under a path that changed from file to directo
       verdict: "approve",
       reviewed: { withheld: [{ path: "conf/.env", reason }] },
     },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
+test("shows readable files under a withheld name that became a directory", async () => {
+  const repo = repository({}, { "keys.pem": `${SECRET}\n` })
+  rmSync(path.join(repo.root, "keys.pem"))
+  repo.write("keys.pem/notes.md", "readable notes\n")
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", "replace key with notes")
+  const server = await open(repo.root, [{ name: "inspect_changes" }, { name: "read_diff" }, record, approve])
+  const final = await server.review({ commit: "HEAD" })
+  expect(result(server, 2)).toContain("+readable notes")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: { reviewed: { files: 1, withheld: [{ path: "keys.pem", reason }] } },
   })
   expectNoSecret(server, final)
 }, 60_000)

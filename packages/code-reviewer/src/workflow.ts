@@ -172,7 +172,7 @@ export const ensureReview = async (state: ThreadState) => {
   const { workspace, input } = settings(state)
   const { target, repo, base, head, taken, since } = pick(git.openRepo(workspace), workspace, input)
   const changed = git.changedFiles(repo, base, head)
-  const { files: readable, withheld } = withhold(changed, taken?.withheld ?? [])
+  const { files: readable, withheld } = withhold(changed, taken?.withheld ?? [], taken?.renamedInto ?? {})
   const review: Review = {
     snapshot: {
       target,
