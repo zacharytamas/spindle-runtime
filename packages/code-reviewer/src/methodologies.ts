@@ -12,8 +12,9 @@ export interface Methodology {
   readonly body: string
 }
 
-const parse = (text: string): Methodology => {
-  const match = FRONTMATTER.exec(text)
+// A Windows checkout with core.autocrlf stores the bundled files with CRLF.
+export const parse = (text: string): Methodology => {
+  const match = FRONTMATTER.exec(text.replaceAll("\r\n", "\n"))
   const fields: Record<string, string> = {}
   for (const field of match?.groups?.yaml?.matchAll(FIELD) ?? []) {
     const { key = "", value = "" } = field.groups ?? {}

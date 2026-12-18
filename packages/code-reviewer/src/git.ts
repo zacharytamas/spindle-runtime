@@ -133,7 +133,9 @@ const privateRoot = (avoid: readonly string[]) => {
     throw new GitError(`The temporary directory ${tmpdir()} does not exist. Create it or point TMPDIR elsewhere.`)
   }
   const temporary = realpathSync(tmpdir())
-  if (avoid.some((dir) => inside(temporary, realpathSync(dir)))) {
+  // A later turn reopens from the Git directory, so the work tree may be gone by then. A path that no longer exists
+  // cannot hold the temporary directory.
+  if (avoid.some((dir) => existsSync(dir) && inside(temporary, realpathSync(dir)))) {
     throw new GitError(
       `The temporary directory ${temporary} is inside the reviewed repository. Point TMPDIR elsewhere.`,
     )
