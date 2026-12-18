@@ -288,6 +288,8 @@ export const treeOf = (repo: Repo, commit: string) => git(repo, ["rev-parse", `$
 // Reading a value runs nothing. Each one is passed to the snapshot explicitly, since it reads no configuration itself.
 const SNAPSHOT_SETTINGS = new Set([
   "core.filemode",
+  "core.trustctime",
+  "core.checkstat",
   "core.autocrlf",
   "core.safecrlf",
   "core.eol",

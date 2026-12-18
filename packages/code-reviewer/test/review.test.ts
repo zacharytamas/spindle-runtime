@@ -618,6 +618,12 @@ describe("code reviewer over Spindle MCP", () => {
 
   it("does not renormalize an unchanged file from the second before the index write", async () => {
     const repo = repository({}, { a: "a\r\n" })
+    // Some Git builds compare only whole seconds. Cross that boundary before changing just ctime.
+    repo.git("config", "core.trustctime", "false")
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1010 - (Date.now() % 1000))
+    })
+    chmodSync(path.join(repo.root, "a"), 0o600)
     const second = Math.floor(statSync(path.join(repo.root, "a")).mtimeMs / 1000) + 1
     utimesSync(path.join(repo.root, ".git/index"), second, second)
     repo.write(".gitattributes", "a text\n")
