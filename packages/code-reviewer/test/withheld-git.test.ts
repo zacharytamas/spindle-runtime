@@ -68,6 +68,20 @@ test("withholds a nested key file", () => {
   expect(blob(reopenRepo(opened.root, opened.repoDir, shot.store), shot.tree, "config/server.pem")).toBeUndefined()
 })
 
+test("snapshots a readable directory that replaced a credential file, withholding its own credential files", () => {
+  const repo = repository({}, { "keys.pem": "TOKEN=s3cret\n" })
+  unlinkSync(path.join(repo.root, "keys.pem"))
+  repo.write("keys.pem/notes.md", "readable notes\n")
+  repo.write("keys.pem/.env", "TOKEN=inner-secret\n")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual(["keys.pem/.env"])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  expect(blob(reopened, shot.tree, "keys.pem/notes.md")).toBe("readable notes\n")
+  expect(blob(reopened, shot.tree, "keys.pem/.env")).toBeUndefined()
+  expect(storeObjects(shot.store)).not.toContain("inner-secret")
+})
+
 test("records a working-copy rename of a credential file and leaves the snapshot to rename detection", () => {
   const repo = repository({}, { ".env": "TOKEN=s3cret\n" })
   renameSync(path.join(repo.root, ".env"), path.join(repo.root, ".env.example"))

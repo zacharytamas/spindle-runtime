@@ -591,10 +591,14 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
           .split("\0")
           .filter(Boolean)
       : []
-  // A deleted sensitive path holds no working-copy bytes, so `git add -A` records its deletion. Rename detection then
-  // pairs it, and withhold() withholds both names.
+  // Only a file or symlink holds sensitive bytes. A deleted one is recorded as a deletion, which rename detection then
+  // pairs so withhold() withholds both names. A directory that replaced one is added, and its own credential-named
+  // files are candidates in their own right.
   const withheld = candidates
-    .filter((file) => credentialReason(file) !== undefined && entryAt(path.join(repo.root, file)) !== undefined)
+    .filter((file) => {
+      const entry = entryAt(path.join(repo.root, file))
+      return credentialReason(file) !== undefined && entry !== undefined && !entry.isDirectory()
+    })
     .toSorted()
   const renamedInto = kind === "uncommitted" ? renamesInto(repo, store, config, env, withheld) : Object.create(null)
   // A rename source is deleted from the snapshot, so add -A never reads its blob and the secret stays out of the store.
