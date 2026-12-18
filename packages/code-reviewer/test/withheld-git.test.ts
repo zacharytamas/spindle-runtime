@@ -203,6 +203,26 @@ test("records deletions beneath a directory that a credential file replaced", ()
   expect(storeObjects(shot.store)).not.toContain("s3cret")
 })
 
+test("refuses a snapshot whose replaced directory held a name that is not valid UTF-8", () => {
+  const repo = repository({})
+  repo.write("odd.txt", "odd\n")
+  const oid = repo.git("hash-object", "-w", "odd.txt")
+  rmSync(path.join(repo.root, "odd.txt"))
+  const entry = Buffer.concat([Buffer.from(`100644 blob ${oid}\tcredentials.json/b`), Buffer.from([0xff, 0x00])])
+  execFileSync("git", ["update-index", "-z", "--index-info"], {
+    cwd: repo.root,
+    input: entry,
+    env: { PATH: process.env.PATH, HOME: repo.root, GIT_CONFIG_NOSYSTEM: "1" },
+  })
+  repo.git("commit", "-qm", "odd name")
+  repo.write("credentials.json", `{"token":"s3cret"}\n`)
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  const base = treeOf(opened, resolveCommit(opened, "HEAD"))
+  expect(() => changedFiles(reopened, base, shot.tree)).toThrow(/not valid UTF-8/u)
+})
+
 test("reports a staged credential file as withheld in a staged snapshot", () => {
   const repo = repository({ ".env": "TOKEN=s3cret\n" })
   repo.git("add", ".env")
