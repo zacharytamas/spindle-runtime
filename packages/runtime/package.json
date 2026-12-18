@@ -7,7 +7,7 @@
   "homepage": "https://github.com/zacharytamas/spindle-runtime#readme",
   "bugs": "https://github.com/zacharytamas/spindle-runtime/issues",
   "keywords": [
-    "standard-agents",
+    "standardagents",
     "agent-runtime",
     "cli",
     "sqlite",
