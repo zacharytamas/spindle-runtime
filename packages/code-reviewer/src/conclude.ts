@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { approvalGap, report } from "#code-reviewer/coverage.ts"
+import { approvalGap } from "#code-reviewer/coverage.ts"
+import { interviewOf, reviewedOf } from "#code-reviewer/result.ts"
 import { finding, resolution, verdict } from "#code-reviewer/review.ts"
 import type { Finding, Question, Resolution, Review, Severity, Verdict } from "#code-reviewer/review.ts"
 
@@ -17,8 +18,6 @@ export type Conclusion = z.infer<typeof conclusion>
 
 // Lower is worse.
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
-// The host's answers are repeated in the result for the operator. A long one is cut, not dropped.
-const MAX_ANSWER_CHARS = 4000
 // The host relays the operator's words after "Operator:", and answers "unavailable" when it cannot reach them, and
 // "unknown:" with a reason when nobody knows (ask_host tells it so). The keyword is a non-answer when it stands alone,
 // carries punctuation ("Unknown?", "unknown/unsure"), or is followed by a spaced dash or colon. Followed by a space and
@@ -141,7 +140,7 @@ export const conclude = (review: Review, args: Conclusion) => {
   if (mismatch) {
     return mismatch
   }
-  const { snapshot, assessment } = review
+  const { assessment } = review
   return {
     status: "complete" as const,
     verdict: args.verdict,
@@ -159,34 +158,7 @@ export const conclude = (review: Review, args: Conclusion) => {
         reason: item.reason,
       })),
     uncertainties: args.uncertainties ?? assessment?.unverified ?? [],
-    interview: review.rounds.flatMap((round) =>
-      round.questions.map((item) => ({
-        id: item.id,
-        audience: item.audience,
-        question: item.prompt,
-        answer: round.answers?.[item.id]?.slice(0, MAX_ANSWER_CHARS) ?? null,
-      })),
-    ),
-    reviewed: {
-      target: snapshot.target,
-      base: snapshot.base,
-      head: snapshot.head,
-      files: snapshot.files.length,
-      // Files a filter driver rewrites were never in the reviewed tree, so the caller learns about them here even when
-      // the reviewer did not mention them.
-      skipped: [
-        ...(assessment?.skipped ?? []),
-        ...Object.keys(snapshot.filtered)
-          .toSorted()
-          .filter((file) => !assessment?.skipped.some((item) => item.path === file))
-          .map((file) => ({
-            path: file,
-            reason:
-              "A filter driver may rewrite it. The reviewer cannot verify its working copy without running the filter.",
-          })),
-      ],
-      methodologies: review.methodologies,
-      coverage: report(snapshot, review.coverage),
-    },
+    interview: interviewOf(review),
+    reviewed: reviewedOf(review),
   }
 }

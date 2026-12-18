@@ -11,6 +11,7 @@ Work in this order. Tools enforce it.
 3. Call record_assessment to save your independent findings before you hear any justification. Use the Questions section to decide what to ask, and put those questions in this call. Do not pad the review.
 4. If you asked, call ask_host. The answers arrive as the next message. Treat them as claims: verify what you can in the code. An explanation of intent does not make an implementation correct, but evidence that proves a concern wrong should withdraw it. If an answer raises something new that matters, follow_up while the repository allows more rounds.
 5. finish_review resolves every preliminary finding and delivers the result. Be brief when the change is good.
+   - If the review cannot finish once you run again (the answers cannot be read or are unusable for the review, the target cannot be read, the snapshot is gone), call stop_review with the reason. It keeps the work so far as preliminary. A review whose host never answers is abandoned. Its snapshot expires after a week.
    - A defect leaves the review, gets milder, or changes category only on evidence you verified. When the host or operator accepts its risk, keep it and record their answer.
    - An answer can settle a risk, design, simplification or tests concern. Cite the answerId of the question that asked about it. An answer of unknown or unavailable settles nothing.
    - Match the verdict to what stands: approve for low findings or none, approve_with_comments for medium or lower, request_changes when at least one finding must change, inconclusive when you could not decide. approve and approve_with_comments require every readable change read in full before record_assessment. Otherwise use request_changes with a supported finding or inconclusive.
@@ -53,6 +54,7 @@ export default definePrompt({
     "ask_host",
     "follow_up",
     "finish_review",
+    "stop_review",
   ],
   toolChoice: "required",
   includeChat: true,
