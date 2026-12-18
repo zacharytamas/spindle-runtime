@@ -17,6 +17,7 @@
   },
   "imports": {
     "#code-reviewer/test/*.ts": "./test/*.ts",
+    "#code-reviewer/agents/*.ts": "./agents/*.ts",
     "#code-reviewer/*.ts": "./src/*.ts"
   },
   "dependencies": {

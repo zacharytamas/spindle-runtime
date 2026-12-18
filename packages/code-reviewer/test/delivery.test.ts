@@ -1,0 +1,182 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import type { ThreadState } from "@standardagents/spec"
+import { expect, test } from "vitest"
+import askHost from "#code-reviewer/agents/tools/ask_host.ts"
+import { changedSince, deliver, endIncomplete, MAX_RESULT_BYTES } from "#code-reviewer/delivery.ts"
+import * as git from "#code-reviewer/git.ts"
+import type { Finding, Review } from "#code-reviewer/review.ts"
+import { STATE_KEY } from "#code-reviewer/review.ts"
+import { repository } from "#code-reviewer/test/fixture.ts"
+
+interface Stopped {
+  readonly result?: string
+}
+
+const temporary = () => mkdtempSync(path.join(tmpdir(), "reviewer-delivery-"))
+
+const fakeState = (stop: (options: Stopped) => Promise<void> = async () => undefined) => {
+  const values = new Map<string, unknown>()
+  const stopped: Stopped[] = []
+  const state = {
+    getValue: async (key: string) => values.get(key),
+    setValue: async (key: string, value: unknown) => {
+      values.set(key, value)
+    },
+    getMessages: async () => ({ messages: [], hasMore: false }),
+    stopSession: async (options: Stopped = {}) => {
+      stopped.push(options)
+      await stop(options)
+    },
+  }
+  return { state: state as unknown as ThreadState, stopped }
+}
+
+const reviewAt = (store: string): Review => ({
+  snapshot: {
+    target: { kind: "commit", commit: "HEAD" },
+    root: "/repo",
+    repoDir: "/repo/.git",
+    base: "base",
+    head: "head",
+    store,
+    files: [],
+    renamed: {},
+    filtered: {},
+    withheld: [],
+    unsupported: [],
+  },
+  coverage: { complete: [], partial: [] },
+  methodologies: [],
+  rounds: [],
+})
+
+test("deliver keeps the snapshot when stopSession fails and removes it on a later success", async () => {
+  const root = temporary()
+  const store = path.join(root, "snapshot-store")
+  mkdirSync(store)
+  try {
+    const review = reviewAt(store)
+    let fail = true
+    const { state, stopped } = fakeState(async () => {
+      if (fail) {
+        throw new Error("stopSession failed")
+      }
+    })
+    await expect(deliver(state, review, '{"status":"complete"}')).rejects.toThrow("stopSession failed")
+    expect(existsSync(store)).toBe(true)
+    fail = false
+    await deliver(state, review, '{"status":"complete"}')
+    expect(existsSync(store)).toBe(false)
+    expect(stopped).toHaveLength(2)
+    expect(stopped.every((item) => item.result === '{"status":"complete"}')).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("changedSince is empty for a commit target without opening the repository", () => {
+  expect(changedSince(reviewAt("/does/not/exist"))).toStrictEqual([])
+})
+
+test("endIncomplete reports changedSince null when the snapshot is gone and still delivers", async () => {
+  const repo = repository({ "src/average.js": "export const average = () => 0\n" })
+  const opened = git.openRepo(repo.root)
+  const taken = git.snapshot(opened, "uncommitted")
+  git.keep(taken.store)
+  try {
+    const review: Review = {
+      snapshot: {
+        target: { kind: "uncommitted" },
+        root: opened.root,
+        repoDir: opened.repoDir,
+        base: opened.emptyTree,
+        head: taken.tree,
+        store: taken.store,
+        files: ["src/average.js"],
+        renamed: {},
+        filtered: taken.excluded,
+        withheld: [],
+        unsupported: [],
+      },
+      coverage: { complete: [], partial: [] },
+      methodologies: [],
+      rounds: [],
+    }
+    git.removeSnapshot(taken.store)
+    const { state, stopped } = fakeState()
+    await endIncomplete(state, review, "The snapshot is gone.")
+    expect(stopped).toHaveLength(1)
+    const result = JSON.parse(stopped[0]?.result ?? "{}") as {
+      status: string
+      reviewed?: { changedSince: unknown }
+    }
+    expect(result.status).toBe("incomplete")
+    expect(result.reviewed?.changedSince).toBeNull()
+    expect(new TextEncoder().encode(stopped[0]?.result ?? "").length).toBeLessThanOrEqual(MAX_RESULT_BYTES)
+    expect(existsSync(taken.store)).toBe(false)
+  } finally {
+    git.removeSnapshot(taken.store)
+    git.closeAll()
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test("endIncomplete delivers a minimal result and releases the snapshot when building fails", async () => {
+  const root = temporary()
+  const store = path.join(root, "snapshot-store")
+  mkdirSync(store)
+  try {
+    const base = reviewAt(store)
+    const review: Review = {
+      ...base,
+      assessment: {
+        summary: "Big.",
+        findings: [{ claim: 1n } as unknown as Finding],
+        skipped: [],
+        unverified: [],
+      },
+    }
+    const { state, stopped } = fakeState()
+    await endIncomplete(state, review, "Could not build.")
+    expect(stopped).toHaveLength(1)
+    expect(JSON.parse(stopped[0]?.result ?? "{}")).toStrictEqual({
+      status: "incomplete",
+      reason: "Could not build.",
+    })
+    expect(existsSync(store)).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("ask_host with nothing staged survives a failed stop and keeps the snapshot for the retry", async () => {
+  const root = temporary()
+  const store = path.join(root, "snapshot-store")
+  mkdirSync(store)
+  try {
+    const review: Review = {
+      ...reviewAt(store),
+      assessment: { summary: "Adds half.", findings: [], skipped: [], unverified: ["Callers."] },
+    }
+    let fail = true
+    const { state, stopped } = fakeState(async () => {
+      if (fail) {
+        throw new Error("stopSession failed")
+      }
+    })
+    await state.setValue(STATE_KEY, review)
+    await expect(askHost.execute(state, {})).resolves.toMatchObject({ status: "success" })
+    expect(existsSync(store)).toBe(true)
+    fail = false
+    await askHost.execute(state, {})
+    expect(existsSync(store)).toBe(false)
+    expect(JSON.parse(stopped.at(-1)?.result ?? "{}")).toMatchObject({
+      status: "incomplete",
+      preliminary: { summary: "Adds half.", uncertainties: ["Callers."] },
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
