@@ -4,6 +4,13 @@
   "private": true,
   "description": "An independent code reviewer that inspects a Git change, interviews its author, and returns a structured review.",
   "license": "MIT",
+  "keywords": [
+    "standardagent",
+    "standardagents",
+    "code-review",
+    "git",
+    "mcp"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
