@@ -548,8 +548,20 @@ const withholdCredentials = (
     const entry = entryAt(path.join(repo.root, file))
     return entry === undefined || entry.isDirectory()
   })
-  forceRemove(repo, config, env, gone)
   const withheld = sensitive.filter((file) => !gone.includes(file)).toSorted()
+  // A file that replaced a directory is excluded from `git add -A`, which would otherwise record the directory's
+  // deletion, so its old entries are removed here.
+  const beneath =
+    withheld.length === 0
+      ? []
+      : lines0(
+          exec(
+            repo.root,
+            [...config, "ls-files", "-z", "--", ...withheld.map((file) => `:(literal,top)${file}/`)],
+            env,
+          ),
+        )
+  forceRemove(repo, config, env, [...gone, ...beneath])
   pinToHead(repo, config, env, withheld, head)
   return withheld
 }

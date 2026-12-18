@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { renameSync, unlinkSync } from "node:fs"
+import { renameSync, rmSync, unlinkSync } from "node:fs"
 import path from "node:path"
 import { afterEach, expect, test } from "vitest"
 import {
@@ -187,6 +187,21 @@ test.each(["--skip-worktree", "--assume-unchanged"])(
     expect(storeObjects(shot.store)).not.toContain("staged-secret")
   },
 )
+
+test("records deletions beneath a directory that a credential file replaced", () => {
+  const repo = repository({}, { "credentials.json/important.js": "export const keep = 1\n" })
+  rmSync(path.join(repo.root, "credentials.json"), { recursive: true })
+  repo.write("credentials.json", `{"token":"s3cret"}\n`)
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual(["credentials.json"])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  const base = treeOf(opened, resolveCommit(opened, "HEAD"))
+  expect(changedFiles(reopened, base, shot.tree)).toContainEqual(
+    expect.objectContaining({ path: "credentials.json/important.js", status: "deleted" }),
+  )
+  expect(storeObjects(shot.store)).not.toContain("s3cret")
+})
 
 test("reports a staged credential file as withheld in a staged snapshot", () => {
   const repo = repository({ ".env": "TOKEN=s3cret\n" })
