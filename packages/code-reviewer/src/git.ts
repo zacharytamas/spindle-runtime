@@ -313,12 +313,17 @@ const withIndex = <A>(repo: Repo, use: (env: Record<string, string>) => A) => {
 // objects untouched, and unpacking into the private store skips any it already holds.
 // shortcut: the pack passes through memory, so modified files over 64 MiB in total fail the review. Stream it if needed.
 const seedIndexed = (repo: Repo, env: Record<string, string>) => {
-  const oids = git(repo, ["ls-files", "-z", "--stage", "--modified"], [], env)
-    .split("\0")
-    .flatMap((entry) => {
-      const [mode, oid] = entry.split(" ")
-      return oid && mode !== "160000" ? [oid] : []
-    })
+  // --stage with --modified would list every entry, so the stage listing is filtered to the modified paths.
+  const modified = new Set(git(repo, ["ls-files", "-z", "--modified"], [], env).split("\0").filter(Boolean))
+  const oids =
+    modified.size === 0
+      ? []
+      : git(repo, ["ls-files", "-z", "--stage"], [], env)
+          .split("\0")
+          .flatMap((entry) => {
+            const [mode, oid] = entry.split(" ")
+            return oid && mode !== "160000" && modified.has(entry.slice(entry.indexOf("\t") + 1)) ? [oid] : []
+          })
   if (oids.length === 0) {
     return
   }
@@ -351,7 +356,7 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
       const update = (args: readonly string[], paths: string) =>
         exec(
           repo.root,
-          ["update-index", "-z", ...args, "--stdin"],
+          ["update-index", "-z", ...args],
           { ...repo.noFilters, ...env, GIT_OBJECT_DIRECTORY: repo.snapshots },
           [],
           paths,
@@ -367,8 +372,8 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
         .filter((entry) => /^[a-z] /u.test(entry) || (!sparse && entry.startsWith("S ")))
       // update-index applies only the last of these flags to each path, so each bit is cleared in its own pass.
       const paths = hidden.map((entry) => `${entry.slice(2)}\0`).join("")
-      update(["--no-assume-unchanged"], paths)
-      update(["--no-skip-worktree"], paths)
+      update(["--no-assume-unchanged", "--stdin"], paths)
+      update(["--no-skip-worktree", "--stdin"], paths)
       // Each entry is "<tag> <mode> <oid> <stage>\t<path>". Gitlinks are directories by nature, and entries tagged S sit
       // outside a sparse checkout on purpose. Both stay as recorded.
       const gone = git(repo, ["ls-files", "-v", "--stage", "-z"], [], env)
@@ -380,11 +385,28 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
             : [entry.slice(entry.indexOf("\t") + 1)]
         })
         .filter((file) => !isFileOrLink(repo.root, file))
-      update(["--force-remove"], gone.map((file) => `${file}\0`).join(""))
+      update(["--force-remove", "--stdin"], gone.map((file) => `${file}\0`).join(""))
+      // An untracked directory holding its own repository is listed as "name/", which update-index ignores. `git add`
+      // records it as a gitlink at its checked-out commit, so the snapshot does the same.
+      const listed = git(repo, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], [], env).split("\0")
       update(
-        ["--add", "--replace", "--remove"],
-        git(repo, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], [], env),
+        ["--add", "--replace", "--remove", "--stdin"],
+        listed
+          .filter((file) => file !== "" && !file.endsWith("/"))
+          .map((file) => `${file}\0`)
+          .join(""),
       )
+      const embedded = listed.flatMap((file) => {
+        if (!file.endsWith("/")) {
+          return []
+        }
+        const head = exec(path.join(repo.root, file), ["rev-parse", "--verify", "--quiet", "HEAD"], {}, [1]).trim()
+        if (!head) {
+          throw new GitError(`${file} is a repository without a commit checked out`)
+        }
+        return [`160000 ${head}\t${file.slice(0, -1)}\0`]
+      })
+      update(["--index-info"], embedded.join(""))
     }
     // Trees the repository already holds count as present without being touched, so no existing object is refreshed.
     return exec(repo.root, ["write-tree", "--missing-ok"], {

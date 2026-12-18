@@ -527,8 +527,10 @@ describe("code reviewer over Spindle MCP", () => {
     expect(filesUnder(objects)).toStrictEqual(before)
   }, 60_000)
 
-  it("keeps CRLF as Git would and shows both sides of a file that became a directory", async () => {
+  it("keeps CRLF as Git would, records an untracked repository, and shows both sides of a file that became a directory", async () => {
     const repo = repository({}, { "crlf.txt": "a\r\nb\r\n", shape: "old\n" })
+    // git add -A records an untracked directory holding its own repository as a gitlink.
+    repository({}).git("clone", "-q", repository({}).root, path.join(repo.root, "nested"))
     repo.write(".gitattributes", "crlf.txt text=auto\n")
     repo.write("crlf.txt", "a\r\nb\r\nc\r\n")
     rmSync(path.join(repo.root, "shape"))
