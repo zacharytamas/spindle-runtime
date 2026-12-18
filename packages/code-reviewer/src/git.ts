@@ -282,6 +282,17 @@ export const resolveCommit = (repo: Repo, ref: string) => {
   return oid
 }
 
+// The merge base of two resolved commits, or undefined when they share no history. The private Git directory has no
+// refs and no shallow list, so a shallow clone's missing history fails here instead of yielding a wrong base.
+export const mergeBase = (repo: Repo, a: string, b: string) => {
+  try {
+    return git(repo, ["merge-base", a, b], [1]).trim() || undefined
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "git failed"
+    throw new GitError(`Cannot find the merge base: ${reason}. A shallow clone may lack the history; fetch more.`)
+  }
+}
+
 export const treeOf = (repo: Repo, commit: string) => git(repo, ["rev-parse", `${commit}^{tree}`]).trim()
 
 // Settings that change what `git add -A` stores, from the repository's, the user's and the system configuration.

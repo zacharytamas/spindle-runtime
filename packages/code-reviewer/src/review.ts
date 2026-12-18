@@ -10,7 +10,7 @@ export const MAX_ROUNDS = 2
 const nonblank = z.string().regex(/\S/u)
 
 // The public input. Only the review target crosses from the host, so its account of the work cannot reach the
-// independent pass. Neither field reviews the uncommitted work, or HEAD when there is none.
+// independent pass. With no field set, the uncommitted work is reviewed, or HEAD when there is none. At most one is set.
 const input = z.strictObject({
   changes: z
     .enum(["uncommitted", "staged"])
@@ -19,10 +19,18 @@ const input = z.strictObject({
   commit: nonblank
     .optional()
     .describe("A commit to review against its first parent: a hash, branch, tag or :/message. Omit with changes."),
+  base: nonblank
+    .optional()
+    .describe(
+      "A branch, tag or commit. Reviews the commits since its merge base with HEAD plus all uncommitted work. Omit with changes and commit.",
+    ),
 })
 export type Input = z.infer<typeof input>
 
-export type Target = { readonly kind: "commit"; readonly commit: string } | { readonly kind: "uncommitted" | "staged" }
+export type Target =
+  | { readonly kind: "commit"; readonly commit: string }
+  | { readonly kind: "uncommitted" | "staged" }
+  | { readonly kind: "branch"; readonly base: string; readonly mergeBase: string }
 
 export const requiredSchema = z.object({
   input,
@@ -89,14 +97,16 @@ export interface Snapshot {
   readonly root: string
   // The repository's own Git directory. Later turns reopen from it, never from the work tree.
   readonly repoDir: string
-  // A commit's first parent, HEAD for uncommitted work, or the empty tree when there is none.
+  // A commit's first parent, a branch review's merge base commit, HEAD's tree for uncommitted work, or the empty tree
+  // when there is none.
   readonly base: string
-  // The reviewed commit, or the tree of the uncommitted work. Fixed once, so later edits cannot change it mid-review.
+  // The reviewed commit, a branch review's snapshot tree, or the tree of the uncommitted work. Fixed once, so later
+  // edits cannot change it mid-review.
   readonly head: string
-  // A private Git directory holding the uncommitted work's objects, removed when the review finishes.
+  // A private Git directory holding the snapshot's objects, removed when the review finishes.
   readonly store?: string
-  // For uncommitted work, the commit HEAD named when the snapshot was taken, so history stays fixed too. Absent before
-  // the first commit.
+  // For uncommitted work and branch reviews, the commit HEAD named when the snapshot was taken, so history stays fixed
+  // too. Absent before the first commit.
   readonly since?: string
   readonly files: readonly string[]
   // Renamed files, from new path to old path.

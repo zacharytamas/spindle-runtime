@@ -109,7 +109,7 @@ describe("code reviewer over Spindle MCP", () => {
       result: { tools: { name: string; description: string; inputSchema: { properties: object } }[] }
     }
     const tool = result.tools.find((item) => item.name === "review_code")
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit"])
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit", "base"])
     // The host learns it can review work in place, without committing it first.
     expect(tool?.description).toContain("no need to commit or stage first")
     expect(tool?.description).toContain('{"changes":"staged"}')
@@ -740,7 +740,7 @@ describe("code reviewer over Spindle MCP", () => {
     const repo = repository({ "src/average.js": halved })
     const both = await open(repo.root, [{ name: "inspect_changes" }])
     await both.review({ changes: "staged", commit: "HEAD" }).catch(() => undefined)
-    expect(both.toolResults(1).at(-1)).toContain("either changes or commit")
+    expect(both.toolResults(1).at(-1)).toContain("Pass only one of changes, commit or base.")
     repo.git("sparse-checkout", "set", "--sparse-index", "src")
     const sparse = await open(repo.root, [{ name: "inspect_changes" }])
     await sparse.review().catch(() => undefined)
