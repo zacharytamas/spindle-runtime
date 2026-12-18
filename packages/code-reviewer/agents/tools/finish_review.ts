@@ -1,7 +1,6 @@
 import { defineTool } from "@standardagents/spec"
 import { conclude, conclusion } from "#code-reviewer/conclude.ts"
 import { changedSince, deliver, MAX_RESULT_BYTES } from "#code-reviewer/delivery.ts"
-import { reviewedOf } from "#code-reviewer/result.ts"
 import { checkFindings, guarded, load, open, recordAnswers, RefusedError } from "#code-reviewer/workflow.ts"
 
 const finishReview = defineTool({
@@ -27,7 +26,7 @@ const finishReview = defineTool({
     }
     checkFindings(repo, review.snapshot, concluded.findings)
     const changed = changedSince(review, repo)
-    const result = JSON.stringify({ ...concluded, reviewed: { ...reviewedOf(review), changedSince: changed } })
+    const result = JSON.stringify({ ...concluded, reviewed: { ...concluded.reviewed, changedSince: changed } })
     const bytes = new TextEncoder().encode(result).length
     if (bytes > MAX_RESULT_BYTES) {
       throw new RefusedError(`The review is ${bytes} bytes. Shorten it below ${MAX_RESULT_BYTES}.`)
