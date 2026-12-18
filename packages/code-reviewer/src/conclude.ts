@@ -94,7 +94,18 @@ export const conclude = (review: Review, args: Conclusion) => {
       base: snapshot.base,
       head: snapshot.head,
       files: snapshot.files.length,
-      skipped: assessment?.skipped ?? [],
+      // Files a filter driver rewrites were never in the reviewed tree, so the caller learns about them here even when
+      // the reviewer did not mention them.
+      skipped: [
+        ...(assessment?.skipped ?? []),
+        ...Object.keys(snapshot.filtered)
+          .toSorted()
+          .filter((file) => !assessment?.skipped.some((item) => item.path === file))
+          .map((file) => ({
+            path: file,
+            reason: "A filter driver rewrites it, so its working copy was not reviewed.",
+          })),
+      ],
       methodologies: review.methodologies,
     },
   }

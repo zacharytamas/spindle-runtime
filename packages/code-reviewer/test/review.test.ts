@@ -4,12 +4,14 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -60,9 +62,10 @@ const filesUnder = (root: string) => {
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const full = path.join(dir, name)
-      if (statSync(full).isDirectory()) {
+      const entry = lstatSync(full)
+      if (entry.isDirectory()) {
         walk(full)
-      } else {
+      } else if (entry.isFile()) {
         const hash = createHash("sha256").update(readFileSync(full)).digest("hex")
         files.push(`${path.relative(root, full)} ${hash} ${statSync(full).mtimeMs}`)
       }
@@ -76,7 +79,8 @@ const filesUnder = (root: string) => {
 // `add` names the pathspecs `git add -A` gets; staged changes are recorded as they stand without it.
 const realTree = (root: string, add?: readonly string[], env: Record<string, string> = {}) => {
   const copy = path.join(mkdtempSync(path.join(tmpdir(), "reviewer-copy-")), "repo")
-  cpSync(root, copy, { recursive: true })
+  // Symlinks are copied as they are; Node would otherwise rewrite a relative target as an absolute one.
+  cpSync(root, copy, { recursive: true, verbatimSymlinks: true })
   const run = (...args: string[]) =>
     execFileSync("git", args, {
       cwd: copy,
@@ -434,9 +438,12 @@ describe("code reviewer over Spindle MCP", () => {
   it("reviews uncommitted work as git add -A would record it, without running or writing anything", async () => {
     const repo = repository(
       { "src/average.js": halved },
-      { "old.txt": "gone\n", "keep.dat": "v1\n", "run.sh": "echo\n", "notes.txt": "a\n" },
+      { "old.txt": "gone\n", "keep.dat": "v1\n", "run.sh": "echo\n", "notes.txt": "a\n", "lib/util.js": "u\n" },
     )
     rmSync(path.join(repo.root, "old.txt"))
+    // A directory replaced by a file: its old entries now sit under a path that is not a directory.
+    rmSync(path.join(repo.root, "lib"), { recursive: true })
+    repo.write("lib", "now a file\n")
     // The same bytes as a committed blob, so storing it could refresh that object's time in the real store.
     repo.write("copy.js", "gone\n")
     // Repository settings that change what is recorded: a mode change is ignored, and CRLF is stored as LF.
@@ -453,13 +460,16 @@ describe("code reviewer over Spindle MCP", () => {
     repo.write("scratch.log", "noise\n")
     // A filter driver would rewrite these, so the reviewer leaves them at their staged version. A driver with no command
     // rewrites nothing, so its file is reviewed as Git would store it.
-    repo.write(".gitattributes", "*.dat filter=probe\n*.opt filter=optional\n")
+    // A file named __proto__ is filtered like any other. A symlink is never filtered: Git stores its target text.
+    repo.write(".gitattributes", "*.dat filter=probe\n*.opt filter=optional\n__proto__ filter=probe\n")
     repo.write("keep.dat", "v2\n")
     repo.write("new.dat", "lfs pointer?\n")
     repo.write("plain.opt", "kept as is\n")
+    repo.write("__proto__", "odd name\n")
+    symlinkSync("missing-target", path.join(repo.root, "link.dat"))
     const env = {}
     // Everything git add -A records except the filtered files, which keep their staged version.
-    const expected = realTree(repo.root, [":/", ":(exclude)*.dat"], env)
+    const expected = realTree(repo.root, [":/", ":(exclude)keep.dat", ":(exclude)new.dat", ":(exclude)__proto__"], env)
     const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
     const program = path.join(repo.root, "..", `${path.basename(repo.root)}-program`)
     writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${ran}\ncat\n`)
@@ -480,17 +490,26 @@ describe("code reviewer over Spindle MCP", () => {
       env,
     )
     const final = await server.review()
+    // The final review names the filtered files even though the reviewer did not mention them.
+    const unreviewed = (file: string) => ({ path: file, reason: expect.stringContaining("filter driver") })
     expect(final).toMatchObject({
       status: "completed",
-      result: { verdict: "approve", reviewed: { target: { kind: "uncommitted" }, changedSince: [] } },
+      result: {
+        verdict: "approve",
+        reviewed: {
+          target: { kind: "uncommitted" },
+          changedSince: [],
+          skipped: [unreviewed("__proto__"), unreviewed("keep.dat"), unreviewed("new.dat")],
+        },
+      },
     })
     const files = server.toolResults(1).at(-1) ?? ""
     // Ignored files stay out, and filtered files are listed apart rather than as changes.
     expect(files).toContain(
-      "5 changed files:\nadded\t+2 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nmodified\t+1 -0\tnotes.txt\nadded\t+1 -0\tplain.opt\nmodified\t+1 -0\tsrc/average.js\n",
+      "8 changed files:\nadded\t+3 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nadded\t+1 -0\tlib\ndeleted\t+0 -1\tlib/util.js\nadded\t+1 -0\tlink.dat\nmodified\t+1 -0\tnotes.txt\nadded\t+1 -0\tplain.opt\nmodified\t+1 -0\tsrc/average.js\n",
     )
     expect(files).not.toMatch(/secret\.env|scratch\.log|ignores/u)
-    expect(files).toMatch(/Not reviewed[^\n]*\nkeep\.dat\nnew\.dat/u)
+    expect(files).toMatch(/Not reviewed[^\n]*\n__proto__\nkeep\.dat\nnew\.dat/u)
     expect(server.toolResults(2).at(-1)).toContain("+export const half")
     expect(final).toMatchObject({ result: { reviewed: { head: expected } } })
     expect(filesUnder(repo.root)).toStrictEqual(before)
@@ -569,11 +588,27 @@ describe("code reviewer over Spindle MCP", () => {
   it("refuses work that the user's Git would refuse to stage", async () => {
     const repo = repository({})
     repo.git("config", "core.autocrlf", "true")
-    repo.git("config", "core.safecrlf", "true")
+    // A setting written without "=" means true.
+    repo.write(".git/config", `${readFileSync(path.join(repo.root, ".git/config"), "utf8")}[core]\n\tsafecrlf\n`)
     repo.write("mixed.txt", "a\nb\r\n")
     const server = await open(repo.root, [{ name: "inspect_changes" }])
     await server.review().catch(() => undefined)
     expect(server.toolResults(1).at(-1)).toContain("LF would be replaced by CRLF")
+  }, 30_000)
+
+  it("keeps CRLF in an edited file that was committed with it, as text=auto does", async () => {
+    const repo = repository({}, { "crlf.txt": "a\r\n" })
+    repo.write(".gitattributes", "* text=auto\n")
+    repo.write("crlf.txt", "a\r\nz\r\n")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Edits a CRLF file.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({
+      result: { reviewed: { head: realTree(repo.root, [":/"]) } },
+    })
   }, 30_000)
 
   it("reviews only staged changes when asked, and an unborn repository", async () => {

@@ -322,15 +322,15 @@ const snapshotSettings = (repo: Repo): Settings => {
   })
   const values = new Map<string, string>()
   const drivers = new Set<string>()
-  for (const entry of raw.split("\0")) {
+  for (const entry of raw.split("\0").filter(Boolean)) {
     const newline = entry.indexOf("\n")
-    if (newline > 0) {
-      const key = entry.slice(0, newline)
-      values.set(key, entry.slice(newline + 1))
-      const driver = FILTER_COMMAND.exec(key)?.groups?.driver
-      if (driver !== undefined && entry.slice(newline + 1) !== "") {
-        drivers.add(driver)
-      }
+    // A key written without "=" is printed alone, and means true.
+    const key = newline === -1 ? entry : entry.slice(0, newline)
+    const value = newline === -1 ? "true" : entry.slice(newline + 1)
+    values.set(key, value)
+    const driver = FILTER_COMMAND.exec(key)?.groups?.driver
+    if (driver !== undefined && newline !== -1 && value !== "") {
+      drivers.add(driver)
     }
   }
   if (values.get("index.sparse") === "true") {
@@ -401,35 +401,51 @@ export interface Snapshotted {
   readonly excluded: Readonly<Record<string, string>>
 }
 
-// Copies the objects the index names from the real store into the snapshot's own, read through a private Git
-// directory. A pack is written, so no real object's time is refreshed; objects missing there (a partial clone) are
-// skipped. Git needs them for `text=auto`, which keeps CRLF in a tracked file whose staged bytes have it.
-const seedIndexed = (repo: Repo, store: string, config: readonly string[]) => {
-  const oids = exec(repo.root, [...config, "ls-files", "-s", "-z"], { GIT_DIR: store, GIT_WORK_TREE: repo.root })
-    .split("\0")
-    .flatMap((entry) => (entry.startsWith("160000 ") ? [] : (entry.split(" ")[1] ?? [])))
-  if (oids.length === 0) {
+// Copies two kinds of indexed blob from the real store into the snapshot's own: those no commit holds, which a later
+// turn must read after the author may have replaced and pruned them, and those of files modified in the work tree,
+// which Git reads for `text=auto` to keep CRLF in a file staged with it. Both are only the change, not the repository;
+// committed blobs stay readable through alternates. A pack is written, so no real object's time is refreshed. Objects
+// the real store lacks (a partial clone) are skipped.
+const seedChanged = (repo: Repo, store: string, config: readonly string[], head: string | undefined) => {
+  const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
+  const modified = new Set(
+    exec(repo.root, [...config, "ls-files", "-m", "-z"], env)
+      .split("\0")
+      .filter(Boolean),
+  )
+  const committed = new Set(
+    head === undefined
+      ? []
+      : git(repo, ["ls-tree", "-r", "-z", head])
+          .split("\0")
+          .map((entry) => entry.split(" ")[2]?.split("\t")[0]),
+  )
+  const oids = new Set<string>()
+  // Each entry is "<mode> <oid> <stage>\t<path>", and a path may itself contain tabs.
+  for (const entry of exec(repo.root, [...config, "ls-files", "-s", "-z"], env).split("\0")) {
+    const tab = entry.indexOf("\t")
+    const [mode, oid] = entry.slice(0, tab).split(" ")
+    if (tab > 0 && mode !== "160000" && oid && (!committed.has(oid) || modified.has(entry.slice(tab + 1)))) {
+      oids.add(oid)
+    }
+  }
+  if (oids.size === 0) {
     return
   }
-  const pack = execFileSync("git", ["pack-objects", "--stdout", "-q", "--missing=allow-any"], {
+  // Piped from one process to the other, so a large staged file never sits whole in this process's memory.
+  const script = 'git pack-objects --stdout -q --missing=allow-any | GIT_DIR="$1" git index-pack --stdin >/dev/null'
+  execFileSync("sh", ["-c", script, "sh", store], {
     cwd: repo.gitDir,
-    input: `${oids.join("\n")}\n`,
-    maxBuffer: Number.MAX_SAFE_INTEGER,
-    stdio: ["pipe", "pipe", "pipe"],
-    env: cleanEnv({ GIT_DIR: repo.gitDir }),
-  })
-  execFileSync("git", ["index-pack", "--stdin"], {
-    cwd: store,
-    input: pack,
+    input: `${[...oids].join("\n")}\n`,
     stdio: ["pipe", "ignore", "pipe"],
-    env: cleanEnv({ GIT_DIR: store }),
+    env: cleanEnv({ GIT_DIR: repo.gitDir }),
   })
 }
 
-const exists = (file: string) => {
+// False for anything gone, including a file whose parent directory became a file (ENOTDIR).
+const isRegularFile = (file: string) => {
   try {
-    lstatSync(file)
-    return true
+    return lstatSync(file).isFile()
   } catch {
     return false
   }
@@ -467,13 +483,15 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
     copyIfPresent(repo.paths[name], path.join(store, name))
   }
   const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
-  seedIndexed(repo, store, config)
-  const excluded: Record<string, string> = {}
+  seedChanged(repo, store, config, headCommit(repo))
+  // No prototype, so a file named "__proto__" is an entry like any other.
+  const excluded: Record<string, string> = Object.create(null)
   if (kind === "uncommitted") {
-    // A deleted file has no bytes to filter, so its deletion is recorded like any other.
+    // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
+    // replaced a file (its contents are added) are recorded as `git add -A` records them.
     const candidates = exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
       .split("\0")
-      .filter((file) => file !== "" && exists(path.join(repo.root, file)))
+      .filter((file) => file !== "" && isRegularFile(path.join(repo.root, file)))
     const attributes = exec(
       repo.root,
       [...config, "check-attr", "-z", "--stdin", "filter"],
