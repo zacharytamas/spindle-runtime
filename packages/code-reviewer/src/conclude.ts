@@ -26,18 +26,30 @@ const MAX_ANSWER_CHARS = 4000
 // from that, so the label's convention, not this pattern, is what makes a non-answer recognizable.
 const UNUSABLE = /^\s*(?:operator\s*:\s*)?(?:(?:unknown|unavailable)(?:\s*|[^\s\p{L}\p{N}_].*|\s+[-–—:].*))?$/isu
 
-// What each verdict allows to stand. Every finding counts, added ones included.
-const VERDICT_RULES: Record<Verdict, (findings: readonly Finding[]) => string | undefined> = {
-  approve: (findings) =>
-    findings.some((item) => item.severity !== "low")
+// What each verdict allows to stand. Every finding counts, added ones included. An approval also needs full coverage.
+const VERDICT_RULES: Record<Verdict, (findings: readonly Finding[], review: Review) => string | undefined> = {
+  approve: (findings, review) => {
+    const gap = approvalGap(review.snapshot, review.coverage)
+    if (gap !== undefined) {
+      return gap
+    }
+    return findings.some((item) => item.severity !== "low")
       ? "approve allows only low findings. Use approve_with_comments or request_changes."
-      : undefined,
-  approve_with_comments: (findings) =>
-    findings.some((item) => SEVERITY_RANK[item.severity] < SEVERITY_RANK.medium)
+      : undefined
+  },
+  approve_with_comments: (findings, review) => {
+    const gap = approvalGap(review.snapshot, review.coverage)
+    if (gap !== undefined) {
+      return gap
+    }
+    return findings.some((item) => SEVERITY_RANK[item.severity] < SEVERITY_RANK.medium)
       ? "approve_with_comments allows only medium or low findings. A critical or high finding stands: use request_changes, or withdraw it on verified evidence."
-      : undefined,
+      : undefined
+  },
   request_changes: (findings) =>
-    findings.length === 0 ? "request_changes needs a finding that stands. Approve instead." : undefined,
+    findings.length === 0
+      ? "request_changes needs a finding that stands. Use an approval verdict the coverage allows, or inconclusive."
+      : undefined,
   inconclusive: () => undefined,
 }
 
@@ -125,13 +137,7 @@ export const conclude = (review: Review, args: Conclusion) => {
   const origin = review.rounds.some((round) => round.answers) ? "interview" : "independent"
   const added = (args.added ?? []).map((item, index): Finding => ({ ...item, id: `N${index + 1}`, origin }))
   const findings = [...kept, ...added].toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-  if (args.verdict === "approve" || args.verdict === "approve_with_comments") {
-    const gap = approvalGap(review.snapshot, review.coverage)
-    if (gap !== undefined) {
-      return gap
-    }
-  }
-  const mismatch = VERDICT_RULES[args.verdict](findings)
+  const mismatch = VERDICT_RULES[args.verdict](findings, review)
   if (mismatch) {
     return mismatch
   }

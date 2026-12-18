@@ -69,6 +69,8 @@ const review = (interview: Round[] = rounds): Review => ({
 
 type Resolution = Conclusion["resolutions"][number]
 
+const incomplete = (): Review => ({ ...review(), coverage: { complete: [], partial: [] } })
+
 const keep = (id: string): Resolution => ({ id, disposition: "kept", basis: "evidence", reason: "Still holds." })
 const withdrawEvidence = (id: string): Resolution => ({
   id,
@@ -304,7 +306,7 @@ describe("evidence-backed reconciliation", () => {
   it("refuses request_changes with nothing left to change, and keeps inconclusive available", () => {
     const cleared = [withdrawEvidence("F1"), withdrawEvidence("F2")]
     expect(refusal(conclude(review(), conclusion("request_changes", cleared)))).toContain(
-      "request_changes needs a finding that stands",
+      "request_changes needs a finding that stands. Use an approval verdict the coverage allows, or inconclusive.",
     )
     expect(conclude(review(), conclusion("approve", cleared))).toMatchObject({ verdict: "approve", findings: [] })
     expect(conclude(review(), conclusion("inconclusive", cleared))).toMatchObject({ verdict: "inconclusive" })
@@ -315,6 +317,36 @@ describe("evidence-backed reconciliation", () => {
     const added = revise(defect, {})
     expect(conclude(review(), conclusion("request_changes", cleared, [added]))).toMatchObject({
       findings: [{ id: "N1", origin: "interview" }],
+    })
+  })
+
+  it.each(["approve", "approve_with_comments"] as const)(
+    "refuses %s with incomplete coverage before checking a high finding",
+    (verdict) => {
+      const message = refusal(conclude(incomplete(), conclusion(verdict, [keep("F1"), keep("F2")])))
+      expect(message).toContain("Not fully read: src/average.js.")
+      expect(message).not.toContain("allows only")
+    },
+  )
+
+  it("refuses request_changes with zero standing findings using the new message", () => {
+    const cleared = [withdrawEvidence("F1"), withdrawEvidence("F2")]
+    expect(refusal(conclude(review(), conclusion("request_changes", cleared)))).toBe(
+      "request_changes needs a finding that stands. Use an approval verdict the coverage allows, or inconclusive.",
+    )
+  })
+
+  it("allows request_changes with one standing finding", () => {
+    expect(conclude(review(), conclusion("request_changes", [keep("F1"), withdrawEvidence("F2")]))).toMatchObject({
+      verdict: "request_changes",
+      findings: [{ id: "F1" }],
+    })
+  })
+
+  it("allows inconclusive with incomplete coverage", () => {
+    expect(conclude(incomplete(), conclusion("inconclusive", [keep("F1"), keep("F2")]))).toMatchObject({
+      verdict: "inconclusive",
+      findings: [{ id: "F1" }, { id: "F2" }],
     })
   })
 })
