@@ -103,7 +103,8 @@ export const conclude = (review: Review, args: Conclusion) => {
           .filter((file) => !assessment?.skipped.some((item) => item.path === file))
           .map((file) => ({
             path: file,
-            reason: "A filter driver rewrites it, so its working copy was not reviewed.",
+            reason:
+              "A filter driver may rewrite it. The reviewer cannot verify its working copy without running the filter.",
           })),
       ],
       methodologies: review.methodologies,

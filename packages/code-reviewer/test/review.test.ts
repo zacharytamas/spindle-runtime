@@ -467,13 +467,14 @@ describe("code reviewer over Spindle MCP", () => {
     repo.write("plain.opt", "kept as is\n")
     repo.write("__proto__", "odd name\n")
     symlinkSync("missing-target", path.join(repo.root, "link.dat"))
-    const env = {}
+    const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "filter.optional.clean", GIT_CONFIG_VALUE_0: "" }
     // Everything git add -A records except the filtered files, which keep their staged version.
     const expected = realTree(repo.root, [":/", ":(exclude)keep.dat", ":(exclude)new.dat", ":(exclude)__proto__"], env)
     const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
     const program = path.join(repo.root, "..", `${path.basename(repo.root)}-program`)
     writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${ran}\ncat\n`)
     chmodSync(program, 0o755)
+    repo.git("config", "filter.optional.clean", program)
     for (const key of ["filter.probe.clean", "core.fsmonitor", "core.hooksPath", "diff.external", "core.pager"]) {
       repo.git("config", key, program)
     }
@@ -585,6 +586,25 @@ describe("code reviewer over Spindle MCP", () => {
     expect(server.toolResults(6).at(-1)).not.toContain("after the interview")
   }, 60_000)
 
+  it("delivers the frozen review when later work cannot be staged", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review()
+    repo.git("config", "core.autocrlf", "true")
+    repo.git("config", "core.safecrlf", "true")
+    repo.write("mixed.txt", "a\nb\r\n")
+    await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
+      result: { verdict: "request_changes", reviewed: { changedSince: null } },
+    })
+  }, 60_000)
+
   it("refuses work that the user's Git would refuse to stage", async () => {
     const repo = repository({})
     repo.git("config", "core.autocrlf", "true")
@@ -594,6 +614,16 @@ describe("code reviewer over Spindle MCP", () => {
     const server = await open(repo.root, [{ name: "inspect_changes" }])
     await server.review().catch(() => undefined)
     expect(server.toolResults(1).at(-1)).toContain("LF would be replaced by CRLF")
+  }, 30_000)
+
+  it("does not renormalize an unchanged file from the second before the index write", async () => {
+    const repo = repository({}, { a: "a\r\n" })
+    const second = Math.floor(statSync(path.join(repo.root, "a")).mtimeMs / 1000) + 1
+    utimesSync(path.join(repo.root, ".git/index"), second, second)
+    repo.write(".gitattributes", "a text\n")
+    const server = await open(repo.root, [{ name: "inspect_changes" }])
+    await server.review().catch(() => undefined)
+    expect(server.toolResults(1).at(-1)).toContain("1 changed files:\nadded\t+1 -0\t.gitattributes")
   }, 30_000)
 
   it("keeps CRLF in an edited file that was committed with it, as text=auto does", async () => {
@@ -652,6 +682,10 @@ describe("code reviewer over Spindle MCP", () => {
     const sparse = await open(repo.root, [{ name: "inspect_changes" }])
     await sparse.review().catch(() => undefined)
     expect(sparse.toolResults(1).at(-1)).toContain("sparse index")
+    repo.git("sparse-checkout", "set", "--no-sparse-index", "src")
+    const full = await open(repo.root, [{ name: "inspect_changes" }])
+    await full.review().catch(() => undefined)
+    expect(full.toolResults(1).at(-1)).toContain("sparse checkout")
   }, 60_000)
 
   it("refuses a commit that renames a file whose name is not valid UTF-8", async () => {

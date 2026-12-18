@@ -299,6 +299,9 @@ const USER_FILES = { "core.excludesfile": "ignore", "core.attributesfile": "attr
 
 // A filter driver rewrites content only when it names a command. Git passes bytes through an optional driver with none.
 const FILTER_COMMAND = /^filter\.(?<driver>.+)\.(?:clean|process)$/u
+const CONFIG_ENV = /^GIT_CONFIG_(?:NOSYSTEM|GLOBAL|SYSTEM|COUNT|(?:KEY|VALUE)_\d+)$/u
+// Refuse unknown spellings too: silently snapshotting outside the cone can include unintended files.
+const DISABLED = /^(?:false|no|off|0*)$/iu
 
 interface Settings {
   readonly config: readonly string[]
@@ -308,13 +311,18 @@ interface Settings {
 const snapshotSettings = (repo: Repo): Settings => {
   // The one read that sees the user's real configuration, so it needs the real home directories.
   const home = Object.fromEntries(
-    ["HOME", "XDG_CONFIG_HOME", "USERPROFILE"].flatMap((key) => {
+    [
+      "HOME",
+      "XDG_CONFIG_HOME",
+      "USERPROFILE",
+      ...Object.keys(process.env).filter((key) => CONFIG_ENV.test(key)),
+    ].flatMap((key) => {
       const value = process.env[key]
       return value === undefined ? [] : [[key, value]]
     }),
   )
   const raw = execFileSync("git", ["--no-pager", "config", "-z", "--get-regexp", "^(core|index|filter)\\."], {
-    cwd: repo.repoDir,
+    cwd: repo.root,
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT,
     stdio: ["ignore", "pipe", "ignore"],
@@ -328,15 +336,15 @@ const snapshotSettings = (repo: Repo): Settings => {
     const key = newline === -1 ? entry : entry.slice(0, newline)
     const value = newline === -1 ? "true" : entry.slice(newline + 1)
     values.set(key, value)
+  }
+  for (const [key, value] of values) {
     const driver = FILTER_COMMAND.exec(key)?.groups?.driver
-    if (driver !== undefined && newline !== -1 && value !== "") {
+    if (driver !== undefined && value !== "") {
       drivers.add(driver)
     }
   }
-  if (values.get("index.sparse") === "true") {
-    throw new GitError(
-      "This checkout uses a sparse index, which the reviewer cannot snapshot. Review a commit instead.",
-    )
+  if (!["index.sparse", "core.sparsecheckout"].every((key) => DISABLED.test(values.get(key) ?? ""))) {
+    throw new GitError("The reviewer cannot snapshot a sparse checkout or sparse index. Review a commit instead.")
   }
   const config = [...values].filter(([key]) => SNAPSHOT_SETTINGS.has(key))
   const xdg = home.XDG_CONFIG_HOME ?? (home.HOME === undefined ? undefined : path.join(home.HOME, ".config"))
@@ -468,10 +476,9 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   const copy = path.join(store, "index")
   copyIfPresent(index, copy)
   if (existsSync(copy)) {
-    // Git rechecks the content of entries changed in the same second as the index was written. A copy carries the
-    // copying time, which would hide those changes; dating it a second earlier keeps them visible.
-    const back = new Date(statSync(index).mtimeMs - 1000)
-    utimesSync(copy, back, back)
+    // Preserve Git's racy-entry cutoff. Backdating can make Git renormalize unchanged files.
+    const seconds = statSync(index).mtimeMs / 1000
+    utimesSync(copy, seconds, seconds)
     // A split index names its shared part, which lives beside it.
     for (const name of readdirSync(path.dirname(index))) {
       if (name.startsWith("sharedindex.")) {
@@ -525,7 +532,7 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
 export const keep = (store: string) => opened.delete(store)
 
 // Files that differ between the snapshot a review started from and the state of the repository now.
-export const drift = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
+const compareSnapshot = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
   const now = snapshot(repo, kind)
   const filtered = [...new Set([...Object.keys(then.excluded), ...Object.keys(now.excluded)])].filter(
     (file) => then.excluded[file] !== now.excluded[file],
@@ -540,6 +547,15 @@ export const drift = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "t
           .split("\0")
           .filter(Boolean)
   return [...new Set([...changed, ...filtered])].toSorted()
+}
+
+export const drift = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
+  try {
+    return compareSnapshot(repo, kind, then)
+  } catch {
+    // A missing checkout or an edit Git refuses to stage leaves the frozen review valid.
+    return null
+  }
 }
 
 export const removeSnapshot = (store: string) => rmSync(store, { recursive: true, force: true })

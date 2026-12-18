@@ -28,7 +28,7 @@ const inspectChanges = defineTool({
     const filtered =
       unreviewed.length === 0
         ? ""
-        : `Not reviewed, because a filter driver (such as Git LFS) rewrites them. The diff shows a tracked one at its staged version and leaves an untracked one out:\n${unreviewed.join("\n")}`
+        : `Not reviewed: these files may have changed. Only running their filter driver could confirm it. The diff shows tracked files at their staged version and omits untracked files:\n${unreviewed.join("\n")}`
     return [
       `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
