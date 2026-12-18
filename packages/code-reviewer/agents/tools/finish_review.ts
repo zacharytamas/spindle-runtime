@@ -16,7 +16,7 @@ const MAX_RESULT_BYTES = 512 * 1024
 
 const finishReview = defineTool({
   description:
-    "Deliver the final review. Resolve every preliminary finding: keep it, revise it, or withdraw it. Withdraw, downgrade or reclassify a defect only on evidence you verified, never on an answer; when the host or operator accepts a defect's risk, keep it and cite the answer. A host_claim or operator_claim must cite the answerId of an answered question whose affects lists that finding. approve allows only low findings, approve_with_comments medium or low, and request_changes needs at least one finding. A clean change gets an approve verdict and a one or two sentence summary.",
+    "Deliver the final review. Resolve every preliminary finding: keep it, revise it, or withdraw it. Withdraw, downgrade or reclassify a defect only on evidence you verified, never on an answer; when the host or operator accepts a defect's risk, keep it and cite the answer. A host_claim or operator_claim must cite the answerId of an answered question whose affects lists that finding. approve allows only low findings, approve_with_comments medium or low, and request_changes needs at least one finding. approve and approve_with_comments need every readable change read in full with read_diff before the assessment; otherwise use request_changes with a finding or inconclusive. A clean change gets an approve verdict and a one or two sentence summary.",
   args: conclusion,
   execute: guarded(async (state, args) => {
     const current = await load(state)

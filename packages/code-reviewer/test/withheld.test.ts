@@ -80,6 +80,10 @@ test("withholds both names of a committed rename", async () => {
     { name: "read_file", args: { path: ".env", version: "base" } },
     record,
     approve,
+    {
+      name: "finish_review",
+      args: { verdict: "inconclusive", summary: "Nothing readable to review.", resolutions: [] },
+    },
   ])
   const final = await server.review({ commit: "HEAD" })
   const inspect = result(server, 1)
@@ -89,14 +93,17 @@ test("withholds both names of a committed rename", async () => {
   expect(rowPaths(inspect)).toStrictEqual([])
   expect(result(server, 2)).not.toContain(SECRET)
   expect(result(server, 2).trimEnd().split("\n").at(-1)).toMatch(/^\[withheld: \d+ files?\b/u)
-  expect(result(server, 3)).toContain("[withheld: .env.example")
-  expect(result(server, 4)).toContain("[withheld: .env")
+  expect([result(server, 3), result(server, 4)]).toStrictEqual([
+    expect.stringContaining("[withheld: .env.example"),
+    expect.stringContaining("[withheld: .env"),
+  ])
   expect(result(server, 5)).toContain("Recorded 0 findings")
+  expect(result(server, 6)).toContain("No readable files")
   expect(final).toMatchObject({
     status: "completed",
     result: {
       status: "complete",
-      verdict: "approve",
+      verdict: "inconclusive",
       reviewed: { files: 0, withheld: [".env", ".env.example"].map((path) => ({ path, reason })) },
     },
   })
@@ -113,6 +120,10 @@ test("withholds both names of an uncommitted working-copy rename", async () => {
     { name: "search_code", args: { pattern: SECRET } },
     record,
     approve,
+    {
+      name: "finish_review",
+      args: { verdict: "inconclusive", summary: "Nothing readable to review.", resolutions: [] },
+    },
   ])
   const final = await server.review()
   const inspect = result(server, 1)
@@ -124,11 +135,12 @@ test("withholds both names of an uncommitted working-copy rename", async () => {
   expect(result(server, 3)).toContain("[withheld: .env.example")
   expect(result(server, 4)).not.toMatch(/^\.env(?:\.example)?:/mu)
   expect(result(server, 5)).toContain("Recorded 0 findings")
+  expect(result(server, 6)).toContain("No readable files")
   expect(final).toMatchObject({
     status: "completed",
     result: {
       status: "complete",
-      verdict: "approve",
+      verdict: "inconclusive",
       reviewed: { files: 0, withheld: [".env", ".env.example"].map((path) => ({ path, reason })) },
     },
   })
@@ -137,13 +149,22 @@ test("withholds both names of an uncommitted working-copy rename", async () => {
 
 test("keeps the default review on uncommitted changes when the only change is withheld", async () => {
   const repo = repository({ ".env": `TOKEN=${SECRET}\n` })
-  const server = await open(repo.root, [{ name: "inspect_changes" }, record, approve])
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    record,
+    approve,
+    {
+      name: "finish_review",
+      args: { verdict: "inconclusive", summary: "Nothing readable to review.", resolutions: [] },
+    },
+  ])
   const final = await server.review()
+  expect(result(server, 3)).toContain("No readable files")
   expect(final).toMatchObject({
     status: "completed",
     result: {
       status: "complete",
-      verdict: "approve",
+      verdict: "inconclusive",
       reviewed: {
         target: { kind: "uncommitted" },
         files: 0,

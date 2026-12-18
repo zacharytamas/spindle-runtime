@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs"
 import type { ThreadState, ToolResult } from "@standardagents/spec"
+import { NO_COVERAGE } from "#code-reviewer/coverage.ts"
 import * as git from "#code-reviewer/git.ts"
 import {
   answers as answersSchema,
@@ -9,6 +10,7 @@ import {
   STATE_KEY,
 } from "#code-reviewer/review.ts"
 import type {
+  Coverage,
   Finding,
   FindingInput,
   Input,
@@ -65,8 +67,56 @@ export const settings = (state: ThreadState) => {
   }
 }
 
-export const load = async (state: ThreadState) => (await state.getValue<Review>(STATE_KEY)) ?? undefined
+type StoredReview = Omit<Review, "snapshot" | "coverage"> & {
+  // Legacy state from before coverage replaced viewed. Never upgraded: an unread change stays unread.
+  readonly viewed?: unknown
+  readonly coverage?: Coverage
+  readonly snapshot: Omit<Snapshot, "unsupported"> & { readonly unsupported?: readonly string[] }
+}
+
+export const load = async (state: ThreadState) => {
+  const stored = await state.getValue<StoredReview>(STATE_KEY)
+  if (!stored) {
+    return undefined
+  }
+  const { viewed: _viewed, ...rest } = stored
+  const review: Review = {
+    ...rest,
+    snapshot: { ...rest.snapshot, unsupported: rest.snapshot.unsupported ?? [] },
+    coverage: rest.coverage ?? NO_COVERAGE,
+  }
+  return review
+}
 export const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, review)
+
+const sameCoverage = (a: Coverage, b: Coverage) =>
+  a.complete.length === b.complete.length &&
+  a.partial.length === b.partial.length &&
+  a.complete.every((path, index) => path === b.complete[index]) &&
+  a.partial.every((item, index) => {
+    const other = b.partial[index]
+    return (
+      other !== undefined &&
+      item.path === other.path &&
+      item.pages === other.pages &&
+      item.read.length === other.read.length &&
+      item.read.every((page, at) => page === other.read[at])
+    )
+  })
+
+// Coverage is recorded only during the independent pass and saved only when it changes.
+export const recordCoverage = async (state: ThreadState, review: Review, update: (coverage: Coverage) => Coverage) => {
+  if (review.assessment) {
+    return review
+  }
+  const coverage = update(review.coverage)
+  if (sameCoverage(coverage, review.coverage)) {
+    return review
+  }
+  const updated = { ...review, coverage }
+  await save(state, updated)
+  return updated
+}
 
 export const open = (review: Review) =>
   git.reopenRepo(review.snapshot.root, review.snapshot.repoDir, review.snapshot.store)
@@ -188,8 +238,12 @@ export const ensureReview = async (state: ThreadState) => {
       ),
       filtered: taken?.excluded ?? {},
       withheld,
+      unsupported: readable
+        .filter((file) => file.added === null)
+        .map((file) => file.path)
+        .toSorted(),
     },
-    viewed: [],
+    coverage: NO_COVERAGE,
     methodologies: [],
     rounds: [],
   }
@@ -204,13 +258,6 @@ export const ensureReview = async (state: ThreadState) => {
 // Own entries only, so a file named "constructor" or "toString" is not mistaken for a rename.
 export const renamedFrom = (snapshot: Snapshot, file: string | undefined) =>
   file !== undefined && Object.hasOwn(snapshot.renamed, file) ? snapshot.renamed[file] : undefined
-
-export const viewing = async (state: ThreadState, review: Review, files: readonly string[]) => {
-  const fresh = files.filter((file) => review.snapshot.files.includes(file) && !review.viewed.includes(file))
-  if (fresh.length > 0) {
-    await save(state, { ...review, viewed: [...review.viewed, ...fresh] })
-  }
-}
 
 export const numbered = (text: string, start: number) =>
   text

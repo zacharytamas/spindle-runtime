@@ -10,7 +10,6 @@ import {
   MAX_READ_LINES,
   numbered,
   RefusedError,
-  viewing,
 } from "#code-reviewer/workflow.ts"
 
 const readFile = defineTool({
@@ -39,13 +38,11 @@ const readFile = defineTool({
     }
     const lines = linesOf(text)
     if (lines.length === 0) {
-      await viewing(state, review, [name])
       return `${path} (${version}) is empty.`
     }
     if (start > lines.length || (end !== undefined && end < start)) {
       throw new RefusedError(`${path} has ${lines.length} lines. Ask for a range from 1 to ${lines.length}.`)
     }
-    await viewing(state, review, [name])
     const last = Math.min(end ?? start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, lines.length)
     const body = numbered(lines.slice(start - 1, last).join("\n"), start)
     return capped(`${path} (${version}, lines ${start}-${last} of ${lines.length})\n${body}`, "Read fewer lines.")

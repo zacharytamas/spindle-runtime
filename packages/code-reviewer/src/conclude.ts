@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { approvalGap, report } from "#code-reviewer/coverage.ts"
 import { finding, resolution, verdict } from "#code-reviewer/review.ts"
 import type { Finding, Question, Resolution, Review, Severity, Verdict } from "#code-reviewer/review.ts"
 
@@ -124,6 +125,12 @@ export const conclude = (review: Review, args: Conclusion) => {
   const origin = review.rounds.some((round) => round.answers) ? "interview" : "independent"
   const added = (args.added ?? []).map((item, index): Finding => ({ ...item, id: `N${index + 1}`, origin }))
   const findings = [...kept, ...added].toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  if (args.verdict === "approve" || args.verdict === "approve_with_comments") {
+    const gap = approvalGap(review.snapshot, review.coverage)
+    if (gap !== undefined) {
+      return gap
+    }
+  }
   const mismatch = VERDICT_RULES[args.verdict](findings)
   if (mismatch) {
     return mismatch
@@ -173,6 +180,7 @@ export const conclude = (review: Review, args: Conclusion) => {
           })),
       ],
       methodologies: review.methodologies,
+      coverage: report(snapshot, review.coverage),
     },
   }
 }
