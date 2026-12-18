@@ -181,6 +181,10 @@ const inspectChanges = defineTool({
   }),
 })
 
+// A not-reviewable path, or a file inside a not-reviewable submodule.
+const unreviewable = (snapshot: Snapshot, name: string) =>
+  snapshot.outside.some((file) => name === file || name.startsWith(`${file}/`))
+
 const readDiff = defineTool({
   description:
     "Read the reviewed diff, for one file or the whole change. Long output is cut; read files one at a time then.",
@@ -203,7 +207,8 @@ const readDiff = defineTool({
       path === undefined
         ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
         : [path, ...(from === undefined ? [] : [from])]
-    const text = git.diff(repo, snapshot.base, snapshot.head, files)
+    // A deleted file's path can name a directory of not-reviewable files now, so those stay out of the diff too.
+    const text = git.diff(repo, snapshot.base, snapshot.head, files, snapshot.outside)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
       return text || "No differences."
@@ -222,11 +227,12 @@ const readFile = defineTool({
   }),
   execute: guarded(async (state, { path, version = "head", start = 1, end }) => {
     const { review, repo } = await ensureReview(state)
-    if (version === "head" && review.snapshot.outside.includes(path)) {
+    const tree = version === "head" ? review.snapshot.head : review.snapshot.base
+    const name = git.canonical(repo, tree, path)
+    if (version === "head" && name !== undefined && unreviewable(review.snapshot, name)) {
       throw new RefusedError(`${path} is not reviewable here. Its reviewed bytes are not what Git would store.`)
     }
-    const tree = version === "head" ? review.snapshot.head : review.snapshot.base
-    const text = git.blob(repo, tree, path)
+    const text = name === undefined ? undefined : git.blob(repo, tree, name)
     if (text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
     }
@@ -255,9 +261,7 @@ const search = defineTool({
   execute: guarded(async (state, { pattern, paths = [] }) => {
     const { review, repo } = await ensureReview(state)
     // Matches in not-reviewable files would show bytes the review cannot vouch for.
-    const hits = git
-      .grep(repo, review.snapshot.head, pattern, paths)
-      .filter((hit) => !review.snapshot.outside.some((file) => hit.startsWith(`${file}:`)))
+    const hits = git.grep(repo, review.snapshot.head, pattern, paths, review.snapshot.outside)
     if (hits.length === 0) {
       return "No matches."
     }
@@ -301,11 +305,12 @@ const checkLocation = (repo: git.Repo, snapshot: Snapshot, location: Location) =
   if (location.end < location.start) {
     return `${location.path}: end ${location.end} is before start ${location.start}`
   }
-  if (snapshot.outside.includes(location.path)) {
-    return `${location.path} is not reviewable here. Mention it in uncertainties instead.`
-  }
   for (const tree of [snapshot.head, snapshot.base]) {
-    const text = git.blob(repo, tree, location.path)
+    const name = git.canonical(repo, tree, location.path)
+    if (name !== undefined && unreviewable(snapshot, name)) {
+      return `${location.path} is not reviewable here. Mention it in uncertainties instead.`
+    }
+    const text = name === undefined ? undefined : git.blob(repo, tree, name)
     // An empty file has no lines, so line 1 names the file itself.
     if (text !== undefined && location.end <= Math.max(1, linesOf(text).length)) {
       return undefined

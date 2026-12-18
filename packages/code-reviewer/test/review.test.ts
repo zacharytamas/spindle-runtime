@@ -179,30 +179,34 @@ describe("code reviewer over Spindle MCP", () => {
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
   }, 60_000)
 
-  it("keeps a not-reviewable file out of reads, searches and findings, but reviews a filtered file's deletion", async () => {
+  it("keeps not-reviewable files out of reads, searches, diffs and findings, but reviews a filtered file's deletion", async () => {
+    // entry.dat was a filtered file and is now a directory holding another, so its deletion diff must not show the new one.
     const repo = repository(
-      { "notes.dat": "secret new\n" },
-      { ".gitattributes": "*.dat filter=probe\n", "old.dat": "secret old\n" },
+      { "café.dat": "secret new\n", "notes.dat:public": "secret but reviewable\n" },
+      { ".gitattributes": "*.dat filter=probe\n", "entry.dat": "secret old\n", "café.dat": "old\n" },
     )
     repo.git("config", "filter.probe.clean", "cat")
-    rmSync(path.join(repo.root, "old.dat"))
-    const onNotes = { ...emptyList, location: { path: "notes.dat", start: 1, end: 1 } }
+    rmSync(path.join(repo.root, "entry.dat"))
+    repo.write("entry.dat/new.dat", "secret inside\n")
+    const onCafe = { ...emptyList, location: { path: "./café.dat", start: 1, end: 1 } }
     const server = await open(repo.root, [
       { name: "inspect_changes" },
-      { name: "read_diff", args: { path: "old.dat" } },
-      { name: "read_file", args: { path: "notes.dat" } },
+      { name: "read_diff", args: { path: "entry.dat" } },
+      { name: "read_file", args: { path: "./café.dat" } },
       { name: "search_code", args: { pattern: "secret" } },
-      { name: "record_assessment", args: { summary: "Drops old.dat.", findings: [onNotes] } },
-      { name: "record_assessment", args: { summary: "Drops old.dat.", findings: [] } },
+      { name: "read_diff", args: { path: "notes.dat:public" } },
+      { name: "record_assessment", args: { summary: "Moves entry.", findings: [onCafe] } },
+      { name: "record_assessment", args: { summary: "Moves entry.", findings: [] } },
       finish("approve", []),
     ])
     await expect(server.review()).resolves.toMatchObject({
-      result: { reviewed: { files: 1, notReviewed: ["notes.dat"] } },
+      result: { reviewed: { files: 2, notReviewed: ["café.dat", "entry.dat/new.dat"] } },
     })
     expect(server.toolResults(2).at(-1)).toContain("-secret old")
-    expect(server.toolResults(3).at(-1)).toContain("notes.dat is not reviewable here")
-    expect(server.toolResults(4).at(-1)).toBe("No matches.")
-    expect(server.toolResults(5).at(-1)).toContain("notes.dat is not reviewable here")
+    expect(server.toolResults(2).at(-1)).not.toContain("secret inside")
+    expect(server.toolResults(3).at(-1)).toContain("is not reviewable here")
+    expect(server.toolResults(4).at(-1)).toBe("notes.dat:public:1:secret but reviewable")
+    expect(server.toolResults(6).at(-1)).toContain("is not reviewable here")
   }, 60_000)
 
   it("snapshots a SHA-256 repository with a split index", async () => {
@@ -358,12 +362,17 @@ describe("code reviewer over Spindle MCP", () => {
     expect(server.toolResults(2).at(-1)).toContain("src is not a changed file")
   }, 60_000)
 
-  it("leaves a split-index submodule untouched while reporting its edits as not reviewable", async () => {
-    const sub = repository({}, { "f.txt": "one\n" })
+  it("leaves nested split-index submodules untouched while reporting their edits as not reviewable", async () => {
+    const inner = repository({}, { "f.txt": "one\n" })
+    const sub = repository({})
+    sub.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.root, "inner")
+    sub.git("commit", "-qm", "add inner")
     const repo = repository({})
     repo.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "sub")
     repo.git("commit", "-qm", "add sub")
-    const nested = path.join(repo.root, "sub")
+    repo.git("-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+    // The edit sits two levels down, so only a recursive check sees it, and a plain status would read its index.
+    const nested = path.join(repo.root, "sub", "inner")
     const git = (...args: string[]) => execFileSync("git", ["-C", nested, ...args], { encoding: "utf8" })
     git("config", "core.splitIndex", "true")
     git("update-index", "--split-index")

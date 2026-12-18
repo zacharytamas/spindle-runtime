@@ -80,6 +80,8 @@ interface ExecFailure {
 const baseEnv = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
   GIT_OPTIONAL_LOCKS: "0",
+  // A partial clone would otherwise fetch a missing object from its configured remote.
+  GIT_NO_LAZY_FETCH: "1",
   GIT_TERMINAL_PROMPT: "0",
 })
 
@@ -301,34 +303,52 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
     return git(repo, ["write-tree"], [], env).trim()
   })
 
-// Checked-out submodules whose own working tree has edits, or whose state Git cannot read. A tree records only a
-// submodule's commit, so a snapshot misses them. `git status` in the superproject would re-hash racily clean files
-// through the project's clean filters, so this lists gitlinks from the index and asks each submodule about its own files.
-export const dirtySubmodules = (repo: Repo) =>
-  withIndex(repo, (env) => git(repo, ["ls-files", "--stage", "-z"], [], env))
+// Checked-out gitlinks in an index, with the commit each records. Entries are "<mode> <oid> <stage>\t<path>".
+const gitlinks = (repo: Repo, env: Record<string, string>) =>
+  git(repo, ["ls-files", "--stage", "-z"], [], env)
     .split("\0")
-    .flatMap((entry) => (entry.startsWith("160000 ") ? [entry.slice(entry.indexOf("\t") + 1)] : []))
-    .filter((file) => {
-      const dir = path.join(repo.root, file)
-      if (!existsSync(path.join(dir, ".git"))) {
-        return false
-      }
-      try {
-        // A submodule has its own index, so its status reads a private copy too.
-        const submodule = openRepo(dir)
-        return (
-          withIndex(submodule, (env) =>
-            exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], env),
-          ).trim() !== ""
-        )
-      } catch (error) {
-        // A submodule Git cannot read is not known to be clean.
-        if (error instanceof GitError) {
-          return true
-        }
-        throw error
-      }
+    .flatMap((entry) => {
+      const [mode, oid = ""] = entry.split(" ")
+      const dir = path.join(repo.root, entry.slice(entry.indexOf("\t") + 1))
+      return mode === "160000" && existsSync(path.join(dir, ".git")) ? [{ dir, oid }] : []
     })
+
+// A submodule has edits when its own files changed, or when a submodule inside it has edits or sits on another commit
+// than the one it records. Each level reads its own private index and leaves its submodules alone, because `git status`
+// would otherwise read, and refresh, every nested index.
+const submoduleDirty = (dir: string): boolean => {
+  try {
+    const submodule = openRepo(dir)
+    return withIndex(submodule, (env) => {
+      const status = exec(
+        dir,
+        [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"],
+        env,
+      )
+      return (
+        status.trim() !== "" ||
+        gitlinks(submodule, env).some(
+          (link) =>
+            exec(link.dir, ["rev-parse", "--verify", "HEAD"], {}).trim() !== link.oid || submoduleDirty(link.dir),
+        )
+      )
+    })
+  } catch (error) {
+    // A submodule Git cannot read is not known to be clean.
+    if (error instanceof GitError) {
+      return true
+    }
+    throw error
+  }
+}
+
+// Checked-out submodules whose working trees have edits, or whose state Git cannot read. A tree records only a
+// submodule's commit, so a snapshot misses them. `git status` in the superproject would re-hash racily clean files
+// through the project's clean filters, so this lists gitlinks from the index and asks each submodule about its files.
+export const dirtySubmodules = (repo: Repo) =>
+  withIndex(repo, (env) => gitlinks(repo, env))
+    .filter((link) => submoduleDirty(link.dir))
+    .map((link) => path.relative(repo.root, link.dir))
 
 const count = (value: string) => (value === "-" ? null : Number(value))
 
@@ -366,8 +386,32 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   return files
 }
 
-export const diff = (repo: Repo, base: string, head: string, files: readonly string[] = []) =>
-  git(repo, [...literal, "diff", ...DIFF_FLAGS, base, head, "--", ...files])
+// Exact repository-relative paths, and everything below them, left out of a diff or search.
+const excluding = (paths: readonly string[]) => paths.map((file) => `:(top,literal,exclude)${file}`)
+
+export const diff = (
+  repo: Repo,
+  base: string,
+  head: string,
+  files: readonly string[] = [],
+  outside: readonly string[] = [],
+) =>
+  git(repo, [
+    "diff",
+    ...DIFF_FLAGS,
+    base,
+    head,
+    "--",
+    ...files.map((file) => `:(top,literal)${file}`),
+    ...excluding(outside),
+  ])
+
+// The repository-relative spelling Git uses for a path in a tree, so "./a" and "a//b" match the names the review
+// lists. Undefined when the tree has no such path.
+export const canonical = (repo: Repo, tree: string, file: string) =>
+  git(repo, [...literal, "ls-tree", "-z", "--full-tree", "--name-only", tree, "--", file])
+    .split("\0")
+    .find(Boolean)
 
 // Undefined when the path is not a file in the tree.
 export const blob = (repo: Repo, tree: string, file: string) => {
@@ -379,8 +423,28 @@ export const blob = (repo: Repo, tree: string, file: string) => {
 }
 
 // Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
-export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
-  git(repo, ["grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths], [1])
+// Matches print with unquoted paths, and `outside` paths stay out of the search itself.
+export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[], outside: readonly string[]) =>
+  git(
+    repo,
+    [
+      "-c",
+      "core.quotePath=false",
+      "grep",
+      "--no-recurse-submodules",
+      "-n",
+      "-I",
+      "--no-color",
+      "-E",
+      "-e",
+      pattern,
+      tree,
+      "--",
+      ...paths,
+      ...excluding(outside),
+    ],
+    [1],
+  )
     .split("\n")
     .filter(Boolean)
     .map((line) => line.slice(tree.length + 1))
