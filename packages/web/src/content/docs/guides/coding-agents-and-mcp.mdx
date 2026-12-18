@@ -1,11 +1,20 @@
 ---
 title: Expose agents via CLI and MCP
-description: Register agent aliases in config.toml, validate structured inputs and workspace agents.toml files, and expose agents to Codex and Claude Code via spindle mcp.
+description: Register agent tools, connect Codex and Claude Code over MCP, and run a local upgrade planner that asks for missing details across calls.
 ---
 
-import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+import { Aside, Code, TabItem, Tabs } from "@astrojs/starlight/components"
+import planner from "#web/examples/plan-upgrade/agents/agents/planner.ts?raw"
+import offline from "#web/examples/plan-upgrade/agents/models/offline.ts?raw"
+import plan from "#web/examples/plan-upgrade/agents/prompts/plan.ts?raw"
+import ask from "#web/examples/plan-upgrade/agents/tools/ask_caller.ts?raw"
+import finish from "#web/examples/plan-upgrade/agents/tools/finish_plan.ts?raw"
+import codex from "#web/examples/plan-upgrade/codex.toml?raw"
+import registration from "#web/examples/plan-upgrade/operator.toml?raw"
+import claude from "#web/examples/plan-upgrade/spindle-mcp.json?raw"
+import turns from "#web/examples/plan-upgrade/turns.json"
 
-Spindle lets you register any local agent project under a clean tool alias in `~/.config/spindle/config.toml`, invoke it from the shell with `spindle invoke`, and expose it as an MCP tool to Codex and Claude Code with `spindle mcp`.
+Register local agents as tools for Codex or Claude Code. Use `spindle invoke` for one-shot calls from the shell. To [let a specialist ask questions](#let-a-specialist-ask-questions), start with the standalone MCP example below.
 
 ## Register agent tools in `config.toml`
 
@@ -38,7 +47,7 @@ spindle tools describe structured_lookup --json
 
 - **`project`** must be an absolute path without `~`.
 - **`agent`** must match a visible agent with a `prompt` on `sideA` and `{ human: true }` on `sideB`.
-- **`completion`** defaults to `"session"` (requires `state.stopSession({ result })` with nonblank text). Set `"reply"` when the agent finishes with a completed assistant message instead.
+- **`completion`** defaults to `"session"` (requires `state.stopSession({ result })` with nonblank text). Set `"reply"` for a completed assistant message or `"interactive"` for questions and a final object over MCP.
 - **`input`** defaults to `"message"` (takes `{ message: string }`). Set `"structured"` to expose a typed JSON object.
 
 ## Define structured inputs (`input = "structured"`)
@@ -113,7 +122,7 @@ With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "o
 
 ## Connect Codex and Claude Code via `spindle mcp`
 
-`spindle mcp` exposes every registered alias over stdio using the same descriptions and schemas printed by `spindle tools describe`, running up to `4` concurrent worker slots per server.
+`spindle mcp` exposes every registered alias over stdio with the same input schemas as `spindle tools describe`. The server runs up to four workers at once. Use these settings for `session` and `reply` tools. If any tool is interactive, use the [interactive client settings](#connect-the-client).
 
 <Tabs syncKey="mcp-clients">
   <TabItem label="Codex">
@@ -145,8 +154,133 @@ Save `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json`:
   </TabItem>
 </Tabs>
 
-Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits; edits to `agents.toml` apply automatically on the next call.
+Pass the environment variables needed by your provider routes (or use `SPINDLE_CONFIG` to expose only a subset of tools). Restart the MCP server to pick up `config.toml` edits. Changes to `agents.toml` apply to new conversations. A resumed conversation keeps its original settings.
 
-<Aside type="caution" title="Workspace paths are configuration, not a sandbox">
-  Registered agent tools run with your OS permissions and network access. Only register projects you trust.
+<Aside type="caution" title="Register only trusted code">
+  Registered agent tools run with your OS permissions and network access. Messages and files can contain sensitive data.
+  Protect the session directory and backups.
 </Aside>
+
+## Let a specialist ask questions
+
+The upgrade planner needs two facts. Your coding agent can read the target Node version from the CI workflow. Only you can decide which older versions to support. Each question ends the current call, so you can answer later.
+
+The planner uses a local, deterministic model. It needs no provider credentials. Your coding client still uses its own model. Use a test repository and sample data for the first run.
+
+### Create the planner
+
+[Install the CLI](/start/getting-started/#install-the-cli) and check that `spindle mcp --help` lists `--sessions-dir`. In a directory outside the repository you want to upgrade, run these commands.
+
+```sh
+mkdir plan-upgrade
+cd plan-upgrade
+npm init -y
+npm pkg set type=module
+npm install @standardagents/spec@0.45.13 zod@4.6.7
+mkdir -p agents/agents agents/models agents/prompts agents/tools
+```
+
+Copy the five files below. The planner stops on `ask_caller`. Spindle reads the `turn` property from the tool's successful JSON result. The human side lets the caller answer on a later turn.
+
+<Code code={planner} lang="ts" title="agents/agents/planner.ts" />
+
+<Code code={plan} lang="ts" title="agents/prompts/plan.ts" />
+
+<Code code={ask} lang="ts" title="agents/tools/ask_caller.ts" />
+
+The second tool ends the session with a JSON object. Spindle returns that object as the final result.
+
+<Code code={finish} lang="ts" title="agents/tools/finish_plan.ts" />
+
+The local model reads the initial request and subsequent answers from chat history. It asks only for missing fields.
+
+<Code code={offline} lang="ts" title="agents/models/offline.ts" />
+
+Run `spindle validate . --list`. Expect one agent, one prompt, two tools, and one model. Run `pwd` to get the absolute project path.
+
+### Register the planner and create private storage
+
+Use a dedicated operator file to expose just this example. For a new installation, run the setup once. The shell refuses to overwrite an existing key.
+
+```sh
+state="$HOME/.local/state/spindle"
+(umask 077 && mkdir -p "$HOME/.config/spindle" "$state/sessions" &&
+  set -C && openssl rand -base64 32 > "$state/mcp.key")
+```
+
+Keep the same key across restarts. Back it up separately from the session files. The client configurations below use `SPINDLE_ENCRYPTION_KEY_FILE`. Leave `SPINDLE_ENCRYPTION_KEY` unset for this server. Spindle accepts only one [key source](/reference/configuration/#environment-variables).
+
+Save this file with the absolute path from `pwd` in place of `/opt/agents/plan-upgrade`.
+
+<Code code={registration} lang="toml" title="~/.config/spindle/planner.toml" />
+
+```sh
+SPINDLE_CONFIG="$HOME/.config/spindle/planner.toml" spindle tools describe plan_upgrade --json
+```
+
+Check that `package` is the only required input. Discovery checks the question tool without starting a conversation. `spindle invoke` rejects interactive aliases with `invalid_config`. Only MCP supplies the shared `spindle_answer` tool.
+
+### Connect the client
+
+If you added the earlier server entry, replace it with this one. Substitute your home directory for `/home/me` and the repository to upgrade for `/work/app`. Use absolute paths. The client must be able to find `spindle` on its `PATH`.
+
+<Tabs syncKey="mcp-clients">
+  <TabItem label="Codex">
+
+Save the server entry in the trusted repository's `.codex/config.toml`. Start Codex in that repository.
+
+<Code code={codex} lang="toml" title=".codex/config.toml" />
+
+  </TabItem>
+  <TabItem label="Claude Code">
+
+Save this file in the repository. Run `claude --mcp-config ./spindle-mcp.json` there.
+
+<Code code={claude} lang="json" title="spindle-mcp.json" />
+
+  </TabItem>
+</Tabs>
+
+Confirm that the client lists `plan_upgrade` and `spindle_answer`. If the server fails to start, check the [storage flags](/reference/cli/#spindle-mcp) and the key file. A registration named `spindle_answer` conflicts with the shared tool when any alias is interactive.
+
+### Run the conversation
+
+Give the coding agent this task.
+
+> Call `plan_upgrade` with only the package `web-api`. For each question, check the CI workflow for facts and ask me about compatibility preferences. Send each answer with `spindle_answer`. Show me the final plan.
+
+In this example the CI workflow specifies Node 24. The developer asks to keep Node 22. Use the values for your project. The transcript abbreviates the continuations as `c1` and `c2`. Treat the real values as credentials. Pass them unchanged to `spindle_answer` and keep them out of logs.
+
+**1. Start the plan.** The caller sends a structured object directly to the alias.
+
+<Code code={JSON.stringify(turns[0].input, null, 2)} lang="json" title={turns[0].tool} />
+<Code code={JSON.stringify(turns[0].output, null, 2)} lang="json" title="structuredContent" />
+
+**2. Check the repository.** The caller reads the Node version in `.github/workflows/ci.yml` and sends the answer with the first continuation.
+
+<Code code={JSON.stringify(turns[1].input, null, 2)} lang="json" title={turns[1].tool} />
+<Code code={JSON.stringify(turns[1].output, null, 2)} lang="json" title="structuredContent" />
+
+**3. Ask the developer.** Reply “Keep Node 22” when the client asks. It sends your preference with the new continuation.
+
+<Code code={JSON.stringify(turns[2].input, null, 2)} lang="json" title={turns[2].tool} />
+<Code code={JSON.stringify(turns[2].output, null, 2)} lang="json" title="structuredContent" />
+
+On `needs_input`, send one nonblank answer for every question ID in a single call. Spindle sends the answers to the same root as one user message in question order. No worker waits between calls. On `completed`, use `result` and stop. To finish in one call, pass all three fields from that result to `plan_upgrade`.
+
+### Recover a lost reply
+
+If the initial reply is lost, calling the alias again starts a new conversation. Check for external effects first.
+
+If an **answer** reply is lost, retry `spindle_answer` with the same continuation and answers. This also applies after `failed`, `timeout`, or `cancelled`. Spindle may already have accepted the batch. A retry can replay a saved failure or the original reply, including the same next continuation. An older reply can describe a question you have already answered.
+
+| Code | What to do |
+| --- | --- |
+| `in_progress` | Retry the same batch later. |
+| `already_answered` | Recover the original answers. A different batch cannot replace them. |
+| `invalid_input` | Check the continuation and supply each question ID exactly once. |
+| `invalid_config` | Check the registration, key, workspace, and session directory against the original setup. |
+| `conflict` or `expired` | Stop using this continuation. Check the previous work before starting a new plan. |
+| `outcome_unknown` | Spindle accepted the answers and lost the worker before saving a reply. Inspect external effects. Spindle will never send those answers again. |
+
+A failure or unknown outcome does not undo external work. See [retention and offline cleanup](/reference/configuration/#interactive-session-storage) before retiring the example.

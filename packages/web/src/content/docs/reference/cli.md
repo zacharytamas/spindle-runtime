@@ -110,12 +110,12 @@ Manage Agent Skills libraries in `--db` (requires `--db` and exactly one of `--s
 
 Inspect registered `[tools.<alias>]` entries in operator `config.toml`.
 
-- `spindle tools list` prints sorted aliases without importing projects.
-- `spindle tools describe <alias> [--timeout 300] [--json]` loads the target project in an isolated worker and prints `{ name, description, inputSchema }`.
+- `spindle tools list` prints sorted aliases without importing projects. It omits the generated MCP helper.
+- `spindle tools describe <alias> [--timeout 300] [--json]` loads the target project in an isolated worker and prints `{ name, description, inputSchema }`. For an interactive alias it checks the question tool without a session database or a model call.
 
 ### `spindle invoke <alias>`
 
-Execute a registered agent once in an isolated worker with fresh `:memory:` state.
+Execute a `session` or `reply` tool once in an isolated worker with fresh `:memory:` state. An interactive alias returns `invalid_config` before reading stdin. Use `spindle mcp` for that alias.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -127,7 +127,22 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 
 ### `spindle mcp`
 
-Expose all registered aliases from `config.toml` over MCP stdio (`Server` concurrency limit `4` workers). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`).
+Expose registered aliases over MCP stdio. The server runs up to four workers at once across discovery requests and tool calls.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--workspace <dir>` | `"."` | Workspace bound at startup for all calls. |
+| `--timeout <sec>` | `300` | Deadline per discovery request or call, including time waiting for a worker. |
+| `--sessions-dir <dir>` | None | Absolute path to an existing private directory for interactive conversations. |
+| `--session-ttl <sec>` | None | Retention per question or saved reply. Minimum `0.001` seconds, rounded to milliseconds. The expiry must fit a safe integer in microseconds. |
+
+If any registration uses `completion = "interactive"`, the server requires both session flags and a [database key](/reference/configuration/#interactive-session-storage). Servers with only `session` and `reply` tools need none of them.
+
+```sh
+spindle mcp --workspace /work/app --sessions-dir "$HOME/.local/state/spindle/sessions" --session-ttl 86400
+```
+
+An interactive server adds one `spindle_answer` tool. Interactive aliases and the helper return JSON text and matching `structuredContent`. A successful turn has status `needs_input` or `completed`. A tool failure sets `isError`. A `needs_input` error from a one-shot tool has no continuation. See the [answer payloads](/guides/coding-agents-and-mcp/#run-the-conversation) and [retry rules](/guides/coding-agents-and-mcp/#recover-a-lost-reply).
 
 ### `spindle serve [dir]`
 

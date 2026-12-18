@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/work/app",
+        "--sessions-dir",
+        "/home/me/.local/state/spindle/sessions",
+        "--session-ttl",
+        "86400"
+      ],
+      "env": {
+        "SPINDLE_CONFIG": "/home/me/.config/spindle/planner.toml",
+        "SPINDLE_ENCRYPTION_KEY_FILE": "/home/me/.local/state/spindle/mcp.key"
+      }
+    }
+  }
+}

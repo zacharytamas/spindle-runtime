@@ -1,8 +1,13 @@
-import { spawnSync } from "node:child_process"
+import assert from "node:assert/strict"
+import { spawn, spawnSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { once } from "node:events"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
+import { isDeepStrictEqual } from "node:util"
 
 import { typecheckSnippet } from "#web/examples/package-api-expert/lib/typecheck.ts"
 
@@ -106,8 +111,97 @@ const verifyJsonArrayFile = (filePath) => {
   }
 }
 
-const verifyExampleProjects = (failures) => {
+const callPlanner = async (cwd, env, name, args) => {
+  const child = spawn(
+    process.execPath,
+    [CLI_MAIN, "mcp", "--sessions-dir", path.join(cwd, "sessions"), "--session-ttl", "300"],
+    {
+      cwd,
+      env,
+      timeout: 30_000,
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  )
+  const exited = once(child, "close")
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const send = (method, params, id) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params, id })}\n`)
+  const receive = async (id) => {
+    const { value } = await lines.next()
+    assert.ok(value, `MCP server exited before reply ${id}`)
+    const reply = JSON.parse(value)
+    assert.equal(reply.id, id)
+    assert.ok(reply.result && !reply.result.isError, `MCP request ${id} failed for ${name}`)
+    return reply.result
+  }
+  try {
+    send(
+      "initialize",
+      { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "examples", version: "1" } },
+      1,
+    )
+    await receive(1)
+    send("notifications/initialized", {})
+    send("tools/call", { name, arguments: args }, 2)
+    const { structuredContent, content } = await receive(2)
+    assert.ok(
+      isDeepStrictEqual(structuredContent, JSON.parse(content[0].text)),
+      "MCP text differs from structuredContent",
+    )
+    return structuredContent
+  } finally {
+    child.stdin.end()
+    const [code] = await exited
+    assert.equal(code, 0, "MCP server did not exit cleanly")
+  }
+}
+
+const verifyPlanner = async (dir) => {
+  const turns = JSON.parse(readFileSync(path.join(dir, "turns.json"), "utf8"))
+  const registration = readFileSync(path.join(dir, "operator.toml"), "utf8")
+  const config = path.join(dir, "local.toml")
+  writeFileSync(config, registration.replace('"/opt/agents/plan-upgrade"', JSON.stringify(dir)))
+  mkdirSync(path.join(dir, "sessions"), { mode: 0o700 })
+  const trace = path.join(dir, "requests")
+  const env = {
+    ...process.env,
+    SPINDLE_CONFIG: config,
+    SPINDLE_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+    PLAN_UPGRADE_TRACE: trace,
+  }
+  delete env.SPINDLE_ENCRYPTION_KEY_FILE
+  const call = (tool, input) => callPlanner(dir, env, tool, input)
+  const tokens = new Map()
+  const resolve = (value) => (value.continuation ? { ...value, continuation: tokens.get(value.continuation) } : value)
+  for (const { tool, input, output } of turns) {
+    const reply = await call(tool, resolve(input))
+    if (reply.status === "needs_input") {
+      assert.ok(output.continuation && !tokens.has(output.continuation), "Expected a new transcript label")
+      assert.ok(
+        reply.continuation && ![...tokens.values()].includes(reply.continuation),
+        "Expected a fresh continuation",
+      )
+      tokens.set(output.continuation, reply.continuation)
+    }
+    assert.ok(
+      isDeepStrictEqual(reply, resolve(output)),
+      `Transcript mismatch for ${tool} after ${input.continuation ?? "start"}`,
+    )
+  }
+  assert.equal(readFileSync(trace, "utf8"), "xxx", "Expected one model request per turn")
+  for (const { tool, input, output } of turns.slice(1)) {
+    const replay = await call(tool, resolve(input))
+    assert.ok(isDeepStrictEqual(replay, resolve(output)), "Replay changed the saved response")
+  }
+  assert.equal(readFileSync(trace, "utf8"), "xxx", "Replay called the model")
+  const result = { package: "worker", target: "26", compatibility: "Keep Node 24" }
+  const immediate = await call("plan_upgrade", result)
+  assert.ok(isDeepStrictEqual(immediate, { status: "completed", result }), "Expected the supplied plan back")
+  assert.equal(readFileSync(trace, "utf8"), "xxxx", "Expected immediate completion in one request")
+}
+
+const verifyExampleProjects = async (failures) => {
   const checks = [
+    { name: "plan-upgrade", expectedAgents: ["planner"], runs: [], jsonFiles: [] },
     {
       name: "first-tool",
       expectedAgents: ["converter"],
@@ -203,6 +297,9 @@ const verifyExampleProjects = (failures) => {
           })
           assertContainsAll(runRes.stdout, run.expectStdout, `${example.name} run (${run.script})`)
           runCount += 1
+        }
+        if (example.name === "plan-upgrade") {
+          await verifyPlanner(dir)
         }
         if (example.name === "package-api-expert") {
           verifyPackageGrader(dir, example.env, failures)
@@ -330,7 +427,7 @@ const verifySpecSymbols = (failures) => {
   return checkedCount
 }
 
-const main = () => {
+const main = async () => {
   if (!existsSync(CLI_MAIN)) {
     console.error(`FAIL: Missing compiled CLI at ${CLI_MAIN}. Run pnpm build in the repository root first.`)
     process.exitCode = 1
@@ -344,7 +441,7 @@ const main = () => {
 
   const failures = []
   verifySnippetTypes(failures)
-  const { exampleCount, runCount } = verifyExampleProjects(failures)
+  const { exampleCount, runCount } = await verifyExampleProjects(failures)
   verifyHeroMatchesInit(failures)
   const symbolCount = verifySpecSymbols(failures)
 
@@ -357,8 +454,8 @@ const main = () => {
   }
 
   console.log(
-    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, package grader checks passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
+    `verify-examples: OK (${exampleCount} projects validated, ${runCount} scripted runs passed, MCP transcript and replay checked, package grader checks passed, hero matches init demo, ${symbolCount} spec symbols verified)`,
   )
 }
 
-main()
+await main()

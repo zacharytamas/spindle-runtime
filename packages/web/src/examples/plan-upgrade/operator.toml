@@ -1,0 +1,6 @@
+[tools.plan_upgrade]
+project = "/opt/agents/plan-upgrade"
+agent = "planner"
+description = "Plan a Node upgrade. Check CI for the target and ask the developer about compatibility."
+input = "structured"
+completion = "interactive"

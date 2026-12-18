@@ -44,7 +44,21 @@ Alias must match `/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/` (quote aliases containing dot
 | `description` | No | Agent `toolDescription` | Nonblank tool description |
 | `config_id` | No | None | Exact key matching `[agents."<config_id>"]` in workspace `agents.toml` |
 | `input` | No | `"message"` | `"message"` or `"structured"` |
-| `completion` | No | `"session"` | `"session"` (`state.stopSession({ result })`) or `"reply"` (assistant reply) |
+| `completion` | No | `"session"` | `"session"` (`state.stopSession({ result })`), `"reply"` (assistant reply), or `"interactive"` (MCP questions and final JSON object) |
+
+For an [interactive tool](/guides/coding-agents-and-mcp/#let-a-specialist-ask-questions), side A must name a prompt, a `stopTool` that the prompt offers, and a nonblank `stopToolResponseProperty`. Side B must be human. The name `spindle_answer` is reserved on servers with at least one interactive alias.
+
+The root's successful stop tool returns a JSON result. The named property must contain a nonempty `questions` array with unique IDs. Each question has a nonblank string `id` and `prompt`. The property can also include a `progress` string and a partial `result` object. Spindle supplies the status and continuation. Finish any turn with `state.stopSession({ result: JSON.stringify(plan) })`, where `plan` is a JSON object.
+
+## Interactive session storage
+
+For interactive tools, [`spindle mcp`](/reference/cli/#spindle-mcp) requires a private, user-owned directory with write and search access. Use mode `0700`. The directory itself cannot be a symlink. Set exactly one [encryption key variable](#environment-variables). Protect the key separately from the directory and its backups. Messages and files can contain sensitive information.
+
+Resuming a conversation or replaying an answer requires the original key, session directory, alias, canonical project, agent, input and completion modes, configuration ID, and question binding. Spindle checks the workspace's canonical path, device, and inode. Replacing the workspace at the same path breaks the binding. Edits to `agents.toml` affect new conversations. Resuming keeps the original arguments and settings. Project code and provider credentials can still change.
+
+`--session-ttl` starts when Spindle publishes a question. Acceptance reserves the round while the worker runs. A saved reply and any next question each get a fresh interval at publication. If the worker disappears before publication, the interval for the uncertain outcome starts when Spindle confirms the loss. Reads and retries never renew an interval.
+
+**Expiry leaves files on disk.** Completed conversations and failed starts can also leave files. To retire a dedicated directory, finish or abandon all conversations and outstanding retries. Stop every server and worker using the directory. Move the entire directory aside with its SQLite sidecar files. Create a new private directory before restarting. Dispose of the old files under your retention policy.
 
 ## Workspace `agents.toml`
 

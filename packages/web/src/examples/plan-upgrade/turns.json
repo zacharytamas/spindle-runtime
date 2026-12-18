@@ -1,0 +1,29 @@
+[
+  {
+    "tool": "plan_upgrade",
+    "input": { "package": "web-api" },
+    "output": {
+      "status": "needs_input",
+      "continuation": "c1",
+      "questions": [{ "id": "target", "prompt": "Which Node version does CI run?" }],
+      "progress": "Reviewing web-api"
+    }
+  },
+  {
+    "tool": "spindle_answer",
+    "input": { "continuation": "c1", "answers": [{ "id": "target", "answer": "24" }] },
+    "output": {
+      "status": "needs_input",
+      "continuation": "c2",
+      "questions": [{ "id": "compatibility", "prompt": "Which older versions must still work?" }]
+    }
+  },
+  {
+    "tool": "spindle_answer",
+    "input": { "continuation": "c2", "answers": [{ "id": "compatibility", "answer": "Keep Node 22" }] },
+    "output": {
+      "status": "completed",
+      "result": { "package": "web-api", "target": "24", "compatibility": "Keep Node 22" }
+    }
+  }
+]
