@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -102,7 +102,8 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
 // Output is read as UTF-8, which would turn an invalid byte in a path into U+FFFD and could make two files share a
 // name. A commit that changes such a path is refused rather than reviewed under the wrong name.
 const checkPaths = (repo: Repo, base: string, head: string) => {
-  const raw = execFileSync("git", ["diff", ...DIFF_FLAGS, "--name-only", "-z", base, head], {
+  // --name-status lists both names of a rename; --name-only would omit the old one.
+  const raw = execFileSync("git", ["diff", ...DIFF_FLAGS, "--name-status", "-z", base, head], {
     cwd: repo.gitDir,
     maxBuffer: MAX_OUTPUT,
     stdio: ["ignore", "pipe", "pipe"],
@@ -120,7 +121,7 @@ const literal = ["--literal-pathspecs"]
 
 const inside = (child: string, parent: string) => {
   const relative = path.relative(parent, child)
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
 // A directory only this user can enter, outside the reviewed repository. Another local user could otherwise create it
@@ -143,10 +144,22 @@ const privateRoot = (avoid: readonly string[]) => {
   return dir
 }
 
+// Private directories made during the current tool call. A tool call runs to completion before the next starts.
+const opened = new Set<string>()
+
+// Removes every private directory the current tool call made. It holds no objects, so nothing reviewed is lost.
+export const closeAll = () => {
+  for (const dir of opened) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  opened.clear()
+}
+
 // A fresh, empty bare Git directory that reads only this object store. Made for each open, so nothing left behind by an
 // earlier review can change what this one reads. It holds no refs and no objects of its own.
 const isolated = (objects: string, format: string, avoid: readonly string[]) => {
   const dir = mkdtempSync(path.join(privateRoot(avoid), "git-"))
+  opened.add(dir)
   exec(dir, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, dir])
   mkdirSync(path.join(dir, "objects", "info"), { recursive: true })
   // Git reads alternates as one path per line unless the entry is quoted.
@@ -160,18 +173,32 @@ const revParse = (cwd: string, ...args: string[]) => exec(cwd, ["rev-parse", ...
 
 // Reads where the repository lives. These are the only commands that run against the repository itself, and none of
 // them reads the index, the working tree or a setting that runs a program.
-export const openRepo = (workspace: string): Repo => {
-  const format = revParse(workspace, "--show-object-format")
-  const root = revParse(workspace, "--path-format=absolute", "--show-toplevel")
-  const repoDir = revParse(workspace, "--path-format=absolute", "--git-dir")
-  const objects = revParse(workspace, "--path-format=absolute", "--git-path", "objects")
-  if (!format || !root || !repoDir || !objects) {
-    throw new GitError("The workspace is not inside a Git work tree")
-  }
+// Binds to the repository's own Git directory. Every later turn reopens from that directory with GIT_DIR set, so a
+// core.worktree setting cannot send it to another repository.
+const bind = (root: string, repoDir: string): Repo => {
+  const env = { GIT_DIR: repoDir }
+  const format = exec(repoDir, ["rev-parse", "--show-object-format"], env).replace(/\n$/u, "")
+  const objects = exec(repoDir, ["rev-parse", "--path-format=absolute", "--git-path", "objects"], env).replace(
+    /\n$/u,
+    "",
+  )
   const gitDir = isolated(objects, format, [root, repoDir, path.dirname(objects)])
   const emptyTree = exec(gitDir, ["hash-object", "-t", "tree", "--stdin"], { GIT_DIR: gitDir }, [], "").trim()
   return { root, repoDir, gitDir, emptyTree }
 }
+
+// Finds the repository holding the workspace.
+export const openRepo = (workspace: string): Repo => {
+  const root = revParse(workspace, "--path-format=absolute", "--show-toplevel")
+  const repoDir = revParse(workspace, "--path-format=absolute", "--git-dir")
+  if (!root || !repoDir) {
+    throw new GitError("The workspace is not inside a Git work tree")
+  }
+  return bind(root, repoDir)
+}
+
+// Reopens a review's repository on a later turn.
+export const reopenRepo = (root: string, repoDir: string) => bind(root, repoDir)
 
 // The commit a revision names in the repository. ":path" and ":0:path" name index entries and are refused, so the
 // index is never read; ":/text" searches commit messages and stays allowed. The name is resolved before peeling, since
@@ -196,13 +223,12 @@ export const resolveCommit = (repo: Repo, ref: string) => {
 // The first parent, or the empty tree for a root commit. A shallow clone lists a parent it does not hold; comparing
 // against the empty tree there would report every file as added, so the review refuses instead.
 export const parentOf = (repo: Repo, commit: string) => {
-  const header = git(repo, ["cat-file", "commit", commit]).split("\n\n")[0] ?? ""
-  const parent = /^parent (?<oid>[0-9a-f]+)$/mu.exec(header)?.groups?.oid
-  if (parent === undefined) {
+  // `^1` names the parent the commit lists, held or not; it fails only for a root commit.
+  const parent = git(repo, ["rev-parse", "--verify", "--quiet", `${commit}^1`], [1]).trim()
+  if (!parent) {
     return repo.emptyTree
   }
-  const held = git(repo, ["rev-parse", "--verify", "--quiet", `${parent}^{commit}`], [1]).trim()
-  if (!held) {
+  if (git(repo, ["cat-file", "-t", parent], [128]).trim() !== "commit") {
     throw new GitError(`The parent of ${commit.slice(0, 12)} is not in this clone. Fetch more history and try again.`)
   }
   return parent

@@ -82,6 +82,8 @@ export interface Snapshot {
   // The commit as the host named it.
   readonly target: Required<Input>
   readonly root: string
+  // The repository's own Git directory. Later turns reopen from it, never from the work tree.
+  readonly repoDir: string
   // The first parent, or the empty tree for a root commit.
   readonly base: string
   // The reviewed commit, resolved once so a moving branch cannot change it mid-review.

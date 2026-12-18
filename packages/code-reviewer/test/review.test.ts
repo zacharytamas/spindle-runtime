@@ -1,14 +1,17 @@
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { committed, repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
@@ -341,14 +344,61 @@ describe("code reviewer over Spindle MCP", () => {
     expect(refused.toolResults(1).at(-1)).toContain("is inside the reviewed repository")
     expect(readdirSync(inner)).toStrictEqual([])
     const claimed = { id: "F1", disposition: "withdrawn", basis: "host_claim", reason: "The host said so." }
-    const server = await open(repo.root, [
-      { name: "inspect_changes" },
-      { name: "read_diff" },
-      record(),
-      finish("approve", [claimed]),
-      finish("request_changes", [kept]),
-    ])
+    // Its own temporary directory, so every private Git directory the review makes is visible here.
+    const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+    const server = await open(
+      repo.root,
+      [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        record(),
+        finish("approve", [claimed]),
+        finish("request_changes", [kept]),
+      ],
+      { TMPDIR: temporary },
+    )
     await expect(server.review()).resolves.toMatchObject({ result: { verdict: "request_changes" } })
     expect(server.toolResults(4).at(-1)).toContain("No answer from that audience supports the claimed basis of: F1")
+    // Each tool call removes the private Git directories it made, including the calls that failed.
+    const [root] = readdirSync(temporary)
+    expect(root === undefined ? [] : readdirSync(path.join(temporary, root))).toStrictEqual([])
+  }, 60_000)
+
+  it("keeps reviewing its own repository when core.worktree points at another checkout", async () => {
+    const repo = committed({ "src/average.js": halved }, "add half")
+    const other = repository({})
+    repo.git("config", "core.worktree", other.root)
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "src/average.js" } },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      { name: "read_diff", args: { path: "src/average.js" } },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review()
+    expect(server.toolResults(2).at(-1)).toContain("+export const half")
+    await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
+      result: { verdict: "request_changes" },
+    })
+    // A fresh worker reopens the review, and still reads this repository.
+    expect(server.toolResults(5).at(-1)).toContain("+export const half")
+  }, 60_000)
+
+  it("refuses a commit that renames a file whose name is not valid UTF-8", async () => {
+    const repo = repository({})
+    const blob = repo.git("rev-parse", "HEAD:src/average.js")
+    const tree = (name: Buffer) =>
+      execFileSync("git", ["mktree", "-z"], {
+        cwd: repo.root,
+        input: Buffer.concat([Buffer.from(`100644 blob ${blob}\t`), name, Buffer.from("\0")]),
+        encoding: "utf8",
+      }).trim()
+    const before = repo.git("commit-tree", tree(Buffer.from([0x6f, 0xff])), "-p", "HEAD", "-m", "odd")
+    const after = repo.git("commit-tree", tree(Buffer.from("new")), "-p", before, "-m", "rename")
+    const server = await open(repo.root, [{ name: "inspect_changes" }])
+    await server.review({ commit: after }).catch(() => undefined)
+    expect(server.toolResults(1).at(-1)).toContain("not valid UTF-8")
   }, 60_000)
 })

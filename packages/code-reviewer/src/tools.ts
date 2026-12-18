@@ -50,6 +50,8 @@ const guarded =
         return refuse(error.message)
       }
       throw error
+    } finally {
+      git.closeAll()
     }
   }
 
@@ -71,7 +73,7 @@ const settings = (state: ThreadState) => {
 const load = async (state: ThreadState) => (await state.getValue<Review>(STATE_KEY)) ?? undefined
 const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, review)
 
-const open = (review: Review) => git.openRepo(review.snapshot.root)
+const open = (review: Review) => git.reopenRepo(review.snapshot.root, review.snapshot.repoDir)
 
 // The first inspection resolves the commit once. Later reads use the stored oids, so a branch that moves during the
 // interview cannot change what was reviewed.
@@ -90,6 +92,7 @@ const ensureReview = async (state: ThreadState) => {
     snapshot: {
       target,
       root: repo.root,
+      repoDir: repo.repoDir,
       base,
       head,
       files: changed.map((file) => file.path),
