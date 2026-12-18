@@ -14,6 +14,12 @@ The agent that wrote a change knows why it made each decision. That knowledge ma
 
 The tools enforce this order. The reviewer cannot ask a question before its assessment is recorded, cannot change that record afterwards, and cannot finish while a preliminary finding is unresolved.
 
+The tools also check each resolution against the record.
+
+- A defect stays unless the reviewer verified evidence against it. An answer cannot withdraw it, lower its severity or move it to another category. If you accept a defect's risk, the reviewer keeps the finding and records your answer with it.
+- An answer can settle a risk, design, simplification or tests concern. The resolution must cite the answer's question id. That question must have gone to the right audience, listed the finding in `affects`, and received a usable answer. A blank answer, or one that is `unknown` or `unavailable` (with or without the `Operator:` prefix), settles nothing. The questions ask the host to answer `unknown:` with a reason when nobody knows, so the reviewer can recognize it.
+- The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings, `approve_with_comments` allows `medium` or lower, and `request_changes` needs at least one finding. `inconclusive` is always allowed.
+
 ## What it reviews
 
 Your uncommitted changes, by default, or one commit against its first parent.
@@ -108,9 +114,9 @@ A completed review returns an object like this.
 }
 ```
 
-- `verdict` is `approve`, `approve_with_comments`, `request_changes` or `inconclusive`. The reviewer cannot approve while a `critical` or `high` finding stands.
+- `verdict` is `approve`, `approve_with_comments`, `request_changes` or `inconclusive`, consistent with the findings as described above.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
-- `resolved` lists preliminary findings that the reviewer revised or withdrew, with the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`.
+- `resolved` lists the preliminary findings that the reviewer revised or withdrew, plus those it kept because of an answer. Each entry gives the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`. A claim also gives `answerId`, which matches an `id` in `interview`.
 - `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }` or `{ "kind": "staged" }`. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 

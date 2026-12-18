@@ -36,7 +36,6 @@ export const requiredSchema = z.object({
 
 const severity = z.enum(["critical", "high", "medium", "low"])
 export type Severity = z.infer<typeof severity>
-export const BLOCKING: ReadonlySet<Severity> = new Set(["critical", "high"])
 
 const location = z.strictObject({
   path: nonblank,
@@ -122,17 +121,40 @@ export interface Review {
   readonly rounds: readonly Round[]
 }
 
-export const resolution = z.strictObject({
+const decision = {
   id: nonblank.describe("A preliminary finding id"),
   disposition: z.enum(["kept", "revised", "withdrawn"]),
-  basis: z
-    .enum(["evidence", "host_claim", "operator_claim"])
-    .describe("evidence: you verified it in the code. A claim explains intent but does not prove correctness."),
   reason: nonblank,
   revised: finding.optional().describe("The finding as it now stands. Required with revised, refused otherwise."),
-})
+}
+
+// A claim must name the answer it rests on, so the result can show which words decided a finding. The spec's tool
+// arguments allow a plain union, not a discriminated one. Its failure names the fix, since the runtime shows only the
+// top message.
+export const resolution = z.union(
+  [
+    z.strictObject({
+      ...decision,
+      basis: z.literal("evidence").describe("You verified it in the code."),
+    }),
+    z.strictObject({
+      ...decision,
+      basis: z
+        .enum(["host_claim", "operator_claim"])
+        .describe(
+          "An answer decided it. A claim can settle intent, priority or a judgment call. It cannot withdraw, downgrade or reclassify a defect: an accepted risk is still a defect.",
+        ),
+      answerId: nonblank.describe("The id of the answered question it rests on. That question must list this finding."),
+    }),
+  ],
+  {
+    error: "Give evidence with no answerId, or host_claim or operator_claim with the answerId it rests on.",
+  },
+)
+export type Resolution = z.infer<typeof resolution>
 
 export const verdict = z.enum(["approve", "approve_with_comments", "request_changes", "inconclusive"])
+export type Verdict = z.infer<typeof verdict>
 
 export const answers = z.strictObject({
   answers: z.array(z.strictObject({ id: z.string(), answer: z.string() })),
