@@ -364,6 +364,7 @@ Over MCP, Spindle reports a failure as a short code and message without provider
 | `A branch review needs a commit at HEAD, and HEAD has no commit yet.` | Omit `base` to review the uncommitted work. |
 | `The reviewer cannot snapshot a sparse checkout or sparse index. Review a commit instead.` | Commit the change and pass `commit`. |
 | `This review's snapshot is gone` | Start a new review. |
+| `git … did not finish within 120 seconds` | Retry once the file system responds, or review a commit instead. A very large repository, a network file system or a FIFO in the work tree can stall Git. |
 
 ## Portability
 
