@@ -172,6 +172,22 @@ test("records a deleted credential file as a deletion without withholding it", (
   expect(blob(reopened, shot.tree, ".env")).toBeUndefined()
 })
 
+test.each(["--skip-worktree", "--assume-unchanged"])(
+  "records a staged credential file marked %s and missing on disk as deleted",
+  (flag) => {
+    const repo = repository({ "src/x.js": "changed\n" }, { ".env": "TOKEN=committed\n" })
+    repo.write(".env", "TOKEN=staged-secret\n")
+    repo.git("add", ".env")
+    repo.git("update-index", flag, ".env")
+    unlinkSync(path.join(repo.root, ".env"))
+    const opened = openRepo(repo.root)
+    const shot = snapshot(opened, "uncommitted")
+    const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+    expect(blob(reopened, shot.tree, ".env")).toBeUndefined()
+    expect(storeObjects(shot.store)).not.toContain("staged-secret")
+  },
+)
+
 test("reports a staged credential file as withheld in a staged snapshot", () => {
   const repo = repository({ ".env": "TOKEN=s3cret\n" })
   repo.git("add", ".env")
