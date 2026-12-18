@@ -1,6 +1,18 @@
 import { execFileSync } from "node:child_process"
+import { renameSync, unlinkSync } from "node:fs"
+import path from "node:path"
 import { afterEach, expect, test } from "vitest"
-import { blob, closeAll, grep, openRepo, reopenRepo, resolveCommit, snapshot, treeOf } from "#code-reviewer/git.ts"
+import {
+  blob,
+  changedFiles,
+  closeAll,
+  grep,
+  openRepo,
+  reopenRepo,
+  resolveCommit,
+  snapshot,
+  treeOf,
+} from "#code-reviewer/git.ts"
 import { repository } from "#code-reviewer/test/fixture.ts"
 
 afterEach(closeAll)
@@ -54,6 +66,33 @@ test("withholds a nested key file", () => {
   const shot = snapshot(opened, "uncommitted")
   expect(shot.withheld).toStrictEqual(["config/server.pem"])
   expect(blob(reopenRepo(opened.root, opened.repoDir, shot.store), shot.tree, "config/server.pem")).toBeUndefined()
+})
+
+test("records a working-copy rename of a credential file and leaves the snapshot to rename detection", () => {
+  const repo = repository({}, { ".env": "TOKEN=s3cret\n" })
+  renameSync(path.join(repo.root, ".env"), path.join(repo.root, ".env.example"))
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual([])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  const base = treeOf(opened, resolveCommit(opened, "HEAD"))
+  expect(changedFiles(reopened, base, shot.tree)).toContainEqual(
+    expect.objectContaining({ path: ".env.example", status: "renamed", from: ".env" }),
+  )
+})
+
+test("records a deleted credential file as a deletion without withholding it", () => {
+  const repo = repository({}, { ".env": "TOKEN=s3cret\n" })
+  unlinkSync(path.join(repo.root, ".env"))
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual([])
+  const reopened = reopenRepo(opened.root, opened.repoDir, shot.store)
+  const base = treeOf(opened, resolveCommit(opened, "HEAD"))
+  expect(changedFiles(reopened, base, shot.tree)).toContainEqual(
+    expect.objectContaining({ path: ".env", status: "deleted" }),
+  )
+  expect(blob(reopened, shot.tree, ".env")).toBeUndefined()
 })
 
 test("reports no withheld working files for a staged snapshot", () => {

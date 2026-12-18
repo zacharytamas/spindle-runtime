@@ -473,12 +473,12 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
   })
 }
 
-// False for anything gone, including a file whose parent directory became a file (ENOTDIR).
-const isRegularFile = (file: string) => {
+// The entry on disk, or undefined for anything gone, including a file whose parent directory became a file (ENOTDIR).
+const entryAt = (file: string) => {
   try {
-    return lstatSync(file).isFile()
+    return lstatSync(file)
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -522,11 +522,15 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
           .split("\0")
           .filter(Boolean)
       : []
-  const withheld = candidates.filter((file) => credentialReason(file) !== undefined).toSorted()
+  // A deleted sensitive path holds no working-copy bytes, so `git add -A` records its deletion. Rename detection then
+  // pairs it, and withhold() withholds both names.
+  const withheld = candidates
+    .filter((file) => credentialReason(file) !== undefined && entryAt(path.join(repo.root, file)) !== undefined)
+    .toSorted()
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
-    const regular = candidates.filter((file) => isRegularFile(path.join(repo.root, file)))
+    const regular = candidates.filter((file) => entryAt(path.join(repo.root, file))?.isFile())
     const attributes = exec(
       repo.root,
       [...config, "check-attr", "-z", "--stdin", "filter"],

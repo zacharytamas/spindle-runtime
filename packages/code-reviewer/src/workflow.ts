@@ -144,8 +144,8 @@ const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
   const taken = git.snapshot(repo, kind)
   const commit = git.headCommit(repo)
   const base = commit === undefined ? repo.emptyTree : git.treeOf(repo, commit)
-  // Nothing uncommitted, filtered edits included: review the last commit instead.
-  const clean = taken.tree === base && Object.keys(taken.excluded).length === 0
+  // Nothing uncommitted, filtered or withheld edits included: review the last commit instead.
+  const clean = taken.tree === base && Object.keys(taken.excluded).length === 0 && taken.withheld.length === 0
   if (input.changes === undefined && commit !== undefined && clean) {
     return ofCommit(repo, "HEAD")
   }

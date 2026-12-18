@@ -1,3 +1,5 @@
+import { renameSync } from "node:fs"
+import path from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { committed, repository, reviewer } from "#code-reviewer/test/fixture.ts"
 
@@ -96,6 +98,57 @@ test("withholds both names of a committed rename", async () => {
       status: "complete",
       verdict: "approve",
       reviewed: { files: 0, withheld: [".env", ".env.example"].map((path) => ({ path, reason })) },
+    },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
+test("withholds both names of an uncommitted working-copy rename", async () => {
+  const repo = repository({}, { ".env": `TOKEN=${SECRET}\n` })
+  renameSync(path.join(repo.root, ".env"), path.join(repo.root, ".env.example"))
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    { name: "read_diff" },
+    { name: "read_file", args: { path: ".env.example" } },
+    { name: "search_code", args: { pattern: SECRET } },
+    record,
+    approve,
+  ])
+  const final = await server.review()
+  const inspect = result(server, 1)
+  expect(inspect).toMatch(/^Withheld:/mu)
+  expect(inspect).toContain("\n.env\t")
+  expect(inspect).toContain("\n.env.example\t")
+  expect(rowPaths(inspect)).toStrictEqual([])
+  expect(result(server, 2)).not.toContain(SECRET)
+  expect(result(server, 3)).toContain("[withheld: .env.example")
+  expect(result(server, 4)).not.toMatch(/^\.env(?:\.example)?:/mu)
+  expect(result(server, 5)).toContain("Recorded 0 findings")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: {
+      status: "complete",
+      verdict: "approve",
+      reviewed: { files: 0, withheld: [".env", ".env.example"].map((path) => ({ path, reason })) },
+    },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
+test("keeps the default review on uncommitted changes when the only change is withheld", async () => {
+  const repo = repository({ ".env": `TOKEN=${SECRET}\n` })
+  const server = await open(repo.root, [{ name: "inspect_changes" }, record, approve])
+  const final = await server.review()
+  expect(final).toMatchObject({
+    status: "completed",
+    result: {
+      status: "complete",
+      verdict: "approve",
+      reviewed: {
+        target: { kind: "uncommitted" },
+        files: 0,
+        withheld: [{ path: ".env", reason }],
+      },
     },
   })
   expectNoSecret(server, final)
