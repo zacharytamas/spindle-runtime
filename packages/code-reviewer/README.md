@@ -22,7 +22,7 @@ The tools also check each resolution against the record.
 
 ## What it reviews
 
-Your uncommitted changes, by default, or one commit against its first parent.
+Your uncommitted changes, by default, one commit against its first parent, or the commits on a branch since it diverged from a base revision.
 
 | Input | Reviews |
 | --- | --- |
@@ -30,10 +30,13 @@ Your uncommitted changes, by default, or one commit against its first parent.
 | `{"changes":"uncommitted"}` | Everything `git add -A` would record, even when that is nothing. |
 | `{"changes":"staged"}` | Only what is staged, compared with `HEAD`. |
 | `{"commit":"abc123"}` | That commit. A branch, tag or `:/message` search works too. |
+| `{"base":"origin/main"}` | The commits since the merge base of that revision and `HEAD`, plus everything `git add -A` would record. |
 
-The target is fixed once, when the review starts. Uncommitted work is snapshot into a private Git directory, so files you edit while answering questions don't change what is reviewed. The final review lists the files that changed since the snapshot in `reviewed.changedSince`. For a commit, the branch can move without changing the review.
+The target is fixed once, when the review starts. Uncommitted work is snapshot into a private Git directory, so files you edit while answering questions don't change what is reviewed. The final review lists the files that changed since the snapshot in `reviewed.changedSince`. For a commit, the branch can move without changing the review. For a branch review, the base revision, the merge base and `HEAD` are resolved once at the start, so moving the base branch or committing during the interview does not change what is reviewed. A branch review always takes that snapshot, even when the tree is clean, and with nothing on the branch and nothing uncommitted it reviews no changes.
 
-The snapshot honors your ignore rules (`.gitignore`, `.git/info/exclude` and your global ignore file) and the repository's line-ending and file-mode settings. The reviewer never runs filters such as Git LFS or git-crypt. When Git needs to recheck a filtered file, the review lists it as unreviewed and shows its staged version. Even a clean file can appear here and prevent the automatic fallback to `HEAD`. Specify a commit explicitly in that case, for sparse checkouts or sparse indexes, or when `core.safecrlf` prevents staging. File history for uncommitted work stops at the commit `HEAD` named when the review started.
+The snapshot honors your ignore rules (`.gitignore`, `.git/info/exclude` and your global ignore file) and the repository's line-ending and file-mode settings. The reviewer never runs filters such as Git LFS or git-crypt. When Git needs to recheck a filtered file, the review lists it as unreviewed and shows its staged version. Even a clean file can appear here and prevent the automatic fallback to `HEAD`. Specify a commit explicitly in that case, for sparse checkouts or sparse indexes, or when `core.safecrlf` prevents staging. File history for uncommitted work and branch reviews stays fixed at the commit `HEAD` named when the review started.
+
+Pass at most one of `changes`, `commit` and `base`. A branch review is refused when the base names no commit, when it shares no history with `HEAD`, or when `HEAD` has no commit yet. In a shallow clone that lacks the history back to the fork, it asks you to fetch more. The reviewer never fetches, so `origin/main` is as fresh as your last fetch.
 
 The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. It reads the few settings that change what `git add -A` records, and runs nothing to do so. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made, and a snapshot is removed when its review finishes, or after a week if the review never does.
 
@@ -117,7 +120,7 @@ A completed review returns an object like this.
 - `verdict` is `approve`, `approve_with_comments`, `request_changes` or `inconclusive`, consistent with the findings as described above.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists the preliminary findings that the reviewer revised or withdrew, plus those it kept because of an answer. Each entry gives the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`. A claim also gives `answerId`, which matches an `id` in `interview`.
-- `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }` or `{ "kind": "staged" }`. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
+- `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }`, `{ "kind": "staged" }` or `{ "kind": "branch", "base": "origin/main", "mergeBase": "…" }`. `reviewed.base` is the merge base commit for a branch review. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability
