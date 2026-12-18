@@ -169,6 +169,7 @@ test("keeps the default review on uncommitted changes when the only change is wi
         target: { kind: "uncommitted" },
         files: 0,
         withheld: [{ path: ".env", reason }],
+        coverage: { readable: 0, inspected: 0, partial: [], unsupported: [] },
       },
     },
   })

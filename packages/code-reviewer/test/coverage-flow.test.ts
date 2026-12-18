@@ -1,18 +1,11 @@
 import { chmodSync } from "node:fs"
 import path from "node:path"
-import { afterEach, expect, test } from "vitest"
-import { repository, reviewer } from "#code-reviewer/test/fixture.ts"
+import { expect, test } from "vitest"
+import { halved, largeText, lastResult, repository, reviewers } from "#code-reviewer/test/fixture.ts"
 import type { Call } from "#code-reviewer/test/fixture.ts"
 
 const reason = expect.any(String)
-const servers: { close: () => Promise<void> }[] = []
-afterEach(async () => await Promise.all(servers.splice(0).map((server) => server.close())))
-const open = async (workspace: string, script: readonly Call[]) => {
-  const server = await reviewer(workspace, script)
-  servers.push(server)
-  return server
-}
-const result = (server: Awaited<ReturnType<typeof reviewer>>, index: number) => server.toolResults(index).at(-1) ?? ""
+const open = reviewers()
 const record = (extra: Record<string, unknown> = {}): Call => ({
   name: "record_assessment",
   args: { summary: "Reviewed the change.", findings: [], ...extra },
@@ -24,17 +17,6 @@ const finish = (verdict: string, resolutions: unknown[] = []): Call => ({
 const approve = finish("approve")
 const approveWithComments = finish("approve_with_comments")
 const inconclusive = finish("inconclusive")
-const halved =
-  "export const average = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length\nexport const half = (n) => n / 2\n"
-
-// 3000 lines of 42 characters: the diff is about 132,000 characters, so it takes three pages of at most 50,000.
-const largeText = (count = 3000) => {
-  const lines = Array.from(
-    { length: count },
-    (_, index) => `export const line${String(index + 1).padStart(4, "0")} = "${"x".repeat(16)}"`,
-  )
-  return `${lines.join("\n")}\n`
-}
 
 const pageLines = (text: string) => text.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++ "))
 
@@ -53,8 +35,8 @@ test("read_file of base and head does not count as review coverage", async () =>
     approve,
   ])
   const final = await server.review()
-  expect(result(server, 4)).toContain("src/average.js")
-  expect(result(server, 6)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 4)).toContain("src/average.js")
+  expect(lastResult(server, 6)).toContain("Recorded 0 findings")
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -80,14 +62,14 @@ test("limits whole reads, counts nothing when cut, and counts a large file once 
     approve,
   ])
   const final = await server.review()
-  const whole = result(server, 2)
+  const whole = lastResult(server, 2)
   expect(whole).toMatch(/\[cut at 60000/u)
-  expect(result(server, 3)).toContain("big.txt")
-  const page1 = result(server, 4)
-  const page2 = result(server, 5)
-  const page1Again = result(server, 6)
-  const page2Again = result(server, 7)
-  const page3 = result(server, 8)
+  expect(lastResult(server, 3)).toContain("big.txt")
+  const page1 = lastResult(server, 4)
+  const page2 = lastResult(server, 5)
+  const page1Again = lastResult(server, 6)
+  const page2Again = lastResult(server, 7)
+  const page3 = lastResult(server, 8)
   expect(
     [page1, page2, page1Again, page2Again, page3].map(
       (page) => /\[page (?<page>\d+) of (?<pages>\d+) of big\.txt/u.exec(page)?.groups,
@@ -106,7 +88,7 @@ test("limits whole reads, counts nothing when cut, and counts a large file once 
   expect(first.at(-1)).toBe((second[0] ?? 0) - 1)
   expect(second.at(-1)).toBe((third[0] ?? 0) - 1)
   expect([...first, ...second, ...third]).toStrictEqual(Array.from({ length: 3000 }, (_, index) => index + 1))
-  expect(result(server, 9)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 9)).toContain("Recorded 0 findings")
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -128,9 +110,9 @@ test("refuses approval over a partial read listed in skipped and reports the pag
     inconclusive,
   ])
   const final = await server.review()
-  expect(result(server, 2)).toMatch(/\[page 1 of 3/u)
-  expect(result(server, 3)).toContain("Recorded 0 findings")
-  for (const refusal of [result(server, 4), result(server, 5)]) {
+  expect(lastResult(server, 2)).toMatch(/\[page 1 of 3/u)
+  expect(lastResult(server, 3)).toContain("Recorded 0 findings")
+  for (const refusal of [lastResult(server, 4), lastResult(server, 5)]) {
     expect(refusal).toContain("big.txt")
     expect(refusal).toMatch(/pages? 1 of 3/u)
     expect(refusal).toMatch(/read_diff/u)
@@ -162,9 +144,9 @@ test("allows an assessment that skips an unread small file, refuses approval, an
     inconclusive,
   ])
   const final = await server.review()
-  expect(result(server, 2)).toContain("Recorded 0 findings")
-  expect(result(server, 3)).toContain("src/other.js")
-  expect(result(server, 3)).toMatch(/read_diff/u)
+  expect(lastResult(server, 2)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 3)).toContain("src/other.js")
+  expect(lastResult(server, 3)).toMatch(/read_diff/u)
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -186,8 +168,8 @@ test("reports withheld and binary files apart from readable coverage", async () 
   })
   const server = await open(repo.root, [{ name: "inspect_changes" }, { name: "read_diff" }, record(), approve])
   const final = await server.review()
-  expect(result(server, 2)).toContain("+export const half")
-  expect(result(server, 3)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 2)).toContain("+export const half")
+  expect(lastResult(server, 3)).toContain("Recorded 0 findings")
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -206,29 +188,11 @@ test("reports withheld and binary files apart from readable coverage", async () 
   })
 }, 60_000)
 
-test("refuses approval when the only uncommitted change is withheld", async () => {
-  const repo = repository({ ".env": "TOKEN=secret\n" })
-  const server = await open(repo.root, [{ name: "inspect_changes" }, record(), approve, inconclusive])
-  const final = await server.review()
-  expect(result(server, 3)).toContain("inconclusive")
-  expect(final).toMatchObject({
-    status: "completed",
-    result: {
-      status: "complete",
-      verdict: "inconclusive",
-      reviewed: {
-        withheld: [{ path: ".env", reason }],
-        coverage: { readable: 0, inspected: 0, partial: [], unsupported: [] },
-      },
-    },
-  })
-}, 60_000)
-
 test("still approves a truly empty branch target", async () => {
   const repo = repository({})
   const server = await open(repo.root, [{ name: "inspect_changes" }, record(), approve])
   const final = await server.review({ base: "main" })
-  expect(result(server, 1)).toContain("No changes.")
+  expect(lastResult(server, 1)).toContain("No changes.")
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -258,10 +222,10 @@ test("freezes coverage at the assessment, so reads during the interview do not p
   ])
   const first = await server.review()
   expect(first).toMatchObject({ status: "needs_input", questions: [{ id: "host-1" }] })
-  expect(result(server, 2)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 2)).toContain("Recorded 0 findings")
   const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
-  expect(result(server, 4)).toContain("+export const x = 1")
-  expect(server.toolResults(5).at(-1)).toContain("src/other.js")
+  expect(lastResult(server, 4)).toContain("+export const x = 1")
+  expect(lastResult(server, 5)).toContain("src/other.js")
   expect(final).toMatchObject({
     status: "completed",
     result: {
@@ -291,26 +255,15 @@ test("counts committed renames, deletions, and mode-only changes when their whol
   repo.git("commit", "-qm", "rename, delete and chmod")
   const server = await open(repo.root, [{ name: "inspect_changes" }, { name: "read_diff" }, record(), approve])
   const final = await server.review({ commit: "HEAD" })
-  expect(result(server, 2)).toContain("rename")
-  expect(result(server, 3)).toContain("Recorded 0 findings")
-  const { result: outcome } = final as {
-    result: {
-      reviewed: {
-        coverage: { readable: number; inspected: number; partial: unknown[]; unsupported: string[] }
-      }
-    }
-  }
-  const { reviewed } = outcome
-  expect(reviewed.coverage).toStrictEqual({
-    readable: 3,
-    inspected: 3,
-    partial: [],
-    unsupported: [],
-  })
-  expect(reviewed.coverage.inspected).toBe(reviewed.coverage.readable)
+  expect(lastResult(server, 2)).toContain("rename")
+  expect(lastResult(server, 3)).toContain("Recorded 0 findings")
   expect(final).toMatchObject({
     status: "completed",
-    result: { status: "complete", verdict: "approve" },
+    result: {
+      status: "complete",
+      verdict: "approve",
+      reviewed: { coverage: { readable: 3, inspected: 3, partial: [], unsupported: [] } },
+    },
   })
 }, 60_000)
 
@@ -325,11 +278,11 @@ test("a withheld file read_diff returns the withheld note and never counts towar
     approve,
   ])
   const final = await server.review()
-  expect(result(server, 2)).toContain("[withheld: .env")
-  expect(result(server, 3)).toContain("src/average.js")
-  expect(result(server, 3)).not.toContain(".env")
-  expect(result(server, 4)).toContain("+export const half")
-  expect(result(server, 5)).toContain("Recorded 0 findings")
+  expect(lastResult(server, 2)).toContain("[withheld: .env")
+  expect(lastResult(server, 3)).toContain("src/average.js")
+  expect(lastResult(server, 3)).not.toContain(".env")
+  expect(lastResult(server, 4)).toContain("+export const half")
+  expect(lastResult(server, 5)).toContain("Recorded 0 findings")
   expect(final).toMatchObject({
     status: "completed",
     result: {

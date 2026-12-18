@@ -355,7 +355,8 @@ describe("code reviewer over Spindle MCP", () => {
     expect(server.toolResults(4).at(-1)).toContain("config/ is not a file")
     // A tab is part of the name, not a separator.
     expect(server.toolResults(5).at(-1)).toContain("1\ttabbed")
-    expect(server.toolResults(9).at(-1)).toMatch(/lib[\s\S]*read_diff/u)
+    expect(server.toolResults(9).at(-1)).toContain("read_diff")
+    expect(server.toolResults(9).at(-1)).toMatch(/^lib$/mu)
     expect(server.toolResults(11).at(-1)).toContain("Recorded 1 findings")
   }, 60_000)
 
