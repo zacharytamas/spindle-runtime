@@ -23,9 +23,12 @@ const registration = Effect.fnUntraced(function* (alias: string) {
 })
 
 const dispatch = Effect.fnUntraced(function* (alias: string, deadline: bigint, flags?: InvocationFlags) {
+  const { tool, routes } = yield* registration(alias)
   if (!flags) {
-    const { tool } = yield* registration(alias)
     return yield* describeInWorker({ alias, tool }, deadline)
+  }
+  if (tool.completion === "interactive") {
+    return failure("invalid_config", "This tool needs an interactive conversation. Use spindle mcp.")
   }
   const { message, input } = flags
   if (message.length + input.length !== 1) {
@@ -41,7 +44,6 @@ const dispatch = Effect.fnUntraced(function* (alias: string, deadline: bigint, f
   if (Result.isFailure(payload)) {
     return failure("invalid_input", typeof payload.failure === "string" ? payload.failure : "Cannot read stdin.")
   }
-  const { tool, routes } = yield* registration(alias)
   if (text !== undefined && tool.input === "structured") {
     return failure("invalid_input", "Use --input with a JSON object for a structured tool.")
   }

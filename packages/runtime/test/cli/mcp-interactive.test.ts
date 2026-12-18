@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
 import { Effect } from "effect"
-import { platformName, PlatformLive, serveMcp } from "#platform"
+import { vi } from "vitest"
+import { PlatformLive, serveMcp } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
-import { launch } from "#runtime/test/cli/chat-process.ts"
+import { spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
 import { query } from "#runtime/test/cli/processes.ts"
 import { input, questions, sessionFile } from "#runtime/test/invocation/interactive-fixture.ts"
@@ -13,11 +14,34 @@ const secret = "private-fixture-value"
 const answers = [{ id: "target", answer: "24" }]
 const screened = { nested: [{ "[redacted]": "[redacted]" }] }
 const done = { status: "completed", result: screened }
-const server = new URL("mcp-server.ts", import.meta.url).pathname
+
+const registered = Effect.gen(function* () {
+  const files = yield* project
+  const { root, at, fs, write } = files
+  const env = { SPINDLE_CONFIG: at("operator.toml") }
+  const registration = (alias: string, agent: string, completion: string) => `[tools.${alias}]
+project = ${JSON.stringify(root)}
+agent = "${agent}"
+description = "Plan an upgrade."
+completion = "${completion}"`
+  yield* write(
+    "operator.toml",
+    [
+      registration("plan", "planner", "interactive"),
+      registration("upgrade", "planner", "interactive"),
+      registration("legacy", "legacy", "session"),
+    ].join("\n"),
+  )
+  yield* fs.makeDirectory(at("work"))
+  yield* fs.makeDirectory(at("sessions"), { mode: 0o700 })
+  const directory = ["--sessions-dir", at("sessions")]
+  const ttl = ["--session-ttl", "300"]
+  const start = (...args: string[]) => spindleWith(root, ["mcp", "--workspace", at("work"), ...args], env)
+  return { ...files, directory, ttl, start }
+})
 
 const fixture = Effect.gen(function* () {
-  const { root, at, fs, write } = yield* project
-  yield* fs.makeDirectory(at("sessions"), { mode: 0o700 })
+  const { at, fs, write, directory, ttl, start } = yield* registered
   yield* write(
     "agents/agents/planner.ts",
     `export default {
@@ -77,11 +101,62 @@ export default { description:"${name}", args:z.object({}), execute:async state=>
 }}`,
     )
   }
-  const child = yield* launch(root, [platformName, "--conditions=spindle-source", server])
+  const child = yield* start(...directory, ...ttl)
   return { ...mcpClient(child), child, fs, at }
 })
 
 describe("interactive MCP tools", () => {
+  it.live(
+    "requires explicit private storage and a usable TTL without loading the project",
+    () =>
+      Effect.gen(function* () {
+        const { write, at, fs, directory, ttl, start } = yield* registered
+        yield* write(
+          "agents/agents/planner.ts",
+          `import {writeFileSync} from "node:fs";writeFileSync(${JSON.stringify(at("loaded"))},"x")`,
+        )
+        yield* fs.symlink(at("sessions"), at("link"))
+        yield* fs.makeDirectory(at("shared"))
+        yield* fs.chmod(at("shared"), 0o755)
+        const refused = Effect.fnUntraced(function* (pattern: RegExp, ...args: string[]) {
+          const child = yield* start(...args)
+          yield* child.end
+          expect(yield* child.exit, args.join(" ")).toBe(1)
+          expect(child.err()).toMatch(pattern)
+        })
+        yield* refused(/--sessions-dir/u, ...ttl)
+        yield* refused(/--session-ttl/u, ...directory)
+        for (const dir of ["relative", at("shared"), at("missing"), at("link"), at("operator.toml")]) {
+          yield* refused(/--sessions-dir/u, "--sessions-dir", dir, ...ttl)
+        }
+        for (const value of ["0", "-1", "0.0001", "9007199254740"]) {
+          yield* refused(/--session-ttl/u, ...directory, "--session-ttl", value)
+        }
+        expect(yield* fs.exists(at("loaded"))).toBe(false)
+        expect(yield* fs.readDirectory(at("sessions"))).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
+  it.live(
+    "diagnoses a missing or invalid encryption key without disclosing its value",
+    () =>
+      Effect.gen(function* () {
+        const { directory, ttl, start, fs, at } = yield* registered
+        for (const value of [undefined, secret]) {
+          vi.stubEnv("SPINDLE_ENCRYPTION_KEY", value)
+          const child = yield* start(...directory, ...ttl)
+          yield* child.end
+          expect(yield* child.exit).toBe(1)
+          expect(child.err()).toContain("SPINDLE_ENCRYPTION_KEY")
+          expect(child.err()).not.toContain(secret)
+          expect(child.out()).toBe("")
+        }
+        expect(yield* fs.readDirectory(at("sessions"))).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
   it.live("rejects an answer alias collision or missing session settings before connecting", () =>
     Effect.gen(function* () {
       const { root } = yield* project
@@ -227,6 +302,32 @@ describe("interactive MCP tools", () => {
         expect(yield* child.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     45_000,
+  )
+
+  it.live(
+    "refuses a replaced workspace and a session directory that became public after startup",
+    () =>
+      Effect.gen(function* () {
+        const { call, initialize, child, response, fs, at } = yield* fixture
+        yield* initialize
+        yield* call(2, "plan", input)
+        const { continuation } = (yield* response(2)).result.structuredContent
+        yield* fs.chmod(at("sessions"), 0o755)
+        yield* call(3, "plan", input)
+        expect((yield* response(3)).result.isError).toBe(true)
+        yield* call(4, "spindle_answer", { continuation, answers })
+        expect((yield* response(4)).result.isError).toBe(true)
+        yield* fs.chmod(at("sessions"), 0o700)
+        yield* fs.rename(at("work"), at("old-work"))
+        yield* fs.makeDirectory(at("work"))
+        yield* call(5, "spindle_answer", { continuation, answers })
+        expect((yield* response(5)).result.isError).toBe(true)
+        expect(yield* fs.readFileString(at("requests"))).toBe("x")
+        expect(yield* sessionFile({ directory: at("sessions") })).toBeDefined()
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    35_000,
   )
 
   it.live(

@@ -1,6 +1,6 @@
 import { Context, Data, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { Hex } from "effect/encoding"
-import { sha256Hex, SqliteLive } from "#platform"
+import { effectiveUserId, sha256Hex, SqliteLive } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import type { WorkspaceBinding } from "#runtime/invocation/workspace.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
@@ -47,6 +47,21 @@ class SessionRefused extends Data.TaggedError("SessionRefused")<{ readonly reaso
 
 const refused = (reason: keyof typeof REFUSALS) => new SessionRefused({ reason })
 
+export const checkSessionDirectory = Effect.fnUntraced(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs
+    .lstat(directory)
+    .pipe(Effect.mapError(() => "--sessions-dir must name an existing private directory."))
+  const owned = Option.isSome(info.uid) && info.uid.value === effectiveUserId
+  const permissions = info.mode % 0o1000
+  if (info.type !== "Directory" || !owned || (permissions !== 0o700 && permissions !== 0o300)) {
+    return yield* Effect.fail(
+      "--sessions-dir must be a private directory owned by this user. Use mode 0700 and avoid symbolic links.",
+    )
+  }
+  yield* fs.access(directory, { writable: true }).pipe(Effect.mapError(() => "--sessions-dir must be writable."))
+})
+
 const bindingOf = (host: SessionHost, alias: string) =>
   Effect.gen(function* () {
     const tool = host.tools.get(alias)
@@ -58,6 +73,7 @@ const bindingOf = (host: SessionHost, alias: string) =>
     if (current.root !== root || current.dev !== dev || current.ino !== ino) {
       return yield* refused("binding_changed")
     }
+    yield* checkSessionDirectory(host.directory)
     const project = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(tool.project))
     const { agent, input, completion, configId = null } = tool
     const fields = [alias, project, agent, input, completion, configId, root, dev, ino, host.directory]

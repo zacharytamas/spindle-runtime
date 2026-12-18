@@ -28,7 +28,7 @@ The quoted ID matches `config_id` exactly, including case and punctuation. A tea
 
 `resolveWorkspace(dir)` records the canonical path, device and inode. The CLI binds the workspace once per invocation. The MCP server binds it once at startup and sends the same binding to every worker. Omitting the directory selects the current working directory. From a subdirectory, supply the repository root explicitly. Discovery never searches parent directories, consults Git or changes the process working directory.
 
-When a registration supplies a configuration ID, the worker calls `settingsFor(workspace, configId)` once per invocation. The next call reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
+When a registration supplies a configuration ID, the worker calls `settingsFor(workspace, configId)` when starting an alias. The next start reads edits afresh, including when an editor replaces the file. If the bound directory disappears or another directory takes its place, an opted-in call fails. Bind the new workspace explicitly.
 
 | Registration and workspace | Result |
 | --- | --- |
@@ -84,7 +84,7 @@ const result = yield* invoke(
 )
 ```
 
-For the default message mode, the payload accepts exactly one nonblank string field, `message`. Spindle preserves its whitespace. For `input = "structured"`, pass the public object directly, for example `invoke(host, { files: ["src/main.ts"] })`. Spindle sends its compact JSON as one human message. Every public field can reach the model. Each call owns a fresh in-memory database and supervisor, creates the root, sends the message and waits for its tree to settle. The registration selects one completion policy.
+For the default message mode, the payload accepts exactly one nonblank string field, `message`. Spindle preserves its whitespace. For `input = "structured"`, pass the public object directly, for example `invoke(host, { files: ["src/main.ts"] })`. Spindle sends its compact JSON as one human message. Every public field can reach the model. Each one-shot call owns a fresh in-memory database and supervisor, creates the root, sends the message and waits for its tree to settle. The registration selects one completion policy.
 
 | `completion` | What qualifies as an answer |
 | --- | --- |
@@ -106,10 +106,36 @@ Success returns `{ ok: true, text }`. The final text is screened against the liv
 
 A reply is identified by its stored sequence number. Spindle reads that row after the supervisor closes, so an edit by a message hook changes the answer and a deletion leaves no result.
 
+## Interactive conversations
+
+With [`completion = "interactive"`](../../README.md#let-an-mcp-tool-ask-questions), the initial MCP call creates a private SQLite database. Each [answer batch](structured-invocation.md#interactive-turns) resumes the same root with the original creation arguments. Editing `agents.toml` affects new conversations. Project code and provider credentials can still change between turns.
+
+Keep the same encryption key, session directory and registration across restarts. Spindle checks the alias, canonical project, agent, input and completion modes, configuration ID, question tool and response property. It also checks the workspace's canonical path, device and inode. Replacing the workspace at the same path invalidates the continuation. These checks apply to saved replies too.
+
+### Retrying an answer
+
+A lost reply or a `failed`, `timeout` or `cancelled` error can occur after Spindle accepts an answer batch. Retry `spindle_answer` with the **same continuation and answers**. Spindle admits the batch at most once. If it saved a response, it replays that response, including any next continuation or screened failure, subject to current binding and secret checks.
+
+| Code | What to do |
+| --- | --- |
+| `in_progress` | The worker may still publish a reply. Retry the same batch later. |
+| `already_answered` | Another batch won. Only the original answers can recover its reply. |
+| `outcome_unknown` | Spindle accepted the answers and lost the worker before saving a reply. It will never resend them. Check external effects before starting over. |
+| `expired` | The question or saved reply is past its retention interval. |
+| `conflict` | The conversation changed and can no longer take these answers. |
+
+Neither a saved failure nor an unknown outcome means that external work was undone. A new alias call always starts over. There is no retry key for a lost initial response.
+
+### Retention and cleanup
+
+`--session-ttl` is a retention interval in seconds, separate from the per-call timeout. Supply at least `0.001` seconds. Spindle rounds to milliseconds and checks that the expiry fits its microsecond clock. Each waiting question expires after one interval. Acceptance reserves it while the worker runs. Publishing a reply gives the receipt and any next question a fresh interval. If the worker is lost before publication, retention starts when Spindle confirms the loss. Reads and retries never renew the interval.
+
+Expiry prevents further use of a round. Files remain on disk, including databases from failed starts, completed conversations and interrupted turns. Protect the directory and backups because messages can contain sensitive data. For offline cleanup, finish or abandon all conversations and retries, then stop every server and worker using the directory. Move the whole directory aside, including SQLite sidecar files, create a new private directory at the original path with mode `0700`, and restart. Dispose of the old directory according to your retention policy. Never remove files from a live store.
+
 ## CLI lifetime
 
-The [CLI](../../packages/runtime/src/cli/invoke.ts) reads the operator file once per command. The [MCP server](../../packages/runtime/src/platform/mcp.ts) reads it once at startup. Both hosts resolve the alias before starting an isolated [worker](../../packages/runtime/src/platform/invocation-worker.ts). Discovery sends the alias and registration. Invocation also sends the bound workspace, routes and public payload. The host ignores the worker's standard streams and uses a private request ID to distinguish the result from incidental process messages.
+The [CLI](../../packages/runtime/src/cli/invoke.ts) reads the operator file once per command. The [MCP server](../../packages/runtime/src/platform/mcp.ts) reads it once at startup. For a registered alias, both hosts resolve the registration before starting an isolated [worker](../../packages/runtime/src/platform/invocation-worker.ts). For `spindle_answer`, the worker authenticates the continuation before selecting a project. Discovery sends the alias and registration. Invocation also sends the bound workspace, routes and public payload. The host ignores the worker's standard streams and uses a private request ID to distinguish the result from incidental process messages.
 
-The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. On POSIX the worker runs in a separate process group so a terminal interrupt reaches the parent alone. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. There is no resume token or automatic retry of the invocation.
+The parent enforces one deadline across input, startup, execution and cleanup. For `--input -` it reads at most 1 MiB of UTF-8 from stdin before starting the worker. The worker receives the remaining time when it is ready. SIGINT and SIGTERM cancel the call. On POSIX the worker runs in a separate process group so a terminal interrupt reaches the parent alone. The parent can terminate a worker blocked in synchronous code and waits for it to exit before printing a result. An unexpected worker exit fails the call. The host never retries automatically.
 
 A forced stop can skip agent cleanup. If the parent receives SIGKILL, a worker blocked in synchronous code can outlive it until the worker can process the disconnect. External changes and separate processes started by tools may outlive the worker. The workspace selects inputs and does not restrict access to files, environment variables or the network.

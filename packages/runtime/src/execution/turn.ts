@@ -279,9 +279,15 @@ export const lookup = Effect.fn("lookup")(function* <K extends Kind>(
   return resolveLoaded(yield* Registry, kind, name, from)
 })
 
+export const resolveCallable = (registry: Pick<Registry["Service"], "resolve">, name: string, from?: Definition) => {
+  const tool = resolveLoaded(registry, "tool", name, from)
+  return isFunctionTool(tool)
+    ? tool
+    : (resolveLoaded(registry, "prompt", name, from) ?? resolveLoaded(registry, "agent", name, from))
+}
+
 export const lookupCallable = Effect.fnUntraced(function* (name: string, from?: Definition) {
-  const tool = yield* lookup("tool", name, from)
-  return isFunctionTool(tool) ? tool : ((yield* lookup("prompt", name, from)) ?? (yield* lookup("agent", name, from)))
+  return resolveCallable(yield* Registry, name, from)
 })
 
 export const isPromptTool = (tool: Definition): tool is Loaded<PromptDefinition, "prompt"> =>

@@ -1,6 +1,6 @@
 import { Effect, Path } from "effect"
 import { ZodDefault, ZodNever, ZodObject, ZodOptional, ZodString } from "zod"
-import { lookupCallable, resolveLoaded, SetupError } from "#runtime/execution/turn.ts"
+import { resolveCallable, resolveLoaded, SetupError } from "#runtime/execution/turn.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { someIndex } from "#runtime/untrusted.ts"
@@ -29,10 +29,9 @@ const fieldsOf = (schema: unknown) => {
   return fields.size === 0 ? undefined : fields
 }
 
-export const registeredTarget = Effect.fnUntraced(function* (
-  tool: ToolRegistration,
-  project: Pick<Registry["Service"], "root" | "resolve" | "issues">,
-) {
+type Project = Pick<Registry["Service"], "root" | "resolve" | "issues">
+
+export const registeredTarget = Effect.fnUntraced(function* (tool: ToolRegistration, project: Project) {
   if (someIndex(project.issues, (issue) => issue.severity === "error")) {
     return yield* new SetupError({ message: "Cannot load the registered project" })
   }
@@ -75,25 +74,29 @@ export const registeredTarget = Effect.fnUntraced(function* (
   return { agent, prompt, settings: { configId: tool.configId, fields } }
 })
 
-export const interactiveTarget = Effect.fnUntraced(function* (tool: ToolRegistration) {
-  const { agent, prompt } = yield* registeredTarget(tool, yield* Registry)
+export const interactiveTargetFor = Effect.fnUntraced(function* (tool: ToolRegistration, project: Project) {
+  const { agent, prompt } = yield* registeredTarget(tool, project)
   const { stopTool, stopToolResponseProperty } = agent.value.sideA
   if (
     typeof stopTool !== "string" ||
-    !stopTool ||
+    !stopTool.trim() ||
     typeof stopToolResponseProperty !== "string" ||
-    !stopToolResponseProperty
+    !stopToolResponseProperty.trim()
   ) {
     return yield* new SetupError({ message: "Side A must declare a stopTool and stopToolResponseProperty" })
   }
-  const questionTool = yield* lookupCallable(stopTool, agent)
+  const questionTool = resolveCallable(project, stopTool, agent)
   if (questionTool) {
     for (const entry of prompt.value.tools ?? []) {
       const name = typeof entry === "string" ? entry : entry.name
-      if ((yield* lookupCallable(name, prompt)) === questionTool) {
-        return { agent, questionTool, binding: { stopTool, stopToolResponseProperty } }
+      if (resolveCallable(project, name, prompt) === questionTool) {
+        return { agent, prompt, questionTool, binding: { stopTool, stopToolResponseProperty } }
       }
     }
   }
   return yield* new SetupError({ message: "Side A's prompt must offer the configured stopTool" })
+})
+
+export const interactiveTarget = Effect.fnUntraced(function* (tool: ToolRegistration) {
+  return yield* interactiveTargetFor(tool, yield* Registry)
 })
