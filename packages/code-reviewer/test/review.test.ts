@@ -314,7 +314,8 @@ describe("code reviewer over Spindle MCP", () => {
       { name: "ask_host" },
       finish("approve", [withdrawn]),
     ])
-    const first = await server.review({ target: "commit", commit: sha })
+    // A commit message search names the commit without reading the index.
+    const first = await server.review({ target: "commit", commit: ":/add half" })
     expect(first).toMatchObject({
       questions: [{ id: "operator-1", prompt: expect.stringContaining("For the human operator") }],
     })
@@ -324,7 +325,7 @@ describe("code reviewer over Spindle MCP", () => {
         verdict: "approve",
         findings: [],
         resolved: [{ id: "F1", disposition: "withdrawn", basis: "operator_claim" }],
-        reviewed: { target: { target: "commit", commit: sha }, head: sha },
+        reviewed: { target: { target: "commit", commit: ":/add half" }, head: sha },
       },
     })
     expect(final.result).not.toHaveProperty("reviewed.changedSinceReview")
@@ -459,6 +460,15 @@ describe("code reviewer over Spindle MCP", () => {
       finish("inconclusive", []),
     ])
     await expect(worktree.review()).resolves.toMatchObject({ result: { reviewed: { notReviewed: ["sub"] } } })
+    // A staged review is the index, so the clean checkout's other commit hides nothing from it.
+    const staged = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "record_assessment", args: { summary: "Nothing staged.", findings: [] } },
+      finish("approve", []),
+    ])
+    const result = await staged.review({ target: "staged" })
+    expect(result).toMatchObject({ status: "completed", result: { reviewed: { files: 0 } } })
+    expect(result).not.toHaveProperty("result.reviewed.notReviewed")
   }, 60_000)
 
   it("reports a submodule whose nested checkout has a broken .git instead of looping", async () => {

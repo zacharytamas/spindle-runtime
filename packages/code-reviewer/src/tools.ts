@@ -121,7 +121,10 @@ const ensureReview = async (state: ThreadState) => {
   const renamed = Object.fromEntries(
     changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
   )
-  const outside = [...(target.target === "commit" ? [] : git.dirtySubmodules(repo)), ...unfiltered]
+  const outside = [
+    ...(target.target === "commit" ? [] : git.dirtySubmodules(repo, target.target === "staged")),
+    ...unfiltered,
+  ]
   const review: Review = {
     snapshot: { target, root: repo.root, base, head, history, files, renamed, outside },
     viewed: [],
@@ -494,7 +497,9 @@ const driftSince = (repo: git.Repo, snapshot: Snapshot) => {
   }
   const now = git.snapshot(repo, snapshot.target.target !== "staged")
   const changed = now === snapshot.head ? [] : git.changedPaths(repo, snapshot.head, now)
-  const submodules = git.dirtySubmodules(repo).filter((file) => !snapshot.outside.includes(file))
+  const submodules = git
+    .dirtySubmodules(repo, snapshot.target.target === "staged")
+    .filter((file) => !snapshot.outside.includes(file))
   return [...changed, ...submodules]
 }
 

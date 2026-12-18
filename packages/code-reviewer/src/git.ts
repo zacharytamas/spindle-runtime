@@ -144,7 +144,9 @@ const privateRoot = () => {
   const dir = path.join(tmpdir(), `spindle-code-reviewer-${process.getuid?.() ?? "user"}`)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = lstatSync(dir)
-  if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0) {
+  // Windows has no POSIX owner or mode bits; its per-user temporary directory is already private.
+  const shared = process.getuid !== undefined && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+  if (!stat.isDirectory() || shared) {
     throw new GitError(`${dir} is not a private directory owned by this user`)
   }
   return dir
@@ -215,15 +217,18 @@ export const filtered = (repo: Repo, files: readonly string[]) => {
   return hits
 }
 
-// Undefined when the revision does not exist. A revision starting with ":" names an index entry, and reading the real
-// index would refresh a split index's shared file, so the reviewer never resolves one.
+// Undefined when the revision does not exist. A revision like ":path" or ":0:path" names an index entry, and reading the
+// real index would refresh a split index's shared file, so the reviewer never resolves one. ":/text" searches commit
+// messages and stays allowed.
 export const revision = (repo: Repo, rev: string) =>
-  rev.startsWith(":")
+  rev.startsWith(":") && !rev.startsWith(":/")
     ? undefined
     : git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", rev], [1]).trim() || undefined
 
+// The commit a revision names. It is resolved before peeling, since ":/text^{commit}" would search for that whole text.
 export const commit = (repo: Repo, ref: string) => {
-  const oid = revision(repo, `${ref}^{commit}`)
+  const named = revision(repo, ref)
+  const oid = named && revision(repo, `${named}^{commit}`)
   if (!oid) {
     throw new GitError(`Cannot resolve ${JSON.stringify(ref)} to a commit`)
   }
@@ -441,11 +446,11 @@ const submoduleDirty = (dir: string): boolean => {
 // Checked-out submodules whose working trees have edits, or whose state Git cannot read. A tree records only a
 // submodule's commit, so a snapshot misses them. `git status` in the superproject would re-hash racily clean files
 // through the project's clean filters, so this lists gitlinks from the index and asks each submodule about its files.
-// A submodule checked out at another commit than the index records is not in a staged snapshot either. Names stay in
-// Git's own spelling, so they match the paths the review lists.
-export const dirtySubmodules = (repo: Repo) =>
+// A submodule checked out at another commit than the index records is missing from a working-tree snapshot, but not
+// from a staged one, which is the index. Names stay in Git's own spelling, so they match the paths the review lists.
+export const dirtySubmodules = (repo: Repo, staged = false) =>
   withIndex(repo, (env) => gitlinks(repo, env))
-    .filter((link) => moved(link) || submoduleDirty(link.dir))
+    .filter((link) => (!staged && moved(link)) || submoduleDirty(link.dir))
     .map((link) => link.name)
 
 const count = (value: string) => (value === "-" ? null : Number(value))
