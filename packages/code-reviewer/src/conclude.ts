@@ -7,7 +7,10 @@ export const conclusion = z.object({
   summary: z.string().min(1).max(1200),
   resolutions: z.array(resolution).describe("One entry for every preliminary finding"),
   added: z.array(finding).optional().describe("New findings that the interview revealed"),
-  uncertainties: z.array(z.string()).optional(),
+  uncertainties: z
+    .array(z.string())
+    .optional()
+    .describe("What stays unverified or unresolved. Replaces the list recorded with the assessment."),
 })
 export type Conclusion = z.infer<typeof conclusion>
 
@@ -62,7 +65,7 @@ export const conclude = (review: Review, args: Conclusion) => {
         basis,
         reason,
       })),
-    uncertainties: [...(assessment?.unverified ?? []), ...(args.uncertainties ?? [])],
+    uncertainties: args.uncertainties ?? assessment?.unverified ?? [],
     interview: review.rounds.flatMap((round) =>
       round.questions.map((item) => ({
         id: item.id,
