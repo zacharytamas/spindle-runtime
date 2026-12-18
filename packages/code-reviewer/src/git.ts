@@ -700,23 +700,35 @@ export const grep = (
   tree: string,
   pattern: string,
   paths: readonly string[],
-): readonly { readonly file: string; readonly line: string }[] =>
-  git(
+): readonly { readonly file: string; readonly line: string }[] => {
+  const output = git(
     repo,
     ["-c", "core.quotePath=false", "grep", "-z", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
     [1],
   )
-    .split("\n")
-    .filter(Boolean)
-    .map((record) => {
-      // Each match is "<tree>:<path>\0<line number>\0<text>", so a path may contain a colon.
-      const pathEnd = record.indexOf("\0")
-      const lineEnd = record.indexOf("\0", pathEnd + 1)
-      const file = record.slice(tree.length + 1, pathEnd)
-      const number = record.slice(pathEnd + 1, lineEnd)
-      const text = record.slice(lineEnd + 1)
-      return { file, line: `${file}:${number}:${text}` }
-    })
+  const matches: { readonly file: string; readonly line: string }[] = []
+  let at = 0
+  while (at < output.length) {
+    // Each match is "<tree>:<path>\0<line number>\0<text>\n"; a path may contain a newline, and the last record may
+    // have no trailing newline.
+    const pathEnd = output.indexOf("\0", at)
+    if (pathEnd === -1) {
+      break
+    }
+    const numberEnd = output.indexOf("\0", pathEnd + 1)
+    if (numberEnd === -1) {
+      break
+    }
+    const newline = output.indexOf("\n", numberEnd + 1)
+    const textEnd = newline === -1 ? output.length : newline
+    const file = output.slice(at + tree.length + 1, pathEnd)
+    const number = output.slice(pathEnd + 1, numberEnd)
+    const text = output.slice(numberEnd + 1, textEnd)
+    matches.push({ file, line: `${file}:${number}:${text}` })
+    at = newline === -1 ? output.length : newline + 1
+  }
+  return matches
+}
 
 export const log = (repo: Repo, from: string, file: string, limit: number) =>
   git(repo, [

@@ -110,3 +110,18 @@ test("reports grep matches for a path containing a colon", () => {
   const tree = treeOf(opened, resolveCommit(opened, "HEAD"))
   expect(grep(opened, tree, "X", [])).toStrictEqual([{ file: "a:b.txt", line: "a:b.txt:1:hello X world" }])
 })
+
+test("reports grep matches for a path containing a newline", () => {
+  const repo = repository({
+    "dir\nname/.env": "TOKEN=s3cret\n",
+    "dir\nname/app.txt": "s3cret too\n",
+  })
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", "files")
+  const opened = openRepo(repo.root)
+  const tree = treeOf(opened, resolveCommit(opened, "HEAD"))
+  const files = grep(opened, tree, "s3cret", [])
+    .map((entry) => entry.file)
+    .toSorted()
+  expect(files).toStrictEqual(["dir\nname/.env", "dir\nname/app.txt"])
+})
