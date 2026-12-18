@@ -1,0 +1,164 @@
+import { writeFileSync } from "node:fs"
+import path from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import { repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
+import type { Call } from "#code-reviewer/test/fixture.ts"
+
+const halved =
+  "export const average = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length\nexport const half = (n) => n / 2\n"
+
+const emptyList = {
+  severity: "high",
+  category: "defect",
+  title: "average of an empty list is NaN",
+  location: { path: "src/average.js", start: 1, end: 1 },
+  claim: "average([]) divides 0 by 0 and returns NaN",
+  evidence: "reduce starts at 0 and xs.length is 0",
+}
+
+const record = (extra: Record<string, unknown> = {}): Call => ({
+  name: "record_assessment",
+  args: { summary: "Adds half.", findings: [emptyList], ...extra },
+})
+
+const finish = (verdict: string, resolutions: unknown[], extra: Record<string, unknown> = {}): Call => ({
+  name: "finish_review",
+  args: { verdict, summary: "Reviewed.", resolutions, ...extra },
+})
+
+const kept = { id: "F1", disposition: "kept", basis: "evidence", reason: "Unchanged by the answers." }
+
+const servers: { close: () => Promise<void> }[] = []
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.close()))
+})
+
+const open = async (workspace: string, script: readonly Call[]) => {
+  const server = await reviewer(workspace, script)
+  servers.push(server)
+  return server
+}
+
+describe("code reviewer over Spindle MCP", () => {
+  it("publishes only the review target as its input", async () => {
+    const repo = repository({})
+    const server = await open(repo.root, [])
+    const { result } = (await server.list()) as unknown as {
+      result: { tools: { name: string; inputSchema: { properties: object } }[] }
+    }
+    const tool = result.tools.find((item) => item.name === "review_code")
+    expect(Object.keys(tool?.inputSchema.properties ?? {}).toSorted()).toStrictEqual(["base", "commit", "target"])
+    expect(result.tools.map((item) => item.name)).toContain("spindle_answer")
+  }, 30_000)
+
+  it("reviews the snapshot fixed at inspection even when the files change during the interview", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const objects = repo.git("count-objects")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "src/average.js" } },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      { name: "read_file", args: { path: "src/average.js" } },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review()
+    expect(first).toMatchObject({
+      status: "needs_input",
+      questions: [{ id: "host-1", prompt: expect.stringContaining("Must average accept an empty list?") }],
+    })
+    // The author edits the file before answering.
+    repo.write("src/average.js", "export const average = () => 0\n")
+    const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
+    expect(server.toolResults(5).at(-1)).toContain("export const half")
+    expect(final).toMatchObject({
+      status: "completed",
+      result: {
+        status: "complete",
+        verdict: "request_changes",
+        findings: [{ id: "F1", origin: "independent", severity: "high" }],
+        interview: [{ id: "host-1", audience: "host", answer: "Yes." }],
+        reviewed: { target: { target: "worktree" }, files: 1, changedSinceReview: ["src/average.js"] },
+      },
+    })
+    // The review wrote nothing to the project: no index change, no new objects, no stray files.
+    expect(repo.git("status", "--porcelain")).toBe("M src/average.js")
+    expect(repo.git("count-objects")).toBe(objects)
+  }, 60_000)
+
+  it("refuses an assessment that skips a changed file, then a forgotten or contradictory finish", async () => {
+    const repo = repository({ "src/average.js": halved, "src/other.js": "export const x = 1\n" })
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      record(),
+      { name: "read_diff" },
+      record({ skipped: [{ path: "src/other.js", reason: "A constant." }] }),
+      finish("request_changes", []),
+      finish("approve", [kept]),
+      finish("request_changes", [kept]),
+    ])
+    const final = await server.review()
+    expect(server.toolResults(2).at(-1)).toContain("src/other.js")
+    expect(server.toolResults(5).at(-1)).toContain("Resolve these findings: F1")
+    expect(server.toolResults(6).at(-1)).toContain("A critical or high finding stands")
+    expect(final).toMatchObject({
+      status: "completed",
+      result: { verdict: "request_changes", reviewed: { skipped: [{ path: "src/other.js" }] } },
+    })
+  }, 60_000)
+
+  it("ends with an incomplete result, not a lost conversation, when it asks before assessing", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const server = await open(repo.root, [{ name: "inspect_changes" }, { name: "ask_host" }])
+    await expect(server.review()).resolves.toMatchObject({ status: "completed", result: { status: "incomplete" } })
+  }, 30_000)
+
+  it("rejects invented locations, and questions when the repository turns the interview off", async () => {
+    const repo = repository({ "src/average.js": halved })
+    writeFileSync(path.join(repo.root, "agents.toml"), settings({ interview: false }))
+    const invented = { ...emptyList, location: { path: "src/average.js", start: 40, end: 41 } }
+    const question = { audience: "operator", prompt: "Is NaN acceptable?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [invented] } },
+      record({ questions: [question] }),
+      record(),
+      finish("request_changes", [kept]),
+    ])
+    const final = await server.review()
+    expect(server.toolResults(3).at(-1)).toContain("src/average.js:40-41 does not exist")
+    expect(server.toolResults(4).at(-1)).toContain("disabled the interview")
+    expect(final).toMatchObject({ status: "completed", result: { verdict: "request_changes", interview: [] } })
+  }, 60_000)
+
+  it("withdraws a finding on an operator answer and keeps its basis for a commit target", async () => {
+    const repo = repository({ "src/average.js": halved })
+    repo.git("commit", "-qam", "add half")
+    const sha = repo.git("rev-parse", "HEAD")
+    const question = { audience: "operator", prompt: "Do callers ever pass an empty list?", affects: ["F1"] }
+    const withdrawn = { id: "F1", disposition: "withdrawn", basis: "operator_claim", reason: "Callers never do." }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record({ findings: [{ ...emptyList, severity: "medium" }], questions: [question] }),
+      { name: "ask_host" },
+      finish("approve", [withdrawn]),
+    ])
+    const first = await server.review({ target: "commit", commit: sha })
+    expect(first).toMatchObject({
+      questions: [{ id: "operator-1", prompt: expect.stringContaining("For the human operator") }],
+    })
+    const final = await server.answer(first.continuation, [{ id: "operator-1", answer: "Operator: never." }])
+    expect(final).toMatchObject({
+      result: {
+        verdict: "approve",
+        findings: [],
+        resolved: [{ id: "F1", disposition: "withdrawn", basis: "operator_claim" }],
+        reviewed: { target: { target: "commit", commit: sha }, head: sha },
+      },
+    })
+    expect(final.result).not.toHaveProperty("reviewed.changedSinceReview")
+  }, 60_000)
+})

@@ -16,6 +16,7 @@
     "scripts/seed-ledger.mjs"
   ],
   "dynamicallyLoaded": [
+    "packages/code-reviewer/agents/**/*.ts",
     "packages/conformance/fixtures/*/**/*.{ts,mts,js,mjs}",
     "packages/web/src/examples/*/**/*.{ts,mts,js,mjs}"
   ],

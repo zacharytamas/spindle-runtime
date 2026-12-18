@@ -1,0 +1,20 @@
+{
+  "name": "standardagent-code-reviewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An independent code reviewer that inspects a Git change, interviews its author, and returns a structured review.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "imports": {
+    "#code-reviewer/test/*.ts": "./test/*.ts",
+    "#code-reviewer/*.ts": "./src/*.ts"
+  },
+  "dependencies": {
+    "@standardagents/spec": "0.45.13",
+    "spindle-runtime": "workspace:*",
+    "zod": "4.6.7"
+  }
+}
