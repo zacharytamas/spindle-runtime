@@ -242,7 +242,7 @@ describe("interactive invocation workers", () => {
   )
 
   it.live(
-    "reaps a worker cancelled after admission and never delivers the answers again",
+    "reports an admitted answer as in progress until cancellation and never delivers it again",
     () =>
       Effect.gen(function* () {
         const { answer, begin, write, at, fs, read, pidOf, marked, history } = yield* fixture
@@ -250,6 +250,10 @@ describe("interactive invocation workers", () => {
         yield* write("block", "")
         const running = yield* Effect.forkScoped(answer(request))
         yield* marked("blocked")
+        expect(yield* answer(request)).toMatchObject({ ok: false, code: "in_progress" })
+        expect((yield* history).rounds).toMatchObject([{ state: "accepted", expires_at: null }])
+        expect(yield* read("requests")).toBe("xx")
+
         yield* Fiber.interrupt(running)
         expect(yield* reaped(yield* pidOf("blocked"))).toBe(true)
 
