@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import {
   copyFileSync,
   existsSync,
@@ -14,15 +13,13 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { GitCancelledError, GitError, runGit } from "#code-reviewer/subprocess.ts"
 import { credentialReason } from "#code-reviewer/withheld.ts"
 
-const MAX_OUTPUT = 64 * 1024 * 1024
+export { GitError } from "#code-reviewer/subprocess.ts"
+
 // --ignore-submodules=none: a submodule's commit change is part of the reviewed commit.
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--ignore-submodules=none"]
-
-export class GitError extends Error {
-  override name = "GitError"
-}
 
 export interface Repo {
   readonly root: string
@@ -66,12 +63,6 @@ const STATUS: Readonly<Record<string, ChangeStatus>> = {
   T: "type_changed",
 }
 
-interface ExecFailure {
-  readonly status?: number | null
-  readonly stdout?: string
-  readonly stderr?: string
-}
-
 // Only PATH passes through. Inherited GIT_* variables would point Git at another repository, and the user's and
 // system configuration are never read.
 const cleanEnv = (extra: Record<string, string>) => ({
@@ -100,23 +91,14 @@ const exec = (
   env: Record<string, string> = {},
   allowed: readonly number[] = [],
   input?: string,
-) => {
-  try {
-    return execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: MAX_OUTPUT,
-      ...(input === undefined ? { stdio: ["ignore", "pipe", "pipe"] } : { input, stdio: ["pipe", "pipe", "pipe"] }),
-      env: cleanEnv(env),
-    })
-  } catch (error) {
-    const failure = error as ExecFailure
-    if (typeof failure.status === "number" && allowed.includes(failure.status)) {
-      return failure.stdout ?? ""
-    }
-    throw new GitError(failure.stderr?.trim() || (error instanceof Error ? error.message : "git failed"))
-  }
-}
+) =>
+  runGit({
+    cwd,
+    args,
+    env: cleanEnv(env),
+    allowed,
+    ...(input === undefined ? {} : { input }),
+  }).toString("utf8")
 
 const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = []) =>
   exec(repo.gitDir, args, { GIT_DIR: repo.gitDir }, allowed)
@@ -127,10 +109,9 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
 // name. A commit that changes such a path is refused rather than reviewed under the wrong name.
 const checkPaths = (repo: Repo, base: string, head: string) => {
   // --name-status lists both names of a rename; --name-only would omit the old one.
-  const raw = execFileSync("git", ["diff", ...DIFF_FLAGS, "--name-status", "-z", base, head], {
+  const raw = runGit({
     cwd: repo.gitDir,
-    maxBuffer: MAX_OUTPUT,
-    stdio: ["ignore", "pipe", "pipe"],
+    args: ["diff", ...DIFF_FLAGS, "--name-status", "-z", base, head],
     env: cleanEnv({ GIT_DIR: repo.gitDir }),
   })
   try {
@@ -335,13 +316,12 @@ const snapshotSettings = (repo: Repo): Settings => {
       return value === undefined ? [] : [[key, value]]
     }),
   )
-  const raw = execFileSync("git", ["--no-pager", "config", "-z", "--get-regexp", "^(core|index|filter)\\."], {
+  const raw = runGit({
     cwd: repo.root,
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT,
-    stdio: ["ignore", "pipe", "ignore"],
+    args: ["--no-pager", "config", "-z", "--get-regexp", "^(core|index|filter)\\."],
     env: { PATH: process.env.PATH ?? "", LC_ALL: "C", GIT_DIR: repo.repoDir, ...home },
-  })
+    quiet: true,
+  }).toString("utf8")
   const values = new Map<string, string>()
   const drivers = new Set<string>()
   for (const entry of raw.split("\0").filter(Boolean)) {
@@ -463,13 +443,13 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
   if (oids.size === 0) {
     return
   }
-  // Piped from one process to the other, so a large staged file never sits whole in this process's memory.
-  const script = 'git pack-objects --stdout -q --missing=allow-any | GIT_DIR="$1" git index-pack --stdin >/dev/null'
-  execFileSync("sh", ["-c", script, "sh", store], {
+  // Git writes the pack and its index straight into the snapshot's store, so a large staged file never sits whole in
+  // this process's memory, and only one process runs.
+  runGit({
     cwd: repo.gitDir,
-    input: `${[...oids].join("\n")}\n`,
-    stdio: ["pipe", "ignore", "pipe"],
+    args: ["pack-objects", "-q", "--missing=allow-any", path.join(store, "objects", "pack", "pack")],
     env: cleanEnv({ GIT_DIR: repo.gitDir }),
+    input: `${[...oids].join("\n")}\n`,
   })
 }
 
@@ -686,7 +666,10 @@ const compareSnapshot = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted,
 export const drift = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
   try {
     return compareSnapshot(repo, kind, then)
-  } catch {
+  } catch (error) {
+    if (error instanceof GitCancelledError) {
+      throw error
+    }
     // A missing checkout or an edit Git refuses to stage leaves the frozen review valid.
     return null
   }

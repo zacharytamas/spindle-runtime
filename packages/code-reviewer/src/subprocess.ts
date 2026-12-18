@@ -1,0 +1,135 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { spawnSync } from "node:child_process"
+import type { SpawnSyncOptionsWithBufferEncoding } from "node:child_process"
+
+export class GitError extends Error {
+  override name = "GitError"
+}
+
+// The caller stopped the work, so it is never read as "Git could not compare".
+export class GitCancelledError extends GitError {
+  override name = "GitCancelledError"
+}
+
+const GIT_BUDGET_MS = 120_000
+const MAX_OUTPUT = 64 * 1024 * 1024
+
+// One deadline shared by every Git process a tool call starts, and the call's abort signal.
+interface Budget {
+  readonly deadline: number
+  readonly ms: number
+  readonly signal: AbortSignal | undefined
+}
+
+// Async-local, so tool calls that overlap in one worker never see each other's budget.
+const budgets = new AsyncLocalStorage<Budget>()
+
+export const withGitBudget = <A>(signal: AbortSignal | undefined, run: () => Promise<A>, ms = GIT_BUDGET_MS) =>
+  budgets.run({ deadline: performance.now() + ms, ms, signal }, run)
+
+export interface GitCommand {
+  readonly cwd: string
+  readonly args: readonly string[]
+  // The complete environment, passed as is.
+  readonly env: Record<string, string>
+  readonly input?: string
+  // Non-zero exit statuses whose stdout is returned.
+  readonly allowed?: readonly number[]
+  // Reads of the user's own config: stderr is ignored and never put in an error.
+  readonly quiet?: boolean
+}
+
+// Git's subcommand is the first argument that is not an option or an option's value.
+const subcommand = (args: readonly string[]) => {
+  let value = false
+  for (const arg of args) {
+    if (value) {
+      value = false
+    } else if (arg === "-c" || arg === "-C") {
+      value = true
+    } else if (!arg.startsWith("-")) {
+      return arg
+    }
+  }
+  return ""
+}
+
+// Git can start helper processes, and spawnSync's timeout kills only Git itself.
+const killGroup = (pid: number | undefined) => {
+  if (process.platform !== "win32" && typeof pid === "number" && pid > 0) {
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {
+      // The group is already gone.
+    }
+  }
+}
+
+const timeout = (name: string, ms: number) => {
+  const seconds = Number((ms / 1000).toFixed(3))
+  return new GitError(
+    `git ${name} did not finish within ${seconds} seconds, so the reviewer stopped it and every process it started. A very large repository, a slow or network file system, or a FIFO or other special file in the work tree can stall Git. Retry once the file system responds, or review a commit instead.`,
+  )
+}
+
+interface Failure {
+  readonly code?: string
+  readonly message: string
+}
+
+const failureError = (name: string, ms: number, failure: Failure) => {
+  if (failure.code === "ETIMEDOUT") {
+    return timeout(name, ms)
+  }
+  if (failure.code === "ENOBUFS") {
+    return new GitError(
+      `git ${name} printed more than 64 MiB, so the reviewer stopped it. Ask for fewer files or a narrower search.`,
+    )
+  }
+  if (failure.code === "ENOENT") {
+    return new GitError("Git is not installed or not on PATH.")
+  }
+  return new GitError(failure.message)
+}
+
+// Node supports `detached` for spawnSync, though its type declarations omit it from SpawnSyncOptions.
+type SpawnOptions = SpawnSyncOptionsWithBufferEncoding & { readonly detached: boolean }
+
+export const runGit = (command: GitCommand): Buffer => {
+  const { cwd, args, env, input, allowed = [], quiet = false } = command
+  const name = subcommand(args)
+  const current = budgets.getStore()
+  if (current?.signal?.aborted) {
+    throw new GitCancelledError("The review was cancelled, so the reviewer started no further Git command.")
+  }
+  const remaining = current === undefined ? GIT_BUDGET_MS : current.deadline - performance.now()
+  const budget = current?.ms ?? GIT_BUDGET_MS
+  if (remaining <= 0) {
+    throw timeout(name, budget)
+  }
+  const options: SpawnOptions = {
+    cwd,
+    env,
+    maxBuffer: MAX_OUTPUT,
+    timeout: Math.ceil(remaining),
+    killSignal: "SIGKILL",
+    detached: process.platform !== "win32",
+    windowsHide: true,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", quiet ? "ignore" : "pipe"],
+    ...(input === undefined ? {} : { input }),
+  }
+  const result = spawnSync("git", [...args], options)
+  killGroup(result.pid)
+  const failure: Failure | undefined = result.error
+  if (failure) {
+    throw failureError(name, budget, failure)
+  }
+  if (result.status === 0 || (result.status !== null && allowed.includes(result.status))) {
+    return result.stdout
+  }
+  const stderr = quiet ? "" : result.stderr.toString("utf8").trim()
+  const stopped = result.signal
+    ? `git ${name} was stopped by ${result.signal}`
+    : `git ${name} exited with status ${result.status}`
+  throw new GitError(stderr || stopped)
+}
