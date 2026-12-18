@@ -14,6 +14,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { credentialReason } from "#code-reviewer/withheld.ts"
 
 const MAX_OUTPUT = 64 * 1024 * 1024
 // --ignore-submodules=none: a submodule's commit change is part of the reviewed commit.
@@ -420,6 +421,8 @@ export interface Snapshotted {
   // Changed files a filter driver (Git LFS, git-crypt) would rewrite. They keep their staged version, and their working
   // copy's id, so a later edit to one shows up as drift.
   readonly excluded: Readonly<Record<string, string>>
+  // Working-copy files left out because their names look like credentials.
+  readonly withheld: readonly string[]
 }
 
 // Copies two kinds of indexed blob from the real store into the snapshot's own: those no commit holds, which a later
@@ -446,7 +449,14 @@ const seedChanged = (repo: Repo, store: string, config: readonly string[], head:
   for (const entry of exec(repo.root, [...config, "ls-files", "-s", "-z"], env).split("\0")) {
     const tab = entry.indexOf("\t")
     const [mode, oid] = entry.slice(0, tab).split(" ")
-    if (tab > 0 && mode !== "160000" && oid && (!committed.has(oid) || modified.has(entry.slice(tab + 1)))) {
+    const file = entry.slice(tab + 1)
+    if (
+      tab > 0 &&
+      mode !== "160000" &&
+      oid &&
+      credentialReason(file) === undefined &&
+      (!committed.has(oid) || modified.has(file))
+    ) {
       oids.add(oid)
     }
   }
@@ -506,18 +516,22 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   seedChanged(repo, store, config, headCommit(repo))
   // No prototype, so a file named "__proto__" is an entry like any other.
   const excluded: Record<string, string> = Object.create(null)
+  const withheld: string[] = []
   if (kind === "uncommitted") {
     // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
     // replaced a file (its contents are added) are recorded as `git add -A` records them.
     const candidates = exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
       .split("\0")
-      .filter((file) => file !== "" && isRegularFile(path.join(repo.root, file)))
+      .filter(Boolean)
+    withheld.push(...candidates.filter((file) => credentialReason(file) !== undefined))
+    withheld.sort()
+    const regular = candidates.filter((file) => isRegularFile(path.join(repo.root, file)))
     const attributes = exec(
       repo.root,
       [...config, "check-attr", "-z", "--stdin", "filter"],
       env,
       [],
-      candidates.join("\0"),
+      regular.join("\0"),
     ).split("\0")
     for (let at = 0; at + 2 < attributes.length; at += 3) {
       const file = attributes[at] ?? ""
@@ -526,7 +540,10 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
         excluded[file] = exec(repo.root, ["hash-object", "--no-filters", "--", file], env).trim()
       }
     }
-    const pathspecs = [":/", ...Object.keys(excluded).map((file) => `:(exclude,literal,top)${file}`)]
+    const pathspecs = [
+      ":/",
+      ...[...new Set([...Object.keys(excluded), ...withheld])].map((file) => `:(exclude,literal,top)${file}`),
+    ]
     exec(
       repo.root,
       [...config, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
@@ -538,7 +555,7 @@ export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
   const tree = exec(repo.root, [...config, "write-tree", "--missing-ok"], env).trim()
   // The index copy holds the user's file metadata and is not needed to read the snapshot.
   rmSync(path.join(store, "index"), { force: true })
-  return { tree, store, excluded }
+  return { tree, store, excluded, withheld }
 }
 
 // A snapshot is removed with the tool call's other private directories unless the review keeps it.
@@ -665,15 +682,28 @@ export const blob = (repo: Repo, tree: string, file: string) => {
 }
 
 // Search paths are globs relative to the repository root, so `src/` and `*.ts` work as the model expects.
-export const grep = (repo: Repo, tree: string, pattern: string, paths: readonly string[]) =>
+export const grep = (
+  repo: Repo,
+  tree: string,
+  pattern: string,
+  paths: readonly string[],
+): readonly { readonly file: string; readonly line: string }[] =>
   git(
     repo,
-    ["-c", "core.quotePath=false", "grep", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
+    ["-c", "core.quotePath=false", "grep", "-z", "-n", "-I", "--no-color", "-E", "-e", pattern, tree, "--", ...paths],
     [1],
   )
     .split("\n")
     .filter(Boolean)
-    .map((line) => line.slice(tree.length + 1))
+    .map((record) => {
+      // Each match is "<tree>:<path>\0<line number>\0<text>", so a path may contain a colon.
+      const pathEnd = record.indexOf("\0")
+      const lineEnd = record.indexOf("\0", pathEnd + 1)
+      const file = record.slice(tree.length + 1, pathEnd)
+      const number = record.slice(pathEnd + 1, lineEnd)
+      const text = record.slice(lineEnd + 1)
+      return { file, line: `${file}:${number}:${text}` }
+    })
 
 export const log = (repo: Repo, from: string, file: string, limit: number) =>
   git(repo, [

@@ -1,6 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
+import { withheldNote } from "#code-reviewer/withheld.ts"
 import {
   capped,
   ensureReview,
@@ -9,6 +10,7 @@ import {
   RefusedError,
   renamedFrom,
   viewing,
+  withheldIn,
 } from "#code-reviewer/workflow.ts"
 
 const readDiff = defineTool({
@@ -18,11 +20,22 @@ const readDiff = defineTool({
   execute: guarded(async (state, { path }) => {
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
-    if (path !== undefined && !snapshot.files.includes(path)) {
-      throw new RefusedError(`${path} is not a changed file. Pick one listed by inspect_changes, or omit path.`)
+    if (path !== undefined) {
+      const reason = withheldIn(snapshot, path)
+      if (reason !== undefined) {
+        return withheldNote(path, reason)
+      }
+      if (!snapshot.files.includes(path)) {
+        throw new RefusedError(`${path} is not a changed file. Pick one listed by inspect_changes, or omit path.`)
+      }
     }
+    const withheldCount = Object.keys(snapshot.withheld ?? {}).length
+    const withheldLine =
+      path === undefined && withheldCount > 0
+        ? `[withheld: ${withheldCount} files whose names suggest credentials. inspect_changes lists them.]`
+        : undefined
     if (snapshot.files.length === 0) {
-      return "No differences."
+      return withheldLine ?? "No differences."
     }
     const from = renamedFrom(snapshot, path)
     const files =
@@ -32,9 +45,11 @@ const readDiff = defineTool({
     const text = git.diff(repo, snapshot.base, snapshot.head, files)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await viewing(state, review, path === undefined ? review.snapshot.files : [path])
-      return text || "No differences."
+      const body = text || "No differences."
+      return withheldLine === undefined ? body : `${body}\n${withheldLine}`
     }
-    return capped(text, "Read one file at a time.")
+    const body = capped(text, "Read one file at a time.")
+    return withheldLine === undefined ? body : `${body}\n${withheldLine}`
   }),
 })
 

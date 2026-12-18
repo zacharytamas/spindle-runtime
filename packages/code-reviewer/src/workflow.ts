@@ -20,6 +20,7 @@ import type {
   Target,
 } from "#code-reviewer/review.ts"
 import { policy } from "#code-reviewer/settings.ts"
+import { withhold, withheldFor } from "#code-reviewer/withheld.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
 const ANSWER_PAGE = 50
@@ -171,6 +172,7 @@ export const ensureReview = async (state: ThreadState) => {
   const { workspace, input } = settings(state)
   const { target, repo, base, head, taken, since } = pick(git.openRepo(workspace), workspace, input)
   const changed = git.changedFiles(repo, base, head)
+  const { files: readable, withheld } = withhold(changed, taken?.withheld ?? [])
   const review: Review = {
     snapshot: {
       target,
@@ -180,9 +182,12 @@ export const ensureReview = async (state: ThreadState) => {
       head,
       ...(taken === undefined ? {} : { store: taken.store }),
       ...(since === undefined ? {} : { since }),
-      files: changed.map((file) => file.path),
-      renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
+      files: readable.map((file) => file.path),
+      renamed: Object.fromEntries(
+        readable.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
+      ),
       filtered: taken?.excluded ?? {},
+      withheld,
     },
     viewed: [],
     methodologies: [],
@@ -199,6 +204,9 @@ export const ensureReview = async (state: ThreadState) => {
 // Own entries only, so a file named "constructor" or "toString" is not mistaken for a rename.
 export const renamedFrom = (snapshot: Snapshot, file: string | undefined) =>
   file !== undefined && Object.hasOwn(snapshot.renamed, file) ? snapshot.renamed[file] : undefined
+
+// Why the review withholds this file's contents, or undefined when it may be read.
+export const withheldIn = (snapshot: Snapshot, file: string) => withheldFor(snapshot.withheld ?? {}, file)
 
 export const viewing = async (state: ThreadState, review: Review, files: readonly string[]) => {
   const fresh = files.filter((file) => review.snapshot.files.includes(file) && !review.viewed.includes(file))

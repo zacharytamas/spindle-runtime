@@ -40,7 +40,11 @@ const finishReview = defineTool({
     const kind = snapshotKind(target)
     // Files edited since the snapshot. The review covers the snapshot, so the host must know what it did not see.
     const changedSince = kind === undefined ? [] : git.drift(repo, kind, { tree: head, excluded: filtered })
-    const result = JSON.stringify({ ...concluded, reviewed: { ...concluded.reviewed, changedSince } })
+    const withheldReasons = review.snapshot.withheld ?? {}
+    const withheld = Object.keys(withheldReasons)
+      .toSorted()
+      .map((file) => ({ path: file, reason: withheldReasons[file] ?? "" }))
+    const result = JSON.stringify({ ...concluded, reviewed: { ...concluded.reviewed, changedSince, withheld } })
     const bytes = new TextEncoder().encode(result).length
     if (bytes > MAX_RESULT_BYTES) {
       throw new RefusedError(`The review is ${bytes} bytes. Shorten it below ${MAX_RESULT_BYTES}.`)
