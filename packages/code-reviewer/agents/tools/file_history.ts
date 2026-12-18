@@ -1,3 +1,16 @@
-import { tools } from "#code-reviewer/tools.ts"
+import { defineTool } from "@standardagents/spec"
+import { z } from "zod"
+import * as git from "#code-reviewer/git.ts"
+import { ensureReview, guarded } from "#code-reviewer/workflow.ts"
 
-export default tools.file_history
+const history = defineTool({
+  description:
+    "Show recent commits that touched a file before this change. Use it to learn why existing code is the way it is.",
+  args: z.object({ path: z.string().min(1), limit: z.number().int().min(1).max(30).optional() }),
+  execute: guarded(async (state, { path, limit = 10 }) => {
+    const { review, repo } = await ensureReview(state)
+    return git.log(repo, review.snapshot.head, path, limit) || "No history."
+  }),
+})
+
+export default history

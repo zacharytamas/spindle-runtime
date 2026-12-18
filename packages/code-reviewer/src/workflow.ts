@@ -1,0 +1,203 @@
+import type { ThreadState, ToolResult } from "@standardagents/spec"
+import * as git from "#code-reviewer/git.ts"
+import {
+  answers as answersSchema,
+  MAX_OPERATOR_QUESTIONS,
+  MAX_QUESTIONS,
+  requiredSchema,
+  STATE_KEY,
+} from "#code-reviewer/review.ts"
+import type { Finding, FindingInput, Location, QuestionInput, Review, Round, Snapshot } from "#code-reviewer/review.ts"
+
+export const MAX_OUTPUT_CHARS = 60_000
+const ANSWER_PAGE = 50
+export const MAX_READ_LINES = 400
+export const MAX_SEARCH_LINES = 200
+
+export const success = (result: string): ToolResult => ({ status: "success", result })
+const refuse = (error: string): ToolResult => ({ status: "error", error, result: error })
+
+export class RefusedError extends Error {
+  override name = "RefusedError"
+}
+
+// Every tool body runs through here, so expected refusals reach the model as retryable errors.
+export const guarded =
+  <A>(run: (state: ThreadState, args: A) => Promise<string>) =>
+  async (state: ThreadState, args: A): Promise<ToolResult> => {
+    try {
+      return success(await run(state, args))
+    } catch (error) {
+      if (error instanceof RefusedError || error instanceof git.GitError) {
+        return refuse(error.message)
+      }
+      throw error
+    } finally {
+      git.closeAll()
+    }
+  }
+
+export const settings = (state: ThreadState) => {
+  const parsed = requiredSchema.safeParse(state.arguments)
+  if (!parsed.success) {
+    throw new RefusedError("The review request is invalid. Stop and report that the invocation is misconfigured.")
+  }
+  if (!parsed.data.workspace) {
+    throw new RefusedError("No workspace was bound to this review. The host must supply the repository path.")
+  }
+  return {
+    workspace: parsed.data.workspace,
+    input: parsed.data.input,
+    interview: parsed.data.config?.interview ?? true,
+  }
+}
+
+export const load = async (state: ThreadState) => (await state.getValue<Review>(STATE_KEY)) ?? undefined
+export const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, review)
+
+export const open = (review: Review) => git.reopenRepo(review.snapshot.root, review.snapshot.repoDir)
+
+// The first inspection resolves the commit once. Later reads use the stored oids, so a branch that moves during the
+// interview cannot change what was reviewed.
+export const ensureReview = async (state: ThreadState) => {
+  const existing = await load(state)
+  if (existing) {
+    return { review: existing, repo: open(existing) }
+  }
+  const { workspace, input } = settings(state)
+  const repo = git.openRepo(workspace)
+  const target = { commit: input.commit ?? "HEAD" }
+  const head = git.resolveCommit(repo, target.commit)
+  const base = git.parentOf(repo, head)
+  const changed = git.changedFiles(repo, base, head)
+  const review: Review = {
+    snapshot: {
+      target,
+      root: repo.root,
+      repoDir: repo.repoDir,
+      base,
+      head,
+      files: changed.map((file) => file.path),
+      renamed: Object.fromEntries(changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]]))),
+    },
+    viewed: [],
+    methodologies: [],
+    rounds: [],
+  }
+  await save(state, review)
+  return { review, repo }
+}
+
+// Own entries only, so a file named "constructor" or "toString" is not mistaken for a rename.
+export const renamedFrom = (snapshot: Snapshot, file: string | undefined) =>
+  file !== undefined && Object.hasOwn(snapshot.renamed, file) ? snapshot.renamed[file] : undefined
+
+export const viewing = async (state: ThreadState, review: Review, files: readonly string[]) => {
+  const fresh = files.filter((file) => review.snapshot.files.includes(file) && !review.viewed.includes(file))
+  if (fresh.length > 0) {
+    await save(state, { ...review, viewed: [...review.viewed, ...fresh] })
+  }
+}
+
+export const numbered = (text: string, start: number) =>
+  text
+    .split("\n")
+    .map((line, index) => `${start + index}\t${line}`)
+    .join("\n")
+
+// A file's lines, without the empty entry a final newline leaves. An empty file has none.
+export const linesOf = (text: string) =>
+  text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n")
+
+export const capped = (text: string, hint: string) =>
+  text.length <= MAX_OUTPUT_CHARS
+    ? text
+    : `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut at ${MAX_OUTPUT_CHARS} of ${text.length} characters. ${hint}]`
+
+// A location must name real lines, in the reviewed version or, for removed code, the base version.
+const checkLocation = (repo: git.Repo, snapshot: Snapshot, location: Location) => {
+  if (location.end < location.start) {
+    return `${location.path}: end ${location.end} is before start ${location.start}`
+  }
+  for (const tree of [snapshot.head, snapshot.base]) {
+    const name = git.canonical(repo, tree, location.path)
+    const text = name === undefined ? undefined : git.blob(repo, tree, name)
+    // An empty file has no lines, so line 1 names the file itself.
+    if (text !== undefined && location.end <= Math.max(1, linesOf(text).length)) {
+      return undefined
+    }
+  }
+  return `${location.path}:${location.start}-${location.end} does not exist in the reviewed or base version`
+}
+
+export const checkFindings = (repo: git.Repo, snapshot: Snapshot, findings: readonly FindingInput[]) => {
+  const problems = findings.flatMap((item) => checkLocation(repo, snapshot, item.location) ?? [])
+  if (problems.length > 0) {
+    throw new RefusedError(`Fix these locations and call again:\n${problems.join("\n")}`)
+  }
+}
+
+export const stage = (findings: readonly Finding[], questions: readonly QuestionInput[], interview: boolean): Round => {
+  if (!interview) {
+    throw new RefusedError("This repository disabled the interview. Record the assessment without questions.")
+  }
+  if (questions.length > MAX_QUESTIONS) {
+    throw new RefusedError(
+      `Ask at most ${MAX_QUESTIONS} questions. Keep those that could change a finding or the verdict.`,
+    )
+  }
+  if (questions.filter((item) => item.audience === "operator").length > MAX_OPERATOR_QUESTIONS) {
+    throw new RefusedError(
+      `Ask the operator at most ${MAX_OPERATOR_QUESTIONS} questions. Interrupting the human is costly.`,
+    )
+  }
+  const unknown = questions.flatMap((item) => item.affects.filter((id) => !findings.some((known) => known.id === id)))
+  if (unknown.length > 0) {
+    throw new RefusedError(`affects names unknown findings: ${unknown.join(", ")}`)
+  }
+  return { questions: questions.map((item, index) => ({ ...item, id: `${item.audience}-${index + 1}` })), asked: false }
+}
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+// The host's answers arrive as the latest user message. The tool reads them itself, so the model cannot misquote them.
+// The runtime delivers each answer batch as the newest user message, however much the reviewer did after it.
+const latestAnswers = async (state: ThreadState, round: Round) => {
+  for (let offset = 0; ; offset += ANSWER_PAGE) {
+    const { messages, hasMore } = await state.getMessages({ order: "desc", limit: ANSWER_PAGE, offset })
+    const message = messages.find((item) => item.role === "user")
+    if (message) {
+      const parsed = answersSchema.safeParse(parseJson(message.content ?? ""))
+      // Exactly one answer for each staged question, as the interactive contract requires.
+      const ids = parsed.success ? parsed.data.answers.map((item) => item.id).toSorted() : []
+      const matches =
+        parsed.success &&
+        ids.length === round.questions.length &&
+        ids.every((id, at) => id === round.questions.map((question) => question.id).toSorted()[at])
+      return matches ? Object.fromEntries(parsed.data.answers.map((item) => [item.id, item.answer])) : undefined
+    }
+    if (!hasMore) {
+      return undefined
+    }
+  }
+}
+
+export const recordAnswers = async (state: ThreadState, review: Review) => {
+  const round = review.rounds.at(-1)
+  if (!round?.asked || round.answers) {
+    return review
+  }
+  const answers = await latestAnswers(state, round)
+  if (!answers) {
+    return review
+  }
+  const updated = { ...review, rounds: [...review.rounds.slice(0, -1), { ...round, answers }] }
+  await save(state, updated)
+  return updated
+}

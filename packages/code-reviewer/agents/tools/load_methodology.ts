@@ -1,3 +1,22 @@
-import { tools } from "#code-reviewer/tools.ts"
+import { defineTool } from "@standardagents/spec"
+import { z } from "zod"
+import { methodologies } from "#code-reviewer/methodologies.ts"
+import { ensureReview, guarded, RefusedError, save } from "#code-reviewer/workflow.ts"
 
-export default tools.load_methodology
+const loadMethodology = defineTool({
+  description: "Load one review methodology by name. Load only those that fit this change.",
+  args: z.object({ name: z.string().min(1) }),
+  execute: guarded(async (state, { name }) => {
+    const methodology = methodologies.get(name)
+    if (!methodology) {
+      throw new RefusedError(`No methodology ${name}. Available: ${[...methodologies.keys()].join(", ")}.`)
+    }
+    const { review } = await ensureReview(state)
+    if (!review.methodologies.includes(name)) {
+      await save(state, { ...review, methodologies: [...review.methodologies, name] })
+    }
+    return methodology.body
+  }),
+})
+
+export default loadMethodology
