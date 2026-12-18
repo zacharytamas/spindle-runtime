@@ -30,7 +30,7 @@ export type Input = z.infer<typeof input>
 export type Target =
   | { readonly kind: "commit"; readonly commit: string }
   | { readonly kind: "uncommitted" | "staged" }
-  | { readonly kind: "branch"; readonly base: string; readonly mergeBase: string }
+  | { readonly kind: "branch"; readonly base: string }
 
 export const requiredSchema = z.object({
   input,

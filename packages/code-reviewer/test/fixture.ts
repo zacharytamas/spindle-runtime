@@ -1,6 +1,19 @@
 import { execFileSync, spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { once } from "node:events"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -56,6 +69,51 @@ export const settings = (fields: Record<string, unknown>) =>
   `[agents."${CONFIG_ID}"]\n${Object.entries(fields)
     .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
     .join("\n")}\n`
+
+// Every file under a directory with its content hash and modification time, to show that a review wrote nothing.
+export const filesUnder = (root: string) => {
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name)
+      const entry = lstatSync(full)
+      if (entry.isDirectory()) {
+        walk(full)
+      } else if (entry.isFile()) {
+        const hash = createHash("sha256").update(readFileSync(full)).digest("hex")
+        files.push(`${path.relative(root, full)} ${hash} ${statSync(full).mtimeMs}`)
+      }
+    }
+  }
+  walk(root)
+  return files.toSorted()
+}
+
+// The tree real Git would record for a copy of the repository, so the copy's own index and objects absorb the writes.
+// `add` names the pathspecs `git add -A` gets; staged changes are recorded as they stand without it.
+export const realTree = (root: string, add?: readonly string[], env: Record<string, string> = {}) => {
+  const copy = path.join(mkdtempSync(path.join(tmpdir(), "reviewer-copy-")), "repo")
+  // Symlinks are copied as they are; Node would otherwise rewrite a relative target as an absolute one.
+  cpSync(root, copy, { recursive: true, verbatimSymlinks: true })
+  const run = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: copy,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: copy, GIT_CONFIG_NOSYSTEM: "1", ...env },
+    }).trim()
+  if (add !== undefined) {
+    run("add", "-A", "--", ...add)
+  }
+  return run("write-tree")
+}
+
+// Ages every file under a directory, so a later write or refreshed time shows up in filesUnder.
+export const age = (root: string) => {
+  const old = new Date("2020-01-01T00:00:00Z")
+  for (const file of filesUnder(root)) {
+    utimesSync(path.join(root, file.split(" ")[0] ?? ""), old, old)
+  }
+}
 
 export interface Call {
   readonly name: string
