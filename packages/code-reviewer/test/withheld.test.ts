@@ -298,6 +298,36 @@ test("shows readable files under a withheld name that became a directory", async
   expectNoSecret(server, final)
 }, 60_000)
 
+test("withholds committed and uncommitted credential files in a branch review", async () => {
+  const repo = repository({})
+  repo.git("switch", "-qc", "feature")
+  repo.write("src/average.js", halved)
+  repo.write("deploy/server.pem", `${SECRET}\n`)
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", "feature")
+  repo.write(".env", `TOKEN=${SECRET}\n`)
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    { name: "read_diff" },
+    { name: "search_code", args: { pattern: SECRET } },
+    record,
+    approve,
+  ])
+  const final = await server.review({ base: "main" })
+  expect(result(server, 2)).toContain("+export const half")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: {
+      reviewed: {
+        target: { kind: "branch", base: "main" },
+        files: 1,
+        withheld: [".env", "deploy/server.pem"].map((path) => ({ path, reason })),
+      },
+    },
+  })
+  expectNoSecret(server, final)
+}, 60_000)
+
 test("withholds a staged credential file", async () => {
   const repo = repository({ "src/average.js": halved, ".env": `TOKEN=${SECRET}\n` })
   repo.git("add", "src/average.js", ".env")
