@@ -19,6 +19,13 @@ const recordAssessment = defineTool({
     if (review.assessment) {
       throw new RefusedError("The assessment is already recorded. Continue with finish_review.")
     }
+    const { required, rounds } = settings(state)
+    const unloaded = required.filter((name) => !review.methodologies.includes(name))
+    if (unloaded.length > 0) {
+      throw new RefusedError(
+        `This repository requires these methodologies. Load them with load_methodology before recording the assessment: ${unloaded.join(", ")}`,
+      )
+    }
     const skipped = args.skipped ?? []
     const missing = review.snapshot.files.filter(
       (file) => !review.viewed.includes(file) && !skipped.some((item) => item.path === file),
@@ -33,7 +40,7 @@ const recordAssessment = defineTool({
       origin: "independent",
     }))
     const questions = args.questions ?? []
-    const round = questions.length === 0 ? [] : [stage(findings, questions, settings(state).interview)]
+    const round = questions.length === 0 ? [] : [stage(findings, questions, rounds, review.rounds.length)]
     await save(state, {
       ...review,
       assessment: { summary: args.summary, findings, skipped, unverified: args.unverified ?? [] },
