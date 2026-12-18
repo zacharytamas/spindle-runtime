@@ -528,21 +528,31 @@ describe("code reviewer over Spindle MCP", () => {
   }, 60_000)
 
   it("keeps CRLF as Git would, records an untracked repository, and shows both sides of a file that became a directory", async () => {
-    const repo = repository({}, { "crlf.txt": "a\r\nb\r\n", shape: "old\n" })
+    // Committed with CRLF before the attribute existed, so Git keeps CRLF on the next add.
+    const repo = repository({}, { "crlf.txt": "a\r\nb\r\n", "hidden.txt": "a\r\n", shape: "old\n" })
+    repo.write(".gitattributes", "*.txt text=auto\n")
+    repo.git("add", ".gitattributes")
+    repo.git("commit", "-qm", "attributes")
     // git add -A records an untracked directory holding its own repository as a gitlink.
     repository({}).git("clone", "-q", repository({}).root, path.join(repo.root, "nested"))
-    repo.write(".gitattributes", "crlf.txt text=auto\n")
     repo.write("crlf.txt", "a\r\nb\r\nc\r\n")
+    // A hidden edit needs its indexed blob for the same line-ending decision.
+    repo.git("update-index", "--assume-unchanged", "hidden.txt")
+    repo.write("hidden.txt", "a\r\nb\r\n")
     rmSync(path.join(repo.root, "shape"))
     repo.write("shape/child", "new\n")
     // What `git add -A` would store, computed on a copy of the index so the repository stays as it is.
     const index = path.join(repo.root, "..", `${path.basename(repo.root)}-index`)
     copyFileSync(path.join(repo.root, ".git", "index"), index)
-    const real = execFileSync("sh", ["-c", "git add -A && git write-tree"], {
-      cwd: repo.root,
-      encoding: "utf8",
-      env: { ...process.env, GIT_INDEX_FILE: index },
-    }).trim()
+    const real = execFileSync(
+      "sh",
+      ["-c", "git update-index --no-assume-unchanged hidden.txt && git add -A && git write-tree"],
+      {
+        cwd: repo.root,
+        encoding: "utf8",
+        env: { ...process.env, GIT_INDEX_FILE: index },
+      },
+    ).trim()
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },

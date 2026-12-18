@@ -361,9 +361,6 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
           [],
           paths,
         )
-      // Line-ending conversion reads a file's indexed blob to decide whether to keep its CRLF. Writes cannot see the
-      // repository's store, so those blobs are copied into the private one first.
-      seedIndexed(repo, env)
       // Entries marked assume-unchanged hide their edits from --modified. Skip-worktree entries do too, and stay hidden
       // only inside a sparse checkout, where they are absent on purpose.
       const sparse = git(repo, ["config", "--bool", "core.sparseCheckout"], [1]).trim() === "true"
@@ -374,6 +371,9 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
       const paths = hidden.map((entry) => `${entry.slice(2)}\0`).join("")
       update(["--no-assume-unchanged", "--stdin"], paths)
       update(["--no-skip-worktree", "--stdin"], paths)
+      // Line-ending conversion reads a file's indexed blob to decide whether to keep its CRLF. Writes cannot see the
+      // repository's store, so the blobs of modified files, hidden ones included now, are copied into the private one.
+      seedIndexed(repo, env)
       // Each entry is "<tag> <mode> <oid> <stage>\t<path>". Gitlinks are directories by nature, and entries tagged S sit
       // outside a sparse checkout on purpose. Both stay as recorded.
       const gone = git(repo, ["ls-files", "-v", "--stage", "-z"], [], env)
