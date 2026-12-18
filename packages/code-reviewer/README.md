@@ -42,6 +42,14 @@ The reviewer reads files through Git, so it works on any language. It does not c
 
 Git's `safe.directory` setting is read only from user and system config, which the reviewer never reads. A repository owned by another user is therefore refused.
 
+### Files that look like credentials
+
+The reviewer withholds files whose names look like credentials, in every review target. It matches by file name, as a best effort: `.env` and its variants, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials` and `credentials.json`, SSH private keys such as `id_rsa` and `id_ed25519`, files ending in `.pem` or `.key`, and keystores ending in `.p12`, `.pfx`, `.jks` or `.keystore`. Templates such as `.env.example`, `.env.sample`, `.env.template` and `.env.defaults` stay readable. A rename or copy with a withheld name on either side withholds both names.
+
+Inspection, diffs, file reads and searches never show a withheld file's contents. Uncommitted working copies of such files are left out of the private snapshot, so they are not copied to disk. Their staged and committed versions stay in Git's own object store and are also withheld. The final result lists withheld files in `reviewed.withheld`, each with a reason.
+
+This is not a secret scanner. A secret in an ordinarily named file is still read. Ignored files are never snapshotted anyway. Withheld file names remain visible, and line counts in `inspect_changes` cover the other files only. Withholding does not count as review coverage: a later change decides how coverage and the verdict treat it.
+
 ## Install with Spindle
 
 The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [operator file](../../README.md#register-agent-tools), and route its model to a connection you control.
@@ -120,6 +128,7 @@ A completed review returns an object like this.
     "head": "…",
     "files": 1,
     "skipped": [],
+    "withheld": [],
     "methodologies": ["correctness"],
     "changedSince": []
   }
@@ -130,6 +139,7 @@ A completed review returns an object like this.
 - `origin` says whether the reviewer found an issue on its own (`independent`) or because of the interview (`interview`).
 - `resolved` lists the preliminary findings that the reviewer revised or withdrew, plus those it kept because of an answer. Each entry gives the `basis` that decided it: `evidence`, `host_claim` or `operator_claim`. A claim also gives `answerId`, which matches an `id` in `interview`.
 - `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }`, `{ "kind": "staged" }` or `{ "kind": "branch", "base": "origin/main" }`, as you named it. `base` is the commit or tree the change is compared with: the merge base for a branch review. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
+- `reviewed.withheld` lists the files the reviewer did not read, sorted by path, each as `{ "path": "…", "reason": "…" }`. Withheld files are not counted in `reviewed.files` and need no view before the assessment.
 - A review that ends before finishing returns `status: "incomplete"` with a reason.
 
 ## Portability
