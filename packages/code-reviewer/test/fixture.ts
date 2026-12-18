@@ -17,7 +17,7 @@ import {
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { afterEach } from "vitest"
+import { afterEach, onTestFinished } from "vitest"
 
 const packageRoot = path.resolve(import.meta.dirname, "..")
 const cli = path.resolve(packageRoot, "../runtime/src/cli/main.ts")
@@ -275,6 +275,23 @@ export const reviewers = () => {
     return server
   }
   return open
+}
+
+// A temporary directory for the calling test, removed when it ends, with the reviewer's snapshots inside it.
+export const reviewerTemp = () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "reviewer-tmp-")))
+  onTestFinished(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const snapshots = () =>
+    readdirSync(dir)
+      .filter((name) => name.startsWith("spindle-code-reviewer-"))
+      .flatMap((root) =>
+        readdirSync(path.join(dir, root))
+          .filter((name) => name.startsWith("snapshot-"))
+          .map((name) => path.join(dir, root, name)),
+      )
+  return { dir, snapshots }
 }
 
 export const lastResult = (server: Awaited<ReturnType<typeof reviewer>>, index: number) =>

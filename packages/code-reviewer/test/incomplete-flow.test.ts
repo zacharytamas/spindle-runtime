@@ -1,8 +1,6 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
+import { rmSync } from "node:fs"
 import { expect, test } from "vitest"
-import { committed, halved, lastResult, repository, reviewers } from "#code-reviewer/test/fixture.ts"
+import { committed, halved, lastResult, repository, reviewerTemp, reviewers } from "#code-reviewer/test/fixture.ts"
 import type { Call } from "#code-reviewer/test/fixture.ts"
 
 const open = reviewers()
@@ -40,17 +38,9 @@ const hasKey = (value: unknown, key: string): boolean => {
   return false
 }
 
-const snapshotDirs = (temporary: string) => {
-  const [root] = readdirSync(temporary)
-  if (root === undefined) {
-    return []
-  }
-  return readdirSync(path.join(temporary, root)).filter((name) => name.startsWith("snapshot-"))
-}
-
 test("keeps the work without a verdict when stop_review runs before assessment", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const server = await open(
     repo.root,
     [{ name: "inspect_changes" }, { name: "read_diff" }, stop("The host is unreachable.")],
@@ -78,12 +68,12 @@ test("keeps the work without a verdict when stop_review runs before assessment",
     preliminary: false,
     verdict: false,
   })
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("keeps a stopped assessment after an interview as preliminary work and removes the snapshot", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
   const unverified = ["Whether callers ever pass an empty list."]
   const summary = "Adds half without guarding empty input."
@@ -100,7 +90,7 @@ test("keeps a stopped assessment after an interview as preliminary work and remo
   )
   const first = await server.review()
   expect(first).toMatchObject({ status: "needs_input" })
-  expect(snapshotDirs(temporary)).toHaveLength(1)
+  expect(snapshots()).toHaveLength(1)
   repo.write("src/average.js", "export const average = () => 0\n")
   const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Empty lists are allowed." }])
   const { result } = final as { result: Record<string, unknown> }
@@ -127,16 +117,16 @@ test("keeps a stopped assessment after an interview as preliminary work and remo
     },
   })
   expect(hasKey(result, "verdict")).toBe(false)
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("keeps preliminary work when ask_host has no staged questions and keeps the pre-assessment shape", async () => {
   const repo = repository({ "src/average.js": halved })
-  const questionlessTemporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const questionless = reviewerTemp()
   const stopped = await open(
     repo.root,
     [{ name: "inspect_changes" }, { name: "read_diff" }, record({ summary: "Adds half." }), { name: "ask_host" }],
-    { TMPDIR: questionlessTemporary },
+    { TMPDIR: questionless.dir },
   )
   const assessed = await stopped.review()
   const { result: assessedResult } = assessed as { result: Record<string, unknown> }
@@ -150,11 +140,11 @@ test("keeps preliminary work when ask_host has no staged questions and keeps the
     },
   })
   expect(hasKey(assessedResult, "verdict")).toBe(false)
-  expect(snapshotDirs(questionlessTemporary)).toStrictEqual([])
+  expect(questionless.snapshots()).toStrictEqual([])
 
-  const preTemporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const pre = reviewerTemp()
   const early = await open(repo.root, [{ name: "inspect_changes" }, { name: "ask_host" }], {
-    TMPDIR: preTemporary,
+    TMPDIR: pre.dir,
   })
   const beforeAssessment = await early.review()
   const { result: earlyResult } = beforeAssessment as { result: Record<string, unknown> }
@@ -176,12 +166,12 @@ test("keeps preliminary work when ask_host has no staged questions and keeps the
     preliminary: false,
     verdict: false,
   })
-  expect(snapshotDirs(preTemporary)).toStrictEqual([])
+  expect(pre.snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("keeps the snapshot across a refused finish and removes it after the final delivery", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
   const followUpQuestion = { audience: "host", prompt: "Will callers check for an empty list first?", affects: ["F1"] }
   const server = await open(
@@ -200,11 +190,11 @@ test("keeps the snapshot across a refused finish and removes it after the final 
   )
   const first = await server.review()
   expect(first).toMatchObject({ status: "needs_input" })
-  expect(snapshotDirs(temporary)).toHaveLength(1)
+  expect(snapshots()).toHaveLength(1)
   const second = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
   expect(second).toMatchObject({ status: "needs_input" })
   expect(lastResult(server, 5)).toContain("Resolve these findings: F1")
-  expect(snapshotDirs(temporary)).toHaveLength(1)
+  expect(snapshots()).toHaveLength(1)
   const final = await server.answer(second.continuation, [{ id: "host-2", answer: "Yes." }])
   expect(final).toMatchObject({
     status: "completed",
@@ -214,12 +204,12 @@ test("keeps the snapshot across a refused finish and removes it after the final 
       reviewed: { changedSince: [] },
     },
   })
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("refuses an oversized finish as retryable, then completes on the next finish", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const large = {
     severity: "low",
     category: "design",
@@ -246,12 +236,12 @@ test("refuses an oversized finish as retryable, then completes on the next finis
     status: "completed",
     result: { status: "complete", verdict: "inconclusive" },
   })
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("stops a commit review without creating a snapshot and reports no drift", async () => {
   const repo = committed({ "src/average.js": halved }, "add half")
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const question = { audience: "host", prompt: "Must average accept an empty list?", affects: [] }
   const server = await open(
     repo.root,
@@ -266,7 +256,7 @@ test("stops a commit review without creating a snapshot and reports no drift", a
   )
   const first = await server.review({ commit: "HEAD" })
   expect(first).toMatchObject({ status: "needs_input" })
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
   const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
   const { result } = final as { result: Record<string, unknown> }
   expect(final).toMatchObject({
@@ -279,12 +269,12 @@ test("stops a commit review without creating a snapshot and reports no drift", a
     },
   })
   expect(hasKey(result, "verdict")).toBe(false)
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("bounds an incomplete result from many large findings and marks it truncated", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const largeFindings = Array.from({ length: 60 }, (_, index) => ({
     severity: "low",
     category: "design",
@@ -315,12 +305,12 @@ test("bounds an incomplete result from many large findings and marks it truncate
     },
   })
   expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(512 * 1024)
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
 }, 60_000)
 
 test("refuses finish_review and ends incomplete when the snapshot expired during the interview", async () => {
   const repo = repository({ "src/average.js": halved })
-  const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+  const { dir: temporary, snapshots } = reviewerTemp()
   const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
   const server = await open(
     repo.root,
@@ -336,12 +326,11 @@ test("refuses finish_review and ends incomplete when the snapshot expired during
   )
   const first = await server.review()
   expect(first).toMatchObject({ status: "needs_input" })
-  expect(snapshotDirs(temporary)).toHaveLength(1)
-  const root = path.join(temporary, readdirSync(temporary)[0] ?? "")
-  for (const name of snapshotDirs(temporary)) {
-    rmSync(path.join(root, name), { recursive: true, force: true })
+  expect(snapshots()).toHaveLength(1)
+  for (const snapshot of snapshots()) {
+    rmSync(snapshot, { recursive: true, force: true })
   }
-  expect(snapshotDirs(temporary)).toStrictEqual([])
+  expect(snapshots()).toStrictEqual([])
   const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
   expect(lastResult(server, 5)).toContain("snapshot is gone")
   const { result } = final as { result: Record<string, unknown> }
