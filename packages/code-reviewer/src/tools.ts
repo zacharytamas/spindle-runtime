@@ -108,13 +108,15 @@ const ensureReview = async (state: ThreadState) => {
   const { base, head, history } = resolveTarget(repo, target)
   const worktree = target.target !== "commit" && target.target !== "staged"
   // Filtered files: with the project's filters off, their working bytes are not what Git stores, so they are excluded.
+  // A deletion compares stored content only, so it stays reviewable.
+  const all = git.changedFiles(repo, base, head)
   const unfiltered = worktree
     ? git.filtered(
         repo,
-        git.changedFiles(repo, base, head).map((file) => file.path),
+        all.filter((file) => file.status !== "deleted").map((file) => file.path),
       )
     : []
-  const changed = git.changedFiles(repo, base, head).filter((file) => !unfiltered.includes(file.path))
+  const changed = all.filter((file) => !unfiltered.includes(file.path))
   const files = changed.map((file) => file.path)
   const renamed = Object.fromEntries(
     changed.flatMap((file) => (file.from === undefined ? [] : [[file.path, file.from]])),
@@ -220,6 +222,9 @@ const readFile = defineTool({
   }),
   execute: guarded(async (state, { path, version = "head", start = 1, end }) => {
     const { review, repo } = await ensureReview(state)
+    if (version === "head" && review.snapshot.outside.includes(path)) {
+      throw new RefusedError(`${path} is not reviewable here. Its reviewed bytes are not what Git would store.`)
+    }
     const tree = version === "head" ? review.snapshot.head : review.snapshot.base
     const text = git.blob(repo, tree, path)
     if (text === undefined) {
@@ -249,7 +254,10 @@ const search = defineTool({
   }),
   execute: guarded(async (state, { pattern, paths = [] }) => {
     const { review, repo } = await ensureReview(state)
-    const hits = git.grep(repo, review.snapshot.head, pattern, paths)
+    // Matches in not-reviewable files would show bytes the review cannot vouch for.
+    const hits = git
+      .grep(repo, review.snapshot.head, pattern, paths)
+      .filter((hit) => !review.snapshot.outside.some((file) => hit.startsWith(`${file}:`)))
     if (hits.length === 0) {
       return "No matches."
     }
@@ -293,9 +301,13 @@ const checkLocation = (repo: git.Repo, snapshot: Snapshot, location: Location) =
   if (location.end < location.start) {
     return `${location.path}: end ${location.end} is before start ${location.start}`
   }
+  if (snapshot.outside.includes(location.path)) {
+    return `${location.path} is not reviewable here. Mention it in uncertainties instead.`
+  }
   for (const tree of [snapshot.head, snapshot.base]) {
     const text = git.blob(repo, tree, location.path)
-    if (text !== undefined && location.end <= linesOf(text).length) {
+    // An empty file has no lines, so line 1 names the file itself.
+    if (text !== undefined && location.end <= Math.max(1, linesOf(text).length)) {
       return undefined
     }
   }

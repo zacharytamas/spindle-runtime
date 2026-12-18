@@ -129,6 +129,28 @@ describe("code reviewer over Spindle MCP", () => {
     // A staged file whose stat no longer matches the index makes plain `git status` re-hash it through the filter.
     repo.write("notes.dat", "new\n")
     repo.git("config", "filter.probe.clean", `sh -c 'echo filter >> ${ran}; cat'`)
+    // A signed commit in history makes `git log` run gpg.program when log.showSignature is on. As a root commit it adds
+    // every file, so the file's history lists it.
+    const gpg = path.join(repo.root, "..", `${path.basename(repo.root)}-gpg`)
+    writeFileSync(gpg, `#!/bin/sh\necho gpg >> ${ran}\nexit 1\n`)
+    chmodSync(gpg, 0o755)
+    repo.git("config", "gpg.program", gpg)
+    repo.git("config", "log.showSignature", "true")
+    const signed = [
+      `tree ${repo.git("rev-parse", "HEAD^{tree}")}`,
+      "author T <t@example.com> 1700000000 +0000",
+      "committer T <t@example.com> 1700000000 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " iQEz",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "signed",
+      "",
+    ].join("\n")
+    const object = path.join(repo.root, "..", `${path.basename(repo.root)}-commit`)
+    writeFileSync(object, signed)
+    repo.git("update-ref", "refs/heads/main", repo.git("hash-object", "-t", "commit", "-w", object))
     mkdirSync(path.join(repo.root, ".git", "hooks"), { recursive: true })
     const hook = path.join(repo.root, ".git", "hooks", "post-index-change")
     writeFileSync(hook, `#!/bin/sh\necho hook >> ${ran}\n`)
@@ -142,6 +164,7 @@ describe("code reviewer over Spindle MCP", () => {
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },
+      { name: "file_history", args: { path: "src/average.js" } },
       { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
       finish("approve", []),
     ])
@@ -151,8 +174,58 @@ describe("code reviewer over Spindle MCP", () => {
       result: { verdict: "approve", reviewed: { files: 1, notReviewed: ["notes.dat"] } },
     })
     expect(server.toolResults(1).at(-1)).toContain("Not reviewable here: notes.dat")
+    expect(server.toolResults(3).at(-1)).toContain("signed")
     expect(filesUnder(path.join(repo.root, ".git"))).toStrictEqual(before)
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
+  }, 60_000)
+
+  it("keeps a not-reviewable file out of reads, searches and findings, but reviews a filtered file's deletion", async () => {
+    const repo = repository(
+      { "notes.dat": "secret new\n" },
+      { ".gitattributes": "*.dat filter=probe\n", "old.dat": "secret old\n" },
+    )
+    repo.git("config", "filter.probe.clean", "cat")
+    rmSync(path.join(repo.root, "old.dat"))
+    const onNotes = { ...emptyList, location: { path: "notes.dat", start: 1, end: 1 } }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "old.dat" } },
+      { name: "read_file", args: { path: "notes.dat" } },
+      { name: "search_code", args: { pattern: "secret" } },
+      { name: "record_assessment", args: { summary: "Drops old.dat.", findings: [onNotes] } },
+      { name: "record_assessment", args: { summary: "Drops old.dat.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({
+      result: { reviewed: { files: 1, notReviewed: ["notes.dat"] } },
+    })
+    expect(server.toolResults(2).at(-1)).toContain("-secret old")
+    expect(server.toolResults(3).at(-1)).toContain("notes.dat is not reviewable here")
+    expect(server.toolResults(4).at(-1)).toBe("No matches.")
+    expect(server.toolResults(5).at(-1)).toContain("notes.dat is not reviewable here")
+  }, 60_000)
+
+  it("snapshots a SHA-256 repository with a split index", async () => {
+    // Read as SHA-1, whether a split index misparses depends on its bytes. Forty staged edits always fail.
+    const files = Array.from({ length: 40 }, (_, index) => `src/f${index}.js`)
+    const repo = repository({}, Object.fromEntries(files.map((file) => [file, "old\n"])), "sha256")
+    repo.git("config", "core.splitIndex", "true")
+    repo.git("config", "splitIndex.maxPercentChange", "100")
+    repo.git("update-index", "--split-index")
+    for (const file of files) {
+      repo.write(file, "new\n")
+    }
+    repo.git("add", "src")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review({ target: "staged" })).resolves.toMatchObject({
+      status: "completed",
+      result: { reviewed: { files: 40 } },
+    })
   }, 60_000)
 
   it("refuses to approve over a blocking finding or to change one without revising it", async () => {

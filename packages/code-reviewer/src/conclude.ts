@@ -6,7 +6,7 @@ export const conclusion = z.object({
   verdict,
   summary: z.string().min(1).max(1200),
   resolutions: z.array(resolution).describe("One entry for every preliminary finding"),
-  added: z.array(finding).optional().describe("New findings that the interview revealed"),
+  added: z.array(finding).optional().describe("New findings since the assessment"),
   uncertainties: z
     .array(z.string())
     .optional()
@@ -46,11 +46,9 @@ export const conclude = (review: Review, args: Conclusion) => {
     }
     return [decision?.revised ? { ...decision.revised, id: item.id, origin: item.origin } : item]
   })
-  const added = (args.added ?? []).map((item, index): Finding => ({
-    ...item,
-    id: `N${index + 1}`,
-    origin: "interview",
-  }))
+  // Only an answered question can have revealed a finding. Without one, a late finding is still the reviewer's own.
+  const origin = review.rounds.some((round) => round.answers) ? "interview" : "independent"
+  const added = (args.added ?? []).map((item, index): Finding => ({ ...item, id: `N${index + 1}`, origin }))
   const findings = [...kept, ...added].toSorted((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
   if (args.verdict.startsWith("approve") && findings.some((item) => BLOCKING.has(item.severity))) {
     return "A critical or high finding stands. Use request_changes, or withdraw it on verified evidence."

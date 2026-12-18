@@ -28,6 +28,8 @@ const READ_ONLY = [
   "gc.auto=0",
   "maintenance.auto=false",
   "index.threads=1",
+  // A signed commit in history would otherwise run the repository's gpg.program.
+  "log.showSignature=false",
 ].flatMap((setting) => ["-c", setting])
 
 export class GitError extends Error {
@@ -41,6 +43,8 @@ export interface Repo {
   // A private object store outside the repository. Snapshot objects land here, so the project is never written.
   readonly snapshots: string
   readonly index: string
+  // sha1 or sha256. A private Git directory must declare it to read the repository's index.
+  readonly format: string
   readonly emptyTree: string
   // Disables every clean filter the repository configures, so `git add` runs no project program.
   readonly noFilters: readonly string[]
@@ -123,14 +127,23 @@ const FILTER = /^filter\.(?<name>.+)\.(?:clean|process)$/u
 const FILTER_SETTING = /^filter\.(?<name>.+)\.clean=$/u
 
 export const openRepo = (workspace: string): Repo => {
-  const [root, objects, index] = exec(
+  const [format, root, objects, index] = exec(
     workspace,
-    ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects", "--git-path", "index"],
+    [
+      "rev-parse",
+      "--show-object-format",
+      "--path-format=absolute",
+      "--show-toplevel",
+      "--git-path",
+      "objects",
+      "--git-path",
+      "index",
+    ],
     {},
   )
     .trim()
     .split("\n")
-  if (!root || !objects || !index) {
+  if (!format || !root || !objects || !index) {
     throw new GitError("The workspace is not inside a Git work tree")
   }
   const drivers = new Set(
@@ -151,7 +164,7 @@ export const openRepo = (workspace: string): Repo => {
   mkdirSync(snapshots, { recursive: true, mode: 0o700 })
   // Hashed in the repository, so it matches its object format (SHA-1 or SHA-256).
   const emptyTree = exec(root, ["hash-object", "-t", "tree", "--stdin"], {}).trim()
-  return { root, objects, snapshots, index, emptyTree, noFilters }
+  return { root, objects, snapshots, index, format, emptyTree, noFilters }
 }
 
 // Files whose attributes name a filter the repository configures. With filters off, their working bytes are not what
@@ -218,7 +231,10 @@ const privateIndex = (repo: Repo) => {
       copyFileSync(path.join(gitDir, name), path.join(scratch, name))
     }
     writeFileSync(path.join(scratch, "HEAD"), "ref: refs/heads/main\n")
-    writeFileSync(path.join(scratch, "config"), "[core]\n\trepositoryformatversion = 0\n")
+    writeFileSync(
+      path.join(scratch, "config"),
+      `[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = ${repo.format}\n`,
+    )
     mkdirSync(path.join(scratch, "refs"))
     writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${repo.objects}\n`)
     exec(repo.root, ["update-index", "--no-split-index"], { GIT_DIR: scratch, GIT_WORK_TREE: repo.root, ...env })
@@ -285,9 +301,9 @@ export const snapshot = (repo: Repo, worktree: boolean) =>
     return git(repo, ["write-tree"], [], env).trim()
   })
 
-// Checked-out submodules whose own working tree has edits. A tree records only a submodule's commit, so a snapshot
-// misses them. `git status` in the superproject would re-hash racily clean files through the project's clean filters,
-// so this lists gitlinks from the index and asks each submodule about its own files only.
+// Checked-out submodules whose own working tree has edits, or whose state Git cannot read. A tree records only a
+// submodule's commit, so a snapshot misses them. `git status` in the superproject would re-hash racily clean files
+// through the project's clean filters, so this lists gitlinks from the index and asks each submodule about its own files.
 export const dirtySubmodules = (repo: Repo) =>
   withIndex(repo, (env) => git(repo, ["ls-files", "--stage", "-z"], [], env))
     .split("\0")
@@ -297,13 +313,21 @@ export const dirtySubmodules = (repo: Repo) =>
       if (!existsSync(path.join(dir, ".git"))) {
         return false
       }
-      // A submodule has its own index, so its status reads a private copy too.
-      const submodule = openRepo(dir)
-      return (
-        withIndex(submodule, (env) =>
-          exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], env, [128]),
-        ).trim() !== ""
-      )
+      try {
+        // A submodule has its own index, so its status reads a private copy too.
+        const submodule = openRepo(dir)
+        return (
+          withIndex(submodule, (env) =>
+            exec(dir, [...submodule.noFilters, "status", "--porcelain", "--untracked-files=normal"], env),
+          ).trim() !== ""
+        )
+      } catch (error) {
+        // A submodule Git cannot read is not known to be clean.
+        if (error instanceof GitError) {
+          return true
+        }
+        throw error
+      }
     })
 
 const count = (value: string) => (value === "-" ? null : Number(value))

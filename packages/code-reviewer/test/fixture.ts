@@ -19,13 +19,17 @@ const sh = (cwd: string, ...args: string[]) =>
 const temporary = (prefix: string) => realpathSync(mkdtempSync(path.join(tmpdir(), prefix)))
 
 // A repository whose first commit holds `committed`, with `changed` written on top and left uncommitted.
-export const repository = (changed: Record<string, string>, committed: Record<string, string> = {}) => {
+export const repository = (
+  changed: Record<string, string>,
+  committed: Record<string, string> = {},
+  format: "sha1" | "sha256" = "sha1",
+) => {
   const root = temporary("reviewer-repo-")
   const write = (file: string, text: string) => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     writeFileSync(path.join(root, file), text)
   }
-  sh(root, "init", "-q", "-b", "main")
+  sh(root, "init", "-q", "-b", "main", `--object-format=${format}`)
   sh(root, "config", "user.email", "test@example.com")
   sh(root, "config", "user.name", "Test")
   write("src/average.js", "export const average = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length\n")
