@@ -25,7 +25,9 @@ One commit against its first parent. Commit the change first, then pass the comm
 
 The commit is resolved once, when the review starts. If the branch moves while you answer questions, the review still covers the commit it started with.
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. Every read after the commit is resolved runs in a private, empty Git directory that reads the repository's objects. No repository, user or system Git setting applies there, so the reviewer runs no hook, filter, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. That directory lives under the system temporary directory, in a folder only your user can open.
+The reviewer reads files through Git, so it works on any language. It does not change the project. Every read after the commit is resolved runs in a private, empty Git directory that reads the repository's objects. No repository, user or system Git setting applies there, so the reviewer runs no hook, filter, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. That directory lives under the system temporary directory, in a folder only your user can open, and each tool call removes the ones it made.
+
+Git's `safe.directory` setting is read only from user and system config, which the reviewer never reads. A repository owned by another user is therefore refused.
 
 ## Install with Spindle
 

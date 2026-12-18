@@ -196,18 +196,18 @@ const readFile = defineTool({
     const tree = version === "head" ? review.snapshot.head : review.snapshot.base
     const name = git.canonical(repo, tree, path)
     const text = name === undefined ? undefined : git.blob(repo, tree, name)
-    if (text === undefined) {
+    if (name === undefined || text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
     }
     const lines = linesOf(text)
     if (lines.length === 0) {
-      await viewing(state, review, [path])
+      await viewing(state, review, [name])
       return `${path} (${version}) is empty.`
     }
     if (start > lines.length || (end !== undefined && end < start)) {
       throw new RefusedError(`${path} has ${lines.length} lines. Ask for a range from 1 to ${lines.length}.`)
     }
-    await viewing(state, review, [path])
+    await viewing(state, review, [name])
     const last = Math.min(end ?? start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, lines.length)
     const body = numbered(lines.slice(start - 1, last).join("\n"), start)
     return capped(`${path} (${version}, lines ${start}-${last} of ${lines.length})\n${body}`, "Read fewer lines.")

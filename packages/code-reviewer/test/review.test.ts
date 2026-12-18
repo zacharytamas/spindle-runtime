@@ -295,10 +295,14 @@ describe("code reviewer over Spindle MCP", () => {
     const onTabbed = { ...emptyList, location: { path: "a\tb.js", start: 1, end: 1 } }
     const server = await open(repo.root, [
       { name: "inspect_changes" },
+      // A read under another spelling still counts as viewing that file.
+      { name: "read_file", args: { path: "./lib" } },
       { name: "read_diff", args: { path: "config" } },
       { name: "read_file", args: { path: "config/" } },
       { name: "read_file", args: { path: "./a\tb.js" } },
-      { name: "read_diff" },
+      { name: "read_diff", args: { path: "config/index.js" } },
+      { name: "read_diff", args: { path: "lib/util.js" } },
+      { name: "read_diff", args: { path: "a\tb.js" } },
       { name: "record_assessment", args: { summary: "Reshapes files.", findings: [onTabbed] } },
       finish("request_changes", [kept]),
     ])
@@ -309,11 +313,11 @@ describe("code reviewer over Spindle MCP", () => {
       /added\t\+1 -0\tconfig\/index\.js[\s\S]*deleted\t\+0 -1\tlib\/util\.js/u,
     )
     // A path that was a file names only itself, not the directory that replaced it.
-    expect(server.toolResults(2).at(-1)).toMatch(/\+\+\+ \/dev\/null\n@@ -1 \+0,0 @@\n-x/u)
-    expect(server.toolResults(2).at(-1)).not.toContain("config/index.js")
-    expect(server.toolResults(3).at(-1)).toContain("config/ is not a file")
+    expect(server.toolResults(3).at(-1)).toMatch(/\+\+\+ \/dev\/null\n@@ -1 \+0,0 @@\n-x/u)
+    expect(server.toolResults(3).at(-1)).not.toContain("config/index.js")
+    expect(server.toolResults(4).at(-1)).toContain("config/ is not a file")
     // A tab is part of the name, not a separator.
-    expect(server.toolResults(4).at(-1)).toContain("1\ttabbed")
+    expect(server.toolResults(5).at(-1)).toContain("1\ttabbed")
   }, 60_000)
 
   it("reviews a root commit in a SHA-256 repository, and refuses index paths and missing commits", async () => {
