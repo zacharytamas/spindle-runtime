@@ -82,7 +82,8 @@ const editedPackage = (fixture: string, edit: (manifest: Record<string, unknown>
     return dir
   })
 
-describe("spindle validate", () => {
+// The --package tests run up to six serial npm processes, and a full-suite load slows every test here 3 to 5 times.
+describe("spindle validate", { timeout: 20_000 }, () => {
   // This copies a second runtime and starts two real CLI processes. Use the same budget as validate-isolation.
   it.live(
     "inspects XDG routes without reading project overrides or printing credentials",
