@@ -28,6 +28,20 @@ const checkSinglePath = (snapshot: Snapshot, path: string) => {
   return undefined
 }
 
+const diffFor = (snapshot: Snapshot, repo: git.Repo, paths: readonly string[]) => {
+  const files = paths.flatMap((file) => {
+    const from = renamedFrom(snapshot, file)
+    return from === undefined ? [file] : [file, from]
+  })
+  return git.diff(
+    repo,
+    snapshot.base,
+    snapshot.head,
+    files,
+    snapshot.withheld.map((item) => item.path),
+  )
+}
+
 const readWhole = async (state: ThreadState, review: Review, repo: git.Repo) => {
   const { snapshot } = review
   const withheldCount = snapshot.withheld.length
@@ -39,14 +53,7 @@ const readWhole = async (state: ThreadState, review: Review, repo: git.Repo) => 
   if (snapshot.files.length === 0) {
     body = "No differences."
   } else {
-    const files = snapshot.files.flatMap((file) => [file, renamedFrom(snapshot, file) ?? []].flat())
-    const text = git.diff(
-      repo,
-      snapshot.base,
-      snapshot.head,
-      files,
-      snapshot.withheld.map((item) => item.path),
-    )
+    const text = diffFor(snapshot, repo, snapshot.files)
     if (text.length <= MAX_OUTPUT_CHARS) {
       await recordCoverage(state, review, (coverage) => deliverWhole(coverage, readableFiles(snapshot)))
       body = text || "No differences."
@@ -57,11 +64,11 @@ const readWhole = async (state: ThreadState, review: Review, repo: git.Repo) => 
   return note === undefined ? body : `${body}\n${note}`
 }
 
-const pageStatus = (review: Review, updated: Review, path: string, pages: number) => {
+const pageStatus = (updated: Review, path: string, pages: number) => {
   if (updated.coverage.complete.includes(path)) {
     return `Every page of ${path} has been read.`
   }
-  if (review.assessment) {
+  if (updated.assessment) {
     return "Reads after the assessment do not change coverage."
   }
   const partial = updated.coverage.partial.find((item) => item.path === path)
@@ -75,15 +82,7 @@ const pageStatus = (review: Review, updated: Review, path: string, pages: number
 
 const readPage = async (state: ThreadState, review: Review, repo: git.Repo, path: string, page: number | undefined) => {
   const { snapshot } = review
-  const from = renamedFrom(snapshot, path)
-  const files = [path, ...(from === undefined ? [] : [from])]
-  const text = git.diff(
-    repo,
-    snapshot.base,
-    snapshot.head,
-    files,
-    snapshot.withheld.map((item) => item.path),
-  )
+  const text = diffFor(snapshot, repo, [path])
   const pages = paginate(text)
   const pageNumber = page ?? 1
   if (pageNumber > pages.length) {
@@ -93,17 +92,14 @@ const readPage = async (state: ThreadState, review: Review, repo: git.Repo, path
         : `${path} has ${pages.length} pages. Ask for a page from 1 to ${pages.length}.`,
     )
   }
-  if (pages.length === 1) {
-    if (!snapshot.unsupported.includes(path)) {
-      await recordCoverage(state, review, (coverage) => deliverWhole(coverage, [path]))
-    }
-    return text || "No differences."
-  }
   const unsupported = snapshot.unsupported.includes(path)
   const updated = unsupported
     ? review
     : await recordCoverage(state, review, (coverage) => deliverPage(coverage, path, pageNumber, pages.length))
-  const status = pageStatus(review, updated, path, pages.length)
+  if (pages.length === 1) {
+    return text || "No differences."
+  }
+  const status = pageStatus(updated, path, pages.length)
   return `${pages[pageNumber - 1] ?? ""}\n[page ${pageNumber} of ${pages.length} of ${path}. ${status}]`
 }
 
