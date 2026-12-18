@@ -12,13 +12,14 @@ const LABEL = {
     "For the human operator. Ask them and relay their words, prefixed with 'Operator:'. If you cannot reach them, answer 'unavailable'. If they do not know, answer 'Operator: unknown:' and why. Do not answer for them.",
 }
 
-// One stop attempt. A rejected stop keeps the snapshot, and the tool still returns.
+// One stop attempt. Calling the stop tool ends the turn even when the stop fails, so the host then gets no_result and
+// nothing retries. The snapshot is kept, as for any failed delivery, and the week-old sweep removes it.
 const end = async (state: ThreadState, review: Review | undefined, reason: string): Promise<ToolResult> => {
   try {
     await endIncomplete(state, review, reason)
     return success("The review ended incomplete.")
   } catch {
-    return success("The result could not be delivered. The snapshot is kept for a retry.")
+    return success("The result could not be delivered.")
   }
 }
 

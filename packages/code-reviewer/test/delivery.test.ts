@@ -182,7 +182,7 @@ test("endIncomplete delivers a minimal result and releases the snapshot when bui
   }
 })
 
-test("ask_host with nothing staged survives a failed stop once and keeps the snapshot for the retry", async () => {
+test("ask_host with nothing staged stops once, keeps the snapshot when the stop fails, and still returns", async () => {
   const root = temporary()
   const store = path.join(root, "snapshot-store")
   mkdirSync(store)
