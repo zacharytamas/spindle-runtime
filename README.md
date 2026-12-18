@@ -226,7 +226,7 @@ Call `plan_upgrade` with `{"message":"Plan the web-api upgrade"}`. A `completed`
 
 ### Review your changes with an independent reviewer
 
-The [code reviewer](packages/code-reviewer/README.md) is an interactive tool built this way. It reviews your uncommitted work, a commit or a branch before it hears your agent's explanation, then asks your agent and you a few questions. [Set it up](packages/code-reviewer/README.md#set-it-up) from a fresh checkout to your first review.
+The [code reviewer](packages/code-reviewer/README.md) is an interactive tool built this way. It examines your uncommitted work, a commit or a branch before it hears your agent's explanation. It can ask questions when an answer could change its findings. [Set it up](packages/code-reviewer/README.md#set-it-up) from a fresh checkout to your first review.
 
 ## CLI reference
 
