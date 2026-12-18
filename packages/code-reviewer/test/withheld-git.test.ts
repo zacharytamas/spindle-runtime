@@ -223,6 +223,17 @@ test("refuses a snapshot whose replaced directory held a name that is not valid 
   expect(() => changedFiles(reopened, base, shot.tree)).toThrow(/not valid UTF-8/u)
 })
 
+test("snapshots a credential-named submodule replaced by a file", () => {
+  const repo = repository({})
+  repo.git("update-index", "--add", "--cacheinfo", `160000,${repo.git("rev-parse", "HEAD")},deploy.key`)
+  repo.git("commit", "-qm", "submodule")
+  repo.write("deploy.key", "s3cret\n")
+  const opened = openRepo(repo.root)
+  const shot = snapshot(opened, "uncommitted")
+  expect(shot.withheld).toStrictEqual(["deploy.key"])
+  expect(storeObjects(shot.store)).not.toContain("s3cret")
+})
+
 test("reports a staged credential file as withheld in a staged snapshot", () => {
   const repo = repository({ ".env": "TOKEN=s3cret\n" })
   repo.git("add", ".env")

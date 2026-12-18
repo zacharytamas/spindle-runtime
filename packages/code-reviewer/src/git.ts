@@ -482,6 +482,8 @@ const entryAt = (file: string) => {
   }
 }
 
+const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
+
 const lines0 = (text: string) => text.split("\0").filter(Boolean)
 
 const forceRemove = (repo: Repo, config: readonly string[], env: Record<string, string>, files: readonly string[]) => {
@@ -551,7 +553,8 @@ const withholdCredentials = (
   const withheld = sensitive.filter((file) => !gone.includes(file)).toSorted()
   // A file that replaced a directory is excluded from `git add -A`, which would otherwise record the directory's
   // deletion, so its old entries are removed here. Git matches and removes them itself, so a name that is not valid
-  // UTF-8 goes too, and the change list then refuses it as it does any such name.
+  // UTF-8 goes too, and the change list then refuses it as it does any such name. `/**` matches only entries beneath the
+  // path, never a submodule at it.
   if (withheld.length > 0) {
     exec(
       repo.root,
@@ -563,7 +566,7 @@ const withholdCredentials = (
         "-q",
         "--ignore-unmatch",
         "--",
-        ...withheld.map((file) => `:(literal,top)${file}/`),
+        ...withheld.map((file) => `:(top,glob)${globEscape(file)}/**`),
       ],
       env,
     )
@@ -741,8 +744,6 @@ export const changedFiles = (repo: Repo, base: string, head: string): ChangedFil
   }
   return files
 }
-
-const globEscape = (file: string) => file.replaceAll(/[\\*?[]/gu, String.raw`\$&`)
 
 // The diff of exactly these files. A path that was a file in one version and a directory in the other also names its
 // descendants, so those not requested and those withheld are excluded. A gitlink is not a directory to Git, so the
