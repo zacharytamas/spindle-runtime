@@ -132,23 +132,30 @@ describe("code reviewer repository settings", () => {
     expect(server.toolResults(5).at(-1)).toContain("No more rounds. Finish the review and list what stays uncertain.")
   }, 60_000)
 
-  it("disables the interview when max_rounds is 0", async () => {
-    const repo = committed({ "src/average.js": halved })
-    writeFileSync(path.join(repo.root, "agents.toml"), settings({ max_rounds: 0 }))
-    const server = await open(repo.root, [
-      { name: "inspect_changes" },
-      { name: "read_diff" },
-      record({ questions: [question("Must average accept an empty list?")] }),
-      record(),
-      finish("request_changes", [kept]),
-    ])
-    const final = await server.review()
-    expect(server.toolResults(1).at(-1)).toContain("The interview is off: record the assessment without questions.")
-    expect(server.toolResults(3).at(-1)).toContain(
-      "This repository disabled the interview. Record the assessment without questions.",
-    )
-    expect(final).toMatchObject({ status: "completed", result: { interview: [] } })
-  }, 60_000)
+  it.each([
+    { label: "max_rounds: 0", fields: { max_rounds: 0 } },
+    { label: "interview: false and max_rounds: 3", fields: { interview: false, max_rounds: 3 } },
+  ])(
+    "turns the interview off with $label",
+    async ({ fields }) => {
+      const repo = committed({ "src/average.js": halved })
+      writeFileSync(path.join(repo.root, "agents.toml"), settings(fields))
+      const server = await open(repo.root, [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        record({ questions: [question("Must average accept an empty list?")] }),
+        record(),
+        finish("request_changes", [kept]),
+      ])
+      const final = await server.review()
+      expect(server.toolResults(1).at(-1)).toContain("The interview is off: record the assessment without questions.")
+      expect(server.toolResults(3).at(-1)).toContain(
+        "This repository disabled the interview. Record the assessment without questions.",
+      )
+      expect(final).toMatchObject({ status: "completed", result: { interview: [] } })
+    },
+    60_000,
+  )
 
   it("allows three rounds with max_rounds 3, numbers follow-ups, and refuses a fourth", async () => {
     const repo = committed({ "src/average.js": halved })
@@ -179,46 +186,7 @@ describe("code reviewer repository settings", () => {
     })
   }, 60_000)
 
-  it("allows exactly two rounds by default and refuses a third", async () => {
-    const repo = committed({ "src/average.js": halved })
-    const server = await open(repo.root, [
-      { name: "inspect_changes" },
-      { name: "read_diff" },
-      record({ questions: [question("First round?")] }),
-      { name: "ask_host" },
-      { name: "follow_up", args: { questions: [question("Second round?")] } },
-      { name: "ask_host" },
-      { name: "follow_up", args: { questions: [question("Third round?")] } },
-      finish("request_changes", [kept]),
-    ])
-    const first = await server.review()
-    expect(server.toolResults(1).at(-1)).toContain("Interview rounds allowed: 2.")
-    const second = await server.answer(first.continuation, [{ id: "host-1", answer: "One." }])
-    expect(second).toMatchObject({ status: "needs_input", questions: [{ id: "host-2" }] })
-    const final = await server.answer(second.continuation, [{ id: "host-2", answer: "Two." }])
-    expect(server.toolResults(7).at(-1)).toContain("No more rounds. Finish the review and list what stays uncertain.")
-    expect(final).toMatchObject({ status: "completed", result: { verdict: "request_changes" } })
-  }, 60_000)
-
-  it("keeps interview false ahead of max_rounds", async () => {
-    const repo = committed({ "src/average.js": halved })
-    writeFileSync(path.join(repo.root, "agents.toml"), settings({ interview: false, max_rounds: 3 }))
-    const server = await open(repo.root, [
-      { name: "inspect_changes" },
-      { name: "read_diff" },
-      record({ questions: [question("Must average accept an empty list?")] }),
-      record(),
-      finish("request_changes", [kept]),
-    ])
-    const final = await server.review()
-    expect(server.toolResults(1).at(-1)).toContain("The interview is off: record the assessment without questions.")
-    expect(server.toolResults(3).at(-1)).toContain(
-      "This repository disabled the interview. Record the assessment without questions.",
-    )
-    expect(final).toMatchObject({ status: "completed", result: { interview: [] } })
-  }, 60_000)
-
-  it("keeps question caps across follow-up rounds and numbers ids from the first round", async () => {
+  it("allows exactly two rounds by default, caps questions, and refuses a third", async () => {
     const repo = committed({ "src/average.js": halved })
     const many = Array.from({ length: 6 }, (_, index) => question(`Question ${index + 1}?`))
     const operators = Array.from({ length: 3 }, (_, index) => ({
@@ -235,16 +203,17 @@ describe("code reviewer repository settings", () => {
       { name: "follow_up", args: { questions: operators } },
       { name: "follow_up", args: { questions: [question("Follow-up?")] } },
       { name: "ask_host" },
+      { name: "follow_up", args: { questions: [question("Third round?")] } },
       finish("request_changes", [kept]),
     ])
     const first = await server.review()
+    expect(server.toolResults(1).at(-1)).toContain("Interview rounds allowed: 2.")
     const second = await server.answer(first.continuation, [{ id: "host-1", answer: "One." }])
     expect(server.toolResults(5).at(-1)).toContain("Ask at most 5 questions")
     expect(server.toolResults(6).at(-1)).toContain("Ask the operator at most 2 questions")
     expect(second).toMatchObject({ status: "needs_input", questions: [{ id: "host-2" }] })
-    await expect(server.answer(second.continuation, [{ id: "host-2", answer: "Two." }])).resolves.toMatchObject({
-      status: "completed",
-      result: { verdict: "request_changes" },
-    })
+    const final = await server.answer(second.continuation, [{ id: "host-2", answer: "Two." }])
+    expect(server.toolResults(9).at(-1)).toContain("No more rounds. Finish the review and list what stays uncertain.")
+    expect(final).toMatchObject({ status: "completed", result: { verdict: "request_changes" } })
   }, 60_000)
 })
