@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from "node:fs"
 
 // Methodologies use the Agent Skills layout, one folder with a SKILL.md, so a runtime with a skill library can serve the
 // same files later.
-const root = new URL("../methodologies/", import.meta.url)
 const FRONTMATTER = /^---\n(?<yaml>[\s\S]*?)\n---\n(?<body>[\s\S]*)$/u
 const FIELD = /^(?<key>name|description):\s*(?<value>.+)$/gmu
 
@@ -26,9 +25,20 @@ export const parse = (text: string): Methodology => {
   return { name: fields.name, description: fields.description, body: match.groups.body.trim() }
 }
 
-export const methodologies: ReadonlyMap<string, Methodology> = new Map(
-  readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => parse(readFileSync(new URL(`${entry.name}/SKILL.md`, root), "utf8")))
-    .map((methodology) => [methodology.name, methodology]),
-)
+// Settings name a methodology by its folder, so a SKILL.md that names another would be loaded under the wrong name.
+export const loadAll = (root: URL): ReadonlyMap<string, Methodology> =>
+  new Map(
+    readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const methodology = parse(readFileSync(new URL(`${entry.name}/SKILL.md`, root), "utf8"))
+        if (methodology.name !== entry.name) {
+          throw new Error(
+            `${entry.name}/SKILL.md names ${methodology.name}. A methodology's name must match its folder.`,
+          )
+        }
+        return [methodology.name, methodology] as const
+      }),
+  )
+
+export const methodologies = loadAll(new URL("../methodologies/", import.meta.url))
