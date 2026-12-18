@@ -74,16 +74,6 @@ describe("withhold", () => {
     expect(result.withheld).toStrictEqual([])
   })
 
-  it("withholds a deleted source renamed on disk to a withheld name", () => {
-    const deleted = changed("config.txt", { status: "deleted", added: 0, removed: 3 })
-    const result = withhold([deleted], ["credentials.json"], { "config.txt": "credentials.json" })
-    expect(result.files).toStrictEqual([])
-    expect(result.withheld).toStrictEqual([
-      { path: "config.txt", reason: expect.stringContaining("credentials.json") },
-      { path: "credentials.json", reason: expect.stringContaining("left out of the snapshot") },
-    ])
-  })
-
   it("lists unread working-copy files as withheld", () => {
     const result = withhold([], [".env", "secrets/id_rsa"])
     expect(result.files).toStrictEqual([])

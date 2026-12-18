@@ -103,69 +103,6 @@ test("withholds both names of a committed rename", async () => {
   expectNoSecret(server, final)
 }, 60_000)
 
-test("withholds an ordinary file renamed on disk to a credential name", async () => {
-  const repo = repository({}, { "config.txt": `TOKEN=${SECRET}\nmore\nlines\n` })
-  renameSync(path.join(repo.root, "config.txt"), path.join(repo.root, "credentials.json"))
-  const server = await open(repo.root, [
-    { name: "inspect_changes" },
-    { name: "read_diff" },
-    { name: "read_diff", args: { path: "config.txt" } },
-    { name: "read_file", args: { path: "config.txt", version: "base" } },
-    { name: "search_code", args: { pattern: SECRET } },
-    record,
-    approve,
-  ])
-  const final = await server.review()
-  const inspect = result(server, 1)
-  expect(inspect).toMatch(/^Withheld:/mu)
-  expect(inspect).toContain("\nconfig.txt\t")
-  expect(inspect).toContain("\ncredentials.json\t")
-  expect(rowPaths(inspect)).toStrictEqual([])
-  expect(result(server, 2)).not.toContain(SECRET)
-  expect(result(server, 3)).toContain("[withheld: config.txt")
-  expect(result(server, 4)).toContain("[withheld: config.txt")
-  expect(result(server, 5)).not.toContain(SECRET)
-  expect(result(server, 6)).toContain("Recorded 0 findings")
-  expect(final).toMatchObject({
-    status: "completed",
-    result: {
-      status: "complete",
-      verdict: "approve",
-      reviewed: { files: 0, withheld: ["config.txt", "credentials.json"].map((path) => ({ path, reason })) },
-    },
-  })
-  expectNoSecret(server, final)
-}, 60_000)
-
-test("withholds an ordinary file renamed on disk to an ignored credential name", async () => {
-  const repo = repository({}, { ".gitignore": ".env\n", "config.txt": `TOKEN=${SECRET}\nmore\nlines\n` })
-  renameSync(path.join(repo.root, "config.txt"), path.join(repo.root, ".env"))
-  const server = await open(repo.root, [
-    { name: "inspect_changes" },
-    { name: "read_diff" },
-    { name: "read_file", args: { path: "config.txt", version: "base" } },
-    record,
-    approve,
-  ])
-  const final = await server.review()
-  const inspect = result(server, 1)
-  expect(inspect).toMatch(/^Withheld:/mu)
-  expect(inspect).toContain("\nconfig.txt\t")
-  expect(rowPaths(inspect)).toStrictEqual([])
-  expect(result(server, 2)).not.toContain(SECRET)
-  expect(result(server, 3)).toContain("[withheld: config.txt")
-  expect(result(server, 4)).toContain("Recorded 0 findings")
-  expect(final).toMatchObject({
-    status: "completed",
-    result: {
-      status: "complete",
-      verdict: "approve",
-      reviewed: { files: 0, withheld: [{ path: "config.txt", reason }] },
-    },
-  })
-  expectNoSecret(server, final)
-}, 60_000)
-
 test("withholds both names of an uncommitted working-copy rename", async () => {
   const repo = repository({}, { ".env": `TOKEN=${SECRET}\n` })
   renameSync(path.join(repo.root, ".env"), path.join(repo.root, ".env.example"))

@@ -34,21 +34,14 @@ export interface WithheldFile {
 export const withhold = <F extends { readonly path: string; readonly from?: string; readonly status: string }>(
   changed: readonly F[],
   unread: readonly string[] = [],
-  renamedInto: Readonly<Record<string, string>> = {},
 ): { files: F[]; withheld: readonly WithheldFile[] } => {
   const reasons = new Map<string, string>()
   const files: F[] = []
   for (const file of changed) {
     const own = credentialReason(file.path)
     const old = file.from === undefined ? undefined : credentialReason(file.from)
-    // A source renamed on disk into a withheld name, which the snapshot records as a deletion.
-    const into = Object.hasOwn(renamedInto, file.path) ? renamedInto[file.path] : undefined
     if (own === undefined && old === undefined) {
-      if (into === undefined) {
-        files.push(file)
-      } else {
-        reasons.set(file.path, `renamed to ${into}, ${credentialReason(into)}`)
-      }
+      files.push(file)
       continue
     }
     reasons.set(file.path, own ?? `${file.status} from ${file.from}, ${old}`)
