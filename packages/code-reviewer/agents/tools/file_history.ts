@@ -10,7 +10,7 @@ const history = defineTool({
   execute: guarded(async (state, { path, limit = 10 }) => {
     const { review, repo } = await ensureReview(state)
     const { target, head, since } = review.snapshot
-    // Uncommitted work has no commit of its own; its history is that of HEAD when the snapshot was taken.
+    // Uncommitted work has no commit of its own, and a branch review is fixed at HEAD; both use history at HEAD.
     const from = target.kind === "commit" ? head : since
     return (from === undefined ? "" : git.log(repo, from, path, limit)) || "No history."
   }),

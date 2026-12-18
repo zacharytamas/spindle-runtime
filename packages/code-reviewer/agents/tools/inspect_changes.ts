@@ -2,7 +2,19 @@ import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
 import { methodologies } from "#code-reviewer/methodologies.ts"
+import type { Snapshot } from "#code-reviewer/review.ts"
 import { ensureReview, guarded } from "#code-reviewer/workflow.ts"
+
+const subjectOf = (snapshot: Snapshot) => {
+  const { target } = snapshot
+  if (target.kind === "commit") {
+    return `commit ${snapshot.head.slice(0, 12)} (${target.commit}) against ${snapshot.base.slice(0, 12)}`
+  }
+  if (target.kind === "branch") {
+    return `the uncommitted work and the commits since ${target.base}, against merge base ${snapshot.base.slice(0, 12)}, snapshot as tree ${snapshot.head.slice(0, 12)}`
+  }
+  return `the ${target.kind} changes against HEAD, snapshot as tree ${snapshot.head.slice(0, 12)}`
+}
 
 const inspectChanges = defineTool({
   description:
@@ -19,11 +31,7 @@ const inspectChanges = defineTool({
       return `${file.status}\t${counts}\t${file.from ? `${file.from} -> ` : ""}${file.path}`
     })
     const catalog = [...methodologies.values()].map((item) => `- ${item.name}: ${item.description}`)
-    const { target } = snapshot
-    const subject =
-      target.kind === "commit"
-        ? `commit ${snapshot.head.slice(0, 12)} (${target.commit}) against ${snapshot.base.slice(0, 12)}`
-        : `the ${target.kind} changes against HEAD, snapshot as tree ${snapshot.head.slice(0, 12)}`
+    const subject = subjectOf(snapshot)
     const unreviewed = Object.keys(snapshot.filtered).toSorted()
     const filtered =
       unreviewed.length === 0

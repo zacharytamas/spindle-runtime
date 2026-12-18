@@ -1,7 +1,15 @@
 import { defineTool } from "@standardagents/spec"
 import { conclude, conclusion } from "#code-reviewer/conclude.ts"
 import * as git from "#code-reviewer/git.ts"
-import { checkFindings, guarded, load, open, recordAnswers, RefusedError } from "#code-reviewer/workflow.ts"
+import {
+  checkFindings,
+  guarded,
+  load,
+  open,
+  recordAnswers,
+  RefusedError,
+  snapshotKind,
+} from "#code-reviewer/workflow.ts"
 
 // Spindle refuses a final result over 1 MiB, after the session has already stopped. Stay well below it.
 const MAX_RESULT_BYTES = 512 * 1024
@@ -29,9 +37,9 @@ const finishReview = defineTool({
     }
     checkFindings(repo, review.snapshot, concluded.findings)
     const { target, head, store, filtered } = review.snapshot
+    const kind = snapshotKind(target)
     // Files edited since the snapshot. The review covers the snapshot, so the host must know what it did not see.
-    const changedSince =
-      target.kind === "commit" ? [] : git.drift(repo, target.kind, { tree: head, excluded: filtered })
+    const changedSince = kind === undefined ? [] : git.drift(repo, kind, { tree: head, excluded: filtered })
     const result = JSON.stringify({ ...concluded, reviewed: { ...concluded.reviewed, changedSince } })
     const bytes = new TextEncoder().encode(result).length
     if (bytes > MAX_RESULT_BYTES) {

@@ -78,25 +78,66 @@ interface Picked {
   readonly since?: string
 }
 
+const requireWorkTree = (repo: git.Repo, workspace: string) => {
+  // core.worktree can name another directory as the work tree. Its files are not the workspace's changes.
+  if (!git.inside(realpathSync(workspace), realpathSync(repo.root))) {
+    throw new RefusedError(
+      `Git's work tree for this repository is ${repo.root}, outside the workspace. Review a commit or the staged changes.`,
+    )
+  }
+}
+
 const ofCommit = (repo: git.Repo, commit: string): Picked => {
   const head = git.resolveCommit(repo, commit)
   return { target: { kind: "commit", commit }, repo, base: git.parentOf(repo, head), head }
 }
 
-// Without a target: the uncommitted work when there is any, HEAD otherwise.
+const ofSnapshot = (
+  repo: git.Repo,
+  target: Target,
+  taken: git.Snapshotted,
+  base: string,
+  since: string | undefined,
+): Picked => ({
+  target,
+  repo: git.reopenRepo(repo.root, repo.repoDir, taken.store),
+  base,
+  head: taken.tree,
+  taken,
+  ...(since === undefined ? {} : { since }),
+})
+
+const ofBranch = (repo: git.Repo, workspace: string, base: string): Picked => {
+  const head = git.headCommit(repo)
+  if (head === undefined) {
+    throw new RefusedError(
+      "A branch review needs a commit at HEAD, and HEAD has no commit yet. Omit base to review the uncommitted work.",
+    )
+  }
+  const mergeBase = git.mergeBase(repo, git.resolveCommit(repo, base), head)
+  if (mergeBase === undefined) {
+    throw new RefusedError(`${JSON.stringify(base)} shares no history with HEAD.`)
+  }
+  requireWorkTree(repo, workspace)
+  const taken = git.snapshot(repo, "uncommitted")
+  return ofSnapshot(repo, { kind: "branch", base }, taken, mergeBase, head)
+}
+
+// Resolves the one target the host named. With none, the uncommitted work when there is any, HEAD otherwise.
 const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
-  if (input.changes !== undefined && input.commit !== undefined) {
-    throw new RefusedError("Pass either changes or commit, not both.")
+  const targets = [input.changes, input.commit, input.base].filter((value) => value !== undefined)
+  if (targets.length > 1) {
+    throw new RefusedError("Pass only one of changes, commit or base.")
   }
   if (input.commit !== undefined) {
     return ofCommit(repo, input.commit)
   }
+  if (input.base !== undefined) {
+    return ofBranch(repo, workspace, input.base)
+  }
   const kind = input.changes ?? "uncommitted"
-  // core.worktree can name another directory as the work tree. Its files are not the workspace's changes.
-  if (kind === "uncommitted" && !git.inside(realpathSync(workspace), realpathSync(repo.root))) {
-    throw new RefusedError(
-      `Git's work tree for this repository is ${repo.root}, outside the workspace. Review a commit or the staged changes.`,
-    )
+  if (kind === "uncommitted") {
+    requireWorkTree(repo, workspace)
   }
   const taken = git.snapshot(repo, kind)
   const commit = git.headCommit(repo)
@@ -106,16 +147,18 @@ const pick = (repo: git.Repo, workspace: string, input: Input): Picked => {
   if (input.changes === undefined && commit !== undefined && clean) {
     return ofCommit(repo, "HEAD")
   }
-  const withStore = git.reopenRepo(repo.root, repo.repoDir, taken.store)
-  return {
-    target: { kind },
-    repo: withStore,
-    base,
-    head: taken.tree,
-    taken,
-    ...(commit === undefined ? {} : { since: commit }),
-  }
+  return ofSnapshot(repo, { kind }, taken, base, commit)
 }
+
+// A branch review snapshots all uncommitted work; a commit has nothing to drift from.
+const SNAPSHOT_KIND = {
+  commit: undefined,
+  uncommitted: "uncommitted",
+  staged: "staged",
+  branch: "uncommitted",
+} as const satisfies Record<Target["kind"], git.SnapshotKind | undefined>
+
+export const snapshotKind = (target: Target): git.SnapshotKind | undefined => SNAPSHOT_KIND[target.kind]
 
 // The first inspection fixes what is reviewed: a commit is resolved once, and uncommitted work is snapshot once. Later
 // reads use the stored ids, so neither a moving branch nor an edit during the interview changes what was reviewed.

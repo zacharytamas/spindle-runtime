@@ -1,10 +1,7 @@
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import {
   chmodSync,
-  cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,7 +15,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { committed, repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
+import { age, committed, filesUnder, realTree, repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
 import type { Call } from "#code-reviewer/test/fixture.ts"
 
 const halved =
@@ -56,51 +53,6 @@ const open = async (workspace: string, script: readonly Call[], env: Record<stri
   return server
 }
 
-// Every file under a directory with its content hash and modification time, to show that a review wrote nothing.
-const filesUnder = (root: string) => {
-  const files: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const full = path.join(dir, name)
-      const entry = lstatSync(full)
-      if (entry.isDirectory()) {
-        walk(full)
-      } else if (entry.isFile()) {
-        const hash = createHash("sha256").update(readFileSync(full)).digest("hex")
-        files.push(`${path.relative(root, full)} ${hash} ${statSync(full).mtimeMs}`)
-      }
-    }
-  }
-  walk(root)
-  return files.toSorted()
-}
-
-// The tree real Git would record for a copy of the repository, so the copy's own index and objects absorb the writes.
-// `add` names the pathspecs `git add -A` gets; staged changes are recorded as they stand without it.
-const realTree = (root: string, add?: readonly string[], env: Record<string, string> = {}) => {
-  const copy = path.join(mkdtempSync(path.join(tmpdir(), "reviewer-copy-")), "repo")
-  // Symlinks are copied as they are; Node would otherwise rewrite a relative target as an absolute one.
-  cpSync(root, copy, { recursive: true, verbatimSymlinks: true })
-  const run = (...args: string[]) =>
-    execFileSync("git", args, {
-      cwd: copy,
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: copy, GIT_CONFIG_NOSYSTEM: "1", ...env },
-    }).trim()
-  if (add !== undefined) {
-    run("add", "-A", "--", ...add)
-  }
-  return run("write-tree")
-}
-
-// Ages every file under a directory, so a later write or refreshed time shows up in filesUnder.
-const age = (root: string) => {
-  const old = new Date("2020-01-01T00:00:00Z")
-  for (const file of filesUnder(root)) {
-    utimesSync(path.join(root, file.split(" ")[0] ?? ""), old, old)
-  }
-}
-
 describe("code reviewer over Spindle MCP", () => {
   it("publishes only the review target as its input", async () => {
     const repo = repository({})
@@ -109,7 +61,7 @@ describe("code reviewer over Spindle MCP", () => {
       result: { tools: { name: string; description: string; inputSchema: { properties: object } }[] }
     }
     const tool = result.tools.find((item) => item.name === "review_code")
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit"])
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit", "base"])
     // The host learns it can review work in place, without committing it first.
     expect(tool?.description).toContain("no need to commit or stage first")
     expect(tool?.description).toContain('{"changes":"staged"}')
@@ -740,7 +692,7 @@ describe("code reviewer over Spindle MCP", () => {
     const repo = repository({ "src/average.js": halved })
     const both = await open(repo.root, [{ name: "inspect_changes" }])
     await both.review({ changes: "staged", commit: "HEAD" }).catch(() => undefined)
-    expect(both.toolResults(1).at(-1)).toContain("either changes or commit")
+    expect(both.toolResults(1).at(-1)).toContain("Pass only one of changes, commit or base.")
     repo.git("sparse-checkout", "set", "--sparse-index", "src")
     const sparse = await open(repo.root, [{ name: "inspect_changes" }])
     await sparse.review().catch(() => undefined)
