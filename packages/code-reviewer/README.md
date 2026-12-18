@@ -12,7 +12,7 @@ The agent that wrote a change knows why it made each decision. That knowledge ma
 2. **Interview.** It sends the host agent the questions it could not settle from the code. A question for the host is about the implementation. A question for the operator is a product or priority call, which the host relays to you.
 3. **Reconciliation.** It resolves each preliminary finding. It keeps, revises or withdraws each one, and records whether evidence in the code or a claim from the host or operator decided it.
 
-The tools enforce this order. The reviewer cannot ask a question before its assessment is recorded, cannot change that record afterwards, and cannot finish while a preliminary finding is unresolved.
+The tools enforce this order. The reviewer cannot ask a question before its assessment is recorded, cannot change that record afterwards, and cannot finish while a preliminary finding is unresolved. When it cannot finish, it can end the review with `stop_review` and return what it has as preliminary.
 
 The tools also check each resolution against the record.
 
@@ -38,7 +38,7 @@ The snapshot honors your ignore rules (`.gitignore`, `.git/info/exclude` and you
 
 Pass at most one of `changes`, `commit` and `base`. A branch review is refused when the base names no commit, when it shares no history with `HEAD`, or when `HEAD` has no commit yet. In a shallow clone that lacks the history back to the fork, it asks you to fetch more. The reviewer never fetches, so `origin/main` is as fresh as your last fetch.
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. It reads the few settings that change what `git add -A` records, and runs nothing to do so. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made, and a snapshot is removed when its review finishes, or after a week if the review never does.
+The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. It reads the few settings that change what `git add -A` records, and runs nothing to do so. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made. A snapshot is removed once a complete or incomplete result is delivered, kept while the reviewer can still retry a refused call, and removed after a week if the review is abandoned.
 
 Git's `safe.directory` setting is read only from user and system config, which the reviewer never reads. A repository owned by another user is therefore refused.
 
@@ -155,7 +155,53 @@ A completed review returns an object like this.
 - `reviewed.target` is `{ "kind": "commit", "commit": "…" }`, `{ "kind": "uncommitted" }`, `{ "kind": "staged" }` or `{ "kind": "branch", "base": "origin/main" }`, as you named it. `base` is the commit or tree the change is compared with: the merge base for a branch review. `head` is the commit or the tree captured at the start. `changedSince` lists files edited after the snapshot. It is `null` when the reviewer could not compare the current checkout, for example if it disappeared or Git refused to stage a later edit.
 - `reviewed.coverage` reports reading: `readable` is the count of readable changed files, `inspected` the count fully read, `partial` lists partly read files as `{ "path": "…", "read": 2, "pages": 4 }` where `read` is a count of delivered pages, and `unsupported` lists binary files. `reviewed.files` still counts every changed readable or binary file in the snapshot, excluding withheld files.
 - `reviewed.withheld` lists the files the reviewer did not read, sorted by path, each as `{ "path": "…", "reason": "…" }`. Withheld files are not counted in `reviewed.files` and need no read.
-- A review that ends before finishing returns `status: "incomplete"` with a reason.
+
+### Incomplete results
+
+A review that cannot finish returns `status: "incomplete"` instead of a verdict. The host still receives a completed tool result rather than an error. The reviewer ends this way by calling `stop_review` with a reason, or when it calls `ask_host` with no questions staged. A reviewer that is merely undecided should still finish with `inconclusive`. Incomplete is for a review that cannot finish, for example when answers never arrive or the snapshot is gone.
+
+```json
+{
+  "status": "incomplete",
+  "reason": "The snapshot was removed before the review finished.",
+  "preliminary": {
+    "note": "Preliminary and unreconciled: the reviewer did not finish, so this is not a verdict.",
+    "summary": "Adds half(). average() still divides by zero for an empty list.",
+    "findings": [
+      {
+        "id": "F1",
+        "origin": "independent",
+        "severity": "high",
+        "category": "defect",
+        "title": "average of an empty list is NaN",
+        "location": { "path": "src/average.js", "start": 1, "end": 1 },
+        "claim": "average([]) divides 0 by 0 and returns NaN",
+        "evidence": "reduce starts at 0 and xs.length is 0",
+        "fix": "Return 0 or throw when xs is empty"
+      }
+    ],
+    "uncertainties": []
+  },
+  "interview": [{ "id": "host-1", "audience": "host", "question": "…", "answer": "…" }],
+  "reviewed": {
+    "target": { "kind": "uncommitted" },
+    "base": "…",
+    "head": "…",
+    "files": 1,
+    "coverage": { "readable": 1, "inspected": 1, "partial": [], "unsupported": [] },
+    "skipped": [],
+    "withheld": [],
+    "methodologies": ["correctness"],
+    "changedSince": []
+  }
+}
+```
+
+- `reason` says why the review ended early.
+- `preliminary` appears only after `record_assessment`. It holds the recorded `summary` and `findings` and the `uncertainties` the reviewer left unverified. It is preliminary and unreconciled, and it is not a verdict. An incomplete result has no `verdict` field.
+- `interview` lists the questions and answers, as in a complete result. It is empty when there were none.
+- `reviewed` appears only once the target was fixed. It has the same fields as a complete result, including `coverage`, `skipped`, `withheld`, `methodologies` and `changedSince`.
+- `truncated` appears when long text or lists were shortened to keep the result under 512 KiB. It reports the counts as `{ "texts": 2, "items": 1 }`, or as `{ "result": true }` when the result was cut down to `status`, `reason` and `truncated` only.
 
 ## Portability
 
