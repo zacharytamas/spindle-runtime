@@ -1,4 +1,4 @@
-import type { Coverage, PartialRead, Snapshot } from "#code-reviewer/review.ts"
+import type { Assessment, Coverage, Snapshot } from "#code-reviewer/review.ts"
 
 // Below the workflow's MAX_OUTPUT_CHARS (60_000), leaving room for notes.
 export const DIFF_PAGE_CHARS = 50_000
@@ -47,17 +47,16 @@ const byPath = (a: string, b: string) => {
   return 0
 }
 
-// Both lists sorted by path and disjoint.
-const canonical = (complete: Iterable<string>, partial: readonly PartialRead[]): Coverage => {
-  const completeSorted = [...new Set(complete)].toSorted()
-  const done = new Set(completeSorted)
-  const partialSorted = partial.filter((item) => !done.has(item.path)).toSorted((a, b) => byPath(a.path, b.path))
-  return { complete: completeSorted, partial: partialSorted }
-}
-
 // Whole diffs delivered for these paths: each becomes complete and leaves partial.
-export const deliverWhole = (coverage: Coverage, paths: readonly string[]): Coverage =>
-  canonical([...coverage.complete, ...paths], coverage.partial)
+export const deliverWhole = (coverage: Coverage, paths: readonly string[]): Coverage => {
+  const complete = new Set(coverage.complete)
+  const done = new Set([...coverage.complete, ...paths])
+  const partial = coverage.partial.filter((item) => !done.has(item.path))
+  if (paths.every((path) => complete.has(path)) && partial.length === coverage.partial.length) {
+    return coverage
+  }
+  return { complete: [...done].toSorted(byPath), partial }
+}
 
 // Page `page` of `pages` delivered for `path`. Idempotent and order independent. A complete path stays complete.
 // When every page 1..pages has been delivered the path moves to complete. pages === 1 is the same as deliverWhole.
@@ -66,19 +65,24 @@ export const deliverPage = (coverage: Coverage, path: string, page: number, page
     throw new RangeError(`Page ${page} of ${path} is outside 1..${pages}.`)
   }
   if (coverage.complete.includes(path)) {
-    return canonical(coverage.complete, coverage.partial)
+    return coverage
   }
   if (pages === 1) {
     return deliverWhole(coverage, [path])
   }
   const existing = coverage.partial.find((item) => item.path === path)
   const previous = existing?.pages === pages ? existing.read : []
+  if (existing?.pages === pages && previous.includes(page)) {
+    return coverage
+  }
   const read = [...new Set([...previous, page])].toSorted((a, b) => a - b)
   if (read.length === pages) {
     return deliverWhole(coverage, [path])
   }
-  const partial = [...coverage.partial.filter((item) => item.path !== path), { path, pages, read }]
-  return canonical(coverage.complete, partial)
+  const partial = [...coverage.partial.filter((item) => item.path !== path), { path, pages, read }].toSorted((a, b) =>
+    byPath(a.path, b.path),
+  )
+  return { complete: coverage.complete, partial }
 }
 
 // snapshot.files minus snapshot.unsupported, in snapshot order.
@@ -94,12 +98,44 @@ export const uncovered = (snapshot: Snapshot, coverage: Coverage): string[] => {
 }
 
 // Each file as named in a refusal, with the pages read of a partly read one.
-export const unreadList = (coverage: Coverage, files: readonly string[]) => {
+const unreadList = (coverage: Coverage, files: readonly string[]) => {
   const partial = new Map(coverage.partial.map((item) => [item.path, item]))
   return files.map((file) => {
     const item = partial.get(file)
     return item === undefined ? file : `${file} (pages ${item.read.join(", ")} of ${item.pages} read)`
   })
+}
+
+// Why record_assessment is refused for its skipped list and coverage, or undefined when it may proceed.
+export const assessmentGap = (
+  snapshot: Snapshot,
+  coverage: Coverage,
+  skipped: Assessment["skipped"],
+): string | undefined => {
+  const readable = new Set(readableFiles(snapshot))
+  const problems: string[] = []
+  const skippedPaths = new Set<string>()
+  for (const item of skipped) {
+    if (skippedPaths.has(item.path)) {
+      problems.push(`${item.path} is skipped more than once.`)
+      continue
+    }
+    skippedPaths.add(item.path)
+    if (snapshot.withheld.some((file) => file.path === item.path)) {
+      problems.push(`${item.path} is already withheld, nothing to skip.`)
+    } else if (snapshot.unsupported.includes(item.path)) {
+      problems.push(`${item.path} is a binary change with no text diff, nothing to skip.`)
+    } else if (!readable.has(item.path) && !Object.hasOwn(snapshot.filtered, item.path)) {
+      problems.push(`${item.path} is not a changed file or a filtered file, so it cannot be skipped.`)
+    }
+  }
+  const missing = uncovered(snapshot, coverage).filter((file) => !skippedPaths.has(file))
+  if (missing.length > 0) {
+    problems.push(
+      `Read these changed files in full with read_diff, or list them in skipped with a reason:\n${unreadList(coverage, missing).join("\n")}`,
+    )
+  }
+  return problems.length > 0 ? problems.join("\n") : undefined
 }
 
 // Why approve / approve_with_comments is not allowed, or undefined.

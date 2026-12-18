@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   approvalGap,
+  assessmentGap,
   deliverPage,
   deliverWhole,
   DIFF_PAGE_CHARS,
@@ -105,6 +106,14 @@ describe("deliverWhole", () => {
     expect(deliverWhole(NO_COVERAGE, ["a.ts"])).toEqual({ complete: ["a.ts"], partial: [] })
     expect(NO_COVERAGE).toEqual({ complete: [], partial: [] })
   })
+
+  it("returns the input object when every path is already complete", () => {
+    const done = deliverWhole(NO_COVERAGE, ["a.ts"])
+    expect(deliverWhole(done, ["a.ts"])).toBe(done)
+    expect(deliverWhole(done, ["a.ts", "a.ts"])).toBe(done)
+    expect(deliverWhole(done, [])).toBe(done)
+    expect(deliverWhole(NO_COVERAGE, [])).toBe(NO_COVERAGE)
+  })
 })
 
 describe("deliverPage", () => {
@@ -112,9 +121,10 @@ describe("deliverPage", () => {
     const third = deliverPage(NO_COVERAGE, "src/a.ts", 3, 3)
     expect(third).toEqual({ complete: [], partial: [{ path: "src/a.ts", pages: 3, read: [3] }] })
     const repeated = deliverPage(third, "src/a.ts", 3, 3)
-    expect(repeated).toEqual(third)
+    expect(repeated).toBe(third)
     const first = deliverPage(repeated, "src/a.ts", 1, 3)
     expect(first).toEqual({ complete: [], partial: [{ path: "src/a.ts", pages: 3, read: [1, 3] }] })
+    expect(deliverPage(first, "src/a.ts", 3, 3)).toBe(first)
     const done = deliverPage(first, "src/a.ts", 2, 3)
     expect(done).toEqual({ complete: ["src/a.ts"], partial: [] })
     let ordered = NO_COVERAGE
@@ -127,12 +137,14 @@ describe("deliverPage", () => {
   it("treats one page as a whole read and keeps a complete path complete", () => {
     expect(deliverPage(NO_COVERAGE, "a.ts", 1, 1)).toEqual(deliverWhole(NO_COVERAGE, ["a.ts"]))
     const complete = deliverWhole(NO_COVERAGE, ["a.ts"])
-    expect(deliverPage(complete, "a.ts", 1, 3)).toEqual(complete)
+    expect(deliverPage(complete, "a.ts", 1, 3)).toBe(complete)
+    expect(deliverPage(complete, "a.ts", 1, 1)).toBe(complete)
   })
 
   it("replaces a partial when the page count changes", () => {
     const old = deliverPage(NO_COVERAGE, "a.ts", 2, 4)
     const replaced = deliverPage(old, "a.ts", 1, 3)
+    expect(replaced).not.toBe(old)
     expect(replaced).toEqual({ complete: [], partial: [{ path: "a.ts", pages: 3, read: [1] }] })
     const done = deliverPage(deliverPage(replaced, "a.ts", 3, 3), "a.ts", 2, 3)
     expect(done).toEqual({ complete: ["a.ts"], partial: [] })
@@ -171,6 +183,81 @@ describe("readableFiles and uncovered", () => {
       partial: [{ path: "a.ts", pages: 2, read: [1] }],
     }
     expect(uncovered(snap, coverage)).toEqual(["a.ts", "c.ts"])
+  })
+})
+
+describe("assessmentGap", () => {
+  const skip = (path: string) => ({ path, reason: "Left for later." })
+  const allRead = snapshot({
+    files: ["src/a.ts", "src/b.ts", "logo.png"],
+    unsupported: ["logo.png"],
+    filtered: { "lfs.bin": "0123" },
+    withheld: [{ path: ".env", reason: "an environment file, which usually holds secrets" }],
+  })
+  const covered = deliverWhole(NO_COVERAGE, ["src/a.ts", "src/b.ts"])
+
+  it("accepts readable and filtered files in skipped", () => {
+    expect(assessmentGap(allRead, covered, [skip("lfs.bin")])).toBeUndefined()
+    expect(assessmentGap(allRead, NO_COVERAGE, [skip("src/a.ts"), skip("src/b.ts")])).toBeUndefined()
+  })
+
+  it("refuses binary, withheld, unknown and duplicate skips", () => {
+    expect(assessmentGap(allRead, covered, [skip("logo.png")])).toBe(
+      "logo.png is a binary change with no text diff, nothing to skip.",
+    )
+    expect(assessmentGap(allRead, covered, [skip(".env")])).toBe(".env is already withheld, nothing to skip.")
+    expect(assessmentGap(allRead, covered, [skip("src/nowhere.ts")])).toBe(
+      "src/nowhere.ts is not a changed file or a filtered file, so it cannot be skipped.",
+    )
+    expect(assessmentGap(allRead, covered, [skip("src/a.ts"), skip("src/a.ts")])).toBe(
+      "src/a.ts is skipped more than once.",
+    )
+  })
+
+  it("requires every uncovered readable file to be read or skipped", () => {
+    const snap = snapshot({ files: ["src/a.ts", "src/b.ts"] })
+    expect(assessmentGap(snap, deliverWhole(NO_COVERAGE, ["src/a.ts"]), [])).toBe(
+      "Read these changed files in full with read_diff, or list them in skipped with a reason:\nsrc/b.ts",
+    )
+  })
+
+  it("names the delivered pages of a partially read file", () => {
+    const snap = snapshot({ files: ["src/a.ts"] })
+    const partial = deliverPage(deliverPage(NO_COVERAGE, "src/a.ts", 1, 3), "src/a.ts", 3, 3)
+    expect(assessmentGap(snap, partial, [])).toBe(
+      "Read these changed files in full with read_diff, or list them in skipped with a reason:\nsrc/a.ts (pages 1, 3 of 3 read)",
+    )
+  })
+
+  it("reports skip problems in input order before the missing list", () => {
+    const snap = snapshot({
+      files: ["src/a.ts", "src/b.ts", "src/c.ts", "logo.png"],
+      unsupported: ["logo.png"],
+      filtered: { "lfs.bin": "0123" },
+      withheld: [{ path: ".env", reason: "an environment file, which usually holds secrets" }],
+    })
+    const coverage = deliverPage(
+      deliverPage(deliverWhole(NO_COVERAGE, ["src/a.ts"]), "src/c.ts", 1, 3),
+      "src/c.ts",
+      3,
+      3,
+    )
+    const gap = assessmentGap(snap, coverage, [
+      skip("logo.png"),
+      skip(".env"),
+      skip("src/b.ts"),
+      skip("src/b.ts"),
+      skip("src/nowhere.ts"),
+    ])
+    expect(gap).toBe(
+      [
+        "logo.png is a binary change with no text diff, nothing to skip.",
+        ".env is already withheld, nothing to skip.",
+        "src/b.ts is skipped more than once.",
+        "src/nowhere.ts is not a changed file or a filtered file, so it cannot be skipped.",
+        "Read these changed files in full with read_diff, or list them in skipped with a reason:\nsrc/c.ts (pages 1, 3 of 3 read)",
+      ].join("\n"),
+    )
   })
 })
 

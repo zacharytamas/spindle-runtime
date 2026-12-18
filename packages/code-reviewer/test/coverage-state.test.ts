@@ -1,14 +1,12 @@
-import type { ThreadState } from "@standardagents/spec"
 import { expect, test } from "vitest"
 import { conclude } from "#code-reviewer/conclude.ts"
-import { STATE_KEY } from "#code-reviewer/review.ts"
-import type { Review } from "#code-reviewer/review.ts"
-import { load } from "#code-reviewer/workflow.ts"
+import { normalizeReview } from "#code-reviewer/workflow.ts"
+import type { StoredReview } from "#code-reviewer/workflow.ts"
 
 const approve = { verdict: "approve" as const, summary: "Fine.", resolutions: [] }
 
 // A review stored before coverage replaced viewed: the file counted as viewed after a one-line read_file.
-const legacy = {
+const legacy: StoredReview = {
   snapshot: {
     target: { kind: "commit", commit: "HEAD" },
     root: "/repo",
@@ -26,11 +24,8 @@ const legacy = {
   rounds: [],
 }
 
-const stateWith = (value: unknown) =>
-  ({ getValue: async (key: string) => (key === STATE_KEY ? value : undefined) }) as unknown as ThreadState
-
-test("a review stored with a viewed list loads with no coverage and cannot be approved", async () => {
-  const review = (await load(stateWith(legacy))) as Review
+test("a review stored with a viewed list normalizes with no coverage and cannot be approved", () => {
+  const review = normalizeReview(legacy)
   expect(review.coverage).toStrictEqual({ complete: [], partial: [] })
   expect(review.snapshot.unsupported).toStrictEqual([])
   expect(review).not.toHaveProperty("viewed")
@@ -41,24 +36,22 @@ test("a review stored with a viewed list loads with no coverage and cannot be ap
   })
 })
 
-test("approval follows the coverage recorded with the review", async () => {
-  const covered = { ...legacy, coverage: { complete: ["src/average.js"], partial: [] } }
-  const review = (await load(stateWith(covered))) as Review
+test("approval follows the coverage recorded with the review", () => {
+  const covered: StoredReview = { ...legacy, coverage: { complete: ["src/average.js"], partial: [] } }
+  const review = normalizeReview(covered)
   expect(conclude(review, approve)).toMatchObject({
     verdict: "approve",
     reviewed: { coverage: { readable: 1, inspected: 1, partial: [], unsupported: [] } },
   })
-  const partly = (await load(
-    stateWith({ ...legacy, coverage: { complete: [], partial: [{ path: "src/average.js", pages: 3, read: [1, 3] }] } }),
-  )) as Review
-  for (const verdict of ["approve", "approve_with_comments"] as const) {
-    expect(conclude(partly, { ...approve, verdict })).toContain("src/average.js (pages 1, 3 of 3 read)")
+  const partly: StoredReview = {
+    ...legacy,
+    coverage: { complete: [], partial: [{ path: "src/average.js", pages: 3, read: [1, 3] }] },
   }
-  expect(conclude(partly, { ...approve, verdict: "inconclusive" })).toMatchObject({
+  const partialReview = normalizeReview(partly)
+  for (const verdict of ["approve", "approve_with_comments"] as const) {
+    expect(conclude(partialReview, { ...approve, verdict })).toContain("src/average.js (pages 1, 3 of 3 read)")
+  }
+  expect(conclude(partialReview, { ...approve, verdict: "inconclusive" })).toMatchObject({
     reviewed: { coverage: { inspected: 0, partial: [{ path: "src/average.js", read: 2, pages: 3 }] } },
   })
-})
-
-test("no review is stored before the first inspection", async () => {
-  await expect(load(stateWith(undefined))).resolves.toBeUndefined()
 })

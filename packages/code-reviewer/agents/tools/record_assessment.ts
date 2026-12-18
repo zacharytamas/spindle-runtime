@@ -1,6 +1,6 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import { uncovered, unreadList } from "#code-reviewer/coverage.ts"
+import { assessmentGap } from "#code-reviewer/coverage.ts"
 import { finding, question } from "#code-reviewer/review.ts"
 import type { Finding } from "#code-reviewer/review.ts"
 import { unloaded } from "#code-reviewer/settings.ts"
@@ -32,28 +32,9 @@ const recordAssessment = defineTool({
     }
     const { snapshot } = review
     const skipped = args.skipped ?? []
-    const problems: string[] = []
-    const skippedPaths = new Set<string>()
-    for (const item of skipped) {
-      if (skippedPaths.has(item.path)) {
-        problems.push(`${item.path} is skipped more than once.`)
-        continue
-      }
-      skippedPaths.add(item.path)
-      if (snapshot.withheld.some((file) => file.path === item.path)) {
-        problems.push(`${item.path} is already withheld, nothing to skip.`)
-      } else if (!snapshot.files.includes(item.path) && !Object.hasOwn(snapshot.filtered, item.path)) {
-        problems.push(`${item.path} is not a changed file or a filtered file, so it cannot be skipped.`)
-      }
-    }
-    const missing = uncovered(snapshot, review.coverage).filter((file) => !skippedPaths.has(file))
-    if (missing.length > 0) {
-      problems.push(
-        `Read these changed files in full with read_diff, or list them in skipped with a reason:\n${unreadList(review.coverage, missing).join("\n")}`,
-      )
-    }
-    if (problems.length > 0) {
-      throw new RefusedError(problems.join("\n"))
+    const gap = assessmentGap(snapshot, review.coverage, skipped)
+    if (gap !== undefined) {
+      throw new RefusedError(gap)
     }
     checkFindings(repo, snapshot, args.findings)
     const findings: Finding[] = args.findings.map((item, index) => ({

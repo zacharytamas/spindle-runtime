@@ -67,11 +67,20 @@ export const settings = (state: ThreadState) => {
   }
 }
 
-type StoredReview = Omit<Review, "snapshot" | "coverage"> & {
+export type StoredReview = Omit<Review, "snapshot" | "coverage"> & {
   // Legacy state from before coverage replaced viewed. Never upgraded: an unread change stays unread.
   readonly viewed?: unknown
   readonly coverage?: Coverage
   readonly snapshot: Omit<Snapshot, "unsupported"> & { readonly unsupported?: readonly string[] }
+}
+
+export const normalizeReview = (stored: StoredReview): Review => {
+  const { viewed: _viewed, ...rest } = stored
+  return {
+    ...rest,
+    snapshot: { ...rest.snapshot, unsupported: rest.snapshot.unsupported ?? [] },
+    coverage: rest.coverage ?? NO_COVERAGE,
+  }
 }
 
 export const load = async (state: ThreadState) => {
@@ -79,30 +88,9 @@ export const load = async (state: ThreadState) => {
   if (!stored) {
     return undefined
   }
-  const { viewed: _viewed, ...rest } = stored
-  const review: Review = {
-    ...rest,
-    snapshot: { ...rest.snapshot, unsupported: rest.snapshot.unsupported ?? [] },
-    coverage: rest.coverage ?? NO_COVERAGE,
-  }
-  return review
+  return normalizeReview(stored)
 }
 export const save = (state: ThreadState, review: Review) => state.setValue(STATE_KEY, review)
-
-const sameCoverage = (a: Coverage, b: Coverage) =>
-  a.complete.length === b.complete.length &&
-  a.partial.length === b.partial.length &&
-  a.complete.every((path, index) => path === b.complete[index]) &&
-  a.partial.every((item, index) => {
-    const other = b.partial[index]
-    return (
-      other !== undefined &&
-      item.path === other.path &&
-      item.pages === other.pages &&
-      item.read.length === other.read.length &&
-      item.read.every((page, at) => page === other.read[at])
-    )
-  })
 
 // Coverage is recorded only during the independent pass and saved only when it changes.
 export const recordCoverage = async (state: ThreadState, review: Review, update: (coverage: Coverage) => Coverage) => {
@@ -110,7 +98,7 @@ export const recordCoverage = async (state: ThreadState, review: Review, update:
     return review
   }
   const coverage = update(review.coverage)
-  if (sameCoverage(coverage, review.coverage)) {
+  if (coverage === review.coverage) {
     return review
   }
   const updated = { ...review, coverage }
