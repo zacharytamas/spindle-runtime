@@ -270,6 +270,10 @@ describe("evidence-backed reconciliation", () => {
     "operator:  UNKNOWN.",
     "Operator:",
     "Unavailable - they are on leave",
+    "Unknown?",
+    "Operator: unavailable?",
+    "unknown…",
+    "unknown/unsure",
   ])("refuses to settle a concern on the unusable answer %j", (answer) => {
     expect(refusal(settleOn(answer))).toContain("F2: operator-1 has no usable answer")
   })
