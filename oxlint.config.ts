@@ -276,6 +276,13 @@ export default defineConfig({
       },
     },
     {
+      // Spindle names each definition after its file, so these names are the definition names the agent exposes.
+      files: ["packages/code-reviewer/agents/**"],
+      rules: {
+        "unicorn/filename-case": "off",
+      },
+    },
+    {
       files: ["packages/conformance/fixtures/**", "packages/web/src/examples/**"],
       rules: {
         "spindle/no-relative-import": "off",

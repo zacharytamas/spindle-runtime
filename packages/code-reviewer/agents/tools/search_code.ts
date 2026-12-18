@@ -1,0 +1,28 @@
+import { defineTool } from "@standardagents/spec"
+import { z } from "zod"
+import * as git from "#code-reviewer/git.ts"
+import { capped, ensureReview, guarded, MAX_SEARCH_LINES } from "#code-reviewer/workflow.ts"
+
+const search = defineTool({
+  description:
+    "Search the reviewed version of the whole repository with an extended regular expression. Use it to find callers, related code and existing helpers.",
+  args: z.object({
+    pattern: z.string().min(1),
+    paths: z.array(z.string()).optional().describe("Limit to these paths or globs, for example src/ or *.ts"),
+  }),
+  execute: guarded(async (state, { pattern, paths = [] }) => {
+    const { review, repo } = await ensureReview(state)
+    const hits = git.grep(repo, review.snapshot.head, pattern, paths)
+    if (hits.length === 0) {
+      return "No matches."
+    }
+    const shown = hits.slice(0, MAX_SEARCH_LINES).join("\n")
+    const listed =
+      hits.length > MAX_SEARCH_LINES
+        ? `${shown}\n[${hits.length - MAX_SEARCH_LINES} more matches. Narrow the search.]`
+        : shown
+    return capped(listed, "Narrow the search.")
+  }),
+})
+
+export default search
