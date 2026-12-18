@@ -1,5 +1,17 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -20,6 +32,17 @@ export interface Repo {
   // external diff, pager or signature program can run, and no replace ref can change what the reviewer sees.
   readonly gitDir: string
   readonly emptyTree: string
+  readonly format: string
+  // Where the repository keeps its objects, index and info files. Linked work trees keep the index apart.
+  readonly paths: Readonly<Record<GitFile, string>>
+}
+
+const GIT_FILES = ["objects", "index", "info/exclude", "info/attributes"] as const
+type GitFile = (typeof GIT_FILES)[number]
+
+const EMPTY_TREE: Readonly<Record<string, string>> = {
+  sha1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
 }
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed"
@@ -119,7 +142,7 @@ const checkPaths = (repo: Repo, base: string, head: string) => {
 // Paths the model names are literal: ":(top)x" or "*.ts" means that exact file.
 const literal = ["--literal-pathspecs"]
 
-const inside = (child: string, parent: string) => {
+export const inside = (child: string, parent: string) => {
   const relative = path.relative(parent, child)
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
@@ -162,70 +185,382 @@ export const closeAll = () => {
   opened.clear()
 }
 
-// A fresh, empty bare Git directory that reads only this object store. Made for each open, so nothing left behind by an
-// earlier review can change what this one reads. It holds no refs and no objects of its own.
-const isolated = (objects: string, format: string, avoid: readonly string[]) => {
+const emptyBare = (dir: string, format: string) =>
+  exec(dir, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, dir])
+
+// Git reads alternates as one path per line unless the entry is quoted.
+const alternate = (objects: string) =>
+  `"${objects.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"\n`
+
+// A fresh, empty bare Git directory that reads only these object stores. Made for each open, so nothing left behind by
+// an earlier review can change what this one reads. It holds no refs and no objects of its own.
+const isolated = (stores: readonly string[], format: string, avoid: readonly string[]) => {
   const dir = mkdtempSync(path.join(privateRoot(avoid), "git-"))
   opened.add(dir)
-  exec(dir, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, dir])
+  emptyBare(dir, format)
   mkdirSync(path.join(dir, "objects", "info"), { recursive: true })
-  // Git reads alternates as one path per line unless the entry is quoted.
-  const quoted = `"${objects.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`
-  writeFileSync(path.join(dir, "objects", "info", "alternates"), `${quoted}\n`)
+  writeFileSync(path.join(dir, "objects", "info", "alternates"), stores.map(alternate).join(""))
   return dir
 }
 
-// One value from `git rev-parse`, without the newline Git adds. A path may itself contain newlines.
-const revParse = (cwd: string, ...args: string[]) => exec(cwd, ["rev-parse", ...args]).replace(/\n$/u, "")
+// Lets the reads see another snapshot's objects too, for comparing two snapshots.
+const readAlso = (repo: Repo, store: string) =>
+  writeFileSync(path.join(repo.gitDir, "objects", "info", "alternates"), alternate(path.join(store, "objects")), {
+    flag: "a",
+  })
+
+// Values `git rev-parse` prints one per line. A repository path holding a newline cannot be told apart, so it is
+// refused rather than misread.
+const revParse = (cwd: string, env: Record<string, string>, args: readonly string[], count: number) => {
+  const values = exec(cwd, ["rev-parse", ...args], env)
+    .replace(/\n$/u, "")
+    .split("\n")
+  if (values.length !== count) {
+    throw new GitError("The repository's path contains a line break, which the reviewer cannot handle.")
+  }
+  return values
+}
 
 // Reads where the repository lives. These are the only commands that run against the repository itself, and none of
 // them reads the index, the working tree or a setting that runs a program.
 // Binds to the repository's own Git directory. Every later turn reopens from that directory with GIT_DIR set, so a
 // core.worktree setting cannot send it to another repository.
-const bind = (root: string, repoDir: string): Repo => {
-  const env = { GIT_DIR: repoDir }
-  const format = exec(repoDir, ["rev-parse", "--show-object-format"], env).replace(/\n$/u, "")
-  const objects = exec(repoDir, ["rev-parse", "--path-format=absolute", "--git-path", "objects"], env).replace(
-    /\n$/u,
-    "",
+const bind = (root: string, repoDir: string, store?: string): Repo => {
+  // One process for every location, since a Git process costs tens of milliseconds on a busy machine.
+  const [format = "", ...located] = revParse(
+    repoDir,
+    { GIT_DIR: repoDir },
+    ["--path-format=absolute", "--show-object-format", ...GIT_FILES.flatMap((name) => ["--git-path", name])],
+    GIT_FILES.length + 1,
   )
-  const gitDir = isolated(objects, format, [root, repoDir, path.dirname(objects)])
-  const emptyTree = exec(gitDir, ["hash-object", "-t", "tree", "--stdin"], { GIT_DIR: gitDir }, [], "").trim()
-  return { root, repoDir, gitDir, emptyTree }
+  const paths = Object.fromEntries(GIT_FILES.map((name, at) => [name, located[at] ?? ""])) as Record<GitFile, string>
+  const emptyTree = EMPTY_TREE[format]
+  if (emptyTree === undefined) {
+    throw new GitError(`The repository uses the unsupported object format ${JSON.stringify(format)}.`)
+  }
+  if (store !== undefined && !existsSync(store)) {
+    throw new GitError("This review's snapshot is gone: snapshots are removed after a week. Start a new review.")
+  }
+  const stores = store === undefined ? [paths.objects] : [paths.objects, path.join(store, "objects")]
+  const gitDir = isolated(stores, format, [root, repoDir, path.dirname(paths.objects)])
+  return { root, repoDir, gitDir, emptyTree, format, paths }
 }
 
 // Finds the repository holding the workspace.
 export const openRepo = (workspace: string): Repo => {
-  const root = revParse(workspace, "--path-format=absolute", "--show-toplevel")
-  const repoDir = revParse(workspace, "--path-format=absolute", "--git-dir")
+  const [root, repoDir] = revParse(workspace, {}, ["--path-format=absolute", "--show-toplevel", "--git-dir"], 2)
   if (!root || !repoDir) {
     throw new GitError("The workspace is not inside a Git work tree")
   }
   return bind(root, repoDir)
 }
 
-// Reopens a review's repository on a later turn.
-export const reopenRepo = (root: string, repoDir: string) => bind(root, repoDir)
+// Reopens a review's repository on a later turn, with its snapshot's objects when it has one.
+export const reopenRepo = (root: string, repoDir: string, store?: string) => bind(root, repoDir, store)
+
+const resolve = (repo: Repo, name: string) =>
+  exec(
+    repo.root,
+    ["rev-parse", "--verify", "--quiet", "--end-of-options", name],
+    { GIT_DIR: repo.repoDir },
+    [1],
+  ).trim() || undefined
+
+// The commit HEAD names, or undefined before the first commit.
+export const headCommit = (repo: Repo) => resolve(repo, "HEAD^{commit}")
 
 // The commit a revision names in the repository. ":path" and ":0:path" name index entries and are refused, so the
 // index is never read; ":/text" searches commit messages and stays allowed. The name is resolved before peeling, since
 // ":/text^{commit}" would search for that whole text.
 export const resolveCommit = (repo: Repo, ref: string) => {
-  const resolve = (name: string) =>
-    exec(
-      repo.root,
-      ["rev-parse", "--verify", "--quiet", "--end-of-options", name],
-      { GIT_DIR: repo.repoDir },
-      [1],
-    ).trim() || undefined
   const indexed = ref.startsWith(":") && !ref.startsWith(":/")
-  const named = indexed ? undefined : resolve(ref)
-  const oid = named && resolve(`${named}^{commit}`)
+  const named = indexed ? undefined : resolve(repo, ref)
+  const oid = named && resolve(repo, `${named}^{commit}`)
   if (!oid) {
     throw new GitError(`Cannot resolve ${JSON.stringify(ref)} to a commit`)
   }
   return oid
 }
+
+export const treeOf = (repo: Repo, commit: string) => git(repo, ["rev-parse", `${commit}^{tree}`]).trim()
+
+// Settings that change what `git add -A` stores, from the repository's, the user's and the system configuration.
+// Reading a value runs nothing. Each one is passed to the snapshot explicitly, since it reads no configuration itself.
+const SNAPSHOT_SETTINGS = new Set([
+  "core.filemode",
+  "core.trustctime",
+  "core.checkstat",
+  "core.autocrlf",
+  "core.safecrlf",
+  "core.eol",
+  "core.ignorecase",
+  "core.precomposeunicode",
+  "core.symlinks",
+])
+const USER_FILES = { "core.excludesfile": "ignore", "core.attributesfile": "attributes" } as const
+
+// A filter driver rewrites content only when it names a command. Git passes bytes through an optional driver with none.
+const FILTER_COMMAND = /^filter\.(?<driver>.+)\.(?:clean|process)$/u
+const CONFIG_ENV = /^GIT_CONFIG_(?:NOSYSTEM|GLOBAL|SYSTEM|COUNT|(?:KEY|VALUE)_\d+)$/u
+// Refuse unknown spellings too: silently snapshotting outside the cone can include unintended files.
+const DISABLED = /^(?:false|no|off|0*)$/iu
+
+interface Settings {
+  readonly config: readonly string[]
+  readonly drivers: ReadonlySet<string>
+}
+
+const snapshotSettings = (repo: Repo): Settings => {
+  // The one read that sees the user's real configuration, so it needs the real home directories.
+  const home = Object.fromEntries(
+    [
+      "HOME",
+      "XDG_CONFIG_HOME",
+      "USERPROFILE",
+      ...Object.keys(process.env).filter((key) => CONFIG_ENV.test(key)),
+    ].flatMap((key) => {
+      const value = process.env[key]
+      return value === undefined ? [] : [[key, value]]
+    }),
+  )
+  const raw = execFileSync("git", ["--no-pager", "config", "-z", "--get-regexp", "^(core|index|filter)\\."], {
+    cwd: repo.root,
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: { PATH: process.env.PATH ?? "", LC_ALL: "C", GIT_DIR: repo.repoDir, ...home },
+  })
+  const values = new Map<string, string>()
+  const drivers = new Set<string>()
+  for (const entry of raw.split("\0").filter(Boolean)) {
+    const newline = entry.indexOf("\n")
+    // A key written without "=" is printed alone, and means true.
+    const key = newline === -1 ? entry : entry.slice(0, newline)
+    const value = newline === -1 ? "true" : entry.slice(newline + 1)
+    values.set(key, value)
+  }
+  for (const [key, value] of values) {
+    const driver = FILTER_COMMAND.exec(key)?.groups?.driver
+    if (driver !== undefined && value !== "") {
+      drivers.add(driver)
+    }
+  }
+  if (!["index.sparse", "core.sparsecheckout"].every((key) => DISABLED.test(values.get(key) ?? ""))) {
+    throw new GitError("The reviewer cannot snapshot a sparse checkout or sparse index. Review a commit instead.")
+  }
+  const config = [...values].filter(([key]) => SNAPSHOT_SETTINGS.has(key))
+  const xdg = home.XDG_CONFIG_HOME ?? (home.HOME === undefined ? undefined : path.join(home.HOME, ".config"))
+  // Git's default user files, used when the setting is absent.
+  const fallback = (name: string) => (xdg === undefined ? undefined : path.join(xdg, "git", name))
+  for (const [key, name] of Object.entries(USER_FILES)) {
+    const configured = values.get(key)
+    const file = configured === undefined ? fallback(name) : userPath(repo, configured)
+    // Only a regular file: Git would block forever opening a FIFO, and the review with it.
+    if (file !== undefined && statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      config.push([key, file])
+    }
+  }
+  return {
+    config: ["-c", "core.untrackedCache=false", ...config.flatMap(([key, value]) => ["-c", `${key}=${value}`])],
+    drivers,
+  }
+}
+
+// A configured path as Git resolves it: `~` is the home directory, and a relative path is relative to the work tree,
+// where Git runs `add`.
+const userPath = (repo: Repo, value: string) => {
+  if (value === "~" || value.startsWith("~/")) {
+    const home = process.env.HOME
+    return home === undefined ? undefined : path.join(home, value.slice(1))
+  }
+  return path.resolve(repo.root, value)
+}
+
+// Only a regular file. A FIFO would block the copy forever.
+const copyIfPresent = (from: string, to: string) => {
+  if (statSync(from, { throwIfNoEntry: false })?.isFile()) {
+    copyFileSync(from, to)
+  }
+}
+
+// Removes what a killed process left behind: read directories live for one tool call, and snapshots until their review
+// finishes. shortcut: a review resumed after a week finds its snapshot gone and must start again; raise the limit if
+// that bites.
+const HOUR_MS = 60 * 60 * 1000
+const STALE_AFTER_MS: Readonly<Record<string, number>> = { "git-": HOUR_MS, "snapshot-": 7 * 24 * HOUR_MS }
+const pruneStale = (root: string) => {
+  for (const name of readdirSync(root)) {
+    const limit = STALE_AFTER_MS[name.slice(0, name.indexOf("-") + 1)]
+    const dir = path.join(root, name)
+    if (limit !== undefined && Date.now() - (statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > limit) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+// uncommitted: what `git add -A` would record. staged: the index as it stands.
+export type SnapshotKind = "uncommitted" | "staged"
+
+export interface Snapshotted {
+  readonly tree: string
+  // A private Git directory holding every object the snapshot names that is not committed. Kept until the review
+  // finishes, so a later turn can read a staged file the user has since replaced and pruned.
+  readonly store: string
+  // Changed files a filter driver (Git LFS, git-crypt) would rewrite. They keep their staged version, and their working
+  // copy's id, so a later edit to one shows up as drift.
+  readonly excluded: Readonly<Record<string, string>>
+}
+
+// Copies two kinds of indexed blob from the real store into the snapshot's own: those no commit holds, which a later
+// turn must read after the author may have replaced and pruned them, and those of files modified in the work tree,
+// which Git reads for `text=auto` to keep CRLF in a file staged with it. Both are only the change, not the repository;
+// committed blobs stay readable through alternates. A pack is written, so no real object's time is refreshed. Objects
+// the real store lacks (a partial clone) are skipped.
+const seedChanged = (repo: Repo, store: string, config: readonly string[], head: string | undefined) => {
+  const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
+  const modified = new Set(
+    exec(repo.root, [...config, "ls-files", "-m", "-z"], env)
+      .split("\0")
+      .filter(Boolean),
+  )
+  const committed = new Set(
+    head === undefined
+      ? []
+      : git(repo, ["ls-tree", "-r", "-z", head])
+          .split("\0")
+          .map((entry) => entry.split(" ")[2]?.split("\t")[0]),
+  )
+  const oids = new Set<string>()
+  // Each entry is "<mode> <oid> <stage>\t<path>", and a path may itself contain tabs.
+  for (const entry of exec(repo.root, [...config, "ls-files", "-s", "-z"], env).split("\0")) {
+    const tab = entry.indexOf("\t")
+    const [mode, oid] = entry.slice(0, tab).split(" ")
+    if (tab > 0 && mode !== "160000" && oid && (!committed.has(oid) || modified.has(entry.slice(tab + 1)))) {
+      oids.add(oid)
+    }
+  }
+  if (oids.size === 0) {
+    return
+  }
+  // Piped from one process to the other, so a large staged file never sits whole in this process's memory.
+  const script = 'git pack-objects --stdout -q --missing=allow-any | GIT_DIR="$1" git index-pack --stdin >/dev/null'
+  execFileSync("sh", ["-c", script, "sh", store], {
+    cwd: repo.gitDir,
+    input: `${[...oids].join("\n")}\n`,
+    stdio: ["pipe", "ignore", "pipe"],
+    env: cleanEnv({ GIT_DIR: repo.gitDir }),
+  })
+}
+
+// False for anything gone, including a file whose parent directory became a file (ENOTDIR).
+const isRegularFile = (file: string) => {
+  try {
+    return lstatSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+// The tree `git add -A` (uncommitted) or `git write-tree` (staged) would record, without touching the repository. It
+// runs in a private Git directory holding a copy of the index and no configuration, so no hook, filter or fsmonitor
+// runs. The real object store is not reachable during the add: Git refreshes the time of any object it would write
+// that already exists, so the snapshot writes every object into its own store, and the tree may name committed
+// objects it lacks.
+export const snapshot = (repo: Repo, kind: SnapshotKind): Snapshotted => {
+  const { config, drivers } = snapshotSettings(repo)
+  const root = privateRoot([repo.root, repo.repoDir])
+  pruneStale(root)
+  const store = mkdtempSync(path.join(root, "snapshot-"))
+  opened.add(store)
+  emptyBare(store, repo.format)
+  mkdirSync(path.join(store, "info"), { recursive: true })
+  const { index } = repo.paths
+  const copy = path.join(store, "index")
+  copyIfPresent(index, copy)
+  if (existsSync(copy)) {
+    // Preserve Git's racy-entry cutoff. Backdating can make Git renormalize unchanged files.
+    const seconds = statSync(index).mtimeMs / 1000
+    utimesSync(copy, seconds, seconds)
+    // A split index names its shared part, which lives beside it.
+    for (const name of readdirSync(path.dirname(index))) {
+      if (name.startsWith("sharedindex.")) {
+        copyIfPresent(path.join(path.dirname(index), name), path.join(store, name))
+      }
+    }
+  }
+  for (const name of ["info/exclude", "info/attributes"] as const) {
+    copyIfPresent(repo.paths[name], path.join(store, name))
+  }
+  const env = { GIT_DIR: store, GIT_WORK_TREE: repo.root }
+  seedChanged(repo, store, config, headCommit(repo))
+  // No prototype, so a file named "__proto__" is an entry like any other.
+  const excluded: Record<string, string> = Object.create(null)
+  if (kind === "uncommitted") {
+    // Git filters only a regular file's bytes. A deletion, a symlink (its target text is stored) and a directory that
+    // replaced a file (its contents are added) are recorded as `git add -A` records them.
+    const candidates = exec(repo.root, [...config, "ls-files", "-z", "-m", "-o", "--exclude-standard"], env)
+      .split("\0")
+      .filter((file) => file !== "" && isRegularFile(path.join(repo.root, file)))
+    const attributes = exec(
+      repo.root,
+      [...config, "check-attr", "-z", "--stdin", "filter"],
+      env,
+      [],
+      candidates.join("\0"),
+    ).split("\0")
+    for (let at = 0; at + 2 < attributes.length; at += 3) {
+      const file = attributes[at] ?? ""
+      if (drivers.has(attributes[at + 2] ?? "") && !Object.hasOwn(excluded, file)) {
+        // The raw bytes' id, read without filtering or storing, so a later edit shows as drift.
+        excluded[file] = exec(repo.root, ["hash-object", "--no-filters", "--", file], env).trim()
+      }
+    }
+    const pathspecs = [":/", ...Object.keys(excluded).map((file) => `:(exclude,literal,top)${file}`)]
+    exec(
+      repo.root,
+      [...config, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      env,
+      [],
+      `${pathspecs.join("\0")}\0`,
+    )
+  }
+  const tree = exec(repo.root, [...config, "write-tree", "--missing-ok"], env).trim()
+  // The index copy holds the user's file metadata and is not needed to read the snapshot.
+  rmSync(path.join(store, "index"), { force: true })
+  return { tree, store, excluded }
+}
+
+// A snapshot is removed with the tool call's other private directories unless the review keeps it.
+export const keep = (store: string) => opened.delete(store)
+
+// Files that differ between the snapshot a review started from and the state of the repository now.
+const compareSnapshot = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
+  const now = snapshot(repo, kind)
+  const filtered = [...new Set([...Object.keys(then.excluded), ...Object.keys(now.excluded)])].filter(
+    (file) => then.excluded[file] !== now.excluded[file],
+  )
+  if (now.tree !== then.tree) {
+    readAlso(repo, now.store)
+  }
+  const changed =
+    now.tree === then.tree
+      ? []
+      : git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", then.tree, now.tree])
+          .split("\0")
+          .filter(Boolean)
+  return [...new Set([...changed, ...filtered])].toSorted()
+}
+
+export const drift = (repo: Repo, kind: SnapshotKind, then: Pick<Snapshotted, "tree" | "excluded">) => {
+  try {
+    return compareSnapshot(repo, kind, then)
+  } catch {
+    // A missing checkout or an edit Git refuses to stage leaves the frozen review valid.
+    return null
+  }
+}
+
+export const removeSnapshot = (store: string) => rmSync(store, { recursive: true, force: true })
 
 // The first parent, or the empty tree for a root commit. A shallow clone lists a parent it does not hold; comparing
 // against the empty tree there would report every file as added, so the review refuses instead.

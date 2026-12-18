@@ -19,9 +19,20 @@ const inspectChanges = defineTool({
       return `${file.status}\t${counts}\t${file.from ? `${file.from} -> ` : ""}${file.path}`
     })
     const catalog = [...methodologies.values()].map((item) => `- ${item.name}: ${item.description}`)
+    const { target } = snapshot
+    const subject =
+      target.kind === "commit"
+        ? `commit ${snapshot.head.slice(0, 12)} (${target.commit}) against ${snapshot.base.slice(0, 12)}`
+        : `the ${target.kind} changes against HEAD, snapshot as tree ${snapshot.head.slice(0, 12)}`
+    const unreviewed = Object.keys(snapshot.filtered).toSorted()
+    const filtered =
+      unreviewed.length === 0
+        ? ""
+        : `Not reviewed: these files may have changed. Only running their filter driver could confirm it. The diff shows tracked files at their staged version and omits untracked files:\n${unreviewed.join("\n")}`
     return [
-      `Reviewing commit ${snapshot.head.slice(0, 12)} (${snapshot.target.commit}) against ${snapshot.base.slice(0, 12)}.`,
+      `Reviewing ${subject}.`,
       rows.length === 0 ? "No changes." : `${rows.length} changed files:\n${rows.join("\n")}`,
+      filtered,
       `Methodologies you can load with load_methodology:\n${catalog.join("\n")}`,
     ]
       .filter(Boolean)

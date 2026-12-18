@@ -2,12 +2,16 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
+  cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -58,9 +62,10 @@ const filesUnder = (root: string) => {
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const full = path.join(dir, name)
-      if (statSync(full).isDirectory()) {
+      const entry = lstatSync(full)
+      if (entry.isDirectory()) {
         walk(full)
-      } else {
+      } else if (entry.isFile()) {
         const hash = createHash("sha256").update(readFileSync(full)).digest("hex")
         files.push(`${path.relative(root, full)} ${hash} ${statSync(full).mtimeMs}`)
       }
@@ -70,15 +75,45 @@ const filesUnder = (root: string) => {
   return files.toSorted()
 }
 
+// The tree real Git would record for a copy of the repository, so the copy's own index and objects absorb the writes.
+// `add` names the pathspecs `git add -A` gets; staged changes are recorded as they stand without it.
+const realTree = (root: string, add?: readonly string[], env: Record<string, string> = {}) => {
+  const copy = path.join(mkdtempSync(path.join(tmpdir(), "reviewer-copy-")), "repo")
+  // Symlinks are copied as they are; Node would otherwise rewrite a relative target as an absolute one.
+  cpSync(root, copy, { recursive: true, verbatimSymlinks: true })
+  const run = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: copy,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: copy, GIT_CONFIG_NOSYSTEM: "1", ...env },
+    }).trim()
+  if (add !== undefined) {
+    run("add", "-A", "--", ...add)
+  }
+  return run("write-tree")
+}
+
+// Ages every file under a directory, so a later write or refreshed time shows up in filesUnder.
+const age = (root: string) => {
+  const old = new Date("2020-01-01T00:00:00Z")
+  for (const file of filesUnder(root)) {
+    utimesSync(path.join(root, file.split(" ")[0] ?? ""), old, old)
+  }
+}
+
 describe("code reviewer over Spindle MCP", () => {
-  it("publishes only the commit as its input", async () => {
+  it("publishes only the review target as its input", async () => {
     const repo = repository({})
     const server = await open(repo.root, [])
     const { result } = (await server.list()) as unknown as {
-      result: { tools: { name: string; inputSchema: { properties: object } }[] }
+      result: { tools: { name: string; description: string; inputSchema: { properties: object } }[] }
     }
     const tool = result.tools.find((item) => item.name === "review_code")
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["commit"])
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toStrictEqual(["changes", "commit"])
+    // The host learns it can review work in place, without committing it first.
+    expect(tool?.description).toContain("no need to commit or stage first")
+    expect(tool?.description).toContain('{"changes":"staged"}')
+    expect(tool?.description).not.toMatch(/Commit the change first/u)
     expect(result.tools.map((item) => item.name)).toContain("spindle_answer")
   }, 30_000)
 
@@ -387,13 +422,276 @@ describe("code reviewer over Spindle MCP", () => {
       { name: "read_diff", args: { path: "src/average.js" } },
       finish("request_changes", [kept]),
     ])
-    const first = await server.review()
+    // The uncommitted work would come from the other checkout, so it is refused.
+    const redirected = await open(repo.root, [{ name: "inspect_changes" }])
+    await redirected.review().catch(() => undefined)
+    expect(redirected.toolResults(1).at(-1)).toContain("outside the workspace")
+    const first = await server.review({ commit: "HEAD" })
     expect(server.toolResults(2).at(-1)).toContain("+export const half")
     await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
       result: { verdict: "request_changes" },
     })
     // A fresh worker reopens the review, and still reads this repository.
     expect(server.toolResults(5).at(-1)).toContain("+export const half")
+  }, 60_000)
+
+  it("reviews uncommitted work as git add -A would record it, without running or writing anything", async () => {
+    const repo = repository(
+      { "src/average.js": halved },
+      { "old.txt": "gone\n", "keep.dat": "v1\n", "run.sh": "echo\n", "notes.txt": "a\n", "lib/util.js": "u\n" },
+    )
+    rmSync(path.join(repo.root, "old.txt"))
+    // A directory replaced by a file: its old entries now sit under a path that is not a directory.
+    rmSync(path.join(repo.root, "lib"), { recursive: true })
+    repo.write("lib", "now a file\n")
+    // The same bytes as a committed blob, so storing it could refresh that object's time in the real store.
+    repo.write("copy.js", "gone\n")
+    // Repository settings that change what is recorded: a mode change is ignored, and CRLF is stored as LF.
+    repo.git("config", "core.fileMode", "false")
+    chmodSync(path.join(repo.root, "run.sh"), 0o755)
+    repo.git("config", "core.autocrlf", "input")
+    repo.write("notes.txt", "a\r\nb\r\n")
+    repo.write(".git/info/exclude", "secret.env\n")
+    repo.write("secret.env", "TOKEN=1\n")
+    // The user's own ignore file cannot un-ignore what the repository ignores. Set as a relative path, it is relative to
+    // the work tree, wherever the reviewer runs.
+    repo.git("config", "core.excludesFile", "ignores")
+    repo.write("ignores", "!secret.env\nscratch.log\nignores\n")
+    repo.write("scratch.log", "noise\n")
+    // A filter driver would rewrite these, so the reviewer leaves them at their staged version. A driver with no command
+    // rewrites nothing, so its file is reviewed as Git would store it.
+    // A file named __proto__ is filtered like any other. A symlink is never filtered: Git stores its target text.
+    repo.write(".gitattributes", "*.dat filter=probe\n*.opt filter=optional\n__proto__ filter=probe\n")
+    repo.write("keep.dat", "v2\n")
+    repo.write("new.dat", "lfs pointer?\n")
+    repo.write("plain.opt", "kept as is\n")
+    repo.write("__proto__", "odd name\n")
+    symlinkSync("missing-target", path.join(repo.root, "link.dat"))
+    const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "filter.optional.clean", GIT_CONFIG_VALUE_0: "" }
+    // Everything git add -A records except the filtered files, which keep their staged version.
+    const expected = realTree(repo.root, [":/", ":(exclude)keep.dat", ":(exclude)new.dat", ":(exclude)__proto__"], env)
+    const ran = path.join(repo.root, "..", `${path.basename(repo.root)}-ran`)
+    const program = path.join(repo.root, "..", `${path.basename(repo.root)}-program`)
+    writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${ran}\ncat\n`)
+    chmodSync(program, 0o755)
+    repo.git("config", "filter.optional.clean", program)
+    for (const key of ["filter.probe.clean", "core.fsmonitor", "core.hooksPath", "diff.external", "core.pager"]) {
+      repo.git("config", key, program)
+    }
+    age(repo.root)
+    const before = filesUnder(repo.root)
+    const server = await open(
+      repo.root,
+      [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        { name: "record_assessment", args: { summary: "Adds half and a copy.", findings: [] } },
+        finish("approve", []),
+      ],
+      env,
+    )
+    const final = await server.review()
+    // The final review names the filtered files even though the reviewer did not mention them.
+    const unreviewed = (file: string) => ({ path: file, reason: expect.stringContaining("filter driver") })
+    expect(final).toMatchObject({
+      status: "completed",
+      result: {
+        verdict: "approve",
+        reviewed: {
+          target: { kind: "uncommitted" },
+          changedSince: [],
+          skipped: [unreviewed("__proto__"), unreviewed("keep.dat"), unreviewed("new.dat")],
+        },
+      },
+    })
+    const files = server.toolResults(1).at(-1) ?? ""
+    // Ignored files stay out, and filtered files are listed apart rather than as changes.
+    expect(files).toContain(
+      "8 changed files:\nadded\t+3 -0\t.gitattributes\nrenamed\t+0 -0\told.txt -> copy.js\nadded\t+1 -0\tlib\ndeleted\t+0 -1\tlib/util.js\nadded\t+1 -0\tlink.dat\nmodified\t+1 -0\tnotes.txt\nadded\t+1 -0\tplain.opt\nmodified\t+1 -0\tsrc/average.js\n",
+    )
+    expect(files).not.toMatch(/secret\.env|scratch\.log|ignores/u)
+    expect(files).toMatch(/Not reviewed[^\n]*\n__proto__\nkeep\.dat\nnew\.dat/u)
+    expect(server.toolResults(2).at(-1)).toContain("+export const half")
+    expect(final).toMatchObject({ result: { reviewed: { head: expected } } })
+    expect(filesUnder(repo.root)).toStrictEqual(before)
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
+  }, 60_000)
+
+  it("reviews the snapshot it took, reports later edits, and removes the snapshot when done", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const temporary = mkdtempSync(path.join(tmpdir(), "reviewer-tmp-"))
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(
+      repo.root,
+      [
+        { name: "inspect_changes" },
+        { name: "read_diff" },
+        record({ questions: [question] }),
+        { name: "ask_host" },
+        { name: "read_file", args: { path: "src/average.js" } },
+        finish("request_changes", [kept]),
+      ],
+      { TMPDIR: temporary },
+    )
+    const first = await server.review()
+    expect(first).toMatchObject({ status: "needs_input" })
+    const [root = ""] = readdirSync(temporary)
+    const snapshots = () => readdirSync(path.join(temporary, root)).filter((name) => name.startsWith("snapshot-"))
+    expect(snapshots()).toHaveLength(1)
+    // The author keeps editing while the reviewer waits for answers.
+    repo.write("src/average.js", "export const average = () => 0\n")
+    repo.write("later.js", "x\n")
+    const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])
+    expect(server.toolResults(5).at(-1)).toContain("export const half")
+    expect(final).toMatchObject({
+      status: "completed",
+      result: { verdict: "request_changes", reviewed: { changedSince: ["later.js", "src/average.js"] } },
+    })
+    expect(snapshots()).toStrictEqual([])
+  }, 60_000)
+
+  it("keeps what it reviewed readable and its history fixed while the author commits, stages and prunes", async () => {
+    // The only edit is to a filtered file, which is still uncommitted work, not a reason to review HEAD.
+    const repo = repository({}, { ".gitattributes": "doc filter=upper\n", doc: "before\n" })
+    repo.git("config", "filter.upper.clean", "tr a-z A-Z")
+    repo.write("doc", "edited\n")
+    const filteredOnly = await open(repo.root, [{ name: "inspect_changes" }])
+    await filteredOnly.review({}).catch(() => undefined)
+    expect(filteredOnly.toolResults(1).at(-1)).toMatch(
+      /Reviewing the uncommitted changes[\s\S]*Not reviewed[^\n]*\ndoc/u,
+    )
+    repo.write("doc", "before\n")
+    repo.write("src/average.js", halved)
+    repo.git("add", "src/average.js")
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      { name: "read_file", args: { path: "src/average.js" } },
+      { name: "file_history", args: { path: "src/average.js" } },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review({ changes: "staged" })
+    // The author replaces the staged version, commits, and prunes the object the review was reading.
+    repo.write("src/average.js", "export const average = () => 1\n")
+    repo.git("add", "src/average.js")
+    repo.git("commit", "-qm", "after the interview")
+    repo.git("gc", "--quiet", "--prune=now")
+    await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
+      result: { reviewed: { changedSince: ["src/average.js"] } },
+    })
+    expect(server.toolResults(5).at(-1)).toContain("export const half")
+    expect(server.toolResults(6).at(-1)).not.toContain("after the interview")
+  }, 60_000)
+
+  it("delivers the frozen review when later work cannot be staged", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      finish("request_changes", [kept]),
+    ])
+    const first = await server.review()
+    repo.git("config", "core.autocrlf", "true")
+    repo.git("config", "core.safecrlf", "true")
+    repo.write("mixed.txt", "a\nb\r\n")
+    await expect(server.answer(first.continuation, [{ id: "host-1", answer: "Yes." }])).resolves.toMatchObject({
+      result: { verdict: "request_changes", reviewed: { changedSince: null } },
+    })
+  }, 60_000)
+
+  it("refuses work that the user's Git would refuse to stage", async () => {
+    const repo = repository({})
+    repo.git("config", "core.autocrlf", "true")
+    // A setting written without "=" means true.
+    repo.write(".git/config", `${readFileSync(path.join(repo.root, ".git/config"), "utf8")}[core]\n\tsafecrlf\n`)
+    repo.write("mixed.txt", "a\nb\r\n")
+    const server = await open(repo.root, [{ name: "inspect_changes" }])
+    await server.review().catch(() => undefined)
+    expect(server.toolResults(1).at(-1)).toContain("LF would be replaced by CRLF")
+  }, 30_000)
+
+  it("does not renormalize an unchanged file from the second before the index write", async () => {
+    const repo = repository({}, { a: "a\r\n" })
+    // Some Git builds compare only whole seconds. Cross that boundary before changing just ctime.
+    repo.git("config", "core.trustctime", "false")
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1010 - (Date.now() % 1000))
+    })
+    chmodSync(path.join(repo.root, "a"), 0o600)
+    const second = Math.floor(statSync(path.join(repo.root, "a")).mtimeMs / 1000) + 1
+    utimesSync(path.join(repo.root, ".git/index"), second, second)
+    repo.write(".gitattributes", "a text\n")
+    const server = await open(repo.root, [{ name: "inspect_changes" }])
+    await server.review().catch(() => undefined)
+    expect(server.toolResults(1).at(-1)).toContain("1 changed files:\nadded\t+1 -0\t.gitattributes")
+  }, 30_000)
+
+  it("keeps CRLF in an edited file that was committed with it, as text=auto does", async () => {
+    const repo = repository({}, { "crlf.txt": "a\r\n" })
+    repo.write(".gitattributes", "* text=auto\n")
+    repo.write("crlf.txt", "a\r\nz\r\n")
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Edits a CRLF file.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(server.review()).resolves.toMatchObject({
+      result: { reviewed: { head: realTree(repo.root, [":/"]) } },
+    })
+  }, 30_000)
+
+  it("reviews only staged changes when asked, and an unborn repository", async () => {
+    const repo = repository({}, { "src/other.js": "export const x = 1\n" })
+    repo.write("src/average.js", halved)
+    repo.git("add", "src/average.js")
+    repo.write("src/other.js", "export const x = 2\n")
+    repo.write("untracked.js", "u\n")
+    const staged = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "record_assessment", args: { summary: "Adds half.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(staged.review({ changes: "staged" })).resolves.toMatchObject({
+      result: { reviewed: { target: { kind: "staged" }, files: 1, head: realTree(repo.root) } },
+    })
+    expect(staged.toolResults(1).at(-1)).toMatch(/1 changed files:\nmodified\t\+1 -0\tsrc\/average\.js/u)
+    const unborn = mkdtempSync(path.join(tmpdir(), "reviewer-unborn-"))
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: unborn, env: { PATH: process.env.PATH, HOME: unborn } })
+    writeFileSync(path.join(unborn, "first.js"), "export const first = 1\n")
+    const fresh = await open(unborn, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      { name: "file_history", args: { path: "first.js" } },
+      { name: "record_assessment", args: { summary: "First file.", findings: [] } },
+      finish("approve", []),
+    ])
+    await expect(fresh.review()).resolves.toMatchObject({
+      result: { reviewed: { target: { kind: "uncommitted" }, files: 1 } },
+    })
+    expect(fresh.toolResults(3).at(-1)).toContain("No history.")
+  }, 60_000)
+
+  it("refuses both targets at once and a sparse index", async () => {
+    const repo = repository({ "src/average.js": halved })
+    const both = await open(repo.root, [{ name: "inspect_changes" }])
+    await both.review({ changes: "staged", commit: "HEAD" }).catch(() => undefined)
+    expect(both.toolResults(1).at(-1)).toContain("either changes or commit")
+    repo.git("sparse-checkout", "set", "--sparse-index", "src")
+    const sparse = await open(repo.root, [{ name: "inspect_changes" }])
+    await sparse.review().catch(() => undefined)
+    expect(sparse.toolResults(1).at(-1)).toContain("sparse index")
+    repo.git("sparse-checkout", "set", "--no-sparse-index", "src")
+    const full = await open(repo.root, [{ name: "inspect_changes" }])
+    await full.review().catch(() => undefined)
+    expect(full.toolResults(1).at(-1)).toContain("sparse checkout")
   }, 60_000)
 
   it("refuses a commit that renames a file whose name is not valid UTF-8", async () => {
