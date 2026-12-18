@@ -118,7 +118,7 @@ interface Rpc {
 }
 
 // One `spindle mcp` server for one repository, registered exactly as an operator would.
-export const reviewer = async (workspace: string, script: readonly Call[]) => {
+export const reviewer = async (workspace: string, script: readonly Call[], env: Record<string, string> = {}) => {
   const model = await scriptedModel(script)
   const home = temporary("reviewer-host-")
   const sessions = path.join(home, "sessions")
@@ -146,7 +146,7 @@ via = "script"
   )
   const args = ["--conditions=spindle-source", cli, "mcp", "--workspace", workspace]
   const child = spawn(process.execPath, [...args, "--sessions-dir", sessions, "--session-ttl", "600"], {
-    env: { ...process.env, SPINDLE_CONFIG: config, SCRIPT_KEY: "offline" },
+    env: { ...process.env, SPINDLE_CONFIG: config, SCRIPT_KEY: "offline", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   })
   let stdout = ""

@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -14,6 +13,8 @@ export class GitError extends Error {
 
 export interface Repo {
   readonly root: string
+  // The repository's own Git directory, where the commit is resolved.
+  readonly repoDir: string
   // A private, empty Git directory that reads the repository's objects through alternates. Every read after the
   // commit is resolved runs here, where no repository, user or system setting exists: no hook, filter, textconv,
   // external diff, pager or signature program can run, and no replace ref can change what the reviewer sees.
@@ -52,7 +53,9 @@ interface ExecFailure {
 const cleanEnv = (extra: Record<string, string>) => ({
   PATH: process.env.PATH ?? "",
   ...(process.env.SYSTEMROOT === undefined ? {} : { SYSTEMROOT: process.env.SYSTEMROOT }),
-  HOME: tmpdir(),
+  // No home or XDG directory, so no user config, attributes or excludes file is found.
+  HOME: process.platform === "win32" ? "NUL" : "/dev/null",
+  XDG_CONFIG_HOME: process.platform === "win32" ? "NUL" : "/dev/null",
   LC_ALL: "C",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
@@ -94,13 +97,42 @@ const exec = (
 const git = (repo: Repo, args: readonly string[], allowed: readonly number[] = []) =>
   exec(repo.gitDir, args, { GIT_DIR: repo.gitDir }, allowed)
 
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
+
+// Output is read as UTF-8, which would turn an invalid byte in a path into U+FFFD and could make two files share a
+// name. A commit that changes such a path is refused rather than reviewed under the wrong name.
+const checkPaths = (repo: Repo, base: string, head: string) => {
+  const raw = execFileSync("git", ["diff", ...DIFF_FLAGS, "--name-only", "-z", base, head], {
+    cwd: repo.gitDir,
+    maxBuffer: MAX_OUTPUT,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: cleanEnv({ GIT_DIR: repo.gitDir }),
+  })
+  try {
+    strictUtf8.decode(raw)
+  } catch {
+    throw new GitError("The commit changes a file whose name is not valid UTF-8. The reviewer cannot name it reliably.")
+  }
+}
+
 // Paths the model names are literal: ":(top)x" or "*.ts" means that exact file.
 const literal = ["--literal-pathspecs"]
 
-// A directory only this user can enter. Another local user could otherwise create it first and plant alternates that
-// the review would read as the repository.
-const privateRoot = () => {
-  const dir = path.join(tmpdir(), `spindle-code-reviewer-${process.getuid?.() ?? "user"}`)
+const inside = (child: string, parent: string) => {
+  const relative = path.relative(parent, child)
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+}
+
+// A directory only this user can enter, outside the reviewed repository. Another local user could otherwise create it
+// first and plant alternates that the review would read as the repository.
+const privateRoot = (avoid: readonly string[]) => {
+  const temporary = realpathSync(tmpdir())
+  if (avoid.some((dir) => inside(temporary, dir))) {
+    throw new GitError(
+      `The temporary directory ${temporary} is inside the reviewed repository. Point TMPDIR elsewhere.`,
+    )
+  }
+  const dir = path.join(temporary, `spindle-code-reviewer-${process.getuid?.() ?? "user"}`)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = lstatSync(dir)
   // Windows has no POSIX owner or mode bits; its per-user temporary directory is already private.
@@ -111,49 +143,34 @@ const privateRoot = () => {
   return dir
 }
 
-// One private Git directory per object store, made once and reused by every turn. It holds no refs and no objects of
-// its own; reads never write, so the repository's objects keep their modification times.
-const isolated = (objects: string, format: string) => {
-  const key = createHash("sha256").update(`${format}\0${objects}`).digest("hex").slice(0, 16)
-  const dir = path.join(privateRoot(), key)
-  if (existsSync(dir)) {
-    return dir
-  }
-  // Built aside and renamed into place, so a concurrent turn never sees a half-made directory.
-  const scratch = mkdtempSync(`${dir}-`)
-  exec(scratch, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, scratch])
-  mkdirSync(path.join(scratch, "objects", "info"), { recursive: true })
+// A fresh, empty bare Git directory that reads only this object store. Made for each open, so nothing left behind by an
+// earlier review can change what this one reads. It holds no refs and no objects of its own.
+const isolated = (objects: string, format: string, avoid: readonly string[]) => {
+  const dir = mkdtempSync(path.join(privateRoot(avoid), "git-"))
+  exec(dir, ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, dir])
+  mkdirSync(path.join(dir, "objects", "info"), { recursive: true })
   // Git reads alternates as one path per line unless the entry is quoted.
   const quoted = `"${objects.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`
-  writeFileSync(path.join(scratch, "objects", "info", "alternates"), `${quoted}\n`)
-  try {
-    renameSync(scratch, dir)
-  } catch {
-    // Another turn finished first.
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  writeFileSync(path.join(dir, "objects", "info", "alternates"), `${quoted}\n`)
   return dir
 }
 
-// Reads where the repository lives. These are the only commands that run in the repository itself, and none of them
-// reads the index, the working tree or a setting that runs a program.
+// One value from `git rev-parse`, without the newline Git adds. A path may itself contain newlines.
+const revParse = (cwd: string, ...args: string[]) => exec(cwd, ["rev-parse", ...args]).replace(/\n$/u, "")
+
+// Reads where the repository lives. These are the only commands that run against the repository itself, and none of
+// them reads the index, the working tree or a setting that runs a program.
 export const openRepo = (workspace: string): Repo => {
-  const [format, root, objects] = exec(workspace, [
-    "rev-parse",
-    "--show-object-format",
-    "--path-format=absolute",
-    "--show-toplevel",
-    "--git-path",
-    "objects",
-  ])
-    .trim()
-    .split("\n")
-  if (!format || !root || !objects) {
+  const format = revParse(workspace, "--show-object-format")
+  const root = revParse(workspace, "--path-format=absolute", "--show-toplevel")
+  const repoDir = revParse(workspace, "--path-format=absolute", "--git-dir")
+  const objects = revParse(workspace, "--path-format=absolute", "--git-path", "objects")
+  if (!format || !root || !repoDir || !objects) {
     throw new GitError("The workspace is not inside a Git work tree")
   }
-  const gitDir = isolated(objects, format)
+  const gitDir = isolated(objects, format, [root, repoDir, path.dirname(objects)])
   const emptyTree = exec(gitDir, ["hash-object", "-t", "tree", "--stdin"], { GIT_DIR: gitDir }, [], "").trim()
-  return { root, gitDir, emptyTree }
+  return { root, repoDir, gitDir, emptyTree }
 }
 
 // The commit a revision names in the repository. ":path" and ":0:path" name index entries and are refused, so the
@@ -161,7 +178,12 @@ export const openRepo = (workspace: string): Repo => {
 // ":/text^{commit}" would search for that whole text.
 export const resolveCommit = (repo: Repo, ref: string) => {
   const resolve = (name: string) =>
-    exec(repo.root, ["rev-parse", "--verify", "--quiet", "--end-of-options", name], {}, [1]).trim() || undefined
+    exec(
+      repo.root,
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", name],
+      { GIT_DIR: repo.repoDir },
+      [1],
+    ).trim() || undefined
   const indexed = ref.startsWith(":") && !ref.startsWith(":/")
   const named = indexed ? undefined : resolve(ref)
   const oid = named && resolve(`${named}^{commit}`)
@@ -171,13 +193,25 @@ export const resolveCommit = (repo: Repo, ref: string) => {
   return oid
 }
 
-// The first parent, or the empty tree for a root commit.
-export const parentOf = (repo: Repo, commit: string) =>
-  git(repo, ["rev-parse", "--verify", "--quiet", `${commit}^1^{commit}`], [1]).trim() || repo.emptyTree
+// The first parent, or the empty tree for a root commit. A shallow clone lists a parent it does not hold; comparing
+// against the empty tree there would report every file as added, so the review refuses instead.
+export const parentOf = (repo: Repo, commit: string) => {
+  const header = git(repo, ["cat-file", "commit", commit]).split("\n\n")[0] ?? ""
+  const parent = /^parent (?<oid>[0-9a-f]+)$/mu.exec(header)?.groups?.oid
+  if (parent === undefined) {
+    return repo.emptyTree
+  }
+  const held = git(repo, ["rev-parse", "--verify", "--quiet", `${parent}^{commit}`], [1]).trim()
+  if (!held) {
+    throw new GitError(`The parent of ${commit.slice(0, 12)} is not in this clone. Fetch more history and try again.`)
+  }
+  return parent
+}
 
 const count = (value: string) => (value === "-" ? null : Number(value))
 
 export const changedFiles = (repo: Repo, base: string, head: string): ChangedFile[] => {
+  checkPaths(repo, base, head)
   const counts = new Map<string, { added: number | null; removed: number | null }>()
   const numstat = git(repo, ["diff", ...DIFF_FLAGS, "--numstat", "-z", base, head]).split("\0")
   for (let at = 0; at < numstat.length; at++) {

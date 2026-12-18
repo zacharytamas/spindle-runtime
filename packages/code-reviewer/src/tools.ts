@@ -103,6 +103,10 @@ const ensureReview = async (state: ThreadState) => {
   return { review, repo }
 }
 
+// Own entries only, so a file named "constructor" or "toString" is not mistaken for a rename.
+const renamedFrom = (snapshot: Snapshot, file: string | undefined) =>
+  file !== undefined && Object.hasOwn(snapshot.renamed, file) ? snapshot.renamed[file] : undefined
+
 const viewing = async (state: ThreadState, review: Review, files: readonly string[]) => {
   const fresh = files.filter((file) => review.snapshot.files.includes(file) && !review.viewed.includes(file))
   if (fresh.length > 0) {
@@ -162,10 +166,10 @@ const readDiff = defineTool({
     if (snapshot.files.length === 0) {
       return "No differences."
     }
-    const from = path === undefined ? undefined : snapshot.renamed[path]
+    const from = renamedFrom(snapshot, path)
     const files =
       path === undefined
-        ? snapshot.files.flatMap((file) => [file, snapshot.renamed[file] ?? []].flat())
+        ? snapshot.files.flatMap((file) => [file, renamedFrom(snapshot, file) ?? []].flat())
         : [path, ...(from === undefined ? [] : [from])]
     const text = git.diff(repo, snapshot.base, snapshot.head, files)
     if (text.length <= MAX_OUTPUT_CHARS) {
@@ -388,9 +392,12 @@ const latestAnswers = async (state: ThreadState, round: Round) => {
     const message = messages.find((item) => item.role === "user")
     if (message) {
       const parsed = answersSchema.safeParse(parseJson(message.content ?? ""))
+      // Exactly one answer for each staged question, as the interactive contract requires.
+      const ids = parsed.success ? parsed.data.answers.map((item) => item.id).toSorted() : []
       const matches =
         parsed.success &&
-        parsed.data.answers.every((item) => round.questions.some((question) => question.id === item.id))
+        ids.length === round.questions.length &&
+        ids.every((id, at) => id === round.questions.map((question) => question.id).toSorted()[at])
       return matches ? Object.fromEntries(parsed.data.answers.map((item) => [item.id, item.answer])) : undefined
     }
     if (!hasMore) {

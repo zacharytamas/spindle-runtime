@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { committed, repository, reviewer, settings } from "#code-reviewer/test/fixture.ts"
@@ -34,8 +43,8 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()))
 })
 
-const open = async (workspace: string, script: readonly Call[]) => {
-  const server = await reviewer(workspace, script)
+const open = async (workspace: string, script: readonly Call[], env: Record<string, string> = {}) => {
+  const server = await reviewer(workspace, script, env)
   servers.push(server)
   return server
 }
@@ -149,13 +158,12 @@ describe("code reviewer over Spindle MCP", () => {
     // A replace ref would show the parent as another commit with another tree.
     const decoy = repo.git("commit-tree", "-m", "decoy", repo.git("hash-object", "-t", "tree", "--stdin"))
     repo.git("replace", repo.git("rev-parse", "HEAD~1"), decoy)
-    // Age every file, so a read that only refreshes a modification time shows up.
-    const gitDir = path.join(repo.root, ".git")
+    // Age every file in the repository, its Git directory included, so a write or a refreshed time shows up.
     const old = new Date("2020-01-01T00:00:00Z")
-    for (const file of filesUnder(gitDir)) {
-      utimesSync(path.join(gitDir, file.split(" ")[0] ?? ""), old, old)
+    for (const file of filesUnder(repo.root)) {
+      utimesSync(path.join(repo.root, file.split(" ")[0] ?? ""), old, old)
     }
-    const before = filesUnder(gitDir)
+    const before = filesUnder(repo.root)
     const server = await open(repo.root, [
       { name: "inspect_changes" },
       { name: "read_diff" },
@@ -174,7 +182,7 @@ describe("code reviewer over Spindle MCP", () => {
     expect(server.toolResults(4).at(-1)).toContain("src/average.js:2:")
     expect(server.toolResults(5).at(-1)).toMatch(/signed change[\s\S]*init/u)
     expect(server.toolResults(5).at(-1)).not.toContain("decoy")
-    expect(filesUnder(gitDir)).toStrictEqual(before)
+    expect(filesUnder(repo.root)).toStrictEqual(before)
     expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").toBe("")
   }, 60_000)
 
@@ -322,5 +330,25 @@ describe("code reviewer over Spindle MCP", () => {
       await refused.review({ commit }).catch(() => undefined)
       expect(refused.toolResults(1).at(-1)).toContain(`Cannot resolve ${JSON.stringify(commit)} to a commit`)
     }
+  }, 60_000)
+
+  it("refuses a temporary directory inside the repository and claims that no answer supports", async () => {
+    const repo = committed({ "src/average.js": halved })
+    const inner = path.join(repo.root, "tmp")
+    mkdirSync(inner)
+    const refused = await open(repo.root, [{ name: "inspect_changes" }], { TMPDIR: inner })
+    await refused.review().catch(() => undefined)
+    expect(refused.toolResults(1).at(-1)).toContain("is inside the reviewed repository")
+    expect(readdirSync(inner)).toStrictEqual([])
+    const claimed = { id: "F1", disposition: "withdrawn", basis: "host_claim", reason: "The host said so." }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff" },
+      record(),
+      finish("approve", [claimed]),
+      finish("request_changes", [kept]),
+    ])
+    await expect(server.review()).resolves.toMatchObject({ result: { verdict: "request_changes" } })
+    expect(server.toolResults(4).at(-1)).toContain("No answer from that audience supports the claimed basis of: F1")
   }, 60_000)
 })

@@ -29,11 +29,23 @@ export const conclude = (review: Review, args: Conclusion) => {
     .filter((item) => item.disposition === "revised" && !item.revised)
     .map((item) => item.id)
   const stray = args.resolutions.filter((item) => item.disposition !== "revised" && item.revised).map((item) => item.id)
+  // A claim can only come from an answer that was actually given.
+  const answered = new Set(
+    review.rounds.flatMap((round) =>
+      round.questions.filter((item) => round.answers?.[item.id] !== undefined).map((item) => `${item.audience}_claim`),
+    ),
+  )
+  const unclaimed = args.resolutions
+    .filter((item) => item.basis !== "evidence" && !answered.has(item.basis))
+    .map((item) => item.id)
   const problems = [
     unresolved.length > 0 ? `Resolve these findings: ${unresolved.join(", ")}` : "",
     unknown.length > 0 ? `Unknown finding ids: ${unknown.join(", ")}` : "",
     unrevised.length > 0 ? `Give the revised finding for: ${unrevised.join(", ")}` : "",
     stray.length > 0 ? `Only a revised resolution may carry a revised finding: ${stray.join(", ")}` : "",
+    unclaimed.length > 0
+      ? `No answer from that audience supports the claimed basis of: ${unclaimed.join(", ")}. Use evidence or ask.`
+      : "",
     args.resolutions.length > decided.size ? "Resolve each finding exactly once." : "",
   ].filter(Boolean)
   if (problems.length > 0) {
