@@ -10,7 +10,7 @@ import type { JsonObject } from "#runtime/store/json.ts"
 
 const answerName = "spindle_answer"
 const loop =
-  "On needs_input, call spindle_answer with the returned continuation and one answer per question ID. Repeat for each new batch. On completed, use the final result and stop."
+  "When a successful response has status needs_input and includes a continuation, call spindle_answer with that continuation and one answer per question ID. Repeat for each new batch. On completed, use the final result and stop."
 
 export interface Sessions {
   readonly directory: string
