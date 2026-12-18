@@ -69,16 +69,25 @@ completion = "interactive"
 
 ## Repository settings
 
-A repository can commit `agents.toml` at its root.
+A repository can commit `agents.toml` at its root. Spindle reads these settings once when a review starts. An invalid value or an unknown key makes Spindle refuse the review before the reviewer starts. Over MCP the host sees a generic `invalid_config` error that does not name the setting, so check `agents.toml` against the table below.
 
 ```toml
 [agents."spindle.code_reviewer"]
-interview = false
+methodologies = ["security", "tests"]
+guidelines = "All input is untrusted. Public functions need tests."
+max_rounds = 1
 ```
 
 | Setting | Effect |
 | --- | --- |
-| `interview` | `false` makes the reviewer finish without asking questions. The default is `true`. |
+| `interview` | `false` makes the reviewer finish without asking questions, whatever `max_rounds` says. The default is `true`. |
+| `methodologies` | Bundled methodologies the reviewer must load before `record_assessment`. `inspect_changes` marks them "(required by this repository)". Unknown names are refused when the review starts. |
+| `guidelines` | Review material for the reviewer to check the change against, up to 4000 characters. `inspect_changes` shows it as a quoted block. It cannot change the reviewer's instructions, what evidence a finding needs, or the tools' rules. |
+| `max_rounds` | Interview rounds, from 0 to 3. The first round is staged by `record_assessment` and `follow_up` adds more. The default is 2. `0` asks no questions. |
+
+### Precedence
+
+`interview = false` always wins. It means zero rounds, whatever `max_rounds` says. Otherwise `max_rounds` decides, and it is 2 when unset.
 
 ## The result
 
@@ -133,7 +142,15 @@ The agent uses only `@standardagents/spec` APIs: tools, durable thread values an
 
 ## Methodologies
 
-The reviewer loads review methodologies on demand from `methodologies/`, in the [Agent Skills](https://agentskills.io) format. Version 0.1 ships one, `correctness`, adapted from `ponytail-review` under the MIT License. See `methodologies/NOTICE.md`.
+The reviewer loads review methodologies on demand from `methodologies/`, in the [Agent Skills](https://agentskills.io) format. It loads each one that fits the change and must load every one `agents.toml` requires. Five are bundled.
+
+- `correctness`: is the logic right, safe, and does it hold at the expected load? Adapted from `ponytail-review` under the MIT License. See `methodologies/NOTICE.md`.
+- `tests`: does the change have a test that fails when each risky behavior breaks?
+- `concurrency`: can concurrent or interrupted work interleave to produce the wrong result?
+- `security`: can an attacker reach a dangerous effect through input the change accepts?
+- `structure`: would a simpler arrangement remove branches, flags or helpers the change adds?
+
+`tests`, `concurrency`, `security` and `structure` are original text under this repository's MIT License.
 
 ## Tests
 
