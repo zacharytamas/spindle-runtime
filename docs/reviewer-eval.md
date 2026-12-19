@@ -45,3 +45,14 @@ These token totals include repeated context and cache hits. They do not measure 
 All eight controls stopped reporting the quoted-identifier problem. All eight independently flagged another behavior: `Unknown (never measured)` passes the usable-answer check. Testing the expression at `aa0ba2a9` and `e8dafc36` confirmed the change. The documented `unknown:` convention still works. A corrected target is not necessarily clean, so this sample cannot estimate the false-positive rate.
 
 Two repeats on five related defects cannot establish a winning policy. The earlier default miss on quotes did not reproduce. Requiring correctness is the cheapest candidate by observed request count, but adding more required methods did not improve aggregate detection. For a follow-up, keep detection separate from verdict and test whether repository-specific Git guidance helps on stat, which all eight trials missed.
+
+## Verdict experiment: scoring plan before collection
+
+`node scripts/reviewer-matrix.mjs --verdicts` previews 72 trials. Append `--live` to run them (up to 1,728 requests). Compare the current prompt to `--calibrated`, which replaces only the verdict guidance in the outgoing system message. Use Opus 5.5, correctness required, three fresh repeats per case per arm, the same replies and 24-request cap. Alternate arm order. No changes to tool schemas, enforcement or shipped prompts.
+
+- Block: temp, delivery, answers and invoice (zero billed as one). Use the pilot definitions. The operator authorizes the invoice rename only.
+- Follow-up: quotes and existing (a local variable rename alongside a pre-existing pluralization defect). Blocking either counts against the policy.
+- Approve: temp-fixed, delivery-fixed, docs (accurate worked example), refactor (local variable rename), rename (coordinated importer release). Record whether the compatibility decision reached the operator.
+- Disputed: quotes-fixed, because the parenthesized sentinel case is ambiguous. Report separately.
+
+Shuffle findings without arm, verdict, severity or run metadata. Judge mechanism and consequence, plus support for additional claims, before revealing decisions. Score only a block tied to the named issue as a success. Report both conditional and overall blocking. Advance only with at least 70% blocking on detected block cases, zero blocks on approval cases, at most 10% blocks on follow-ups, no loss of operator handling or completion, and no more than one fewer detection or one more unsupported finding than control. Cap increases in requests and reported tokens at 15% each. Inspect severity inflation. Report timeouts and incomplete reviews separately.

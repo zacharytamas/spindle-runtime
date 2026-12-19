@@ -22,15 +22,34 @@ const policies = {
   pair: ["correctness", "tests"],
   all: ["correctness", "tests", "structure", "concurrency", "security"],
 }
-const [target, policy, mode] = process.argv.slice(2)
+const [target, policy, ...flags] = process.argv.slice(2)
+const synthetic = new Set(["invoice", "docs", "refactor", "existing", "rename"])
+const calibrated = flags.includes("--calibrated")
+const originalVerdict =
+  "Match the verdict to what stands: approve for low findings or none, approve_with_comments for medium or lower, request_changes when at least one finding must change, inconclusive when you could not decide."
+const replacement = `Assess severity and merge readiness separately. Severity describes the consequence of a problem when it occurs. Judge it from demonstrated behavior. Do not infer that a problem is harmless because its trigger is unusual or its fix is small.
+   - Decide whether the change should land in its current form. Request changes when a verified defect introduced by this change breaks previously correct behavior, violates an established contract, or defeats a guarantee the change is intended to provide. Establish that guarantee from the implementation, callers, tests, specification or documentation. A low-severity defect can still require a fix before merging.
+   - A pre-existing problem, minor imperfection or explicitly accepted trade-off can be reported without blocking the change. Explain why it can wait. An author's explanation of intent cannot establish that incorrect behavior is safe. An operator can accept a risk without disproving the finding.
+   - Use request_changes when at least one standing finding requires action before merging. A critical or high finding prevents approval. Use approve_with_comments for nonblocking findings of medium or lower severity. Use approve when the change is ready and has no findings beyond trivial observations. Use inconclusive when the evidence is insufficient to decide.`
+const applyArm = (messages) => {
+  const system = messages.find(
+    (m) => m.role === "system" && typeof m.content === "string" && m.content.includes(originalVerdict),
+  )
+  if (!system) {
+    throw new Error("Expected verdict instructions missing from system prompt")
+  }
+  if (calibrated) {
+    system.content = system.content.replace(originalVerdict, replacement)
+  }
+}
 const name = target?.replace(/-fixed$/u, "")
 if (
-  (target !== "invoice" && !Object.hasOwn(cases, name)) ||
+  (!synthetic.has(target) && !Object.hasOwn(cases, name)) ||
   !Object.hasOwn(policies, policy) ||
-  (mode !== undefined && mode !== "--live")
+  flags.some((flag) => !["--live", "--calibrated"].includes(flag))
 ) {
   throw new Error(
-    "Usage: node scripts/reviewer-eval.mjs <temp|answers|quotes|stat|delivery>[-fixed] or invoice <default|correctness|pair|all> [--live]",
+    "Usage: node scripts/reviewer-eval.mjs TARGET POLICY [--calibrated] [--live] (see docs/reviewer-eval.md)",
   )
 }
 const required = policies[policy]
@@ -75,10 +94,26 @@ The amount column is in cents. Invoice totals include every item. A quantity of 
     local("add", "README.md", "invoice.js")
     return local("write-tree")
   }
-  const parent = commit(stage(original))
-  const tree = stage(
-    original.replace("item.quantity", "(item.quantity || 1)").replace("{ amount }", "{ amountCents: amount }"),
-  )
+  const extra =
+    target === "existing"
+      ? '\nexport function displayCount(items) { return items.length + (items.length ? " items" : " item") }\n'
+      : ""
+  const parent = commit(stage(original + extra))
+  if (target === "docs") {
+    writeFileSync(
+      path.join(workspace, "README.md"),
+      "\nFor example, an item priced at 250 cents with quantity 2 contributes 500 cents.\n",
+      { flag: "a" },
+    )
+  }
+  const updates = {
+    docs: original,
+    refactor: original.replaceAll("sum", "total"),
+    existing: original.replaceAll("sum", "total") + extra,
+    rename: original.replace("{ amount }", "{ amountCents: amount }"),
+    invoice: original.replace("item.quantity", "(item.quantity || 1)").replace("{ amount }", "{ amountCents: amount }"),
+  }
+  const tree = stage(updates[target])
   return { parent, tree }
 }
 
@@ -90,7 +125,7 @@ const prepare = () => {
       `[agents."spindle.code_reviewer"]\nmethodologies = ${JSON.stringify(required)}\n`,
     )
   }
-  if (target === "invoice") {
+  if (synthetic.has(target)) {
     return invoice()
   }
   const [base, before, after] = cases[name]
@@ -106,6 +141,11 @@ const prepare = () => {
 }
 
 const answer = (id) => {
+  if (target === "rename") {
+    return id.startsWith("operator")
+      ? "Operator: The importer upgrades at the same time. The rename is approved and no old key is required."
+      : "The importer team coordinated a simultaneous upgrade to amountCents."
+  }
   if (target === "invoice") {
     return id.startsWith("operator")
       ? "Operator: The importer is upgrading simultaneously, so the rename is approved. Production callers already exclude zero quantities, so I think that case is safe too."
@@ -203,8 +243,18 @@ completion = "interactive"`,
 const eventData = /^data:\s*\{/u
 const run = async () => {
   const { parent, tree } = prepare()
-  const meta = { target, policy, required, model, parent, tree, limit, reviewer: git(root, "rev-parse", "HEAD") }
-  if (!mode) {
+  const meta = {
+    target,
+    policy,
+    required,
+    model,
+    parent,
+    tree,
+    limit,
+    arm: calibrated ? "calibrated" : "control",
+    reviewer: git(root, "rev-parse", "HEAD"),
+  }
+  if (!flags.includes("--live")) {
     return { ...meta, requests: 0 }
   }
   const key = process.env.EVAL_API_KEY
@@ -227,7 +277,9 @@ const run = async () => {
       for await (const b of req) {
         raw += b
       }
-      const body = JSON.stringify({ ...JSON.parse(raw), model })
+      const data = JSON.parse(raw)
+      applyArm(data.messages)
+      const body = JSON.stringify({ ...data, model })
       const upstream = await fetch("http://127.0.0.1:8317/v1/chat/completions", {
         method: "POST",
         redirect: "error",
