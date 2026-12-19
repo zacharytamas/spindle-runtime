@@ -15,6 +15,14 @@ const factorial = preview("--factorial")
 assert.equal(preview("--checkpoint").length, 20)
 assert.equal(preview("--holdout").length, 32)
 assert.equal(preview("--authors").length, 36)
+assert.equal(preview("--followup").length, 24)
+for (const [family, kinds] of [
+  ["arrays", ["free", "literal", "derived"]],
+  ["events", ["free", "fixed", "importable"]],
+]) {
+  const ids = kinds.map((kind) => preview(`${family}-${kind}`, "checkpoint", "--followup"))
+  assert.equal(new Set(ids.map((t) => `${t.parent}:${t.tree}`)).size, 1)
+}
 const free = preview("arrays-free", "checkpoint", "--holdout")
 const bound = preview("arrays-bound", "checkpoint", "--holdout")
 assert.equal(free.tree, bound.tree)

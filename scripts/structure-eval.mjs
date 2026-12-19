@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -188,7 +188,8 @@ const repairs = {
 }
 // Only these files enter the review. The two versions of each case differ solely in the host's facts.
 const checkpoint = process.argv.includes("--checkpoint")
-const authors = process.argv.includes("--authors")
+const followup = process.argv.includes("--followup")
+const authors = process.argv.includes("--authors") || followup
 const held = process.argv.includes("--holdout") || authors
 const factorial = process.argv.includes("--factorial") || checkpoint || held
 const pairs = {
@@ -240,8 +241,16 @@ const twins = Object.fromEntries(
 )
 const holdoutModule = pathToFileURL(path.join(import.meta.dirname, "holdout-cases.mjs")).href
 const { holdout, authorOnly } = await import(holdoutModule)
+const followupModule = pathToFileURL(path.join(import.meta.dirname, "followup-cases.mjs")).href
+const { followups } = await import(followupModule)
+const heldCases = () => {
+  if (followup) {
+    return followups
+  }
+  return authors ? { ...holdout, ...authorOnly } : holdout
+}
 const frozen = Object.fromEntries(
-  Object.entries(authors ? { ...holdout, ...authorOnly } : holdout).map(([name, c]) => [
+  Object.entries(heldCases()).map(([name, c]) => [
     name,
     [c.before, c.after, c.key ?? "", undefined, c.answers, c.brief],
   ]),
@@ -267,6 +276,7 @@ const prepare = (dir, before, after) => {
   git(dir, "init", "-q")
   for (const files of [before, after]) {
     for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
       writeFileSync(path.join(dir, name), text)
     }
     git(dir, "add", "-A")
@@ -328,6 +338,7 @@ const trial = async (target, arm, live) => {
         STRUCTURE_TOPIC: topic ?? "",
         STRUCTURE_ANSWERS: answers ? JSON.stringify(answers) : "",
         STRUCTURE_BRIEF: authors ? brief : "",
+        STRUCTURE_AUTHOR: followup ? "narrow" : "",
       },
       stdio: ["ignore", "pipe", "inherit"],
     })

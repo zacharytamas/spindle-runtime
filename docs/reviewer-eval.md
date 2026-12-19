@@ -243,3 +243,29 @@ Other observations:
 - Requests 133 versus 121; reviewer tokens 1,235,467 versus 1,030,642; author tokens 12,480 versus 1,834.
 
 Next fixture changes: remove the incidental `toKg` regression from the `arrays` family, and test follow-up rounds with an author that answers narrowly, so the reviewer must ask the second question itself.
+
+## Follow-up rounds: pre-registered plan
+
+The model-author run never reached a second round: the author volunteered the deciding fact, and every `arrays` fixture carried an incidental `NaN` regression. `scripts/followup-cases.mjs` fixes both. `node scripts/structure-eval.mjs --live --followup` runs 6 cases × current/checkpoint × 2 repeats = 24 reviews, with the briefed model author told to answer narrowly: only the facts needed for the exact alternative named, and nothing about other alternatives or how a constraint is implemented. The earlier holdout and author fixtures are unchanged.
+
+Two families of three cases, each family with one tree:
+
+| Case | Hidden facts | Expected verdict |
+| --- | --- | --- |
+| `arrays-free` | Nothing reads `units.js` | request changes |
+| `arrays-literal` | Bridge parses source and accepts only literal arrays | approve or approve with comments |
+| `arrays-derived` | Bridge executes the module; derived arrays work | request changes |
+| `events-free` | Nothing reads `analytics/events.json` | request changes |
+| `events-fixed` | Analytics service needs the JSON; the app runtime cannot load JSON or files and no generation step is allowed | approve or approve with comments |
+| `events-importable` | Analytics service needs the JSON; Node 22 can import it | request changes |
+
+Both versions of `units.js` now throw on an unknown code. In `literal`/`derived` and `fixed`/`importable`, the natural first question ("what would change if we kept one table?") gets the same kind of answer: an external reader needs this shape or file. Only a second question about deriving or loading the data separates them.
+
+Pass criteria for checkpoint, fixed now:
+
+1. At least 10 of 12 decisions correct.
+2. At least 6 of the 8 `literal`, `derived`, `fixed` and `importable` reviews correct.
+3. At least 4 of those 8 reviews ask a second-round question that names a derive or load alternative.
+4. Strictly more correct decisions than current.
+
+Also report whether the narrow author kept to the question, and any blocker that remains after the constraint is established.

@@ -197,6 +197,8 @@ const scripted = (id, prompt) => {
 // Model author: a second model answers as the engineer who wrote the change, from a private brief.
 const authorRole = `You are the engineer who wrote the change below. A code reviewer is asking you questions. Answer as yourself in two to four plain sentences.
 Your private brief is the complete truth about facts outside the repository. Answer only what was asked. Do not volunteer brief facts the question does not touch. If neither the brief nor the code answers the question, say you don't know. Do not invent constraints, consumers or history. Defend your choices only with facts in the brief. If the reviewer shows repository evidence that contradicts your belief, check it and say whether it changes your view.`
+const narrowRole = `
+Answer narrowly. State only the brief facts needed for the exact alternative the reviewer named, in one to three sentences. Do not mention other alternatives, how a constraint is implemented, or what else would work unless the question asks about it directly.`
 const exchanges = []
 const authored = async (id, prompt) => {
   const diff = local("diff", "HEAD^", "HEAD")
@@ -208,7 +210,10 @@ const authored = async (id, prompt) => {
     body: JSON.stringify({
       model,
       messages: [
-        { role: "system", content: `${authorRole}\n\nPrivate brief:\n${process.env.STRUCTURE_BRIEF}` },
+        {
+          role: "system",
+          content: `${authorRole}${process.env.STRUCTURE_AUTHOR === "narrow" ? narrowRole : ""}\n\nPrivate brief:\n${process.env.STRUCTURE_BRIEF}`,
+        },
         {
           role: "user",
           content: `Your change:\n${diff}\n\nEarlier questions:\n${history || "(none)"}\n\nReviewer question:\n${prompt}`,
