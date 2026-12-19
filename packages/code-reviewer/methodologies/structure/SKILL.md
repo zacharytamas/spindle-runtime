@@ -26,5 +26,5 @@ Review the change as the next engineer who has to modify it. Look for arrangemen
 
 - A structural finding proposes the simpler shape concretely, not a vague suggestion to refactor.
 - Name the cost: what becomes harder to change, test or read.
-- Severity is usually medium or low unless the structure will cause defects.
+- Severity is usually medium or low unless the structure will cause defects. Severity does not decide whether the change can merge: a material structural problem with a concrete simpler alternative blocks even at low or medium severity. Follow the reviewer's structural decision rules.
 - Never report taste.

@@ -12,6 +12,8 @@ The agent that wrote a change knows why it made each decision. That knowledge ma
 2. **Interview.** It sends the host agent the questions it could not settle from the code. A question for the host is about the implementation. A question for the operator is a product or priority call, which the host relays to you.
 3. **Reconciliation.** It resolves each preliminary finding. It keeps, revises or withdraws each one, and records whether evidence in the code or a claim from the host or operator decided it.
 
+Design problems get the same treatment. Duplicating a shared rule, adding indirection nothing needs or keeping state in several places that must stay in step blocks a merge when a concrete simpler alternative exists, even when the problem is not severe. Before blocking on one, the reviewer asks the host what, if anything, would change if the code used that alternative, without suggesting reasons. A specific constraint outside the repository justifies the design. Preference or speculative future use does not. The reviewer skips the question when the repository already settles it or questions are disabled. [docs/reviewer-eval.md](../../docs/reviewer-eval.md) records the experiments behind this rule.
+
 The tools enforce this order. The reviewer cannot ask a question before its assessment is recorded, cannot change that record afterwards, and cannot finish while a preliminary finding is unresolved. When it cannot finish, it can end the review with `stop_review` and return what it has as preliminary.
 
 The tools also check each resolution against the record.

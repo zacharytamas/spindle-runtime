@@ -55,6 +55,11 @@ const applyArm = (messages) => {
   if (calibrated) {
     system.content = system.content.replace(originalVerdict, replacement)
   }
+  // The shipped prompt adopted the checkpoint rules. Adding an arm on top would duplicate them, so
+  // reproduce earlier arms from a commit before that change.
+  if (structureArm && structureArm !== "current" && system.content.includes("## Structural decisions")) {
+    throw new Error("Structural arms need a reviewer from before the shipped structural decisions")
+  }
   if (structureArm === "decision" || structureArm === "both" || structureArm === "checkpoint") {
     system.content += decision
   }
