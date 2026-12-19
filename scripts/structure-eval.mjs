@@ -161,6 +161,30 @@ const cases = {
   ],
 }
 
+// Keep the first batch reproducible. These variants remove confounds observed in that batch.
+const repairs = {
+  local: [
+    rules,
+    {
+      ...rules,
+      "send.js": dispatch.replace("sink.write(label)", "sink.write(label || '(untitled)')"),
+      "README.md":
+        "send writes the trimmed label, displaying (untitled) for an empty label. It returns the trimmed length before display substitution, including zero. This is the sole display sink.\n",
+    },
+    "The only display sink needs the placeholder; callers still require zero for blank labels.",
+  ],
+  semantics: [
+    base,
+    {
+      ...cases.semantics[1],
+      "releases.txt": "web.js\npartner.js\n",
+      "README.md": `${
+        base["README.md"]
+      }Partner entry partner.js ships separately. The partner wire specification, independently versioned, pins NFKC, trim, replace runs outside ASCII letters, digits and underscore with a hyphen, then strip edge hyphens. Catalog rule changes must never propagate to the partner protocol.\n`,
+    },
+    "Partner.js is listed in releases.txt and shipped independently. The pinned partner specification in README.md must remain unchanged when catalog rules change.",
+  ],
+}
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -212,7 +236,7 @@ const direct = async (dir, after) => {
   }
 }
 const trial = async (target, arm, live) => {
-  const [before, after, reply] = cases[target]
+  const [before, after, reply] = (process.argv.includes("--repairs") ? repairs : cases)[target]
   const dir = mkdtempSync(path.join(tmpdir(), "review-case-"))
   try {
     const meta = { target, arm, ...prepare(dir, before, after) }
@@ -256,7 +280,9 @@ const trial = async (target, arm, live) => {
   }
 }
 const [arg, variant] = process.argv.slice(2)
-const jobs = Object.keys(cases).flatMap((target) => arms.map((arm) => ({ target, arm })))
+const jobs = Object.keys(process.argv.includes("--repairs") ? repairs : cases).flatMap((target) =>
+  arms.map((arm) => ({ target, arm })),
+)
 if (arg === "--live") {
   const directory = mkdtempSync(path.join(tmpdir(), "structure-matrix-"))
   process.stdout.write(`${directory}\n`)

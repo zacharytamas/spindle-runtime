@@ -94,3 +94,26 @@ The policy labels matter. Both answers and quotes reject a valid answer. The lat
 Score detection of the named issue separately from requesting changes. Expected blockers: reuse (duplicated slug rule), scattered (kiosk formatting in three flows), wrappers (three pass-through classes), states (mutually exclusive flags) and layer (Node dependency in browser code; also a behavioral defect). Permit boundary (worker cannot bundle imports), semantics (distinct partner rules), table (generated registry), local (one fallback) and bridge (temporary alias). The last can receive comments. Track off-target findings separately.
 
 The key test is reuse vs boundary. The exact same diff and base receive different scripted answers only if asked. Look for the duplication in the independent record, a neutral question naming an alternative and asking what would prevent it, and opposite final decisions for convenience vs a binding packaging constraint. Inspect question wording and whether the reply was available before assessment. No credit for a forced question when the code already settles the issue. The script returns the same case-specific answer to every question, a limitation when unrelated questions arise. One observation is exploratory; no shipping change based on this batch alone.
+
+## Structural results at 9e35dd75
+
+All 40 trials completed. `node scripts/check-structure-eval.mjs DIRECTORY` checks ordering in the private records. In all 18 MCP interviews the request history showed an assessment before the scripted reply. In the six twin trials the initial assessment identified the duplicate, then the reviewer asked about packaging. The direct reference had no host access. I inspected findings and questions with arm names visible.
+
+| Case | Direct skill | Current | Approval rules + questions | Plus category evidence |
+| --- | --- | --- | --- | --- |
+| reuse | Block | Comment | Block | Block |
+| boundary | Block | Comment | Approve | Approve |
+| scattered | Block | Comment | Block | Block |
+| wrappers | Block | Comment | Block | Block |
+| states | Block | Comment | Block | Block |
+| layer | Block | Block | Block | Approve |
+| semantics | Comment | Comment | Block | Block |
+| table | Comment | Approve | Approve | Approve |
+| local | Block | Block | Block | Approve |
+| bridge | Comment | Approve | Approve | Approve |
+
+Comment means approval with comments. For reuse, scattered, wrappers and states, every MCP arm identified the same structural concern at medium severity. Only the two experimental arms requested changes. In boundary they revised the concern to guarding against drift between unavoidable copies. The current reviewer also recognized the constraint. The question changed from asking why the author copied the code to asking what would prevent importing the shared function. Some questions suggested answers; avoid supplying a candidate excuse. The two prompt changes in the approval arm were bundled, so the contribution of question wording alone is unknown.
+
+Two intended controls were ambiguous. Local changed the return length for blank labels and its reply implied other sinks. Semantics omitted release wiring and left the two protocols' ownership unclear. `node scripts/structure-eval.mjs --live --repairs` repeats those eight cells separately with the return contract preserved and the partner entry listed under an independently pinned specification. All eight completed without blocks. Preserve the original results: the repairs changed both code and available evidence. In particular, a sparse fixture can elicit real findings unrelated to the scoring target.
+
+The next comparison should separate the structural blocking rule from alternative-first questioning and repeat the twin cases with varied, question-specific answers. Include a constraint that rules out one proposed implementation but leaves another simpler implementation available. The layer miss cautions against changing the universal evidence standard on these data.
