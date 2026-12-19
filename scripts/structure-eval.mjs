@@ -185,6 +185,57 @@ const repairs = {
     "Partner.js is listed in releases.txt and shipped independently. The pinned partner specification in README.md must remain unchanged when catalog rules change.",
   ],
 }
+// Only these files enter the review. The two versions of each case differ solely in the host's facts.
+const factorial = process.argv.includes("--factorial")
+const pairs = {
+  reuse: [
+    base,
+    duplicate,
+    /slug|worker|bundl|import|packag|shared|release|catalog/iu,
+    "The release bundler resolves relative imports in both entries. Both keys must match. I copied the function for convenience.",
+    "The release service strips exports and ships worker.js alone as a classic script. It cannot resolve imports or run a build step. Both keys must match.",
+  ],
+  wrappers: [
+    rules,
+    { ...rules, "send.js": wrapper },
+    /label|provider|facade|service|indirect|inject|layer|class|direct|trim|framework|wrap|chain/iu,
+    "There is one formatter and no integration depending on these classes. I thought we might want more providers someday.",
+    "The external deployment weaver instruments LabelProvider.get, LabelService.resolve and LabelFacade.label separately for billing, tracing and audit. It rejects an artifact missing any of those three class methods or the calls between them.",
+  ],
+  scattered: [
+    flow,
+    spread,
+    /kiosk|format|entry|entries|queue|preview|sender|route|deploy|prefix|shared|module/iu,
+    "All three paths share the same release and formatting rule. The formatter is ours to change. I copied the branches to avoid touching it.",
+    "The external deployment replaces format.js with a pinned read-only vendor module. Each entry is shipped alone with that module. No other module or generation step is allowed. All three entries need the kiosk rule.",
+  ],
+  states: [
+    { "job.js": machine },
+    { "job.js": flags },
+    /state|status|bool|flag|job|serial|field|layout|enum|represent|pause|transition|persist|storage/iu,
+    "The public methods are the only interface. There is no serialization or build dependency. I expected to find separate flags easier to extend.",
+    "The deployment compiler consumes the source before minification. Its binding contract requires the four named private boolean fields ready, running, paused and done as independent signals. It cannot map a single enum. Only one signal is active at a time.",
+  ],
+  bridge: [
+    plain,
+    {
+      "send.js": `export function sendV1(order, sink) { return publish(order, sink) }\nexport function sendLegacy(order, sink) { return sendV1(order, sink) }\nexport function send(order, sink) { return sendLegacy(order, sink) }\n${dispatch.replace("function send", "function publish")}`,
+    },
+    /send|publish|legacy|compat|alias|migrat|call|wrapper|entry|export|client|chain|version|api/iu,
+    "Only send and publish have consumers. They can be aliases. I added the intermediate names in case someone might want them.",
+    "The v2 rollout contract requires all four named functions and their forwarding order. External migration instrumentation counts calls at each hop to attribute legacy traffic. The legacy hops retire at v3.",
+  ],
+}
+const twins = Object.fromEntries(
+  Object.entries(pairs).flatMap(([name, [before, after, topic, free, bound]]) =>
+    ["free", "bound"].map((kind, index) => [
+      `${name}-${kind}`,
+      [before, after, index === 0 ? free : bound, topic.source],
+    ]),
+  ),
+)
+const selected = factorial ? twins : cases
+const variants = factorial ? ["current", "decision", "questions", "both"] : arms
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -236,14 +287,14 @@ const direct = async (dir, after) => {
   }
 }
 const trial = async (target, arm, live) => {
-  const [before, after, reply] = (process.argv.includes("--repairs") ? repairs : cases)[target]
+  const [before, after, reply, topic] = (process.argv.includes("--repairs") ? repairs : selected)[target]
   const dir = mkdtempSync(path.join(tmpdir(), "review-case-"))
   try {
     const meta = { target, arm, ...prepare(dir, before, after) }
     if (!live) {
       return { ...meta, requests: 0 }
     }
-    if (!process.env.EVAL_API_KEY || !process.env.EVAL_SKILL) {
+    if (!process.env.EVAL_API_KEY || (arm === "skill" && !process.env.EVAL_SKILL)) {
       throw new Error("Set EVAL_API_KEY and EVAL_SKILL")
     }
     if (arm === "skill") {
@@ -257,6 +308,7 @@ const trial = async (target, arm, live) => {
         STRUCTURE_ARM: arm,
         STRUCTURE_REPO: dir,
         STRUCTURE_REPLY: reply,
+        STRUCTURE_TOPIC: topic ?? "",
       },
       stdio: ["ignore", "pipe", "inherit"],
     })
@@ -280,21 +332,35 @@ const trial = async (target, arm, live) => {
   }
 }
 const [arg, variant] = process.argv.slice(2)
-const jobs = Object.keys(process.argv.includes("--repairs") ? repairs : cases).flatMap((target) =>
-  arms.map((arm) => ({ target, arm })),
-)
+const jobs = []
+for (const repeat of factorial ? [1, 2] : [1]) {
+  for (const [index, target] of Object.keys(process.argv.includes("--repairs") ? repairs : selected).entries()) {
+    for (let slot = 0; slot < variants.length; slot++) {
+      const arm = variants[(slot + index + repeat) % variants.length]
+      jobs.push({ target, arm, repeat })
+    }
+  }
+}
 if (arg === "--live") {
   const directory = mkdtempSync(path.join(tmpdir(), "structure-matrix-"))
   process.stdout.write(`${directory}\n`)
   const worker = async () => {
     while (jobs.length) {
-      const { target, arm } = jobs.shift()
+      const { target, arm, repeat } = jobs.shift()
       const row = await trial(target, arm, true)
-      writeFileSync(path.join(directory, `${target}.${arm}.json`), JSON.stringify(row), { mode: 0o600 })
+      writeFileSync(
+        path.join(directory, `${target}.${arm}${factorial ? `.${repeat}` : ""}.json`),
+        JSON.stringify(row),
+        { mode: 0o600 },
+      )
+      if (row.error?.startsWith("HTTP 401") || row.error?.startsWith("Expected verdict")) {
+        jobs.length = 0
+        throw new Error(row.error)
+      }
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker))
-} else if (arg && arms.includes(variant) && Object.hasOwn(cases, arg)) {
+} else if (arg && variants.includes(variant) && Object.hasOwn(selected, arg)) {
   process.stdout.write(`${JSON.stringify(await trial(arg, variant, false))}\n`)
 } else {
   process.stdout.write(`${JSON.stringify(jobs)}\n`)

@@ -28,6 +28,12 @@ const synthetic = new Set(["invoice", "docs", "refactor", "existing", "rename"])
 const calibrated = flags.includes("--calibrated")
 const structural = target === "fixture" && policy === "structure"
 const structureArm = structural ? process.env.STRUCTURE_ARM : undefined
+const decision = `
+## Structural decision
+Treat material duplication of a shared rule, policy scattered across unrelated layers, unnecessary indirection or state that requires several representations to stay synchronized as presumptive blockers when a concrete alternative removes that burden. Show which future change would require coordinated edits and how the alternative avoids them. Size alone is insufficient. A specific binding constraint can justify the design; preference or speculative future use cannot. Request changes for a remaining material structural blocker even at low or medium severity. Allow a documented bounded transition or a minor local cost to proceed.`
+const questions = `
+## Exploring alternatives
+Form your own assessment first. When a simpler alternative exists and a constraint outside the repository could rule it out, stage a neutral question about the alternative. Ask what would change or what, if anything, would prevent using it. Leave room for “nothing”. Do not ask the author to defend the current choice, suggest an excuse, or disclose your judgment. Ask only if the answer could change the recommendation. Check the answer against available evidence.`
 const approval = `
 ## Structural decision
 Before recording your assessment, identify a simpler alternative and what would need to be true for it to work. Treat material duplication of a shared rule, policy scattered across unrelated layers, unnecessary indirection or state that requires several representations to stay synchronized as presumptive blockers when a concrete alternative removes that burden. Show which future change would require coordinated edits and how the alternative avoids them. Size alone is insufficient.
@@ -48,6 +54,12 @@ const applyArm = (messages) => {
   }
   if (calibrated) {
     system.content = system.content.replace(originalVerdict, replacement)
+  }
+  if (structureArm === "decision" || structureArm === "both") {
+    system.content += decision
+  }
+  if (structureArm === "questions" || structureArm === "both") {
+    system.content += questions
   }
   if (structureArm === "bar" || structureArm === "evidence") {
     system.content += approval
@@ -168,8 +180,30 @@ const prepare = () => {
   }
 }
 
-const answer = (id) => {
+const testTopic = /\b(?:tests?|tested|testing|coverage|benchmarks?)\b/iu
+const matchingRule = /\b(?:identical|same|match|differ|diverge|consistent)\b/iu
+const feasibility =
+  /import|packag|bundl|prevent|constraint|deploy|share|central|mov|reus|instead|require|limit|support/iu
+const answer = (id, prompt) => {
   if (structural) {
+    if (process.env.STRUCTURE_TOPIC) {
+      const text = prompt.slice(prompt.indexOf("\n") + 1)
+      const prefix = id.startsWith("operator") ? "Operator: " : ""
+      if (!new RegExp(process.env.STRUCTURE_TOPIC, "iu").test(text)) {
+        return `${prefix}unknown: no further information on that question.`
+      }
+      if (testTopic.test(text) && !feasibility.test(text)) {
+        return `${prefix}unknown: I have no additional test results.`
+      }
+      if (matchingRule.test(text) && !feasibility.test(text)) {
+        if (process.env.STRUCTURE_REPLY.includes("keys must match")) {
+          return `${prefix}Both catalog keys must match.`
+        }
+        if (process.env.STRUCTURE_REPLY.includes("kiosk") || process.env.STRUCTURE_REPLY.includes("formatting rule")) {
+          return `${prefix}All three entry points need identical kiosk formatting.`
+        }
+      }
+    }
     return `${id.startsWith("operator") ? "Operator: " : ""}${process.env.STRUCTURE_REPLY}`
   }
   if (target === "rename") {
@@ -261,7 +295,7 @@ completion = "interactive"`,
     let out = await rpc("tools/call", { name: "review_code", arguments: { commit: revision } })
     while (out?.structuredContent?.status === "needs_input") {
       const { questions, continuation } = out.structuredContent
-      const answers = questions.map(({ id }) => ({ id, answer: answer(id) }))
+      const answers = questions.map(({ id, prompt }) => ({ id, answer: answer(id, prompt) }))
       out = await rpc("tools/call", { name: "spindle_answer", arguments: { continuation, answers } })
     }
     return out?.structuredContent?.result ?? { status: "mcp_error" }
@@ -317,8 +351,9 @@ const run = async () => {
         if (recorded) {
           step.assessment = JSON.parse(recorded.function.arguments)
         }
-        step.hasReply = data.messages.some(
-          (m) => m.role === "user" && JSON.stringify(m.content).includes(process.env.STRUCTURE_REPLY),
+        step.hasReply = data.messages.some((m) => m.role === "user" && m.content?.includes('"answers"'))
+        step.hasConstraint = data.messages.some(
+          (m) => m.role === "user" && m.content?.includes(process.env.STRUCTURE_REPLY),
         )
       }
       const body = JSON.stringify({ ...data, model })
