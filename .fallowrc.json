@@ -13,9 +13,11 @@
     "packages/runtime/test/execution/stream-exit-peer.ts",
     "packages/runtime/test/store/sealed-peer.ts",
     "packages/conformance/fixtures/generate-large.mjs",
-    "scripts/seed-ledger.mjs"
+    "scripts/seed-ledger.mjs",
+    "scripts/{blind-reviewer-results,check-reviewer-eval,check-structure-eval,reviewer-eval,reviewer-matrix,structure-eval}.mjs"
   ],
   "dynamicallyLoaded": [
+    "scripts/{followup,holdout}-cases.mjs",
     "packages/code-reviewer/agents/**/*.ts",
     "packages/conformance/fixtures/*/**/*.{ts,mts,js,mjs}",
     "packages/web/src/examples/*/**/*.{ts,mts,js,mjs}"
