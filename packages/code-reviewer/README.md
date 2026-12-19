@@ -38,7 +38,7 @@ The snapshot honors your ignore rules (`.gitignore`, `.git/info/exclude` and you
 
 Pass at most one of `changes`, `commit` and `base`. A branch review is refused when the base names no commit, when it shares no history with `HEAD`, or when `HEAD` has no commit yet. In a shallow clone that lacks the history back to the fork, it asks you to fetch more. The reviewer never fetches, so `origin/main` is as fresh as your last fetch.
 
-The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command that reads the change runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. For each snapshot, the reviewer reads the few repository, user and system settings that change what `git add -A` records, and passes them to Git explicitly. Reading them runs nothing. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made. A snapshot is removed once a complete or incomplete result is delivered, kept while the reviewer can still retry a refused call, and an abandoned snapshot older than a week is removed when a later snapshot starts.
+The reviewer reads files through Git, so it works on any language. It does not change the project. Every Git command that reads the change runs in a private Git directory that reads the repository's objects but no repository, user or system Git setting. The reviewer therefore runs no hook, filter, fsmonitor, textconv, external diff, pager or signature program, ignores replace refs, and never fetches a missing object in a partial clone. For each snapshot, the reviewer reads the few repository, user and system settings that change what `git add -A` records, and passes them to Git explicitly. Reading them runs nothing. Its private directories live under the system temporary directory, in a folder only your user can open. Each tool call removes the directories it made. A snapshot is removed once a complete or incomplete result is delivered, and kept while the reviewer can still retry a refused call. When a later snapshot starts, the reviewer removes abandoned snapshots older than a week.
 
 Each tool call gives Git 120 seconds in total, shared by every Git command it runs. A command that runs past that limit or prints more than 64 MiB is stopped. Outside Windows, every process it started is stopped too. The tool then returns an error that names the command. A very large repository, a slow network file system, or a FIFO in the work tree can stall Git. Retry once the file system responds, or review a commit instead. A cancelled review starts no further Git command. A command already running still finishes or reaches the limit.
 
@@ -81,7 +81,7 @@ You need Git 2.31 or later, Node 22.19.0 or later, pnpm 12 and an OpenAI-compati
 
    The shell function lasts for this shell only. To skip the build, define it as `node --conditions=spindle-source "$spindle_root/packages/runtime/src/cli/main.ts" "$@"` instead. To install a global `spindle` command, see [Run an agent without a model key](../../README.md#run-an-agent-without-a-model-key).
 
-2. Register the reviewer and route its model. Add this registration to your [operator file](../../README.md#configure-provider-connections). Spindle uses the absolute file that `SPINDLE_CONFIG` names, then `$XDG_CONFIG_HOME/spindle/config.toml` when `XDG_CONFIG_HOME` is absolute, then `~/.config/spindle/config.toml`. Make sure your shell and your coding agent use the same file. Replace the paths and the URL.
+2. Register the reviewer and route its model. Create or edit your [operator file](../../README.md#configure-provider-connections) and add this registration. Spindle uses the file at the absolute path that `SPINDLE_CONFIG` names, then `$XDG_CONFIG_HOME/spindle/config.toml` when `XDG_CONFIG_HOME` is absolute, then `~/.config/spindle/config.toml`. Make sure your shell and your coding agent use the same file. Replace the path and the URL.
 
    ```toml
    [providers.work]
@@ -102,14 +102,14 @@ You need Git 2.31 or later, Node 22.19.0 or later, pnpm 12 and an OpenAI-compati
    completion = "interactive"
    ```
 
-   The reviewer's model definition asks for `claude-opus-5-5` through Spindle's `openaiCompatible` provider. The route sends that request to your connection and keeps the model ID, so the endpoint must accept `claude-opus-5-5` over the OpenAI chat completions protocol. The connection `type` must be `openai-compatible`. Spindle rejects an `anthropic` connection for this route. `config_id` is required, because Spindle uses it to tell the reviewer which repository to review and which `agents.toml` table to read. See [Configure provider connections](../../README.md#configure-provider-connections) and [Register agent tools](../../README.md#register-agent-tools) for every field.
+   The reviewer's model definition asks for `claude-opus-5-5` through Spindle's `openaiCompatible` provider. The route sends that request to your connection and keeps the model ID, so the endpoint must accept `claude-opus-5-5` over the OpenAI chat completions protocol. The connection `type` must be `openai-compatible`. Spindle rejects an `anthropic` connection for this route. `config_id` is required, because Spindle uses it to tell the reviewer which repository to review and which table to read from an optional [`agents.toml`](#repository-settings) file. See [Configure provider connections](../../README.md#configure-provider-connections) and [Register agent tools](../../README.md#register-agent-tools) for every field.
 
 3. Export `WORK_LLM_API_KEY` with your provider key in the shell that starts your coding agent. Keep the key out of configuration files. Then check the registration. None of these commands calls the model.
 
    ```sh
    spindle tools list
    spindle tools describe review_code --json
-   spindle validate /path/to/spindle-runtime/packages/code-reviewer --routes
+   spindle validate "$spindle_root/packages/code-reviewer" --routes
    ```
 
    `tools list` prints `review_code`. `tools describe` prints an input schema with the optional fields `changes`, `commit` and `base`. `validate --routes` prints one `routed` row for `code_reviewer` through the `work` connection. Continue when its `CREDENTIALS` column says `configured`. It says `missing` when `WORK_LLM_API_KEY` is not set in that shell. This check does not contact the endpoint.
@@ -166,7 +166,7 @@ You need Git 2.31 or later, Node 22.19.0 or later, pnpm 12 and an OpenAI-compati
    }
    ```
 
-   To run from source, replace the compiled `main.js` argument with the two arguments `--conditions=spindle-source` and `/path/to/spindle-runtime/packages/runtime/src/cli/main.ts`. If you use a separate operator file, add `SPINDLE_CONFIG` with its absolute path to the server's environment. In the client you just started, run `/mcp`. Check that the `spindle` server is connected and offers `review_code` and `spindle_answer`, next to any other tools you registered.
+   To run from source, replace the compiled `main.js` argument with the two arguments `--conditions=spindle-source` and `/path/to/spindle-runtime/packages/runtime/src/cli/main.ts`. If you use a separate operator file, add `SPINDLE_CONFIG` with its absolute path to the server's environment. Start your coding agent from the repository and run `/mcp`. Check that the `spindle` server is connected and offers `review_code` and `spindle_answer`, next to any other tools you registered.
 
 6. Ask for your first review. In the repository, make a change and say "Have my reviewer look at these changes." The agent calls `review_code` with `{}`. A review of a large change can take several minutes, and it may come back with questions first. [Use it from your coding agent](#use-it-from-your-coding-agent) explains what happens next.
 
@@ -184,15 +184,15 @@ Your coding agent calls `review_code` with the target and nothing else. You don'
 | A commit you already made | `{"commit":"HEAD"}`, or a hash, branch or tag | "Ask my reviewer to review the last commit." |
 | A whole branch before you open a pull request, plus uncommitted work | `{"base":"origin/main"}` | "Ask my reviewer to review this branch against origin/main." |
 
-The default falls back to `HEAD` only when the working tree matches it and no file is withheld or needs a Git filter. Pass `changes` when you want the uncommitted work even if it is empty. Fetch before a branch review, because the reviewer never fetches and `origin/main` is only as fresh as your last fetch. Pass at most one field. [What it reviews](#what-it-reviews) gives the exact comparison for each target.
+The default falls back to `HEAD` only when `HEAD` has a commit, what `git add -A` would record matches `HEAD`, and no file is withheld or needs a Git filter. Pass `{"changes":"uncommitted"}` when you want the uncommitted work even if it is empty. Fetch before a branch review, because the reviewer never fetches and `origin/main` is only as fresh as your last fetch. Pass at most one field. [What it reviews](#what-it-reviews) gives the exact comparison for each target.
 
 ### Keep the first pass blind
 
-The reviewer forms its own view before it hears from the agent that wrote the change. The input has no field for a summary or a justification, and Spindle rejects unknown fields. The tool description tells the agent to pass only the target. Don't ask your agent to explain the change to the reviewer. Save context about intent for the reviewer's questions. `record_assessment` saves the reviewer's findings before it can ask anything, and nothing can change that record afterwards.
+The reviewer forms its own view before it hears from the agent that wrote the change. The input has no field for a summary or a justification, and Spindle rejects unknown fields. The tool description tells the agent to pass only the target. Don't ask your agent to explain the change to the reviewer. Save context about intent for the reviewer's questions. The reviewer must save its findings with its `record_assessment` tool before it can ask anything, and nothing can change that record afterwards.
 
 ### Answer the reviewer's questions
 
-When the reviewer needs something the code cannot tell it, the call returns `status: "needs_input"` with a `continuation` and up to five questions. Your agent calls `spindle_answer` with that `continuation` and one nonblank answer for each question ID. A reply can bring another round, up to the repository's `max_rounds`. The final reply has `status: "completed"` and the review in `result`.
+When the reviewer needs something the code cannot tell it, the call returns `status: "needs_input"` with a `continuation` and up to five questions. Your agent calls `spindle_answer` with that `continuation` and one nonblank answer for each question ID. A reply can bring another round, up to the repository's [`max_rounds`](#repository-settings), which defaults to 2. The final reply has `status: "completed"` and the review in `result`.
 
 Each question starts with a bracketed label that names who should answer.
 
@@ -201,7 +201,7 @@ Each question starts with a bracketed label that names who should answer.
 
 `spindle_answer` refuses a blank answer. An answer of `unknown` or `unavailable` settles nothing. An answer can never withdraw a defect. If you accept a defect's risk, the finding stays and your answer is recorded with it.
 
-Files you edit while you answer do not change what is reviewed, because the target was fixed when the review started. For uncommitted and branch reviews, those edits appear in `reviewed.changedSince`.
+Files you edit while you answer do not change what is reviewed, because the target was fixed when the review started. For uncommitted and branch reviews, those edits appear in `reviewed.changedSince`. For a staged review, only changes you stage appear there.
 
 If a `spindle_answer` reply is lost or returns `in_progress`, retry with the same continuation and answers. [Retrying an answer](../../docs/design/workspace-settings.md#retrying-an-answer) explains each retry code. A lost initial `review_code` reply cannot be recovered, and calling `review_code` again starts a new review. Each question expires after the `--session-ttl` interval.
 
@@ -237,7 +237,7 @@ Spindle returns the review in `result` of a `status: "completed"` reply. Check `
 | --- | --- |
 | `approve` | Only low findings stand, or none, and every readable file was read in full. |
 | `approve_with_comments` | Medium or lower findings stand, and every readable file was read in full. Read the findings before you merge. |
-| `request_changes` | At least one finding should change. Fix it and start a new review, or record why you accept the risk. |
+| `request_changes` | At least one finding calls for a change. Fix it and start a new review, or record why you accept the risk. |
 | `inconclusive` | The reviewer could not decide. It is not an approval. Read `summary` and `uncertainties`. |
 
 Findings are sorted from `critical` to `low`. Each has a location, a concrete claim and the evidence for it. Check the claim at that location before you act on it. `uncertainties` lists what the reviewer could not verify, whatever the verdict.
@@ -245,9 +245,9 @@ Findings are sorted from `critical` to `low`. Each has a location, a concrete cl
 Then check coverage.
 
 - Compare `reviewed.coverage.inspected` with `readable`. An approval requires every readable diff to be read in full before the independent assessment.
-- `reviewed.coverage.partial` lists diffs read only in part. Those files also appear in `reviewed.skipped`, which gives a reason for each coverage gap and lists files that a Git filter such as Git LFS would rewrite.
-- `reviewed.coverage.unsupported` lists binary changes, and `reviewed.withheld` lists files with credential-like names. The reviewer read neither, and an approval can still leave them out. Check them yourself.
-- `changedSince` lists files that differ in your checkout from what was reviewed. Those edits were not reviewed, so start a new review to cover them. A staged review compares only the staged changes. A commit review always reports an empty list without looking at the checkout. `null` means the reviewer could not compare, for example because the checkout is gone. Treat `null` as unknown, not as unchanged.
+- `reviewed.coverage.partial` lists diffs read only in part. Once the reviewer has recorded its assessment, those files also appear in `reviewed.skipped`, which gives a reason for each coverage gap and lists files that a Git filter such as Git LFS would rewrite.
+- `reviewed.coverage.unsupported` lists binary changes, and `reviewed.withheld` lists files with credential-like names. The reviewer read neither, and it can still approve without reading them. Check them yourself.
+- `reviewed.changedSince` lists files that differ in your checkout from what was reviewed. Those edits were not reviewed, so start a new review to cover them. A staged review compares only the staged changes. A commit review always reports an empty list without looking at the checkout. `null` means the reviewer could not compare, for example because the checkout is gone. Treat `null` as unknown, not as unchanged.
 
 For an incomplete review, fix what `reason` names and start a new review. If `truncated` is present, some text or items were cut to fit the result size, not withdrawn. [Incomplete results](#incomplete-results) lists every field.
 
@@ -350,15 +350,15 @@ Over MCP, Spindle reports a failure as a short code and message without provider
 | Symptom | Fix |
 | --- | --- |
 | The client shows the server as failed, and running the same command in a terminal prints `Interactive tools need --sessions-dir with an absolute path to a private directory.` | Pass `--sessions-dir` and `--session-ttl` in `args`. |
-| `the encryption key cannot be used: a file database needs SPINDLE_ENCRYPTION_KEY or SPINDLE_ENCRYPTION_KEY_FILE` | Set the key file in the server's `env`. A variable exported in your shell does not reach a Codex server unless `env_vars` names it. |
+| `the encryption key cannot be used: a file database needs SPINDLE_ENCRYPTION_KEY or SPINDLE_ENCRYPTION_KEY_FILE` | Set `SPINDLE_ENCRYPTION_KEY_FILE` in the server's `env`. A variable exported in your shell does not reach a Codex server unless `env_vars` names it. |
 | `--sessions-dir must be a private directory owned by this user. Use mode 0700 and avoid symbolic links.` | Run `chmod 700` on the directory, and give its real path rather than a symlink. |
 | `tools.review_code: project must be an absolute path` | Write the full path in `project`, without `~`. |
 | `routes[0]: providers.work does not speak the openai_compatible protocol` | Set `type = "openai-compatible"` on the connection. |
 | A Codex call fails after about 60 seconds | Raise `tool_timeout_sec` above the `--timeout` value. |
-| `failed: The invocation failed.` | Run `spindle validate /path/to/spindle-runtime/packages/code-reviewer --routes` and confirm the `CREDENTIALS` column. Make sure the key variable reaches the server, and that the endpoint accepts `claude-opus-5-5`. |
-| `invalid_config: Cannot load the registered agent or its settings.` | Check `agents.toml` against [Repository settings](#repository-settings). An unknown key or an out-of-range value refuses every review. |
+| `failed: The invocation failed.` | Run `spindle validate /path/to/spindle-runtime/packages/code-reviewer --routes` and confirm that the `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. Make sure the key variable reaches the server, and that the endpoint accepts `claude-opus-5-5`. |
+| `invalid_config: Cannot load the registered agent or its settings.` | Run `spindle tools describe review_code --json` to confirm that the project loads. Then check `agents.toml` against [Repository settings](#repository-settings). Malformed TOML, an unknown key or an out-of-range value refuses every review. |
 | `No workspace was bound to this review. The host must supply the repository path.` | Add `config_id = "spindle.code_reviewer"` to the registration and restart the server. |
-| `fatal: not a git repository` | Point `--workspace` at the repository root. |
+| `fatal: not a git repository` | Point `--workspace` at the repository root and restart the server. |
 | `This tool needs an interactive conversation. Use spindle mcp.` | `spindle invoke` cannot answer questions. Use the reviewer through an MCP client. |
 | `Cannot find the merge base`, or `shares no history with HEAD` | Fetch more history in a shallow clone, or name a base on the same history. |
 | `A branch review needs a commit at HEAD, and HEAD has no commit yet.` | Omit `base` to review the uncommitted work. |
