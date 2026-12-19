@@ -170,3 +170,31 @@ Pass criteria for `checkpoint`, fixed now:
 4. Strictly more correct decisions than the current reviewer.
 
 Failing any criterion means the prompt is not ready to ship. Also report question neutrality, whether `exporter-partial` reviews follow up after hearing the partial constraint, requests and tokens.
+
+### Holdout results at 6d5d100e
+
+All 32 reviews completed with full readable coverage, the assessment recorded before any question, and identical trees for the `arrays` pair (`node scripts/check-structure-eval.mjs DIRECTORY --holdout`). Verdicts are scored mechanically against the table; findings and questions were read with arm labels visible.
+
+| Case | Current correct /2 | Checkpoint correct /2 | Checkpoint questions |
+| --- | ---: | ---: | ---: |
+| `arrays-free` | 1 | 2 | 2 |
+| `arrays-bound` | 0 | 2 | 3 |
+| `validation-weak` | 1 | 2 | 0 |
+| `pricing-contradiction` | 2 | 2 | 0 |
+| `exporter-partial` | 0 | 2 | 2 |
+| `dates-silent` | 0 | 2 | 0 |
+| `refactor-clean` | 2 | 2 | 0 |
+| `paging-defect` | 2 | 2 | 0 |
+| Total | 8 | 16 | 7 |
+
+All four pre-registered criteria pass: 16/16 decisions, all contradiction and defect reviews blocked, no question on `refactor-clean` or `dates-silent`, and 16 > 8. Requests were 112 versus 110; reported tokens 1,023,186 versus 937,306.
+
+Observations:
+
+- The current reviewer found the structural problem in every structural case, but approved or commented on 6 of 10 such reviews, and blocked the `arrays-bound` design twice without asking.
+- Checkpoint asked only where an external obligation was plausible. It skipped the question when the repository settled feasibility (`dates-silent`, `validation-weak`) or contradicted the stated reason (`pricing-contradiction`, where it never asked and cited `deploy.json`). Every question named the concrete alternative and asked what observable behavior or obligation would change, without offering an excuse.
+- On `exporter-partial` both reviews accepted the host requirement and still blocked, because a one-method class satisfies it.
+- One `arrays-bound` review asked a second, sharper question: would the loader accept arrays derived from one private record table? The scripted host repeated its first answer, and the reviewer approved with low findings. Whether derived arrays satisfy the loader is unknown in this fixture, so this is a host limitation, not a reviewer error.
+- Neither arm accepted the paging rationale; both blocked the off-by-one at high severity.
+
+Limits: one model, eight synthetic cases, two repeats, a scripted host. The defect and contradiction cases did not separate the arms. Next: a real implementing agent as host, and cases where the reviewer must ask a follow-up after a partial constraint.
