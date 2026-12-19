@@ -90,7 +90,16 @@ Review coverage comes only from `read_diff`. `read_file` and `search_code` never
 
 ## Install with Spindle
 
-The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [Spindle configuration file](../../README.md#register-agent-tools) (by default `~/.config/spindle/config.toml`), and route its model to a connection you control.
+The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Install it with Spindle in a project directory of its own. That directory needs an empty `agents/` folder, because Spindle loads a project from it.
+
+```sh
+mkdir -p ~/.local/share/spindle/code-reviewer/agents
+cd ~/.local/share/spindle/code-reviewer
+npm init -y
+npm install spindle-runtime standardagent-code-reviewer
+```
+
+Register it in your [Spindle configuration file](../../README.md#register-agent-tools) (by default `~/.config/spindle/config.toml`), and route its model to a connection you control. `project` is the absolute path of that directory. An installed agent has a qualified name, its package name and agent name joined by `/`.
 
 ```toml
 [providers.work]
@@ -104,12 +113,14 @@ model = "claude-opus-5-5"
 via = "work"
 
 [tools.review_code]
-project = "/path/to/spindle-runtime/packages/code-reviewer"
-agent = "code_reviewer"
+project = "/home/you/.local/share/spindle/code-reviewer"
+agent = "standardagent-code-reviewer/code_reviewer"
 config_id = "spindle.code_reviewer"
 input = "structured"
 completion = "interactive"
 ```
+
+To run the reviewer from a checkout of this repository instead, set `project` to its `packages/code-reviewer` directory and `agent` to `code_reviewer`.
 
 `config_id` is required. Through it Spindle tells the reviewer which repository to review. Then [start `spindle mcp` with a session directory and key](../../README.md#let-an-mcp-tool-ask-questions) from your client.
 
@@ -234,7 +245,7 @@ The agent uses only `@standardagents/spec` APIs: tools, durable thread values an
 
 - The `workspace` argument, an absolute path inside a Git work tree.
 - A side A stop tool, `ask_host`, that returns its `turn` property as a batch of questions, and a way to send the answers back as one user message, `{"answers":[{"id":"…","answer":"…"}]}`.
-- A model named `code_reviewer`. The definition here uses Spindle's `openaiCompatible` provider with the model ID `claude-opus-5-5`, so a Spindle operator routes that ID to their own connection.
+- The model the package ships, `code_reviewer`. It uses the OpenAI-compatible provider from `spindle-runtime/openai-compatible` with the model ID `claude-opus-5-5`. A Spindle operator routes that ID to their own connection. On another runtime, the provider reads its endpoint from `OPENAI_BASE_URL` and its key from `OPENAI_API_KEY`, its two config slots, so `spindle-runtime` must be installed there too.
 
 ## Methodologies
 

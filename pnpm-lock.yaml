@@ -230,15 +230,19 @@ importers:
 
   packages/code-reviewer:
     dependencies:
-      '@standardagents/spec':
-        specifier: 0.45.13
-        version: 0.45.13
-      spindle-runtime:
-        specifier: workspace:*
-        version: link:../runtime
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    devDependencies:
+      '@standardagents/spec':
+        specifier: 0.45.13
+        version: 0.45.13
+      rolldown:
+        specifier: 1.5.0
+        version: 1.5.0
+      spindle-runtime:
+        specifier: workspace:*
+        version: link:../runtime
 
   packages/conformance:
     dependencies:
