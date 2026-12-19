@@ -1,0 +1,223 @@
+---
+title: Review changes with the code reviewer
+description: Register Spindle's independent code reviewer over MCP, understand its interview and structural decision rules, and configure per-repository agents.toml settings.
+---
+
+import { Aside, TabItem, Tabs } from "@astrojs/starlight/components"
+import { REPO_URL } from "#web/facts.ts"
+
+Spindle ships an independent [Standard Agent](/concepts/standard-agents/) in <a href={`${REPO_URL}/blob/main/packages/code-reviewer/README.md`}><code>packages/code-reviewer</code></a> that reviews changes in your Git repository. Exposed to Codex, Claude Code, and other MCP clients as one interactive tool, it runs the same rules and model across every client.
+
+Because the coding agent that wrote a change knows its own reasoning, its self-review tends to confirm what it already believes. This reviewer starts without that conversation history, reads the change on its own, asks targeted questions only when answers could change its conclusions, and returns a structured JSON review.
+
+## How a review runs
+
+Every review follows three phases enforced by the reviewer's tools:
+
+1. **Independent pass.** The reviewer receives only which Git target to inspect, never the coding agent's explanation up front. It reads the diff, surrounding code, callers, and tests, then records its findings before asking anything.
+2. **Interview.** It sends your coding agent (the **host**) the questions it could not settle from the code. A `host` question asks about implementation facts. An `operator` question asks you (the human) for a product, priority, or risk-acceptance call, which the host relays with the `Operator:` prefix.
+3. **Reconciliation.** It resolves every preliminary finding (kept, revised, or withdrawn) and records whether verified code evidence (`evidence`) or a cited answer (`host_claim` or `operator_claim`) decided it.
+
+The tools enforce this order and check each resolution against the record:
+
+- The reviewer cannot ask a question before recording its assessment, cannot edit that record afterwards, and cannot finish with an unresolved preliminary finding. If it cannot finish, it ends early with `stop_review` and returns `status: "incomplete"` with its preliminary work.
+- A `defect` stays unless the reviewer verified code evidence against it. An answer cannot withdraw it, lower its severity, or move it to another category. If you accept a defect's risk, the reviewer keeps the finding and records your answer alongside it.
+- An answer can settle a `risk`, `design`, `simplification`, or `tests` concern when the resolution cites an answered question sent to the right audience that listed the finding in `affects`. Blank, `unknown`, or `unavailable` answers (with or without `Operator:`) settle nothing.
+
+## Structural decisions
+
+Structural decisions are guided by the reviewer's instructions (and reinforced by its `structure` methodology) rather than separate tool gates. The reviewer treats four kinds of structural problems as blockers by default when a concrete simpler alternative removes the maintenance burden:
+
+- Material duplication of a shared rule
+- Policy scattered across unrelated layers
+- Unnecessary indirection
+- State that requires several representations to stay in step
+
+The finding must show which future change would require coordinated edits and how the alternative avoids them. Size alone is not enough, and a documented bounded transition or a minor local cost may proceed. A specific binding constraint justifies keeping the design; preference or speculative future use does not.
+
+Before blocking on a structural simplification, the reviewer records the concern in its independent assessment and asks the host one neutral question naming the concrete alternative: what observable behavior or external obligation, if any, would change (or what would prevent using it)? The question leaves room for "nothing", does not ask the host to defend the current choice, does not suggest justifications, and does not reveal the finding or verdict. The reviewer checks the answer against repository evidence and can ask a follow-up question when repository settings allow another round.
+
+The reviewer skips this question when:
+
+- Repository evidence affirmatively settles whether the alternative is feasible (the absence of a documented constraint in the repository alone does not settle it).
+- The finding is a demonstrated behavioral defect rather than a structural simplification.
+- Interviews are disabled in `agents.toml` (`interview = false` or `max_rounds = 0`).
+
+See <a href={`${REPO_URL}/blob/main/docs/reviewer-eval.md`}><code>docs/reviewer-eval.md</code></a> for the experiments behind these rules.
+
+## Verdicts and severity
+
+Severity limits what approval verdicts can accept, not what can block a merge. The tools enforce these verdict rules against all standing findings (including findings added after the interview):
+
+| Verdict | Allowed standing findings | Readable coverage required |
+| --- | --- | --- |
+| `approve` | `low` findings only, or none | Every readable changed file read in full with `read_diff` before assessment |
+| `approve_with_comments` | `medium` or `low` findings, or none | Every readable changed file read in full with `read_diff` before assessment |
+| `request_changes` | At least one finding of any severity (`low`, `medium`, `high`, or `critical`) | No |
+| `inconclusive` | Any | No |
+
+Because `request_changes` accepts a standing finding of any severity, an unjustified structural problem blocks a merge even when its severity is `low` or `medium`. A nonempty change with no readable files cannot be approved; an empty change can.
+
+## Set up over MCP
+
+The reviewer requires Git `2.31` or later and `spindle mcp` configured for interactive tools.
+
+1. Register `[tools.review_code]` and route its `claude-opus-5-5` model in `~/.config/spindle/config.toml` (see [Configure provider routes](/guides/provider-routing/) and [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/)). `config_id` is required so Spindle passes the repository workspace path to the reviewer.
+
+```toml
+[providers.work]
+type = "openai-compatible"
+base_url = "https://gateway.example.com/v1"
+api_key_env = "WORK_LLM_API_KEY"
+
+[[routes]]
+provider = "openai_compatible"
+model = "claude-opus-5-5"
+via = "work"
+
+[tools.review_code]
+project = "/path/to/spindle-runtime/packages/code-reviewer"
+agent = "code_reviewer"
+config_id = "spindle.code_reviewer"
+input = "structured"
+completion = "interactive"
+```
+
+2. Create a private `0700` session directory and a 32-byte base64 encryption key once, storing the key outside the session directory and using the same key across restarts:
+
+```sh
+state="$HOME/.local/state/spindle"
+(umask 077 && mkdir -p "$state/sessions" && set -C && openssl rand -base64 32 > "$state/mcp.key")
+```
+
+3. Point your MCP client at `spindle mcp` with `--sessions-dir`, `--session-ttl`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`) set in the server environment. With an interactive tool registered, Spindle also exposes `spindle_answer` so your coding agent can return answers when the reviewer replies with `needs_input`.
+
+<Tabs syncKey="mcp-clients">
+  <TabItem label="Codex">
+
+```toml
+[mcp_servers.spindle]
+command = "spindle"
+args = [
+  "mcp",
+  "--workspace", "/work/app",
+  "--sessions-dir", "/home/you/.local/state/spindle/sessions",
+  "--session-ttl", "86400",
+]
+```
+
+  </TabItem>
+  <TabItem label="Claude Code">
+
+```json
+{
+  "mcpServers": {
+    "spindle": {
+      "command": "spindle",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/work/app",
+        "--sessions-dir",
+        "/home/you/.local/state/spindle/sessions",
+        "--session-ttl",
+        "86400"
+      ]
+    }
+  }
+}
+```
+
+  </TabItem>
+</Tabs>
+
+## Review targets
+
+Pass at most one of `changes`, `commit`, and `base`:
+
+| Input | Reviews |
+| --- | --- |
+| `{}` | Everything `git add -A` would record compared with `HEAD`, or `HEAD` itself when nothing is uncommitted |
+| `{"changes":"uncommitted"}` | Everything `git add -A` would record, even when nothing changed |
+| `{"changes":"staged"}` | Only staged changes compared with `HEAD` |
+| `{"commit":"abc123"}` | That commit against its first parent (a branch, tag, or `:/message` also works) |
+| `{"base":"origin/main"}` | Commits since the merge base of that revision and `HEAD`, plus everything `git add -A` would record |
+
+The target is fixed once when the review starts. Uncommitted and branch reviews take a private Git snapshot so edits made while answering questions do not change what is reviewed (later edits appear in `reviewed.changedSince`). The reviewer never edits the repository or fetches from remotes.
+
+## Repository settings (`agents.toml`)
+
+Commit an `agents.toml` at the repository root to set repository-level defaults. Spindle reads it once when a review starts; an invalid value or unknown key fails the review over MCP with a generic `invalid_config` error.
+
+```toml
+[agents."spindle.code_reviewer"]
+methodologies = ["security", "tests"]
+guidelines = "All input is untrusted. Public functions need tests."
+max_rounds = 1
+```
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `interview` | `true` | Set `false` to finish without asking any questions, regardless of `max_rounds` |
+| `max_rounds` | `2` | Interview rounds from `0` to `3` (up to 5 questions per round, at most 2 for the operator); `0` disables interviews |
+| `methodologies` | `[]` | Bundled methodologies required before assessment: `correctness`, `tests`, `concurrency`, `security`, `structure` |
+| `guidelines` | None | Review material up to 4,000 characters; cannot override reviewer instructions, evidence standards, or tool rules |
+
+`interview = false` always wins over `max_rounds`. With zero rounds (`interview = false` or `max_rounds = 0`), the reviewer skips all questions, including the pre-blocking question for structural simplifications, and decides from repository evidence alone. With `max_rounds = 1`, it can ask the initial question in `record_assessment` but cannot call `follow_up` if an answer reveals a partial constraint. The base prompt's structural decision rules apply even when `structure` is not listed in `methodologies`.
+
+## Example result
+
+A completed review returns a JSON object like this:
+
+```json
+{
+  "status": "complete",
+  "verdict": "request_changes",
+  "summary": "Adds half(). average() still divides by zero for an empty list.",
+  "findings": [
+    {
+      "id": "F1",
+      "origin": "independent",
+      "severity": "high",
+      "category": "defect",
+      "title": "average of an empty list is NaN",
+      "location": { "path": "src/average.js", "start": 1, "end": 1 },
+      "claim": "average([]) divides 0 by 0 and returns NaN",
+      "evidence": "reduce starts at 0 and xs.length is 0",
+      "fix": "Return 0 or throw when xs is empty"
+    }
+  ],
+  "resolved": [],
+  "uncertainties": [],
+  "interview": [{ "id": "host-1", "audience": "host", "question": "...", "answer": "..." }],
+  "reviewed": {
+    "target": { "kind": "uncommitted" },
+    "base": "...",
+    "head": "...",
+    "files": 1,
+    "coverage": { "readable": 1, "inspected": 1, "partial": [], "unsupported": [] },
+    "skipped": [],
+    "withheld": [],
+    "methodologies": ["correctness"],
+    "changedSince": []
+  }
+}
+```
+
+If a review cannot finish (for example, answers are unusable or the snapshot is gone), it returns `status: "incomplete"` with a `reason`, any recorded `preliminary` findings, and no `verdict`.
+
+## Limits
+
+- **MCP only.** `spindle invoke` rejects interactive registrations with `invalid_config`; run the reviewer through `spindle mcp`.
+- **Git isolation and budgets.** Every Git command runs in a private Git directory without repository, user, or system config, so hooks, filters (such as Git LFS or git-crypt), external diffs, and `safe.directory` settings never run. Repositories owned by another user are refused, and each tool call shares a 120-second Git deadline and a 64 MiB output cap.
+- **Credential withholding is name-based.** Files whose names look like credentials (`.env` variants except `.example`, `.sample`, `.template`, and `.defaults`; `.netrc`; `.npmrc`; `.pypirc`; `.git-credentials`; `credentials` and `credentials.json`; SSH private keys such as `id_rsa` and `id_ed25519`; `.pem`/`.key`; keystores) are withheld and listed in `reviewed.withheld`. This is not a secret scanner: a secret in an ordinarily named file is still read.
+- **Coverage and size caps.** Only `read_diff` counts toward review coverage (`read_file` and `search_code` do not). Binary files are reported as `unsupported`, filter-rewritten files are excluded from diffs, and results must stay under 512 KiB (incomplete results truncate above that limit).
+
+<Aside type="note" title="Full reference and edge cases">
+  For snapshot retention, shallow clones, rename withholding, incomplete truncation fields, and cross-runtime
+  portability, read{" "}
+  <a href={`${REPO_URL}/blob/main/packages/code-reviewer/README.md`}>
+    <code>packages/code-reviewer/README.md</code>
+  </a>{" "}
+  on GitHub.
+</Aside>

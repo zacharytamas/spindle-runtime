@@ -2,17 +2,15 @@
 
 An independent code reviewer for your Git repository. Ask your coding agent to "have my reviewer look at these changes". The reviewer reads the change on its own, asks the agent a few questions when an answer could change its conclusions, and returns a structured review.
 
-It is a [Standard Agent](https://standardagentspec.com). Spindle exposes it to Codex, Claude Code and other MCP clients as one tool, so the same reviewer, with the same rules and model, works in each of them.
+It is a [Standard Agent](https://standardagentspec.org/). Spindle exposes it to Codex, Claude Code and other MCP clients as one tool, so the same reviewer, with the same rules and model, works in each of them.
 
 ## Why a separate reviewer
 
 The agent that wrote a change knows why it made each decision. That knowledge makes its own review anchored: it tends to confirm what it already believes. This reviewer starts without that history.
 
 1. **Independent pass.** The reviewer sees only which change to review. It inspects the diff, the code around it, callers and tests, and records its findings before it hears any explanation.
-2. **Interview.** It sends the host agent the questions it could not settle from the code. A question for the host is about the implementation. A question for the operator is a product or priority call, which the host relays to you.
+2. **Interview.** It sends your coding agent (the **host**) the questions it could not settle from the code. A `host` question is about implementation facts. An `operator` question is a product, priority or risk-acceptance call for you (the human), which the host relays.
 3. **Reconciliation.** It resolves each preliminary finding. It keeps, revises or withdraws each one, and records whether evidence in the code or a claim from the host or operator decided it.
-
-Design problems get the same treatment. Duplicating a shared rule, adding indirection nothing needs or keeping state in several places that must stay in step blocks a merge when a concrete simpler alternative exists, even when the problem is not severe. Before blocking on one, the reviewer asks the host what, if anything, would change if the code used that alternative, without suggesting reasons. A specific constraint outside the repository justifies the design. Preference or speculative future use does not. The reviewer skips the question when the repository already settles it or questions are disabled. [docs/reviewer-eval.md](../../docs/reviewer-eval.md) records the experiments behind this rule.
 
 The tools enforce this order. The reviewer cannot ask a question before its assessment is recorded, cannot change that record afterwards, and cannot finish while a preliminary finding is unresolved. When it cannot finish, it can end the review with `stop_review` and return what it has as preliminary.
 
@@ -20,7 +18,30 @@ The tools also check each resolution against the record.
 
 - A defect stays unless the reviewer verified evidence against it. An answer cannot withdraw it, lower its severity or move it to another category. If you accept a defect's risk, the reviewer keeps the finding and records your answer with it.
 - An answer can settle a risk, design, simplification or tests concern. The resolution must cite the answer's question id. That question must have gone to the right audience, listed the finding in `affects`, and received a usable answer. A blank answer, or one that is `unknown` or `unavailable` (with or without the `Operator:` prefix), settles nothing. The questions ask the host to answer `unknown:` with a reason when nobody knows, so the reviewer can recognize it.
-- The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings, `approve_with_comments` allows `medium` or lower, and `request_changes` needs at least one finding. `approve` and `approve_with_comments` also need every readable file fully read. `inconclusive` is always allowed.
+- The verdict must match the findings that stand, new findings included. `approve` allows only `low` findings (or none) and `approve_with_comments` allows `medium` or lower; both also require every readable file to be fully read. Severity caps what approvals can accept, not what can block: `request_changes` accepts a standing finding of any severity (including `low` or `medium`) and does not require full coverage. `inconclusive` is always allowed.
+
+### Structural decisions
+
+Structural decisions are guided by the reviewer's instructions (and reinforced by the `structure` methodology) rather than enforced by separate tool checks. Because `request_changes` accepts standing findings of any severity, an unjustified structural problem can block a merge even when its severity is `low` or `medium`.
+
+The reviewer treats four kinds of structural problems as blockers by default when a concrete simpler alternative removes the maintenance burden:
+
+- Material duplication of a shared rule
+- Policy scattered across unrelated layers
+- Unnecessary indirection
+- State that requires several representations to stay in step
+
+The finding must show which future change would require coordinated edits and how the alternative avoids them. Size alone is not enough, and a documented bounded transition or a minor local cost may proceed. A specific binding constraint justifies keeping the design; preference or speculative future use does not.
+
+Before blocking on a structural simplification, the reviewer records the concern in its independent assessment and asks the host one neutral question naming the concrete alternative: what observable behavior or external obligation, if any, would change (or what would prevent using it)? The question leaves room for "nothing", does not ask the host to defend the current choice, does not suggest justifications, and does not reveal the finding or verdict. The reviewer checks the answer against repository evidence and can ask a follow-up question when repository settings allow another round.
+
+The reviewer skips this question when:
+
+- Repository evidence affirmatively settles whether the alternative is feasible (the absence of a documented constraint in the repository alone does not settle it).
+- The finding is a demonstrated behavioral defect rather than a structural simplification.
+- Interviews are disabled in `agents.toml` (`interview = false` or `max_rounds = 0`).
+
+[docs/reviewer-eval.md](../../docs/reviewer-eval.md) records the experiments behind these rules.
 
 ## What it reviews
 
@@ -69,7 +90,7 @@ Review coverage comes only from `read_diff`. `read_file` and `search_code` never
 
 ## Install with Spindle
 
-The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [operator file](../../README.md#register-agent-tools), and route its model to a connection you control.
+The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [Spindle configuration file](../../README.md#register-agent-tools) (`~/.config/spindle/config.toml`), and route its model to a connection you control.
 
 ```toml
 [providers.work]
@@ -108,11 +129,11 @@ max_rounds = 1
 | `interview` | `false` makes the reviewer finish without asking questions, whatever `max_rounds` says. The default is `true`. |
 | `methodologies` | Bundled methodologies the reviewer must load before `record_assessment`. `inspect_changes` marks them "(required by this repository)". Unknown names are refused when the review starts. |
 | `guidelines` | Review material for the reviewer to check the change against, up to 4000 characters. `inspect_changes` shows it as a quoted block. It cannot change the reviewer's instructions, what evidence a finding needs, or the tools' rules. |
-| `max_rounds` | Interview rounds, from 0 to 3. The first round is staged by `record_assessment` and `follow_up` adds more. The default is 2. `0` asks no questions. |
+| `max_rounds` | Interview rounds, from 0 to 3 (up to 5 questions per round, at most 2 for the operator). The first round is staged by `record_assessment` and `follow_up` adds more. The default is 2. `0` disables interviews. |
 
 ### Precedence
 
-`interview = false` always wins. It means zero rounds, whatever `max_rounds` says. Otherwise `max_rounds` decides, and it is 2 when unset.
+`interview = false` always wins and sets zero rounds, whatever `max_rounds` says. Otherwise `max_rounds` decides (2 when unset). With zero rounds (`interview = false` or `max_rounds = 0`), the reviewer skips all questions, including the pre-blocking question for structural simplifications, and decides from repository evidence alone. With `max_rounds = 1`, it can ask the initial question in `record_assessment` but cannot call `follow_up` if an answer reveals a partial constraint.
 
 ## The result
 
@@ -223,7 +244,7 @@ The reviewer loads review methodologies on demand from `methodologies/`, in the 
 - `tests`: does the change have a test that fails when each risky behavior breaks?
 - `concurrency`: can concurrent or interrupted work interleave to produce the wrong result?
 - `security`: can an attacker reach a dangerous effect through input the change accepts?
-- `structure`: would a simpler arrangement remove branches, flags or helpers the change adds?
+- `structure`: would a simpler arrangement remove branches, flags or helpers the change adds? Structural findings are usually `low` or `medium` severity unless they will cause defects, and follow the reviewer's [structural decision rules](#structural-decisions) rather than treating severity alone as merge readiness. The base instructions' structural decision rules apply even when `structure` is not required in `agents.toml`.
 
 `tests`, `concurrency`, `security` and `structure` are original text under this repository's MIT License.
 

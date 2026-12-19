@@ -115,7 +115,7 @@ Inspect registered `[tools.<alias>]` entries in operator `config.toml`.
 
 ### `spindle invoke <alias>`
 
-Execute a registered agent once in an isolated worker with fresh `:memory:` state.
+Execute a registered agent once in an isolated worker with fresh `:memory:` state. Interactive registrations (`completion = "interactive"`) fail with `invalid_config` and require `spindle mcp`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -127,7 +127,7 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 
 ### `spindle mcp`
 
-Expose all registered aliases from `config.toml` over MCP stdio (`Server` concurrency limit `4` workers). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`).
+Expose all registered aliases from `config.toml` over MCP stdio (`Server` concurrency limit `4` workers). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`). When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir <dir>` (absolute path to an existing private `0700` directory with no symlinks), `--session-ttl <sec>`, and `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`. See [Review changes with the code reviewer](/guides/code-reviewer/) for a complete interactive setup.
 
 ### `spindle serve [dir]`
 
