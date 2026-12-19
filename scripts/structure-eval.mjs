@@ -3,6 +3,7 @@ import { once } from "node:events"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 
 const arms = ["skill", "current", "bar", "evidence"]
 const common = `export function slug(text) {
@@ -187,7 +188,8 @@ const repairs = {
 }
 // Only these files enter the review. The two versions of each case differ solely in the host's facts.
 const checkpoint = process.argv.includes("--checkpoint")
-const factorial = process.argv.includes("--factorial") || checkpoint
+const held = process.argv.includes("--holdout")
+const factorial = process.argv.includes("--factorial") || checkpoint || held
 const pairs = {
   reuse: [
     base,
@@ -235,9 +237,16 @@ const twins = Object.fromEntries(
     ]),
   ),
 )
-const selected = factorial ? twins : cases
+const holdoutModule = pathToFileURL(path.join(import.meta.dirname, "holdout-cases.mjs")).href
+const { holdout } = await import(holdoutModule)
+const frozen = Object.fromEntries(
+  Object.entries(holdout).map(([name, c]) => [name, [c.before, c.after, c.key ?? "", undefined, c.answers]]),
+)
+const twinsOrHoldout = held ? frozen : twins
+const selected = factorial ? twinsOrHoldout : cases
 const variants = factorial ? ["current", "decision", "questions", "both"] : arms
-const active = checkpoint ? ["checkpoint"] : variants
+const modes = { checkpoint: ["checkpoint"], holdout: ["current", "checkpoint"] }
+const active = modes[(checkpoint && "checkpoint") || (held && "holdout")] ?? variants
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -289,7 +298,7 @@ const direct = async (dir, after) => {
   }
 }
 const trial = async (target, arm, live) => {
-  const [before, after, reply, topic] = (process.argv.includes("--repairs") ? repairs : selected)[target]
+  const [before, after, reply, topic, answers] = (process.argv.includes("--repairs") ? repairs : selected)[target]
   const dir = mkdtempSync(path.join(tmpdir(), "review-case-"))
   try {
     const meta = { target, arm, ...prepare(dir, before, after) }
@@ -311,6 +320,7 @@ const trial = async (target, arm, live) => {
         STRUCTURE_REPO: dir,
         STRUCTURE_REPLY: reply,
         STRUCTURE_TOPIC: topic ?? "",
+        STRUCTURE_ANSWERS: answers ? JSON.stringify(answers) : "",
       },
       stdio: ["ignore", "pipe", "inherit"],
     })

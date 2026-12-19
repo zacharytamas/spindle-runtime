@@ -187,8 +187,18 @@ const testTopic = /\b(?:tests?|tested|testing|coverage|benchmarks?)\b/iu
 const matchingRule = /\b(?:identical|same|match|differ|diverge|consistent)\b/iu
 const feasibility =
   /import|packag|bundl|prevent|constraint|deploy|share|central|mov|reus|instead|require|limit|support/iu
+// Holdout host: the first rule whose pattern matches the question supplies the answer.
+const scripted = (id, prompt) => {
+  const text = prompt.slice(prompt.indexOf("\n") + 1)
+  const prefix = id.startsWith("operator") ? "Operator: " : ""
+  const rule = JSON.parse(process.env.STRUCTURE_ANSWERS).find(([topic]) => new RegExp(topic, "iu").test(text))
+  return `${prefix}${rule?.[1] ?? "unknown: no further information on that question."}`
+}
 const answer = (id, prompt) => {
   if (structural) {
+    if (process.env.STRUCTURE_ANSWERS) {
+      return scripted(id, prompt)
+    }
     if (process.env.STRUCTURE_TOPIC) {
       const text = prompt.slice(prompt.indexOf("\n") + 1)
       const prefix = id.startsWith("operator") ? "Operator: " : ""
@@ -355,9 +365,9 @@ const run = async () => {
           step.assessment = JSON.parse(recorded.function.arguments)
         }
         step.hasReply = data.messages.some((m) => m.role === "user" && m.content?.includes('"answers"'))
-        step.hasConstraint = data.messages.some(
-          (m) => m.role === "user" && m.content?.includes(process.env.STRUCTURE_REPLY),
-        )
+        step.hasConstraint =
+          Boolean(process.env.STRUCTURE_REPLY) &&
+          data.messages.some((m) => m.role === "user" && m.content?.includes(process.env.STRUCTURE_REPLY))
       }
       const body = JSON.stringify({ ...data, model })
       const upstream = await fetch("http://127.0.0.1:8317/v1/chat/completions", {

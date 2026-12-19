@@ -13,6 +13,11 @@ const preview = (...args) =>
 const plan = preview()
 const factorial = preview("--factorial")
 assert.equal(preview("--checkpoint").length, 20)
+assert.equal(preview("--holdout").length, 32)
+const free = preview("arrays-free", "checkpoint", "--holdout")
+const bound = preview("arrays-bound", "checkpoint", "--holdout")
+assert.equal(free.tree, bound.tree)
+assert.equal(free.parent, bound.parent)
 assert.equal(factorial.length, 80)
 assert.equal(new Set(factorial.map((j) => `${j.target}:${j.arm}:${j.repeat}`)).size, 80)
 for (const name of ["reuse", "wrappers", "scattered", "states", "bridge"]) {

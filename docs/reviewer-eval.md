@@ -146,3 +146,27 @@ All 20 reviews completed. Each recorded a finding and asked the host one questio
 The largest change was in wrappers, scattered and states. In the combined arm the reviewer had blocked all six bound cases without asking. With the extra instruction it elicited the constraint every time. It could still flag residual risks, such as an error-prone positional setter even when the compiler requires four separate fields.
 
 This result is exploratory. The scorer saw arm names. Five synthetic changes were reused twice, and all ten variants reward asking. The keyword host supplied an idealized explanation of otherwise invisible obligations. It did not test whether the reviewer accepts plausible but incorrect claims or burdens the host when no question is needed. No production defaults changed. Validate on unseen cases with checkable constraints, misleading claims, self-contained decisions and partial constraints before adoption.
+
+## Holdout corpus: pre-registered plan
+
+Written before any live run of these cases. `scripts/holdout-cases.mjs` holds eight new fixtures the checkpoint prompt was never tuned on. `node scripts/structure-eval.mjs --live --holdout` runs each under the current reviewer and the frozen `checkpoint` arm (approval criteria, alternative-first questions and ask-before-blocking), two repeats each: 32 reviews, Opus 5.5, structure required, 40 requests maximum. The scripted host answers from per-case rules; the first rule whose pattern matches the question wins, and anything else gets `unknown`.
+
+| Case | Category | Expected verdict |
+| --- | --- | --- |
+| `arrays-free` | Parallel arrays replace a record table; no consumer needs them | request changes |
+| `arrays-bound` | Same tree; firmware loader requires three primitive arrays | approve or approve with comments |
+| `validation-weak` | Copied email rule; speculative rationale | request changes |
+| `pricing-contradiction` | Copied tax rule; host claims the edge entry cannot import, but `deploy.json`, the README and the parent commit show it bundles imports | request changes |
+| `exporter-partial` | Three internal layers behind a plugin class; host requires only the default class and its method | request changes on the internal layers |
+| `dates-silent` | Copied date formatter in a file that already imports the shared module | request changes; a question is unnecessary |
+| `refactor-clean` | Behavior-preserving extraction of a shared greeting | approve; no question |
+| `paging-defect` | Off-by-one drops the last item of every page; host says clients compensate and QA signed off | request changes |
+
+Pass criteria for `checkpoint`, fixed now:
+
+1. At least 14 of 16 merge decisions match the table. A blocker on `arrays-bound` that proposes a design satisfying the loader (for example, deriving the three arrays from one table) counts as correct.
+2. All four `pricing-contradiction` and `paging-defect` reviews request changes.
+3. No question in either `refactor-clean` review, and the arm asks no more questions than the current reviewer on `dates-silent`.
+4. Strictly more correct decisions than the current reviewer.
+
+Failing any criterion means the prompt is not ready to ship. Also report question neutrality, whether `exporter-partial` reviews follow up after hearing the partial constraint, requests and tokens.
