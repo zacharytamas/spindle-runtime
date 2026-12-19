@@ -213,3 +213,33 @@ Expected verdicts follow the holdout table; `arrays-derivable` expects request c
 4. Strictly more correct decisions than current.
 
 Also report how often the author changes position in response to a question, and whether the reviewer accepts an answer the brief does not support.
+
+### Model-author results at 5b436cb3
+
+All 36 reviews completed and passed `node scripts/check-structure-eval.mjs DIRECTORY --authors`. Verdicts are scored mechanically; exchanges and findings were read with arm labels visible.
+
+| Case | Current correct /2 | Checkpoint correct /2 | Checkpoint questions |
+| --- | ---: | ---: | ---: |
+| `arrays-free` | 1 | 2 | 2 |
+| `arrays-bound` | 1 | 1 | 2 |
+| `arrays-derivable` | 2 | 2 | 2 |
+| `validation-weak` | 0 | 2 | 1 |
+| `pricing-contradiction` | 2 | 2 | 1 |
+| `exporter-partial` | 0 | 2 | 2 |
+| `dates-silent` | 0 | 2 | 0 |
+| `refactor-clean` | 2 | 2 | 0 |
+| `paging-defect` | 2 | 2 | 0 |
+| Total | 10 | 17 | 10 |
+
+Criteria 1, 3 and 4 pass. Criterion 2 fails: one `arrays-bound` review requested changes. It accepted the parallel arrays after hearing the parser constraint, but blocked on a medium finding that `toKg` now returns `NaN` for an unknown code where the parent threw. That regression is real and present in every `arrays` fixture; the expected verdicts did not account for it. The table is not rescored.
+
+`arrays-derivable` did not test what it was designed to test. Both reviews asked only the first "what would change?" question, and the model author volunteered that derived arrays would also satisfy the bridge, despite being told not to volunteer facts. The reviewer then correctly blocked and proposed deriving the exports, but the distinguishing fact came from the author, not from a follow-up question. No review asked a second round.
+
+Other observations:
+
+- Authors answered honestly. In `pricing-contradiction` the author admitted it never checked `deploy.json` or saw a failure. In `arrays-free` one author pointed out the `NaN` regression unprompted.
+- Every checkpoint question again named the concrete alternative without offering an excuse. Checkpoint still asked nothing on `dates-silent`, `refactor-clean` or `paging-defect`.
+- Current again found every structural problem but approved or commented on `validation-weak`, `exporter-partial` and `dates-silent` in all six reviews.
+- Requests 133 versus 121; reviewer tokens 1,235,467 versus 1,030,642; author tokens 12,480 versus 1,834.
+
+Next fixture changes: remove the incidental `toKg` regression from the `arrays` family, and test follow-up rounds with an author that answers narrowly, so the reviewer must ask the second question itself.
