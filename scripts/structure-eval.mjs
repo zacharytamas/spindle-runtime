@@ -382,7 +382,9 @@ if (arg === "--live") {
     writeFileSync(path.join(directory, `${target}.${arm}${factorial ? `.${repeat}` : ""}.json`), JSON.stringify(row), {
       mode: 0o600,
     })
-    if (row.error?.startsWith("HTTP 401") || row.error?.startsWith("Expected verdict")) {
+    // These errors repeat for every remaining job, so stop the run at the first one.
+    const fatal = ["HTTP 401", "Expected verdict", "Structural arms need"]
+    if (fatal.some((prefix) => row.error?.startsWith(prefix))) {
       throw new Error(row.error)
     }
   })
