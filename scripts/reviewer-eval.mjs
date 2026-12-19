@@ -90,8 +90,18 @@ const required = policies[policy]
 const model = process.env.EVAL_MODEL ?? "claude-opus-5-5"
 const limit = structural ? 40 : 24
 const dir = mkdtempSync(path.join(tmpdir(), "spindle-trial-"))
-// structure-eval stops sibling trials with SIGTERM. Exiting closes the model proxy, so Spindle can send no more requests.
-process.once("SIGTERM", () => {
+// The eval launchers stop sibling trials with SIGTERM. Stop Spindle first and wait for it: its detached invocation
+// worker exits only when Spindle does. Exiting also closes the model proxy, so no more requests reach the gateway.
+let spindle
+const STOP_GRACE_MS = 10_000
+process.once("SIGTERM", async () => {
+  if (spindle && spindle.exitCode === null && spindle.signalCode === null) {
+    const exited = once(spindle, "exit")
+    spindle.kill("SIGTERM")
+    const timer = setTimeout(() => spindle.kill("SIGKILL"), STOP_GRACE_MS)
+    await exited
+    clearTimeout(timer)
+  }
   rmSync(dir, { recursive: true, force: true })
   process.exit(143)
 })
@@ -321,6 +331,7 @@ completion = "interactive"`,
       stdio: ["pipe", "pipe", "inherit"],
     },
   )
+  spindle = child
   const exited = once(child, "exit")
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   let id = 0
