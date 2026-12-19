@@ -12,6 +12,7 @@ const preview = (...args) =>
   )
 const plan = preview()
 const factorial = preview("--factorial")
+assert.equal(preview("--checkpoint").length, 20)
 assert.equal(factorial.length, 80)
 assert.equal(new Set(factorial.map((j) => `${j.target}:${j.arm}:${j.repeat}`)).size, 80)
 for (const name of ["reuse", "wrappers", "scattered", "states", "bridge"]) {
@@ -36,13 +37,27 @@ for (const arm of ["skill", "current", "bar", "evidence"]) {
 // Audit the model-visible sequence separately from scoring the quality of the questions.
 const [directory] = process.argv.slice(2)
 if (directory) {
-  for (const { target, arm } of plan) {
-    const row = JSON.parse(readFileSync(path.join(directory, `${target}.${arm}.json`), "utf8"))
+  const mode = process.argv.at(3)
+  const schedule = mode ? preview(mode) : plan
+  const identities = new Map()
+  for (const { target, arm, repeat } of schedule) {
+    const row = JSON.parse(
+      readFileSync(path.join(directory, `${target}.${arm}${mode ? `.${repeat}` : ""}.json`), "utf8"),
+    )
+    assert.equal(row.arm, arm)
+    assert.equal(row.target, target)
+    if (mode) {
+      const [family] = target.split("-")
+      const identity = `${row.parent}:${row.tree}`
+      assert.equal(identities.get(family) ?? identity, identity)
+      identities.set(family, identity)
+    }
     assert.equal(row.result.status, "complete")
     if (arm === "skill") {
       continue
     }
     assert.ok(row.result.reviewed.methodologies.includes("structure"))
+    assert.equal(row.result.reviewed.coverage.inspected, row.result.reviewed.coverage.readable)
     const assessment = row.steps.findIndex((s) => s.assessment)
     const reply = row.steps.findIndex((s) => s.hasReply)
     assert.ok(assessment !== -1)

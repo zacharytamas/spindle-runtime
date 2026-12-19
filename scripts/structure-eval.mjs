@@ -186,7 +186,8 @@ const repairs = {
   ],
 }
 // Only these files enter the review. The two versions of each case differ solely in the host's facts.
-const factorial = process.argv.includes("--factorial")
+const checkpoint = process.argv.includes("--checkpoint")
+const factorial = process.argv.includes("--factorial") || checkpoint
 const pairs = {
   reuse: [
     base,
@@ -236,6 +237,7 @@ const twins = Object.fromEntries(
 )
 const selected = factorial ? twins : cases
 const variants = factorial ? ["current", "decision", "questions", "both"] : arms
+const active = checkpoint ? ["checkpoint"] : variants
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -335,8 +337,8 @@ const [arg, variant] = process.argv.slice(2)
 const jobs = []
 for (const repeat of factorial ? [1, 2] : [1]) {
   for (const [index, target] of Object.keys(process.argv.includes("--repairs") ? repairs : selected).entries()) {
-    for (let slot = 0; slot < variants.length; slot++) {
-      const arm = variants[(slot + index + repeat) % variants.length]
+    for (let slot = 0; slot < active.length; slot++) {
+      const arm = active[(slot + index + repeat) % active.length]
       jobs.push({ target, arm, repeat })
     }
   }
@@ -360,7 +362,7 @@ if (arg === "--live") {
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker))
-} else if (arg && variants.includes(variant) && Object.hasOwn(selected, arg)) {
+} else if (arg && active.includes(variant) && Object.hasOwn(selected, arg)) {
   process.stdout.write(`${JSON.stringify(await trial(arg, variant, false))}\n`)
 } else {
   process.stdout.write(`${JSON.stringify(jobs)}\n`)

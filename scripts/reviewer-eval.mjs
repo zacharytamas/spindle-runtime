@@ -55,11 +55,14 @@ const applyArm = (messages) => {
   if (calibrated) {
     system.content = system.content.replace(originalVerdict, replacement)
   }
-  if (structureArm === "decision" || structureArm === "both") {
+  if (structureArm === "decision" || structureArm === "both" || structureArm === "checkpoint") {
     system.content += decision
   }
-  if (structureArm === "questions" || structureArm === "both") {
+  if (structureArm === "questions" || structureArm === "both" || structureArm === "checkpoint") {
     system.content += questions
+  }
+  if (structureArm === "checkpoint") {
+    system.content += `\nBefore blocking on a structural simplification, record the concern and stage one question for the host about the concrete alternative in record_assessment. Ask what observable behavior or external obligation, if any, would change. Name the alternative without listing possible justifications. Absence of a constraint in the repository alone does not settle this. Skip the question when repository evidence affirmatively settles feasibility, the finding is a demonstrated behavioral defect, or interviews are disabled.`
   }
   if (structureArm === "bar" || structureArm === "evidence") {
     system.content += approval

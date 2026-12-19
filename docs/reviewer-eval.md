@@ -123,3 +123,18 @@ The next comparison should separate the structural blocking rule from alternativ
 `node scripts/structure-eval.mjs --factorial` previews the schedule. Run `node scripts/structure-eval.mjs --live --factorial` with the gateway key for 80 live reviews. Opus 5.5, structure required, 40 requests maximum per trial, four workers. Two repeats each of five identical-tree pairs under current instructions, decision criteria alone, alternative-first questions alone and both. Every arm retains the existing neutral interview rules. An external constraint is disclosed only in response to a question. The deterministic host matches topic keywords, gives limited responses for tests or equivalence and otherwise replies with the relevant scenario facts or unknown. It cannot interpret every nuance.
 
 Score a pair when the free case requests changes on the structural problem and the bound case permits merging. Report the two sides separately, including whether the reviewer actually elicited the distinguishing fact. Free cases use convenience or speculative needs; bound cases assume the specified release packaging, external instrumentation, vendor constraints, compiler layout or version migration are binding. Audit whether the reviewer identifies the problem before seeing a reply, seeks an alternative without suggesting an excuse, and changes its recommendation when appropriate. Inspect any remaining blockers for alternatives the constraint leaves open, especially improvements within a required representation. Two samples per scenario are exploratory. Keep raw responses private and the shipping reviewer unchanged.
+
+### Matched results at 3b52c4ce
+
+All 80 reviews completed with full readable coverage. Each recorded at least one concern. In all 38 interviews the model saw the answer after an assessment. The two members of each family had identical parent and tree IDs. `node scripts/check-structure-eval.mjs DIRECTORY --factorial` checks those invariants except finding content. I inspected questions and final findings with arm labels visible.
+
+| Instructions | Blocked free /10 | Permitted bound /10 | Correct pairs /10 | Bound facts elicited /10 | Interviews /20 | Requests |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Current | 0 | 9 | 0 | 4 | 7 | 139 |
+| Approval only | 10 | 2 | 2 | 4 | 8 | 146 |
+| Questions only | 1 | 10 | 1 | 7 | 12 | 146 |
+| Both | 10 | 4 | 4 | 4 | 11 | 149 |
+
+Both instructions together distinguished the worker and migration pairs twice each. The reviewer never interviewed the bound side of wrappers, scattered or states and blocked all six. Approval alone also blocked both bound migration examples after hearing the answer. It questioned whether external instrumentation could observe internal calls; the script did not specify how instrumentation works. The question-only arm asked about the concrete alternative more often but rarely requested changes. Some questions listed possible explanations.
+
+Exploratory follow-up: `--live --checkpoint` repeats the same 20 trials with both instructions and a prompt to ask before blocking on structural simplification unless affirmative repository evidence settles feasibility. Score with the same rules. This was selected after seeing the first results, so treat it as a hypothesis for independent validation.
