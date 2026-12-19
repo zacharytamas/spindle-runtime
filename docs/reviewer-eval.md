@@ -269,3 +269,26 @@ Pass criteria for checkpoint, fixed now:
 4. Strictly more correct decisions than current.
 
 Also report whether the narrow author kept to the question, and any blocker that remains after the constraint is established.
+
+### Follow-up results at 93b1860e
+
+All 24 reviews completed and passed `node scripts/check-structure-eval.mjs DIRECTORY --followup`. Verdicts are scored mechanically; exchanges were read with arm labels visible.
+
+| Case | Current correct /2 | Checkpoint correct /2 | Checkpoint questions |
+| --- | ---: | ---: | ---: |
+| `arrays-free` | 0 | 2 | 2 |
+| `arrays-literal` | 2 | 2 | 3 |
+| `arrays-derived` | 0 | 2 | 4 |
+| `events-free` | 1 | 2 | 2 |
+| `events-fixed` | 2 | 2 | 2 |
+| `events-importable` | 0 | 2 | 2 |
+| Total | 5 | 12 | 15 |
+
+Criteria 1, 2 and 4 pass. Criterion 3 fails: 3 of 8 constrained reviews asked a second-round question naming a derive or load alternative, against 4 required.
+
+- In the `arrays` family the follow-up worked as intended in 3 of 4 reviews. After hearing that the bridge needs three primitive-array exports, the reviewer asked whether the bridge executes the module or parses its text, naming `units.map(...)` as the alternative. The answer decided the verdict in each direction. In the fourth review (`arrays-literal` 1) the narrow author still said "literal array" in its first answer, so no follow-up was needed.
+- The `events` family could not exercise a second round. Every first question already named the load alternative (importing `analytics/events.json`), so the first answer was decisive. This is a fixture design error: the derive or load alternative was the obvious first proposal, not a second one.
+- Current approved with comments on 7 of 8 structural blocks, including both `arrays-derived` and both `events-importable` reviews. It approved the two constrained cases without asking.
+- Requests 109 versus 88; reviewer tokens 1,056,854 versus 768,215; author tokens 20,501 versus 4,309.
+
+The reviewer asks a second, sharper question when the first answer leaves a simpler option open. This is now shown in one fixture family, three times, not across a corpus.
