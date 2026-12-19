@@ -224,6 +224,10 @@ Call `plan_upgrade` with `{"message":"Plan the web-api upgrade"}`. A `completed`
 
 **If an answer reply is lost**, retry with the same continuation and answers. Starting the alias again creates a new conversation. A lost initial reply cannot be recovered. The example retains questions and saved replies for one day each. Expiry leaves the files on disk. See [retry rules and offline cleanup](docs/design/workspace-settings.md#interactive-conversations).
 
+### Review your changes with an independent reviewer
+
+The [code reviewer](packages/code-reviewer/README.md) is an interactive MCP tool. It examines your uncommitted work, a commit or a branch before it hears your agent's explanation. It can ask questions when an answer could change its findings. Follow [Set it up](packages/code-reviewer/README.md#set-it-up) to install it and run your first review.
+
 ## CLI reference
 
 Run `node "$cli" --help` for the full list or append `--help` to any command for current flags.
