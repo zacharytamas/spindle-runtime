@@ -32,11 +32,14 @@ export const pool = async (jobs, run, width = 4) => {
     try {
       await drain()
     } catch (error) {
-      failure ??= error
       jobs.length = 0
-      // reviewer-eval removes its trial directory and closes its model proxy on SIGTERM.
-      for (const child of running) {
-        child.kill("SIGTERM")
+      // Signal once. Cancelled siblings then fail too, and a second signal must not cut their cleanup short.
+      if (failure === undefined) {
+        failure = error
+        // reviewer-eval stops Spindle, removes its trial directory and closes its model proxy on SIGTERM.
+        for (const child of running) {
+          child.kill("SIGTERM")
+        }
       }
     }
   }

@@ -94,7 +94,13 @@ const dir = mkdtempSync(path.join(tmpdir(), "spindle-trial-"))
 // worker exits only when Spindle does. Exiting also closes the model proxy, so no more requests reach the gateway.
 let spindle
 const STOP_GRACE_MS = 10_000
-process.once("SIGTERM", async () => {
+let stopping = false
+// Use on, not once: a repeated SIGTERM during shutdown must be ignored rather than kill the process before cleanup.
+process.on("SIGTERM", async () => {
+  if (stopping) {
+    return
+  }
+  stopping = true
   if (spindle && spindle.exitCode === null && spindle.signalCode === null) {
     const exited = once(spindle, "exit")
     spindle.kill("SIGTERM")
