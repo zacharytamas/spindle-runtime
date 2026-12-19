@@ -2,7 +2,6 @@
 // Each case: before, after, expected outcome, answer rules (first matching pattern wins) and the key fact.
 // Fixture sources contain template literals; write their placeholders as #{...}.
 const js = (text) => text.replaceAll("#{", "${")
-const unknown = "unknown: no further information on that question."
 
 const units = `export const units = [
   { code: 'kg', label: 'Kilogram', factor: 1 },
@@ -228,4 +227,3 @@ export const authorOnly = {
     answers: [],
   },
 }
-export const holdoutUnknown = unknown

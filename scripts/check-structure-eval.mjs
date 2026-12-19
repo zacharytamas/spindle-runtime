@@ -53,14 +53,16 @@ const [directory] = process.argv.slice(2)
 if (directory) {
   const mode = process.argv.at(3)
   const schedule = mode ? preview(mode) : plan
+  // structure-eval names files with a repeat suffix only for the repeated schedules.
+  const repeated = mode !== undefined && mode !== "--repairs"
   const identities = new Map()
   for (const { target, arm, repeat } of schedule) {
     const row = JSON.parse(
-      readFileSync(path.join(directory, `${target}.${arm}${mode ? `.${repeat}` : ""}.json`), "utf8"),
+      readFileSync(path.join(directory, `${target}.${arm}${repeated ? `.${repeat}` : ""}.json`), "utf8"),
     )
     assert.equal(row.arm, arm)
     assert.equal(row.target, target)
-    if (mode) {
+    if (repeated) {
       const [family] = target.split("-")
       const identity = `${row.parent}:${row.tree}`
       assert.equal(identities.get(family) ?? identity, identity)
