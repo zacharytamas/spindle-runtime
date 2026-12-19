@@ -17,6 +17,7 @@ const cases = {
   delivery: ["4072a3e0", "dfba5ce1", "d4fca5d5"],
 }
 const policies = {
+  structure: ["structure"],
   default: [],
   correctness: ["correctness"],
   pair: ["correctness", "tests"],
@@ -25,6 +26,13 @@ const policies = {
 const [target, policy, ...flags] = process.argv.slice(2)
 const synthetic = new Set(["invoice", "docs", "refactor", "existing", "rename"])
 const calibrated = flags.includes("--calibrated")
+const structural = target === "fixture" && policy === "structure"
+const structureArm = structural ? process.env.STRUCTURE_ARM : undefined
+const approval = `
+## Structural decision
+Before recording your assessment, identify a simpler alternative and what would need to be true for it to work. Treat material duplication of a shared rule, policy scattered across unrelated layers, unnecessary indirection or state that requires several representations to stay synchronized as presumptive blockers when a concrete alternative removes that burden. Show which future change would require coordinated edits and how the alternative avoids them. Size alone is insufficient.
+If a constraint outside the repository could rule out that alternative, stage a neutral question about the alternative after forming your own view. Ask “What, if anything, would prevent using X here?” Leave room for “nothing”. Don't ask the author to defend a choice, assume a constraint exists, or disclose your tentative judgment. Ask only if the answer could change your recommendation. Check the answer against available evidence. A specific binding constraint can justify the design; preference or speculative future use cannot. Request changes for a remaining material structural blocker even at low or medium severity. Allow a documented bounded transition or a minor local cost to proceed.`
+const evidenceRule = `Every finding needs a location and evidence appropriate to its category. For defects give a triggering input and incorrect result. For risks trace a reachable failure and its consequence. For design, identify an ownership or invariant problem and a concrete maintenance cost. For simplification, show an equivalent alternative and which moving parts disappear. For tests, describe a regression the assertions miss. A design or simplification finding need not show wrong runtime behavior.`
 const originalVerdict =
   "Match the verdict to what stands: approve for low findings or none, approve_with_comments for medium or lower, request_changes when at least one finding must change, inconclusive when you could not decide."
 const replacement = `Assess severity and merge readiness separately. Severity describes the consequence of a problem when it occurs. Judge it from demonstrated behavior. Do not infer that a problem is harmless because its trigger is unusual or its fix is small.
@@ -41,10 +49,21 @@ const applyArm = (messages) => {
   if (calibrated) {
     system.content = system.content.replace(originalVerdict, replacement)
   }
+  if (structureArm === "bar" || structureArm === "evidence") {
+    system.content += approval
+    if (structureArm === "evidence") {
+      const old =
+        "Every finding needs a location and a concrete case. Name the input or situation and the wrong result it produces."
+      if (!system.content.includes(old)) {
+        throw new Error("Expected evidence rule missing")
+      }
+      system.content = system.content.replace(old, evidenceRule)
+    }
+  }
 }
 const name = target?.replace(/-fixed$/u, "")
 if (
-  (!synthetic.has(target) && !Object.hasOwn(cases, name)) ||
+  (!structural && !synthetic.has(target) && !Object.hasOwn(cases, name)) ||
   !Object.hasOwn(policies, policy) ||
   flags.some((flag) => !["--live", "--calibrated"].includes(flag))
 ) {
@@ -54,7 +73,7 @@ if (
 }
 const required = policies[policy]
 const model = process.env.EVAL_MODEL ?? "claude-opus-5-5"
-const limit = 24
+const limit = structural ? 40 : 24
 const dir = mkdtempSync(path.join(tmpdir(), "spindle-trial-"))
 const workspace = path.join(dir, "workspace")
 const sessions = path.join(dir, "sessions")
@@ -118,6 +137,15 @@ The amount column is in cents. Invoice totals include every item. A quantity of 
 }
 
 const prepare = () => {
+  if (structural) {
+    const fixture = process.env.STRUCTURE_REPO
+    git(dir, "clone", "--quiet", "--local", fixture, workspace)
+    writeFileSync(
+      path.join(workspace, "agents.toml"),
+      '[agents."spindle.code_reviewer"]\nmethodologies = ["structure"]\n',
+    )
+    return { parent: local("rev-parse", "HEAD^"), tree: local("rev-parse", "HEAD^{tree}") }
+  }
   git(dir, "init", "-q", workspace)
   if (required.length > 0) {
     writeFileSync(
@@ -141,6 +169,9 @@ const prepare = () => {
 }
 
 const answer = (id) => {
+  if (structural) {
+    return `${id.startsWith("operator") ? "Operator: " : ""}${process.env.STRUCTURE_REPLY}`
+  }
   if (target === "rename") {
     return id.startsWith("operator")
       ? "Operator: The importer upgrades at the same time. The rename is approved and no old key is required."
@@ -251,7 +282,7 @@ const run = async () => {
     parent,
     tree,
     limit,
-    arm: calibrated ? "calibrated" : "control",
+    arm: structureArm ?? (calibrated ? "calibrated" : "control"),
     reviewer: git(root, "rev-parse", "HEAD"),
   }
   if (!flags.includes("--live")) {
@@ -279,6 +310,17 @@ const run = async () => {
       }
       const data = JSON.parse(raw)
       applyArm(data.messages)
+      if (structural) {
+        const recorded = data.messages
+          .flatMap((m) => m.tool_calls ?? [])
+          .find((c) => c.function?.name === "record_assessment")
+        if (recorded) {
+          step.assessment = JSON.parse(recorded.function.arguments)
+        }
+        step.hasReply = data.messages.some(
+          (m) => m.role === "user" && JSON.stringify(m.content).includes(process.env.STRUCTURE_REPLY),
+        )
+      }
       const body = JSON.stringify({ ...data, model })
       const upstream = await fetch("http://127.0.0.1:8317/v1/chat/completions", {
         method: "POST",
