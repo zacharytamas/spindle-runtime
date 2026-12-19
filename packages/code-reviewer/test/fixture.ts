@@ -177,7 +177,15 @@ interface Rpc {
 }
 
 // One `spindle mcp` server for one repository, registered exactly as an operator would.
-export const reviewer = async (workspace: string, script: readonly Call[], env: Record<string, string> = {}) => {
+const checkout = { project: packageRoot, agent: "code_reviewer" }
+
+// `install` registers another installation, such as a project with the published package, by its qualified agent name.
+export const reviewer = async (
+  workspace: string,
+  script: readonly Call[],
+  env: Record<string, string> = {},
+  install = checkout,
+) => {
   const model = await scriptedModel(script)
   const home = temporary("reviewer-host-")
   const sessions = path.join(home, "sessions")
@@ -186,8 +194,8 @@ export const reviewer = async (workspace: string, script: readonly Call[], env: 
   writeFileSync(
     config,
     `[tools.review_code]
-project = ${JSON.stringify(packageRoot)}
-agent = "code_reviewer"
+project = ${JSON.stringify(install.project)}
+agent = ${JSON.stringify(install.agent)}
 config_id = "${CONFIG_ID}"
 input = "structured"
 completion = "interactive"

@@ -62,7 +62,16 @@ Because `request_changes` accepts a standing finding of any severity, an unjusti
 
 The reviewer requires Git `2.31` or later and `spindle mcp` configured for interactive tools.
 
-1. Register `[tools.review_code]` and route its `claude-opus-5-5` model in `~/.config/spindle/config.toml` (see [Configure provider routes](/guides/provider-routing/) and [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/)). `config_id` is required so Spindle passes the repository workspace path to the reviewer.
+1. Install the reviewer with Spindle in a project directory of its own. Spindle loads a project from its `agents/` folder, so create an empty one.
+
+```sh
+mkdir -p ~/.local/share/spindle/code-reviewer/agents
+cd ~/.local/share/spindle/code-reviewer
+npm init -y
+npm install spindle-runtime standardagent-code-reviewer
+```
+
+2. Register `[tools.review_code]` and route its `claude-opus-5-5` model in `~/.config/spindle/config.toml` (see [Configure provider routes](/guides/provider-routing/) and [Expose agents via CLI and MCP](/guides/coding-agents-and-mcp/)). `project` is the absolute path of the directory from step 1, and `agent` is the installed agent's qualified name. `config_id` is required so Spindle passes the repository workspace path to the reviewer.
 
 ```toml
 [providers.work]
@@ -76,21 +85,23 @@ model = "claude-opus-5-5"
 via = "work"
 
 [tools.review_code]
-project = "/path/to/spindle-runtime/packages/code-reviewer"
-agent = "code_reviewer"
+project = "/home/you/.local/share/spindle/code-reviewer"
+agent = "standardagent-code-reviewer/code_reviewer"
 config_id = "spindle.code_reviewer"
 input = "structured"
 completion = "interactive"
 ```
 
-2. Create a private `0700` session directory and a 32-byte base64 encryption key once, storing the key outside the session directory and using the same key across restarts:
+To run the reviewer from a checkout of the Spindle repository instead, set `project` to its `packages/code-reviewer` directory and `agent` to `code_reviewer`.
+
+3. Create a private `0700` session directory and a 32-byte base64 encryption key once, storing the key outside the session directory and using the same key across restarts:
 
 ```sh
 state="$HOME/.local/state/spindle"
 (umask 077 && mkdir -p "$state/sessions" && set -C && openssl rand -base64 32 > "$state/mcp.key")
 ```
 
-3. Point your MCP client at `spindle mcp` with `--sessions-dir`, `--session-ttl`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`) set in the server environment. With an interactive tool registered, Spindle also exposes `spindle_answer` so your coding agent can return answers when the reviewer replies with `needs_input`.
+4. Point your MCP client at `spindle mcp` with `--sessions-dir`, `--session-ttl`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`) set in the server environment. With an interactive tool registered, Spindle also exposes `spindle_answer` so your coding agent can return answers when the reviewer replies with `needs_input`.
 
 <Tabs syncKey="mcp-clients">
   <TabItem label="Codex">

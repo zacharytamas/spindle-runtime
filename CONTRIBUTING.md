@@ -6,9 +6,11 @@ For site builds, Cloudflare setup and rollback, see [Deploy the Spindle docs](pa
 
 ## Describe a release
 
-Run `pnpm changeset` when a change affects users of the CLI or library. Select `spindle-runtime`, choose a version bump, and describe what users can do after the change. Include migration steps for breaking changes. Commit the generated Markdown file with the change.
+Run `pnpm changeset` when a change affects users of a published package. Select `spindle-runtime` for the CLI or library and `standardagent-code-reviewer` for the reviewer, choose a version bump, and describe what users can do after the change. Include migration steps for breaking changes. Commit the generated Markdown file with the change.
 
 Skip the changeset for internal refactors, tests, and documentation that leave runtime behavior unchanged. The workspace root and conformance package stay private.
+
+The reviewer lists `spindle-runtime` as a peer dependency with `workspace:^`. Changesets bumps the reviewer whenever a `spindle-runtime` release leaves that range, so check the reviewer's changelog in the Version Packages PR.
 
 ## Test the npm package
 
@@ -21,6 +23,10 @@ bash scripts/check-package.sh "$out/$archive"
 ```
 
 The check installs the tarball, imports the library, checks both CLI platforms, and runs a generated project without a model key.
+
+`packages/code-reviewer/test/package.test.ts` packs the reviewer with `pnpm pack`, as the release workflow does, installs it beside its peers, and runs a scripted review through the installed agent. It runs with the rest of the suite.
+
+Publish the reviewer only from a tarball that pnpm packed, such as the Release workflow's `changeset-pack-*` artifact. Its `spindle-runtime` peer is `workspace:^`. `pnpm pack` replaces that with a version range, but `npm pack` and `npm publish` copy it unchanged, and npm cannot install the result.
 
 ## Publish the first release
 

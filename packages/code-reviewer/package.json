@@ -1,9 +1,11 @@
 {
   "name": "standardagent-code-reviewer",
   "version": "0.1.0",
-  "private": true,
   "description": "An independent code reviewer that inspects a Git change, interviews its author, and returns a structured review.",
+  "author": "zacharytamas",
   "license": "MIT",
+  "homepage": "https://github.com/zacharytamas/spindle-runtime/tree/main/packages/code-reviewer#readme",
+  "bugs": "https://github.com/zacharytamas/spindle-runtime/issues",
   "keywords": [
     "standardagent",
     "standardagents",
@@ -11,18 +13,49 @@
     "git",
     "mcp"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zacharytamas/spindle-runtime.git",
+    "directory": "packages/code-reviewer"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "methodologies"
+  ],
+  "standardagent": {
+    "entryAgents": [
+      "code_reviewer"
+    ]
   },
   "imports": {
     "#code-reviewer/test/*.ts": "./test/*.ts",
     "#code-reviewer/agents/*.ts": "./agents/*.ts",
     "#code-reviewer/*.ts": "./src/*.ts"
   },
+  "scripts": {
+    "build": "node --conditions=spindle-source scripts/build.ts",
+    "prepack": "npm run build"
+  },
   "dependencies": {
-    "@standardagents/spec": "0.45.13",
-    "spindle-runtime": "workspace:*",
     "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@standardagents/spec": "^0.45.13",
+    "spindle-runtime": "workspace:^"
+  },
+  "devDependencies": {
+    "@standardagents/spec": "0.45.13",
+    "rolldown": "1.5.0",
+    "spindle-runtime": "workspace:*"
   }
 }

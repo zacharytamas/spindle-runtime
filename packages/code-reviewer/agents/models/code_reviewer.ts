@@ -1,5 +1,5 @@
 import { defineModel } from "@standardagents/spec"
-import { openaiCompatible } from "spindle-runtime"
+import { openaiCompatible } from "spindle-runtime/openai-compatible"
 
 // The operator routes this model ID to a connection in their Spindle configuration. Another runtime supplies its own
 // model definition under the same name.

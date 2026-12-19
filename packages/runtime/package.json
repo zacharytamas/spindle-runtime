@@ -33,6 +33,11 @@
       "spindle-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./openai-compatible": {
+      "spindle-source": "./src/openai-compatible.ts",
+      "types": "./dist/openai-compatible.d.ts",
+      "default": "./dist/openai-compatible.js"
     }
   },
   "imports": {

@@ -12,13 +12,14 @@ import {
   type RuntimeStreamHost, type RuntimeStreamHostOpenRequest, type RuntimeStreamHostOpenResult,
   type RuntimeStreamHostStream,
 } from "spindle-runtime"
+import { openaiCompatible as standaloneOpenaiCompatible } from "spindle-runtime/openai-compatible"
 
 const options: GenerateTypesOptions = { root: ".", check: true }
 const generation = generateTypes(options)
 declare const generated: Effect.Success<typeof generation>
 const result: GeneratedTypes = generated
 const tag: "TypeRegistryError" = new TypeRegistryError({ message: "stale" })._tag
-const names: string[] = [anthropic, openaiCompatible, openrouter].map(factory => providerIdentity(factory))
+const names: string[] = [anthropic, openaiCompatible, standaloneOpenaiCompatible, openrouter].map(factory => providerIdentity(factory))
 const catalog = queryProviderCatalog(openaiCompatible)
 declare const resolved: Effect.Success<typeof catalog>
 const client: ProviderCatalogClient = resolved
@@ -72,7 +73,11 @@ it.live(
       expect(checked.code, checked.text).toBe(0)
       yield* write(
         "smoke.mjs",
-        'import { providerIdentity, openaiCompatible } from "spindle-runtime"; providerIdentity(openaiCompatible)',
+        [
+          'import { providerIdentity, openaiCompatible } from "spindle-runtime"',
+          'import { openaiCompatible as standalone } from "spindle-runtime/openai-compatible"',
+          'if (standalone !== openaiCompatible || providerIdentity(standalone) !== "openai_compatible") process.exit(1)',
+        ].join("\n"),
       )
       const loaded = yield* command(root, [platformName, "smoke.mjs"])
       expect(loaded.code, loaded.text).toBe(0)
