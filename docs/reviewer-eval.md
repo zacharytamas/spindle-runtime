@@ -138,3 +138,11 @@ All 80 reviews completed with full readable coverage. Each recorded at least one
 Both instructions together distinguished the worker and migration pairs twice each. The reviewer never interviewed the bound side of wrappers, scattered or states and blocked all six. Approval alone also blocked both bound migration examples after hearing the answer. It questioned whether external instrumentation could observe internal calls; the script did not specify how instrumentation works. The question-only arm asked about the concrete alternative more often but rarely requested changes. Some questions listed possible explanations.
 
 Exploratory follow-up: `--live --checkpoint` repeats the same 20 trials with both instructions and a prompt to ask before blocking on structural simplification unless affirmative repository evidence settles feasibility. Score with the same rules. This was selected after seeing the first results, so treat it as a hypothesis for independent validation.
+
+### Ask before blocking at 9e70b3e2
+
+All 20 reviews completed. Each recorded a finding and asked the host one question about a concrete alternative before receiving the scenario facts. All ten free cases requested changes; all ten bound cases permitted merging. This took 169 requests and 1,582,399 reported tokens versus 149 and 1,335,615 with the combined instructions alone. Run `node scripts/check-structure-eval.mjs DIRECTORY --checkpoint` to verify trees, coverage and ordering.
+
+The largest change was in wrappers, scattered and states. In the combined arm the reviewer had blocked all six bound cases without asking. With the extra instruction it elicited the constraint every time. It could still flag residual risks, such as an error-prone positional setter even when the compiler requires four separate fields.
+
+This result is exploratory. The scorer saw arm names. Five synthetic changes were reused twice, and all ten variants reward asking. The keyword host supplied an idealized explanation of otherwise invisible obligations. It did not test whether the reviewer accepts plausible but incorrect claims or burdens the host when no question is needed. No production defaults changed. Validate on unseen cases with checkable constraints, misleading claims, self-contained decisions and partial constraints before adoption.
