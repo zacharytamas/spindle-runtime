@@ -21,3 +21,27 @@ Opus retained the invoice zero-quantity defect and withdrew the field-rename con
 ## Follow-up design
 
 Compare `default` (model-selected), `correctness`, `pair` (correctness and tests) and `all` (all five). Requirements are minimums. Check which methods actually loaded. Repeat matching cases under every policy, count budget failures separately and keep scoring criteria fixed. Compare requests and reported token usage alongside detections. Use fresh trials, excluding the pilot from the comparison.
+
+## Methodology comparison at 14489684
+
+`node scripts/reviewer-matrix.mjs` prints the plan. With `--live` it runs 48 trials, four at a time, writing private JSON files under the printed temporary directory. This can send up to 1,152 model requests. The original run used the same schedule in a temporary launcher with the committed single-trial runner. All 48 Opus 5.5 reviews completed with full readable coverage. No pilot observations are included.
+
+Each cell gives the two successive runs. `L` and `M` indicate low and medium severity for the target finding. A dot means no finding identified both the mechanism and its consequence. Scores use the full claim, including secondary scenarios, rather than matching titles. The control is excluded from detection totals.
+
+| Case | Default | Correctness | Correctness + tests | All five |
+| --- | --- | --- | --- | --- |
+| temp | `L.` | `LL` | `LL` | `LL` |
+| answers | `L.` | `L.` | `.L` | `LL` |
+| quotes | `LL` | `LL` | `LL` | `.L` |
+| stat | `..` | `..` | `..` | `..` |
+| delivery | `L.` | `LM` | `LL` | `LM` |
+| quotes-fixed | `..` | `..` | `..` | `..` |
+| Target detections | 5/10 | 7/10 | 7/10 | 7/10 |
+| Requests including controls | 130 | 123 | 133 | 167 |
+| Reported tokens including controls | 2,882,880 | 2,459,169 | 2,547,655 | 2,900,389 |
+
+These token totals include repeated context and cache hits. They do not measure monetary cost. Default loaded correctness in 9 of 12 trials. The correctness-only requirement also loaded tests once. The other policies loaded exactly their required methods. The 40 defective trials produced 38 approvals and two approvals with comments. Both comments verdicts were on delivery. None requested changes. Detection and the decision to block a change are separate outcomes.
+
+All eight controls stopped reporting the quoted-identifier problem. All eight independently flagged another behavior: `Unknown (never measured)` passes the usable-answer check. Testing the expression at `aa0ba2a9` and `e8dafc36` confirmed the change. The documented `unknown:` convention still works. A corrected target is not necessarily clean, so this sample cannot estimate the false-positive rate.
+
+Two repeats on five related defects cannot establish a winning policy. The earlier default miss on quotes did not reproduce. Requiring correctness is the cheapest candidate by observed request count, but adding more required methods did not improve aggregate detection. For a follow-up, keep detection separate from verdict and test whether repository-specific Git guidance helps on stat, which all eight trials missed.
