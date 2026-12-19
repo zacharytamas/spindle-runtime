@@ -292,3 +292,9 @@ Criteria 1, 2 and 4 pass. Criterion 3 fails: 3 of 8 constrained reviews asked a 
 - Requests 109 versus 88; reviewer tokens 1,056,854 versus 768,215; author tokens 20,501 versus 4,309.
 
 The reviewer asks a second, sharper question when the first answer leaves a simpler option open. This is now shown in one fixture family, three times, not across a corpus.
+
+## Adopted in the shipped reviewer
+
+The `checkpoint` instructions now live in `packages/code-reviewer/agents/prompts/code_reviewer.ts` under "Structural decisions", and the structure methodology no longer implies severity decides merge readiness. Across the three runs after the rule was chosen, checkpoint beat the then-current reviewer each time: 16 vs 8 (holdout), 17 vs 10 (model author) and 12 vs 5 (follow-up). The harness refuses to add a structural arm on top of the shipped section; reproduce earlier arms from a commit before the adoption.
+
+`node scripts/structure-eval.mjs --live --shipped` reruns the 12 follow-up reviews against the shipped prompt with no injection. Run with the adopted prompt before it was committed, it made 11 of 12 decisions correctly, using 98 requests and 924,835 reviewer tokens. The miss was one `arrays-literal` review. Its narrow author did not say the bridge parses only literal arrays, and the reviewer, without asking a second question, blocked on building the exports from one table. That proposal would have broken the bridge. Two `arrays-derived` reviews asked the second question and blocked correctly. The other `arrays-literal` review approved after one question. Those records name `eab359ca` as the reviewer revision because they ran from the working tree; `packages/` there matches `e248158a`.

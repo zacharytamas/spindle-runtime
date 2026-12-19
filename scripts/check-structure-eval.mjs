@@ -16,6 +16,7 @@ assert.equal(preview("--checkpoint").length, 20)
 assert.equal(preview("--holdout").length, 32)
 assert.equal(preview("--authors").length, 36)
 assert.equal(preview("--followup").length, 24)
+assert.equal(preview("--shipped").length, 12)
 for (const [family, kinds] of [
   ["arrays", ["free", "literal", "derived"]],
   ["events", ["free", "fixed", "importable"]],

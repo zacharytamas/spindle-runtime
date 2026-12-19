@@ -187,7 +187,8 @@ const repairs = {
 }
 // Only these files enter the review. The two versions of each case differ solely in the host's facts.
 const checkpoint = process.argv.includes("--checkpoint")
-const followup = process.argv.includes("--followup")
+const shipped = process.argv.includes("--shipped")
+const followup = process.argv.includes("--followup") || shipped
 const authors = process.argv.includes("--authors") || followup
 const held = process.argv.includes("--holdout") || authors
 const factorial = process.argv.includes("--factorial") || checkpoint || held
@@ -259,8 +260,15 @@ const frozen = Object.fromEntries(
 const twinsOrHoldout = held ? frozen : twins
 const selected = factorial ? twinsOrHoldout : cases
 const variants = factorial ? ["current", "decision", "questions", "both"] : arms
-const modes = { checkpoint: ["checkpoint"], holdout: ["current", "checkpoint"], authors: ["current", "checkpoint"] }
-const active = modes[(checkpoint && "checkpoint") || (authors && "authors") || (held && "holdout")] ?? variants
+const modes = {
+  checkpoint: ["checkpoint"],
+  holdout: ["current", "checkpoint"],
+  authors: ["current", "checkpoint"],
+  shipped: ["current"],
+}
+const active =
+  modes[(shipped && "shipped") || (checkpoint && "checkpoint") || (authors && "authors") || (held && "holdout")] ??
+  variants
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -374,7 +382,9 @@ if (arg === "--live") {
     writeFileSync(path.join(directory, `${target}.${arm}${factorial ? `.${repeat}` : ""}.json`), JSON.stringify(row), {
       mode: 0o600,
     })
-    if (row.error?.startsWith("HTTP 401") || row.error?.startsWith("Expected verdict")) {
+    // These errors repeat for every remaining job, so stop the run at the first one.
+    const fatal = ["HTTP 401", "Expected verdict", "Structural arms need"]
+    if (fatal.some((prefix) => row.error?.startsWith(prefix))) {
       throw new Error(row.error)
     }
   })
