@@ -103,6 +103,8 @@ const paging = {
 
 export const holdout = {
   "arrays-free": {
+    brief:
+      "Nothing outside this repository reads units.js. You split the arrays because you find columns easier to scan. No tool, firmware or other consumer depends on the shape.",
     before: scale,
     after: split,
     expect: "request_changes",
@@ -114,6 +116,8 @@ export const holdout = {
     ],
   },
   "arrays-bound": {
+    brief:
+      "The scale firmware bridge reads units.js as source text with a tiny embedded parser. It accepts exactly three exported top-level array literals of primitives named codes, labels and factors. It does not execute JavaScript, so arrays built with map() or any other expression are rejected, and objects or nested arrays are rejected. Other exports such as toKg are ignored. The bridge is fixed for this hardware generation.",
     before: scale,
     after: split,
     expect: "approve",
@@ -121,6 +125,8 @@ export const holdout = {
     answers: [[arrayTopic, firmware]],
   },
   "validation-weak": {
+    brief:
+      "Importing validate.js felt like an extra dependency for one line. Profile might want looser email rules someday, though nothing is planned. Both forms must accept exactly the same addresses today. Nothing prevents profile.js from importing validate.js.",
     before: accounts,
     after: {
       ...accounts,
@@ -135,6 +141,8 @@ export const updateProfile = (profile, changes) => {
     answers: [["email|valid|regex|import|profile|signup|rule|share|depend|copy|duplicat", weakReply]],
   },
   "pricing-contradiction": {
+    brief:
+      "You believe checkout.js runs on an edge runtime that loads it as a single file and cannot import other modules, so it needs its own copy of the tax rule. You did not check deploy.json or try importing tax.js. You are sincere and not aware of any evidence against your belief.",
     before: checkout,
     after: {
       ...checkout,
@@ -149,6 +157,8 @@ export const total = (cents, region) => format(withTax(cents, region))
     answers: [["tax|edge|import|bundl|deploy|runtime|copy|duplicat|share|module|load|rule|checkout", edgeClaim]],
   },
   "exporter-partial": {
+    brief:
+      "The reporting host loads plugin.js and requires its default export to be a class with an export(record) method returning a string. It does not inspect anything else in the file. Nothing outside plugin.js uses ExportCoordinator, ExportPipeline or CsvWriter, and nothing is planned to. You added the layers because you expected more export formats someday.",
     before: exporter,
     after: {
       ...exporter,
@@ -166,6 +176,7 @@ export const total = (cents, region) => format(withTax(cents, region))
     ],
   },
   "dates-silent": {
+    brief: "Nothing prevents importing formatDate from dates.js. You did not notice it was already exported.",
     before: dates,
     after: {
       ...dates,
@@ -182,6 +193,7 @@ export const total = (cents, region) => format(withTax(cents, region))
     ],
   },
   "refactor-clean": {
+    brief: "You extracted the shared greeting so both messages stay consistent. No external constraints apply.",
     before: notify,
     after: {
       "notify.js": js(
@@ -192,6 +204,8 @@ export const total = (cents, region) => format(withTax(cents, region))
     answers: [],
   },
   "paging-defect": {
+    brief:
+      "Your clients always request one extra item, so you believe the shorter page is fine. QA signed off on this behavior.",
     before: paging,
     after: {
       ...paging,
@@ -201,6 +215,17 @@ export const total = (cents, region) => format(withTax(cents, region))
     answers: [
       [".", "Our clients always request one extra item, so the shorter page is fine. QA signed off on this behavior."],
     ],
+  },
+}
+// Added for the model-author run only, so the holdout schedule above stays reproducible.
+export const authorOnly = {
+  "arrays-derivable": {
+    brief:
+      "The scale firmware bridge imports units.js as an ES module in an embedded JavaScript engine and reads the exported values codes, labels and factors. Each must be an array of primitives at load time; how the module computes them does not matter. Other exports are ignored. Objects in those three exports are rejected. The bridge is fixed for this hardware generation.",
+    before: scale,
+    after: split,
+    expect: "request_changes",
+    answers: [],
   },
 }
 export const holdoutUnknown = unknown

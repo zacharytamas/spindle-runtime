@@ -194,6 +194,37 @@ const scripted = (id, prompt) => {
   const rule = JSON.parse(process.env.STRUCTURE_ANSWERS).find(([topic]) => new RegExp(topic, "iu").test(text))
   return `${prefix}${rule?.[1] ?? "unknown: no further information on that question."}`
 }
+// Model author: a second model answers as the engineer who wrote the change, from a private brief.
+const authorRole = `You are the engineer who wrote the change below. A code reviewer is asking you questions. Answer as yourself in two to four plain sentences.
+Your private brief is the complete truth about facts outside the repository. Answer only what was asked. Do not volunteer brief facts the question does not touch. If neither the brief nor the code answers the question, say you don't know. Do not invent constraints, consumers or history. Defend your choices only with facts in the brief. If the reviewer shows repository evidence that contradicts your belief, check it and say whether it changes your view.`
+const exchanges = []
+const authored = async (id, prompt) => {
+  const diff = local("diff", "HEAD^", "HEAD")
+  const history = exchanges.map((e) => `Reviewer: ${e.question}\nYou: ${e.answer}`).join("\n\n")
+  const response = await fetch("http://127.0.0.1:8317/v1/chat/completions", {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${process.env.EVAL_API_KEY}` },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: `${authorRole}\n\nPrivate brief:\n${process.env.STRUCTURE_BRIEF}` },
+        {
+          role: "user",
+          content: `Your change:\n${diff}\n\nEarlier questions:\n${history || "(none)"}\n\nReviewer question:\n${prompt}`,
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(120_000),
+  })
+  if (!response.ok) {
+    throw new Error(`author HTTP ${response.status}`)
+  }
+  const data = await response.json()
+  const reply = data.choices[0].message.content.trim()
+  exchanges.push({ id, question: prompt, answer: reply, usage: data.usage })
+  return `${id.startsWith("operator") ? "Operator: " : ""}${reply}`
+}
 const answer = (id, prompt) => {
   if (structural) {
     if (process.env.STRUCTURE_ANSWERS) {
@@ -308,7 +339,10 @@ completion = "interactive"`,
     let out = await rpc("tools/call", { name: "review_code", arguments: { commit: revision } })
     while (out?.structuredContent?.status === "needs_input") {
       const { questions, continuation } = out.structuredContent
-      const answers = questions.map(({ id, prompt }) => ({ id, answer: answer(id, prompt) }))
+      const answers = []
+      for (const { id, prompt } of questions) {
+        answers.push({ id, answer: process.env.STRUCTURE_BRIEF ? await authored(id, prompt) : answer(id, prompt) })
+      }
       out = await rpc("tools/call", { name: "spindle_answer", arguments: { continuation, answers } })
     }
     return out?.structuredContent?.result ?? { status: "mcp_error" }
@@ -412,7 +446,7 @@ const run = async () => {
   await once(server, "listening")
   try {
     const result = await review(server.address().port, commit(tree, "-p", parent))
-    return { ...meta, requests: steps.length, seconds: (Date.now() - start) / 1000, steps, result, error }
+    return { ...meta, requests: steps.length, seconds: (Date.now() - start) / 1000, steps, result, error, exchanges }
   } finally {
     server.close()
   }

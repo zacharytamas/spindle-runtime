@@ -188,7 +188,8 @@ const repairs = {
 }
 // Only these files enter the review. The two versions of each case differ solely in the host's facts.
 const checkpoint = process.argv.includes("--checkpoint")
-const held = process.argv.includes("--holdout")
+const authors = process.argv.includes("--authors")
+const held = process.argv.includes("--holdout") || authors
 const factorial = process.argv.includes("--factorial") || checkpoint || held
 const pairs = {
   reuse: [
@@ -238,15 +239,18 @@ const twins = Object.fromEntries(
   ),
 )
 const holdoutModule = pathToFileURL(path.join(import.meta.dirname, "holdout-cases.mjs")).href
-const { holdout } = await import(holdoutModule)
+const { holdout, authorOnly } = await import(holdoutModule)
 const frozen = Object.fromEntries(
-  Object.entries(holdout).map(([name, c]) => [name, [c.before, c.after, c.key ?? "", undefined, c.answers]]),
+  Object.entries(authors ? { ...holdout, ...authorOnly } : holdout).map(([name, c]) => [
+    name,
+    [c.before, c.after, c.key ?? "", undefined, c.answers, c.brief],
+  ]),
 )
 const twinsOrHoldout = held ? frozen : twins
 const selected = factorial ? twinsOrHoldout : cases
 const variants = factorial ? ["current", "decision", "questions", "both"] : arms
-const modes = { checkpoint: ["checkpoint"], holdout: ["current", "checkpoint"] }
-const active = modes[(checkpoint && "checkpoint") || (held && "holdout")] ?? variants
+const modes = { checkpoint: ["checkpoint"], holdout: ["current", "checkpoint"], authors: ["current", "checkpoint"] }
+const active = modes[(checkpoint && "checkpoint") || (authors && "authors") || (held && "holdout")] ?? variants
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -298,7 +302,9 @@ const direct = async (dir, after) => {
   }
 }
 const trial = async (target, arm, live) => {
-  const [before, after, reply, topic, answers] = (process.argv.includes("--repairs") ? repairs : selected)[target]
+  const [before, after, reply, topic, answers, brief] = (process.argv.includes("--repairs") ? repairs : selected)[
+    target
+  ]
   const dir = mkdtempSync(path.join(tmpdir(), "review-case-"))
   try {
     const meta = { target, arm, ...prepare(dir, before, after) }
@@ -321,6 +327,7 @@ const trial = async (target, arm, live) => {
         STRUCTURE_REPLY: reply,
         STRUCTURE_TOPIC: topic ?? "",
         STRUCTURE_ANSWERS: answers ? JSON.stringify(answers) : "",
+        STRUCTURE_BRIEF: authors ? brief : "",
       },
       stdio: ["ignore", "pipe", "inherit"],
     })

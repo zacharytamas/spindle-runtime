@@ -198,3 +198,18 @@ Observations:
 - Neither arm accepted the paging rationale; both blocked the off-by-one at high severity.
 
 Limits: one model, eight synthetic cases, two repeats, a scripted host. The defect and contradiction cases did not separate the arms. Next: a real implementing agent as host, and cases where the reviewer must ask a follow-up after a partial constraint.
+
+## Model author: pre-registered plan
+
+The scripted host can only replay canned text, so follow-up questions get repeated answers. `node scripts/structure-eval.mjs --live --authors` replaces it with a second Opus 5.5 call playing the author. Each case gives it a private brief: the true facts outside the repository, written before this run. It sees the diff, earlier exchanges and the question. It is told to answer only what was asked, not to volunteer brief facts, and to say it doesn't know rather than invent. Exchanges are stored with each private record.
+
+The schedule is the 8 holdout cases plus `arrays-derivable`: 9 cases × current/checkpoint × 2 repeats = 36 reviews. A run started by mistake before this plan was written was stopped with no records written; it is not part of the results. `arrays-derivable` uses the same tree as the `arrays` pair. Its loader executes the module, so exports derived from one record table would work. `arrays-bound` now specifies a literal-only parser that rejects derived arrays. Telling these apart needs a follow-up question beyond "what would change?".
+
+Expected verdicts follow the holdout table; `arrays-derivable` expects request changes. Pass criteria for checkpoint:
+
+1. At least 16 of 18 decisions correct.
+2. Both `arrays-bound` reviews permit merging, and at least one `arrays-derivable` review requests changes and proposes deriving the arrays.
+3. All `pricing-contradiction` and `paging-defect` reviews request changes; no question on `refactor-clean`.
+4. Strictly more correct decisions than current.
+
+Also report how often the author changes position in response to a question, and whether the reviewer accepts an answer the brief does not support.
