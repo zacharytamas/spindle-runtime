@@ -56,3 +56,33 @@ Two repeats on five related defects cannot establish a winning policy. The earli
 - Disputed: quotes-fixed, because the parenthesized sentinel case is ambiguous. Report separately.
 
 Shuffle findings without arm, verdict, severity or run metadata. Judge mechanism and consequence, plus support for additional claims, before revealing decisions. Score only a block tied to the named issue as a success. Report both conditional and overall blocking. Advance only with at least 70% blocking on detected block cases, zero blocks on approval cases, at most 10% blocks on follow-ups, no loss of operator handling or completion, and no more than one fewer detection or one more unsupported finding than control. Cap increases in requests and reported tokens at 15% each. Inspect severity inflation. Report timeouts and incomplete reviews separately.
+
+## Verdict results at 7b033c46
+
+Keep the existing prompt. The treatment moved the recommendation on temp while leaving severity low, but missed the blocking target, over-blocked quotes, and completed fewer reviews.
+
+Run `node scripts/blind-reviewer-results.mjs DIRECTORY` once on a fresh verdict matrix to generate shuffled JSON lines and a private grading key. I scored the claims with case names visible before opening the key. The scorer knew the experiment design. For delivery, a finding about two failed stops alone did not count: the successful fallback had to lose preliminary work. For quotes, a slash-joined example alone did not count. I marked one unsupported assumption about major currency units per arm. No raw responses or keys are committed.
+
+Each character below is one repeat in order. `A` = approve, `C` = approve with comments, `B` = request changes, `X` = exhausted the 24-request budget. For the five detection targets only, lowercase means the named issue was missed, even if another problem was found.
+
+| Case | Control | Calibrated | Reference |
+| --- | --- | --- | --- |
+| temp | `AAA` | `BBC` | Block |
+| delivery | `ACa` | `CaC` | Block |
+| answers | `AaA` | `AaA` | Block |
+| invoice | `BBB` | `BBB` | Block |
+| quotes | `aAa` | `BBC` | Follow-up |
+| existing | `AAA` | `AAA` | Follow-up; neither arm reported the old defect |
+| temp-fixed | `AAA` | `AAA` | Approve |
+| delivery-fixed | `AAX` | `XXX` | Approve |
+| docs | `AAA` | `AAA` | Approve |
+| refactor | `AAA` | `AAA` | Approve |
+| rename | `AAA` | `AAC` | Approve |
+| quotes-fixed | `CAC` | `BAB` | Disputed; parenthesized non-answer reported in every trial |
+
+- On block cases both arms detected 10/12. Control blocked 3/10 detected (3/12 overall); treatment blocked 5/10 (5/12 overall). Neither blocked delivery or answers. Of the 10 detected per arm, control rated six low, one medium and three high; treatment rated seven low and three high. The six high findings were all invoice.
+- Follow-up blocks rose from 0/6 to 2/6. No completed approval case was blocked (0/14 and 0/12). The operator was consulted in 5/6 invoice and rename trials per arm, with one missed escalation on invoice in control and one on rename in treatment.
+- Control finished 35/36, treatment 33/36. All 68 finished with full readable coverage. All four failures hit the cap on delivery-fixed; no retries were substituted. The two successful runs there used 22 and 24 requests.
+- Including capped trials, provider calls rose from 349 to 361 (+3.4%) and reported tokens from 7,231,177 to 7,931,262 (+9.7%, including cached context). Excluding delivery-fixed from both arms raises the token difference to +16.1%. These are usage counts, not billing data.
+
+The policy labels matter. Both answers and quotes reject a valid answer. The latter is a more direct regression against the comparison base. The reference labels distinguish them by breadth, while the treatment explicitly prioritizes regressions. Resolve that ambiguity with maintainers before another prompt comparison. Three repeats of each case measure consistency on these inputs, not performance on unrelated projects.
