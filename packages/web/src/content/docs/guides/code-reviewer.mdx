@@ -51,10 +51,10 @@ Severity limits what approval verdicts can accept, not what can block a merge. T
 
 | Verdict | Allowed standing findings | Readable coverage required |
 | --- | --- | --- |
-| `approve` | `low` findings only, or none | Every readable changed file read in full with `read_diff` before assessment |
-| `approve_with_comments` | `medium` or `low` findings, or none | Every readable changed file read in full with `read_diff` before assessment |
+| `approve` | `low` findings only, or none | Yes: every readable changed file read in full with `read_diff` before `record_assessment` |
+| `approve_with_comments` | `medium` or `low` findings, or none | Yes: every readable changed file read in full with `read_diff` before `record_assessment` |
 | `request_changes` | At least one finding of any severity (`low`, `medium`, `high`, or `critical`) | No |
-| `inconclusive` | Any | No |
+| `inconclusive` | Any findings, or none | No |
 
 Because `request_changes` accepts a standing finding of any severity, an unjustified structural problem blocks a merge even when its severity is `low` or `medium`. A nonempty change with no readable files cannot be approved; an empty change can.
 
@@ -104,6 +104,7 @@ args = [
   "--sessions-dir", "/home/you/.local/state/spindle/sessions",
   "--session-ttl", "86400",
 ]
+env = { SPINDLE_ENCRYPTION_KEY_FILE = "/home/you/.local/state/spindle/mcp.key" }
 ```
 
   </TabItem>
@@ -122,7 +123,8 @@ args = [
         "/home/you/.local/state/spindle/sessions",
         "--session-ttl",
         "86400"
-      ]
+      ],
+      "env": { "SPINDLE_ENCRYPTION_KEY_FILE": "/home/you/.local/state/spindle/mcp.key" }
     }
   }
 }
@@ -209,9 +211,9 @@ If a review cannot finish (for example, answers are unusable or the snapshot is 
 ## Limits
 
 - **MCP only.** `spindle invoke` rejects interactive registrations with `invalid_config`; run the reviewer through `spindle mcp`.
-- **Git isolation and budgets.** Every Git command runs in a private Git directory without repository, user, or system config, so hooks, filters (such as Git LFS or git-crypt), external diffs, and `safe.directory` settings never run. Repositories owned by another user are refused, and each tool call shares a 120-second Git deadline and a 64 MiB output cap.
-- **Credential withholding is name-based.** Files whose names look like credentials (`.env` variants except `.example`, `.sample`, `.template`, and `.defaults`; `.netrc`; `.npmrc`; `.pypirc`; `.git-credentials`; `credentials` and `credentials.json`; SSH private keys such as `id_rsa` and `id_ed25519`; `.pem`/`.key`; keystores) are withheld and listed in `reviewed.withheld`. This is not a secret scanner: a secret in an ordinarily named file is still read.
-- **Coverage and size caps.** Only `read_diff` counts toward review coverage (`read_file` and `search_code` do not). Binary files are reported as `unsupported`, filter-rewritten files are excluded from diffs, and results must stay under 512 KiB (incomplete results truncate above that limit).
+- **Git isolation and budgets.** Every Git command runs in a private Git directory without repository, user, or system config, so hooks, filters (such as Git LFS or git-crypt) and external diffs never run. Because `safe.directory` is read only from user and system config, a repository owned by another user is refused, and each tool call shares a 120-second Git deadline and a 64 MiB output cap.
+- **Credential withholding is name-based.** Files whose names look like credentials (`.env` variants except `.example`, `.sample`, `.template`, and `.defaults`; `.netrc`; `.npmrc`; `.pypirc`; `.git-credentials`; `credentials` and `credentials.json`; SSH private keys such as `id_rsa` and `id_ed25519`; files ending in `.pem` or `.key`; keystores ending in `.p12`, `.pfx`, `.jks` or `.keystore`) are withheld and listed in `reviewed.withheld`. This is not a secret scanner: a secret in an ordinarily named file is still read.
+- **Coverage and size caps.** Only `read_diff` counts toward review coverage (`read_file` and `search_code` do not). Binary files are reported as `unsupported`, filter-rewritten files are excluded from diffs, and results must stay under 512 KiB. A finished review over that size is refused until the reviewer shortens it; an incomplete result is truncated to fit.
 
 <Aside type="note" title="Full reference and edge cases">
   For snapshot retention, shallow clones, rename withholding, incomplete truncation fields, and cross-runtime

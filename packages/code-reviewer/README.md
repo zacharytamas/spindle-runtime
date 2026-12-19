@@ -90,7 +90,7 @@ Review coverage comes only from `read_diff`. `read_file` and `search_code` never
 
 ## Install with Spindle
 
-The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [Spindle configuration file](../../README.md#register-agent-tools) (`~/.config/spindle/config.toml`), and route its model to a connection you control.
+The reviewer needs Git 2.31 or later and a Spindle build with interactive MCP tools. Register it in your [Spindle configuration file](../../README.md#register-agent-tools) (by default `~/.config/spindle/config.toml`), and route its model to a connection you control.
 
 ```toml
 [providers.work]
