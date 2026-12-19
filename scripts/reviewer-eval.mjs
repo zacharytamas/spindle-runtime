@@ -90,6 +90,11 @@ const required = policies[policy]
 const model = process.env.EVAL_MODEL ?? "claude-opus-5-5"
 const limit = structural ? 40 : 24
 const dir = mkdtempSync(path.join(tmpdir(), "spindle-trial-"))
+// structure-eval stops sibling trials with SIGTERM. Exiting closes the model proxy, so Spindle can send no more requests.
+process.once("SIGTERM", () => {
+  rmSync(dir, { recursive: true, force: true })
+  process.exit(143)
+})
 const workspace = path.join(dir, "workspace")
 const sessions = path.join(dir, "sessions")
 const config = path.join(dir, "operator.toml")

@@ -311,6 +311,8 @@ const direct = async (dir, after) => {
     result: { ...JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)), status: "complete" },
   }
 }
+// Reviewer processes still running, so a failed run can stop them before it exits.
+const running = new Set()
 const trial = async (target, arm, live) => {
   const [before, after, reply, topic, answers, brief] = (process.argv.includes("--repairs") ? repairs : selected)[
     target
@@ -342,7 +344,8 @@ const trial = async (target, arm, live) => {
       },
       stdio: ["ignore", "pipe", "inherit"],
     })
-    const closed = once(child, "close")
+    running.add(child)
+    const closed = once(child, "close").finally(() => running.delete(child))
     let out = ""
     child.stdout.setEncoding("utf8")
     for await (const chunk of child.stdout) {
@@ -374,7 +377,8 @@ for (const repeat of factorial ? [1, 2] : [1]) {
 if (arg === "--live") {
   const directory = mkdtempSync(path.join(tmpdir(), "structure-matrix-"))
   process.stdout.write(`${directory}\n`)
-  const worker = async () => {
+  let failure
+  const drain = async () => {
     while (jobs.length) {
       const { target, arm, repeat } = jobs.shift()
       const row = await trial(target, arm, true)
@@ -389,7 +393,22 @@ if (arg === "--live") {
       }
     }
   }
+  const worker = async () => {
+    try {
+      await drain()
+    } catch (error) {
+      // Stop the other workers' reviews; each trial still awaits its process and removes its fixture.
+      failure ??= error
+      jobs.length = 0
+      for (const child of running) {
+        child.kill("SIGTERM")
+      }
+    }
+  }
   await Promise.all(Array.from({ length: 4 }, worker))
+  if (failure) {
+    throw failure
+  }
 } else if (arg && active.includes(variant) && Object.hasOwn(selected, arg)) {
   process.stdout.write(`${JSON.stringify(await trial(arg, variant, false))}\n`)
 } else {
