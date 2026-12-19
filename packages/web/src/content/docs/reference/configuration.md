@@ -44,7 +44,7 @@ Alias must match `/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/` (quote aliases containing dot
 | `description` | No | Agent `toolDescription` | Nonblank tool description |
 | `config_id` | No | None | Exact key matching `[agents."<config_id>"]` in workspace `agents.toml` |
 | `input` | No | `"message"` | `"message"` or `"structured"` |
-| `completion` | No | `"session"` | `"session"` (`state.stopSession({ result })`) or `"reply"` (assistant reply) |
+| `completion` | No | `"session"` | `"session"` (`state.stopSession({ result })`), `"reply"` (assistant reply), or `"interactive"` (MCP conversation via `spindle_answer`) |
 
 ## Workspace `agents.toml`
 
