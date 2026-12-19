@@ -19,6 +19,7 @@ const packageRoot = path.resolve(import.meta.dirname, "..")
 const runtimeRoot = path.resolve(packageRoot, "../runtime")
 const cli = path.join(runtimeRoot, "src/cli/main.ts")
 const AGENT = "standardagent-code-reviewer/code_reviewer"
+const runtimeVersion: string = JSON.parse(readFileSync(path.join(runtimeRoot, "package.json"), "utf8")).version
 
 const run = (cwd: string, command: string, args: readonly string[]) =>
   execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
@@ -31,16 +32,12 @@ const definitionFiles = (kind: string) =>
 describe("the published package", () => {
   let project = ""
 
-  // Build and pack exactly what npm would publish, then install it the way a user would, with its peers beside it.
+  // Pack as the release workflow does: pnpm runs the prepack build and replaces workspace: ranges, which npm pack
+  // leaves in place. Then install the archive the way a user would, with its peers beside it.
   beforeAll(() => {
     const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), "reviewer-package-")))
-    const staged = path.join(scratch, "staged")
-    mkdirSync(staged)
-    for (const entry of ["package.json", "README.md", "LICENSE", "methodologies"]) {
-      run(scratch, "cp", ["-R", path.join(packageRoot, entry), staged])
-    }
-    run(packageRoot, process.execPath, ["--conditions=spindle-source", "scripts/build.ts", path.join(staged, "dist")])
-    const archive = run(staged, "npm", ["pack", "--silent", "--ignore-scripts", "--pack-destination", scratch]).trim()
+    const archive = "reviewer.tgz"
+    run(packageRoot, "pnpm", ["pack", "--silent", "--out", path.join(scratch, archive)])
     project = path.join(scratch, "project")
     const installed = path.join(project, "node_modules/standardagent-code-reviewer")
     mkdirSync(installed, { recursive: true })
@@ -69,6 +66,13 @@ describe("the published package", () => {
     expect(manifest.private).toBeUndefined()
     expect(manifest.keywords).toContain("standardagent")
     expect(manifest.standardagent).toStrictEqual({ entryAgents: ["code_reviewer"] })
+    // npm cannot install a workspace: range, so packing must have replaced every one with a version range.
+    for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+      for (const [name, range] of Object.entries<string>(manifest[field] ?? {})) {
+        expect(range, `${field}.${name}`).not.toMatch(/^workspace:/u)
+      }
+    }
+    expect(manifest.peerDependencies["spindle-runtime"]).toBe(`^${runtimeVersion}`)
     expect(readdirSync(installed).toSorted()).toStrictEqual([
       "LICENSE",
       "README.md",

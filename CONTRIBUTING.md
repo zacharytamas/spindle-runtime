@@ -24,7 +24,9 @@ bash scripts/check-package.sh "$out/$archive"
 
 The check installs the tarball, imports the library, checks both CLI platforms, and runs a generated project without a model key.
 
-`packages/code-reviewer/test/package.test.ts` packs the reviewer the same way, installs it beside its peers, and runs a scripted review through the installed agent. It runs with the rest of the suite.
+`packages/code-reviewer/test/package.test.ts` packs the reviewer with `pnpm pack`, as the release workflow does, installs it beside its peers, and runs a scripted review through the installed agent. It runs with the rest of the suite.
+
+Publish the reviewer only from a tarball that pnpm packed, such as the Release workflow's `changeset-pack-*` artifact. Its `spindle-runtime` peer is `workspace:^`. `pnpm pack` replaces that with a version range, but `npm pack` and `npm publish` copy it unchanged, and npm cannot install the result.
 
 ## Publish the first release
 
