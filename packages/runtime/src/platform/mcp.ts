@@ -15,7 +15,7 @@ import type { Sessions } from "#runtime/platform/mcp-interactive.ts"
 import type { Routes } from "#runtime/providers/routes.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
-import { everyIndex, someIndex } from "#runtime/untrusted.ts"
+import { everyIndex } from "#runtime/untrusted.ts"
 
 interface Options {
   readonly tools: ReadonlyMap<string, ToolRegistration>
@@ -71,6 +71,8 @@ const isIdlessRequest = (message: unknown) =>
 
 const sessionStdio = (stdio: Stdio.Stdio) => {
   let ready = false
+  const invalidPrefix = `${crypto.randomUUID()}:`
+  let batchId = 0
   // Effect decodes this notification only for an established session, including in a batch.
   const protocols = Arr.map(supported, (protocol): McpProtocol.ProtocolAdapter => ({
     ...protocol,
@@ -97,20 +99,49 @@ const sessionStdio = (stdio: Stdio.Stdio) => {
       Stream.run(stdio.stdout()),
       Effect.as(""),
     )
+  // Effect emits decoder errors outside the batch. Reserve a reply in the batch instead, even if all other members are notifications.
+  const admitBatch = (line: string, members: readonly unknown[]) => {
+    if (everyIndex(members, (item) => isEnvelope(item) && !isIdlessRequest(item))) {
+      return line
+    }
+    let errors = 0
+    const batch = members.filter((item) => {
+      if (!isEnvelope(item)) {
+        errors++
+        return false
+      }
+      return !isIdlessRequest(item)
+    })
+    if (errors > 0) {
+      batch.push({ jsonrpc: "2.0", id: `${invalidPrefix}${++batchId}:${errors}`, method: "ping" })
+    }
+    return batch.length === 0 ? "" : JSON.stringify(batch)
+  }
+  const batchReply = (frame: string | Uint8Array) => {
+    if (typeof frame !== "string" || !frame.startsWith("[") || !frame.includes(invalidPrefix)) {
+      return frame
+    }
+    const replies = parseJson(frame)
+    if (!Arr.isArray(replies)) {
+      return frame
+    }
+    const output = replies.flatMap((item) => {
+      if (!Predicate.isObject(item) || typeof item.id !== "string" || !item.id.startsWith(invalidPrefix)) {
+        return [item]
+      }
+      const count = Number(item.id.slice(item.id.lastIndexOf(":") + 1))
+      const error = { code: invalid.code, message: invalid.message }
+      return Array.from({ length: count }, () => ({ jsonrpc: "2.0", id: null, error }))
+    })
+    return `${JSON.stringify(output)}\n`
+  }
   const admit = (line: string) => {
     const message = parseJson(line)
     if (message === undefined) {
       return Effect.succeed(line)
     }
-    if (Array.isArray(message)) {
-      if (!everyIndex(message, isEnvelope)) {
-        return reject(null, invalid)
-      }
-      if (!someIndex(message, isIdlessRequest)) {
-        return Effect.succeed(line)
-      }
-      const batch = message.filter((item) => !isIdlessRequest(item))
-      return Effect.succeed(batch.length === 0 ? "" : JSON.stringify(batch))
+    if (Arr.isArray(message)) {
+      return Effect.succeed(admitBatch(line, message))
     }
     if (!isEnvelope(message)) {
       return reject(null, invalid)
@@ -133,7 +164,12 @@ const sessionStdio = (stdio: Stdio.Stdio) => {
       Stream.encodeText,
       Stream.ignore,
     ),
-    stdout: () => stdio.stdout().pipe(Sink.catch(() => Effect.void)),
+    // RpcServer retries failed sinks. Ending the sink stops the server and interrupts its workers.
+    stdout: () =>
+      stdio.stdout().pipe(
+        Sink.mapInput(batchReply),
+        Sink.catch(() => Effect.void),
+      ),
   })
   return { transport, protocols, handshake: handshake.layer }
 }
