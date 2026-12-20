@@ -311,7 +311,7 @@ Validate definitions, ambient types, TypeScript compilation, and offline tool lo
 
 Because your domain functions and Zod schemas remain in `packages/domain/` and your primary data remains in your own database, you can roll back the trial in stages.
 
-1. Stop `spindle serve`, or remove the `spindle mcp` registration from `~/.config/spindle/config.toml`.
+1. Stop `spindle serve`, or remove the `[tools.*]` alias from `~/.config/spindle/config.toml` (and the `spindle mcp` server entry from your MCP client config).
 2. Export any thread transcripts or `model_calls` audit rows you want to keep from the SQLite file using `sqlite3`.
 3. Delete `packages/support-agent/` (including `.agents/types.d.ts`), remove its CI steps, and remove `spindle-runtime` from workspace dependencies.
 4. Keep `packages/domain/` and your application backend untouched.

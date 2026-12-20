@@ -190,7 +190,9 @@ Make sure the client can find `spindle` on its PATH or use its absolute path. Pa
 
 One server process binds one workspace. If you omit `--workspace`, Spindle uses the server's starting directory. Restart the server to change workspace, registrations or routes. Edits to `agents.toml` take effect the next time you start an alias. Discovery loads trusted project code for every registered alias. If it fails, run `spindle tools describe` with the alias named in the error.
 
-The `session` and `reply` modes return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin stops the server and its workers. External effects can outlive cancellation.
+Spindle supports MCP `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. Use `2025-06-18` or `2025-11-25` if your client reads `outputSchema` or `structuredContent`; earlier revisions receive interactive results as JSON text.
+
+The `session` and `reply` modes return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin or stdout stops the server and its workers. External effects can outlive cancellation.
 
 ### Let an MCP tool ask questions
 
