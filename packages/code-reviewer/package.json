@@ -1,6 +1,6 @@
 {
   "name": "standardagent-code-reviewer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An independent code reviewer that inspects a Git change, interviews its author, and returns a structured review.",
   "author": "zacharytamas",
   "license": "MIT",

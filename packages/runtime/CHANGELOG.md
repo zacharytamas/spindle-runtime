@@ -1,5 +1,12 @@
 # spindle-runtime
 
+## 0.3.0
+
+### Minor Changes
+
+- 36c19ec: `spindle mcp` now negotiates MCP revisions `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25`. If your client only supports the `2024-10-07` draft, upgrade it before updating Spindle. Use `2025-06-18` or `2025-11-25` for structured interactive results. Older revisions receive the same JSON as text.
+- ff11e4e: Import the OpenAI-compatible provider from `spindle-runtime/openai-compatible`. A packaged agent can use it without loading the rest of the runtime, and it is the same factory as the root export, so `[[routes]]` still apply.
+
 ## 0.2.1
 
 ### Patch Changes
