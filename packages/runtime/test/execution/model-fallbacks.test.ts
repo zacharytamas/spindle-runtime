@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { defineHook, defineModel, defineProvider, defineTool, ProviderError } from "@standardagents/spec"
-import type { LLMProviderInterface, ProviderRequest } from "@standardagents/spec"
+import type { LLMProviderInterface, ProviderMessageContent, ProviderRequest } from "@standardagents/spec"
 import { Effect, Fiber, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { z } from "zod"
@@ -295,6 +295,49 @@ describe("model fallbacks", () => {
       ),
     )
   })
+
+  for (const withSecret of [true, false]) {
+    it.effect(`isolates fallback messages from primary edits ${withSecret ? "with" : "without"} redaction`, () => {
+      const secret = "example_dummy_value"
+      const primary = new ScriptedProvider([])
+      const backup = new ScriptedProvider([winner])
+      const observed: (ProviderMessageContent | undefined)[] = []
+      const userMessage = (request: ProviderRequest) => request.messages.find((message) => message.role === "user")
+      let primaryContent: ProviderMessageContent | undefined
+      primary.stream = async (request) => {
+        const user = userMessage(request)
+        if (user) {
+          primaryContent = user.content
+          user.content = `primary edit ${secret}`
+        }
+        throw new ProviderError("primary refused", "invalid_request")
+      }
+      return Effect.gen(function* () {
+        const { id } = yield* createThread("assistant")
+        yield* sendMessage(id, `hello ${secret}`, {
+          secrets: new Set(withSecret ? [secret] : []),
+          observe: (event) =>
+            Effect.sync(() => {
+              if (event.type === "request") {
+                observed.push(userMessage(event.request)?.content)
+              }
+            }),
+        })
+        const expected = withSecret ? "hello [redacted]" : `hello ${secret}`
+        expect(primaryContent).toBe(expected)
+        expect(backup.requests.map((request) => userMessage(request)?.content)).toEqual([expected])
+        expect(observed).toEqual([expected, expected])
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            provider: primary,
+            model: { fallbacks: ["backup"] },
+            models: [model(backup, "backup")],
+          }),
+        ),
+      )
+    })
+  }
 
   it.effect(
     "redacts provider-tool secrets from fallback requests, providerOptions, schemas and observed requests",

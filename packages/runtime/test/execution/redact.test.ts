@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { LinkedSecrets } from "#runtime/execution/env.ts"
 import { redactor } from "#runtime/execution/redact.ts"
 
 describe("redactor", () => {
@@ -67,5 +68,67 @@ describe("redactor", () => {
     // The literal stored secret IS redacted, while its too-short or whitespace-only sanitized spelling is NOT.
     expect(clean(`raw=${collapsesShort} prose=abc`)).toBe("raw=[redacted] prose=abc")
     expect(clean(`raw=${collapsesBlank} indent=     end`)).toBe("raw=[redacted] indent=     end")
+  })
+
+  it("tracks live Set additions, equal-size delete-then-add swaps, and clears", () => {
+    const secrets = new Set(["alpha_secret"])
+    const redact = redactor(secrets)
+    expect(redact("a=alpha_secret b=beta_secret c=gamma_secret")).toBe("a=[redacted] b=beta_secret c=gamma_secret")
+
+    secrets.add("beta_secret")
+    expect(redact("a=alpha_secret b=beta_secret c=gamma_secret")).toBe("a=[redacted] b=[redacted] c=gamma_secret")
+
+    secrets.delete("alpha_secret")
+    secrets.add("gamma_secret")
+    expect(redact("a=alpha_secret b=beta_secret c=gamma_secret")).toBe("a=alpha_secret b=[redacted] c=[redacted]")
+
+    secrets.clear()
+    expect(redact("a=alpha_secret b=beta_secret c=gamma_secret")).toBe("a=alpha_secret b=beta_secret c=gamma_secret")
+  })
+
+  it("tracks LinkedSecrets updates through both the link and its backing sets", () => {
+    const backingA = new Set(["backing_a1"])
+    const backingB = new Set(["backing_b1"])
+    const linked = new LinkedSecrets(backingA, backingB)
+    const redact = redactor(linked)
+    expect(redact("backing_a1 backing_b1")).toBe("[redacted] [redacted]")
+
+    linked.add("linked_c1")
+    expect(linked.size).toBe(3)
+    expect(redact("backing_a1 backing_b1 linked_c1")).toBe("[redacted] [redacted] [redacted]")
+
+    linked.delete("backing_a1")
+    linked.add("linked_d1")
+    expect(linked.size).toBe(3)
+    expect(redact("backing_a1 backing_b1 linked_c1 linked_d1")).toBe("backing_a1 [redacted] [redacted] [redacted]")
+
+    backingA.add("direct_a2")
+    expect(linked.size).toBe(4)
+    expect(redact("direct_a2")).toBe("[redacted]")
+
+    backingA.delete("backing_b1")
+    backingB.delete("backing_b1")
+    backingB.add("direct_b2")
+    expect(linked.size).toBe(4)
+    expect(redact("backing_b1 direct_b2")).toBe("backing_b1 [redacted]")
+  })
+
+  it("redacts lone surrogates, boundary surrogate pairs, metacharacters, NUL bytes, and large secret sets", () => {
+    const redactLone = redactor(new Set(["bad\uD800secret99"]))
+    expect(redactLone("s=bad\uD800secret99")).toBe("s=[redacted]")
+    expect(redactLone("plain unrelated text")).toBe("plain unrelated text")
+
+    const redactSpecial = redactor(new Set(["123456789012345😀tail", "tok.*+?^$(){}|[]\\", "nul\u0000secret12"]))
+    expect(redactSpecial("s=123456789012345😀tail")).toBe("s=[redacted]")
+    expect(redactSpecial("s=tok.*+?^$(){}|[]\\")).toBe("s=[redacted]")
+    expect(redactSpecial("s=nul\u0000secret12")).toBe("s=[redacted]")
+    expect(redactSpecial("plain unrelated text")).toBe("plain unrelated text")
+
+    const many = Array.from({ length: 450 }, (_, index) => `many_secret_${String(index).padStart(4, "0")}`)
+    const redactMany = redactor(new Set(many))
+    expect(redactMany(`first=${many[0]} mid=${many[225]} last=${many[449]}`)).toBe(
+      "first=[redacted] mid=[redacted] last=[redacted]",
+    )
+    expect(redactMany("plain unrelated text")).toBe("plain unrelated text")
   })
 })
