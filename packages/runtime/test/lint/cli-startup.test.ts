@@ -12,7 +12,7 @@ const BLOCKED_EXTERNAL_EXACT = new Set(["@effect/platform-node", "@effect/platfo
 const BLOCKED_EXTERNAL_PREFIXES = [
   "@effect/sql-sqlite-node",
   "@effect/sql-sqlite-bun",
-  "@modelcontextprotocol/sdk",
+  "effect/ai",
   "quickjs-emscripten-core",
   "@jitl/quickjs-ng-wasmfile-release-sync",
   "acorn",

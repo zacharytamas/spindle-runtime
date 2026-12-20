@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
-import { spindleWith } from "#runtime/test/cli/chat-process.ts"
+import { shell, spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
 import { linesOf, spindle, until } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
@@ -75,7 +75,140 @@ const session = Effect.fnUntraced(function* (timeout = "30") {
   return { ...files, child, ...client, initialized: yield* client.initialize }
 })
 
+const batchSession = Effect.gen(function* () {
+  const files = yield* fixture
+  const { root, at, env } = files
+  const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+  const client = mcpClient(child)
+  yield* client.send(
+    "initialize",
+    { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+    1,
+  )
+  const initialized = yield* client.response(1)
+  const readFrame = Effect.fnUntraced(function* (index: number) {
+    yield* until(
+      `MCP line ${index}`,
+      Effect.sync(() => linesOf(child.out()).length > index),
+    )
+    return JSON.parse(linesOf(child.out())[index] ?? "")
+  })
+  return { ...files, child, ...client, initialized, readFrame }
+})
+
+const ping = { jsonrpc: "2.0", method: "ping", id: "ping" }
+
 describe("spindle mcp", () => {
+  it.live(
+    "waits for the initialized notification before admitting tools",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, env, fs } = yield* fixture
+        const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+        const { send, response, call } = mcpClient(child)
+        yield* send("notifications/initialized", {})
+        yield* send("tools/list", {}, 0)
+        expect((yield* response(0)).error.code).toBe(-32_600)
+        yield* send(
+          "initialize",
+          { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+          1,
+        )
+        expect((yield* response(1)).result.protocolVersion).toBe("2025-06-18")
+        yield* call(2, "ask", { message: "too soon" })
+        expect((yield* response(2)).error.code).toBe(-32_600)
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+        yield* send("notifications/initialized", {})
+        yield* send("tools/call", { name: "ask", arguments: { message: "no request ID" } })
+        yield* call(3, "ask", { message: "ready" })
+        expect((yield* response(3)).result.content[0].text).toBe("brief:ready")
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(yield* fs.readFileString(at("requests"))).toBe("x")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "answers malformed input and handles negotiated batches without admitting early or ID-less calls",
+    () =>
+      Effect.gen(function* () {
+        const { child, initialized, readFrame, at, fs } = yield* batchSession
+        expect(initialized.result.protocolVersion).toBe("2025-03-26")
+        const request = {
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: { name: "ask", arguments: { message: "batch" } },
+        }
+        yield* child.type(`${JSON.stringify([{ ...request, id: 2 }, ping])}\n`)
+        expect(yield* readFrame(1)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: 2, error: expect.objectContaining({ code: -32_600 }) }),
+            expect.objectContaining({ id: "ping", result: {} }),
+          ]),
+        )
+        yield* child.type(`${JSON.stringify([{ jsonrpc: "2.0", method: "notifications/initialized" }, ping])}\n`)
+        expect(yield* readFrame(2)).toMatchObject([{ id: "ping", result: {} }])
+        yield* child.type("{bad\n")
+        expect(yield* readFrame(3)).toMatchObject({ id: null, error: { code: -32_700 } })
+        yield* child.type('{"jsonrpc":"2.0","method":42,"id":4}\n')
+        expect(yield* readFrame(4)).toMatchObject({ id: null, error: { code: -32_600 } })
+        yield* child.type('{"jsonrpc":"2.0","result":{},"id":"client"}\n')
+        yield* child.type(
+          `${JSON.stringify([request, { ...request, id: 5 }, { jsonrpc: "2.0", method: "tools/list", id: 6 }])}\n`,
+        )
+        const batch = yield* readFrame(5)
+        expect(batch).toHaveLength(2)
+        expect(batch).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: 5, result: { content: [{ type: "text", text: "brief:batch" }] } }),
+            expect.objectContaining({
+              id: 6,
+              result: {
+                tools: [expect.objectContaining({ name: "ask" }), expect.objectContaining({ name: "lookup" })],
+              },
+            }),
+          ]),
+        )
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(yield* fs.readFileString(at("requests"))).toBe("x")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "preserves ping and cancellation alongside invalid batch members",
+    () =>
+      Effect.gen(function* () {
+        const { child, readFrame, at, fs, send, call, response } = yield* batchSession
+        yield* send("notifications/initialized", {})
+        const invalid = { jsonrpc: "2.0", id: null, error: { code: -32_600, message: "Invalid Request" } }
+        yield* child.type(`${JSON.stringify([1, ping])}\n`)
+        const mixed = yield* readFrame(1)
+        expect(mixed).toHaveLength(2)
+        expect(mixed).toEqual(expect.arrayContaining([invalid, { jsonrpc: "2.0", id: "ping", result: {} }]))
+        yield* child.type("[1,2,3]\n")
+        expect(yield* readFrame(2)).toStrictEqual([invalid, invalid, invalid])
+        yield* call(7, "ask", { message: "block" })
+        yield* until("blocked worker", fs.exists(at("blocked")))
+        const pid = Number(yield* fs.readFileString(at("blocked")))
+        const cancel = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } }
+        yield* child.type(`${JSON.stringify([null, cancel, { method: 42 }])}\n`)
+        expect(yield* readFrame(3)).toStrictEqual([invalid, invalid])
+        yield* until(
+          "cancelled worker exit",
+          Effect.map(processAlive(pid), (alive) => !alive),
+        )
+        yield* send("ping", {}, 8)
+        expect((yield* response(8)).result).toStrictEqual({})
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(linesOf(child.out()).map((line) => JSON.parse(line).id)).not.toContain(7)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
   it.live(
     "publishes the CLI schemas, keeps operator bindings and refreshes workspace settings per call",
     () =>
@@ -196,6 +329,31 @@ completion = "reply"`,
         expect(yield* fs.exists(at("requests"))).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     25_000,
+  )
+
+  it.live(
+    "reaps a blocked worker when stdout closes with stdin still open",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, fs, env } = yield* fixture
+        const child = yield* shell(
+          root,
+          '( "$@"; echo $? > "$SPINDLE_GATE_DIR/mcp-exit" ) | { IFS= read -r line; printf "%s\\n" "$line"; }',
+          ["mcp", "--workspace", at("work")],
+          env,
+        )
+        const { initialize, call, send } = mcpClient(child)
+        yield* initialize
+        yield* call(2, "ask", { message: "block" })
+        yield* until("blocked worker", fs.exists(at("blocked")))
+        const pid = Number(yield* fs.readFileString(at("blocked")))
+        yield* send("ping", {}, 3)
+        yield* child.exit
+        expect(yield* fs.readFileString(at("mcp-exit"))).toBe("0\n")
+        expect(yield* processAlive(pid)).toBe(false)
+        expect(child.err()).toBe("")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   for (const stop of ["cancel", "EOF", "deadline"] as const) {

@@ -115,6 +115,8 @@ With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "o
 
 `spindle mcp` exposes every registered alias over stdio using the same descriptions and schemas printed by `spindle tools describe`, running up to `4` concurrent worker slots per server.
 
+Spindle supports MCP `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. Use `2025-06-18` or `2025-11-25` if your client reads `outputSchema` or `structuredContent`. Earlier revisions return interactive results as JSON text.
+
 <Tabs syncKey="mcp-clients">
   <TabItem label="Codex">
 

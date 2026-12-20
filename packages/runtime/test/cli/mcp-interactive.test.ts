@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
+import { Ajv } from "ajv"
 import { Effect } from "effect"
 import { vi } from "vitest"
 import { PlatformLive, serveMcp } from "#platform"
@@ -205,19 +205,19 @@ describe("interactive MCP tools", () => {
         ])
         expect(yield* fs.readDirectory(at("sessions"))).toEqual([])
         expect(yield* fs.exists(at("requests"))).toBe(false)
-        const validator = new AjvJsonSchemaValidator()
-        const valid = validator.getValidator(answer.outputSchema)
-        const batch = validator.getValidator(answer.inputSchema)
+        const validator = new Ajv()
+        const valid = validator.compile(answer.outputSchema)
+        const batch = validator.compile(answer.inputSchema)
         const request = { continuation: "c1", answers }
         expect(
-          [request, { ...request, alias: "plan" }, { ...request, answers: [] }].map((value) => batch(value).valid),
+          [request, { ...request, alias: "plan" }, { ...request, answers: [] }].map((value) => batch(value)),
         ).toEqual([true, false, false])
         const invalid = [
           { ...done, continuation: "extra" },
           { ...done, result: [] },
           { status: "needs_input", questions },
         ]
-        expect(invalid.map((value) => valid(value).valid)).toEqual([false, false, false])
+        expect(invalid.map((value) => valid(value))).toEqual([false, false, false])
         yield* child.end
         expect(yield* child.exit).toBe(0)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
@@ -232,7 +232,7 @@ describe("interactive MCP tools", () => {
         yield* initialize
         yield* send("tools/list", {}, 2)
         const { tools } = (yield* response(2)).result
-        const valid = new AjvJsonSchemaValidator().getValidator(tools[1].outputSchema)
+        const valid = new Ajv().compile(tools[1].outputSchema)
         yield* call(3, "plan", input)
         const asked = (yield* response(3)).result
         const first = asked.structuredContent
@@ -254,7 +254,7 @@ describe("interactive MCP tools", () => {
           structuredContent: done,
           content: [{ type: "text", text: JSON.stringify(done) }],
         })
-        expect([first, completed.structuredContent].map((value) => valid(value).valid)).toEqual([true, true])
+        expect([first, completed.structuredContent].map((value) => valid(value))).toEqual([true, true])
         yield* call(5, "spindle_answer", request)
         expect((yield* response(5)).result).toStrictEqual(completed)
         yield* call(6, "spindle_answer", { ...request, answers: [{ id: "target", answer: "26" }] })
