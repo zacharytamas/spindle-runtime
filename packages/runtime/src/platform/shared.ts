@@ -49,7 +49,6 @@ export const answerInWorker: Platform["answerInWorker"] = (operation, deadline) 
     (host) => host.runAnswerWorker(operation, deadline),
   )
 
-// Keep the MCP SDK out of other commands and their workers.
 export const serveMcp: Platform["serveMcp"] = (options) =>
   Effect.flatMap(
     Effect.promise(() => import("#runtime/platform/mcp.ts")),
