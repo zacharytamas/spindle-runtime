@@ -335,7 +335,91 @@ export const scanLong = (
   return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
 }
 
-const redactText = (input: string, patterns: readonly string[], short: ShortRules | undefined) => {
+const QUICK_PREFIX_UNITS = 16
+const QUICK_SOURCE_LIMIT = 4096
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u
+
+const escapeRegex = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+
+const quickPrefix = (pattern: string) => {
+  if (pattern.length <= QUICK_PREFIX_UNITS) {
+    return pattern
+  }
+  const last = pattern.codePointAt(QUICK_PREFIX_UNITS - 1)
+  const end = last !== undefined && last > BMP ? QUICK_PREFIX_UNITS + 1 : QUICK_PREFIX_UNITS
+  return pattern.slice(0, end)
+}
+
+const compileQuick = (patterns: readonly string[]): RegExp | undefined => {
+  if (patterns.length === 0) {
+    return undefined
+  }
+  const prefixes = new Set<string>()
+  const parts: string[] = []
+  let sourceLength = 0
+  for (const pattern of patterns) {
+    const prefix = quickPrefix(pattern)
+    if (LONE_SURROGATE.test(prefix)) {
+      return undefined
+    }
+    if (prefixes.has(prefix)) {
+      continue
+    }
+    const escaped = escapeRegex(prefix)
+    sourceLength += escaped.length + (parts.length === 0 ? 0 : 1)
+    if (sourceLength > QUICK_SOURCE_LIMIT) {
+      return undefined
+    }
+    prefixes.add(prefix)
+    parts.push(escaped)
+  }
+  return new RegExp(parts.join("|"), "u")
+}
+
+export interface CompiledRules {
+  readonly snapshot: readonly string[]
+  readonly patterns: readonly string[]
+  readonly short: ShortRules | undefined
+  readonly quick: RegExp | undefined
+}
+
+export const sameMembers = (secrets: ReadonlySet<string>, snapshot: readonly string[]) => {
+  if (secrets.size !== snapshot.length) {
+    return false
+  }
+  for (const value of snapshot) {
+    if (!secrets.has(value)) {
+      return false
+    }
+  }
+  return true
+}
+
+const rulesCache = new WeakMap<ReadonlySet<string>, CompiledRules>()
+const redactorSources = new WeakMap<(input: string) => string, ReadonlySet<string>>()
+
+export const compiledRules = (secrets: ReadonlySet<string>): CompiledRules => {
+  const cached = rulesCache.get(secrets)
+  if (cached !== undefined && sameMembers(secrets, cached.snapshot)) {
+    return cached
+  }
+  const snapshot = [...secrets]
+  const patterns = secretPatterns(secrets)
+  const short = shortRules(secrets)
+  const compiled: CompiledRules = { snapshot, patterns, short, quick: compileQuick(patterns) }
+  rulesCache.set(secrets, compiled)
+  return compiled
+}
+
+const hasLongMatch = (text: string, patterns: readonly string[], quick: RegExp | undefined) =>
+  patterns.length > 0 &&
+  (quick === undefined || quick.test(text)) &&
+  someIndex(patterns, (pattern) => text.includes(pattern))
+
+const redactText = (input: string, { patterns, short, quick }: CompiledRules) => {
+  if (patterns.length === 0 || (quick !== undefined && !quick.test(input))) {
+    return short === undefined ? input : redactShort(short, input)
+  }
   const matches = patterns.filter((pattern) => input.includes(pattern))
   if (matches.length === 0) {
     return short === undefined ? input : redactShort(short, input)
@@ -348,8 +432,25 @@ const redactText = (input: string, patterns: readonly string[], short: ShortRule
   return out + render(plain)
 }
 
-export const redactor = (secrets: ReadonlySet<string>) => (input: string) =>
-  redactText(input, secretPatterns(secrets), shortRules(secrets))
+export const redactor = (secrets: ReadonlySet<string>) => {
+  const fn = (input: string) => redactText(input, compiledRules(secrets))
+  redactorSources.set(fn, secrets)
+  return fn
+}
+
+const identity = (input: string) => input
+
+export const freezeRedactor = (redact: (text: string) => string): ((text: string) => string) => {
+  const secrets = redactorSources.get(redact)
+  if (secrets === undefined) {
+    return redact
+  }
+  const rules = compiledRules(secrets)
+  if (rules.patterns.length === 0 && rules.short === undefined) {
+    return identity
+  }
+  return (input: string) => redactText(input, rules)
+}
 
 export const isPlain = (value: object) => {
   const prototype = Object.getPrototypeOf(value)
@@ -364,9 +465,11 @@ export const mapStrings = <A>(
   mapKey: (key: string) => string = (key) => key,
   checks?: { readonly onCollision: () => void; readonly onLiteral?: (value: number | boolean | null) => void },
 ): A => {
+  const mapText = freezeRedactor(map)
+  const mapProp = mapKey === map ? mapText : freezeRedactor(mapKey)
   const walk = (item: unknown, ancestors: Set<object>): unknown => {
     if (typeof item === "string") {
-      return map(item)
+      return mapText(item)
     }
     if (checks?.onLiteral && (typeof item === "number" || typeof item === "boolean" || item === null)) {
       checks.onLiteral(item)
@@ -380,7 +483,7 @@ export const mapStrings = <A>(
       copy = item.map((member) => walk(member, ancestors))
     } else {
       const entries = Object.entries(item)
-      copy = Object.fromEntries(entries.map(([key, member]) => [mapKey(key), walk(member, ancestors)]))
+      copy = Object.fromEntries(entries.map(([key, member]) => [mapProp(key), walk(member, ancestors)]))
       if (checks && Object.keys(copy).length !== entries.length) {
         checks.onCollision()
       }
@@ -392,12 +495,11 @@ export const mapStrings = <A>(
 }
 
 export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undefined => {
-  const patterns = secretPatterns(secrets)
-  const short = shortRules(secrets)
-  if (patterns.length === 0 && !short) {
+  const rules = compiledRules(secrets)
+  if (rules.patterns.length === 0 && rules.short === undefined) {
     return value
   }
-  const redact = (text: string) => redactText(text, patterns, short)
+  const redact = (text: string) => redactText(text, rules)
   let unsafe = false
   const screened = mapStrings(value, redact, redact, {
     onCollision: () => {
@@ -415,28 +517,22 @@ export const screenJson = <A>(value: A, secrets: ReadonlySet<string>): A | undef
 // itself whatever its length. Only the echo its position allows is exempt from the exact match. M7-3b fix round 1,
 // finding 4: or a text that rule 19 redacts, which the same echo exempts.
 export const classifiedText = (secrets: ReadonlySet<string>) => {
-  const patterns = secretPatterns(secrets)
-  const short = shortRules(secrets)
+  const { patterns, short, quick } = compiledRules(secrets)
   return (text: string, echoed?: Pick<ReadonlySet<string>, "has">) =>
-    someIndex(patterns, (pattern) => text.includes(pattern)) ||
+    hasLongMatch(text, patterns, quick) ||
     (echoed?.has(text) !== true &&
       ((secrets.has(text) && text.trim() !== "") || (short !== undefined && redactShort(short, text) !== text)))
 }
 
 // True when any of the texts, or any string or key inside the plain value, contains a value of the set.
 export const holdsSecret = (secrets: ReadonlySet<string>, plain: unknown, ...texts: readonly string[]) => {
-  const patterns = secretPatterns(secrets)
-  const short = shortRules(secrets)
+  const { patterns, short, quick } = compiledRules(secrets)
   if (!patterns.length && short === undefined) {
     return false
   }
   let found = false
   const check = (text: string) => {
-    if (
-      !found &&
-      (someIndex(patterns, (pattern) => text.includes(pattern)) ||
-        (short !== undefined && redactShort(short, text) !== text))
-    ) {
+    if (!found && (hasLongMatch(text, patterns, quick) || (short !== undefined && redactShort(short, text) !== text))) {
       found = true
     }
     return text

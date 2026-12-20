@@ -1,7 +1,7 @@
 import type { AttachmentRef, GetMessagesOptions, Message, MessagesResult, ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
-import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
+import { freezeRedactor, mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
 import { servicesOf } from "#runtime/execution/thread-state.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
@@ -50,21 +50,22 @@ const projectAttachment = (attachment: AttachmentRef, redact: (text: string) => 
 }
 
 const projectMessage = (message: Message, redact: (text: string) => string): Message => {
+  const fn = freezeRedactor(redact)
   const classified = (field: (typeof IDS)[number]) => {
     const id = message[field]
-    return typeof id === "string" && redact(id) !== id
+    return typeof id === "string" && fn(id) !== id
   }
   if (someIndex(IDS, classified)) {
     throw new Error("publicMessages cannot publish a message id that holds a classified value")
   }
   const text = Object.entries(message).flatMap(([field, value]) =>
-    typeof value === "string" && !KEPT.has(field) ? [[field, redact(value)] as const] : [],
+    typeof value === "string" && !KEPT.has(field) ? [[field, fn(value)] as const] : [],
   )
   return {
     ...message,
     ...Object.fromEntries(text),
-    ...(message.metadata && { metadata: mapStrings(message.metadata, redact, redact) }),
-    ...(message.attachments && { attachments: message.attachments.map((a) => projectAttachment(a, redact)) }),
+    ...(message.metadata && { metadata: mapStrings(message.metadata, fn, fn) }),
+    ...(message.attachments && { attachments: message.attachments.map((a) => projectAttachment(a, fn)) }),
   }
 }
 
@@ -77,7 +78,7 @@ export const publicMessages = async (state: ThreadState, options?: GetMessagesOp
   }
   const page = await state.getMessages(options)
   const secrets = await Effect.runPromiseWith(services)(currentSecrets(state.threadId))
-  const redact = redactor(secrets)
+  const redact = freezeRedactor(redactor(secrets))
   return { ...page, messages: page.messages.map((message) => projectMessage(message, redact)) }
 }
 
@@ -111,7 +112,7 @@ const previewOf = (content: string | null, redact: (text: string) => string) => 
 // sends a type that would redact as application/octet-stream. preview is a listing's last_message_preview (rule 19).
 export const threadProjector = (threadId: string) =>
   Effect.map(currentSecrets(threadId), (secrets) => {
-    const text = redactor(secrets)
+    const text = freezeRedactor(redactor(secrets))
     return {
       text,
       classifies: (id: string) => text(id) !== id,

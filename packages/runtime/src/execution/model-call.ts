@@ -9,12 +9,12 @@ import type {
 } from "@standardagents/spec"
 import { Cause, Context, Effect, Exit, Option, Predicate } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
-import { redactMessages } from "#runtime/execution/assemble.ts"
+import { assembledRulesOf, redactMessages } from "#runtime/execution/assemble.ts"
 import { callModel, ProviderFailure, providerToolResultsOf } from "#runtime/execution/call.ts"
 import type { AttemptLog, CallContext, ModelCall, ModelResponse } from "#runtime/execution/call.ts"
 import { observeSecrets } from "#runtime/execution/env.ts"
 import { resolveProviderTools } from "#runtime/execution/provider-tools.ts"
-import { isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { compiledRules, isPlain, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectMessages } from "#runtime/execution/request-provenance.ts"
 import type { ExecutionOptions, SideScope, ThreadScope } from "#runtime/execution/step.ts"
 import { SetupError } from "#runtime/execution/turn.ts"
@@ -533,9 +533,12 @@ const prepareCandidate = Effect.fnUntraced(function* (
     }),
   )
   const request = yield* projectRequest(turn, options, canonical, turn.model, tools)
-  if (thread.secrets.values.size > 0) {
-    const redact = redactor(thread.secrets.values)
+  const currentRules = compiledRules(thread.secrets.values)
+  const redact = redactor(thread.secrets.values)
+  if (side.candidates.length > 1 || assembledRulesOf(canonical) !== currentRules) {
     request.messages = redactMessages(request.messages, redact)
+  }
+  if (currentRules.patterns.length > 0 || currentRules.short !== undefined) {
     if (request.providerOptions !== undefined) {
       request.providerOptions = mapStrings(request.providerOptions, redact, redact)
     }
@@ -689,7 +692,7 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
       if (context.stopped()) {
         return undefined
       }
-      yield* thread.observe({
+      yield* thread.observe(() => ({
         type: "request",
         request: {
           ...request,
@@ -700,7 +703,7 @@ export const callCandidates = Effect.fnUntraced(function* <R>(
           ...(request.providerOptions !== undefined && { providerOptions: safeClone(request.providerOptions) }),
           ...(request.responseFormat !== undefined && { responseFormat: safeClone(request.responseFormat) }),
         },
-      })
+      }))
       const route =
         options.provider === undefined
           ? Context.get(thread.services, Registry).configuration.routeFor(model)

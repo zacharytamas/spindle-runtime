@@ -33,7 +33,8 @@ import {
   toLLMMessage,
 } from "#runtime/execution/llm-history.ts"
 import type { AssembledMessage, ErrorParts } from "#runtime/execution/llm-history.ts"
-import { mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import { compiledRules, freezeRedactor, mapStrings, redactor, sanitize } from "#runtime/execution/redact.ts"
+import type { CompiledRules } from "#runtime/execution/redact.ts"
 import { bornImmediate, lifecycleDefinitions, sideASchema } from "#runtime/execution/relationships.ts"
 import {
   carryDetailSource,
@@ -247,22 +248,23 @@ const toolGroupDefect = (messages: readonly ProviderMessage[]) => {
 }
 
 export const redactMessages = (messages: ProviderMessage[], redact: (text: string) => string): ProviderMessage[] => {
-  const part = (value: ContentPart) => carryLiftedLabel(value, projectPart(value, redact))
+  const fn = freezeRedactor(redact)
+  const part = (value: ContentPart) => carryLiftedLabel(value, projectPart(value, fn))
   const redactMessage = (message: ProviderMessage): ProviderMessage => {
     switch (message.role) {
       case "system": {
-        return { ...message, content: redact(message.content) }
+        return { ...message, content: fn(message.content) }
       }
       case "user": {
         return carryLiftedMessage(message, {
           ...message,
-          content: typeof message.content === "string" ? redact(message.content) : message.content.map(part),
+          content: typeof message.content === "string" ? fn(message.content) : message.content.map(part),
         })
       }
       case "tool": {
         const { content } = message
         if (typeof content === "string") {
-          return { ...message, content: redact(content) }
+          return { ...message, content: fn(content) }
         }
         if (Array.isArray(content)) {
           return { ...message, content: content.map(part) }
@@ -270,21 +272,19 @@ export const redactMessages = (messages: ProviderMessage[], redact: (text: strin
         return {
           ...message,
           content:
-            content.type === "text"
-              ? { ...content, text: redact(content.text) }
-              : { ...content, error: redact(content.error) },
+            content.type === "text" ? { ...content, text: fn(content.text) } : { ...content, error: fn(content.error) },
         }
       }
       case "assistant": {
         return {
           ...message,
-          ...(typeof message.content === "string" ? { content: redact(message.content) } : {}),
-          ...(typeof message.reasoning === "string" ? { reasoning: redact(message.reasoning) } : {}),
+          ...(typeof message.content === "string" ? { content: fn(message.content) } : {}),
+          ...(typeof message.reasoning === "string" ? { reasoning: fn(message.reasoning) } : {}),
           ...(message.reasoningDetails
             ? {
                 reasoningDetails: carryDetailSource(
                   message.reasoningDetails,
-                  message.reasoningDetails.map((detail) => projectDetail(detail, redact)),
+                  message.reasoningDetails.map((detail) => projectDetail(detail, fn)),
                 ),
               }
             : {}),
@@ -292,8 +292,8 @@ export const redactMessages = (messages: ProviderMessage[], redact: (text: strin
             ? {
                 toolCalls: message.toolCalls.map((call) => ({
                   ...call,
-                  arguments: mapStrings(call.arguments, redact, redact),
-                  ...(call.extraContent ? { extraContent: mapStrings(call.extraContent, redact, redact) } : {}),
+                  arguments: mapStrings(call.arguments, fn, fn),
+                  ...(call.extraContent ? { extraContent: mapStrings(call.extraContent, fn, fn) } : {}),
                 })),
               }
             : {}),
@@ -955,6 +955,10 @@ const requestHistory = Effect.fnUntraced(
   Effect.provideService(Scheduler.PreventSchedulerYield, true),
 )
 
+const assembledRedaction = new WeakMap<ProviderRequest, CompiledRules>()
+
+export const assembledRulesOf = (request: ProviderRequest) => assembledRedaction.get(request)
+
 export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, scope: ThreadScope) {
   const { turn, view } = side
   const { hooks, parent } = side.write
@@ -1005,9 +1009,11 @@ export const assembleRequest = Effect.fnUntraced(function* (side: SideScope, sco
   }
   // Review finding 1 and Copilot T1: refresh transferred rows before the final check and recheck interpolated names.
   yield* refreshTransferred(thread.id, turn.prompt.qualifiedName, used, secrets)
-  if (secrets.values.size) {
+  const rules = compiledRules(secrets.values)
+  if (rules.patterns.length > 0 || rules.short !== undefined) {
     request.messages = redactMessages(request.messages, redactor(secrets.values))
   }
+  assembledRedaction.set(request, rules)
   yield* record("assemble", `dispatch, ${request.messages.length} messages, ${request.tools?.length ?? 0} tools`)
   return request
 })

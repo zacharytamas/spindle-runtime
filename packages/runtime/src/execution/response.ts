@@ -4,7 +4,7 @@ import type { ModelResponse } from "#runtime/execution/call.ts"
 import { itemsOf } from "#runtime/execution/crossing-files.ts"
 import { isDetail, projectDetail } from "#runtime/execution/llm-history.ts"
 import { redactMetadata } from "#runtime/execution/messages.ts"
-import { mapStrings } from "#runtime/execution/redact.ts"
+import { freezeRedactor, mapStrings } from "#runtime/execution/redact.ts"
 import type { StopToolOutcome } from "#runtime/execution/step.ts"
 import type { ToolCall } from "#runtime/execution/tools.ts"
 import { projectAttachment } from "#runtime/execution/tools.ts"
@@ -119,31 +119,30 @@ export const draftMessage = (turn: PromptSideValue) =>
 // The observation is a display copy. Keep the envelope keys intact even when a secret
 // is literally "arguments", and redact nested JSON after decoding its escapes.
 export const observedMessage = (message: Message, redact: (text: string) => string): Message => {
+  const fn = freezeRedactor(redact)
   const redactJson = (text: string) => {
     const parsed = parseJson(text)
-    return parsed === undefined ? redact(text) : JSON.stringify(mapStrings(parsed, redact, redact))
+    return parsed === undefined ? fn(text) : JSON.stringify(mapStrings(parsed, fn, fn))
   }
   const copy = { ...message }
   const calls = message.tool_calls ? parseJson(message.tool_calls) : undefined
   if (Predicate.isNotNullish(message.content)) {
-    copy.content = redact(message.content)
+    copy.content = fn(message.content)
   }
   if (Predicate.isNotNullish(message.reasoning_content)) {
-    copy.reasoning_content = redact(message.reasoning_content)
+    copy.reasoning_content = fn(message.reasoning_content)
   }
   if (Predicate.isNotNullish(message.reasoning_details)) {
     const details = parseJson(message.reasoning_details)
     copy.reasoning_details = Array.isArray(details)
       ? JSON.stringify(
-          details.map((detail) =>
-            isDetail(detail) ? projectDetail(detail, redact) : mapStrings(detail, redact, redact),
-          ),
+          details.map((detail) => (isDetail(detail) ? projectDetail(detail, fn) : mapStrings(detail, fn, fn))),
         )
       : redactJson(message.reasoning_details)
   }
   if (message.metadata) {
     const { tool_call_extra, reasoning_source, ...metadata } = message.metadata
-    copy.metadata = redactMetadata(metadata, redact, Predicate.isNotNullish(message.tool_status))
+    copy.metadata = redactMetadata(metadata, fn, Predicate.isNotNullish(message.tool_status))
     if (tool_call_extra !== undefined) {
       const ids = new Set(
         Array.isArray(calls) ? calls.map((call) => (Predicate.isObject(call) ? call.id : undefined)) : [],
@@ -151,11 +150,11 @@ export const observedMessage = (message: Message, redact: (text: string) => stri
       copy.metadata.tool_call_extra = Predicate.isObject(tool_call_extra)
         ? Object.fromEntries(
             Object.entries(tool_call_extra).map(([id, extra]) => [
-              ids.has(id) ? id : redact(id),
-              mapStrings(extra, redact, redact),
+              ids.has(id) ? id : fn(id),
+              mapStrings(extra, fn, fn),
             ]),
           )
-        : mapStrings(tool_call_extra, redact, redact)
+        : mapStrings(tool_call_extra, fn, fn)
     }
     if (reasoning_source !== undefined) {
       copy.metadata.reasoning_source =
@@ -165,11 +164,11 @@ export const observedMessage = (message: Message, redact: (text: string) => stri
         typeof reasoning_source.definition === "string" &&
         typeof reasoning_source.model === "string"
           ? { definition: reasoning_source.definition, model: reasoning_source.model }
-          : mapStrings(reasoning_source, redact, redact)
+          : mapStrings(reasoning_source, fn, fn)
     }
   }
   if (message.attachments) {
-    copy.attachments = message.attachments.flatMap((ref) => projectAttachment(ref, redact) ?? [])
+    copy.attachments = message.attachments.flatMap((ref) => projectAttachment(ref, fn) ?? [])
   }
   if (message.tool_calls) {
     copy.tool_calls = Array.isArray(calls)
@@ -186,10 +185,10 @@ export const observedMessage = (message: Message, redact: (text: string) => stri
                   type: call.type,
                   function: { name: call.function.name, arguments: redactJson(call.function.arguments) },
                 }
-              : mapStrings(call, redact, redact),
+              : mapStrings(call, fn, fn),
           ),
         )
-      : redact(message.tool_calls)
+      : fn(message.tool_calls)
   }
   return copy
 }

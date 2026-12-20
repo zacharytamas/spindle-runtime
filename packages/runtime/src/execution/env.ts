@@ -2,11 +2,11 @@ import type { EnvValueType, VariableDefinition } from "@standardagents/spec"
 import { Effect, Predicate } from "effect"
 import type { Context } from "effect"
 import { instanceEnv } from "#runtime/execution/config-snapshot.ts"
-import { transferMarker } from "#runtime/execution/redact.ts"
+import { sameMembers, transferMarker } from "#runtime/execution/redact.ts"
 import { INSTANCE_ORIGIN } from "#runtime/store/model.ts"
 import type { ThreadEnv, WriteOrigin } from "#runtime/store/model.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { someIndex } from "#runtime/untrusted.ts"
+import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 export type EnvRecord = Readonly<Record<string, string>> | undefined
 
@@ -161,6 +161,7 @@ export const callerSecretsOf = (set: Set<string>): ReadonlySet<string> => {
 // what the other held, so the printer and the caller also cover what the other learned before the run.
 export class LinkedSecrets extends Set<string> {
   readonly #sets: readonly Set<string>[]
+  #cache: { readonly union: Set<string>; readonly snaps: readonly (readonly string[])[] } | undefined
 
   constructor(...sets: readonly Set<string>[]) {
     super()
@@ -169,28 +170,36 @@ export class LinkedSecrets extends Set<string> {
     }
     this.#sets = sets
     linkedSets.set(this, sets)
-    for (const value of this.#union()) {
+    for (const value of this.#synced()) {
       for (const set of sets) {
         set.add(value)
       }
     }
+    this.#cache = undefined
   }
 
   static {
     Object.defineProperty(LinkedSecrets.prototype, "size", {
       get(this: LinkedSecrets) {
-        return this.#union().size
+        return this.#synced().size
       },
     })
   }
 
-  #union() {
+  #synced(): Set<string> {
+    const cache = this.#cache
+    if (cache !== undefined && everyIndex(this.#sets, (set, index) => sameMembers(set, cache.snaps[index] ?? []))) {
+      return cache.union
+    }
     const union = new Set<string>()
-    for (const set of this.#sets) {
-      for (const value of set) {
+    const snaps = this.#sets.map((set) => {
+      const snap = [...set]
+      for (const value of snap) {
         union.add(value)
       }
-    }
+      return snap
+    })
+    this.#cache = { union, snaps }
     return union
   }
 
@@ -198,6 +207,7 @@ export class LinkedSecrets extends Set<string> {
     for (const set of this.#sets) {
       set.add(value)
     }
+    this.#cache = undefined
     return this
   }
 
@@ -210,6 +220,7 @@ export class LinkedSecrets extends Set<string> {
     for (const set of this.#sets) {
       deleted = set.delete(value) || deleted
     }
+    this.#cache = undefined
     return deleted
   }
 
@@ -217,10 +228,11 @@ export class LinkedSecrets extends Set<string> {
     for (const set of this.#sets) {
       set.clear()
     }
+    this.#cache = undefined
   }
 
   override values() {
-    return this.#union().values()
+    return this.#synced().values()
   }
 
   override keys() {
@@ -228,11 +240,11 @@ export class LinkedSecrets extends Set<string> {
   }
 
   override entries() {
-    return this.#union().entries()
+    return this.#synced().entries()
   }
 
   override forEach(callback: (value: string, key: string, set: Set<string>) => void, thisArg?: unknown) {
-    for (const value of this.#union()) {
+    for (const value of this.#synced()) {
       callback.call(thisArg, value, value, this)
     }
   }

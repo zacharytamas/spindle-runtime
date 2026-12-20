@@ -14,7 +14,7 @@ import {
 } from "#runtime/execution/hooks.ts"
 import type { HookCall, HookScope } from "#runtime/execution/hooks.ts"
 import type { AttemptDraft } from "#runtime/execution/live.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { freezeRedactor, mapStrings, redactor } from "#runtime/execution/redact.ts"
 import { projectAttachment, refusedResult } from "#runtime/execution/tools.ts"
 import { nowMicros } from "#runtime/store/database.ts"
 import { toFilePath } from "#runtime/store/file-path.ts"
@@ -96,14 +96,16 @@ const FIELDS = [...TEXT_FIELDS, "metadata", "attachments"] as const
 // Threads section 2.3. error_code and error_data are the keys Spindle stores a tool result's error under, so they keep
 // their names. A tool result's own error code is an identifier that the runtime and clients read back, so that one
 // string keeps its value too. Everything else under either key is redacted.
-export const redactMetadata = (metadata: Record<string, unknown>, redact: (text: string) => string, result = false) =>
-  Object.fromEntries(
+export const redactMetadata = (metadata: Record<string, unknown>, redact: (text: string) => string, result = false) => {
+  const fn = freezeRedactor(redact)
+  return Object.fromEntries(
     Object.entries(metadata).map(([key, value]) =>
       result && key === "error_code" && typeof value === "string"
         ? [key, value]
-        : [key === "error_code" || key === "error_data" ? key : redact(key), mapStrings(value, redact, redact)],
+        : [key === "error_code" || key === "error_data" ? key : fn(key), mapStrings(value, fn, fn)],
     ),
   )
+}
 
 const redactField = (
   field: (typeof FIELDS)[number],
@@ -125,15 +127,18 @@ const redactField = (
 export const redactFields = <M extends Partial<Record<(typeof FIELDS)[number], unknown>>>(
   message: M,
   redact: (text: string) => string,
-): M => ({
-  ...message,
-  ...Object.fromEntries(
-    FIELDS.filter((field) => Predicate.isNotNullish(message[field])).map((field) => [
-      field,
-      redactField(field, message[field], redact, false),
-    ]),
-  ),
-})
+): M => {
+  const fn = freezeRedactor(redact)
+  return {
+    ...message,
+    ...Object.fromEntries(
+      FIELDS.filter((field) => Predicate.isNotNullish(message[field])).map((field) => [
+        field,
+        redactField(field, message[field], fn, false),
+      ]),
+    ),
+  }
+}
 
 interface WritePolicy {
   readonly onStored?: ((seq: number) => void) | undefined
