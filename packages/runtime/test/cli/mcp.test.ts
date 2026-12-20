@@ -76,6 +76,33 @@ const session = Effect.fnUntraced(function* (timeout = "30") {
 })
 
 describe("spindle mcp", () => {
+  it.live("waits for the initialized notification before admitting tools", () =>
+    Effect.gen(function* () {
+      const { root, at, env, fs } = yield* fixture
+      const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+      const { send, response, call } = mcpClient(child)
+      yield* send("notifications/initialized", {})
+      yield* send("tools/list", {}, 0)
+      expect((yield* response(0)).error.code).toBe(-32_600)
+      yield* send(
+        "initialize",
+        { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+        1,
+      )
+      expect((yield* response(1)).result.protocolVersion).toBe("2025-06-18")
+      yield* call(2, "ask", { message: "too soon" })
+      expect((yield* response(2)).error.code).toBe(-32_600)
+      expect(yield* fs.exists(at("requests"))).toBe(false)
+      yield* send("notifications/initialized", {})
+      yield* send("tools/call", { name: "ask", arguments: { message: "no request ID" } })
+      yield* call(3, "ask", { message: "ready" })
+      expect((yield* response(3)).result.content[0].text).toBe("brief:ready")
+      yield* child.end
+      expect(yield* child.exit).toBe(0)
+      expect(yield* fs.readFileString(at("requests"))).toBe("x")
+    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  )
+
   it.live(
     "publishes the CLI schemas, keeps operator bindings and refreshes workspace settings per call",
     () =>
