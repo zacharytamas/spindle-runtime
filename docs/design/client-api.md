@@ -180,7 +180,7 @@ Kept in memory, each bounded by live work ([server rule 24](server.md)):
     - Shutdown closes open connections with 1001.
 32. **Bounded output.** Effect's WebSocket writer calls `ws.send` and returns immediately (`effect/socket/Socket.js`). Spindle therefore writes a frame of `n` bytes only when `outboundBytes() + n <= 4 MiB` or when nothing is pending; otherwise the connection closes with 1013. A buffer never holds more than 4 MiB plus one frame. `outboundBytes(request)` is a `#platform` helper reading `bufferedAmount` from the upgraded request's `ws` WebSocket, which works on both Node and Bun (whereas Bun's `node:http` socket keeps `writableLength` at 0).
 
-    Probes on Node 22.22.3 and Bun 1.4.5 verified upgrade, text frames, JSON 401 before handshake, 1001 on shutdown, `bufferedAmount`, `maxPayload`, and idle upgrades outliving HTTP timeouts on both runtimes. Because Bun sets no TCP keepalive, vanished peers on Bun are detected by heartbeats or server pings.
+    The [WebSocket tests](../../packages/runtime/test/platform/websocket.test.ts) check upgrades, text frames, JSON 401 before the handshake, 1001 on shutdown, `bufferedAmount`, and `maxPayload`. They also verify that idle connections survive HTTP timeouts and that Node and Bun 1.5.0 enable TCP keepalive on the upgraded socket.
 
 ## 7. Frames
 

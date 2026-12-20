@@ -68,8 +68,7 @@ export interface Platform {
   // Client API rule 32: the bytes a request's WebSocket has written that the kernel has not taken yet, or 0 before its
   // handshake.
   readonly outboundBytes: (request: HttpServerRequest) => number
-  // Client API rule 31: pings the request's WebSocket, or cuts it off when the last ping got no pong, and says whether it
-  // is still taken for alive. Bun sets no TCP keepalive, so this finds a vanished peer on both runtimes.
+  // Client API rule 31: ping the WebSocket. Disconnect the peer and return false if it did not answer the last ping.
   readonly heartbeat: (request: HttpServerRequest) => boolean
   // Client API rule 26 (M5-3): cuts off the request's WebSocket at once, for a peer that never answers a Close frame.
   readonly terminate: (request: HttpServerRequest) => void

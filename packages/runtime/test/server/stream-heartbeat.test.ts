@@ -49,8 +49,7 @@ const servedStreams = Effect.gen(function* () {
   }
 })
 
-// Client API design note rule 31: Bun sets no TCP keepalive, so a server ping finds a vanished peer. The test client
-// never answers a ping, as a vanished peer would not.
+// Client API rule 31: the test client simulates a vanished peer by ignoring every ping.
 describe("stream heartbeat", () => {
   streamTest(
     "pings a stream and cuts it off when the ping has no pong by the next, freeing its slot",

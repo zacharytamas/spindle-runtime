@@ -121,8 +121,8 @@ const echoes = (peer: Peer, text: string) =>
     Effect.map((event) => expect(event).toEqual({ op: "frame", opcode: 1, text: `string:${text}` })),
   )
 type Services = Scope.Scope | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
-const live = <A, E>(name: string, body: Effect.Effect<A, E, Services>, skip = false) =>
-  it.live.skipIf(skip)(name, () => body.pipe(Effect.scoped, Effect.provide(PlatformLive)), 20_000)
+const live = <A, E>(name: string, body: Effect.Effect<A, E, Services>) =>
+  it.live(name, () => body.pipe(Effect.scoped, Effect.provide(PlatformLive)), 20_000)
 
 describe("a WebSocket served through HttpServerLive", () => {
   live(
@@ -261,7 +261,6 @@ describe("a WebSocket served through HttpServerLive", () => {
     }),
   )
 
-  // Question 3, second half. Bun fails it: its node:http sets no SO_KEEPALIVE, from the server option or setKeepAlive.
   live(
     "enables TCP keepalive on the upgraded connection's socket",
     Effect.gen(function* () {
@@ -271,6 +270,5 @@ describe("a WebSocket served through HttpServerLive", () => {
       // The client's end of the same connection never asked for keepalive, so the probe can read false.
       expect((yield* tcp(peer.port, port)).keepAlive).toBe(false)
     }),
-    platformName === "bun",
   )
 })

@@ -6,7 +6,7 @@ The agent is `refund_triage`. It reads a customer support message, looks up the 
 
 ## Prerequisites
 
-- Node 22.19.0 or later with `pnpm`, or Bun 1.4.5.
+- Node 22.19.0 or later with `pnpm`, or Bun 1.5.0.
 - `openssl` and `sqlite3` on your `PATH`.
 - The `spindle` CLI installed globally on your `PATH`. From a local checkout of this repository, build and install it once:
 

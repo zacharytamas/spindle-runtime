@@ -53,7 +53,7 @@ export const SPEC_PACKAGE_VERSION = (runtimeManifest.dependencies?.["@standardag
 export const RUNTIME_VERSION = runtimeManifest.version ?? "0.2.0"
 export const LICENSE_NAME = runtimeManifest.license ?? "MIT"
 export const NODE_MIN = (runtimeManifest.engines?.node ?? ">=22.19.0").replace(/^>=\s*/u, "")
-export const BUN_TESTED = (rootManifest.devDependencies?.["@types/bun"] ?? "1.4.5").replace(/^[\^~]/u, "")
+export const BUN_TESTED = (rootManifest.devDependencies?.["@types/bun"] ?? "1.5.0").replace(/^[\^~]/u, "")
 
 export const REPO_URL = "https://github.com/zacharytamas/spindle-runtime"
 export const RELEASES_URL = `${REPO_URL}/releases`

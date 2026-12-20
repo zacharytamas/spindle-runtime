@@ -107,8 +107,7 @@ export const HttpServerLive = lazyHttpServer(async () => {
       return setSocket.call(this, socket, ...rest)
     }
   }
-  // M5-1: TCP keepalive finds the vanished peer of an idle stream, probing after 60 seconds, Spindle's choice. Question 3:
-  // Bun's node:http sets no SO_KEEPALIVE, from this option or from setKeepAlive.
+  // Request a TCP keepalive probe after 60 seconds of inactivity on idle streams.
   const makeServer = (httpTimeouts: Parameters<Platform["HttpServerLive"]>[0]["httpTimeouts"]) => {
     const server = createServer({ keepAlive: true, keepAliveInitialDelay: 60_000, ...httpTimeouts })
     // server.close waits for keep-alive sockets left idle after an in-flight response drains until keepAliveTimeout

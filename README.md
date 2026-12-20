@@ -9,7 +9,7 @@ Spindle runs [Standard Agent Specification](https://standardagentspec.org/) 0.2.
 
 ## Run an agent without a model key
 
-From the repository root, use Node 22.19.0 or later and pnpm 12. The workspace pins pnpm 12.23.0. Build once, then run the compiled CLI with Node or Bun 1.4.5. To install the global `spindle` command from a local checkout, run `npm install -g ./packages/runtime` after `pnpm build`.
+From the repository root, use Node 22.19.0 or later and pnpm 12. The workspace pins pnpm 12.23.0. Build once, then run the compiled CLI with Node or Bun 1.5.0. To install the global `spindle` command from a local checkout, run `npm install -g ./packages/runtime` after `pnpm build`.
 
 ```sh
 pnpm install
