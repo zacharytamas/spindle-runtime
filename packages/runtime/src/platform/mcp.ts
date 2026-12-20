@@ -1,4 +1,4 @@
-import { Cause, Effect, Layer, Option, Schema, Semaphore, Sink, Stdio, Stream } from "effect"
+import { Array as Arr, Cause, Effect, Layer, Option, Predicate, Schema, Semaphore, Sink, Stdio, Stream } from "effect"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -15,6 +15,7 @@ import type { Sessions } from "#runtime/platform/mcp-interactive.ts"
 import type { Routes } from "#runtime/providers/routes.ts"
 import { parseJson } from "#runtime/store/json.ts"
 import type { JsonObject } from "#runtime/store/json.ts"
+import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 interface Options {
   readonly tools: ReadonlyMap<string, ToolRegistration>
@@ -29,8 +30,13 @@ const workerLimit = 4
 const decodeTool = Schema.decodeUnknownEffect(McpSchema.Tool)
 const isRequest = Schema.is(McpSchema.JsonRpcRequest)
 const isNotification = Schema.is(McpSchema.JsonRpcNotification)
-const initialize = Schema.decodeUnknownOption(McpSchema.Initialize.payloadSchema)
-const initialized = Schema.decodeUnknownOption(McpSchema.InitializedNotification.payloadSchema)
+const isResponse = Schema.is(McpSchema.JsonRpcResponse)
+const isEnvelope = (message: unknown) => {
+  if (Predicate.isObject(message) && "method" in message) {
+    return "id" in message ? isRequest(message) : isNotification(message)
+  }
+  return isResponse(message)
+}
 
 type Call = (payload: JsonObject, deadline: bigint) => Effect.Effect<InvocationResult | InteractiveResult>
 
@@ -48,50 +54,88 @@ const reply = (result: InvocationResult | InteractiveResult) => {
   })
 }
 
-// Effect 4.2.1 admits tools after initialize, before the client's initialized notification.
+const supported = [
+  McpProtocol.v2025_11_25,
+  McpProtocol.v2025_06_18,
+  McpProtocol.v2025_03_26,
+  McpProtocol.v2024_11_05,
+] as const
+const notReady = new McpSchema.InvalidRequest({ message: "Initialize the MCP session before using tools." })
+
+// Effect dispatches ID-less requests as notifications, even for methods that start workers.
+const isIdlessRequest = (message: unknown) =>
+  Predicate.isObject(message) &&
+  !("id" in message) &&
+  typeof message.method === "string" &&
+  !message.method.startsWith("notifications/")
+
 const sessionStdio = (stdio: Stdio.Stdio) => {
-  let phase: "initial" | "negotiated" | "ready" = "initial"
+  let ready = false
+  // Effect decodes this notification only for an established session, including in a batch.
+  const protocols = Arr.map(supported, (protocol): McpProtocol.ProtocolAdapter => ({
+    ...protocol,
+    payloadCodecs(rpc) {
+      const codecs = protocol.payloadCodecs(rpc)
+      if (!rpc._tag.endsWith("/notifications/initialized")) {
+        return codecs
+      }
+      return {
+        ...codecs,
+        decode: (input) =>
+          Effect.tap(codecs.decode(input), () =>
+            Effect.sync(() => {
+              ready = true
+            }),
+          ),
+      }
+    },
+  }))
+  const handshake = McpServer.middleware((effect) => (ready ? effect : Effect.fail(notReady)))
+  const invalid = new McpSchema.InvalidRequest({ message: "Invalid Request" })
+  const reject = (id: McpSchema.RequestId | null, { code, message }: McpSchema.InvalidRequest) =>
+    Stream.make(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })}\n`).pipe(
+      Stream.run(stdio.stdout()),
+      Effect.as(""),
+    )
   const admit = (line: string) => {
     const message = parseJson(line)
-    if (!isRequest(message)) {
-      if (!isNotification(message) || "id" in message || !message.method.startsWith("notifications/")) {
-        return Effect.succeed(false)
-      }
-      if (
-        phase === "negotiated" &&
-        message.method === "notifications/initialized" &&
-        Option.isSome(initialized(message.params))
-      ) {
-        phase = "ready"
-      }
-      return Effect.succeed(true)
+    if (message === undefined) {
+      return Effect.succeed(line)
     }
-    if (message.method === "initialize" && Option.isSome(initialize(message.params))) {
-      phase = "negotiated"
-    } else if (phase !== "ready" && (message.method === "tools/list" || message.method === "tools/call")) {
-      const error = {
-        code: McpSchema.INVALID_REQUEST_ERROR_CODE,
-        message: "Initialize the MCP session before using tools.",
+    if (Array.isArray(message)) {
+      if (!everyIndex(message, isEnvelope)) {
+        return reject(null, invalid)
       }
-      return Stream.make(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error })}\n`).pipe(
-        Stream.run(stdio.stdout()),
-        Effect.as(false),
-      )
+      if (!someIndex(message, isIdlessRequest)) {
+        return Effect.succeed(line)
+      }
+      const batch = message.filter((item) => !isIdlessRequest(item))
+      return Effect.succeed(batch.length === 0 ? "" : JSON.stringify(batch))
     }
-    return Effect.succeed(true)
+    if (!isEnvelope(message)) {
+      return reject(null, invalid)
+    }
+    if (isIdlessRequest(message)) {
+      return Effect.succeed("")
+    }
+    if (!ready && isRequest(message) && (message.method === "tools/list" || message.method === "tools/call")) {
+      return reject(message.id, notReady)
+    }
+    return Effect.succeed(line)
   }
-  return Stdio.make({
+  const transport = Stdio.make({
     ...stdio,
     stdin: stdio.stdin.pipe(
       Stream.decodeText(),
       Stream.splitLines,
-      Stream.filterEffect(admit),
+      Stream.mapEffect(admit),
       Stream.map((line) => `${line}\n`),
       Stream.encodeText,
       Stream.ignore,
     ),
     stdout: () => stdio.stdout().pipe(Sink.catch(() => Effect.void)),
   })
+  return { transport, protocols, handshake: handshake.layer }
 }
 
 export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version, sessions }: Options) =>
@@ -153,15 +197,16 @@ export const runStdioServer = ({ tools, routes, workspace, timeoutMs, version, s
       })
       return reply(Option.getOrElse(result, () => failure("timeout")))
     })
+    const { transport, protocols, handshake } = sessionStdio(yield* Stdio.Stdio)
     return yield* McpServer.layerStdio({
       name: "spindle",
       version,
-      protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05],
-      registrations: McpServer.toolSource({ list, call }),
+      protocols,
+      registrations: McpServer.toolSource({ list, call }).pipe(Layer.provide(handshake)),
       onStdinEnd: "interrupt",
     }).pipe(
       Layer.launch,
-      Effect.updateService(Stdio.Stdio, sessionStdio),
+      Effect.provideService(Stdio.Stdio, transport),
       Effect.mapError(() => "Cannot start the MCP stdio server."),
     )
   })
