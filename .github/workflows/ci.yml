@@ -118,7 +118,7 @@ jobs:
         runtime:
           - node 22.19.0
           - node 24
-          - bun 1.4.5
+          - bun 1.5.0
         shard:
           - 1
           - 2
@@ -131,8 +131,8 @@ jobs:
             id: node-24
             node: "24"
             vitest: pnpm exec vitest
-          - runtime: bun 1.4.5
-            id: bun-145
+          - runtime: bun 1.5.0
+            id: bun-150
             node: 22.19.0
             vitest: bun --bun node_modules/vitest/vitest.mjs
     steps:
@@ -145,7 +145,7 @@ jobs:
       # The cross-runtime tests spawn the other runtime, so every job has Bun.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.vitest }} run --shard=${{ matrix.shard }}/2 --reporter=verbose --reporter=blob --outputFile=${{ runner.temp }}/vitest-reports/blob-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v7
@@ -175,8 +175,8 @@ jobs:
             node: "24"
             vitest: pnpm exec vitest
             platform: node
-          - runtime: bun 1.4.5
-            id: bun-145
+          - runtime: bun 1.5.0
+            id: bun-150
             node: 22.19.0
             vitest: bun --bun node_modules/vitest/vitest.mjs
             platform: bun
@@ -189,7 +189,7 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:

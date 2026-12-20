@@ -21,7 +21,7 @@ class StreamRefused extends Data.TaggedError("StreamRefused")<{
 
 // Rule 32: a frame is written only while the pending output stays within 4 MiB, or when nothing is pending.
 const OUTPUT_LIMIT = 4 * 1024 * 1024
-// Rule 31: Bun sets no TCP keepalive, so a server ping finds a vanished peer. One without a pong by the next is cut off.
+// Rule 31: disconnect a peer that has not answered the previous ping.
 const HEARTBEAT = Duration.seconds(30)
 // M5-3: how long a lingering close waits for the peer's Close frame before it cuts the socket off, so a stalled peer
 // cannot hold a --max-streams slot or a deletion's quiescence on either runtime.
