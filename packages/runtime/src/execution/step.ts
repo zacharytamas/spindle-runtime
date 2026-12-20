@@ -104,7 +104,7 @@ export interface ThreadScope {
   readonly pending: Fiber.Fiber<void>[]
   readonly redact: (text: string) => string
   record: (phase: Phase, detail: string) => Effect.Effect<void>
-  observe: (event: ExecutionEvent) => Effect.Effect<void>
+  observe: (event: ExecutionEvent | (() => ExecutionEvent)) => Effect.Effect<void>
 }
 
 export interface ExecutionOptions {
@@ -167,12 +167,18 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
   const modelCalls: ModelCall[] = []
   const pending: Fiber.Fiber<void>[] = []
   const redact = redactor(secrets.values)
-  const observe = (event: ExecutionEvent) =>
-    options.observe?.(
-      event.type === "message" && secrets.values.size
-        ? { ...event, message: observedMessage(event.message, redact) }
-        : event,
-    ) ?? Effect.void
+  const { observe: listener } = options
+  const observe =
+    listener === undefined
+      ? () => Effect.void
+      : (event: ExecutionEvent | (() => ExecutionEvent)) => {
+          const resolved = typeof event === "function" ? event() : event
+          return listener(
+            resolved.type === "message" && secrets.values.size
+              ? { ...resolved, message: observedMessage(resolved.message, redact) }
+              : resolved,
+          )
+        }
   // Only the text a tool, a provider, or a model wrote is redacted, never a field that the runtime reads back.
   const redactError = <E extends { readonly message: string; readonly origin?: string; readonly upstream?: string }>(
     error: E,
@@ -276,7 +282,7 @@ const stepLog = (threadId: string, run: Execution, secrets: Secrets, options: Ex
   const record = (phase: Phase, detail: string) => {
     const entry: TraceEntry = { step: counter.step, phase, detail: redact(detail) }
     trace.push(entry)
-    return observe({ type: "trace", entry })
+    return listener === undefined ? Effect.void : observe({ type: "trace", entry })
   }
 
   const report = (end: End, brief: boolean) =>

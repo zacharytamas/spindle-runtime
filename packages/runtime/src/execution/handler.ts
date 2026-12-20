@@ -226,7 +226,7 @@ export const handlerTurn = Effect.fnUntraced(function* (
   // Design note rule 3: a reply that succeeded hands the turn to a human peer. A throwing turn hands nothing over.
   run.handlerDue = !error && writes.length > 0 ? humanPeer(thread, turn) : null
   for (const { message: written } of writes) {
-    yield* thread.observe({ type: "message", message: copyMessage(written), handlerOutput: true })
+    yield* thread.observe(() => ({ type: "message", message: copyMessage(written), handlerOutput: true }))
   }
   if (run.stopAtBoundary()) {
     return run.abortEnd
