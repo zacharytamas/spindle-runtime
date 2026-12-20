@@ -48,6 +48,7 @@ Commands such as `spindle init`, `spindle validate` (without `--package`), `spin
 | Storage mode or table | Persistence | Encryption at rest in Spindle |
 | --- | --- | --- |
 | Default `run`, `chat`, `invoke`, `mcp` (`:memory:`) | In-memory only, discarded on exit | Not written to disk |
+| Interactive `mcp` (`--sessions-dir <dir>`) | Per-conversation SQLite files under `--sessions-dir` (remain on disk after TTL expiry until offline cleanup) | Same as `--db <file>`: `thread_env` and secret classifications encrypted with AES-256-GCM; messages and tool state plaintext in SQLite |
 | `thread_env` and secret classifications in `--db <file>` | Persisted in SQLite | Encrypted with AES-256-GCM using your 32-byte key (`SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`) |
 | API keys (`spindle key add`) in `--db <file>` | Persisted in SQLite | SHA-256 hash only. The raw bearer token is printed once at creation and never stored |
 | `threads`, `messages`, `kv`, `files`, `file_chunks`, `queue`, `effects`, `model_calls` in `--db <file>` | Persisted in SQLite | Plaintext SQLite tables (not encrypted by Spindle) |

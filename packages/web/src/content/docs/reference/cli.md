@@ -127,7 +127,7 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 
 ### `spindle mcp`
 
-Expose all registered aliases from `config.toml` over MCP stdio (`Server` concurrency limit `4` workers). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`). When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir <dir>` (absolute path to an existing private `0700` directory with no symlinks), `--session-ttl <sec>`, and `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`. See [Review changes with the code reviewer](/guides/code-reviewer/) for a complete interactive setup.
+Expose all registered aliases from `config.toml` over MCP stdio (up to `4` concurrent workers). Supports MCP revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (`2025-06-18` or `2025-11-25` for `outputSchema` and `structuredContent`). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`). When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir <dir>` (absolute path to an existing private `0700` directory with no symlinks), `--session-ttl <sec>`, and `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`. See [Review changes with the code reviewer](/guides/code-reviewer/) for a complete interactive setup.
 
 ### `spindle serve [dir]`
 

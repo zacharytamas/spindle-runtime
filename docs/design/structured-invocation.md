@@ -137,7 +137,7 @@ Carry the source of a validation failure through [argument validation](../../pac
 
 ## Interactive turns
 
-[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` directs callers to MCP. MCP appends instructions to interactive descriptions and advertises one shared `spindle_answer` tool. Each successful turn returns the same object in `structuredContent` and as JSON text.
+[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` directs callers to MCP. MCP appends instructions to interactive descriptions and advertises one shared `spindle_answer` tool. On MCP revisions `2025-06-18` and `2025-11-25`, each successful turn returns the same object in `structuredContent` and as JSON text (alongside `outputSchema` on `tools/list`). On earlier supported revisions (`2024-11-05` and `2025-03-26`), Spindle returns the JSON text without `outputSchema` or `structuredContent`.
 
 Give the root a prompt on side A and `{ human: true }` on side B. Offer the question tool in the prompt's `tools`. For example, set `stopTool: "ask_caller"` and `stopToolResponseProperty: "turn"` on side A. Both names must be nonblank. To ask a question, have that tool return a successful result like this.
 

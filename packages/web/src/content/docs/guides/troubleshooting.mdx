@@ -193,9 +193,9 @@ Add `--dump-requests` to inspect the redacted JSON body sent to the provider, in
 
    CLI commands load fresh project modules on every invocation, so edits take effect immediately.
 
-4. Restart `spindle serve` or `spindle mcp` after code or `config.toml` changes.
+4. Restart `spindle serve` after code or `config.toml` changes (and `spindle mcp` after `config.toml` changes).
 
-   `spindle serve` loads `agents/` and `~/.config/spindle/config.toml` once at startup. Send `SIGTERM` or `Ctrl-C`, wait for exit `0`, and start `spindle serve` again so new definitions and routes take effect.
+   `spindle serve` loads `agents/` and `~/.config/spindle/config.toml` once at startup. Send `SIGTERM` or `Ctrl-C`, wait for exit `0`, and start `spindle serve` again so new definitions and routes take effect. `spindle mcp` spawns a fresh worker per `tools/list` and `tools/call` (reloading `agents/` and `agents.toml` automatically), so restart it only when `~/.config/spindle/config.toml` or `--workspace` changes.
 
 </Steps>
 

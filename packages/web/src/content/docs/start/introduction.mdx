@@ -29,7 +29,7 @@ Spindle runs the same `agents/` directory in three ways depending on where your 
 | Mode | Command | State and lease | Best for |
 | --- | --- | --- | --- |
 | Direct CLI | `spindle run`, `spindle chat`, `spindle send` | `:memory:` or local `--db` SQLite | Local development, offline `--script` tests, batch evals |
-| Registered tools and MCP | `spindle invoke`, `spindle mcp` | Fresh `:memory:` state per call | Coding agent delegation from Codex and Claude Code |
+| Registered tools and MCP | `spindle invoke`, `spindle mcp` | Fresh `:memory:` state per call (or `--sessions-dir` SQLite for interactive MCP tools) | Coding agent delegation from Codex and Claude Code |
 | Network server | `spindle serve --db <file>` | Exclusive SQLite lease | Production apps, WebSocket streaming, scheduled effects |
 
 <Aside type="note" title="Clean-room implementation">
