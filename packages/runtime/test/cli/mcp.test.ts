@@ -76,31 +76,97 @@ const session = Effect.fnUntraced(function* (timeout = "30") {
 })
 
 describe("spindle mcp", () => {
-  it.live("waits for the initialized notification before admitting tools", () =>
-    Effect.gen(function* () {
-      const { root, at, env, fs } = yield* fixture
-      const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
-      const { send, response, call } = mcpClient(child)
-      yield* send("notifications/initialized", {})
-      yield* send("tools/list", {}, 0)
-      expect((yield* response(0)).error.code).toBe(-32_600)
-      yield* send(
-        "initialize",
-        { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
-        1,
-      )
-      expect((yield* response(1)).result.protocolVersion).toBe("2025-06-18")
-      yield* call(2, "ask", { message: "too soon" })
-      expect((yield* response(2)).error.code).toBe(-32_600)
-      expect(yield* fs.exists(at("requests"))).toBe(false)
-      yield* send("notifications/initialized", {})
-      yield* send("tools/call", { name: "ask", arguments: { message: "no request ID" } })
-      yield* call(3, "ask", { message: "ready" })
-      expect((yield* response(3)).result.content[0].text).toBe("brief:ready")
-      yield* child.end
-      expect(yield* child.exit).toBe(0)
-      expect(yield* fs.readFileString(at("requests"))).toBe("x")
-    }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+  it.live(
+    "waits for the initialized notification before admitting tools",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, env, fs } = yield* fixture
+        const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+        const { send, response, call } = mcpClient(child)
+        yield* send("notifications/initialized", {})
+        yield* send("tools/list", {}, 0)
+        expect((yield* response(0)).error.code).toBe(-32_600)
+        yield* send(
+          "initialize",
+          { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+          1,
+        )
+        expect((yield* response(1)).result.protocolVersion).toBe("2025-06-18")
+        yield* call(2, "ask", { message: "too soon" })
+        expect((yield* response(2)).error.code).toBe(-32_600)
+        expect(yield* fs.exists(at("requests"))).toBe(false)
+        yield* send("notifications/initialized", {})
+        yield* send("tools/call", { name: "ask", arguments: { message: "no request ID" } })
+        yield* call(3, "ask", { message: "ready" })
+        expect((yield* response(3)).result.content[0].text).toBe("brief:ready")
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(yield* fs.readFileString(at("requests"))).toBe("x")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "answers malformed input and handles negotiated batches without admitting early or ID-less calls",
+    () =>
+      Effect.gen(function* () {
+        const { root, at, env, fs } = yield* fixture
+        const child = yield* spindleWith(root, ["mcp", "--workspace", at("work")], env)
+        const { send, response } = mcpClient(child)
+        yield* send(
+          "initialize",
+          { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+          1,
+        )
+        expect((yield* response(1)).result.protocolVersion).toBe("2025-03-26")
+        const readFrame = Effect.fnUntraced(function* (index: number) {
+          yield* until(
+            `MCP line ${index}`,
+            Effect.sync(() => linesOf(child.out()).length > index),
+          )
+          return JSON.parse(linesOf(child.out())[index] ?? "")
+        })
+        const request = {
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: { name: "ask", arguments: { message: "batch" } },
+        }
+        const ping = { jsonrpc: "2.0", method: "ping", id: "ping" }
+        yield* child.type(`${JSON.stringify([{ ...request, id: 2 }, ping])}\n`)
+        expect(yield* readFrame(1)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: 2, error: expect.objectContaining({ code: -32_600 }) }),
+            expect.objectContaining({ id: "ping", result: {} }),
+          ]),
+        )
+        yield* child.type(`${JSON.stringify([{ jsonrpc: "2.0", method: "notifications/initialized" }, ping])}\n`)
+        expect(yield* readFrame(2)).toMatchObject([{ id: "ping", result: {} }])
+        yield* child.type("{bad\n")
+        expect(yield* readFrame(3)).toMatchObject({ id: null, error: { code: -32_700 } })
+        yield* child.type('{"jsonrpc":"2.0","method":42,"id":4}\n')
+        expect(yield* readFrame(4)).toMatchObject({ id: null, error: { code: -32_600 } })
+        yield* child.type('{"jsonrpc":"2.0","result":{},"id":"client"}\n')
+        yield* child.type(
+          `${JSON.stringify([request, { ...request, id: 5 }, { jsonrpc: "2.0", method: "tools/list", id: 6 }])}\n`,
+        )
+        const batch = yield* readFrame(5)
+        expect(batch).toHaveLength(2)
+        expect(batch).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: 5, result: { content: [{ type: "text", text: "brief:batch" }] } }),
+            expect.objectContaining({
+              id: 6,
+              result: {
+                tools: [expect.objectContaining({ name: "ask" }), expect.objectContaining({ name: "lookup" })],
+              },
+            }),
+          ]),
+        )
+        yield* child.end
+        expect(yield* child.exit).toBe(0)
+        expect(yield* fs.readFileString(at("requests"))).toBe("x")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
   )
 
   it.live(
