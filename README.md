@@ -120,7 +120,7 @@ Run `spindle tools list` to print the registered aliases in sorted order, one pe
 - Each registration requires `project`, the absolute path to the agent project, and `agent`, the nonblank name of the target inside it. Write your home directory in full in place of `~`.
 - `description` and `config_id` are optional nonblank strings. Use the stable `config_id` the agent author gives its project settings. Different aliases can share it.
 - `input` defaults to `"message"`. Set `input = "structured"` for an agent whose side A prompt declares a [public input object](docs/design/structured-invocation.md#what-the-author-and-operator-choose).
-- `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default), `reply` for a final assistant reply or [`interactive`](#let-an-mcp-tool-ask-questions) for a conversation over MCP.
+- `completion` records how the agent will supply an answer. Use `session` for an explicit result (the default), `reply` for a final assistant reply or [`interactive`](#let-an-mcp-tool-ask-questions) for a conversation that can ask the caller questions.
 
 Commands that load a project, including `run`, `serve` and `validate`, check the entire operator file at startup. An invalid registration stops loading. A missing registered directory only matters when you describe or invoke its tool. Older versions that only understand provider routes reject the `tools` table.
 
@@ -155,9 +155,35 @@ format = "brief"
 
 The quoted ID must match the registration's `config_id`. Spindle reads only that workspace's file, without searching parent directories. It passes the canonical directory and selected settings as `workspace` and `config` to the agent. Omit `config_id` for an agent that needs no workspace settings. Spindle then skips the file entirely. See [workspace settings](docs/design/workspace-settings.md) for the schema and validation rules.
 
-Each `spindle invoke` call starts fresh. For an interactive registration, the command returns `invalid_config` and directs you to `spindle mcp`. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
+Each `spindle invoke` call starts fresh, except that an [interactive registration](#follow-a-run-from-the-shell) can continue a conversation. In `session` mode the agent must call `state.stopSession({ result })` with a nonblank answer. In `reply` mode the final completed assistant reply counts, even if it asks a question. A call that explicitly waits for human input returns `needs_input` without prompting.
 
 On success the command writes the answer to stdout and exits 0. On invocation failure it writes a diagnostic to stderr and exits 1. With `--json`, stdout contains one object in either case, such as `{"ok":true,"text":"…"}` or `{"ok":false,"code":"no_result","message":"The agent stopped without the requested result."}`. See [all failure codes](docs/design/workspace-settings.md#invoking-a-registered-agent). Command syntax errors such as a flag missing its value still print CLI usage.
+
+### Follow a run from the shell
+
+An agent can work for minutes. Add `--jsonl` to print one JSON object per line while it runs. Lines with `"type":"progress"` say what it is doing. The last line has `"type":"result"` and otherwise matches the `--json` object.
+
+```sh
+spindle invoke ask_package -m "How do I define a service?" --jsonl
+```
+
+```json
+{"type":"progress","message":"Using read_docs"}
+{"type":"result","ok":true,"text":"…"}
+```
+
+By default a progress line names each tool the agent starts. An agent can write its own lines with `state.emit("spindle.progress", "Reading src/auth.ts")`, which then replace the tool names. Secrets are redacted. Use `--progress-interval SECONDS` to print at most one line in that time, keeping the newest.
+
+Interactive tools also work here. Pass `--sessions-dir` and `--session-ttl` and set an encryption key, [as for `spindle mcp`](#let-an-mcp-tool-ask-questions). When `response.status` is `needs_input`, answer with the alias `spindle_answer`. Use the same workspace, session directory and key.
+
+```sh
+spindle invoke spindle_answer --jsonl --sessions-dir "$HOME/.local/state/spindle/sessions" --session-ttl 86400 \
+  --input - < answer.json
+```
+
+The file holds the same object the MCP tool takes, such as `{"continuation":"c1","answers":[{"id":"target","answer":"24"}]}`. Send it on stdin to keep the continuation out of the process list.
+
+**To have a coding agent narrate a run**, copy [`skills/spindle-agents`](skills/spindle-agents/SKILL.md) to `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for Codex. It tells the agent to run this command, report progress and relay questions. Over MCP a model does not see progress while a tool runs.
 
 Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 300-second limit. It includes reading stdin, worker startup, loading, execution and cleanup. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
 
@@ -206,7 +232,7 @@ description = "Plan an upgrade."
 completion = "interactive"
 ```
 
-Run `spindle tools describe plan_upgrade --json` to check the agent's question tool and input schema. Only MCP adds the shared `spindle_answer` tool. If you already use that alias, rename it before enabling interactive tools. Servers with only `reply` and `session` tools need no session directory, retention interval or key.
+Run `spindle tools describe plan_upgrade --json` to check the agent's question tool and input schema. Spindle adds the shared `spindle_answer` tool. If you already use that alias, rename it before enabling interactive tools. Servers with only `reply` and `session` tools need no session directory, retention interval or key.
 
 For a new installation, create private storage and a key once. Keep the key outside the session directory and back it up. This example refuses to overwrite an existing key.
 
@@ -247,7 +273,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | `skill install`, `list`, `enable`, `disable`, `remove` | Manage Agent Skills in a local, owner, or shared library. |
 | `tools list` | List registered agent tool aliases without loading their projects. |
 | `tools describe <alias>` | Load a registered project and show its public input schema. Accepts `--timeout` and `--json`. |
-| `invoke <alias>` | [Run a registered agent](#invoke-a-registered-agent) once with `-m <message>`, `--input <json>` or `--input -`. Accepts `--workspace`, `--timeout` and `--json`. |
+| `invoke <alias>` | [Run a registered agent](#invoke-a-registered-agent) once with `-m <message>`, `--input <json>` or `--input -`. Accepts `--workspace`, `--timeout`, `--json` and [`--jsonl`](#follow-a-run-from-the-shell). |
 | `mcp` | [Serve registered tools over stdio](#use-agents-in-codex-and-claude-code). Accepts `--workspace` and `--timeout`. [Interactive tools](#let-an-mcp-tool-ask-questions) also require `--sessions-dir` and `--session-ttl`. |
 | `serve [dir]` | Run the HTTP and WebSocket server with a file database. |
 

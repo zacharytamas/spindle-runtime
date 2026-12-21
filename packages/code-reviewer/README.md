@@ -124,6 +124,8 @@ To run the reviewer from a checkout of this repository instead, set `project` to
 
 `config_id` is required. Through it Spindle tells the reviewer which repository to review. Then [start `spindle mcp` with a session directory and key](../../README.md#let-an-mcp-tool-ask-questions) from your client.
 
+A review can take minutes. [Run it with `spindle invoke review_code --jsonl`](../../README.md#follow-a-run-from-the-shell) to see which files the reviewer is reading as it works. The lines never say what it suspects, searches for or has found, because your coding agent may have written the change.
+
 ## Repository settings
 
 A repository can commit `agents.toml` at its root. Spindle reads these settings once when a review starts. An invalid value or an unknown key makes Spindle refuse the review before the reviewer starts. Over MCP the host sees a generic `invalid_config` error that does not name the setting, so check `agents.toml` against the table below.
