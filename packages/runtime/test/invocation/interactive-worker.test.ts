@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
-import { answerInWorker, PlatformLive, processAlive, startInWorker } from "#platform"
+import { answerInWorker, invokeInWorker, PlatformLive, processAlive, startInWorker } from "#platform"
 import { interactiveWorkerReply } from "#runtime/invocation/interactive-result.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
@@ -117,12 +117,12 @@ export default { name: "other", sideA: { prompt: "other" }, sideB: { human: true
     ttlSeconds: 300,
   }
   const within = (seconds: bigint) => Effect.map(Clock.monotonicTimeNanos, (now) => now + seconds * SECOND)
-  const start = () =>
+  const start = (onProgress?: (line: string) => void) =>
     Effect.flatMap(within(30n), (deadline) =>
-      startInWorker({ ...turn, alias: "plan_upgrade", payload: input }, deadline),
+      startInWorker({ ...turn, alias: "plan_upgrade", payload: input }, deadline, onProgress),
     )
-  const answer = (payload: JsonObject) =>
-    Effect.flatMap(within(30n), (deadline) => answerInWorker({ ...turn, payload }, deadline))
+  const answer = (payload: JsonObject, onProgress?: (line: string) => void) =>
+    Effect.flatMap(within(30n), (deadline) => answerInWorker({ ...turn, payload }, deadline, onProgress))
   const read = (name: string) => fs.readFileString(at(name)).pipe(Effect.orElseSucceed(() => ""))
   const pidOf = (name: string) => Effect.map(fs.readFileString(at(name)), Number)
   const marked = (name: string) =>
@@ -196,6 +196,30 @@ describe("interactive invocation workers", () => {
           other: "",
           answers: [input.message, delivered],
         })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
+    "sends status lines to a listening host before each kind of call returns",
+    () =>
+      Effect.gen(function* () {
+        const { start, answer, turn, within } = yield* fixture
+        const lines: string[] = []
+        const listen = (line: string) => {
+          lines.push(line)
+        }
+        const started = yield* start(listen)
+        expect.assert(started.ok && started.response.status === "needs_input")
+        expect(lines).toStrictEqual(["Using ask_caller"])
+        const done = yield* answer({ continuation: started.response.continuation, answers }, listen)
+        expect(done).toMatchObject({ ok: true, response: { status: "completed" } })
+        expect(lines).toStrictEqual(["Using ask_caller", "Using finish"])
+        const { workspace, tools, routes } = turn
+        const [[alias, tool] = expect.fail("no registration")] = tools
+        const single = { alias, tool, workspace, routes, payload: input }
+        expect(yield* invokeInWorker(single, yield* within(30n), listen)).toMatchObject({ code: "no_result" })
+        expect(lines).toStrictEqual(["Using ask_caller", "Using finish", "Using ask_caller"])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     60_000,
   )

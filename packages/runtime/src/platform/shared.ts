@@ -31,22 +31,22 @@ export const describeInWorker: Platform["describeInWorker"] = (registration, dea
     (host) => host.runDescribeWorker(registration, deadline),
   )
 
-export const invokeInWorker: Platform["invokeInWorker"] = (invocation, deadline) =>
+export const invokeInWorker: Platform["invokeInWorker"] = (invocation, deadline, onProgress) =>
   Effect.flatMap(
     Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
-    (host) => host.runInvokeWorker(invocation, deadline),
+    (host) => host.runInvokeWorker(invocation, deadline, onProgress),
   )
 
-export const startInWorker: Platform["startInWorker"] = (operation, deadline) =>
+export const startInWorker: Platform["startInWorker"] = (operation, deadline, onProgress) =>
   Effect.flatMap(
     Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
-    (host) => host.runStartWorker(operation, deadline),
+    (host) => host.runStartWorker(operation, deadline, onProgress),
   )
 
-export const answerInWorker: Platform["answerInWorker"] = (operation, deadline) =>
+export const answerInWorker: Platform["answerInWorker"] = (operation, deadline, onProgress) =>
   Effect.flatMap(
     Effect.promise(() => import("#runtime/platform/invocation-host.ts")),
-    (host) => host.runAnswerWorker(operation, deadline),
+    (host) => host.runAnswerWorker(operation, deadline, onProgress),
   )
 
 export const serveMcp: Platform["serveMcp"] = (options) =>

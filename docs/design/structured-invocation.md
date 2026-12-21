@@ -156,6 +156,16 @@ Send the continuation and exactly one nonblank answer per ID to `spindle_answer`
 
 Any turn can finish with `await state.stopSession({ result: JSON.stringify({ target: "24" }) })`. Spindle returns `{"status":"completed","result":{"target":"24"}}`. A final result must be a JSON object. Answer requests and complete response objects must fit in 1 MiB. Each call has its own deadline and the agent's session limits still apply. See [workspace binding, retries and retention](workspace-settings.md#interactive-conversations).
 
+## Status lines while a call runs
+
+An invocation worker can send its host short status lines before the result. The worker and its host functions support this. **Neither `spindle invoke` nor `spindle mcp` requests or shows the lines yet.**
+
+An author writes a line with `state.emit("spindle.progress", "Reading src/auth.ts")`. The data must be a string. Until the first such line, [the worker](../../packages/runtime/src/invocation/progress.ts) reports `Using <tool>` as each tool call starts, in child threads too. After it, only the author's lines are sent.
+
+- The caller may have written the work under review, so the worker never adds model text, tool arguments or other events. Authors must keep unshared findings out of their own lines.
+- Each line is redacted with its thread's secrets, joined onto one line and cut to 512 characters. A line equal to the previous one is skipped.
+- Delivery is best effort. A burst keeps the latest 64 lines, and the result never waits for a queued line.
+
 ## Delivery
 
 1. **Registration and discovery (implemented).** Discovery projects the public schema and excludes workspace settings. It rejects unsupported declarations without probing default factories or refinements.

@@ -3,6 +3,7 @@ import { PlatformLive } from "#platform"
 import { commandEnvironment, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
 import { describeTool } from "#runtime/invocation/describe.ts"
 import { invoke } from "#runtime/invocation/invoke.ts"
+import { reportProgress } from "#runtime/invocation/progress.ts"
 import { failure, invalidConfig } from "#runtime/invocation/result.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
 import type { WorkerRequest } from "#runtime/platform/invocation-host.ts"
@@ -56,8 +57,11 @@ const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
 // The parent owns the worker through receipt of the reply. Exit if the parent disappears.
 process.once("disconnect", () => process.exit(1))
 const call = await Effect.runPromise(request)
+const work = call.progress
+  ? reportProgress(run(call), (progress) => process.send?.({ id: call.id, progress }))
+  : run(call)
 const result = await Effect.runPromise(
-  run(call).pipe(
+  work.pipe(
     Effect.catch((error) => Effect.succeed(invalidConfig(error))),
     Effect.provide([PlatformLive, ConfigProvider.layer(commandEnvironment)]),
     Effect.catchCause(() => Effect.succeed(failure("failed"))),
