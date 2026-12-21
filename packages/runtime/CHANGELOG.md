@@ -1,5 +1,16 @@
 # spindle-runtime
 
+## 0.4.0
+
+### Minor Changes
+
+- f9a58c7: Add `spindle invoke --jsonl`, which prints progress lines while an agent works and then its result. Agents can write their own lines with `state.emit("spindle.progress", text)`. Use `--progress-interval` to space them out. `spindle invoke` now also runs interactive tools and answers their questions with the alias `spindle_answer`.
+
+### Patch Changes
+
+- 356443f: Speed up model requests on long conversations by reusing secret redaction rules and skipping request copies when no observer is listening. Keep fallback messages isolated from edits made by earlier providers.
+- f9a58c7: Tell MCP clients to say what an interactive specialist asked and how they will answer before they call `spindle_answer`.
+
 ## 0.3.0
 
 ### Minor Changes
