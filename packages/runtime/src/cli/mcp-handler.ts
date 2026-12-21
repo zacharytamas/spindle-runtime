@@ -10,16 +10,19 @@ import { nowMicros } from "#runtime/store/database.ts"
 import { fileKey } from "#runtime/store/sealed.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
-interface McpArgs {
-  readonly workspace: string
-  readonly timeout: number
+export interface SessionFlags {
   readonly sessionsDir: Option.Option<string>
   readonly sessionTtl: Option.Option<number>
 }
 
-const sessionOptions = Effect.fnUntraced(function* (
+interface McpArgs extends SessionFlags {
+  readonly workspace: string
+  readonly timeout: number
+}
+
+export const sessionOptions = Effect.fnUntraced(function* (
   tools: ReadonlyMap<string, ToolRegistration>,
-  { sessionsDir, sessionTtl }: McpArgs,
+  { sessionsDir, sessionTtl }: SessionFlags,
 ) {
   if (!someIndex([...tools.values()], (tool) => tool.completion === "interactive")) {
     return undefined

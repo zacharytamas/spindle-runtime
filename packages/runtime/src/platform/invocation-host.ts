@@ -41,13 +41,17 @@ type Request =
   | (Start & { readonly kind: "start" })
   | (Turn & { readonly kind: "answer" })
 
+type Progress = (line: string) => void
+
 export type WorkerRequest = Request & {
   readonly id: string
+  // Whether the host wants status lines. Without a listener the worker runs as it would unwatched.
+  readonly progress: boolean
   readonly remaining: string
 }
 
 // Keep all three standard streams away from definition code. Only the IPC channel carries the call and reply.
-const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
+const start = (request: Request, deadline: bigint, clock: Clock.Clock, onProgress?: Progress) => {
   const id = crypto.randomUUID()
   const closed = Promise.withResolvers<undefined>()
   const answer = Promise.withResolvers<unknown>()
@@ -70,20 +74,29 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock) => {
         answer.resolve(failure("timeout"))
         return
       }
-      child.send({ ...request, id, remaining: remaining.toString() } satisfies WorkerRequest)
+      child.send({
+        ...request,
+        id,
+        remaining: remaining.toString(),
+        progress: onProgress !== undefined,
+      } satisfies WorkerRequest)
     }
-    // A library loaded by the agent can also use process.send. Only accept our worker's own reply.
+    // A library loaded by the agent can also use process.send. Only accept our worker's own messages.
     if (Predicate.isObject(value) && value.id === id) {
-      answer.resolve(value.result)
+      if (typeof value.progress === "string") {
+        onProgress?.(value.progress)
+      } else {
+        answer.resolve(value.result)
+      }
     }
   })
   return { child, closed, answer }
 }
 
 // The host owns the deadline across input, startup and cleanup.
-const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>) =>
+const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>, onProgress?: Progress) =>
   Effect.acquireUseRelease(
-    Effect.map(Clock.Clock, (clock) => start(request, deadline, clock)),
+    Effect.map(Clock.Clock, (clock) => start(request, deadline, clock, onProgress)),
     ({ answer }) =>
       Effect.map(
         Effect.promise(() => answer.promise),
@@ -107,11 +120,11 @@ const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>) =>
 export const runDescribeWorker = (registration: Registration, deadline: bigint) =>
   runWorker({ ...registration, kind: "describe" }, deadline, descriptionResult)
 
-export const runInvokeWorker = (invocation: Invocation, deadline: bigint) =>
-  runWorker({ ...invocation, kind: "invoke" }, deadline, invocationResult)
+export const runInvokeWorker = (invocation: Invocation, deadline: bigint, onProgress?: Progress) =>
+  runWorker({ ...invocation, kind: "invoke" }, deadline, invocationResult, onProgress)
 
-export const runStartWorker = (operation: Start, deadline: bigint) =>
-  runWorker({ ...operation, kind: "start" }, deadline, interactiveWorkerReply)
+export const runStartWorker = (operation: Start, deadline: bigint, onProgress?: Progress) =>
+  runWorker({ ...operation, kind: "start" }, deadline, interactiveWorkerReply, onProgress)
 
-export const runAnswerWorker = (operation: Turn, deadline: bigint) =>
-  runWorker({ ...operation, kind: "answer" }, deadline, interactiveWorkerReply)
+export const runAnswerWorker = (operation: Turn, deadline: bigint, onProgress?: Progress) =>
+  runWorker({ ...operation, kind: "answer" }, deadline, interactiveWorkerReply, onProgress)

@@ -115,7 +115,7 @@ Inspect registered `[tools.<alias>]` entries in operator `config.toml`.
 
 ### `spindle invoke <alias>`
 
-Execute a registered agent once in an isolated worker with fresh `:memory:` state. Interactive registrations (`completion = "interactive"`) fail with `invalid_config` and require `spindle mcp`.
+Execute a registered agent once in an isolated worker with fresh `:memory:` state. Interactive registrations (`completion = "interactive"`) keep their conversation in `--sessions-dir` and need `--session-ttl` and an encryption key, as `spindle mcp` does. Answer their questions with the alias `spindle_answer`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -123,7 +123,11 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 | `--input <json\|->` | None | Compact JSON object or `-` for stdin (max 1 MiB) |
 | `--workspace <dir>` | `"."` | Workspace directory checked for `agents.toml` |
 | `--timeout <sec>` | `300` | End-to-end deadline including stdin, load, run, and cleanup |
-| `--json` | `false` | Print `{ "ok": true, "text": "..." }` or `{ "ok": false, "code", "message" }` |
+| `--json` | `false` | Print `{ "ok": true, "text": "..." }` or `{ "ok": false, "code", "message" }`. Interactive tools return `response` in place of `text`. |
+| `--jsonl` | `false` | Print `{ "type": "progress", "message" }` lines while the agent works, then the `--json` object with `"type": "result"` |
+| `--progress-interval <sec>` | None | Print at most one progress line in this time, keeping the newest |
+| `--sessions-dir <dir>` | None | Private `0700` directory for interactive conversations (absolute path) |
+| `--session-ttl <sec>` | None | How long to keep each interactive question or saved reply |
 
 ### `spindle mcp`
 

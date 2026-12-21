@@ -38,7 +38,7 @@ spindle tools describe structured_lookup --json
 
 - **`project`** must be an absolute path without `~`.
 - **`agent`** must match a visible agent with a `prompt` on `sideA` and `{ human: true }` on `sideB`.
-- **`completion`** defaults to `"session"` (requires `state.stopSession({ result })` with nonblank text). Set `"reply"` when the agent finishes with a completed assistant message, or `"interactive"` for a multi-turn MCP conversation that can ask follow-up questions via `spindle_answer`.
+- **`completion`** defaults to `"session"` (requires `state.stopSession({ result })` with nonblank text). Set `"reply"` when the agent finishes with a completed assistant message, or `"interactive"` for a multi-turn conversation that can ask follow-up questions via `spindle_answer`.
 - **`input`** defaults to `"message"` (takes `{ message: string }`). Set `"structured"` to expose a typed JSON object.
 
 ## Define structured inputs (`input = "structured"`)
@@ -111,6 +111,23 @@ spindle invoke structured_lookup --input - --json < question.json
 
 With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "ok": false, "code": "<code_id>", "message": "..." }` on failure (`invalid_input`, `invalid_config`, `needs_input`, `no_result`, `failed`, `cancelled`, `timeout`).
 
+### Follow a long run
+
+Add `--jsonl` to see what the agent is doing while it works. Each line is one JSON object, and the last has `"type":"result"`.
+
+```sh
+spindle invoke ask_package -m "How do I define a service?" --jsonl
+```
+
+```json
+{"type":"progress","message":"Using read_docs"}
+{"type":"result","ok":true,"text":"…"}
+```
+
+Progress lines name each tool as it starts, until the agent writes its own with `state.emit("spindle.progress", "Reading src/auth.ts")`. Add `--progress-interval 10` to print at most one line every 10 seconds.
+
+To have Claude Code or Codex narrate a run and relay its questions, copy [`skills/spindle-agents`](https://github.com/zacharytamas/spindle-runtime/tree/main/skills/spindle-agents) to `~/.claude/skills/` or `~/.agents/skills/`. Over MCP the model does not see progress while a tool runs.
+
 ## Connect Codex and Claude Code via `spindle mcp`
 
 `spindle mcp` exposes every registered alias over stdio using the same descriptions and schemas printed by `spindle tools describe`, running up to `4` concurrent worker slots per server.
@@ -151,7 +168,7 @@ Pass the environment variables needed by your provider routes (or use `SPINDLE_C
 
 ### Interactive tools and the code reviewer
 
-When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir` (an existing private `0700` directory with no symlinks), `--session-ttl <seconds>`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`). `spindle invoke` rejects interactive aliases with `invalid_config` and directs you to `spindle mcp`.
+When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir` (an existing private `0700` directory with no symlinks), `--session-ttl <seconds>`, and `SPINDLE_ENCRYPTION_KEY_FILE` (or `SPINDLE_ENCRYPTION_KEY`). `spindle invoke` takes the same two flags and key. It answers questions with the alias `spindle_answer`.
 
 For a complete shipped interactive specialist, see [Review changes with the code reviewer](/guides/code-reviewer/).
 

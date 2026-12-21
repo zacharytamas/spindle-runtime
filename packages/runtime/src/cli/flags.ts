@@ -40,6 +40,17 @@ export const secondsFlag = (name: string) =>
     Flag.map((seconds) => millisOf(seconds) / 1000),
   )
 
+export const sessionFlags = {
+  sessionsDir: Flag.String("sessions-dir").pipe(
+    Flag.withDescription("Absolute path to a private directory for interactive conversations."),
+    Flag.optional,
+  ),
+  sessionTtl: secondsFlag("session-ttl").pipe(
+    Flag.withDescription("Seconds to retain each interactive question or answer receipt."),
+    Flag.optional,
+  ),
+}
+
 export const loadTimeoutFlag = secondsFlag("load-timeout").pipe(
   Flag.withDescription("Seconds one definition file or package loader may take. The default is 30."),
   Flag.withDefault(30),

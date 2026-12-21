@@ -219,9 +219,12 @@ A completed review returns a JSON object like this:
 
 If a review cannot finish (for example, answers are unusable or the snapshot is gone), it returns `status: "incomplete"` with a `reason`, any recorded `preliminary` findings, and no `verdict`.
 
+## Watch a review from the shell
+
+A review can take minutes, and your coding agent cannot see MCP progress while it waits. To have it say what the reviewer is reading, asking and deciding, install the [`spindle-agents` skill](/guides/coding-agents-and-mcp/#follow-a-long-run). The skill runs the reviewer with `spindle invoke review_code --jsonl` instead. The lines say where the reviewer is looking and never what it has found, so the interview stays neutral.
+
 ## Limits
 
-- **MCP only.** `spindle invoke` rejects interactive registrations with `invalid_config`; run the reviewer through `spindle mcp`.
 - **Git isolation and budgets.** Every Git command runs in a private Git directory without repository, user, or system config, so hooks, filters (such as Git LFS or git-crypt) and external diffs never run. Because `safe.directory` is read only from user and system config, a repository owned by another user is refused, and each tool call shares a 120-second Git deadline and a 64 MiB output cap.
 - **Credential withholding is name-based.** Files whose names look like credentials (`.env` variants except `.example`, `.sample`, `.template`, and `.defaults`; `.netrc`; `.npmrc`; `.pypirc`; `.git-credentials`; `credentials` and `credentials.json`; SSH private keys such as `id_rsa` and `id_ed25519`; files ending in `.pem` or `.key`; keystores ending in `.p12`, `.pfx`, `.jks` or `.keystore`) are withheld and listed in `reviewed.withheld`. This is not a secret scanner: a secret in an ordinarily named file is still read.
 - **Coverage and size caps.** Only `read_diff` counts toward review coverage (`read_file` and `search_code` do not). Binary files are reported as `unsupported`, filter-rewritten files are excluded from diffs, and results must stay under 512 KiB. A finished review over that size is refused until the reviewer shortens it; an incomplete result is truncated to fit.

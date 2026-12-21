@@ -137,7 +137,7 @@ Carry the source of a validation failure through [argument validation](../../pac
 
 ## Interactive turns
 
-[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` directs callers to MCP. MCP appends instructions to interactive descriptions and advertises one shared `spindle_answer` tool. On MCP revisions `2025-06-18` and `2025-11-25`, each successful turn returns the same object in `structuredContent` and as JSON text (alongside `outputSchema` on `tools/list`). On earlier supported revisions (`2024-11-05` and `2025-03-26`), Spindle returns the JSON text without `outputSchema` or `structuredContent`.
+[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` runs the same conversation with one process per turn, using the alias `spindle_answer` for replies. The continuation is bound to the alias, project, workspace and session directory rather than to a process. MCP appends instructions to interactive descriptions, including one to tell the user what was asked and answered, and advertises one shared `spindle_answer` tool. On MCP revisions `2025-06-18` and `2025-11-25`, each successful turn returns the same object in `structuredContent` and as JSON text (alongside `outputSchema` on `tools/list`). On earlier supported revisions (`2024-11-05` and `2025-03-26`), Spindle returns the JSON text without `outputSchema` or `structuredContent`.
 
 Give the root a prompt on side A and `{ human: true }` on side B. Offer the question tool in the prompt's `tools`. For example, set `stopTool: "ask_caller"` and `stopToolResponseProperty: "turn"` on side A. Both names must be nonblank. To ask a question, have that tool return a successful result like this.
 
@@ -155,6 +155,17 @@ The extracted object must have a nonempty array of questions with unique IDs. Ea
 Send the continuation and exactly one nonblank answer per ID to `spindle_answer`. The agent receives a single user message in question order, such as `{"answers":[{"id":"target","answer":"24"}]}`. The continuation stays out of the message. Use `includeChat: true` to see the conversation and `includePastTools: true` if the prompt needs earlier tool results. Use `state.setValue` for durable work. `state.context` ends with the execution.
 
 Any turn can finish with `await state.stopSession({ result: JSON.stringify({ target: "24" }) })`. Spindle returns `{"status":"completed","result":{"target":"24"}}`. A final result must be a JSON object. Answer requests and complete response objects must fit in 1 MiB. Each call has its own deadline and the agent's session limits still apply. See [workspace binding, retries and retention](workspace-settings.md#interactive-conversations).
+
+## Status lines while a call runs
+
+An invocation worker can send its host short status lines before the result. `spindle invoke --jsonl` prints them. `spindle mcp` does not request them yet.
+
+An author writes a line with `state.emit("spindle.progress", "Reading src/auth.ts")`. The data must be a string. Until the first such line, [the worker](../../packages/runtime/src/invocation/progress.ts) reports `Using <tool>` as each tool call starts, in child threads too. After it, only the author's lines are sent.
+
+- The caller may have written the work under review, so the worker never adds model text, tool arguments or other events. Authors must keep unshared findings out of their own lines.
+- Each line is redacted with its thread's secrets, joined onto one line and cut to 512 characters. A line equal to the previous one is skipped.
+- Delivery is best effort. A burst keeps the latest 64 lines, and the result never waits for a queued line.
+- `--progress-interval` prints at most one line per interval and keeps the newest. A coding agent that wakes for every line pays for a model turn each time.
 
 ## Delivery
 

@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { deliveryFlags, secondsFlag } from "#runtime/cli/flags.ts"
+import { deliveryFlags, secondsFlag, sessionFlags } from "#runtime/cli/flags.ts"
 
 const common = {
   alias: Argument.String("alias").pipe(Argument.withDescription("A registered agent tool alias")),
@@ -31,10 +31,23 @@ export const invokeCommand = Command.make(
       Flag.withDescription("Workspace directory. Defaults to the current directory."),
       Flag.withDefault("."),
     ),
+    jsonl: Flag.Boolean("jsonl").pipe(
+      Flag.withDescription("Print one JSON object per line: progress while the agent works, then its result"),
+      Flag.withDefault(false),
+    ),
+    progressInterval: secondsFlag("progress-interval").pipe(
+      Flag.withDescription("Shortest time in seconds between --jsonl progress lines. The newest line wins."),
+      Flag.optional,
+    ),
+    ...sessionFlags,
   },
   ({ alias, json, timeout, ...flags }) =>
     Effect.flatMap(
       Effect.promise(() => import("#runtime/cli/invoke-handler.ts")),
       ({ runInvocation }) => runInvocation(alias, timeout, json, flags),
     ),
-).pipe(Command.withDescription("Run a registered agent tool once with either --message or --input"))
+).pipe(
+  Command.withDescription(
+    "Run a registered agent tool once with either --message or --input. Answer an interactive tool's questions with the alias spindle_answer.",
+  ),
+)

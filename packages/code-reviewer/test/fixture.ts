@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import {
@@ -17,8 +17,10 @@ import {
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { afterEach, onTestFinished } from "vitest"
 
+const execFileAsync = promisify(execFile)
 const packageRoot = path.resolve(import.meta.dirname, "..")
 const cli = path.resolve(packageRoot, "../runtime/src/cli/main.ts")
 const CONFIG_ID = "spindle.code_reviewer"
@@ -252,7 +254,23 @@ via = "script"
     }
     return row.result.structuredContent
   }
+  // One `spindle invoke --jsonl` process against the same registration, model script and session directory.
+  const invoke = async (alias: string, input: Record<string, unknown>) => {
+    const { stdout: out } = await execFileAsync(
+      process.execPath,
+      [
+        ...["--conditions=spindle-source", cli, "invoke", alias, "--jsonl", "--input", JSON.stringify(input)],
+        ...["--workspace", workspace, "--sessions-dir", sessions, "--session-ttl", "600"],
+      ],
+      { env: { ...process.env, SPINDLE_CONFIG: config, SCRIPT_KEY: "offline", ...env } },
+    )
+    return out
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+  }
   return {
+    invoke,
     list: () => send("tools/list", {}),
     review: (input: Record<string, unknown> = {}) => call("review_code", input),
     answer: (continuation: unknown, answers: readonly { id: string; answer: string }[]) =>
