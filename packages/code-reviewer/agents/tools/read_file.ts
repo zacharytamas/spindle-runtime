@@ -8,6 +8,7 @@ import {
   guarded,
   linesOf,
   MAX_READ_LINES,
+  narrate,
   numbered,
   RefusedError,
 } from "#code-reviewer/workflow.ts"
@@ -36,6 +37,7 @@ const readFile = defineTool({
     if (text === undefined) {
       throw new RefusedError(`${path} is not a file in the ${version} version.`)
     }
+    narrate(state, `Reading ${name}`)
     const lines = linesOf(text)
     if (lines.length === 0) {
       return `${path} (${version}) is empty.`

@@ -4,7 +4,16 @@ import { assessmentGap } from "#code-reviewer/coverage.ts"
 import { finding, question } from "#code-reviewer/review.ts"
 import type { Finding } from "#code-reviewer/review.ts"
 import { unloaded } from "#code-reviewer/settings.ts"
-import { checkFindings, ensureReview, guarded, RefusedError, save, settings, stage } from "#code-reviewer/workflow.ts"
+import {
+  checkFindings,
+  ensureReview,
+  guarded,
+  narrate,
+  RefusedError,
+  save,
+  settings,
+  stage,
+} from "#code-reviewer/workflow.ts"
 
 const recordAssessment = defineTool({
   description:
@@ -37,6 +46,7 @@ const recordAssessment = defineTool({
       throw new RefusedError(gap)
     }
     checkFindings(repo, snapshot, args.findings)
+    narrate(state, "Recording its independent assessment")
     const findings: Finding[] = args.findings.map((item, index) => ({
       ...item,
       id: `F${index + 1}`,

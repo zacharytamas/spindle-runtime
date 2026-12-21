@@ -53,6 +53,10 @@ export const guarded =
     }
   }
 
+// A status line the host can show while the review runs. The host may be the change's author, so a line says where the
+// reviewer is looking and never what it suspects, searches for or has found.
+export const narrate = (state: ThreadState, line: string) => state.emit("spindle.progress", line)
+
 export const settings = (state: ThreadState) => {
   const parsed = requiredSchema.safeParse(state.arguments)
   if (!parsed.success) {

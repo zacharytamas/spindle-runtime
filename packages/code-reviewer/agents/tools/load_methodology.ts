@@ -1,7 +1,7 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import { methodologies } from "#code-reviewer/methodologies.ts"
-import { ensureReview, guarded, RefusedError, save } from "#code-reviewer/workflow.ts"
+import { ensureReview, guarded, narrate, RefusedError, save } from "#code-reviewer/workflow.ts"
 
 const loadMethodology = defineTool({
   description: "Load one review methodology by name. Load only those that fit this change.",
@@ -11,6 +11,7 @@ const loadMethodology = defineTool({
     if (!methodology) {
       throw new RefusedError(`No methodology ${name}. Available: ${[...methodologies.keys()].join(", ")}.`)
     }
+    narrate(state, `Loading the ${name} methodology`)
     const { review } = await ensureReview(state)
     if (!review.methodologies.includes(name)) {
       await save(state, { ...review, methodologies: [...review.methodologies, name] })

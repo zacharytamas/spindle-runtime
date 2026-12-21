@@ -105,6 +105,37 @@ describe("code reviewer over Spindle MCP", () => {
     })
   }, 60_000)
 
+  it("says where it is looking from the command line without revealing what it found", async () => {
+    const repo = committed({ "src/average.js": halved }, "add half")
+    const question = { audience: "host", prompt: "Must average accept an empty list?", affects: ["F1"] }
+    const server = await open(repo.root, [
+      { name: "inspect_changes" },
+      { name: "read_diff", args: { path: "src/average.js" } },
+      { name: "search_code", args: { pattern: "average\\(\\[\\]" } },
+      record({ questions: [question] }),
+      { name: "ask_host" },
+      { name: "read_file", args: { path: "src/average.js" } },
+      finish("request_changes", [kept]),
+    ])
+    const asked = await server.invoke("review_code", {})
+    expect(asked.slice(0, -1).map((line) => line.message)).toStrictEqual([
+      "Using inspect_changes",
+      "Listing the changed files",
+      "Reading the changes in src/average.js",
+      "Searching the repository",
+      "Recording its independent assessment",
+    ])
+    const { response } = asked.at(-1)
+    expect(response).toMatchObject({ status: "needs_input", questions: [{ id: "host-1" }] })
+    const answers = [{ id: "host-1", answer: "Yes." }]
+    const done = await server.invoke("spindle_answer", { continuation: response.continuation, answers })
+    expect(done).toMatchObject([
+      { type: "progress", message: "Using read_file" },
+      { type: "progress", message: "Reading src/average.js" },
+      { type: "result", ok: true, response: { status: "completed", result: { verdict: "request_changes" } } },
+    ])
+  }, 60_000)
+
   it("runs no program the repository configures and leaves its Git directory untouched", async () => {
     const repo = committed({
       "src/average.js": halved,

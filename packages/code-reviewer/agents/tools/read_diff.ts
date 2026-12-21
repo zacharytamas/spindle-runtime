@@ -10,6 +10,7 @@ import {
   ensureReview,
   guarded,
   MAX_OUTPUT_CHARS,
+  narrate,
   recordCoverage,
   RefusedError,
   renamedFrom,
@@ -116,12 +117,14 @@ const readDiff = defineTool({
       if (page !== undefined) {
         throw new RefusedError("page requires path. Read one file at a time with path and page.")
       }
+      narrate(state, "Reading the whole change")
       return readWhole(state, review, repo)
     }
     const refusal = checkSinglePath(review.snapshot, path)
     if (refusal !== undefined) {
       return refusal
     }
+    narrate(state, `Reading the changes in ${path}`)
     return readPage(state, review, repo, path, page)
   }),
 })

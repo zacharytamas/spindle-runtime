@@ -3,7 +3,7 @@ import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
 import type { Snapshot } from "#code-reviewer/review.ts"
 import { briefing } from "#code-reviewer/settings.ts"
-import { ensureReview, guarded, settings } from "#code-reviewer/workflow.ts"
+import { ensureReview, guarded, narrate, settings } from "#code-reviewer/workflow.ts"
 
 const subjectOf = (snapshot: Snapshot) => {
   const { target } = snapshot
@@ -21,6 +21,7 @@ const inspectChanges = defineTool({
     "Fix the review target and list the changed files with line counts. Call this first. The listed revision is what you review, even if the files change later.",
   args: z.object({}),
   execute: guarded(async (state) => {
+    narrate(state, "Listing the changed files")
     const { review, repo } = await ensureReview(state)
     const { policy } = settings(state)
     const { snapshot } = review
