@@ -137,7 +137,7 @@ Carry the source of a validation failure through [argument validation](../../pac
 
 ## Interactive turns
 
-[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` directs callers to MCP. MCP appends instructions to interactive descriptions, including one to tell the user what was asked and answered, and advertises one shared `spindle_answer` tool. On MCP revisions `2025-06-18` and `2025-11-25`, each successful turn returns the same object in `structuredContent` and as JSON text (alongside `outputSchema` on `tools/list`). On earlier supported revisions (`2024-11-05` and `2025-03-26`), Spindle returns the JSON text without `outputSchema` or `structuredContent`.
+[Register an interactive alias](../../README.md#let-an-mcp-tool-ask-questions) with either input mode. `spindle tools describe` checks the question binding and publishes the initial input schema without creating a conversation. `spindle invoke` runs the same conversation with one process per turn, using the alias `spindle_answer` for replies. The continuation is bound to the alias, project, workspace and session directory rather than to a process. MCP appends instructions to interactive descriptions, including one to tell the user what was asked and answered, and advertises one shared `spindle_answer` tool. On MCP revisions `2025-06-18` and `2025-11-25`, each successful turn returns the same object in `structuredContent` and as JSON text (alongside `outputSchema` on `tools/list`). On earlier supported revisions (`2024-11-05` and `2025-03-26`), Spindle returns the JSON text without `outputSchema` or `structuredContent`.
 
 Give the root a prompt on side A and `{ human: true }` on side B. Offer the question tool in the prompt's `tools`. For example, set `stopTool: "ask_caller"` and `stopToolResponseProperty: "turn"` on side A. Both names must be nonblank. To ask a question, have that tool return a successful result like this.
 
@@ -158,13 +158,14 @@ Any turn can finish with `await state.stopSession({ result: JSON.stringify({ tar
 
 ## Status lines while a call runs
 
-An invocation worker can send its host short status lines before the result. The worker and its host functions support this. **Neither `spindle invoke` nor `spindle mcp` requests or shows the lines yet.**
+An invocation worker can send its host short status lines before the result. `spindle invoke --jsonl` prints them. `spindle mcp` does not request them yet.
 
 An author writes a line with `state.emit("spindle.progress", "Reading src/auth.ts")`. The data must be a string. Until the first such line, [the worker](../../packages/runtime/src/invocation/progress.ts) reports `Using <tool>` as each tool call starts, in child threads too. After it, only the author's lines are sent.
 
 - The caller may have written the work under review, so the worker never adds model text, tool arguments or other events. Authors must keep unshared findings out of their own lines.
 - Each line is redacted with its thread's secrets, joined onto one line and cut to 512 characters. A line equal to the previous one is skipped.
 - Delivery is best effort. A burst keeps the latest 64 lines, and the result never waits for a queued line.
+- `--progress-interval` prints at most one line per interval and keeps the newest. A coding agent that wakes for every line pays for a model turn each time.
 
 ## Delivery
 

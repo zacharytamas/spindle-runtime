@@ -49,6 +49,12 @@ export const answerInWorker: Platform["answerInWorker"] = (operation, deadline, 
     (host) => host.runAnswerWorker(operation, deadline, onProgress),
   )
 
+export const loadInteractiveTools: Platform["loadInteractiveTools"] = (registrations, sessions, workspace, routes) =>
+  Effect.flatMap(
+    Effect.promise(() => import("#runtime/platform/mcp-interactive.ts")),
+    (interactive) => interactive.interactiveTools(registrations, sessions, workspace, routes),
+  )
+
 export const serveMcp: Platform["serveMcp"] = (options) =>
   Effect.flatMap(
     Effect.promise(() => import("#runtime/platform/mcp.ts")),

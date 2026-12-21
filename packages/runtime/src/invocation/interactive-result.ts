@@ -6,6 +6,9 @@ import { failed, failure, invocationResult, maxMessageLength } from "#runtime/in
 import type { JsonObject } from "#runtime/store/json.ts"
 import { parseJson } from "#runtime/store/json.ts"
 
+// The alias, in MCP and on the command line, that answers an interactive tool's questions.
+export const answerName = "spindle_answer"
+
 const nonblank = z.string().regex(/\S/u)
 
 // A record schema would rebuild the object and drop an own "__proto__" key.

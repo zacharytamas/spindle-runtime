@@ -6,7 +6,7 @@ import { PlatformLive, serveMcp } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
-import { query } from "#runtime/test/cli/processes.ts"
+import { query, spindle } from "#runtime/test/cli/processes.ts"
 import { input, questions, sessionFile } from "#runtime/test/invocation/interactive-fixture.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
@@ -37,11 +37,14 @@ completion = "${completion}"`
   const directory = ["--sessions-dir", at("sessions")]
   const ttl = ["--session-ttl", "300"]
   const start = (...args: string[]) => spindleWith(root, ["mcp", "--workspace", at("work"), ...args], env)
-  return { ...files, directory, ttl, start }
+  const invoke = (...args: string[]) =>
+    spindle(root, ["invoke", ...args, "--workspace", at("work"), ...directory, ...ttl], { env })
+  return { ...files, directory, ttl, start, invoke }
 })
 
-const fixture = Effect.gen(function* () {
-  const { at, fs, write, directory, ttl, start } = yield* registered
+const planned = Effect.gen(function* () {
+  const files = yield* registered
+  const { at, write } = files
   yield* write(
     "agents/agents/planner.ts",
     `export default {
@@ -101,6 +104,11 @@ export default { description:"${name}", args:z.object({}), execute:async state=>
 }}`,
     )
   }
+  return files
+})
+
+const fixture = Effect.gen(function* () {
+  const { at, fs, directory, ttl, start } = yield* planned
   const child = yield* start(...directory, ...ttl)
   return { ...mcpClient(child), child, fs, at }
 })
@@ -343,6 +351,40 @@ describe("interactive MCP tools", () => {
         })
         yield* child.end
         expect(yield* child.exit).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+})
+
+describe("interactive tools on the command line", () => {
+  it.live(
+    "asks in one process and accepts the answer in another",
+    () =>
+      Effect.gen(function* () {
+        const { invoke } = yield* planned
+        const rows = (out: readonly string[]) => out.map((line) => JSON.parse(line))
+        const asked = yield* invoke("plan", "-m", input.message, "--jsonl")
+        expect(yield* asked.exit, asked.err.join("\n")).toBe(0)
+        const [progress, question, ...rest] = rows(asked.out)
+        expect(progress).toStrictEqual({ type: "progress", message: "Using ask" })
+        expect(question).toMatchObject({ type: "result", ok: true, response: { status: "needs_input", questions } })
+        expect(rest).toStrictEqual([])
+
+        const reply = JSON.stringify({ continuation: question.response.continuation, answers })
+        const answered = yield* invoke("spindle_answer", "--input", reply, "--jsonl")
+        expect(yield* answered.exit, answered.err.join("\n")).toBe(0)
+        expect(rows(answered.out)).toStrictEqual([
+          { type: "progress", message: "Using finish" },
+          { type: "result", ok: true, response: done },
+        ])
+
+        const replayed = yield* invoke("spindle_answer", "--input", reply)
+        expect(yield* replayed.exit, replayed.err.join("\n")).toBe(0)
+        expect(JSON.parse(replayed.out.join("\n"))).toStrictEqual(done)
+
+        const literal = yield* invoke("spindle_answer", "-m", "24", "--json")
+        expect(yield* literal.exit).toBe(1)
+        expect(rows(literal.out)).toMatchObject([{ ok: false, code: "invalid_input" }])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     45_000,
   )

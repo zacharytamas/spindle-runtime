@@ -110,7 +110,7 @@ const payload = JSON.stringify({ message: "café", workspace: "not-a-directory",
 
 describe("spindle invoke", () => {
   it.live(
-    "directs interactive aliases to MCP before loading a project or reading stdin",
+    "requires session settings for an interactive alias before loading a project or reading stdin",
     () =>
       Effect.gen(function* () {
         const { root, write, at, fs, run } = yield* expert
@@ -123,7 +123,7 @@ completion = "interactive"`,
         )
         const result = yield* run("plan", "-m", "start")
         expect(yield* result.exit).toBe(1)
-        expect(result.err.join(" ")).toContain("spindle mcp")
+        expect(result.err.join(" ")).toContain("--sessions-dir")
         const child = yield* spindleWith(root, ["invoke", "plan", "--input", "-", "--json", "--timeout", "5"], {
           SPINDLE_CONFIG: at("operator.toml"),
         })
@@ -131,9 +131,65 @@ completion = "interactive"`,
         expect(JSON.parse(child.out())).toMatchObject({
           ok: false,
           code: "invalid_config",
-          message: expect.stringContaining("spindle mcp"),
+          message: expect.stringContaining("--sessions-dir"),
         })
+        const both = yield* run("plan", "-m", "start", "--json", "--jsonl")
+        expect(yield* both.exit).toBe(1)
+        expect(both.err.join(" ")).toContain("either --json or --jsonl")
         expect(yield* fs.exists(at("pid"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "streams progress and then one result as JSON lines, on success and on failure",
+    () =>
+      Effect.gen(function* () {
+        const { run } = yield* expert
+        const session = yield* run("finish", "-m", "finish", "--jsonl")
+        expect(yield* session.exit, session.err.join("\n")).toBe(0)
+        expect(session.out.map((line) => JSON.parse(line))).toStrictEqual([
+          { type: "progress", message: "Using finish" },
+          { type: "result", ok: true, text: "brief:finish" },
+        ])
+        const missing = yield* run("absent", "-m", "finish", "--jsonl")
+        expect(yield* missing.exit).toBe(1)
+        expect(missing.out.map((line) => JSON.parse(line))).toStrictEqual([
+          { type: "result", ok: false, code: "invalid_config", message: expect.stringContaining("Unknown agent tool") },
+        ])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    20_000,
+  )
+
+  it.live(
+    "spaces progress lines out by the requested interval",
+    () =>
+      Effect.gen(function* () {
+        const { run, write } = yield* expert
+        // The pauses let each line leave before the next, because lines still queued when a run ends are dropped.
+        yield* write(
+          "agents/tools/finish.ts",
+          `import { setTimeout as pause } from "node:timers/promises"
+import { z } from "zod"
+export default { description: "Finish", args: z.object({ text: z.string() }),
+  execute: async (state) => {
+    for (const line of ["Reading a.ts", "Reading b.ts"]) {
+      state.emit("spindle.progress", line)
+      await pause(250)
+    }
+    await state.stopSession({ result: "done" })
+    return { status: "success", result: "done" }
+  }
+}`,
+        )
+        const progress = Effect.fnUntraced(function* (...args: string[]) {
+          const child = yield* run("finish", "-m", "finish", "--jsonl", ...args)
+          expect(yield* child.exit, child.err.join("\n")).toBe(0)
+          return child.out.map((line) => JSON.parse(line).message)
+        })
+        expect(yield* progress()).toStrictEqual(["Using finish", "Reading a.ts", "Reading b.ts", undefined])
+        // One line and the result. Which line depends on how many arrive before the first is printed.
+        expect(yield* progress("--progress-interval", "60")).toStrictEqual([expect.any(String), undefined])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     20_000,
   )
