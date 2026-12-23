@@ -10,7 +10,7 @@ import {
   shortRules,
   shortState,
 } from "#runtime/execution/redact.ts"
-import type { Range, ShortRules } from "#runtime/execution/redact.ts"
+import type { Range, ShortRules, ShortState } from "#runtime/execution/redact.ts"
 import { classificationEpoch } from "#runtime/store/sealed.ts"
 import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
@@ -220,31 +220,39 @@ const extend = (view: View, final: boolean, finish: Finish) => {
 
 const BMP = 0xff_ff
 
-// The end of the original text that has left, at most limit units once read, and the code point before it. It is cut
-// when it reaches twice the limit, so keeping it costs each unit a constant.
+// The end of the original text that has left, at least limit units once read, and what the text before it leaves the
+// short scan, such as a name whose value is still to come. It is cut when it reaches twice the limit, so keeping it
+// costs each unit a constant.
 const makeTail = () => {
   let text = ""
-  let before: number | undefined
+  let state = shortState()
+  // Whether only whitespace was cut, so the whole text can still trim to one value.
   let whole = true
-  const cut = (limit: number) => {
-    let from = Math.max(0, text.length - limit)
-    if (from > 0 && (text.codePointAt(from - 1) ?? 0) > BMP) {
-      from += 1
+  const cut = ({ short, context }: Rules) => {
+    let from = Math.max(0, text.length - context)
+    if (from === 0) {
+      return
     }
-    before = from > 0 ? pointBefore(text, from) : before
-    whole &&= from === 0
+    if (short === undefined) {
+      from -= (text.codePointAt(from - 1) ?? 0) > BMP ? 1 : 0
+      state = { prev: pointBefore(text, from) ?? state.prev, zone: undefined }
+    } else {
+      // The scan stops between two of its steps, so the text it has not decided stays.
+      from -= scanShort(short, state, text.slice(0, from), false).rest.length
+    }
+    whole &&= !NON_SPACE.test(text.slice(0, from))
     text = text.slice(from)
   }
   return {
-    add: (left: string, limit: number) => {
+    add: (left: string, rules: Rules) => {
       text += left
-      if (text.length > 2 * limit) {
-        cut(limit)
+      if (text.length > 2 * rules.context) {
+        cut(rules)
       }
     },
-    read: (limit: number) => {
-      cut(limit)
-      return { text, before, whole }
+    read: (rules: Rules) => {
+      cut(rules)
+      return { text, state: { ...state }, whole }
     },
   }
 }
@@ -255,15 +263,11 @@ const makeTail = () => {
 // leaves and how many units of the view's text it covers. The first gone units have left, so they are read and never
 // returned.
 const shortStage = () => {
-  const state = shortState()
+  let state = shortState()
   let whole = true
-  const restart = (prev?: number) => {
-    state.prev = prev
-    state.zone = undefined
-  }
-  // Starts again at the kept end of the text that left. When that is all of it, the whole text can still be one value.
-  const replay = (prev: number | undefined, all: boolean) => {
-    restart(prev)
+  // Starts again at the kept end of the text that left, from the state the text before it leaves.
+  const replay = (before: ShortState, all: boolean) => {
+    state = before
     whole = all
   }
   const scan = (view: View, text: string, final: boolean) => {
@@ -279,8 +283,7 @@ const shortStage = () => {
   }
   const finish: Finish = (view, text) => {
     const { out } = scan(view, text, true)
-    whole = false
-    restart()
+    replay(shortState(), false)
     return out
   }
   const release = ({ short }: Rules, view: View, added: string, final: boolean) => {
@@ -314,9 +317,9 @@ export const onlineRedactor = (screen: Screen) => {
   const tail = makeTail()
   const short = shortStage()
   const replay = (rules: Rules, { text, rest, gone, masks }: View) => {
-    const kept = tail.read(rules.context)
+    const kept = tail.read(rules)
     const skip = kept.text.length
-    short.replay(kept.before, kept.whole)
+    short.replay(kept.state, kept.whole)
     // What a marker that left covers stays covered.
     const covers = masks.flatMap((mask) => (mask.shown ? [skip + text.length + mask.end - gone] : []))
     const cover = covers.length > 0 ? [{ start: skip - 1, end: Math.max(...covers), shown: true }] : []
@@ -348,7 +351,7 @@ export const onlineRedactor = (screen: Screen) => {
       }
       const left = input.length - view.text.length - view.rest.length
       if (left > gone) {
-        tail.add(input.slice(gone, left), rules.context)
+        tail.add(input.slice(gone, left), rules)
       }
       const released = out + last.out
       marked = released === "" ? marked : released.endsWith(REDACTED)

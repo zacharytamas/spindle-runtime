@@ -298,6 +298,35 @@ for (const [title, rows, steps, expected] of [
   )
 }
 
+// Longer than twice the text a stream keeps.
+const wide = " ".repeat(10_000)
+
+for (const [title, rows, steps, expected] of [
+  [
+    "an assignment whose name was cut before an unrelated value is classified",
+    [rotated],
+    ["CODE", wide, secret("unrelated-secret"), "=", secret("another-secret"), "1. tail"],
+    `CODE${wide}=[redacted]. tail`,
+  ],
+  [
+    "a cut assignment whose separator left",
+    [rotated],
+    [`CODE = ${wide}`, secret("unrelated-secret"), "1. tail"],
+    `CODE = ${wide}[redacted]. tail`,
+  ],
+  ["a whole value after whitespace that was cut", [], [wide, rotated, "1"], `${wide}[redacted]`],
+  ["a value in prose after text that was cut", [], [`a${wide}`, rotated, "1"], `a${wide}1`],
+] as const) {
+  it.effect(`a rotation after more text than the stream keeps screens ${title}`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      const released = yield* streamed(id, liveOf(id, rows), steps)
+      // Without the runs of whitespace, so a failure prints one line.
+      expect(released.replaceAll(wide, "~")).toBe(expected.replaceAll(wide, "~"))
+    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+  )
+}
+
 // A small seeded generator, so a failure names the seed that repeats it.
 const seeded = (seed: number) => {
   let state = seed
