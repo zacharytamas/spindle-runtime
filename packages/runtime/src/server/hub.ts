@@ -10,7 +10,7 @@ import { threadProjector } from "#runtime/execution/projection.ts"
 import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { microseconds, milliseconds } from "#runtime/server/time.ts"
-import { childFrameColumns, childOf, setWatched } from "#runtime/store/capture.ts"
+import { childFrameColumns, childOf, newestFrame, setWatched } from "#runtime/store/capture.ts"
 import type { ChildFrame } from "#runtime/store/capture.ts"
 import { onCommit } from "#runtime/store/database.ts"
 import { messageColumns, runReasonColumn, toMessage, toStatus } from "#runtime/store/schema.ts"
@@ -73,6 +73,7 @@ export interface Connection {
 }
 
 type FrameRow = MessageRow & {
+  readonly seq: number
   readonly kind: "status" | "message" | "draft"
   readonly thread_id: string
 } & Pick<ThreadRow, "run_state" | "run_since" | "run_reason"> &
@@ -314,14 +315,88 @@ export const makeHub = (createHooked: boolean) => {
       pending.delete(threadId)
       return Effect.forEach(queued, (event) => deliverEvent(threadId, event), { concurrency: 1, discard: true })
     })
+  interface Registration {
+    state: "pending" | "failed" | { readonly joined: Connection }
+  }
+  interface QueuedEvent {
+    readonly threadId: string
+    readonly event: LiveEvent
+    // The last frame committed when the event was emitted, and the transactions that were committing then.
+    readonly after: number
+    readonly during: readonly { readonly newest: number }[]
+    readonly targets: Set<Connection>
+    readonly waiters: Set<Registration>
+  }
+  const registering = new Map<string, Set<Registration>>()
+  // Rule 38: what state.emit enqueued, for the hub fiber to deliver in order.
+  const events: QueuedEvent[] = []
+  // The newest frame known to be committed.
+  let committed = 0
+  // Each transaction whose commit is under way. Its last frame counts for an event until the commit fails.
+  const closing = new Set<{ newest: number }>()
+  // Delivers the queued events emitted before the frame numbered before committed.
+  const deliverEvents = Effect.fnUntraced(function* (before: number) {
+    const batch = events.splice(0)
+    const kept: QueuedEvent[] = []
+    for (const item of batch) {
+      if (Math.max(item.after, ...item.during.map(({ newest }) => newest)) >= before) {
+        kept.push(item)
+        continue
+      }
+      for (const reg of item.waiters) {
+        if (reg.state === "failed") {
+          item.waiters.delete(reg)
+        } else if (reg.state !== "pending") {
+          item.targets.add(reg.state.joined)
+          item.waiters.delete(reg)
+        }
+      }
+      if (item.targets.size > 0) {
+        const current = new Set(item.targets)
+        item.targets.clear()
+        yield* deliverEvent(item.threadId, item.event, current)
+      }
+      if (item.waiters.size > 0) {
+        let settled = false
+        for (const reg of item.waiters) {
+          if (reg.state !== "pending") {
+            if (reg.state !== "failed") {
+              item.targets.add(reg.state.joined)
+            }
+            item.waiters.delete(reg)
+            settled = true
+          }
+        }
+        if (item.targets.size > 0 || item.waiters.size > 0) {
+          kept.push(item)
+          if (settled) {
+            wake.openUnsafe()
+          }
+        }
+      }
+    }
+    if (kept.length > 0) {
+      const newer = events.splice(0)
+      for (const item of kept) {
+        events.push(item)
+      }
+      for (const item of newer) {
+        events.push(item)
+      }
+    }
+  })
   // Rule 30: one transaction drains temp.frames with `also`, an opening connection's boundary read or a registration's
-  // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9).
+  // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9). Rule 39:
+  // the events queued meanwhile go out among the rows, each after the rows that committed before it was emitted. A drain
+  // takes rows and events of every thread, so the connection that started it cannot end it halfway.
   const drain = <A, E>(also: (sql: SqlClient) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
+      let through = committed
       const [rows, value] = yield* sql.withTransaction(Effect.all([readFrames(sql), also(sql)], { concurrency: 1 }))
       const frameOf = framesOf()
       for (const row of rows) {
+        yield* deliverEvents(row.seq)
         if (row.kind === "status") {
           yield* flushPending(row.thread_id)
         }
@@ -329,9 +404,11 @@ export const makeHub = (createHooked: boolean) => {
         if (frame !== undefined) {
           yield* deliver(row.thread_id, frame)
         }
+        through = Math.max(through, row.seq)
       }
+      yield* deliverEvents(through + 1)
       return value
-    })
+    }).pipe(Effect.uninterruptible)
   // M5-2: every live delivery and every change to threads and pending runs under this one lock, so a frame emitted while
   // a connection registers is delivered after it joins, buffered for it. drain, drainQuiet, deliver, and publishUnlocked
   // expect it held. No caller holds a store transaction, so the order is always hub lock, then SqlClient.
@@ -339,18 +416,6 @@ export const makeHub = (createHooked: boolean) => {
   const drainQuiet = drain(() => Effect.undefined).pipe(
     Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
   )
-  interface Registration {
-    state: "pending" | "failed" | { readonly joined: Connection }
-  }
-  interface QueuedEvent {
-    readonly threadId: string
-    readonly event: LiveEvent
-    readonly targets: Set<Connection>
-    readonly waiters: Set<Registration>
-  }
-  const registering = new Map<string, Set<Registration>>()
-  // Rule 38: what state.emit enqueued, for the hub fiber to deliver in order.
-  const events: QueuedEvent[] = []
   const dropRegistration = (threadId: string, reg: Registration) => {
     const held = registering.get(threadId)
     held?.delete(reg)
@@ -448,57 +513,9 @@ export const makeHub = (createHooked: boolean) => {
     if (targets.size === 0 && waiters.size === 0) {
       return
     }
-    events.push({ threadId, event, targets, waiters })
+    events.push({ threadId, event, after: committed, during: [...closing], targets, waiters })
     wake.openUnsafe()
   }
-  const deliverEvents = locked(
-    Effect.gen(function* () {
-      const batch = events.splice(0)
-      const kept: QueuedEvent[] = []
-      for (const item of batch) {
-        for (const reg of item.waiters) {
-          if (reg.state === "failed") {
-            item.waiters.delete(reg)
-          } else if (reg.state !== "pending") {
-            item.targets.add(reg.state.joined)
-            item.waiters.delete(reg)
-          }
-        }
-        if (item.targets.size > 0) {
-          const current = new Set(item.targets)
-          item.targets.clear()
-          yield* deliverEvent(item.threadId, item.event, current)
-        }
-        if (item.waiters.size > 0) {
-          let settled = false
-          for (const reg of item.waiters) {
-            if (reg.state !== "pending") {
-              if (reg.state !== "failed") {
-                item.targets.add(reg.state.joined)
-              }
-              item.waiters.delete(reg)
-              settled = true
-            }
-          }
-          if (item.targets.size > 0 || item.waiters.size > 0) {
-            kept.push(item)
-            if (settled) {
-              wake.openUnsafe()
-            }
-          }
-        }
-      }
-      if (kept.length > 0) {
-        const newer = events.splice(0)
-        for (const item of kept) {
-          events.push(item)
-        }
-        for (const item of newer) {
-          events.push(item)
-        }
-      }
-    }),
-  )
   // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was
   // captured before it, so a tool result's message_data precedes its tool_call_done even when the hub fiber lags.
   // When beforeStatus is set (interrupted calls whose error rows settlement writes), the event waits for settlement's
@@ -558,15 +575,29 @@ export const makeHub = (createHooked: boolean) => {
   const publish = (threadId: string, frame: LiveFrame) => locked(Effect.suspend(() => publishUnlocked(threadId, frame)))
   // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.
   const run = Effect.gen(function* () {
-    onCommit(yield* SqlClient, () => wake.openUnsafe())
+    const sql = yield* SqlClient
+    onCommit(sql, {
+      newest: newestFrame(sql),
+      closing: (newest) => {
+        const transaction = { newest }
+        closing.add(transaction)
+        return (done) => {
+          closing.delete(transaction)
+          if (done) {
+            committed = Math.max(committed, newest)
+          } else {
+            // Its frames never come, so no event waits for them.
+            transaction.newest = 0
+          }
+          wake.openUnsafe()
+        }
+      },
+    })
     return yield* Effect.forever(
       Effect.gen(function* () {
         yield* Effect.timeoutOption(wake.await, BACKSTOP)
         wake.closeUnsafe()
-        yield* deliverEvents
-        if (threads.size > 0) {
-          yield* locked(drainQuiet)
-        }
+        yield* locked(Effect.suspend(() => (threads.size > 0 ? drainQuiet : deliverEvents(Number.MAX_SAFE_INTEGER))))
       }),
     )
   })

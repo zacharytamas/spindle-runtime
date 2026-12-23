@@ -8,7 +8,7 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
+Chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
 
 ### Interactive invocations
 
@@ -22,7 +22,6 @@ M5-1, chat under backpressure and provider cancellation are independent. The rem
 ### Chat and delivery
 
 - **Chat under backpressure.** On Node and Bun, pipe a 2 MiB scripted reply from `spindle chat`, stop reading after the first bytes and send SIGINT. The stop notice appears only after stdout drains. Let [the chat loop](../packages/runtime/src/cli/chat-handler.ts) handle interrupts while one transcript write is pending. Verify stop and abort before resuming the reader, then check transcript order, cleanup and the closed-pipe exit. Preserve the remote poll's existing wait for acknowledgement after `flush`.
-- **M5-1. Deliver committed rows before a later synchronous event** (#122). [The hub](../packages/runtime/src/server/hub.ts) can process a queued `state.emit` before draining earlier rows from `temp.frames`. Pause the drain, commit a row, emit an event and commit another row. Capture the last committed sequence at emission and drain through that point before delivery. Check the resulting order for an existing connection and one joining during the pause. Rolled-back rows must stay invisible.
 
 ### Store and configuration
 

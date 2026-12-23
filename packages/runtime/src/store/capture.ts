@@ -106,7 +106,7 @@ const draft = (status: "pending" | "failed") =>
 const STATEMENTS = [
   "PRAGMA temp_store = MEMORY",
   "CREATE TEMP TABLE IF NOT EXISTS watched (thread_id TEXT PRIMARY KEY) WITHOUT ROWID",
-  `CREATE TEMP TABLE IF NOT EXISTS frames (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, thread_id TEXT NOT NULL,
+  `CREATE TEMP TABLE IF NOT EXISTS frames (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, thread_id TEXT NOT NULL,
     ${MESSAGE.join(", ")}, run_state, run_since, run_reason, ${childColumns.join(", ")})`,
   messageTrigger("INSERT"),
   messageTrigger("UPDATE"),
@@ -127,6 +127,13 @@ const STATEMENTS = [
 // Run once at serve startup, on the one connection that serves. Nothing it creates reaches the file.
 export const installCapture = (sql: SqlClient) =>
   Effect.forEach(STATEMENTS, (statement) => sql.unsafe(statement), { concurrency: 1, discard: true })
+
+// The number of the last frame captured, drained or not. AUTOINCREMENT never gives a number twice.
+export const newestFrame = (sql: SqlClient) =>
+  sql<{ seq: number }>`SELECT seq FROM temp.sqlite_sequence WHERE name = 'frames'`.pipe(
+    Effect.map(([row]) => row?.seq ?? 0),
+    Effect.orElseSucceed(() => 0),
+  )
 
 // Rule 30: a thread is watched while any connection holds it, from before its upgrade is accepted. Unwatching drops the
 // frames no connection will take, so a later subscriber never receives them as history.

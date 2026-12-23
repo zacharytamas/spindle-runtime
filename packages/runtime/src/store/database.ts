@@ -1,4 +1,4 @@
-import { Clock, Context, Data, Effect, Scheduler, Semaphore } from "effect"
+import { Clock, Context, Data, Effect, Exit, Scheduler, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { isSqlError } from "effect/sql/SqlError"
 import { holdsSecret } from "#runtime/execution/redact.ts"
@@ -118,10 +118,16 @@ const StoreTransaction = Context.Reference<Mark | undefined>("spindle/StoreTrans
 
 export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.open === true)
 
-// Client API design note rule 34: what wakes the stream hub after an outer store transaction on this client commits.
-const commitWakes = new WeakMap<SqlClient, () => void>()
-export const onCommit = (sql: SqlClient, wake: () => void) => {
-  commitWakes.set(sql, wake)
+// Client API design note rule 34: what tells the stream hub that an outer store transaction on this client committed.
+// newest reads the last frame captured, as the transaction's last statement. closing gets that number before the commit,
+// because another fiber can read the committed rows before this one resumes, and returns what takes the outcome.
+interface CommitWatch {
+  readonly newest: Effect.Effect<number>
+  readonly closing: (newest: number) => (committed: boolean) => void
+}
+const commitWatches = new WeakMap<SqlClient, CommitWatch>()
+export const onCommit = (sql: SqlClient, watch: CommitWatch) => {
+  commitWatches.set(sql, watch)
 }
 
 // The client every store holds: its withTransaction sets the mark. A nested transaction keeps the outer mark.
@@ -132,12 +138,19 @@ export const marked = (sql: SqlClient): SqlClient => {
         return sql.withTransaction(effect)
       }
       const opened: Mark = { open: true }
+      const watch = commitWatches.get(sql)
+      let settle: ((committed: boolean) => void) | undefined
+      const last = watch
+        ? Effect.map(watch.newest, (newest) => {
+            settle = watch.closing(newest)
+          })
+        : Effect.void
       return Effect.ensuring(
-        sql.withTransaction(Effect.provideService(effect, StoreTransaction, opened)),
+        sql.withTransaction(Effect.provideService(Effect.tap(effect, last), StoreTransaction, opened)),
         Effect.sync(() => {
           opened.open = false
         }),
-      ).pipe(Effect.tap(() => Effect.sync(() => commitWakes.get(sql)?.())))
+      ).pipe(Effect.onExit((exit) => Effect.sync(() => settle?.(Exit.isSuccess(exit)))))
     })
   const afterCommit: SqlClient["afterCommit"] = (effect) =>
     sql.afterCommit(Effect.provideService(effect, StoreTransaction, undefined))
