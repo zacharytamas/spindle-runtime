@@ -24,6 +24,9 @@ export const Terminations = Context.Reference("spindle/Terminations", {
   defaultValue: () => ({ listen: listen(process, "SIGTERM") }),
 })
 
+// A command sets this when it gives up on a reader that takes no more of its output.
+export const output = { abandoned: false }
+
 export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   // oxlint-disable-next-line unicorn/prefer-event-target -- shares listen() with process and uses emit()'s listener-present boolean
   const keyboard = new EventEmitter()
@@ -37,12 +40,16 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
     for (const signal of signals) {
       process.on(signal, onSignal)
     }
-    fiber.addObserver((exit) => {
+    fiber.addObserver((result) => {
       for (const signal of signals) {
         process.off(signal, onSignal)
       }
-      teardown(exit, (code) => {
+      teardown(result, (code) => {
         // An abandoned tool may keep a timer alive. Flush the exit lines before ending the process.
+        if (output.abandoned) {
+          // The output can be stuck, so its last lines get a moment and no more.
+          setTimeout(() => process.exit(code), 500)
+        }
         process.stdout.write("", () => process.stderr.write("", () => process.exit(code)))
       })
     })

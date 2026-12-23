@@ -8,7 +8,7 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-Chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
+Provider cancellation needs only regression tests. The remaining items have no scheduled work.
 
 ### Interactive invocations
 
@@ -18,10 +18,6 @@ Chat under backpressure and provider cancellation are independent. The remaining
 
 - **M7-12. Bound whitespace held for a whole short value.** While a reply is only whitespace, or a short transferred value with whitespace around it, the [stream](../packages/runtime/src/execution/chunk-redactor.ts) holds all of it, because the finished text could be exactly that value. A provider that sends 8 MiB of spaces makes the stream hold 8 MiB. Decide how much whitespace to hold and what to release after it, then test the bound and a value that follows it.
 - **M7-4. Preserve word boundaries for late subscribers.** A connection joining at `foc|us` can mask `us` even though the stored record says `focus`. Seed the replay scanner with the preceding code point without sending earlier text. Test two subscribers joining on opposite sides of the split, including an astral letter and a real standalone `us`.
-
-### Chat and delivery
-
-- **Chat under backpressure.** On Node and Bun, pipe a 2 MiB scripted reply from `spindle chat`, stop reading after the first bytes and send SIGINT. The stop notice appears only after stdout drains. Let [the chat loop](../packages/runtime/src/cli/chat-handler.ts) handle interrupts while one transcript write is pending. Verify stop and abort before resuming the reader, then check transcript order, cleanup and the closed-pipe exit. Preserve the remote poll's existing wait for acknowledgement after `flush`.
 
 ### Store and configuration
 

@@ -1,6 +1,6 @@
 import type { Message, ThreadStatus } from "@standardagents/spec"
-import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Queue, Scheduler } from "effect"
-import { Interrupts, openChatTerminal } from "#platform"
+import { Cause, Console, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Queue, Scheduler } from "effect"
+import { chatConsole, Interrupts, openChatTerminal } from "#platform"
 import { CommandFailed, fail, note } from "#runtime/cli/flags.ts"
 import { chatAsks, humanAnswers } from "#runtime/cli/human-answer.ts"
 import type { Parked, Printer } from "#runtime/cli/human-answer.ts"
@@ -183,6 +183,7 @@ type Event =
   | { kind: "admitted"; seq: number }
   | { kind: "waiting"; holder: WaitingHolder }
   | { kind: "record"; event: ExecutionEvent; ack: Deferred.Deferred<undefined> }
+  | { kind: "written"; ack: Deferred.Deferred<undefined> }
   | { kind: "settled"; settlement: Execution["settlement"] }
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
   | { kind: "ask"; row: Parked }
@@ -273,8 +274,14 @@ interface ChatLoop {
   readonly supervisor: ThreadSupervisor["Service"]
   readonly asks: Effect.Success<ReturnType<typeof chatAsks>>
   readonly offer: (event: Event) => Effect.Effect<boolean>
+  // Everything the chat shows goes through one printer, in order. So a slow reader of standard output holds the printer
+  // and never the loop, and a Ctrl-C acts at once. What must follow the text, such as a run's acknowledgement, is
+  // printed too.
+  readonly print: <R>(step: Effect.Effect<unknown, never, R>) => Effect.Effect<void, never, R>
   readonly write: (text: string) => Effect.Effect<void>
   cursor: number
+  // How many presses of Ctrl-C the printer has not reached.
+  pressed: number
   previous: { settlement: Execution["settlement"]; ready: boolean } | undefined
   phase: Phase
   poll: Fiber.Fiber<never> | undefined
@@ -291,7 +298,7 @@ const flush = (loop: ChatLoop) =>
     for (const row of rows) {
       const sent = row.admission !== null && loop.own.delete(row.admission)
       for (const line of messageLines(row.message, loop.chat, sent)) {
-        yield* loop.terminal.write(`${line}\n`)
+        yield* loop.write(`${line}\n`)
       }
       loop.cursor = row.seq
     }
@@ -301,10 +308,11 @@ const requireThreadOpen = (loop: ChatLoop) => Effect.flatMap(loop.threadStore.ge
 
 const prompt = (loop: ChatLoop) =>
   Effect.gen(function* () {
-    yield* loop.asks.drop
+    loop.phase = { kind: "prompt" }
+    yield* loop.print(loop.asks.drop)
     yield* loop.write("> ")
-    yield* Effect.forkScoped(Effect.flatMap(loop.terminal.readLine, (line) => loop.offer({ kind: "line", line })))
-    return { kind: "prompt" } as const
+    const read = Effect.flatMap(loop.terminal.readLine, (line) => loop.offer({ kind: "line", line }))
+    yield* loop.print(Effect.forkScoped(read))
   })
 
 const finishPrevious = (loop: ChatLoop) =>
@@ -315,23 +323,23 @@ const finishPrevious = (loop: ChatLoop) =>
     const outcome = yield* loop.previous.settlement.await
     loop.previous = undefined
     yield* flush(loop)
-    yield* report(outcome)
+    yield* loop.print(report(outcome))
   })
 
 const onLine = (loop: ChatLoop, line: string | null) =>
   Effect.gen(function* () {
     if (line === null) {
-      return yield* finish(loop.terminal, "input")
+      return "input" as const
     }
     if (loop.phase.kind === "prompt" && loop.phase.draining) {
       return undefined
     }
     if (!loop.terminal.isTerminal) {
-      yield* loop.write(`${line}\n`)
+      yield* loop.write(loop.chat.clean(`${line}\n`))
     }
     if (line.trim() === "") {
       yield* requireThreadOpen(loop)
-      loop.phase = yield* prompt(loop)
+      yield* prompt(loop)
       return undefined
     }
     if (loop.previous?.ready) {
@@ -361,10 +369,12 @@ const onWaiting = (loop: ChatLoop, holder: WaitingHolder) =>
       return
     }
     phase.kind = "waiting"
-    yield* loop.chat.identify(
-      holder.kind === "local" && holder.operation
-        ? `${loop.chat.clean(holder.operation)} has not returned, so the line waits in the queue until it does`
-        : `thread ${loop.chat.id} is running in process ${holder.pid}, so the line waits in its queue`,
+    yield* loop.print(
+      loop.chat.identify(
+        holder.kind === "local" && holder.operation
+          ? `${loop.chat.clean(holder.operation)} has not returned, so the line waits in the queue until it does`
+          : `thread ${loop.chat.id} is running in process ${holder.pid}, so the line waits in its queue`,
+      ),
     )
     if (holder.kind === "remote" && !loop.poll) {
       loop.poll = yield* Effect.forkScoped(
@@ -380,29 +390,38 @@ const onWaiting = (loop: ChatLoop, holder: WaitingHolder) =>
     }
   })
 
-const onRecord = (loop: ChatLoop, event: Extract<Event, { kind: "record" }>) =>
+const onRecord = (loop: ChatLoop, { event: record, ack }: Extract<Event, { kind: "record" }>) =>
   Effect.gen(function* () {
     const { phase } = loop
-    if (phase.kind !== "prompt" && phase.kind !== "closing") {
-      if (phase.kind === "waiting") {
-        phase.kind = "running"
-      }
-      yield* finishPrevious(loop)
-      const record = event.event
-      if (record.type === "message") {
-        yield* Effect.andThen(flush(loop), childLines(loop.chat, record, loop.terminal.write))
-      }
-      if (record.type === "trace" && loop.chat.trace) {
-        yield* loop.write(`${formatTraceEntry(record.entry)}\n`)
-      }
-      if (record.type === "request" && loop.chat.dumpRequests) {
-        yield* loop.write(`${requestText(record.request)}\n`)
-      }
-      if ((yield* loop.terminal.isOutputClosed) && (yield* loop.supervisor.stop(loop.chat.id))) {
-        phase.kind = "closing"
-      }
+    if (phase.kind === "prompt" || phase.kind === "closing") {
+      yield* Deferred.succeed(ack, undefined)
+      return
     }
-    yield* Deferred.succeed(event.ack, undefined)
+    if (phase.kind === "waiting") {
+      phase.kind = "running"
+    }
+    yield* finishPrevious(loop)
+    if (record.type === "message") {
+      yield* Effect.andThen(flush(loop), childLines(loop.chat, record, loop.write))
+    }
+    if (record.type === "trace" && loop.chat.trace) {
+      yield* loop.write(loop.chat.clean(`${formatTraceEntry(record.entry)}\n`))
+    }
+    if (record.type === "request" && loop.chat.dumpRequests) {
+      yield* loop.write(loop.chat.clean(`${requestText(record.request)}\n`))
+    }
+    yield* loop.print(loop.offer({ kind: "written", ack }))
+  })
+
+// The run goes on once its record is printed, and stops first when nobody reads the output any more.
+const onWritten = (loop: ChatLoop, ack: Deferred.Deferred<undefined>) =>
+  Effect.gen(function* () {
+    const { phase } = loop
+    const turning = phase.kind !== "prompt" && phase.kind !== "closing"
+    if (turning && (yield* loop.terminal.isOutputClosed) && (yield* loop.supervisor.stop(loop.chat.id))) {
+      phase.kind = "closing"
+    }
+    yield* Deferred.succeed(ack, undefined)
   })
 
 const onDone = (loop: ChatLoop, event: Extract<Event, { kind: "done" }>) =>
@@ -412,22 +431,22 @@ const onDone = (loop: ChatLoop, event: Extract<Event, { kind: "done" }>) =>
       return undefined
     }
     if (phase.kind === "closing") {
-      return yield* finish(loop.terminal, "closed")
+      return "closed" as const
     }
     if (Exit.isSuccess(event.exit)) {
       yield* finishPrevious(loop)
       yield* flush(loop)
       yield* requireThreadOpen(loop)
-      yield* report(event.exit.value.outcome ?? event.exit.value.status)
+      yield* loop.print(report(event.exit.value.outcome ?? event.exit.value.status))
     } else {
       const error = Cause.squash(event.exit.cause)
       if (error instanceof ThreadTerminated) {
         return yield* error
       }
       const problem = phase.admitted ? "the line was sent, but the run could not finish" : "the line was not sent"
-      yield* note(`${problem}: ${describeCause(error)}`)
+      yield* loop.print(note(`${problem}: ${describeCause(error)}`))
     }
-    loop.phase = yield* prompt(loop)
+    yield* prompt(loop)
     return undefined
   })
 
@@ -453,16 +472,32 @@ const onInterrupt = (loop: ChatLoop, kind: "closed" | "interrupt") =>
         loop.phase = { kind: "prompt", draining: "aborted" }
       } else {
         yield* Fiber.interrupt(phase.turn)
-        loop.phase = yield* prompt(loop)
+        yield* prompt(loop)
       }
       return undefined
     }
     const next: Phase | undefined = yield* firstInterrupt(loop.supervisor, loop.chat.id, phase, ending, loop.events)
     if (next === undefined) {
-      return yield* finish(loop.terminal, ending)
+      return ending
     }
     loop.phase = next
     return undefined
+  })
+
+const onPress = (loop: ChatLoop) =>
+  Effect.gen(function* () {
+    const ending = yield* onInterrupt(loop, "interrupt")
+    // The output was stuck at an earlier press too, so the chat ends without it.
+    if (ending !== undefined && loop.pressed > 0) {
+      yield* loop.terminal.abandon
+    }
+    loop.pressed += 1
+    yield* loop.print(
+      Effect.sync(() => {
+        loop.pressed -= 1
+      }),
+    )
+    return ending
   })
 
 const handleEvent = (loop: ChatLoop, event: Event) =>
@@ -473,7 +508,7 @@ const handleEvent = (loop: ChatLoop, event: Event) =>
       }
       case "ask": {
         if (loop.phase.kind !== "prompt" && loop.phase.kind !== "closing") {
-          yield* loop.asks.start(event.row)
+          yield* loop.print(loop.asks.start(event.row))
         }
         return undefined
       }
@@ -492,7 +527,7 @@ const handleEvent = (loop: ChatLoop, event: Event) =>
         if (loop.phase.kind === "waiting") {
           yield* flush(loop)
         }
-        yield* Deferred.succeed(event.ack, undefined)
+        yield* loop.print(Deferred.succeed(event.ack, undefined))
         return undefined
       }
       case "settled": {
@@ -508,12 +543,18 @@ const handleEvent = (loop: ChatLoop, event: Event) =>
         yield* onRecord(loop, event)
         return undefined
       }
+      case "written": {
+        yield* onWritten(loop, event.ack)
+        return undefined
+      }
       case "done": {
         return yield* onDone(loop, event)
       }
-      case "closed":
+      case "closed": {
+        return yield* onInterrupt(loop, "closed")
+      }
       case "interrupt": {
-        return yield* onInterrupt(loop, event.kind)
+        return yield* onPress(loop)
       }
       default: {
         return Function.absurd<never>(event)
@@ -529,6 +570,25 @@ const stopPoll = (loop: ChatLoop) =>
     }
   })
 
+// Waits for the printer to show what is left and then last, which gives the chat's ending. A Ctrl-C meanwhile ends the
+// chat without the output that its reader has not taken.
+const drain = (loop: ChatLoop, last: Effect.Effect<Ending>) =>
+  Effect.gen(function* () {
+    const over = yield* Deferred.make<Ending>()
+    yield* loop.print(Effect.flatMap(last, (ending) => Deferred.succeed(over, ending)))
+    const rest = Effect.flatMap(Queue.take(loop.events), (event) => {
+      if (event.kind === "admitted") {
+        loop.own.add(event.seq)
+      }
+      return event.kind === "interrupt" ? loop.terminal.abandon : Effect.void
+    })
+    return yield* Effect.raceFirst(Deferred.await(over), Effect.forever(rest))
+  })
+
+// A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
+const promptQueue = <A>() =>
+  Queue.make<A>().pipe(Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")))
+
 const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<number>, controls: Controls) =>
   Effect.gen(function* () {
     const { terminal, human, interrupts } = controls
@@ -537,8 +597,10 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     const supervisor = yield* ThreadSupervisor
     const offer = (event: Event) => Queue.offer(events, event)
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Queue.take(interrupts), offer({ kind: "interrupt" }))))
-    yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, offer({ kind: "closed" })))
-    const write = (text: string) => terminal.write(chat.clean(text))
+    const steps = yield* promptQueue<Effect.Effect<unknown>>()
+    const print: ChatLoop["print"] = (step) =>
+      Effect.contextWith((context) => Effect.asVoid(Queue.offer(steps, Effect.provideContext(step, context))))
+    yield* Effect.forkScoped(Effect.andThen(terminal.outputClosed, print(offer({ kind: "closed" }))))
     const ended = yield* Deferred.make<undefined>()
     yield* Effect.addFinalizer(() => Deferred.succeed(ended, undefined))
     const observe = (event: ExecutionEvent) =>
@@ -564,26 +626,43 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
       supervisor,
       asks,
       offer,
-      write,
+      print,
+      write: (text) => print(terminal.write(text)),
       cursor: chat.cursor,
+      pressed: 0,
       previous: undefined,
       phase: { kind: "prompt" },
       poll: undefined,
     }
-    yield* flush(loop)
-    loop.phase = yield* prompt(loop)
-    while (true) {
-      const done = yield* handleEvent(loop, yield* Queue.take(events))
-      if (done !== undefined) {
-        return done
+    const turns = Effect.gen(function* () {
+      yield* flush(loop)
+      yield* prompt(loop)
+      while (true) {
+        const ending = yield* handleEvent(loop, yield* Queue.take(events))
+        if (ending !== undefined) {
+          return ending
+        }
+        yield* stopPoll(loop)
       }
-      yield* stopPoll(loop)
-    }
+    })
+    // A chat that fails shows what came before the failure, as one that ends does.
+    const talk = Effect.gen(function* () {
+      const outcome = yield* Effect.exit(turns)
+      const last = Exit.isSuccess(outcome) ? finish(terminal, outcome.value) : Effect.succeed("closed" as const)
+      return yield* Effect.as(outcome, yield* drain(loop, last))
+    })
+    // A yield between steps would give pending OS signals that extra turn too.
+    const printer = Effect.forever(Effect.flatten(Queue.take(steps)), { disableYield: true })
+    return yield* Effect.raceFirst(talk, printer)
   })
 
 // Fix round 1, finding 9: Ctrl-C keeps its steps while a creation hook waits on a child. The first asks for a stop, the
 // second aborts what runs, and the next ends the chat. With nothing to stop, the first ends it.
-const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts: Queue.Dequeue<void>) =>
+const creationInterrupts = (
+  supervisor: ThreadSupervisor["Service"],
+  interrupts: Queue.Dequeue<void>,
+  terminal: Terminal,
+) =>
   Effect.gen(function* () {
     yield* Queue.take(interrupts)
     const stop = yield* firstStop(supervisor)
@@ -595,6 +674,7 @@ const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts:
     yield* note("aborting the run")
     yield* supervisor.abortAll(false)
     yield* Queue.take(interrupts)
+    yield* terminal.abandon
     return yield* Effect.interrupt
   })
 
@@ -620,7 +700,7 @@ const chatting = <A, E, R, E2, R2>(
       terminal,
       Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
     )
-    const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts))
+    const watch = Effect.raceFirst(human.holding, creationInterrupts(yield* ThreadSupervisor, interrupts, terminal))
     serve(terminal)
     const thread = yield* Effect.raceFirst(
       Effect.asSome(open),
@@ -680,10 +760,7 @@ export const chat = (args: ChatArgs) =>
           }
           return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              // A transcript acknowledgement must not give pending OS signals an extra event-loop turn.
-              const events = yield* Queue.make<Event>().pipe(
-                Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
-              )
+              const events = yield* promptQueue<Event>()
               const own = new Set<number>()
               const conversation = yield* Effect.exit(
                 restore(
@@ -736,4 +813,4 @@ export const chat = (args: ChatArgs) =>
         onHold: (operation) => turns.onHold?.(operation) ?? Effect.void,
       },
     )
-  }, escapeControls)
+  }, escapeControls).pipe(Effect.provideService(Console.Console, chatConsole))

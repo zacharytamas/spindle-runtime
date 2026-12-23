@@ -1,9 +1,24 @@
-import { Effect, Latch, Queue, Terminal } from "effect"
-import type { Cause } from "effect"
+import { format } from "node:util"
+import { Effect, Latch, Queue } from "effect"
+import type { Cause, Console } from "effect"
+import { output as commandOutput } from "#runtime/platform/interrupts.ts"
+
+// Bun's console.error stops the whole process while the pipe it writes to is full, so no signal arrives. A stream write
+// returns at once on both runtimes. Like console.error, a note whose reader has gone is dropped.
+const dropped = () => undefined
+export const chatConsole: Console.Console = Object.assign(Object.create(globalThis.console), {
+  error: (...args: readonly unknown[]) => {
+    if (!process.stderr.listeners("error").includes(dropped)) {
+      process.stderr.on("error", dropped)
+    }
+    process.stderr.write(`${format(...args)}\n`)
+  },
+})
 
 export const openChatTerminal = Effect.gen(function* () {
-  const terminal = yield* Terminal.Terminal
   const closed = yield* Latch.make()
+  // Ends the write that waits for its reader.
+  let release: () => void = () => undefined
   const lines = yield* Queue.make<string, Cause.Done>()
   const input = process.stdin
   const output = process.stdout
@@ -58,9 +73,21 @@ export const openChatTerminal = Effect.gen(function* () {
     }),
     outputClosed: closed.await,
     isOutputClosed: Effect.sync(() => closed.isOpen()),
+    // Ends the pending write and every later one, and lets the process exit without their text.
+    abandon: Effect.sync(() => {
+      commandOutput.abandoned = true
+      release()
+    }),
+    // Terminal.display cannot be interrupted, which would hold a chat that ends while the reader of its output is stuck.
+    // No fiber starts here, because that would give a pending signal an extra event-loop turn.
     write: (text: string) =>
-      Effect.suspend(() =>
-        closed.isOpen() ? Effect.void : terminal.display(text).pipe(Effect.catch(() => Effect.asVoid(closed.open))),
-      ),
+      Effect.callback((resume) => {
+        if (closed.isOpen() || commandOutput.abandoned) {
+          resume(Effect.void)
+          return
+        }
+        release = () => resume(Effect.void)
+        output.write(text, (error) => resume(error ? Effect.asVoid(closed.open) : Effect.void))
+      }),
   }
 })

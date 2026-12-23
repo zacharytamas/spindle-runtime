@@ -16,6 +16,7 @@ export interface Platform {
   readonly readRegularFile: typeof import("#runtime/platform/regular-file.ts").readRegularFile
   readonly isMain: (meta: ImportMeta) => boolean
   readonly openChatTerminal: typeof import("#runtime/platform/chat-terminal.ts").openChatTerminal
+  readonly chatConsole: typeof import("#runtime/platform/chat-terminal.ts").chatConsole
   readonly platformName: "node" | "bun"
   readonly PlatformLive: Layer.Layer<
     ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Stdio.Stdio | Terminal.Terminal

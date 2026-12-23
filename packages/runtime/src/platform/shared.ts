@@ -7,7 +7,7 @@ import { lazyHttpServer } from "#runtime/platform/Platform.ts"
 import type { Platform } from "#runtime/platform/Platform.ts"
 import { someIndex } from "#runtime/untrusted.ts"
 
-export { openChatTerminal } from "#runtime/platform/chat-terminal.ts"
+export { chatConsole, openChatTerminal } from "#runtime/platform/chat-terminal.ts"
 export {
   keyId,
   open,
