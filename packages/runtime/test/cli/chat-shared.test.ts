@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { PlatformLive, SqliteLive } from "#platform"
+import { PlatformLive, processAlive, SqliteLive } from "#platform"
 import { CLOSING } from "#runtime/execution/run-status.ts"
 import {
   call,
@@ -350,6 +350,189 @@ describe("spindle chat beside other processes", () => {
         expect(linesOf(session.err()).at(-1)).toBe(note.resume("assistant", thread, db, queue))
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     90_000,
+  )
+
+  // A chat whose reader takes the first bytes of a long reply and then nothing until the test says so. The shell becomes
+  // the chat, so a signal and the exit code are the chat's own.
+  const stuck = Effect.gen(function* () {
+    const { gate, db, at } = yield* setup
+    const reply = `${"x".repeat(2 * 1024 * 1024)} end of the reply`
+    const responses = [
+      { text: reply, toolCalls: [{ name: "echo", arguments: { text: "a" } }] },
+      { text: "second reply" },
+    ]
+    yield* FileSystem.FileSystem.use((fs) => fs.writeFileString(at("long.json"), JSON.stringify({ responses })))
+    const reader =
+      'dd bs=1000 count=100 2>/dev/null; : > "$SPINDLE_GATE_DIR/paused"; while [ ! -e "$SPINDLE_GATE_DIR/read-on" ]; do sleep 0.05; done; cat'
+    const script = `mkfifo "$SPINDLE_GATE_DIR/out"; { ${reader}; } < "$SPINDLE_GATE_DIR/out" & exec "$@" > "$SPINDLE_GATE_DIR/out"`
+    const session = yield* shell(gate, script, ["chat", "assistant", ...dir, "--db", db, "--script", at("long.json")])
+    yield* session.type("go\n")
+    // The signal reaches the reader too, and dd would drop what it is copying.
+    yield* until("the reader to pause", exists(at("paused")))
+    const press = (answer: string | RegExp) =>
+      Effect.andThen(session.signal("SIGINT"), printed("that answers Ctrl-C", session.err, answer))
+    return { session, db, reply, press, readOn: touch(at("read-on")), thread: yield* threadOf(session) }
+  })
+
+  for (const presses of [1, 2]) {
+    it.live(
+      `${presses === 1 ? "the first Ctrl-C stops" : "the second Ctrl-C aborts"} a run while the reader of standard output is stuck, and the transcript stays in order`,
+      () =>
+        Effect.gen(function* () {
+          const { session, db, reply, press, readOn, thread } = yield* stuck
+          yield* press(note.stopping)
+          if (presses === 2) {
+            yield* press(note.aborting)
+          }
+          expect(session.out()).not.toContain("end of the reply")
+          yield* readOn
+          yield* prompt(session, 2)
+          const shown = session.out()
+          // Compared by position, so a failure does not print the whole reply.
+          expect(shown.indexOf(reply)).toBeGreaterThan(-1)
+          expect(shown.indexOf("> ", 2)).toBeGreaterThan(shown.indexOf(reply))
+          expect(shown.slice(-1000)).not.toContain("second reply")
+          expect((yield* runStatusIn(db, thread))[0]).toBe("idle")
+          yield* session.end
+          expect(yield* session.exit).toBe(0)
+          expect(linesOf(session.err()).at(-1)).toBe(note.resume("assistant", thread, db, queue))
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      45_000,
+    )
+  }
+
+  it.live(
+    "the third Ctrl-C ends the chat while the reader of standard output is still stuck",
+    () =>
+      Effect.gen(function* () {
+        const { session, db, press, readOn, thread } = yield* stuck
+        yield* press(note.stopping)
+        yield* press(note.aborting)
+        yield* session.signal("SIGINT")
+        yield* printed("that resumes", session.err, note.resume("assistant", thread, db, queue))
+        yield* until(
+          "the chat to exit",
+          Effect.map(processAlive(session.pid), (alive) => !alive),
+        )
+        yield* readOn
+        expect(yield* session.exit).toBe(0)
+        expect((yield* runStatusIn(db, thread))[0]).toBe("idle")
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
+  it.live(
+    "SIGTERM ends the chat while the reader of standard output is still stuck",
+    () =>
+      Effect.gen(function* () {
+        const { session, readOn } = yield* stuck
+        yield* session.signal("SIGTERM")
+        yield* until(
+          "the chat to exit",
+          Effect.map(processAlive(session.pid), (alive) => !alive),
+        )
+        yield* readOn
+        expect(yield* session.exit).not.toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
+  for (const [title, redirect, line] of [
+    ["its first prompt cannot be written", "", undefined],
+    ["standard error shares the stuck pipe", "2>&1", "go\n"],
+  ] as const) {
+    it.live(
+      `repeated Ctrl-C ends the chat when ${title}`,
+      () =>
+        Effect.gen(function* () {
+          const { gate, db, at } = yield* setup
+          yield* FileSystem.FileSystem.use((fs) =>
+            fs.writeFileString(at("long.json"), JSON.stringify({ responses: [{ text: "x".repeat(2 * 1024 * 1024) }] })),
+          )
+          // Without a line to send, something else fills the pipe before the chat starts, and nothing reads it.
+          const fill = line === undefined ? "dd if=/dev/zero bs=65536 count=4 >&3 2>/dev/null & sleep 0.3;" : ""
+          const script = `mkfifo "$SPINDLE_GATE_DIR/out"; exec 3<> "$SPINDLE_GATE_DIR/out"; ${fill} exec "$@" >&3 ${redirect}`
+          const session = yield* shell(gate, script, [
+            "chat",
+            "assistant",
+            ...dir,
+            "--db",
+            db,
+            "--script",
+            at("long.json"),
+          ])
+          if (line !== undefined) {
+            yield* session.type(line)
+          }
+          yield* until(
+            "the thread",
+            Effect.map(
+              Effect.orElseSucceed(
+                query(
+                  db,
+                  line === undefined ? "SELECT id FROM threads" : "SELECT id FROM messages WHERE role='assistant'",
+                ),
+                () => [],
+              ),
+              (rows) => rows.length > 0,
+            ),
+          )
+          yield* Effect.sleep("1 second")
+          const gone = Effect.map(processAlive(session.pid), (alive) => !alive)
+          for (let press = 0; press < 4 && !(yield* gone); press += 1) {
+            yield* session.signal("SIGINT")
+            yield* Effect.sleep("700 millis")
+          }
+          yield* until("the chat to exit", gone)
+        }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+      45_000,
+    )
+  }
+
+  it.live(
+    "Ctrl-C at the prompt ends the chat while the reader of standard error is stuck",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db } = yield* setup
+        // Something else fills the pipe before the chat starts, and nothing reads it.
+        const script =
+          'mkfifo "$SPINDLE_GATE_DIR/err"; exec 3<> "$SPINDLE_GATE_DIR/err"; dd if=/dev/zero bs=65536 count=4 >&3 2>/dev/null & sleep 0.3; exec "$@" 2>&3 3>&-'
+        const session = yield* shell(gate, script, ["chat", "assistant", ...dir, "--db", db])
+        yield* prompt(session, 1)
+        yield* session.signal("SIGINT")
+        yield* until(
+          "the chat to exit",
+          Effect.map(processAlive(session.pid), (alive) => !alive),
+        )
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
+  it.live(
+    "when the reader of standard error goes away, Ctrl-C still stops the run and the chat exits 0",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db, at } = yield* setup
+        // The reader takes the thread line and closes its end. It shows the line apart from the prompt.
+        const script =
+          'mkfifo "$SPINDLE_GATE_DIR/err"; { head -n 1 >&2; : > "$SPINDLE_GATE_DIR/closed"; } < "$SPINDLE_GATE_DIR/err" & exec "$@" 2> "$SPINDLE_GATE_DIR/err"'
+        const session = yield* shell(gate, script, ["chat", "assistant", ...dir, "--db", db])
+        const thread = yield* threadOf(session)
+        yield* until("the reader to close its end", exists(at("closed")))
+        yield* session.type(`${call("hold", { name: "a", watch: true })}\n`)
+        yield* until("the tool to start", exists(at("tool-entered-a")))
+        yield* session.signal("SIGINT")
+        yield* Effect.sleep("300 millis")
+        yield* touch(at("release-a"))
+        yield* until(
+          "the run to stop",
+          Effect.map(runStatusIn(db, thread), ([state]) => state === "idle"),
+        )
+        yield* session.end
+        expect(yield* session.exit).toBe(0)
+        expect(yield* toolRows(db, thread)).toStrictEqual([["success", "released a, aborted false"]])
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
   )
 
   it.live(

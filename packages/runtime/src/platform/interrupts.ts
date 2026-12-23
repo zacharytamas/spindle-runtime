@@ -24,12 +24,19 @@ export const Terminations = Context.Reference("spindle/Terminations", {
   defaultValue: () => ({ listen: listen(process, "SIGTERM") }),
 })
 
+// Set when a command, or the signal that ends it, gives up on a reader that takes no more of its output.
+export const output = { abandoned: false }
+
 export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   // oxlint-disable-next-line unicorn/prefer-event-target -- shares listen() with process and uses emit()'s listener-present boolean
   const keyboard = new EventEmitter()
   Runtime.makeRunMain(({ fiber, teardown }) => {
+    let signalled = false
     const onSignal = (signal: string) => {
+      signalled = true
       if (signal === "SIGHUP" || !keyboard.emit(signal)) {
+        // The reader can be stuck, and a signal must end the command all the same.
+        output.abandoned = true
         fiber.interruptUnsafe(fiber.id)
       }
     }
@@ -37,13 +44,24 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
     for (const signal of signals) {
       process.on(signal, onSignal)
     }
-    fiber.addObserver((exit) => {
+    fiber.addObserver((result) => {
       for (const signal of signals) {
         process.off(signal, onSignal)
       }
-      teardown(exit, (code) => {
+      teardown(result, (code) => {
+        const exit = () => process.exit(code)
         // An abandoned tool may keep a timer alive. Flush the exit lines before ending the process.
-        process.stdout.write("", () => process.stderr.write("", () => process.exit(code)))
+        if (output.abandoned) {
+          // The output can be stuck, so its last lines get a moment and no more.
+          setTimeout(exit, 500)
+        }
+        process.stdout.write("", () => {
+          // After a signal, notes that nobody reads do not hold the exit either.
+          if (signalled) {
+            setTimeout(exit, 500)
+          }
+          process.stderr.write("", exit)
+        })
       })
     })
   })(

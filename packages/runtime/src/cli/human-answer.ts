@@ -204,7 +204,9 @@ export const humanAnswers = Effect.fnUntraced(function* (
   return { holding, settle }
 })
 
-type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind: "line"; readonly line: null }
+type AskEvent =
+  | { readonly kind: "ask"; readonly row: Parked; readonly ack: Deferred.Deferred<undefined> }
+  | { readonly kind: "line"; readonly line: null }
 
 // spindle chat: a poll offers its loop an ask, which the loop starts only during a turn, so one reader takes each line.
 // The ask prompts and reads until a line is admitted (review R10), and the end of input goes to the loop as its own. drop
@@ -219,7 +221,15 @@ export const chatAsks = Effect.fnUntraced(function* (
 ) {
   // A read that fails ends this ask, and the next poll offers it again.
   let reading: Fiber.Fiber<Asked, unknown> | undefined
-  const poll = Effect.flatMap(heldAsks, ([row]) => (row && !reading ? offer({ kind: "ask", row }) : Effect.void))
+  // The poll waits until the loop has started or refused an ask, so a loop whose output is stuck holds only one.
+  const poll = Effect.gen(function* () {
+    const [row] = yield* heldAsks
+    if (row && !reading) {
+      const ack = yield* Deferred.make<undefined>()
+      yield* offer({ kind: "ask", row, ack })
+      yield* Deferred.await(ack)
+    }
+  })
   // Fix round 1, finding 6: a command with no terminal never reads a child's answer from its input.
   if (terminal.isTerminal) {
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))

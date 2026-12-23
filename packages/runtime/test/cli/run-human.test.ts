@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import type { Layer, Scope } from "effect"
-import { PlatformLive } from "#platform"
+import { PlatformLive, processAlive } from "#platform"
 import { chat, conformanceModules, fixture, screen, shell, spindleWith } from "#runtime/test/cli/chat-process.ts"
 import type { Session } from "#runtime/test/cli/chat-process.ts"
 import { exists, query, setupWithPrefix, touch, until } from "#runtime/test/cli/processes.ts"
@@ -717,6 +717,44 @@ for (const command of ["run", "chat"] as const) {
     }),
   )
 }
+
+scenario("the third Ctrl-C ends a chat whose creation output is stuck", () =>
+  Effect.gen(function* () {
+    const s = yield* setup([], { approver: [{ text: "x".repeat(2 * 1024 * 1024) }] })
+    const root = yield* project(s, {
+      "agents/bootstrap.ts": gatedBootstrap["agents/bootstrap.ts"],
+      // The hook outlives the abort, so the chat is still creating its thread at the third press.
+      "hooks/start_approver.ts": `export default {id:"start_approver",hook:"after_thread_created",
+    execute:async state=>{await state.invokeTool("subagent_create",{agent:"approver",name:"plan"});await new Promise(()=>{})}}`,
+    })
+    // Nothing reads the output.
+    const script = 'mkfifo "$SPINDLE_GATE_DIR/out"; exec 3<> "$SPINDLE_GATE_DIR/out"; exec "$@" >&3'
+    const session = yield* shell(s.gate, script, [
+      "chat",
+      "bootstrap",
+      "--dir",
+      root,
+      "--script",
+      s.script,
+      "--db",
+      s.db,
+    ])
+    yield* until(
+      "the child's reply",
+      query(s.db, "SELECT id FROM messages WHERE role='assistant'").pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.orElseSucceed(() => false),
+      ),
+    )
+    yield* Effect.sleep("500 millis")
+    const gone = Effect.map(processAlive(session.pid), (alive) => !alive)
+    for (let press = 0; press < 3 && !(yield* gone); press += 1) {
+      yield* session.signal("SIGINT")
+      yield* Effect.sleep("700 millis")
+    }
+    yield* until("the chat to exit", gone)
+  }),
+)
 
 // Recheck blocker 3: end of input at a creation hook's prompt ends chat as it does at an ordinary child's prompt.
 for (const file of [true, false]) {
