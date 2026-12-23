@@ -209,11 +209,15 @@ const owner = (deadlineNanos: bigint) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential")
     const controller = new AbortController()
+    // Node stops forwarding an abort to a Request's own signal once the Request is collected. A handler that returned a
+    // stream may keep only a listener on that signal, so this finalizer keeps the Request until the scope closes.
+    const held: Request[] = []
     yield* Scope.addFinalizerExit(scope, (exit) =>
       Effect.sync(() => {
         if (Exit.isFailure(exit)) {
           controller.abort()
         }
+        held.length = 0
       }),
     )
     const token = new Callback(deadlineNanos, controller.signal, yield* Clock.Clock)
@@ -221,7 +225,7 @@ const owner = (deadlineNanos: bigint) =>
       scope,
       Effect.sync(() => token.expire()),
     )
-    return { signal: controller.signal, token, close: Scope.close(scope, Exit.interrupt()) }
+    return { signal: controller.signal, token, held, close: Scope.close(scope, Exit.interrupt()) }
   })
 
 class BodyTimedOut extends Data.TaggedError("BodyTimedOut") {}
@@ -562,6 +566,7 @@ export const requestApp = (options: RequestOptions = {}) => {
     }
     const own = yield* owner(deadline)
     const fresh = accepted(request, found.url, bytes, own.signal)
+    own.held.push(fresh)
     const invocation = { endpoint: found.route, request: fresh, thread, params: found.params, auth }
     return yield* respond(invocation, own, deadline)
   }).pipe(
