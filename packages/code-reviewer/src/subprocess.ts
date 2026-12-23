@@ -60,9 +60,13 @@ const subcommand = (args: readonly string[]) => {
   return ""
 }
 
-// Git can start helper processes, and spawnSync's timeout kills only Git itself.
+// Git can start helper processes, and spawnSync's timeout kills only Git itself. So Git leads its own group, unless
+// Spindle ends this process's whole group with the call. There a group of its own would hide Git from that stop, and
+// a helper that outlives its Git command ends with the call instead.
+const ownsGroup = () => process.platform !== "win32" && process.env.SPINDLE_WORKER_GROUP !== String(process.pid)
+
 const killGroup = (pid: number | undefined) => {
-  if (process.platform !== "win32" && typeof pid === "number" && pid > 0) {
+  if (ownsGroup() && typeof pid === "number" && pid > 0) {
     try {
       process.kill(-pid, "SIGKILL")
     } catch {
@@ -122,7 +126,7 @@ export const runGit = (command: GitCommand): Buffer => {
     maxBuffer: MAX_OUTPUT,
     timeout: Math.ceil(remaining),
     killSignal: "SIGKILL",
-    detached: process.platform !== "win32",
+    detached: ownsGroup(),
     windowsHide: true,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", quiet ? "ignore" : "pipe"],
     ...(input === undefined ? {} : { input }),
