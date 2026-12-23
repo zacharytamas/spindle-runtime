@@ -8,11 +8,10 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-Fix the host exit before Git after a worker kill, which builds on it. Then take M3b-3 and M7-11, because both can change what a person receives. M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
+Fix Git after a worker kill first. Then take M3b-3 and M7-11, because both can change what a person receives. M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
 
 ### Interactive invocations
 
-- **Host exit during a blocked turn.** If the host dies while a tool blocks synchronously, the [worker](../packages/runtime/src/platform/invocation-worker.ts) cannot run its IPC disconnect handler. On Node and Bun the child survived the deadline and retries returned `in_progress`. Test a process lifetime guard that works while the event loop is blocked. Kill the host after admission and verify the child exits and a retry reports `outcome_unknown` without repeating the tool.
 - **Git after a worker kill.** The [code reviewer](../packages/code-reviewer/src/subprocess.ts) stops a Git command at its own 120 second limit. If the host kills the worker first, for example under `spindle mcp --timeout 60`, the Git command keeps running until it exits by itself, as it did before that limit existed. Settle it by having the host kill the worker's process tree, or by running Git without blocking the worker so its disconnect handler can stop Git. Test it by killing the worker while Git blocks on a FIFO `.gitignore`, and verify that no Git process survives.
 - **Reused worker PID.** [Answer recovery](../packages/runtime/src/invocation/answer.ts) checks a remote owner's PID. If another process inherits that number, the accepted round can stay `in_progress` without an expiry. Simulate reuse with an unrelated live process. Verify that recovery distinguishes it from the original worker, sets the loss expiry once and never resends the answers.
 

@@ -2,11 +2,11 @@ import { describe, expect, it } from "@effect/vitest"
 import { Ajv } from "ajv"
 import { Effect } from "effect"
 import { vi } from "vitest"
-import { PlatformLive, serveMcp } from "#platform"
+import { PlatformLive, processAlive, serveMcp } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
-import { query, spindle } from "#runtime/test/cli/processes.ts"
+import { query, spindle, until } from "#runtime/test/cli/processes.ts"
 import { input, questions, sessionFile } from "#runtime/test/invocation/interactive-fixture.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
@@ -90,8 +90,16 @@ export default {name:"script", model:"script", provider:()=>({
   for (const name of ["ask", "finish"]) {
     yield* write(
       `agents/tools/${name}.ts`,
-      `import { z } from "zod"
+      `import { spawn } from "node:child_process"
+import { existsSync, renameSync, writeFileSync } from "node:fs"
+import { z } from "zod"
 export default { description:"${name}", args:z.object({}), execute:async state=>{
+    if ("${name}" === "finish" && existsSync(${JSON.stringify(at("block"))})) {
+      const helper = (detached) => spawn("sleep", ["25"], { detached }).pid
+      writeFileSync(${JSON.stringify(at("pids.tmp"))}, JSON.stringify([process.pid, helper(false), helper(true)]))
+      renameSync(${JSON.stringify(at("pids.tmp"))}, ${JSON.stringify(at("pids"))})
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000)
+    }
     const secret="${secret}"
     await state.setEnv("PRIVATE",secret,{type:"secret"})
     const result = { nested:[{[secret]:secret}] }
@@ -113,7 +121,66 @@ const fixture = Effect.gen(function* () {
   return { ...mcpClient(child), child, fs, at }
 })
 
+const gone = (pid: number) => Effect.map(processAlive(pid), (alive) => !alive)
+
+// A server whose worker is blocked inside an accepted answer, beside a process its tool started and one it detached.
+const blocked = Effect.gen(function* () {
+  const { at, fs, directory, ttl, start, write } = yield* planned
+  const serving = Effect.gen(function* () {
+    const child = yield* start(...directory, ...ttl)
+    const client = mcpClient(child)
+    yield* client.initialize
+    return { ...client, child }
+  })
+  const host = yield* serving
+  yield* host.call(2, "plan", { message: "ask" })
+  const { continuation } = (yield* host.response(2)).result.structuredContent
+  yield* write("block", "")
+  const request = { continuation, answers }
+  yield* host.call(3, "spindle_answer", request)
+  yield* until("the blocked tool", fs.exists(at("pids")))
+  const [worker = 0, attached = 0, detached = 0] = JSON.parse(yield* fs.readFileString(at("pids"))) as number[]
+  return { host, serving, request, worker, attached, detached, requests: fs.readFileString(at("requests")) }
+})
+
 describe("interactive MCP tools", () => {
+  it.live(
+    "ends a blocked worker and its processes when the host is killed, and never repeats the accepted answers",
+    () =>
+      Effect.gen(function* () {
+        const { host, serving, request, worker, attached, requests } = yield* blocked
+        const before = yield* requests
+        yield* host.child.signal("SIGKILL")
+        yield* host.child.exit
+        yield* until("the worker to exit", gone(worker))
+        yield* until("the tool's process to exit", gone(attached))
+        const next = yield* serving
+        yield* next.call(2, "spindle_answer", request)
+        expect((yield* next.response(2)).result).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining("outcome_unknown") }],
+        })
+        expect(yield* requests).toBe(before)
+        yield* next.child.end
+        expect(yield* next.child.exit).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
+    "reaps a stopped worker's processes and does not wait for one that a tool detached",
+    () =>
+      Effect.gen(function* () {
+        const { host, worker, attached, detached } = yield* blocked
+        yield* host.child.end
+        expect(yield* host.child.exit).toBe(0)
+        expect(yield* gone(worker)).toBe(true)
+        yield* until("the tool's process to exit", gone(attached))
+        expect(yield* gone(detached)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
   it.live(
     "requires explicit private storage and a usable TTL without loading the project",
     () =>
