@@ -87,6 +87,7 @@ export default {name:"script", model:"script", provider:()=>({
   }
 })}`,
   )
+  // The pause lets the tool's progress line leave, because lines still queued when a run ends are dropped.
   for (const name of ["ask", "finish"]) {
     yield* write(
       `agents/tools/${name}.ts`,
@@ -95,6 +96,7 @@ export default { description:"${name}", args:z.object({}), execute:async state=>
     const secret="${secret}"
     await state.setEnv("PRIVATE",secret,{type:"secret"})
     const result = { nested:[{[secret]:secret}] }
+    await new Promise((resolve) => setTimeout(resolve, 250))
     if ("${name}" === "ask") {
       const turn = {questions:${JSON.stringify(questions)}, progress:secret, result}
       return {status:"success",result:JSON.stringify({turn})}

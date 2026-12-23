@@ -83,11 +83,14 @@ export default { name: "echo", model: "echo", provider: () => ({
   }
 }) }`,
   )
+  // The pause lets the tool's progress line leave, because lines still queued when a run ends are dropped.
   yield* write(
     "agents/tools/finish.ts",
-    `import { z } from "zod"
+    `import { setTimeout as pause } from "node:timers/promises"
+import { z } from "zod"
 export default { description: "Finish", args: z.object({ text: z.string() }),
   execute: async (state, { text }) => {
+    await pause(250)
     await state.stopSession({ result: text })
     return { status: "success", result: "tool output" }
   }
