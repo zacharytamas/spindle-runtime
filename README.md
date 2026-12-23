@@ -105,6 +105,8 @@ A route matches the built-in provider and exact model ID, including any slashes.
 
 Give an agent a local alias in the [same operator file](#configure-provider-connections) as your provider routes. A file containing only tool registrations also works.
 
+The example below uses a local message-based agent. For a working example with structured input, follow the [package API expert setup](packages/package-api-expert/README.md) to install the reference agent from a local npm archive.
+
 ```toml
 [tools.ask_package]
 project = "/opt/agents/package-api-expert"
