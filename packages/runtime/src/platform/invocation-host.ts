@@ -66,7 +66,9 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock, onProgres
   // A process that a tool detached can hold the guard's pipe open, so the exit ends the wait. A worker that never
   // started has no exit, only a close.
   const over = () => {
-    child.stdio[3]?.destroy()
+    // A fork that found no free descriptor leaves stdio unset, whatever its type says.
+    const streams: ChildProcess["stdio"] | undefined = child.stdio
+    streams?.[3]?.destroy()
     closed.resolve(undefined)
   }
   child.once("exit", over)

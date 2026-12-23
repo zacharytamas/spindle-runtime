@@ -6,7 +6,7 @@ import { PlatformLive, processAlive, serveMcp } from "#platform"
 import { resolveWorkspace } from "#runtime/invocation/workspace.ts"
 import { spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
-import { query, spindle, until } from "#runtime/test/cli/processes.ts"
+import { query, spindle, startCommand, until } from "#runtime/test/cli/processes.ts"
 import { input, questions, sessionFile } from "#runtime/test/invocation/interactive-fixture.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
@@ -140,6 +140,13 @@ const blocked = Effect.gen(function* () {
   yield* host.call(3, "spindle_answer", request)
   yield* until("the blocked tool", fs.exists(at("pids")))
   const [worker = 0, attached = 0, detached = 0] = JSON.parse(yield* fs.readFileString(at("pids"))) as number[]
+  yield* Effect.addFinalizer(() =>
+    startCommand(at("."), ["kill", "-9", String(detached)], () => Effect.void).pipe(
+      Effect.flatMap((kill) => kill.exit),
+      Effect.scoped,
+      Effect.ignore,
+    ),
+  )
   return { host, serving, request, worker, attached, detached, requests: fs.readFileString(at("requests")) }
 })
 
