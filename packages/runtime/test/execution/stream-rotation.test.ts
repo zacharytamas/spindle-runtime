@@ -229,6 +229,22 @@ for (const [title, rows, steps, expected] of [
     "CODE=[redacted]",
   ],
   ["a one-character value alone in prose", longCode, ["We have 1", rotated, " here."], "We have 1 here."],
+  [
+    "a long value that joins the marker before it",
+    [secret("abcdefgh"), secret("efghijklmn")],
+    ["abcdefghijk", secret("bcdefghijkXY"), "XY tail"],
+    "[redacted] tail",
+  ],
+  [
+    "a value whose long name left before any rule held it",
+    [],
+    [
+      "AN_ASSIGNMENT_NAME_LONGER_THAN_THE_CONTEXT = ",
+      transfer("AN_ASSIGNMENT_NAME_LONGER_THAN_THE_CONTEXT", "1"),
+      "1.",
+    ],
+    "AN_ASSIGNMENT_NAME_LONGER_THAN_THE_CONTEXT = [redacted].",
+  ],
 ] as const) {
   it.effect(`a transfer that rotates short before flush screens ${title} as batch redaction does`, () =>
     Effect.gen(function* () {
@@ -249,6 +265,126 @@ it.effect("released leading whitespace leaves a buffered value eligible for whol
     const released = yield* streamed(id, live, [`${gap}1`, rotated])
     expect(released.trimStart()).toBe("[redacted]")
   }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+)
+
+for (const [title, rows, steps, expected] of [
+  ["a long value", [], ["see abcdefgh", secret("abcdefghijkl"), "ijkl end"], "see abcdefgh[redacted] end"],
+  [
+    "a short value that holds two spaces",
+    [],
+    ["see a  b", transfer("KEY", "a  b c"), " c end"],
+    "see a  b[redacted] end",
+  ],
+  [
+    "a long value that a second rotation extends",
+    [],
+    ["see abcdefgh", secret("abcdefghij"), "ij", secret("cdefghijkl"), "kl end"],
+    "see abcdefgh[redacted] end",
+  ],
+  ["a whole escaped value whose start left", [secret(";123456789")], ["&amp;", transfer("KEY", "&")], "&amp[redacted]"],
+] as const) {
+  it.effect(`a rotation masks what has not left of ${title}`, () =>
+    Effect.gen(function* () {
+      const { id } = yield* createThread("assistant")
+      expect(yield* streamed(id, liveOf(id, rows), steps)).toBe(expected)
+    }).pipe(Effect.provide(makeLayer({ provider: new ScriptedProvider([]) }))),
+  )
+}
+
+// A small seeded generator, so a failure names the seed that repeats it.
+const seeded = (seed: number) => {
+  let state = seed
+  return (below: number) => {
+    state = Math.imul(state ^ (state >>> 15), 0x2c_1b_3c_6d) + 0x9e_37_79_b9
+    return ((state ^ (state >>> 13)) >>> 0) % below
+  }
+}
+// No unit repeats, so what left tells exactly which positions it holds.
+const UNITS = [..."abcdefghijklmnopqrst0123=: \t\"'.-é😀"]
+
+const shownIn = (text: string) => [...text.replaceAll("[redacted]", "")]
+
+// Text that left cannot be recalled, and text once hidden stays hidden. So whatever the rotations, each release shows
+// only what batch redaction shows under the rules current then, in order, and hides only what some rules hid.
+it.effect("a stream rotated anywhere releases only what batch redaction shows under the rules current then", () =>
+  Effect.gen(function* () {
+    for (let seed = 1; seed <= 3000; seed += 1) {
+      const pick = seeded(seed)
+      const units = [...UNITS]
+      for (let at = units.length - 1; at > 0; at -= 1) {
+        const other = pick(at + 1)
+        const unit = units[at] ?? ""
+        units[at] = units[other] ?? ""
+        units[other] = unit
+      }
+      // A short text can be one whole value.
+      if (pick(3) === 0) {
+        units.length = 1 + pick(8)
+      }
+      const text = units.join("")
+      // A name that ends where a separator starts, so its value is an assignment's.
+      const assigned = (): Row => {
+        const at = units.findIndex((unit) => unit === "=" || unit === ":")
+        return transfer(
+          units.slice(Math.max(0, at - 1 - pick(4)), at).join("") || "NAME",
+          units.slice(at + 1, at + 2 + pick(4)).join(""),
+        )
+      }
+      const part = (least: number, most: number) => {
+        const at = pick(units.length)
+        return units.slice(at, at + least + pick(most - least + 1)).join("")
+      }
+      const value = (): Row =>
+        [() => secret(part(8, 14)), () => transfer(part(2, 6), part(1, 7)), assigned][pick(3)]?.() ?? assigned()
+      const live = liveOf("thread", Array.from({ length: pick(3) }, value))
+      let current = rulesFor(live.values)
+      let batch = redactor(live.values)(text)
+      const stream = onlineRedactor({ rules: Effect.sync(() => current) })
+      const hidden = new Set<string>()
+      const shown: string[] = []
+      const hide = () => {
+        const visible = new Set(shownIn(batch))
+        for (const unit of units) {
+          if (!visible.has(unit)) {
+            hidden.add(unit)
+          }
+        }
+        return visible
+      }
+      let visible = hide()
+      let rotated = false
+      let whole = ""
+      const check = (released: string) => {
+        whole += released
+        for (const unit of shownIn(released)) {
+          expect(visible.has(unit), `seed ${seed} leaks ${unit}: ${JSON.stringify([text, [...live.values]])}`).toBe(
+            true,
+          )
+          shown.push(unit)
+        }
+      }
+      for (let at = 0; at < units.length;) {
+        const size = 1 + pick(6)
+        check(yield* stream.push(units.slice(at, at + size).join("")))
+        at += size
+        if (pick(5) === 0) {
+          learnRow(live, { ...value(), origin: "thread" })
+          current = rulesFor(live.values)
+          batch = redactor(live.values)(text)
+          visible = hide()
+          rotated = true
+        }
+      }
+      check(yield* stream.flush)
+      const expected = units.filter((unit) => shown.includes(unit))
+      expect(shown, `seed ${seed} order: ${JSON.stringify([text, [...live.values]])}`).toStrictEqual(expected)
+      const lost = units.filter((unit) => !hidden.has(unit) && !shown.includes(unit))
+      expect(lost, `seed ${seed} loses text: ${JSON.stringify([text, [...live.values]])}`).toStrictEqual([])
+      if (!rotated) {
+        expect(whole, `seed ${seed}`).toBe(batch)
+      }
+    }
+  }),
 )
 
 // Counts the positions a scan reads.
@@ -278,6 +414,7 @@ it.effect("rules that change read back a bounded end of the released text, howev
     // Compared in two parts, so a failure does not diff the whole text.
     expect(all.startsWith(prose.slice(0, -1))).toBe(true)
     expect(all.slice(prose.length - 8)).toBe(`${prose.slice(-8)}[redacted]. `)
-    expect(starts.reads).toBeLessThan(64)
+    // The prose is 300,000 units. A rotation reads at most the kept context of it.
+    expect(starts.reads).toBeLessThan(rules.context + 64)
   }),
 )

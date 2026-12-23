@@ -240,9 +240,19 @@ const moveAt = (rules: ShortRules, state: ShortState, text: string, at: number):
 
 // Layers B and C over text that follows what left state. Short of the end, a position is decided only once the
 // lookahead its rules read has arrived, so a stream split anywhere decides each position as the whole text does. The
-// text before skip has already left, so it is read but not returned, and a match that ends past it redacts the rest.
-export const scanShort = (rules: ShortRules, state: ShortState, text: string, final: boolean, skip = 0) => {
+// text before skip has already left, so it is read but not returned, and a match that ends past it redacts the rest. When
+// joined, that text ended with a marker, which then covers the rest too. crossed tells whether
+// a match reached from that text into the rest.
+export const scanShort = (
+  rules: ShortRules,
+  state: ShortState,
+  text: string,
+  final: boolean,
+  skip = 0,
+  joined = false,
+) => {
   let out = ""
+  let crossed = false
   let copied = skip
   let at = 0
   const stop = final ? text.length : text.length - rules.lookahead + 1
@@ -256,14 +266,15 @@ export const scanShort = (rules: ShortRules, state: ShortState, text: string, fi
         state.zone = { name, phase: "key", keyQuote: quoteOf(state.prev) }
       }
       if (end > skip) {
-        out += `${text.slice(copied, at)}${REDACTED}`
+        out += text.slice(copied, at) + (joined && at < skip ? "" : REDACTED)
+        crossed ||= at < skip
         copied = end
       }
     }
     at = end
     state.prev = pointBefore(text, at)
   }
-  return { out: out + text.slice(copied, at), rest: text.slice(at) }
+  return { out: out + text.slice(copied, at), rest: text.slice(at), crossed }
 }
 
 // Rule 19, layer A first: a whole string that is a short value, or trims to one, is redacted whole.
@@ -295,22 +306,25 @@ const matchStarts = (text: string, pattern: string, mark: (start: number, end: n
   return matched
 }
 
-// A marker covers the union of overlapping matches. A partial match holds everything from its
-// start, including any prefix already hidden by a marker emitted in this or an earlier chunk.
+// The union of overlapping matches, which one marker covers. shown tells whether that marker has already left.
+export interface Range {
+  readonly start: number
+  readonly end: number
+  readonly shown: boolean
+}
+
+// The masked ranges that start before stop, in order. Short of the end, a partial match holds everything from its start,
+// including any part that an earlier range covers, so a range can end past stop. masks are ranges known beforehand.
 export const scanLong = (
   patterns: readonly string[],
   text: string,
   final: boolean,
-  covered: number,
-  beforeMatch: (plain: string) => void,
-) => {
+  masks: readonly Range[] = [],
+): { readonly ranges: readonly Range[]; readonly stop: number } => {
   let ends: Uint32Array | undefined
   const mark = (start: number, end: number) => {
     ends ??= new Uint32Array(text.length)
-    // Patterns arrive longest first.
-    if (ends[start] === 0) {
-      ends[start] = end
-    }
+    ends[start] = Math.max(ends[start] ?? 0, end)
   }
   let stop = text.length
   for (const pattern of patterns) {
@@ -319,20 +333,31 @@ export const scanLong = (
       stop = Math.min(stop, text.length - partial)
     }
   }
-  let end = covered
-  if (ends) {
-    for (let at = 0; at < stop; at++) {
-      const until = ends[at] ?? 0
-      if (until <= end) {
-        continue
-      }
-      if (at >= end) {
-        beforeMatch(text.slice(end, at))
-      }
-      end = until
+  for (const mask of masks) {
+    if (mask.start < text.length) {
+      mark(mask.start, mask.end)
     }
   }
-  return { plain: text.slice(end, stop), rest: text.slice(stop), covered: Math.max(0, end - stop) }
+  const ranges: { start: number; end: number; shown: boolean }[] = []
+  const found = ends ?? new Uint32Array(0)
+  for (let at = 0; at < Math.min(stop, found.length); at++) {
+    const until = found[at] ?? 0
+    const last = ranges.at(-1)
+    if (last !== undefined && at < last.end) {
+      last.end = Math.max(last.end, until)
+    } else if (until > 0) {
+      ranges.push({ start: at, end: until, shown: false })
+    }
+  }
+  // A mask joins the range it overlaps even when it starts past stop.
+  for (const mask of masks) {
+    const joined = ranges.find((range) => mask.start >= range.start && mask.start < range.end)
+    if (joined !== undefined) {
+      joined.end = Math.max(joined.end, mask.end)
+      joined.shown ||= mask.shown
+    }
+  }
+  return { ranges, stop }
 }
 
 const QUICK_PREFIX_UNITS = 16
@@ -426,10 +451,12 @@ const redactText = (input: string, { patterns, short, quick }: CompiledRules) =>
   }
   const render = (span: string) => (short === undefined ? span : scanShort(short, shortState(), span, true).out)
   let out = ""
-  const { plain } = scanLong(matches, input, true, 0, (span) => {
-    out += render(span) + REDACTED
-  })
-  return out + render(plain)
+  let from = 0
+  for (const { start, end } of scanLong(matches, input, true).ranges) {
+    out += render(input.slice(from, start)) + REDACTED
+    from = end
+  }
+  return out + render(input.slice(from))
 }
 
 export const redactor = (secrets: ReadonlySet<string>) => {

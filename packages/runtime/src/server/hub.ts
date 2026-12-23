@@ -7,7 +7,7 @@ import type { Screen } from "#runtime/execution/chunk-redactor.ts"
 import { isHook } from "#runtime/execution/hooks.ts"
 import type { Channel, LiveEvent, LiveFrame, LiveSink } from "#runtime/execution/live.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
-import { mapStrings, redactor } from "#runtime/execution/redact.ts"
+import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
 import { Registry } from "#runtime/registry/service.ts"
 import { microseconds, milliseconds } from "#runtime/server/time.ts"
 import { childFrameColumns, childOf, setWatched } from "#runtime/store/capture.ts"
@@ -52,7 +52,7 @@ interface Frame {
   readonly channel?: Channel
   readonly text: string
   readonly rescreen?: Effect.Effect<string | undefined>
-  readonly chunk?: { readonly text: string; readonly screen: Screen }
+  readonly chunk?: { readonly text: string; readonly joins: boolean; readonly screen: Screen }
 }
 
 // Owed B6: the online redactor a connection screens one message and channel with once a replay began it. M7-3b fix
@@ -100,6 +100,26 @@ const chunkText = (message: Message, channel: Channel, chunk: string) =>
 
 const heldKey = (message: Message, channel: Channel) => JSON.stringify([message.id, channel])
 
+// When a chunk continues a value whose start left before the value was classified, a connection sends none of the
+// message's text it still holds, since the start is in it. One marker stands for that text, and the stored record that
+// ends the message has all of it. This needs no guess of where in the text the value starts.
+const markerFirst = (text: string) => (text.startsWith(REDACTED) ? text : REDACTED + text)
+
+const hold = ({ buffer }: Connection, frame: Frame) => {
+  const { message, channel, chunk } = frame
+  if (!chunk?.joins) {
+    buffer.push(frame)
+    return
+  }
+  const others = buffer.filter((earlier) => earlier.message?.id !== message?.id || earlier.channel !== channel)
+  const dropped = others.length < buffer.length
+  buffer.length = 0
+  for (const other of others) {
+    buffer.push(other)
+  }
+  buffer.push(dropped ? { ...frame, chunk: { ...chunk, text: markerFirst(chunk.text) } } : frame)
+}
+
 // Owed B6 (M5-11 fix round 1, finding 1): a chunk an opening connection replays, and each later chunk of that message
 // and channel until the message ends, goes through one online redactor per connection, message and channel. So a value
 // classified before the connection opened is caught even when it spans chunks the run already released.
@@ -113,7 +133,8 @@ const screenChunk = (
     const key = heldKey(message, channel)
     const held = connection.held.get(key) ?? { message, channel, redactor: onlineRedactor(chunk.screen) }
     connection.held.set(key, held)
-    const out = yield* held.redactor.push(chunk.text)
+    const dropped = chunk.joins && held.redactor.drop()
+    const out = yield* held.redactor.push(dropped ? markerFirst(chunk.text) : chunk.text)
     if (out !== "") {
       yield* send(chunkText(message, channel, out))
     }
@@ -222,9 +243,11 @@ export const makeHub = (createHooked: boolean) => {
       if (!admitted) {
         return Effect.void
       }
-      return replay || connection.held.has(heldKey(message, channel))
-        ? screenChunk(connection, send, { message, channel }, chunk)
-        : send(frame.text)
+      if (replay || connection.held.has(heldKey(message, channel))) {
+        return screenChunk(connection, send, { message, channel }, chunk)
+      }
+      // The live connections saw the marker that this chunk continues.
+      return chunk.text === "" ? Effect.void : send(frame.text)
     }
     const ended =
       message !== undefined && connection.held.size > 0 ? releaseHeld(connection, send, message.id) : Effect.void
@@ -259,7 +282,7 @@ export const makeHub = (createHooked: boolean) => {
                 }),
               ),
             )
-          : Effect.sync(() => connection.buffer.push(frame)),
+          : Effect.sync(() => hold(connection, frame)),
       { concurrency: 1, discard: true },
     )
   // B18 and rule 38: a live event reaches every connection of its thread, buffered while one opens. It is screened at
@@ -533,9 +556,9 @@ export const makeHub = (createHooked: boolean) => {
       // Drain captured rows before opening a new provider draft so stored user/tool messages precede it.
       return frame.message.status === "pending" ? Effect.andThen(drainQuiet, send) : send
     }
-    const { message, channel, chunk, screen } = frame
+    const { message, channel, chunk, joins = false, screen } = frame
     const text = chunkText(message, channel, chunk)
-    return deliver(threadId, { kind: "chunk", message, channel, text, chunk: { text: chunk, screen } })
+    return deliver(threadId, { kind: "chunk", message, channel, text, chunk: { text: chunk, joins, screen } })
   }
   const publish = (threadId: string, frame: LiveFrame) => locked(Effect.suspend(() => publishUnlocked(threadId, frame)))
   // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.

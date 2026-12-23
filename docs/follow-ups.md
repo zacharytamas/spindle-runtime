@@ -8,7 +8,7 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-Start with M7-11, because it can change what a person receives. M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
+M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
 
 ### Interactive invocations
 
@@ -16,7 +16,7 @@ Start with M7-11, because it can change what a person receives. M5-1, chat under
 
 ### Redaction
 
-- **M7-11. Bound the context retained across a rotation.** With `abcdefgh` and `efghijklmn` classified, push `abcdefghijk`, add `bcdefghijkXY`, then push `XY tail`. The [stream](../packages/runtime/src/execution/chunk-redactor.ts) emits `[redacted]ijkXY tail`. Batch under the final rules emits `[redacted] tail`. A newly learned assignment name can also exceed the retained prefix, and a short value split across a release can lose its original whitespace. Add these cases to the [rotation tests](../packages/runtime/test/execution/stream-rotation.test.ts). Define how much original text the stream keeps, rescan held text with that context, and verify the memory bound on long inputs. Already delivered bytes cannot be recalled.
+- **M7-12. Bound whitespace held for a whole short value.** While a reply is only whitespace, or a short transferred value with whitespace around it, the [stream](../packages/runtime/src/execution/chunk-redactor.ts) holds all of it, because the finished text could be exactly that value. A provider that sends 8 MiB of spaces makes the stream hold 8 MiB. Decide how much whitespace to hold and what to release after it, then test the bound and a value that follows it.
 - **M7-4. Preserve word boundaries for late subscribers.** A connection joining at `foc|us` can mask `us` even though the stored record says `focus`. Seed the replay scanner with the preceding code point without sending earlier text. Test two subscribers joining on opposite sides of the split, including an astral letter and a real standalone `us`.
 
 ### Chat and delivery
