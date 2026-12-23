@@ -56,6 +56,11 @@ const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
   return yield* invoke({ alias, tool, workspace: operation.workspace, registry, deadline }, operation.payload)
 })
 
+// On POSIX the host ends this process's group with the call. A tool that would give a child its own group, to stop it
+// later, reads this to leave the child in reach. It names a process, since a child inherits the variable.
+if (process.platform !== "win32") {
+  process.env.SPINDLE_WORKER_GROUP = String(process.pid)
+}
 // The parent owns the worker through receipt of the reply. No definition loads before the guard watches the parent.
 await once(new Worker(new URL(import.meta.resolve("#runtime/platform/invocation-guard.ts"))), "online")
 const call = await Effect.runPromise(request)

@@ -16,7 +16,7 @@ import {
   snapshot,
 } from "#code-reviewer/git.ts"
 import { GitCancelledError, GitError, withGitBudget } from "#code-reviewer/subprocess.ts"
-import { repository } from "#code-reviewer/test/fixture.ts"
+import { repository, reviewer } from "#code-reviewer/test/fixture.ts"
 import { guarded } from "#code-reviewer/workflow.ts"
 
 const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
@@ -159,6 +159,31 @@ test.each(stages)(
   },
   20_000,
 )
+
+test("times out inside a worker whose host ends the group, and leaves the helper to that host", async () => {
+  vi.stubEnv("SPINDLE_WORKER_GROUP", String(process.pid))
+  const repo = repository({})
+  const fake = fakeGit("hang", "rev-parse")
+  const started = performance.now()
+  const error = await gitFailure(() => withGitBudget(undefined, async () => openRepo(repo.root), 500))
+  expect(error.message).toMatch(timeoutPattern("rev-parse"))
+  expect(performance.now() - started).toBeLessThan(10_000)
+  const [git = 0, helper = 0] = fake.pids()
+  expect([alive(git), alive(helper)]).toStrictEqual([false, true])
+}, 20_000)
+
+test("stops a blocked Git command and its helper when the host stops the review", async () => {
+  const repo = repository({ "src/average.js": "changed\n" })
+  const fake = fakeGit("hang", "ls-files")
+  const server = await reviewer(repo.root, [{ name: "inspect_changes" }])
+  try {
+    void server.review({ changes: "uncommitted" })
+    await expect.poll(() => fake.pids().length, { timeout: 15_000 }).toBe(2)
+  } finally {
+    await server.close()
+  }
+  await expect(waitForPidsGone(fake.pids())).resolves.toStrictEqual([])
+}, 30_000)
 
 test("times out a real Git snapshot blocked on a FIFO .gitignore and leaves no reader", async () => {
   const repo = repository({})

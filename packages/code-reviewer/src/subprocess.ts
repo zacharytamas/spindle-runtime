@@ -60,9 +60,13 @@ const subcommand = (args: readonly string[]) => {
   return ""
 }
 
-// Git can start helper processes, and spawnSync's timeout kills only Git itself.
+// Git can start helper processes, and spawnSync's timeout kills only Git itself. So Git leads its own group, unless
+// Spindle ends this process's whole group with the call. There a group of its own would hide Git from that stop, and
+// a helper that outlives its Git command ends with the call instead.
+const ownsGroup = () => process.platform !== "win32" && process.env.SPINDLE_WORKER_GROUP !== String(process.pid)
+
 const killGroup = (pid: number | undefined) => {
-  if (process.platform !== "win32" && typeof pid === "number" && pid > 0) {
+  if (ownsGroup() && typeof pid === "number" && pid > 0) {
     try {
       process.kill(-pid, "SIGKILL")
     } catch {
@@ -74,7 +78,7 @@ const killGroup = (pid: number | undefined) => {
 const timeout = (name: string, ms: number) => {
   const seconds = Number((ms / 1000).toFixed(3))
   return new GitError(
-    `git ${name} did not finish within ${seconds} seconds, so the reviewer stopped it and every process it started. A very large repository, a slow or network file system, or a FIFO or other special file in the work tree can stall Git. Retry once the file system responds, or review a commit instead.`,
+    `git ${name} did not finish within ${seconds} seconds, so the reviewer stopped it. Processes it started stop now or when this call ends. A very large repository, a slow or network file system, or a FIFO or other special file in the work tree can stall Git. Retry once the file system responds, or review a commit instead.`,
   )
 }
 
@@ -122,7 +126,7 @@ export const runGit = (command: GitCommand): Buffer => {
     maxBuffer: MAX_OUTPUT,
     timeout: Math.ceil(remaining),
     killSignal: "SIGKILL",
-    detached: process.platform !== "win32",
+    detached: ownsGroup(),
     windowsHide: true,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", quiet ? "ignore" : "pipe"],
     ...(input === undefined ? {} : { input }),
