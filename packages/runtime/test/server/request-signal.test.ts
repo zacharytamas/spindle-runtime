@@ -4,6 +4,7 @@ import { HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import { HttpServerLive } from "#platform"
+import { collectGarbage } from "#runtime/scripts/collect-garbage.ts"
 import { requestApp } from "#runtime/server/request.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { exists, setup, touch, until } from "#runtime/test/cli/processes.ts"
@@ -86,6 +87,23 @@ describe("request signal", () => {
       expect(yield* Effect.promise(() => reader.read())).toStrictEqual({ value: new Uint8Array([65]), done: false })
       midBody.abort()
       yield* until("the request signal to abort in the body", s.aborted)
+    }).pipe(Effect.scoped, Effect.provide(appLayer())),
+  )
+
+  it.live("aborts during the body after the handler's Request could be collected", () =>
+    Effect.gen(function* () {
+      const s = yield* listening(yield* Effect.scope)
+      const leave = new AbortController()
+      const streamed = yield* s.call("deadline", { signal: leave.signal })
+      const reader = streamed.body?.getReader()
+      expect.assert(reader)
+      yield* Effect.promise(() => reader.read())
+      for (let pass = 0; pass < 3; pass += 1) {
+        yield* Effect.sleep("20 millis")
+        collectGarbage()
+      }
+      leave.abort()
+      yield* until("the request signal to abort after a collection", s.aborted)
     }).pipe(Effect.scoped, Effect.provide(appLayer())),
   )
 
