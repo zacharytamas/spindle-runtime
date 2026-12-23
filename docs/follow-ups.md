@@ -8,7 +8,7 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-Provider cancellation needs only regression tests. The remaining items have no scheduled work.
+The remaining items have no scheduled work.
 
 ### Interactive invocations
 
@@ -25,5 +25,4 @@ Provider cancellation needs only regression tests. The remaining items have no s
 
 ### Provider and CLI work
 
-- **Provider cancellation.** Keep [cooperative cancellation](design/thread-ownership.md#execution-ownership) so a stuck provider cannot block a thread indefinitely. Add regression tests alongside [iterator cleanup](../packages/runtime/test/execution/call.test.ts). Pause `stream()` and the first `next()` separately, abort, and verify that a second send can finish, the provider receives the signal and the late reply stays out of history.
 - **Tool limits.** Change [`--tool-timeout`](../packages/runtime/src/cli/shared.ts) to accept decimal seconds and one limit per scope. Document the compatibility change for hexadecimal values and repeated general limits. Test fractional values, duplicate general and named limits, and a named limit overriding the general one.
