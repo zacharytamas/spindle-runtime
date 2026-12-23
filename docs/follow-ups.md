@@ -8,7 +8,7 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 ## Engineering plan
 
-Start with M3b-3 and M7-11, because both can change what a person receives. M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
+Start with M7-11, because it can change what a person receives. M5-1, chat under backpressure and provider cancellation are independent. The remaining items have no scheduled work.
 
 ### Interactive invocations
 
@@ -21,7 +21,6 @@ Start with M3b-3 and M7-11, because both can change what a person receives. M5-1
 
 ### Chat and delivery
 
-- **M3b-3. Show the question the human is answering** (#66). [Admission](../packages/runtime/src/cli/human-answer.ts) checks the child's session, due side and last message sequence. [The query](../packages/runtime/src/store/SubagentStore.ts) misses edits that keep the sequence. Select the question by the role opposite the human, redact it with the child's definitions, and compare its identity and content again in the admission transaction. Test a human on each side, a child-only secret and a peer editing the question while the terminal waits. On a mismatch, ask again without admitting the stale answer.
 - **Chat under backpressure.** On Node and Bun, pipe a 2 MiB scripted reply from `spindle chat`, stop reading after the first bytes and send SIGINT. The stop notice appears only after stdout drains. Let [the chat loop](../packages/runtime/src/cli/chat-handler.ts) handle interrupts while one transcript write is pending. Verify stop and abort before resuming the reader, then check transcript order, cleanup and the closed-pipe exit. Preserve the remote poll's existing wait for acknowledgement after `flush`.
 - **M5-1. Deliver committed rows before a later synchronous event** (#122). [The hub](../packages/runtime/src/server/hub.ts) can process a queued `state.emit` before draining earlier rows from `temp.frames`. Pause the drain, commit a row, emit an event and commit another row. Capture the last committed sequence at emission and drain through that point before delivery. Check the resulting order for an existing connection and one joining during the pause. Rolled-back rows must stay invisible.
 

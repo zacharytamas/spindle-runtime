@@ -14,6 +14,7 @@ import {
   toolCallLine,
   withOutput,
   withProject,
+  escapeControls,
 } from "#runtime/cli/shared.ts"
 import { toolCallsOf } from "#runtime/execution/assemble.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
@@ -36,15 +37,6 @@ import { describeCause } from "#runtime/untrusted.ts"
 
 const shellWord = (word: string) =>
   /^[a-zA-Z0-9_./:@%+=,-]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
-
-const escapeControls = (text: string) =>
-  text
-    .replaceAll(
-      // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
-      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
-      (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`,
-    )
-    .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
 const formatLines = (raw: Message, chat: Printing, reply: boolean) => {
