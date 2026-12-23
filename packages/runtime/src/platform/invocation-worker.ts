@@ -1,3 +1,5 @@
+import { once } from "node:events"
+import { Worker } from "node:worker_threads"
 import { Clock, ConfigProvider, Duration, Effect } from "effect"
 import { PlatformLive } from "#platform"
 import { commandEnvironment, takeSnapshot } from "#runtime/execution/config-snapshot.ts"
@@ -54,8 +56,8 @@ const run = Effect.fnUntraced(function* (operation: WorkerRequest) {
   return yield* invoke({ alias, tool, workspace: operation.workspace, registry, deadline }, operation.payload)
 })
 
-// The parent owns the worker through receipt of the reply. Exit if the parent disappears.
-process.once("disconnect", () => process.exit(1))
+// The parent owns the worker through receipt of the reply. No definition loads before the guard watches the parent.
+await once(new Worker(new URL(import.meta.resolve("#runtime/platform/invocation-guard.ts"))), "online")
 const call = await Effect.runPromise(request)
 const work = call.progress
   ? reportProgress(run(call), (progress) => process.send?.({ id: call.id, progress }))

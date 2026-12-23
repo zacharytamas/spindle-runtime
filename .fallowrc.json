@@ -1,12 +1,13 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "supportEntry": [
-    "packages/runtime/scripts/{hook,oversized-write,queue,step,store}-probe.ts",
+    "packages/runtime/scripts/{failed-fork,hook,oversized-write,queue,step,store}-probe.ts",
     "packages/runtime/scripts/crossings.ts",
     "packages/runtime/scripts/pipeline-probe.ts",
     "packages/runtime/scripts/raw-http.ts",
     "packages/runtime/scripts/recording-endpoint.ts",
     "packages/runtime/src/platform/code-worker.ts",
+    "packages/runtime/src/platform/invocation-guard.ts",
     "packages/runtime/src/platform/invocation-worker.ts",
     "packages/runtime/src/platform/typegen-worker.ts",
     "packages/runtime/test/execution/code-alias-peer.ts",

@@ -1,4 +1,5 @@
 import { fork } from "node:child_process"
+import type { ChildProcess, StdioOptions } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { Clock, Effect, Option, Predicate } from "effect"
 import type { ZodType } from "zod"
@@ -56,13 +57,24 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock, onProgres
   const closed = Promise.withResolvers<undefined>()
   const answer = Promise.withResolvers<unknown>()
   const lost = () => answer.resolve(failure("failed"))
+  // The fourth stream is the guard's pipe. It closes when this process ends, however it ends.
+  const stdio: StdioOptions = ["ignore", "ignore", "ignore", "pipe", "ipc"]
   // Keep terminal signals in the parent. A worker exiting first would turn Ctrl-C into a lost reply.
-  const child = fork(entry, [], { execArgv, stdio: "ignore", detached: process.platform !== "win32" })
+  const child = fork(entry, [], { execArgv, stdio, detached: process.platform !== "win32" })
   child.on("error", lost)
   child.once("disconnect", lost)
+  // A process that a tool detached can hold the guard's pipe open, so the exit ends the wait. A worker that never
+  // started has no exit, only a close.
+  const over = () => {
+    // A fork that found no free descriptor leaves stdio unset, whatever its type says.
+    const streams: ChildProcess["stdio"] | undefined = child.stdio
+    streams?.[3]?.destroy()
+    closed.resolve(undefined)
+  }
+  child.once("exit", over)
   child.once("close", () => {
     lost()
-    closed.resolve(undefined)
+    over()
   })
   let sent = false
   child.on("message", (value: unknown) => {
@@ -93,6 +105,19 @@ const start = (request: Request, deadline: bigint, clock: Clock.Clock, onProgres
   return { child, closed, answer }
 }
 
+// The worker leads its own process group on POSIX, which holds every process its tools started and did not detach.
+const kill = (child: ChildProcess) => {
+  if (process.platform !== "win32" && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, "SIGKILL")
+      return
+    } catch {
+      // The group is already gone.
+    }
+  }
+  child.kill("SIGKILL")
+}
+
 // The host owns the deadline across input, startup and cleanup.
 const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>, onProgress?: Progress) =>
   Effect.acquireUseRelease(
@@ -108,7 +133,7 @@ const runWorker = <A>(request: Request, deadline: bigint, schema: ZodType<A>, on
     // Even a successful agent can leave timers behind. Reap the worker before publishing any result.
     ({ child, closed }) =>
       Effect.promise(() => {
-        child.kill("SIGKILL")
+        kill(child)
         return closed.promise
       }),
   ).pipe(
