@@ -421,6 +421,22 @@ describe("spindle chat beside other processes", () => {
     45_000,
   )
 
+  it.live(
+    "SIGTERM ends the chat while the reader of standard output is still stuck",
+    () =>
+      Effect.gen(function* () {
+        const { session, readOn } = yield* stuck
+        yield* session.signal("SIGTERM")
+        yield* until(
+          "the chat to exit",
+          Effect.map(processAlive(session.pid), (alive) => !alive),
+        )
+        yield* readOn
+        expect(yield* session.exit).not.toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
   for (const [title, redirect, line] of [
     ["its first prompt cannot be written", "", undefined],
     ["standard error shares the stuck pipe", "2>&1", "go\n"],

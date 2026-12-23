@@ -24,7 +24,7 @@ export const Terminations = Context.Reference("spindle/Terminations", {
   defaultValue: () => ({ listen: listen(process, "SIGTERM") }),
 })
 
-// A command sets this when it gives up on a reader that takes no more of its output.
+// Set when a command, or the signal that ends it, gives up on a reader that takes no more of its output.
 export const output = { abandoned: false }
 
 export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
@@ -33,6 +33,8 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   Runtime.makeRunMain(({ fiber, teardown }) => {
     const onSignal = (signal: string) => {
       if (signal === "SIGHUP" || !keyboard.emit(signal)) {
+        // The reader can be stuck, and a signal must end the command all the same.
+        output.abandoned = true
         fiber.interruptUnsafe(fiber.id)
       }
     }

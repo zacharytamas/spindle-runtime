@@ -186,7 +186,7 @@ type Event =
   | { kind: "written"; ack: Deferred.Deferred<undefined> }
   | { kind: "settled"; settlement: Execution["settlement"] }
   | { kind: "done"; turn: Turn; exit: Exit.Exit<Delivery, SendError> }
-  | { kind: "ask"; row: Parked }
+  | { kind: "ask"; row: Parked; ack: Deferred.Deferred<undefined> }
 
 // Fix round 2, item C: chat --thread runs its tree's owed work while it sits at the prompt. A first Ctrl-C there that
 // stops a run holds its tree, and the prompt drains: it ignores lines and ends the chat once the tree is quiet. The
@@ -510,6 +510,7 @@ const handleEvent = (loop: ChatLoop, event: Event) =>
         if (loop.phase.kind !== "prompt" && loop.phase.kind !== "closing") {
           yield* loop.print(loop.asks.start(event.row))
         }
+        yield* loop.print(Deferred.succeed(event.ack, undefined))
         return undefined
       }
       case "admitted": {
