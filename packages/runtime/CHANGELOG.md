@@ -1,5 +1,19 @@
 # spindle-runtime
 
+## 0.4.1
+
+### Patch Changes
+
+- a516cc8: Let Ctrl-C stop or abort a `spindle chat` run while a pager or pipe is slow to read its output. If the output is still stuck, one more Ctrl-C ends the chat. SIGTERM also ends any command whose output is stuck. When a signal ends a command, Spindle waits at most 500 ms for a stuck reader and then drops the output that it has not read.
+- 6c8449b: Deliver messages that were stored before a `state.emit` event ahead of that event on the thread's stream.
+- 255bb95: Keep `req.signal` working on Node while an endpoint streams its response. The signal could stop firing after garbage collection, so a handler's abort listener sometimes never ran at the deadline or when the client left.
+- d8f8699: Report `outcome_unknown` when the worker that took a set of answers has died and another process now has its PID. A retry used to answer `in_progress` until that process exited. This applies on macOS and Linux, to answers accepted from this version on.
+- 617ffef: Stop a running Git command when Spindle stops the review, for example at `spindle mcp --timeout`. Before, Git could keep running on its own. Tools can read `SPINDLE_WORKER_GROUP` to learn that Spindle ends their process group with the call.
+- 99920cd: Show the question a child agent asked when `spindle run`, `send` or `chat` prompts for your answer. If another process edits that question while you type, Spindle asks again instead of sending your answer.
+- cd98ad1: Keep a stopped thread's queued work held when its run ends while Ctrl-C is still being recorded. In that case the stopping process could still start a child on the held tree.
+- 86b7832: Mask the rest of a secret that is first classified while a reply is streaming, even when its beginning has already been sent.
+- cdfbf62: End an invocation worker when `spindle mcp` or `spindle invoke` is killed, even while a tool blocks the worker. On macOS and Linux, processes that the worker's tools started now end with it unless a tool detached them.
+
 ## 0.4.0
 
 ### Minor Changes

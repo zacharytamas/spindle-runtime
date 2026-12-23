@@ -1,5 +1,21 @@
 # standardagent-code-reviewer
 
+## 0.2.2
+
+### Patch Changes
+
+- 617ffef: Stop a running Git command when Spindle stops the review, for example at `spindle mcp --timeout`. Before, Git could keep running on its own. Tools can read `SPINDLE_WORKER_GROUP` to learn that Spindle ends their process group with the call.
+- Updated dependencies [a516cc8]
+- Updated dependencies [6c8449b]
+- Updated dependencies [255bb95]
+- Updated dependencies [d8f8699]
+- Updated dependencies [617ffef]
+- Updated dependencies [99920cd]
+- Updated dependencies [cd98ad1]
+- Updated dependencies [86b7832]
+- Updated dependencies [cdfbf62]
+  - spindle-runtime@0.4.1
+
 ## 0.2.1
 
 ### Patch Changes
