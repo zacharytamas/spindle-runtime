@@ -251,7 +251,8 @@ test("drift returns null on timeout and rethrows GitCancelledError when cancelle
   const then = { tree: shot.tree, excluded: shot.excluded }
   const fake = fakeGit("hang", "add")
   const started = performance.now()
-  const result = await withGitBudget(undefined, async () => drift(opened, "uncommitted", then), 500)
+  // Real Git commands run before add, and a slow machine can spend a small budget on those alone.
+  const result = await withGitBudget(undefined, async () => drift(opened, "uncommitted", then), 3000)
   expect(result).toBeNull()
   await assertKilled(fake, started)
   const callsBefore = fake.calls()

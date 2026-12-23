@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
 import { spindleWith } from "#runtime/test/cli/chat-process.ts"
-import { processGroup, spindle, until } from "#runtime/test/cli/processes.ts"
+import { pidIn, processGroup, spindle } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
 const registered = Effect.gen(function* () {
@@ -428,7 +428,7 @@ export default { description: "Finish", args: z.object({ text: z.string() }),
       `reaps a synchronously blocked definition on ${stop}`,
       () =>
         Effect.gen(function* () {
-          const { at, fs, run, write } = yield* registered
+          const { at, run, write } = yield* registered
           yield* write(
             "agents/agents/expert.ts",
             `import { writeFileSync } from "node:fs"
@@ -436,8 +436,7 @@ writeFileSync(${JSON.stringify(at("blocked"))}, String(process.pid))
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000)`,
           )
           const child = yield* run("ask", "-m", "test", "--json", "--timeout", stop === "timeout" ? "5" : "15")
-          yield* until("worker inside definition", fs.exists(at("blocked")))
-          const pid = Number(yield* fs.readFileString(at("blocked")))
+          const pid = yield* pidIn("worker inside definition", at("blocked"))
           if (stop === "SIGINT") {
             // A terminal sends Ctrl-C to the whole foreground group. Only the parent should receive it.
             expect(yield* processGroup(pid)).not.toBe(yield* processGroup(child.pid))
