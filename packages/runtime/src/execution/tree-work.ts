@@ -194,6 +194,10 @@ const stopping = (deps: TreeDeps, stop: StopState) =>
       return () => stop.permits.delete(granted)
     }
     for (const flow of accepted) {
+      // A flow that dropped while the hold was written can no longer end a permit.
+      if (!deps.flows.has(flow.id)) {
+        continue
+      }
       flow.permit?.()
       flow.permit = permit(flow.threadId)
     }
