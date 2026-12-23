@@ -9,6 +9,7 @@ import type { Channel, LiveEvent, LiveFrame, LiveSink } from "#runtime/execution
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { mapStrings, REDACTED, redactor } from "#runtime/execution/redact.ts"
 import { Registry } from "#runtime/registry/service.ts"
+import { makeEventQueue } from "#runtime/server/event-queue.ts"
 import { microseconds, milliseconds } from "#runtime/server/time.ts"
 import { childFrameColumns, childOf, newestFrame, setWatched } from "#runtime/store/capture.ts"
 import type { ChildFrame } from "#runtime/store/capture.ts"
@@ -315,76 +316,7 @@ export const makeHub = (createHooked: boolean) => {
       pending.delete(threadId)
       return Effect.forEach(queued, (event) => deliverEvent(threadId, event), { concurrency: 1, discard: true })
     })
-  interface Registration {
-    state: "pending" | "failed" | { readonly joined: Connection }
-  }
-  interface QueuedEvent {
-    readonly threadId: string
-    readonly event: LiveEvent
-    // The last frame committed when the event was emitted, and the transactions that were committing then.
-    readonly after: number
-    readonly during: readonly { readonly newest: number }[]
-    readonly targets: Set<Connection>
-    readonly waiters: Set<Registration>
-  }
-  const registering = new Map<string, Set<Registration>>()
-  // Rule 38: what state.emit enqueued, for the hub fiber to deliver in order.
-  const events: QueuedEvent[] = []
-  // The newest frame known to be committed.
-  let committed = 0
-  // Each transaction whose commit is under way. Its last frame counts for an event until the commit fails.
-  const closing = new Set<{ newest: number }>()
-  // Delivers the queued events emitted before the frame numbered before committed.
-  const deliverEvents = Effect.fnUntraced(function* (before: number) {
-    const batch = events.splice(0)
-    const kept: QueuedEvent[] = []
-    for (const item of batch) {
-      if (Math.max(item.after, ...item.during.map(({ newest }) => newest)) >= before) {
-        kept.push(item)
-        continue
-      }
-      for (const reg of item.waiters) {
-        if (reg.state === "failed") {
-          item.waiters.delete(reg)
-        } else if (reg.state !== "pending") {
-          item.targets.add(reg.state.joined)
-          item.waiters.delete(reg)
-        }
-      }
-      if (item.targets.size > 0) {
-        const current = new Set(item.targets)
-        item.targets.clear()
-        yield* deliverEvent(item.threadId, item.event, current)
-      }
-      if (item.waiters.size > 0) {
-        let settled = false
-        for (const reg of item.waiters) {
-          if (reg.state !== "pending") {
-            if (reg.state !== "failed") {
-              item.targets.add(reg.state.joined)
-            }
-            item.waiters.delete(reg)
-            settled = true
-          }
-        }
-        if (item.targets.size > 0 || item.waiters.size > 0) {
-          kept.push(item)
-          if (settled) {
-            wake.openUnsafe()
-          }
-        }
-      }
-    }
-    if (kept.length > 0) {
-      const newer = events.splice(0)
-      for (const item of kept) {
-        events.push(item)
-      }
-      for (const item of newer) {
-        events.push(item)
-      }
-    }
-  })
+  const events = makeEventQueue<Connection, never>(() => wake.openUnsafe(), deliverEvent)
   // Rule 30: one transaction drains temp.frames with `also`, an opening connection's boundary read or a registration's
   // watch. Frames go out after it commits, so a failed projection loses only its frame (section 16.2 item 9). Rule 39:
   // the events queued meanwhile go out among the rows, each after the rows that committed before it was emitted. A drain
@@ -392,11 +324,11 @@ export const makeHub = (createHooked: boolean) => {
   const drain = <A, E>(also: (sql: SqlClient) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient
-      let through = committed
+      let through = events.committed()
       const [rows, value] = yield* sql.withTransaction(Effect.all([readFrames(sql), also(sql)], { concurrency: 1 }))
       const frameOf = framesOf()
       for (const row of rows) {
-        yield* deliverEvents(row.seq)
+        yield* events.deliverBefore(row.seq)
         if (row.kind === "status") {
           yield* flushPending(row.thread_id)
         }
@@ -406,7 +338,7 @@ export const makeHub = (createHooked: boolean) => {
         }
         through = Math.max(through, row.seq)
       }
-      yield* deliverEvents(through + 1)
+      yield* events.deliverBefore(through + 1)
       return value
     }).pipe(Effect.uninterruptible)
   // M5-2: every live delivery and every change to threads and pending runs under this one lock, so a frame emitted while
@@ -416,50 +348,26 @@ export const makeHub = (createHooked: boolean) => {
   const drainQuiet = drain(() => Effect.undefined).pipe(
     Effect.catch(() => Effect.logWarning("the stream hub could not drain captured frames")),
   )
-  const dropRegistration = (threadId: string, reg: Registration) => {
-    const held = registering.get(threadId)
-    held?.delete(reg)
-    if (held?.size === 0) {
-      registering.delete(threadId)
-    }
-  }
   // Rule 30 and section 16.2 item 9: the transaction that watches the thread is the connection's cutoff. Frames captured
   // before it go to the connections held then, and the connection joins only after they go out (fix round 1, finding 1).
   // M5-2: each registration carries its own identity so queued events track exactly which opening subscribers owe it,
   // and retire failed registrations without leaking events to a later connection.
   const register = (threadId: string, filter: Filter) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const reg: Registration = { state: "pending" }
-        registering.set(threadId, (registering.get(threadId) ?? new Set()).add(reg))
-        return reg
-      }),
-      (reg) =>
+      Effect.sync(() => events.register(threadId)),
+      (registration) =>
         locked(
           Effect.map(
             drain((sql) => setWatched(sql, threadId, true)),
             () => {
               const connection: Connection = { threadId, filter, buffer: [], held: new Map() }
               threads.set(threadId, (threads.get(threadId) ?? new Set()).add(connection))
-              reg.state = { joined: connection }
-              dropRegistration(threadId, reg)
-              if (events.length > 0) {
-                wake.openUnsafe()
-              }
+              registration.joined(connection)
               return connection
             },
           ),
         ),
-      (reg) =>
-        Effect.sync(() => {
-          if (reg.state === "pending") {
-            reg.state = "failed"
-            dropRegistration(threadId, reg)
-            if (events.length > 0) {
-              wake.openUnsafe()
-            }
-          }
-        }),
+      (registration) => Effect.sync(registration.failed),
     )
   // Rule 30 (B6): watching is set under the lock from the connections held then, so a close and an open of one thread
   // cannot unwatch it.
@@ -505,17 +413,6 @@ export const makeHub = (createHooked: boolean) => {
     )
   const pushEvent = (threadId: string, eventType: string, data: unknown, timestamp: number) =>
     locked(deliverEvent(threadId, { eventType, data, timestamp, screen: Effect.succeed(new Set()) }))
-  // Rule 38: state.emit enqueues synchronously, snapshotting current subscribers and pending registrations so an open
-  // connection receives immediately, an opening one gets it once registered, and a failed registration retires (M5-2).
-  const enqueue = (threadId: string, event: LiveEvent) => {
-    const targets = new Set(threads.get(threadId))
-    const waiters = new Set(registering.get(threadId))
-    if (targets.size === 0 && waiters.size === 0) {
-      return
-    }
-    events.push({ threadId, event, after: committed, during: [...closing], targets, waiters })
-    wake.openUnsafe()
-  }
   // Rule 34 (M5-11 fix round 1, finding 6): a lifecycle event follows the rows it announces. Its run drains what was
   // captured before it, so a tool result's message_data precedes its tool_call_done even when the hub fiber lags.
   // When beforeStatus is set (interrupted calls whose error rows settlement writes), the event waits for settlement's
@@ -576,28 +473,14 @@ export const makeHub = (createHooked: boolean) => {
   // Rule 34: one fiber drains after each announced commit, and at least every 100 ms while a connection is held.
   const run = Effect.gen(function* () {
     const sql = yield* SqlClient
-    onCommit(sql, {
-      newest: newestFrame(sql),
-      closing: (newest) => {
-        const transaction = { newest }
-        closing.add(transaction)
-        return (done) => {
-          closing.delete(transaction)
-          if (done) {
-            committed = Math.max(committed, newest)
-          } else {
-            // Its frames never come, so no event waits for them.
-            transaction.newest = 0
-          }
-          wake.openUnsafe()
-        }
-      },
-    })
+    onCommit(sql, { newest: newestFrame(sql), closing: events.closing })
     return yield* Effect.forever(
       Effect.gen(function* () {
         yield* Effect.timeoutOption(wake.await, BACKSTOP)
         wake.closeUnsafe()
-        yield* locked(Effect.suspend(() => (threads.size > 0 ? drainQuiet : deliverEvents(Number.MAX_SAFE_INTEGER))))
+        yield* locked(
+          Effect.suspend(() => (threads.size > 0 ? drainQuiet : events.deliverBefore(Number.MAX_SAFE_INTEGER))),
+        )
       }),
     )
   })
@@ -607,7 +490,7 @@ export const makeHub = (createHooked: boolean) => {
   ): LiveSink => ({
     live: true,
     publish: (threadId, frame) => Effect.provideContext(publish(threadId, frame), context),
-    event: enqueue,
+    event: (threadId, event) => events.enqueue(threadId, event, threads.get(threadId)),
     announce: (threadId, event, beforeStatus) =>
       Effect.provideContext(announce(threadId, event, beforeStatus), context),
     flush: (threadId) => Effect.provideContext(flush(threadId), context),

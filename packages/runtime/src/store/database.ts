@@ -121,7 +121,7 @@ export const inStoreTransaction = Effect.map(StoreTransaction, (mark) => mark?.o
 // Client API design note rule 34: what tells the stream hub that an outer store transaction on this client committed.
 // newest reads the last frame captured, as the transaction's last statement. closing gets that number before the commit,
 // because another fiber can read the committed rows before this one resumes, and returns what takes the outcome.
-interface CommitWatch {
+export interface CommitWatch {
   readonly newest: Effect.Effect<number>
   readonly closing: (newest: number) => (committed: boolean) => void
 }
