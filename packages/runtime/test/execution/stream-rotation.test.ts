@@ -314,6 +314,12 @@ for (const [title, rows, steps, expected] of [
     [`CODE = ${wide}`, secret("unrelated-secret"), "1. tail"],
     `CODE = ${wide}[redacted]. tail`,
   ],
+  [
+    "a cut assignment right after a long value",
+    [rotated, secret("abcdefgh")],
+    [`abcdefghCODE${wide}`, secret("unrelated-secret"), "=1. tail"],
+    `[redacted]CODE${wide}=[redacted]. tail`,
+  ],
   ["a whole value after whitespace that was cut", [], [wide, rotated, "1"], `${wide}[redacted]`],
   ["a value in prose after text that was cut", [], [`a${wide}`, rotated, "1"], `a${wide}1`],
 ] as const) {
