@@ -490,13 +490,32 @@ describe("spindle chat beside other processes", () => {
   }
 
   it.live(
+    "Ctrl-C at the prompt ends the chat while the reader of standard error is stuck",
+    () =>
+      Effect.gen(function* () {
+        const { gate, db } = yield* setup
+        // Something else fills the pipe before the chat starts, and nothing reads it.
+        const script =
+          'mkfifo "$SPINDLE_GATE_DIR/err"; exec 3<> "$SPINDLE_GATE_DIR/err"; dd if=/dev/zero bs=65536 count=4 >&3 2>/dev/null & sleep 0.3; exec "$@" 2>&3 3>&-'
+        const session = yield* shell(gate, script, ["chat", "assistant", ...dir, "--db", db])
+        yield* prompt(session, 1)
+        yield* session.signal("SIGINT")
+        yield* until(
+          "the chat to exit",
+          Effect.map(processAlive(session.pid), (alive) => !alive),
+        )
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    45_000,
+  )
+
+  it.live(
     "when the reader of standard error goes away, Ctrl-C still stops the run and the chat exits 0",
     () =>
       Effect.gen(function* () {
         const { gate, db, at } = yield* setup
-        // The reader takes the thread line and closes its end.
+        // The reader takes the thread line and closes its end. It shows the line apart from the prompt.
         const script =
-          'mkfifo "$SPINDLE_GATE_DIR/err"; { head -n 1; : > "$SPINDLE_GATE_DIR/closed"; } < "$SPINDLE_GATE_DIR/err" & exec "$@" 2> "$SPINDLE_GATE_DIR/err"'
+          'mkfifo "$SPINDLE_GATE_DIR/err"; { head -n 1 >&2; : > "$SPINDLE_GATE_DIR/closed"; } < "$SPINDLE_GATE_DIR/err" & exec "$@" 2> "$SPINDLE_GATE_DIR/err"'
         const session = yield* shell(gate, script, ["chat", "assistant", ...dir, "--db", db])
         const thread = yield* threadOf(session)
         yield* until("the reader to close its end", exists(at("closed")))

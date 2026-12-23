@@ -31,7 +31,9 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
   // oxlint-disable-next-line unicorn/prefer-event-target -- shares listen() with process and uses emit()'s listener-present boolean
   const keyboard = new EventEmitter()
   Runtime.makeRunMain(({ fiber, teardown }) => {
+    let signalled = false
     const onSignal = (signal: string) => {
+      signalled = true
       if (signal === "SIGHUP" || !keyboard.emit(signal)) {
         // The reader can be stuck, and a signal must end the command all the same.
         output.abandoned = true
@@ -47,12 +49,19 @@ export const runMain = <A, E>(effect: Effect.Effect<A, E>) => {
         process.off(signal, onSignal)
       }
       teardown(result, (code) => {
+        const exit = () => process.exit(code)
         // An abandoned tool may keep a timer alive. Flush the exit lines before ending the process.
         if (output.abandoned) {
           // The output can be stuck, so its last lines get a moment and no more.
-          setTimeout(() => process.exit(code), 500)
+          setTimeout(exit, 500)
         }
-        process.stdout.write("", () => process.stderr.write("", () => process.exit(code)))
+        process.stdout.write("", () => {
+          // After a signal, notes that nobody reads do not hold the exit either.
+          if (signalled) {
+            setTimeout(exit, 500)
+          }
+          process.stderr.write("", exit)
+        })
       })
     })
   })(
