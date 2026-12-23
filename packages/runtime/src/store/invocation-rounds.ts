@@ -19,6 +19,8 @@ export interface QuestionBinding {
 export interface Owner {
   readonly worker: string
   readonly pid: number
+  // When that process started, or null when the platform cannot tell.
+  readonly started: string | null
 }
 
 export interface Asked {
@@ -77,6 +79,7 @@ interface Admitted {
   readonly answers: string
   readonly owner_worker: string
   readonly owner_pid: number
+  readonly owner_started: string | null
 }
 
 type RoundRow = Columns &
@@ -125,7 +128,7 @@ export const makeInvocationRounds =
       if (row.state === "waiting") {
         return { ...placed, state: row.state, expiresAt: row.expires_at }
       }
-      const owner = { worker: row.owner_worker, pid: row.owner_pid }
+      const owner = { worker: row.owner_worker, pid: row.owner_pid, started: row.owner_started }
       const answers = open("answers", root, row.id, row.answers)
       return row.state === "accepted"
         ? { ...placed, state: row.state, owner, answers, expiresAt: row.expires_at }
@@ -166,7 +169,7 @@ export const makeInvocationRounds =
       get: Effect.fn("InvocationRounds.get")(function* (id: string) {
         const [row] = yield* sql<BindingRow & (RoundRow | { readonly id: null })>`
           SELECT b.root, b.question_binding, o.id, o.session, o.due,
-            o.revision, o.questions, o.state, o.expires_at, o.answers, o.owner_worker, o.owner_pid, o.response
+            o.revision, o.questions, o.state, o.expires_at, o.answers, o.owner_worker, o.owner_pid, o.owner_started, o.response
           FROM (${findBinding}) b LEFT JOIN invocation_rounds o ON o.id = ${id} AND o.root_id = b.root`
         if (row === undefined) {
           return yield* refused("binding")
@@ -187,7 +190,7 @@ export const makeInvocationRounds =
           }
           const rows = yield* sql`UPDATE invocation_rounds SET state = 'accepted', expires_at = NULL,
               answers = ${seal("answers", row.root, id, answers)}, owner_worker = ${owner.worker},
-              owner_pid = ${owner.pid}
+              owner_pid = ${owner.pid}, owner_started = ${owner.started}
             WHERE id = ${id} AND root_id = ${row.root} AND state = 'waiting' AND expires_at > ${yield* nowMicros}
               AND EXISTS (SELECT 1 FROM threads r WHERE r.id = invocation_rounds.root_id
                 AND r.agent_id = ${stored(agent)} AND r.terminated_at IS NULL AND r.run_state = 'idle'

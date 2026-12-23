@@ -137,8 +137,14 @@ export const answerHistory = Effect.fnUntraced(function* (host: Pick<Host, "dire
           id: string
           session_id: string | null
         }>`SELECT id, session_id FROM threads WHERE parent_id IS NULL`,
-        rounds: sql<{ session: string; state: string; expires_at: number | null; response: string | null }>`
-          SELECT session, state, expires_at, response FROM invocation_rounds ORDER BY rowid`,
+        rounds: sql<{
+          session: string
+          state: string
+          expires_at: number | null
+          response: string | null
+          owner_started: string | null
+        }>`
+          SELECT session, state, expires_at, response, owner_started FROM invocation_rounds ORDER BY rowid`,
         holders: sql`SELECT id FROM holders`,
         answers: sql<{ content: string }>`SELECT content FROM messages WHERE role = 'user' ORDER BY seq`,
       },

@@ -3,7 +3,7 @@ import { defineTool } from "@standardagents/spec"
 import { Duration, Effect, Fiber, FileSystem, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
-import { PlatformLive, processId } from "#platform"
+import { PlatformLive, processId, processStarted } from "#platform"
 import { answerInteractive } from "#runtime/invocation/answer.ts"
 import { failure } from "#runtime/invocation/result.ts"
 import { openSessionStore } from "#runtime/invocation/session-store.ts"
@@ -72,12 +72,12 @@ const closing = (
   return { provider, definitions: project({ ...setup, tools: { ...setup.tools, ...tools, close } }) }
 }
 
-const acceptedBy = Effect.fnUntraced(function* (pid: number) {
+const acceptedBy = Effect.fnUntraced(function* (pid: number, started: string | null = null) {
   const { setup, provider } = interactiveSetup([calls("ask_caller", { questions: both })])
   const host = { ...(yield* hostFor(project(setup))), ttl }
   const token = yield* begin(host)
   const session = yield* openSessionStore(host, token)
-  const owner = { worker: crypto.randomUUID(), pid }
+  const owner = { worker: crypto.randomUUID(), pid, started }
   expect.assert(yield* session.rounds.accept(session.round, delivered, owner))
   return { host, provider, token, session, owner, request: { continuation: token, answers: [target, compat] } }
 })
@@ -246,7 +246,14 @@ describe("recover an interactive answer", () => {
         const after = yield* answerHistory(host)
         expect(after, window).toMatchObject({
           holders: [],
-          rounds: [{ state: "accepted", expires_at: lostAt + Duration.toMicros(ttl), response: null }],
+          rounds: [
+            {
+              state: "accepted",
+              expires_at: lostAt + Duration.toMicros(ttl),
+              response: null,
+              owner_started: processStarted(processId),
+            },
+          ],
           answers: [input.message, delivered],
         })
 
@@ -265,17 +272,24 @@ describe("recover an interactive answer", () => {
 
   it.effect("probes another process's owner and starts a dead owner's retention once", () =>
     Effect.gen(function* () {
-      const live = yield* acceptedBy(livePid)
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        expect(yield* answerInteractive(live.host, live.request)).toMatchObject(retried("in_progress"))
+      const live = yield* acceptedBy(livePid, processStarted(livePid))
+      // A round from before start times were stored.
+      const undated = yield* acceptedBy(livePid)
+      for (const { host, request } of [live, live, undated]) {
+        expect(yield* answerInteractive(host, request)).toMatchObject(retried("in_progress"))
       }
       expect(yield* answerInteractive(live.host, { continuation: live.token, answers: changed })).toMatchObject(
         retried("already_answered"),
       )
       expect((yield* answerHistory(live.host)).rounds).toMatchObject([{ state: "accepted", expires_at: null }])
 
-      for (const pid of [processId, deadPid]) {
-        const lost = yield* acceptedBy(pid)
+      // The live process inherited the PID of an owner that started at another time.
+      for (const [pid, started] of [
+        [processId, null],
+        [deadPid, null],
+        [livePid, "another start"],
+      ] as const) {
+        const lost = yield* acceptedBy(pid, started)
         yield* TestClock.adjust("1 second")
         const lostAt = yield* nowMicros
         expect(yield* answerInteractive(lost.host, { ...lost.request, answers: changed })).toMatchObject(

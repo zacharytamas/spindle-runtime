@@ -26,7 +26,7 @@ const conversation = { store: "0".repeat(32), digest: "registration-digest", age
 const question = { stopTool: "ask_caller", stopToolResponseProperty: "question\u0000key" }
 const ttl = Duration.seconds(10)
 const justBefore = Duration.subtract(ttl, Duration.micros(1n))
-const owner: Owner = { worker: "worker-1", pid: 101 }
+const owner: Owner = { worker: "worker-1", pid: 101, started: "start-1" }
 const answers = JSON.stringify([{ id: "target", answer: "plaintext answer 24" }])
 const initial = { id: "first", questionIds: ["target"] }
 const place = { session: "session-1", due: "b" } as const
@@ -149,12 +149,12 @@ describe("invocation rounds", () => {
       const { store } = yield* parked
       yield* TestClock.adjust(justBefore)
       expect(yield* store.accept("first", answers, owner)).toBe(true)
-      expect(yield* store.accept("first", answers, { worker: "worker-2", pid: 202 })).toBe(false)
+      expect(yield* store.accept("first", answers, { worker: "worker-2", pid: 202, started: null })).toBe(false)
       yield* TestClock.adjust("1 hour")
       expect(yield* store.get("first")).toMatchObject({ state: "accepted", owner })
       for (const other of [
-        { worker: "worker-2", pid: owner.pid },
-        { worker: owner.worker, pid: 202 },
+        { ...owner, worker: "worker-2" },
+        { ...owner, pid: 202 },
       ]) {
         expect(yield* Effect.flip(store.publish("first", { owner: other, response: "{}", ttl }))).toMatchObject(
           refusal("conflict"),
@@ -185,8 +185,8 @@ describe("invocation rounds", () => {
       expect(yield* store.accept("first", answers, owner)).toBe(true)
       yield* TestClock.adjust("1 second")
       for (const other of [
-        { worker: "worker-2", pid: owner.pid },
-        { worker: owner.worker, pid: 202 },
+        { ...owner, worker: "worker-2" },
+        { ...owner, pid: 202 },
       ]) {
         yield* store.markLost("first", other, ttl)
       }
@@ -336,7 +336,7 @@ describe("invocation rounds", () => {
       yield* Effect.gen(function* () {
         yield* store.get("first")
         expect(yield* store.accept("first", answers, owner)).toBe(true)
-        yield* store.markLost("first", { worker: "worker-2", pid: owner.pid }, ttl)
+        yield* store.markLost("first", { ...owner, worker: "worker-2" }, ttl)
         yield* store.publish("first", { owner, response: "{}", ttl, next: { id: "second", questionIds: ["compat"] } })
       }).pipe(
         Effect.provideService(CurrentTransformer, (statement) => {
@@ -367,7 +367,7 @@ describe("invocation rounds", () => {
         const first = yield* Layer.build(storeAt(file))
         const { store } = yield* Effect.provide(parked, first)
         const peer = yield* Effect.provide(rounds, yield* Layer.build(storeAt(file)))
-        const other = { worker: "worker-2", pid: 202 }
+        const other = { worker: "worker-2", pid: 202, started: null }
         const [won, peerWon] = yield* Effect.all(
           [store.accept("first", answers, owner), peer.accept("first", answers, other)],
           { concurrency: "unbounded" },

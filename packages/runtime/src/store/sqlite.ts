@@ -43,6 +43,7 @@ import modelCalls from "#runtime/store/migrations/0032_model_calls.ts"
 import skills from "#runtime/store/migrations/0033_skills.ts"
 import invocationRounds from "#runtime/store/migrations/0034_invocation_rounds.ts"
 import { sealRequests } from "#runtime/store/migrations/0035_sealed_requests.ts"
+import roundOwnerStarted from "#runtime/store/migrations/0036_round_owner_started.ts"
 import { makeModelCallStore, ModelCallStore } from "#runtime/store/ModelCallStore.ts"
 import { makeRunStore, RunStore } from "#runtime/store/RunStore.ts"
 import { bindProject, checkBinding, checkProject, keyed, processKey } from "#runtime/store/sealed.ts"
@@ -96,6 +97,7 @@ const migrate = Effect.suspend(() => {
       "0033_skills": skills,
       "0034_invocation_rounds": invocationRounds,
       "0035_sealed_requests": Effect.suspend(() => sealRequests(created)),
+      "0036_round_owner_started": roundOwnerStarted,
     }),
     // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
     // fails creating threads again.

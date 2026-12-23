@@ -10,10 +10,6 @@ The [subagent design](design/subagents.md#17-scope) records optional features ou
 
 The remaining items have no scheduled work.
 
-### Interactive invocations
-
-- **Reused worker PID.** [Answer recovery](../packages/runtime/src/invocation/answer.ts) checks a remote owner's PID. If another process inherits that number, the accepted round can stay `in_progress` without an expiry. Simulate reuse with an unrelated live process. Verify that recovery distinguishes it from the original worker, sets the loss expiry once and never resends the answers.
-
 ### Redaction
 
 - **M7-12. Bound whitespace held for a whole short value.** While a reply is only whitespace, or a short transferred value with whitespace around it, the [stream](../packages/runtime/src/execution/chunk-redactor.ts) holds all of it, because the finished text could be exactly that value. A provider that sends 8 MiB of spaces makes the stream hold 8 MiB. Decide how much whitespace to hold and what to release after it, then test the bound and a value that follows it.

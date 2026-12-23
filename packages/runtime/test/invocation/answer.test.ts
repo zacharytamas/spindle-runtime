@@ -4,7 +4,7 @@ import { Duration, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { gate, ok, project } from "#conformance/scenarios/harness.ts"
 import type { Setup } from "#conformance/scenarios/harness.ts"
-import { PlatformLive } from "#platform"
+import { PlatformLive, processId, processStarted } from "#platform"
 import { answerInteractive } from "#runtime/invocation/answer.ts"
 import { openSessionStore } from "#runtime/invocation/session-store.ts"
 import { calls, fnTool } from "#runtime/test/execution/upward-fixtures.ts"
@@ -117,11 +117,12 @@ describe("answer an interactive invocation", () => {
 
       const { roots, rounds, answers } = yield* answerHistory(host)
       const session = rounds[0]?.session
+      const owner_started = processStarted(processId)
       expect({ roots, rounds, answers }).toEqual({
         roots: [{ id: expect.any(String), session_id: null }],
         rounds: [
-          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number) },
-          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number) },
+          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number), owner_started },
+          { session, state: "published", response: expect.any(String), expires_at: expect.any(Number), owner_started },
         ],
         answers: [input.message, delivered, JSON.stringify({ answers: [confirm] })],
       })
