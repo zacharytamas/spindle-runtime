@@ -108,7 +108,16 @@ const printedMessage = (message: ProviderMessage): ProviderMessage =>
 export const requestText = ({ signal: _, ...request }: ProviderRequest) =>
   JSON.stringify({ ...request, messages: request.messages.map(printedMessage) }, null, 2)
 
-interface Output {
+export const escapeControls = (text: string) =>
+  text
+    .replaceAll(
+      // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
+      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
+      (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`,
+    )
+    .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
+
+export interface Output {
   secrets: Set<string>
   clean: (text: string) => string
   printMessage: typeof note

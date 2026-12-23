@@ -519,17 +519,17 @@ const acknowledgeWait = ({ sql }: Database) =>
   )
 
 // Ownership decision 5 and review R1: the threads awaiting a human in the subtrees of roots, roots included, with the
-// relationship, session, due side, and message position a prompt shows (review R10). held keeps only those under a root
+// relationship, session, due side, and message revision a prompt shows (review R10). held keeps only those under a root
 // whose subtree runs nothing and holds no start obligation, so a human's answer is the only work left there.
 const parkedHumans = ({ sql }: Database) =>
   Effect.fn("SubagentStore.parkedHumans")(
     (roots: readonly string[], held: boolean) =>
       Effect.map(
-        sql<{ id: string; relationship: Text | null; due: "a" | "b"; session: string; position: number }>`
+        sql<{ id: string; relationship: Text | null; due: "a" | "b"; session: string; revision: number }>`
           WITH RECURSIVE tree(root, id) AS (SELECT id, id FROM threads WHERE ${sql.in("id", [...roots])}
             UNION SELECT tree.root, t.id FROM threads t JOIN tree ON t.parent_id = tree.id)
           SELECT t.id, ${sql.literal(textColumn("s.relationship", "relationship"))}, t.session_due AS due,
-            t.session_id AS session, (SELECT coalesce(max(seq), 0) FROM messages WHERE thread_id = t.id) AS position
+            t.session_id AS session, t.revision
           FROM tree JOIN threads t ON t.id = tree.id LEFT JOIN subagents s ON s.reference = t.id
           WHERE t.terminated_at IS NULL AND t.session_id IS NOT NULL AND t.session_due IS NOT NULL
             AND t.run_state <> 'running' AND (${held ? 0 : 1} OR NOT EXISTS (SELECT 1 FROM tree o
@@ -539,6 +539,22 @@ const parkedHumans = ({ sql }: Database) =>
         // A thread under two roots is one ask.
         (rows) => [...new Map(rows.map((row) => [row.id, { ...row, relationship: text(row.relationship) }])).values()],
       ).pipe(sql.withTransaction, Effect.provideService(BeginTransaction, "BEGIN")),
+    unyielding,
+  )
+
+// The newest message of the side opposite the human, with the revision of the thread it was read at. Every insert, edit
+// and deletion of a message raises the revision, so an answer checked against it answers this text.
+const askedOf = ({ sql }: Database) =>
+  Effect.fn("SubagentStore.askedOf")(
+    (threadId: string, due: "a" | "b") =>
+      Effect.map(
+        sql<{ revision: number; content: Text | null }>`
+          SELECT t.revision, ${sql.literal(textColumn("m.content", "content"))} FROM threads t
+          LEFT JOIN messages m ON m.thread_id = t.id AND m.seq = (SELECT max(seq) FROM messages WHERE thread_id = t.id
+            AND role = ${due === "b" ? "assistant" : "user"} AND silent = 0 AND depth = 0)
+          WHERE t.id = ${threadId}`,
+        ([row]) => row && { revision: row.revision, content: text(row.content) },
+      ),
     unyielding,
   )
 
@@ -559,6 +575,7 @@ export const makeSubagentStore = (db: Database) => {
     waitSnapshot: waitSnapshot(db),
     acknowledgeWait: acknowledgeWait(db),
     parkedHumans: parkedHumans(db),
+    askedOf: askedOf(db),
     setStatusText: setStatusText(db),
     list: Effect.fn("SubagentStore.list")(list, unyielding),
     get: Effect.fn("SubagentStore.get")(get, unyielding),

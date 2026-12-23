@@ -3,8 +3,9 @@ import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Que
 import { Interrupts, openChatTerminal } from "#platform"
 import { CommandFailed, fail, note } from "#runtime/cli/flags.ts"
 import { chatAsks, humanAnswers } from "#runtime/cli/human-answer.ts"
-import type { Parked } from "#runtime/cli/human-answer.ts"
+import type { Parked, Printer } from "#runtime/cli/human-answer.ts"
 import {
+  escapeControls,
   firstStop,
   holdNote,
   isModelMessage,
@@ -36,15 +37,6 @@ import { describeCause } from "#runtime/untrusted.ts"
 
 const shellWord = (word: string) =>
   /^[a-zA-Z0-9_./:@%+=,-]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
-
-const escapeControls = (text: string) =>
-  text
-    .replaceAll(
-      // oxlint-disable-next-line no-control-regex -- keep model and tool text from driving the terminal
-      /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu,
-      (c) => `\\x${(c.codePointAt(0) ?? 0).toString(16).padStart(2, "0")}`,
-    )
-    .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
 
 // A reply prints its content and its tool calls. Any other message prints as one line from elsewhere.
 const formatLines = (raw: Message, chat: Printing, reply: boolean) => {
@@ -561,7 +553,7 @@ const converse = (chat: Conversation, events: Queue.Queue<Event>, own: Set<numbe
     // Fix round 1, item 8: the poll scans the tree once its observer is ready, so owed work starts before any input.
     supervisor.control(chat.id)
     // Ownership decision 5 and review R1: this loop starts a child's human ask only during a turn, and prompt ends it.
-    const asks = yield* chatAsks(terminal, chat.identify, offer, { observe }, human)
+    const asks = yield* chatAsks(terminal, chat, offer, { observe }, human)
     const loop: ChatLoop = {
       chat,
       events,
@@ -613,7 +605,7 @@ const creationInterrupts = (supervisor: ThreadSupervisor["Service"], interrupts:
 // Recheck blocker 4: serve gets the terminal while the creation owns it, so a child's output prints then, as run does.
 const chatting = <A, E, R, E2, R2>(
   filename: string,
-  identify: typeof note,
+  printer: Printer,
   open: Effect.Effect<A, E, R>,
   serve: (terminal: Terminal | undefined) => void,
   talk: (thread: A, controls: Controls) => Effect.Effect<Ending, E2, R2>,
@@ -624,7 +616,7 @@ const chatting = <A, E, R, E2, R2>(
     const ended = yield* Deferred.make<undefined>()
     const human = yield* humanAnswers(
       filename,
-      identify,
+      printer,
       terminal,
       Effect.andThen(Deferred.succeed(ended, undefined), Effect.never),
     )
@@ -695,7 +687,7 @@ export const chat = (args: ChatArgs) =>
               const own = new Set<number>()
               const conversation = yield* Effect.exit(
                 restore(
-                  chatting(filename, identify, open, serve, (thread, controls) =>
+                  chatting(filename, { identify, clean }, open, serve, (thread, controls) =>
                     converse(
                       { ...args, ...thread, role, identify, clean, known, printed, serveTurns },
                       events,

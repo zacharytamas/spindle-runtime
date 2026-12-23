@@ -229,6 +229,122 @@ scenario("a stale typed answer refreshes the same child's prompt after a remote 
   }),
 )
 
+for (const [agent, side] of [
+  ["approver", "b"],
+  ["signer", "a"],
+] as const) {
+  scenario(`the prompt shows the question a human on side ${side} answers, and refuses an answer to edited text`, () =>
+    Effect.gen(function* () {
+      const s = yield* setup([agent], { [agent]: [{ text: "Approve?" }, finish("confirmed")] })
+      const run = yield* terminalRun(s.gate, s.args(s.db))
+      const id = yield* shown(run, promptFor(agent))
+      if (side === "a") {
+        // The human speaks first on side A, so the first question is the parent's opening message.
+        expect(output(run)).toContain('question: {"topic":"question"}')
+        yield* run.type("begin\n")
+      }
+      yield* shown(run, /question: Approve\?\s+(?:spindle: )?child [^\n]+ awaits a human:/u)
+      const role = side === "b" ? "assistant" : "user"
+      yield* query(
+        s.db,
+        "UPDATE messages SET content='Delete \u001B[2J all?' WHERE thread_id=? AND role=? RETURNING id",
+        [id, role],
+      )
+      yield* run.type("yes\n")
+      yield* shown(run, /question: Delete \\x1b\[2J all\?/u)
+      expect((yield* answers(s.db, id)).map((row) => row.content)).not.toContain("yes")
+      yield* run.type("no\n")
+      expect(yield* run.exit, output(run)).toBe(0)
+      expect((yield* answers(s.db, id)).map((row) => row.content)).toContain("no")
+    }),
+  )
+}
+
+scenario("the prompt still asks when the child's stored secrets cannot be read", () =>
+  Effect.gen(function* () {
+    const s = yield* setup(["approver"], { approver: [{ text: "First?" }, finish("confirmed")] })
+    const run = yield* terminalRun(s.gate, s.args(s.db))
+    const id = yield* shown(run, promptFor("approver"))
+    const [root] = yield* query(s.db, "SELECT id, classified FROM threads WHERE parent_id IS NULL")
+    yield* query(s.db, "UPDATE threads SET classified='unreadable' WHERE id=? RETURNING id", [root?.id])
+    yield* query(s.db, "UPDATE messages SET content='Edited?' WHERE thread_id=? AND role='assistant' RETURNING id", [
+      id,
+    ])
+    yield* run.type("stale\n")
+    yield* shown(run, /the question cannot be shown: [^\n]+\s+(?:spindle: )?child [^\n]+ awaits a human:/u)
+    expect(output(run)).not.toContain("Edited?")
+    yield* query(s.db, "UPDATE threads SET classified=? WHERE id=? RETURNING id", [root?.classified, root?.id])
+    yield* run.type("current\n")
+    expect(yield* run.exit, output(run)).toBe(0)
+    expect((yield* answers(s.db, id)).map((row) => row.content)).toContain("current")
+  }),
+)
+
+scenario("the prompt redacts a question with a secret that only the child holds", () =>
+  Effect.gen(function* () {
+    const s = yield* setup(["asker"], {
+      asker: [{ toolCalls: [{ name: "keep", arguments: {} }] }, { text: "Approve?" }],
+    })
+    const root = yield* project(s, {
+      "prompts/asker.ts": `import { z } from "zod"
+export default {name:"asker",model:"asker",toolDescription:"Asks",prompt:"Ask.",tools:["keep"],requiredSchema:z.object({topic:z.string()})}`,
+      "tools/keep.ts": `import { z } from "zod"
+export default {description:"Keeps a secret",args:z.object({}),execute:async state=>{
+  await state.setEnv("CHILD_ONLY","child-only-value",{type:"secret"});return {status:"success",result:"kept"}}}`,
+    })
+    const flags = ["--dir", root, "--db", s.db, "--script", s.script]
+    const first = yield* spindleWith(s.gate, ["run", "lead", "-m", "go", ...flags])
+    expect(yield* first.exit, output(first)).toBe(0)
+    yield* query(s.db, "UPDATE messages SET content='Use child-only-value?' WHERE content='Approve?' RETURNING id")
+    const [lead] = yield* query(s.db, "SELECT id FROM threads WHERE parent_id IS NULL")
+    const again = yield* terminalRun(s.gate, ["send", String(lead?.id), "-m", "more", ...flags])
+    yield* shown(again, promptFor("asker"), "next command")
+    expect(output(again)).toContain("question: Use [redacted]?")
+    expect(output(again)).not.toContain("child-only-value")
+    yield* again.type("\u0004")
+    yield* again.exit
+  }),
+)
+
+scenario("the prompt masks a secret that only the command still knows before it escapes control characters", () =>
+  Effect.gen(function* () {
+    const s = yield* setup(["asker"], {
+      asker: [{ toolCalls: [{ name: "keep", arguments: {} }] }, { text: "Approve?" }],
+    })
+    const root = yield* project(s, {
+      "prompts/asker.ts": `import { z } from "zod"
+export default {name:"asker",model:"asker",toolDescription:"Asks",prompt:"Ask.",tools:["keep"],requiredSchema:z.object({topic:z.string()})}`,
+      // The child's record holds the second value, and this process printed under the first.
+      "tools/keep.ts": `import { z } from "zod"
+export default {description:"Keeps a secret",args:z.object({}),execute:async state=>{
+  await state.setEnv("CHILD_ONLY","first\\u0007value",{type:"secret"})
+  await state.setEnv("CHILD_ONLY","second-value",{type:"secret"});return {status:"success",result:"kept"}}}`,
+    })
+    const run = yield* terminalRun(s.gate, [
+      "run",
+      "lead",
+      "-m",
+      "go",
+      "--dir",
+      root,
+      "--db",
+      s.db,
+      "--script",
+      s.script,
+    ])
+    const id = yield* shown(run, promptFor("asker"), "no early exit")
+    yield* query(s.db, "UPDATE messages SET content=? WHERE thread_id=? AND content='Approve?' RETURNING id", [
+      "Use first\u0007value?",
+      id,
+    ])
+    yield* run.type("stale\n")
+    yield* shown(run, /question: Use [^\n]+/u, "no early exit")
+    expect(output(run)).toContain("question: Use [redacted]?")
+    yield* run.type("\u0004")
+    yield* run.exit
+  }),
+)
+
 scenario("chat serves child output and returns stdin to the root after its blocking human prompt", () =>
   Effect.gen(function* () {
     const s = yield* setup(["clerk"])
@@ -634,7 +750,9 @@ scenario("chat prints a creation hook child's question before its prompt", () =>
       view: "terminal",
     })
     yield* shown(session, promptFor("clerk"))
-    expect(output(session)).toMatch(/(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/u)
+    expect(output(session)).toMatch(
+      /(?:^|\n)\[plan\] Approve\?\n(?:spindle: )?question: Approve\?\n(?:spindle: )?child \S+ \(clerk\) awaits a human:/u,
+    )
     yield* session.type("\u0004")
     expect(yield* session.exit, output(session)).toBe(0)
   }),

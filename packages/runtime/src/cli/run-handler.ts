@@ -184,7 +184,7 @@ export const deliver = (args: DeliveryArgs, target: Target) =>
         Effect.gen(function* () {
           // Ownership decision 5 and review R1: the human ask runs from before the thread exists, because a creation
           // hook can wait on a child that awaits a human.
-          const human = yield* humanAnswers(filename, output.identify, yield* openChatTerminal)
+          const human = yield* humanAnswers(filename, output, yield* openChatTerminal)
           const address = (threadId: string) => {
             addressed = threadId
           }
