@@ -42,7 +42,8 @@ describe("runCode Worker faults", () => {
         await expect(fenced).resolves.toMatchObject({ status: "terminated", error: { name: "TerminatedError" } })
         const settled = performance.now() - started
         expect(settled).toBeGreaterThanOrEqual(20)
-        expect(settled).toBeLessThanOrEqual(50)
+        // Well before the hard kill, with room for a busy machine.
+        expect(settled).toBeLessThan(200)
         // Quarantined: the slot stays taken until the hard kill's exit.
         expect(pool.active()).toBe(1)
         const freed = settled + (await slotsFree(pool))

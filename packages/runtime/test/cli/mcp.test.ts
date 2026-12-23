@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { PlatformLive, processAlive } from "#platform"
 import { shell, spindleWith } from "#runtime/test/cli/chat-process.ts"
 import { mcpClient } from "#runtime/test/cli/mcp-client.ts"
-import { linesOf, spindle, until } from "#runtime/test/cli/processes.ts"
+import { linesOf, pidIn, spindle, until } from "#runtime/test/cli/processes.ts"
 import { project } from "#runtime/test/registry/typegen-fixture.ts"
 
 const fixture = Effect.gen(function* () {
@@ -181,7 +181,7 @@ describe("spindle mcp", () => {
     "preserves ping and cancellation alongside invalid batch members",
     () =>
       Effect.gen(function* () {
-        const { child, readFrame, at, fs, send, call, response } = yield* batchSession
+        const { child, readFrame, at, send, call, response } = yield* batchSession
         yield* send("notifications/initialized", {})
         const invalid = { jsonrpc: "2.0", id: null, error: { code: -32_600, message: "Invalid Request" } }
         yield* child.type(`${JSON.stringify([1, ping])}\n`)
@@ -191,8 +191,7 @@ describe("spindle mcp", () => {
         yield* child.type("[1,2,3]\n")
         expect(yield* readFrame(2)).toStrictEqual([invalid, invalid, invalid])
         yield* call(7, "ask", { message: "block" })
-        yield* until("blocked worker", fs.exists(at("blocked")))
-        const pid = Number(yield* fs.readFileString(at("blocked")))
+        const pid = yield* pidIn("blocked worker", at("blocked"))
         const cancel = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } }
         yield* child.type(`${JSON.stringify([null, cancel, { method: 42 }])}\n`)
         expect(yield* readFrame(3)).toStrictEqual([invalid, invalid])
@@ -345,8 +344,7 @@ completion = "reply"`,
         const { initialize, call, send } = mcpClient(child)
         yield* initialize
         yield* call(2, "ask", { message: "block" })
-        yield* until("blocked worker", fs.exists(at("blocked")))
-        const pid = Number(yield* fs.readFileString(at("blocked")))
+        const pid = yield* pidIn("blocked worker", at("blocked"))
         yield* send("ping", {}, 3)
         yield* child.exit
         expect(yield* fs.readFileString(at("mcp-exit"))).toBe("0\n")
@@ -361,10 +359,9 @@ completion = "reply"`,
       `reaps a synchronously blocked worker on ${stop}`,
       () =>
         Effect.gen(function* () {
-          const { at, fs, child, send, response, call } = yield* session(stop === "deadline" ? "5" : "30")
+          const { at, child, send, response, call } = yield* session(stop === "deadline" ? "5" : "30")
           yield* call(2, "ask", { message: "block" })
-          yield* until("blocked worker", fs.exists(at("blocked")))
-          const pid = Number(yield* fs.readFileString(at("blocked")))
+          const pid = yield* pidIn("blocked worker", at("blocked"))
           if (stop === "cancel") {
             yield* call(3, "ask", { message: "parallel" })
             expect((yield* response(3)).result.content[0].text).toBe("brief:parallel")

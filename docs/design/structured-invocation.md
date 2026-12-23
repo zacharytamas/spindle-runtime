@@ -152,6 +152,8 @@ return { status: "success", result: JSON.stringify({ turn }) }
 
 The extracted object must have a nonempty array of questions with unique IDs. Each `id` and `prompt` must be a nonblank string. The `progress` string and partial `result` object are optional. Spindle adds `status: "needs_input"` and a fresh opaque `continuation` when the root stops on the question tool. An ordinary reply or a waiting child cannot produce a successful question.
 
+Calling the question tool ends the turn even when the tool fails, because the specification stops the side when the tool is called. If the tool returns no valid question, for example because its own `stopSession` call rejected, the caller receives `no_result`.
+
 Send the continuation and exactly one nonblank answer per ID to `spindle_answer`. The agent receives a single user message in question order, such as `{"answers":[{"id":"target","answer":"24"}]}`. The continuation stays out of the message. Use `includeChat: true` to see the conversation and `includePastTools: true` if the prompt needs earlier tool results. Use `state.setValue` for durable work. `state.context` ends with the execution.
 
 Any turn can finish with `await state.stopSession({ result: JSON.stringify({ target: "24" }) })`. Spindle returns `{"status":"completed","result":{"target":"24"}}`. A final result must be a JSON object. Answer requests and complete response objects must fit in 1 MiB. Each call has its own deadline and the agent's session limits still apply. See [workspace binding, retries and retention](workspace-settings.md#interactive-conversations).

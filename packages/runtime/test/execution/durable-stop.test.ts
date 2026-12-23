@@ -319,15 +319,18 @@ const stoppedSend = (local: ThreadSupervisor["Service"], root: string, named: Re
 describe("quality review, what a stop keeps", () => {
   // Finding 6: a supervisor built with no registry runs a send whose call supplies one, so its poll takes nothing over.
   // The first Ctrl-C stops the send's run. Once that run settles, nothing in the supervisor reaches it, so the secret
-  // set it ran with can be collected.
+  // set it ran with can be collected. Bun can hold a finished call's temporary reference through one collection, so the
+  // test collects a few times while the supervisor is still live. A reference the supervisor keeps outlasts them all.
   it.effect("finding 6 a supervisor with no registry keeps no reference to a stopped run once it settles", () => {
     const named = gates()
     return Effect.gen(function* () {
       const local = yield* ThreadSupervisor
       const { id: root } = yield* ThreadStore.use((threads) => threads.createThread({ agentId: "assistant" }))
       const { stopped, secrets } = yield* stoppedSend(local, root, named)
-      yield* Effect.promise(() => sleep(0))
-      collectGarbage()
+      for (let pass = 0; pass < 10 && secrets.deref() !== undefined; pass += 1) {
+        yield* Effect.promise(() => sleep(20))
+        collectGarbage()
+      }
       expect({ stopped, held: yield* held(root), collected: secrets.deref() === undefined }).toStrictEqual({
         stopped: true,
         held: 1,

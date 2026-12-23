@@ -162,6 +162,24 @@ export const until = <E, R>(what: string, check: Effect.Effect<boolean, E, R>) =
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
   })
 
+// The pid that a process writes to file. The file exists before it has any content.
+export const pidIn = (what: string, file: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    let text = ""
+    yield* until(
+      what,
+      Effect.map(
+        Effect.orElseSucceed(fs.readFileString(file), () => ""),
+        (read) => {
+          text = read
+          return text !== ""
+        },
+      ),
+    )
+    return Number(text)
+  })
+
 // The complete lines printed so far. A prompt that waits for input is not one of them.
 export const linesOf = (text: string) => text.split("\n").slice(0, -1)
 

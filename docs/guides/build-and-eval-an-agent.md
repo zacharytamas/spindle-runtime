@@ -231,7 +231,7 @@ export default definePrompt({
 })
 ```
 
-Update `agents/agents/refund_triage.ts`. Setting `stopTool` to `record_decision` ends side A's turn once that tool succeeds, and `stopToolResponseProperty` selects `customerReply` as the customer-facing text. See [Sides and turns](../design/sides-and-turns.md) for other turn-ending options.
+Update `agents/agents/refund_triage.ts`. Setting `stopTool` to `record_decision` ends side A's turn when the model calls that tool, even if the tool fails, and `stopToolResponseProperty` selects `customerReply` as the customer-facing text. See [Sides and turns](../design/sides-and-turns.md) for other turn-ending options.
 
 ```ts
 import { defineAgent } from "@standardagents/spec"
