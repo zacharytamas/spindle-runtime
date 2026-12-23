@@ -1,5 +1,15 @@
 # standardagent-code-reviewer
 
+## 0.2.1
+
+### Patch Changes
+
+- f9a58c7: Say which files the reviewer is reading while a review runs, without revealing what it has found.
+- Updated dependencies [356443f]
+- Updated dependencies [f9a58c7]
+- Updated dependencies [f9a58c7]
+  - spindle-runtime@0.4.0
+
 ## 0.2.0
 
 ### Minor Changes
