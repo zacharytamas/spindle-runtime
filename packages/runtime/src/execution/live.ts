@@ -17,6 +17,9 @@ export type LiveFrame =
       readonly message: Message
       readonly channel: Channel
       readonly chunk: string
+      // Whether the chunk continues a value whose start left in an earlier chunk, before it was classified. A connection
+      // that has not sent that start yet must not send it.
+      readonly joins?: boolean
       // Owed B6: the screen of the run's current classification, which screens the chunk again when an opening
       // connection's buffer releases it. M7-3b fix round 1, finding 3: the whole screen, short transfers included.
       readonly screen: Screen
@@ -100,8 +103,12 @@ export const openDraft = Effect.fnUntraced(function* (record: Message, live: Rea
   const screen = screenFor(threadId, live, yield* Effect.context<ScreenServices>())
   const redactors = { message_chunk: onlineRedactor(screen), reasoning_chunk: onlineRedactor(screen) }
   let ended = false
-  const send = (channel: Channel, chunk: string) =>
-    chunk === "" ? Effect.void : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, screen })
+  const send = (channel: Channel, chunk: string) => {
+    const joins = redactors[channel].joins()
+    return chunk === "" && !joins
+      ? Effect.void
+      : frames.publish(threadId, { kind: "chunk", message: record, channel, chunk, joins, screen })
+  }
   const flush = Effect.forEach(
     channels,
     (channel) => Effect.flatMap(redactors[channel].flush, (out) => send(channel, out)),

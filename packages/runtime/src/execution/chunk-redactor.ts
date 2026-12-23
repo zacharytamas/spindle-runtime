@@ -9,11 +9,10 @@ import {
   secretPatterns,
   shortRules,
   shortState,
-  transferOf,
 } from "#runtime/execution/redact.ts"
-import type { ShortRules } from "#runtime/execution/redact.ts"
+import type { Range, ShortRules, ShortState } from "#runtime/execution/redact.ts"
 import { classificationEpoch } from "#runtime/store/sealed.ts"
-import { someIndex } from "#runtime/untrusted.ts"
+import { everyIndex, someIndex } from "#runtime/untrusted.ts"
 
 // Client API design note rule 37 (B2): the effective classification of a run's live text has a version, the process
 // epoch and the size of the run's live set. The live set also grows through backing sets, so its size is read, never a
@@ -28,7 +27,7 @@ export const effectiveSet = (threadId: string, live: ReadonlySet<string>) =>
 export interface Rules {
   readonly patterns: readonly string[]
   readonly short: ShortRules | undefined
-  // M7 cleanup fix round 1, finding 3: how many units of released text a stream keeps for later rules to read again.
+  // How many units of the text that left a stream keeps, for later rules to read again.
   readonly context: number
 }
 
@@ -40,27 +39,20 @@ export interface Screen {
 
 export type ScreenServices = Effect.Services<ReturnType<typeof currentSecrets>>
 
-// The code point before a name, two units, and what can stand between the name and its value when each run of
-// whitespace is one unit: a quote, whitespace, a separator, whitespace and a quote.
-const ASSIGNMENT = 7
+// Enough released text for a credential or a name that is classified only after its start left, such as a PEM key.
+const RETAINED = 4096
 
-// Enough released text for the longest name the set transfers, whatever its value's length, so the assignment of a long
-// value that later turns short still anchors that value.
-const contextOf = (set: ReadonlySet<string>) => {
-  let longest = 0
-  for (const member of set) {
-    longest = Math.max(longest, transferOf(member)?.[0].length ?? 0)
-  }
-  return longest + ASSIGNMENT
+// Every match of the current rules fits too, however long, with the punctuation between a name and its value.
+const contextOf = (patterns: readonly string[], short: ShortRules | undefined) =>
+  Math.max(RETAINED, patterns[0]?.length ?? 0, (short?.names[0]?.length ?? 0) + RETAINED)
+
+export const rulesFor = (set: ReadonlySet<string>): Rules => {
+  const patterns = secretPatterns(set)
+  const short = shortRules(set)
+  return { patterns, short, context: contextOf(patterns, short) }
 }
 
-export const rulesFor = (set: ReadonlySet<string>): Rules => ({
-  patterns: secretPatterns(set),
-  short: shortRules(set),
-  context: contextOf(set),
-})
-
-// Short rules with the same names and spellings as before. A stream keeps its scan across a version that changed neither.
+// Short rules with the same names and spellings as before.
 const sameShort = (before: ShortRules | undefined, after: ShortRules | undefined) => {
   if (before === undefined || after === undefined || before.anchors.size !== after.anchors.size) {
     return before === after
@@ -74,13 +66,19 @@ const sameShort = (before: ShortRules | undefined, after: ShortRules | undefined
   return true
 }
 
+// A stream keeps its scan across a version that changed no rule.
+const sameRules = (before: Rules, after: Rules) =>
+  before.patterns.length === after.patterns.length &&
+  everyIndex(before.patterns, (pattern, at) => after.patterns[at] === pattern) &&
+  sameShort(before.short, after.short)
+
 export const screenFor = (
   threadId: string,
   live: ReadonlySet<string>,
   context: Context.Context<ScreenServices>,
 ): Screen => {
   let screened: string | undefined
-  let current: Rules = { patterns: [], short: undefined, context: 0 }
+  let current = rulesFor(new Set())
   const reload = Effect.provideContext(effectiveSet(threadId, live), context)
   const rules = Effect.gen(function* () {
     let now = versionOf(live)
@@ -89,7 +87,7 @@ export const screenFor = (
       const after = versionOf(live)
       if (after === now) {
         const next = rulesFor(set)
-        current = sameShort(current.short, next.short) ? { ...next, short: current.short } : next
+        current = sameRules(current, next) ? current : next
         screened = now
       }
       now = after
@@ -153,123 +151,152 @@ const mayBeWhole = (rules: ShortRules, text: string, { lead, span, core }: Bound
   )
 }
 
-// Both parts are original input. The tail in rest could still grow into a longer match.
+// The input that has not left, after its first gone units, which left under earlier rules and are read again. When
+// marked, what left ended with a marker, so a match that reaches back into it needs no marker of its own. text is
+// clear of long matches, rest could still grow into one, and masks are ranges of rest.
 interface View {
   readonly rules: Rules
   text: string
   rest: string
-  covered: number
+  gone: number
+  readonly marked: boolean
+  // Whether a match reached from the gone units into what leaves.
+  crossed: boolean
+  masks: readonly Range[]
   readonly bounds: Bounds
 }
 
-const viewOf = (rules: Rules, input: string, covered = 0): View => ({
+const viewOf = (rules: Rules, input: string, gone = 0, marked = false, masks: readonly Range[] = []): View => ({
   rules,
   text: "",
   rest: input,
-  covered,
+  gone,
+  marked,
+  crossed: false,
+  masks,
   bounds: { lead: -1, end: 0, span: "", core: undefined },
 })
 
-// A long match ends the preceding span. Finish its short scan and emit the entire marker before starting
-// another span, so neither the marker nor any part of it ever enters either matcher.
-const extend = (view: View, final: boolean, finish: (text: string) => string) => {
-  let out = ""
-  const { plain, rest, covered } = scanLong(view.rules.patterns, view.rest, final, view.covered, (span) => {
-    out += finish(view.text + span) + REDACTED
-    view.text = ""
-  })
-  view.text += plain
-  view.rest = rest
-  view.covered = covered
-  return { out, added: plain }
+const pass = (view: View, units: number) => {
+  view.gone = Math.max(0, view.gone - units)
 }
 
-// M7 cleanup fix round 1, finding 3: the end of what the short stage released, and the code point before it.
-interface Memory {
-  text: string
-  before: number | undefined
+type Finish = (view: View, text: string) => string
+
+// A long match ends the preceding span. Finish its short scan and emit the entire marker before starting another span,
+// so neither the marker nor any part of it ever enters either matcher. A range whose marker has left, or that ends
+// inside the text that has left, emits none.
+const extend = (view: View, final: boolean, finish: Finish) => {
+  const { rest, masks } = view
+  const { ranges, stop } = scanLong(view.rules.patterns, rest, final, masks)
+  let out = ""
+  let from = 0
+  let carried: Range | undefined
+  for (const { start, end, shown } of ranges) {
+    const span = view.text + rest.slice(from, start)
+    out += finish(view, span)
+    view.text = ""
+    pass(view, span.length)
+    const passes = end - start > view.gone
+    // A marker that left does not hide the text before it, where this match can start.
+    const crosses = passes && view.gone > 0
+    view.crossed ||= crosses
+    out += passes && !shown && !(crosses && view.marked) ? REDACTED : ""
+    from = Math.min(end, stop)
+    pass(view, from - start)
+    carried = end > stop ? { start: 0, end: end - stop, shown: shown || passes } : undefined
+  }
+  const added = rest.slice(from, stop)
+  view.text += added
+  view.rest = rest.slice(stop)
+  view.masks = [
+    ...(carried ? [carried] : []),
+    ...masks.flatMap((mask) =>
+      mask.start < stop ? [] : [{ ...mask, start: mask.start - stop, end: mask.end - stop }],
+    ),
+  ]
+  return { out, added }
 }
 
 const BMP = 0xff_ff
-const PRINTABLE_ASCII = { first: 0x21, last: 0x7e }
 
-// SPACE's test of one unit, which skips the regex for printable ASCII, never whitespace.
-const isSpace = (text: string, at: number) => {
-  const code = text.codePointAt(at) ?? 0
-  return !(code >= PRINTABLE_ASCII.first && code <= PRINTABLE_ASCII.last) && SPACE.test(text[at] ?? "")
-}
-
-// Keeps at most limit units of the released text's end, each run of whitespace as its first unit, since the text
-// between a name and its value reads every unit of a run alike. So a long run is read once and never again.
-const remember = (memory: Memory, released: string, limit: number) => {
-  let from = released.length
-  let runs = false
-  for (let units = 0; from > 0 && units < limit; units += 1) {
-    from -= 1
-    while (from > 0 && isSpace(released, from) && isSpace(released, from - 1)) {
-      from -= 1
-      runs = true
-    }
-  }
-  if (from > 0 && (released.codePointAt(from - 1) ?? 0) > BMP) {
-    from -= 1
-  }
-  // A run can also span the kept text and the released text.
-  const kept = from === 0 ? memory.text + released : released.slice(from)
-  const joined = runs || from === 0 ? kept.replaceAll(/(?<unit>\s)\s+/gu, "$<unit>") : kept
-  let cut = Math.max(0, joined.length - limit)
-  if (cut > 0 && (joined.codePointAt(cut - 1) ?? 0) > BMP) {
-    cut += 1
-  }
-  if (cut > 0) {
-    memory.before = pointBefore(joined, cut)
-  } else if (from > 0) {
-    memory.before = pointBefore(released, from)
-  }
-  memory.text = joined.slice(cut)
-}
-
-// Rule 19's stage of a stream, which reads the view's text from where it last released. While only whitespace has left and the
-// text so far could still be one whole short value, it is all held. After that the scan releases all but its lookahead
-// and carries its state across releases, so the stream ends as redactShort ends the whole text. Returns what leaves and
-// how many units of the view's text it covers. M7 cleanup fix round 1, findings 2 and 3: a whole value stays possible
-// until non-whitespace leaves, and short rules that change start the scan again at the kept end of what left, under the new
-// rules, and return only what has not left. So a name that left under rules without it still anchors its value.
-const shortStage = () => {
-  const state = shortState()
-  const memory: Memory = { text: "", before: undefined }
+// The end of the original text that has left, at least the rules' context once read. What was cut before it passed both
+// stages as the stream's text does, so state and masks are what it leaves them, such as a name whose value is still to
+// come. It is cut when it reaches twice the context, so keeping it costs each unit a constant.
+const makeTail = () => {
+  let text = ""
+  let state = shortState()
+  let masks: readonly Range[] = []
+  // Whether only whitespace was cut, so the whole text can still trim to one value.
   let whole = true
-  let basis: ShortRules | undefined
-  // The end of memory that the scan has not passed under basis.
-  let held = ""
-  const scan = (short: ShortRules | undefined, text: string, final: boolean) => {
-    if (short !== basis) {
-      basis = short
-      held = short === undefined ? "" : memory.text
-      state.prev = memory.before
-      state.zone = undefined
-    }
-    if (short === undefined) {
-      return { out: text, used: text.length }
-    }
-    const skip = held.length
-    const next = scanShort(short, state, held + text, final, skip)
-    const passed = skip + text.length - next.rest.length
-    held = held.slice(passed)
-    return { out: next.out, used: Math.max(0, passed - skip) }
+  const reset: Finish = () => {
+    state = shortState()
+    return ""
   }
-  const finish = (rules: Rules, text: string) => {
-    const { out } = scan(rules.short, text, true)
-    whole = false
-    held = ""
-    memory.text = ""
-    memory.before = undefined
-    state.prev = undefined
-    state.zone = undefined
+  const cut = (rules: Rules) => {
+    const end = text.length - rules.context
+    if (end <= 0) {
+      return
+    }
+    const from = (text.codePointAt(end - 1) ?? 0) > BMP ? end - 1 : end
+    const view = viewOf(rules, text.slice(0, from), 0, false, masks)
+    extend(view, false, reset)
+    // Text that a stage has not decided stays.
+    let held = ""
+    if (rules.short === undefined) {
+      state = { prev: pointBefore(view.text, view.text.length) ?? state.prev, zone: undefined }
+    } else {
+      held = scanShort(rules.short, state, view.text, false).rest
+    }
+    masks = view.masks.map((mask) => ({ ...mask, start: mask.start + held.length, end: mask.end + held.length }))
+    const kept = held + view.rest + text.slice(from)
+    whole &&= !NON_SPACE.test(text.slice(0, text.length - kept.length))
+    text = kept
+  }
+  return {
+    add: (left: string, rules: Rules) => {
+      text += left
+      if (text.length > 2 * rules.context) {
+        cut(rules)
+      }
+    },
+    read: (rules: Rules) => {
+      cut(rules)
+      return { text, state: { ...state }, masks, whole }
+    },
+  }
+}
+
+// Rule 19's stage of a stream, which reads the view's text from where it last released. While only whitespace has left
+// and the text so far could still be one whole short value, it is all held. After that the scan releases all but its
+// lookahead and carries its state across releases, so the stream ends as redactShort ends the whole text. Returns what
+// leaves and how many units of the view's text it covers. The first gone units have left, so they are read and never
+// returned.
+const shortStage = () => {
+  let state = shortState()
+  let whole = true
+  // Starts again at the kept end of the text that left, from the state the text before it leaves.
+  const replay = (before: ShortState, all: boolean) => {
+    state = before
+    whole = all
+  }
+  const scan = (view: View, text: string, final: boolean) => {
+    const { rules, gone, marked } = view
+    const { short } = rules
+    const skip = Math.min(gone, text.length)
+    if (short === undefined) {
+      return { out: text.slice(skip), used: text.length }
+    }
+    const { out, rest, crossed } = scanShort(short, state, text, final, skip, marked)
+    view.crossed ||= crossed
+    return { out, used: text.length - rest.length }
+  }
+  const finish: Finish = (view, text) => {
+    const { out } = scan(view, text, true)
+    replay(shortState(), false)
     return out
   }
-  const release = (rules: Rules, view: View, added: string, final: boolean) => {
-    const { short } = rules
+  const release = ({ short }: Rules, view: View, added: string, final: boolean) => {
     const { text } = view
     if (whole && short !== undefined && text !== "") {
       note(view.bounds, added, text.length - added.length, short.longestWhole)
@@ -277,41 +304,81 @@ const shortStage = () => {
         return { out: "", used: 0 }
       }
       if (final && (short.whole.has(text) || short.whole.has(text.trim()))) {
-        return { out: REDACTED, used: text.length }
+        view.crossed ||= view.gone > 0
+        return { out: view.marked && view.gone > 0 ? "" : REDACTED, used: text.length }
       }
     }
-    const { out, used } = scan(short, text, final)
-    if (used > 0) {
-      const released = text.slice(0, used)
-      whole &&= !NON_SPACE.test(released)
-      remember(memory, released, rules.context)
-    }
+    const { out, used } = scan(view, text, final)
+    whole &&= !NON_SPACE.test(text.slice(0, used))
     return { out, used }
   }
-  return { release, finish }
+  return { replay, release, finish }
 }
 
 // Rule 37: one online redactor per attempt and channel, with the literal, JSON-escaped, and sanitized forms of
 // execution/redact.ts. The input it has not released is kept as it arrived, and every release decides it afresh under
 // the classification current when it leaves, masking overlapping long values together before applying rule 19.
+// When the rules change, both stages start again at the kept end of the text that left. So a value or a name that the
+// new rules first classify is recognized although its start has left, and what is left of the match is masked.
 export const onlineRedactor = (screen: Screen) => {
   let view: View | undefined
+  let marked = false
+  let joins = false
+  const tail = makeTail()
   const short = shortStage()
+  const replay = (rules: Rules, { text, rest, gone, masks }: View) => {
+    const kept = tail.read(rules)
+    const skip = kept.text.length
+    short.replay(kept.state, kept.whole)
+    // What a marker that left covers stays covered.
+    const covers = masks.flatMap((mask) => (mask.shown ? [skip + text.length + mask.end - gone] : []))
+    const cover = covers.length > 0 ? [{ start: skip - 1, end: Math.max(...covers), shown: true }] : []
+    return viewOf(rules, kept.text + (text + rest).slice(gone), skip, marked, [...kept.masks, ...cover])
+  }
   const release = (delta: string, final: boolean) =>
     Effect.map(screen.rules, (rules) => {
-      if (view?.rules !== rules) {
-        view = viewOf(rules, view === undefined ? "" : view.text + view.rest, view?.covered)
+      if (view === undefined) {
+        view = viewOf(rules, "")
+      } else if (view.rules !== rules) {
+        view = replay(rules, view)
       }
       view.rest += delta
-      const { out, added } = extend(view, final, (text) => short.finish(rules, text))
-      const tail = short.release(rules, view, added, final)
-      if (tail.used > 0) {
-        view = viewOf(rules, view.text.slice(tail.used) + view.rest)
+      const input = view.text + view.rest
+      const { gone } = view
+      const { out, added } = extend(view, final, short.finish)
+      const last = short.release(rules, view, added, final)
+      joins = view.crossed
+      view.crossed = false
+      if (last.used > 0) {
+        const held = view.text.slice(last.used)
+        const masks = view.masks.map((mask) => ({
+          ...mask,
+          start: mask.start + held.length,
+          end: mask.end + held.length,
+        }))
+        pass(view, last.used)
+        view = viewOf(rules, held + view.rest, view.gone, view.marked, masks)
       }
-      return out + tail.out
+      const left = input.length - view.text.length - view.rest.length
+      if (left > gone) {
+        tail.add(input.slice(gone, left), rules)
+      }
+      const released = out + last.out
+      marked = released === "" ? marked : released.endsWith(REDACTED)
+      return released
     })
   return {
     push: (delta: string) => Effect.suspend(() => release(delta, false)),
     flush: Effect.suspend(() => release("", true)),
+    // Whether the last output continues a match that began in text that left before it.
+    joins: () => joins,
+    // Forgets the text that has not left, and returns whether there was any.
+    drop: () => {
+      if (view === undefined || view.text.length + view.rest.length <= view.gone) {
+        return false
+      }
+      view = viewOf(view.rules, "")
+      return true
+    },
   }
 }

@@ -212,6 +212,8 @@ Kept in memory, each bounded by live work ([server rule 24](server.md)):
     - **A process epoch** that increments before SQL runs on any write that can change what a thread's rows classify: sealing (every environment and classification write, [server rule 32](server.md)) and `setAgent` (which reclassifies existing rows by declared name, `ThreadStore.ts` and `SubagentStore.ts`);
     - **A count on the run's live set** that increments on every addition, such as `instanceEnv()` (`thread-state.ts`).
 
+    A connection that opens during a message screens the released text of its chunks again, so it never shows more than an earlier connection saw. When a value is classified after its start left, its rest leaves as a marker. That chunk says so, and a connection that has not yet sent some of the message's text sends one marker for all of it. The stored record that ends the message holds the full text.
+
     Before releasing text, the redactor compares both numbers with the last version it screened under. If either changed, it reloads the run's set and compares again after reload. Reload waits for any in-flight transaction because the store has one connection, and text releases only when the version held steady across reload. Every byte is therefore screened against every classification that took effect before it left.
 38. **Events.** `state.emit` stays synchronous and returns `void` (Threads section 1.2.2):
     - it checks the type and verifies that `data` serializes as JSON (with `undefined` becoming `null`), throwing synchronously on bad arguments (Threads section 5.2);

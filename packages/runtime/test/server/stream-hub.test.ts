@@ -3,7 +3,9 @@ import type { Message } from "@standardagents/spec"
 import { Data, Deferred, Effect, Exit, Fiber, Latch, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { vi } from "vitest"
+import { onlineRedactor, rulesFor } from "#runtime/execution/chunk-redactor.ts"
 import type { threadProjector } from "#runtime/execution/projection.ts"
+import { transferMembers } from "#runtime/execution/redact.ts"
 import { makeHub } from "#runtime/server/hub.ts"
 import type { Filter } from "#runtime/server/hub.ts"
 import { installCapture } from "#runtime/store/capture.ts"
@@ -283,4 +285,72 @@ describe("stream hub registration", () => {
       expect(second).toEqual(live)
     }).pipe(Effect.provide(hubLayer)),
   )
+
+  // A value classified after its start left arrives as that start and a marker. A connection that has not sent the start
+  // yet sends one marker for all it still holds.
+  for (const [title, value, steps, expected, before = []] of [
+    [
+      "buffers a long value's start",
+      "abcdefghijkl",
+      ["see abcdefgh", "rotate", "ijkl", "open", "again", " tail"],
+      "[redacted] tail",
+    ],
+    ["buffers a short value's start", ["KEY", "abcd"], ["see ab", "rotate", "cd now", "open"], "[redacted] now"],
+    [
+      "holds a value's start after it opened",
+      "abcdefghijkl",
+      ["see abcdefgh", "rotate", "open", "ijkl tail"],
+      "see [redacted] tail",
+    ],
+    [
+      "buffers a value's start and a marker inside it",
+      "prefix12341234suffix",
+      ["see prefix12341234", "rotate", "suffix tail", "open"],
+      "[redacted] tail",
+      ["12341234"],
+    ],
+  ] as const) {
+    it.live(`shows no part of a value to a connection that ${title}`, () =>
+      Effect.gen(function* () {
+        yield* watchedThread
+        const hub = makeHub(false)
+        const sink = hub.sink(yield* Effect.context<Services>())
+        const received: string[] = []
+        const known = new Set<string>(before)
+        let rules = rulesFor(known)
+        const screen = { rules: Effect.sync(() => rules) }
+        const run = onlineRedactor(screen)
+        const learn = (values: Iterable<string>) => {
+          for (const item of values) {
+            known.add(item)
+          }
+          rules = rulesFor(known)
+        }
+        const joining = yield* hub.register("mine", filter)
+        yield* hub.boundary(joining)
+        const open = hub.open(joining, (text) => Effect.sync(() => received.push(JSON.parse(text).chunk ?? "")))
+        const publish = (chunk: string) =>
+          sink.publish("mine", {
+            kind: "chunk",
+            message: draft,
+            channel: "message_chunk",
+            chunk,
+            joins: run.joins(),
+            screen,
+          })
+        for (const step of steps) {
+          if (step === "rotate") {
+            learn(typeof value === "string" ? [value] : transferMembers([value]))
+          } else if (step === "again") {
+            learn(["morewords"])
+          } else {
+            yield* step === "open" ? open : Effect.flatMap(run.push(step), publish)
+          }
+        }
+        yield* Effect.flatMap(run.flush, publish)
+        yield* sink.publish("mine", { kind: "draft", message: { ...draft, status: "failed" } })
+        expect(received.join("")).toBe(expected)
+      }).pipe(Effect.provide(hubLayer)),
+    )
+  }
 })
