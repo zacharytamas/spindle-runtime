@@ -281,6 +281,13 @@ for (const [title, rows, steps, expected] of [
     ["see abcdefgh", secret("abcdefghij"), "ij", secret("cdefghijkl"), "kl end"],
     "see abcdefgh[redacted] end",
   ],
+  // The kept text is exact, so a long run of spaces inside a value still matches.
+  [
+    "a value that holds a long run of spaces",
+    [],
+    [`see a${gap}b`, secret(`a${gap}b c`), " c end"],
+    `see a${gap}b[redacted] end`,
+  ],
   ["a whole escaped value whose start left", [secret(";123456789")], ["&amp;", transfer("KEY", "&")], "&amp[redacted]"],
 ] as const) {
   it.effect(`a rotation masks what has not left of ${title}`, () =>
@@ -406,7 +413,7 @@ it.effect("rules that change read back a bounded end of the released text, howev
     const starts = new Counted(short.starts)
     let current: Rules = rulesFor(before.values)
     const stream = onlineRedactor({ rules: Effect.sync(() => current) })
-    const prose = `${"word ".repeat(40_000)}CODE${" ".repeat(100_000)}=`
+    const prose = `${"word ".repeat(40_000)}CODE${gap}=`
     const released = yield* stream.push(`${prose}1. `)
     expect(released.length).toBeGreaterThan(prose.length - 8)
     current = { ...rules, short: { ...short, starts } }
@@ -414,7 +421,7 @@ it.effect("rules that change read back a bounded end of the released text, howev
     // Compared in two parts, so a failure does not diff the whole text.
     expect(all.startsWith(prose.slice(0, -1))).toBe(true)
     expect(all.slice(prose.length - 8)).toBe(`${prose.slice(-8)}[redacted]. `)
-    // The prose is 300,000 units. A rotation reads at most the kept context of it.
+    // The prose is 200,000 units. A rotation reads at most the kept context of it.
     expect(starts.reads).toBeLessThan(rules.context + 64)
   }),
 )

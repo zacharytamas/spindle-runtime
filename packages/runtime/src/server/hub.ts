@@ -67,7 +67,7 @@ interface Held {
 export interface Connection {
   readonly threadId: string
   readonly filter: Filter
-  readonly buffer: Frame[]
+  buffer: Frame[]
   readonly held: Map<string, Held>
   send?: (text: string) => Effect.Effect<void>
 }
@@ -105,19 +105,18 @@ const heldKey = (message: Message, channel: Channel) => JSON.stringify([message.
 // ends the message has all of it. This needs no guess of where in the text the value starts.
 const markerFirst = (text: string) => (text.startsWith(REDACTED) ? text : REDACTED + text)
 
-const hold = ({ buffer }: Connection, frame: Frame) => {
+const hold = (connection: Connection, frame: Frame) => {
   const { message, channel, chunk } = frame
   if (!chunk?.joins) {
-    buffer.push(frame)
+    connection.buffer.push(frame)
     return
   }
-  const others = buffer.filter((earlier) => earlier.message?.id !== message?.id || earlier.channel !== channel)
-  const dropped = others.length < buffer.length
-  buffer.length = 0
-  for (const other of others) {
-    buffer.push(other)
-  }
-  buffer.push(dropped ? { ...frame, chunk: { ...chunk, text: markerFirst(chunk.text) } } : frame)
+  const held = connection.buffer.length
+  connection.buffer = connection.buffer.filter(
+    (earlier) => earlier.message?.id !== message?.id || earlier.channel !== channel,
+  )
+  const dropped = connection.buffer.length < held
+  connection.buffer.push(dropped ? { ...frame, chunk: { ...chunk, text: markerFirst(chunk.text) } } : frame)
 }
 
 // Owed B6 (M5-11 fix round 1, finding 1): a chunk an opening connection replays, and each later chunk of that message
@@ -419,11 +418,7 @@ export const makeHub = (createHooked: boolean) => {
       Effect.map(
         drain((sql) => readBoundary(sql, connection.threadId)),
         (row) => {
-          const kept = connection.buffer.filter((frame) => frame.kind !== "status")
-          connection.buffer.length = 0
-          for (const frame of kept) {
-            connection.buffer.push(frame)
-          }
+          connection.buffer = connection.buffer.filter((frame) => frame.kind !== "status")
           return row && { status: toStatus(row), deleting: row.deleting_at !== null }
         },
       ),

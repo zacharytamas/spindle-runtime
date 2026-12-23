@@ -241,15 +241,15 @@ const moveAt = (rules: ShortRules, state: ShortState, text: string, at: number):
 // Layers B and C over text that follows what left state. Short of the end, a position is decided only once the
 // lookahead its rules read has arrived, so a stream split anywhere decides each position as the whole text does. The
 // text before skip has already left, so it is read but not returned, and a match that ends past it redacts the rest. When
-// joined, that text ended with a marker, which then covers the rest too. crossed tells whether
-// a match reached from that text into the rest.
+// marked, that text ended with a marker, which then covers the rest too. crossed tells whether a match reached from that
+// text into the rest.
 export const scanShort = (
   rules: ShortRules,
   state: ShortState,
   text: string,
   final: boolean,
   skip = 0,
-  joined = false,
+  marked = false,
 ) => {
   let out = ""
   let crossed = false
@@ -266,7 +266,7 @@ export const scanShort = (
         state.zone = { name, phase: "key", keyQuote: quoteOf(state.prev) }
       }
       if (end > skip) {
-        out += text.slice(copied, at) + (joined && at < skip ? "" : REDACTED)
+        out += text.slice(copied, at) + (marked && at < skip ? "" : REDACTED)
         crossed ||= at < skip
         copied = end
       }

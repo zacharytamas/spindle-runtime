@@ -152,26 +152,26 @@ const mayBeWhole = (rules: ShortRules, text: string, { lead, span, core }: Bound
 }
 
 // The input that has not left, after its first gone units, which left under earlier rules and are read again. When
-// joined, what left ended with a marker, so a match that reaches back into it needs no marker of its own. text is
+// marked, what left ended with a marker, so a match that reaches back into it needs no marker of its own. text is
 // clear of long matches, rest could still grow into one, and masks are ranges of rest.
 interface View {
   readonly rules: Rules
   text: string
   rest: string
   gone: number
-  readonly joined: boolean
+  readonly marked: boolean
   // Whether a match reached from the gone units into what leaves.
   crossed: boolean
   masks: readonly Range[]
   readonly bounds: Bounds
 }
 
-const viewOf = (rules: Rules, input: string, gone = 0, joined = false, masks: readonly Range[] = []): View => ({
+const viewOf = (rules: Rules, input: string, gone = 0, marked = false, masks: readonly Range[] = []): View => ({
   rules,
   text: "",
   rest: input,
   gone,
-  joined,
+  marked,
   crossed: false,
   masks,
   bounds: { lead: -1, end: 0, span: "", core: undefined },
@@ -201,7 +201,7 @@ const extend = (view: View, final: boolean, finish: Finish) => {
     // A marker that left does not hide the text before it, where this match can start.
     const crosses = passes && view.gone > 0
     view.crossed ||= crosses
-    out += passes && !shown && !(crosses && view.joined) ? REDACTED : ""
+    out += passes && !shown && !(crosses && view.marked) ? REDACTED : ""
     from = Math.min(end, stop)
     pass(view, from - start)
     carried = end > stop ? { start: 0, end: end - stop, shown: shown || passes } : undefined
@@ -218,14 +218,7 @@ const extend = (view: View, final: boolean, finish: Finish) => {
   return { out, added }
 }
 
-// A longer run of whitespace keeps this many units at each end, so a long run is stored and read again only in part. No
-// value of the rules can tell unless it holds such a run itself.
-const RUN_END = 64
 const BMP = 0xff_ff
-const shorten = (text: string) =>
-  text.replaceAll(/\s+/gu, (run) =>
-    run.length > 2 * RUN_END ? run.slice(0, RUN_END) + run.slice(run.length - RUN_END) : run,
-  )
 
 // The end of the original text that has left, at most limit units once read, and the code point before it. It is cut
 // when it reaches twice the limit, so keeping it costs each unit a constant.
@@ -234,14 +227,13 @@ const makeTail = () => {
   let before: number | undefined
   let whole = true
   const cut = (limit: number) => {
-    const short = shorten(text)
-    let from = Math.max(0, short.length - limit)
-    if (from > 0 && (short.codePointAt(from - 1) ?? 0) > BMP) {
+    let from = Math.max(0, text.length - limit)
+    if (from > 0 && (text.codePointAt(from - 1) ?? 0) > BMP) {
       from += 1
     }
-    before = from > 0 ? pointBefore(short, from) : before
+    before = from > 0 ? pointBefore(text, from) : before
     whole &&= from === 0
-    text = short.slice(from)
+    text = text.slice(from)
   }
   return {
     add: (left: string, limit: number) => {
@@ -275,13 +267,13 @@ const shortStage = () => {
     whole = all
   }
   const scan = (view: View, text: string, final: boolean) => {
-    const { rules, gone, joined } = view
+    const { rules, gone, marked } = view
     const { short } = rules
     const skip = Math.min(gone, text.length)
     if (short === undefined) {
       return { out: text.slice(skip), used: text.length }
     }
-    const { out, rest, crossed } = scanShort(short, state, text, final, skip, joined)
+    const { out, rest, crossed } = scanShort(short, state, text, final, skip, marked)
     view.crossed ||= crossed
     return { out, used: text.length - rest.length }
   }
@@ -300,7 +292,7 @@ const shortStage = () => {
       }
       if (final && (short.whole.has(text) || short.whole.has(text.trim()))) {
         view.crossed ||= view.gone > 0
-        return { out: view.joined && view.gone > 0 ? "" : REDACTED, used: text.length }
+        return { out: view.marked && view.gone > 0 ? "" : REDACTED, used: text.length }
       }
     }
     const { out, used } = scan(view, text, final)
@@ -317,7 +309,7 @@ const shortStage = () => {
 // new rules first classify is recognized although its start has left, and what is left of the match is masked.
 export const onlineRedactor = (screen: Screen) => {
   let view: View | undefined
-  let joined = false
+  let marked = false
   let joins = false
   const tail = makeTail()
   const short = shortStage()
@@ -328,7 +320,7 @@ export const onlineRedactor = (screen: Screen) => {
     // What a marker that left covers stays covered.
     const covers = masks.flatMap((mask) => (mask.shown ? [skip + text.length + mask.end - gone] : []))
     const cover = covers.length > 0 ? [{ start: skip - 1, end: Math.max(...covers), shown: true }] : []
-    return viewOf(rules, kept.text + (text + rest).slice(gone), skip, joined, cover)
+    return viewOf(rules, kept.text + (text + rest).slice(gone), skip, marked, cover)
   }
   const release = (delta: string, final: boolean) =>
     Effect.map(screen.rules, (rules) => {
@@ -352,14 +344,14 @@ export const onlineRedactor = (screen: Screen) => {
           end: mask.end + held.length,
         }))
         pass(view, last.used)
-        view = viewOf(rules, held + view.rest, view.gone, view.joined, masks)
+        view = viewOf(rules, held + view.rest, view.gone, view.marked, masks)
       }
       const left = input.length - view.text.length - view.rest.length
       if (left > gone) {
         tail.add(input.slice(gone, left), rules.context)
       }
       const released = out + last.out
-      joined = released === "" ? joined : released.endsWith(REDACTED)
+      marked = released === "" ? marked : released.endsWith(REDACTED)
       return released
     })
   return {
