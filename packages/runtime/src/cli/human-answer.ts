@@ -1,6 +1,7 @@
 import { Deferred, Effect, Fiber } from "effect"
 import { fail, note } from "#runtime/cli/flags.ts"
 import { escapeControls, quietTree } from "#runtime/cli/shared.ts"
+import type { Output } from "#runtime/cli/shared.ts"
 import { localWaits } from "#runtime/execution/blocking.ts"
 import { threadProjector } from "#runtime/execution/projection.ts"
 import { ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
@@ -79,9 +80,12 @@ const sendAnswer = (identify: typeof note, shown: Parked, line: string, options:
     return yield* Deferred.await(outcome)
   })
 
-// M3b-3: what the human is asked, redacted as a read of the child redacts it and then with what the command knows. The
-// prompt carries the revision the question was read at, so an answer to text that has since changed is stale.
-const showQuestion = (row: Parked) =>
+export type Printer = Pick<Output, "identify" | "clean">
+
+// M3b-3: what the human is asked, redacted as a read of the child redacts it and then with what the command knows. It is
+// escaped last, because an escaped secret no longer matches. The prompt carries the revision the question was read at,
+// so an answer to text that has since changed is stale.
+const showQuestion = ({ identify, clean }: Printer, row: Parked) =>
   Effect.gen(function* () {
     const asked = yield* SubagentStore.use((store) => store.askedOf(row.id, row.due))
     if (asked === undefined) {
@@ -90,10 +94,10 @@ const showQuestion = (row: Parked) =>
     if (asked.content?.trim()) {
       const { content } = asked
       yield* threadProjector(row.id).pipe(
-        Effect.flatMap(({ text }) => note(`question: ${escapeControls(text(content))}`)),
-        // Without the child's secrets the text cannot be redacted, so it is not shown. The human can still answer.
-        Effect.catch((error) => note(`the question cannot be shown: ${describeCause(error)}`)),
-        // A stored classification that does not open is a defect.
+        Effect.flatMap(({ text }) => identify(`question: ${escapeControls(clean(text(content)))}`)),
+        // Without the child's secrets the text cannot be redacted, so it is not shown. The human can still answer. A
+        // stored classification that does not open is a defect already.
+        Effect.orDie,
         Effect.catchDefect((defect) => note(`the question cannot be shown: ${describeCause(defect)}`)),
       )
     }
@@ -101,17 +105,17 @@ const showQuestion = (row: Parked) =>
   })
 
 // The prompt shows again, for the child as it is now, until a typed line is admitted or the child no longer waits.
-const answer = (terminal: Terminal, identify: typeof note, row: Parked, options: SendOptions) =>
+const answer = (terminal: Terminal, printer: Printer, row: Parked, options: SendOptions) =>
   Effect.gen(function* () {
     let shown: Parked | undefined = row
     while (shown !== undefined) {
-      shown = yield* showQuestion(shown)
-      yield* identify(promptLine(shown))
+      shown = yield* showQuestion(printer, shown)
+      yield* printer.identify(promptLine(shown))
       const line = yield* terminal.readLine
       if (line === null) {
         return "closed" as const
       }
-      if ((yield* sendAnswer(identify, shown, line, options)) !== "stale") {
+      if ((yield* sendAnswer(printer.identify, shown, line, options)) !== "stale") {
         return "answered" as const
       }
       shown = yield* current(shown)
@@ -138,11 +142,12 @@ const parkedBelow = (threadId: string) =>
 // blocker 3: a command that ends at the end of input passes closed, which a holding ask runs in their place.
 export const humanAnswers = Effect.fnUntraced(function* (
   db: string,
-  identify: typeof note,
+  printer: Printer,
   terminal: Terminal,
   closed?: Effect.Effect<never>,
 ) {
   const supervisor = yield* ThreadSupervisor
+  const { identify } = printer
   const memory = db === ":memory:"
   const printed = new Set<string>()
   let interactive = terminal.isTerminal
@@ -160,7 +165,7 @@ export const humanAnswers = Effect.fnUntraced(function* (
       : once(row, instruction(row, db))
   // With no terminal, the tree is quiet: each child's line prints once.
   const ending = (row: Parked) => once(row, memory ? memoryEnd(row) : instruction(row, db))
-  const direct = (row: Parked) => answer(terminal, identify, row, undefined)
+  const direct = (row: Parked) => answer(terminal, printer, row, undefined)
   const held = (row: Parked) =>
     Effect.gen(function* () {
       if (interactive) {
@@ -207,7 +212,7 @@ type AskEvent = { readonly kind: "ask"; readonly row: Parked } | { readonly kind
 // settle ends a turn as a command does before it returns, asking through the same reader for each parked descendant.
 export const chatAsks = Effect.fnUntraced(function* (
   terminal: Terminal,
-  identify: typeof note,
+  printer: Printer,
   offer: (event: AskEvent) => Effect.Effect<unknown>,
   options: SendOptions,
   human: Effect.Success<ReturnType<typeof humanAnswers>>,
@@ -220,7 +225,7 @@ export const chatAsks = Effect.fnUntraced(function* (
     yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(POLL), Effect.ignore(poll))))
   }
   const read = (row: Parked) =>
-    Effect.tap(answer(terminal, identify, row, options), (ended) =>
+    Effect.tap(answer(terminal, printer, row, options), (ended) =>
       ended === "closed" ? offer({ kind: "line", line: null }) : Effect.void,
     ).pipe(
       Effect.ensuring(

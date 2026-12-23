@@ -306,6 +306,45 @@ export default {description:"Keeps a secret",args:z.object({}),execute:async sta
   }),
 )
 
+scenario("the prompt masks a secret that only the command still knows before it escapes control characters", () =>
+  Effect.gen(function* () {
+    const s = yield* setup(["asker"], {
+      asker: [{ toolCalls: [{ name: "keep", arguments: {} }] }, { text: "Approve?" }],
+    })
+    const root = yield* project(s, {
+      "prompts/asker.ts": `import { z } from "zod"
+export default {name:"asker",model:"asker",toolDescription:"Asks",prompt:"Ask.",tools:["keep"],requiredSchema:z.object({topic:z.string()})}`,
+      // The child's record holds the second value, and this process printed under the first.
+      "tools/keep.ts": `import { z } from "zod"
+export default {description:"Keeps a secret",args:z.object({}),execute:async state=>{
+  await state.setEnv("CHILD_ONLY","first\\u0007value",{type:"secret"})
+  await state.setEnv("CHILD_ONLY","second-value",{type:"secret"});return {status:"success",result:"kept"}}}`,
+    })
+    const run = yield* terminalRun(s.gate, [
+      "run",
+      "lead",
+      "-m",
+      "go",
+      "--dir",
+      root,
+      "--db",
+      s.db,
+      "--script",
+      s.script,
+    ])
+    const id = yield* shown(run, promptFor("asker"), "no early exit")
+    yield* query(s.db, "UPDATE messages SET content=? WHERE thread_id=? AND content='Approve?' RETURNING id", [
+      "Use first\u0007value?",
+      id,
+    ])
+    yield* run.type("stale\n")
+    yield* shown(run, /question: Use [^\n]+/u, "no early exit")
+    expect(output(run)).toContain("question: Use [redacted]?")
+    yield* run.type("\u0004")
+    yield* run.exit
+  }),
+)
+
 scenario("chat serves child output and returns stdin to the root after its blocking human prompt", () =>
   Effect.gen(function* () {
     const s = yield* setup(["clerk"])

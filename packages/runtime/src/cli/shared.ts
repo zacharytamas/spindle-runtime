@@ -117,7 +117,7 @@ export const escapeControls = (text: string) =>
     )
     .replaceAll(/\p{Bidi_Control}/gu, (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
 
-interface Output {
+export interface Output {
   secrets: Set<string>
   clean: (text: string) => string
   printMessage: typeof note
