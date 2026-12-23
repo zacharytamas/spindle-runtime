@@ -78,7 +78,7 @@ const killGroup = (pid: number | undefined) => {
 const timeout = (name: string, ms: number) => {
   const seconds = Number((ms / 1000).toFixed(3))
   return new GitError(
-    `git ${name} did not finish within ${seconds} seconds, so the reviewer stopped it and every process it started. A very large repository, a slow or network file system, or a FIFO or other special file in the work tree can stall Git. Retry once the file system responds, or review a commit instead.`,
+    `git ${name} did not finish within ${seconds} seconds, so the reviewer stopped it. Processes it started stop now or when this call ends. A very large repository, a slow or network file system, or a FIFO or other special file in the work tree can stall Git. Retry once the file system responds, or review a commit instead.`,
   )
 }
 
