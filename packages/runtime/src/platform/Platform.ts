@@ -34,6 +34,7 @@ export interface Platform {
   readonly loadInteractiveTools: typeof import("#runtime/platform/mcp-interactive.ts").interactiveTools
   readonly runMain: typeof import("#runtime/platform/interrupts.ts").runMain
   readonly processAlive: (pid: number) => Effect.Effect<boolean>
+  readonly processStarted: (pid: number) => string | null
   // The holder record names the process that runs an execution, so that a person can find it.
   readonly processId: number
   readonly effectiveUserId: number | undefined

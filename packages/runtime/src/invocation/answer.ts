@@ -1,6 +1,6 @@
 import { Effect, Exit, Result } from "effect"
 import type { FileSystem, Path } from "effect"
-import { processAlive, processId } from "#platform"
+import { processAlive, processId, processStarted } from "#platform"
 import { currentSecrets } from "#runtime/execution/current-secrets.ts"
 import {
   decodeAnswers,
@@ -31,15 +31,21 @@ const refusal = (error: RoundRefused) =>
 
 const publishingWorkers = new Set<string>()
 
-const canStillPublish = ({ worker, pid }: Owner) =>
-  pid === processId ? Effect.succeed(publishingWorkers.has(worker)) : processAlive(pid)
+// A live process that started at another time than the owner did has only inherited its PID.
+const canStillPublish = ({ worker, pid, started }: Owner) =>
+  pid === processId
+    ? Effect.succeed(publishingWorkers.has(worker))
+    : Effect.map(processAlive(pid), (alive) => {
+        const current = alive && started !== null ? processStarted(pid) : null
+        return alive && (current === null || current === started)
+      })
 
 const publisher = (session: Session, host: TurnHost) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const worker = crypto.randomUUID()
       publishingWorkers.add(worker)
-      return { worker, pid: processId }
+      return { worker, pid: processId, started: processStarted(processId) }
     }),
     (owner, exit) => {
       publishingWorkers.delete(owner.worker)
