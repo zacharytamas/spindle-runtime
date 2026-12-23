@@ -223,7 +223,7 @@ Kept in memory, each bounded by live work ([server rule 24](server.md)):
     In `relayed-gate.ts`, `emit` uses a synchronous path like `queueTool`: it checks the in-memory chain, takes its arguments, and enqueues the chain without entering the async taking branch.
 
     The hub's `pushEvent` delivers `event` frames to every connection on the thread, and opening connections buffer them behind their snapshot. `tool_call_started` (`{ id, name, progress }`) and `tool_call_done` (`{ id, name, status }`) emit from `tool-lifecycle.ts` whenever the thread is watched, whether or not a hook is installed (Hooks sections 5.1 and 5.5).
-39. **Order.** A message's frames arrive in order: draft, then chunks, then stored or failed record (section 16.2 item 4). Durable frames follow commit order. Live frames write synchronously before their message commits.
+39. **Order.** A message's frames arrive in order: draft, then chunks, then stored or failed record (section 16.2 item 4). Durable frames follow commit order. A `state.emit` event goes out after the rows that committed before it and before the rows that committed after it. Live frames write synchronously before their message commits.
 
 ## 8. Readings and statements carried in
 

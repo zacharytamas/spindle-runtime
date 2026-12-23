@@ -9,6 +9,8 @@ import { transferMembers } from "#runtime/execution/redact.ts"
 import { makeHub } from "#runtime/server/hub.ts"
 import type { Filter } from "#runtime/server/hub.ts"
 import { installCapture } from "#runtime/store/capture.ts"
+import { marked } from "#runtime/store/database.ts"
+import { until } from "#runtime/test/cli/processes.ts"
 import { insertMessage } from "#runtime/test/server/durable-frame-fixtures.ts"
 import { registryLayer } from "#runtime/test/spindle-driver.ts"
 import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
@@ -118,6 +120,165 @@ describe("stream hub registration", () => {
       expect(first).toEqual(["before-registration", "after-registration"])
       expect(second).toEqual(["after-registration"])
     }).pipe(Effect.provide(Layer.merge(inMemory, registryLayer([])))),
+  )
+
+  it.live("delivers an event after the rows committed before it and before the rows committed after it", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      const emit = (eventType: string) =>
+        sink.event("mine", { eventType, data: {}, timestamp: 1, screen: Effect.succeed(new Set()) })
+      // The stores write through this client, whose transactions announce their commit to the hub.
+      const written = marked(sql)
+      const store = (id: string) => written.withTransaction(insertMessage(written, id))
+      const first: string[] = []
+      const second: string[] = []
+      const paused = Latch.makeUnsafe()
+      const resume = Latch.makeUnsafe()
+      const open = yield* hub.register("mine", filter)
+      yield* hub.boundary(open)
+      yield* hub.open(open, (text) =>
+        Effect.gen(function* () {
+          yield* labels(first)(text)
+          if (first.length === 1) {
+            paused.openUnsafe()
+            yield* resume.await
+          }
+        }),
+      )
+      const joining = yield* hub.register("mine", filter)
+      yield* hub.boundary(joining)
+      yield* Effect.forkScoped(hub.run)
+      // The first frame holds the hub's lock, so what follows waits for one pass of the hub.
+      emit("pause")
+      yield* paused.await.pipe(Effect.timeout("2 seconds"))
+      yield* store("before")
+      yield* Effect.exit(
+        written.withTransaction(Effect.andThen(insertMessage(written, "rolled-back"), Effect.fail(new WatchFailed()))),
+      )
+      emit("one")
+      emit("two")
+      yield* store("between")
+      emit("three")
+      yield* store("after")
+      resume.openUnsafe()
+      yield* until(
+        "the last row",
+        Effect.sync(() => first.includes("message_data:after")),
+      )
+      yield* hub.open(joining, labels(second))
+      const expected = [
+        "event:pause",
+        "message_data:before",
+        "event:one",
+        "event:two",
+        "message_data:between",
+        "event:three",
+        "message_data:after",
+      ]
+      expect(first).toEqual(expected)
+      expect(second).toEqual(expected)
+    }).pipe(Effect.provide(hubLayer)),
+  )
+
+  it.live("delivers an event after a row whose transaction has committed but not yet returned", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      const received: string[] = []
+      const open = yield* hub.register("mine", filter)
+      yield* hub.boundary(open)
+      yield* hub.open(open, labels(received))
+      yield* Effect.forkScoped(hub.run)
+      yield* Effect.yieldNow
+      const written = marked(sql)
+      yield* written.withTransaction(
+        Effect.andThen(
+          written.afterCommit(
+            Effect.sync(() =>
+              sink.event("mine", { eventType: "progress", data: {}, timestamp: 1, screen: Effect.succeed(new Set()) }),
+            ),
+          ),
+          insertMessage(written, "before"),
+        ),
+      )
+      yield* until(
+        "the event",
+        Effect.sync(() => received.includes("event:progress")),
+      )
+      expect(received).toEqual(["message_data:before", "event:progress"])
+    }).pipe(Effect.provide(hubLayer)),
+  )
+
+  it.live("delivers an event emitted before a commit that fails", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      const received: string[] = []
+      const open = yield* hub.register("mine", filter)
+      yield* hub.boundary(open)
+      yield* hub.open(open, labels(received))
+      yield* Effect.forkScoped(hub.run)
+      yield* Effect.yieldNow
+      const { withTransaction } = sql
+      const spy = vi.spyOn(sql, "withTransaction").mockImplementationOnce((eff) =>
+        withTransaction.call(
+          sql,
+          Effect.andThen(
+            eff,
+            Effect.suspend(() => {
+              sink.event("mine", { eventType: "progress", data: {}, timestamp: 1, screen: Effect.succeed(new Set()) })
+              return Effect.fail(new WatchFailed())
+            }),
+          ),
+        ),
+      )
+      const written = marked(sql)
+      expect(Exit.isFailure(yield* Effect.exit(written.withTransaction(insertMessage(written, "lost"))))).toBe(true)
+      spy.mockRestore()
+      yield* until(
+        "the event",
+        Effect.sync(() => received.length > 0),
+      )
+      expect(received).toEqual(["event:progress"])
+    }).pipe(Effect.provide(hubLayer)),
+  )
+
+  it.live("finishes delivering another thread's events when the connection that started the drain goes away", () =>
+    Effect.gen(function* () {
+      const sql = yield* watchedThread
+      yield* sql`INSERT INTO threads (id, agent_id, arguments, created_at) VALUES ('other', 'sample/labeled', '{}', 1)`
+      const hub = makeHub(false)
+      const sink = hub.sink(yield* Effect.context<Services>())
+      const received: string[] = []
+      const screening = Latch.makeUnsafe()
+      const resume = Latch.makeUnsafe()
+      const open = yield* hub.register("mine", filter)
+      yield* hub.boundary(open)
+      yield* hub.open(open, labels(received))
+      const leaving = yield* hub.register("other", filter)
+      const emit = (eventType: string, screen: Effect.Effect<ReadonlySet<string>>) =>
+        sink.event("mine", { eventType, data: {}, timestamp: 1, screen })
+      emit(
+        "start",
+        Effect.suspend(() => {
+          screening.openUnsafe()
+          return Effect.as(resume.await, new Set<string>())
+        }),
+      )
+      emit("progress", Effect.succeed(new Set()))
+      const boundary = yield* Effect.forkChild(hub.boundary(leaving))
+      yield* screening.await
+      const interrupted = yield* Effect.forkChild(Fiber.interrupt(boundary))
+      yield* Effect.yieldNow
+      resume.openUnsafe()
+      yield* Fiber.join(interrupted)
+      yield* hub.unregister(leaving)
+      expect(received).toEqual(["event:start", "event:progress"])
+    }).pipe(Effect.provide(hubLayer)),
   )
 
   it.live("buffers an event emitted while the first connection registers and delivers it after the snapshot", () =>
