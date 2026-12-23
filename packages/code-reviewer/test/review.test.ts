@@ -113,9 +113,9 @@ describe("code reviewer over Spindle MCP", () => {
       { name: "read_diff", args: { path: "src/average.js" } },
       { name: "search_code", args: { pattern: "average\\(\\[\\]" } },
       record({ questions: [question] }),
-      { name: "ask_host" },
+      { name: "ask_host", after: "Recording its independent assessment" },
       { name: "read_file", args: { path: "src/average.js" } },
-      finish("request_changes", [kept]),
+      { ...finish("request_changes", [kept]), after: "Reading src/average.js" },
     ])
     const asked = await server.invoke("review_code", {})
     expect(asked.slice(0, -1).map((line) => line.message)).toStrictEqual([

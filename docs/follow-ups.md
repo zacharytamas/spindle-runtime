@@ -23,6 +23,10 @@ The remaining items have no scheduled work.
 
 - **M4-19. Retire stale tree classifications.** [Sealed classifications](../packages/runtime/src/store/classified.ts) grow with every distinct admission and can mask obsolete values forever. First identify what queued work, active claims, stored settings and replay still need. Then prune only values with no remaining source. Test a rotation with an old entry still pending, takeover after restart and a second rotation after the queue drains. Preserve redaction through recovery and show that the envelope stops growing when sources expire.
 
+### Test suite
+
+- **Segfault on Node 24.** A Vitest worker exited with SIGSEGV while it ran the [type generation tests](../packages/runtime/test/registry/typegen.test.ts), on Node 24.22.3 ([December 17](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450)) and 24.24.0 ([December 23](https://github.com/zacharytamas/spindle-runtime/actions/runs/51369210759)). Both runs were on Linux in CI. Those tests start and terminate a `worker_threads` Worker for [each load](../packages/runtime/src/platform/typegen-host.ts), which is the suspected cause. The file passed 18 runs in a row on Node 24.24.0 on macOS. Reproduce it on Linux with a core dump, then report it to Node or change how the Worker ends.
+
 ### Provider and CLI work
 
 - **Tool limits.** Change [`--tool-timeout`](../packages/runtime/src/cli/shared.ts) to accept decimal seconds and one limit per scope. Document the compatibility change for hexadecimal values and repeated general limits. Test fractional values, duplicate general and named limits, and a named limit overriding the general one.

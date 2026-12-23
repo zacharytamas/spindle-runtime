@@ -121,6 +121,8 @@ export const age = (root: string) => {
 export interface Call {
   readonly name: string
   readonly args?: Record<string, unknown>
+  // Hold this call until `invoke` prints the text, because progress still queued when a run ends is dropped.
+  readonly after?: string
 }
 
 interface ToolMessage {
@@ -128,8 +130,25 @@ interface ToolMessage {
   readonly content?: unknown
 }
 
+// What every `invoke` process has printed so far, and a wait for text that has yet to arrive.
+const transcript = () => {
+  const arrivals = new EventTarget()
+  let text = ""
+  return {
+    add: (chunk: string) => {
+      text += chunk
+      arrivals.dispatchEvent(new Event("text"))
+    },
+    until: async (expected: string) => {
+      while (!text.includes(expected)) {
+        await once(arrivals, "text")
+      }
+    },
+  }
+}
+
 // An OpenAI-compatible endpoint that answers each request with the next scripted tool call.
-const scriptedModel = async (script: readonly Call[]) => {
+const scriptedModel = async (script: readonly Call[], printed: (text: string) => Promise<void>) => {
   const requests: { messages: ToolMessage[]; model: string }[] = []
   const server = createServer((request, response) => {
     let body = ""
@@ -137,13 +156,16 @@ const scriptedModel = async (script: readonly Call[]) => {
     request.on("data", (chunk: string) => {
       body += chunk
     })
-    request.on("end", () => {
+    request.on("end", async () => {
       const parsed = JSON.parse(body)
       requests.push(parsed)
       const call = script[requests.length - 1]
       if (!call) {
         response.writeHead(500).end(JSON.stringify({ error: { message: "The script has no step left" } }))
         return
+      }
+      if (call.after !== undefined) {
+        await printed(call.after)
       }
       const delta = {
         tool_calls: [
@@ -188,7 +210,8 @@ export const reviewer = async (
   env: Record<string, string> = {},
   install = checkout,
 ) => {
-  const model = await scriptedModel(script)
+  const printed = transcript()
+  const model = await scriptedModel(script, printed.until)
   const home = temporary("reviewer-host-")
   const sessions = path.join(home, "sessions")
   mkdirSync(sessions, { mode: 0o700 })
@@ -256,7 +279,7 @@ via = "script"
   }
   // One `spindle invoke --jsonl` process against the same registration, model script and session directory.
   const invoke = async (alias: string, input: Record<string, unknown>) => {
-    const { stdout: out } = await execFileAsync(
+    const running = execFileAsync(
       process.execPath,
       [
         ...["--conditions=spindle-source", cli, "invoke", alias, "--jsonl", "--input", JSON.stringify(input)],
@@ -264,6 +287,8 @@ via = "script"
       ],
       { env: { ...process.env, SPINDLE_CONFIG: config, SCRIPT_KEY: "offline", ...env } },
     )
+    running.child.stdout?.on("data", printed.add)
+    const { stdout: out } = await running
     return out
       .trim()
       .split("\n")
