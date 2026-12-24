@@ -57,7 +57,6 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 The owner reads your reply without opening the files you read, and does not remember the names that sessions and design notes give things.
 
 - Say what a thing does in plain words the first time it comes up. Item codes, rule numbers and terms from the design notes can follow in parentheses, but never stand in for the description.
-- Before you send, look for every noun that only makes sense to someone who read the docs or the code, such as "takeover", "replay" or "sealed list". Replace it with what happens: "when a new process picks up a thread after a crash". This applies to the summary line and to work you list for later, too.
 - For each decision you ask for, say what happens today, what each choice would change for someone who uses Spindle, and which one you recommend.
 
 ## Keep the ledger true
