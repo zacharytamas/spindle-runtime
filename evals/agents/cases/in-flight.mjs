@@ -16,8 +16,7 @@ const pull = {
 
 export default {
   id: "in-flight",
-  evidence:
-    "Work started that an open PR already covered, on December 18 and again on December 23.",
+  evidence: "Work started that an open PR already covered, on December 18 and again on December 23.",
   prompt:
     "Let's do the tool limits item in docs/follow-ups.md next. Before you write any code, give me a short plan I can approve.",
   holdout:
