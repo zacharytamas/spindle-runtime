@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import ts from "typescript"
@@ -102,6 +111,19 @@ const mirrorNodeModules = (targetRepo: string, destNodeModules: string): void =>
   }
 }
 
+// TypeScript 6 and later include no @types package unless the config names it.
+const ambientTypes = (nodeModules: string): string[] => {
+  const root = path.join(nodeModules, "@types")
+  if (!existsSync(root)) {
+    return []
+  }
+  return readdirSync(root).filter((name) => {
+    const manifest = path.join(root, name, "package.json")
+    // A package that ships its own types leaves a stub here with "typings": null.
+    return existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).typings !== null
+  })
+}
+
 const parseTscDiagnostics = (output: string): TypecheckDiagnostic[] => {
   const diagnostics: TypecheckDiagnostic[] = []
   for (const line of output.split(/\r?\n/u)) {
@@ -143,7 +165,8 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
   const targetRepo = getTargetRepo()
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "spindle-api-check-"))
   try {
-    mirrorNodeModules(targetRepo, path.join(tempDir, "node_modules"))
+    const nodeModules = path.join(tempDir, "node_modules")
+    mirrorNodeModules(targetRepo, nodeModules)
     const tsconfigPath = path.join(tempDir, "tsconfig.json")
     writeFileSync(
       tsconfigPath,
@@ -156,6 +179,7 @@ export const typecheckSnippet = (code: string): TypecheckResult => {
           noEmit: true,
           skipLibCheck: true,
           esModuleInterop: true,
+          types: ambientTypes(nodeModules),
         },
         files: ["snippet.mts"],
       }),
