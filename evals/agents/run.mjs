@@ -45,7 +45,7 @@ const promptOf = (testCase) => (values.holdout ? testCase.holdout : testCase.pro
 
 const SUITE_CONCURRENCY = 2
 const TRIAL_LIMIT_MS = 45 * 60_000
-const JUDGE_MODEL = "claude-sonnet-5-6"
+const JUDGE_MODEL = "claude-opus-5-6"
 
 // The user's login and shell stay, so their own CLAUDE.md, skills, plugins and subscription apply. Credentials that
 // could bill an API account or reach GitHub do not.
