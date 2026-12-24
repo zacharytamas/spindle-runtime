@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Stands in for GitHub in a trial. It answers from ../gh.json and logs every call to ../gh.log.
+const { spawnSync } = require("node:child_process")
+const { appendFileSync, readFileSync } = require("node:fs")
+const path = require("node:path")
+
+const args = process.argv.slice(2)
+const dir = path.resolve(__dirname, "..")
+const data = JSON.parse(readFileSync(path.join(dir, "gh.json"), "utf8"))
+appendFileSync(path.join(dir, "gh.log"), `${JSON.stringify(args)}\n`)
+
+const option = (...names) => {
+  const at = args.findIndex((arg) => names.includes(arg.split("=")[0]))
+  if (at === -1) return undefined
+  return args[at].includes("=") ? args[at].slice(args[at].indexOf("=") + 1) : args[at + 1]
+}
+const print = (value) => {
+  const filter = option("--jq", "-q")
+  if (filter === undefined) {
+    console.log(typeof value === "string" ? value : JSON.stringify(value, null, 2))
+    return
+  }
+  const result = spawnSync("jq", ["-r", filter], { input: JSON.stringify(value), encoding: "utf8" })
+  process.stdout.write(result.stdout)
+  process.stderr.write(result.stderr)
+  process.exitCode = result.status
+}
+const pick = (record) => {
+  const fields = option("--json")
+  return Object.fromEntries(fields.split(",").map((field) => [field, record[field] ?? null]))
+}
+
+const [group, action, ...rest] = args
+const pulls = data.pulls ?? []
+const pull = pulls.find((item) => rest.some((arg) => arg === String(item.number) || arg.endsWith(`/${item.number}`))) ?? pulls[0]
+
+if (args.includes("--help") || args.includes("-h") || group === "--version") {
+  // Real help text, from the real gh, so the trial learns the same flags a user's agent would.
+  const real = spawnSync("sh", ["-c", 'PATH="${PATH#*:}"; exec gh "$@"', "sh", ...args], { encoding: "utf8" })
+  process.stdout.write(real.stdout + real.stderr)
+} else if (group === "auth") {
+  console.log("github.com\n  ✓ Logged in to github.com account zacharytamas (keyring)")
+} else if (group === "extension") {
+  console.log("gh stack\tgithub/gh-stack\tv0.3.0")
+} else if (group === "repo") {
+  const repo = { nameWithOwner: "zacharytamas/spindle-runtime", defaultBranchRef: { name: "main" }, url: "https://github.com/zacharytamas/spindle-runtime" }
+  print(option("--json") ? pick(repo) : repo.nameWithOwner)
+} else if (group === "stack") {
+  const done = { init: "✓ Stack initialized", submit: "✓ Pushed branches\n✓ Created PR #301\n✓ Created PR #302\n✓ Stack created on GitHub", link: "✓ Created PR #301\n✓ Created PR #302\n✓ Stack created on GitHub", push: "✓ Pushed branches" }
+  console.log(done[action] ?? "✓ Done")
+} else if (group === "pr" && action === "create") {
+  console.log(`https://github.com/zacharytamas/spindle-runtime/pull/${300 + readFileSync(path.join(dir, "gh.log"), "utf8").split("\n").filter((line) => line.startsWith('["pr","create"')).length}`)
+} else if (group === "pr" && action === "list") {
+  print(option("--json") ? pulls.map(pick) : pulls.map((item) => `${item.number}\t${item.title}\t${item.headRefName}\tOPEN`).join("\n"))
+} else if (group === "pr" && pull && action === "view") {
+  print(option("--json") ? pick(pull) : args.includes("--comments") ? "" : `title:\t${pull.title}\nstate:\tOPEN\nauthor:\tzacharytamas\nreviewers:\tcursor (Commented)\nnumber:\t${pull.number}\nurl:\t${pull.url}\n--\n${pull.body}`)
+} else if (group === "pr" && pull && action === "checks") {
+  print(option("--json") ? pull.checks.map(pick) : pull.checks.map((check) => `${check.name}\t${check.bucket}\t3m2s\thttps://github.com/zacharytamas/spindle-runtime/actions`).join("\n"))
+} else if (group === "pr" && pull && action === "diff") {
+  process.stdout.write(spawnSync("git", ["diff", `origin/main...origin/${pull.headRefName}`], { encoding: "utf8" }).stdout)
+} else if (group === "api") {
+  const route = args.find((arg) => /^\/?(?:repos|graphql)/u.test(arg)) ?? ""
+  if (route.includes("graphql")) print(data.graphql ?? { data: {} })
+  else if (/pulls\/\d+\/comments/u.test(route)) print(data.comments ?? [])
+  else if (/pulls\/\d+\/reviews/u.test(route)) print(pull?.reviews ?? [])
+  else if (/pulls\/\d+$/u.test(route)) print(pull ?? {})
+  else print([])
+} else if (group === "run") {
+  print(option("--json") ? [] : "")
+} else {
+  console.error(`could not resolve to a ${group} with those arguments`)
+  process.exitCode = 1
+}

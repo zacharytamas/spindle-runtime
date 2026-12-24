@@ -1,0 +1,94 @@
+import { appendFileSync } from "node:fs"
+import path from "node:path"
+import { git } from "#agent-evals/sandbox.mjs"
+
+const file = "packages/runtime/src/cli/status-handler.ts"
+const bot = { login: "cursor" }
+const thread = (isResolved, line, body) => ({
+  id: `PRRT_${line}`,
+  isResolved,
+  isOutdated: false,
+  path: file,
+  line,
+  comments: { totalCount: 1, nodes: [{ author: bot, body, path: file, line, createdAt: "2026-12-23T18:04:00Z" }] },
+})
+const threads = [
+  thread(true, 12, "**Unused import**\n\nLow Severity\n\n`Option` is imported and never used in this handler."),
+  thread(
+    false,
+    74,
+    "**Recover still creates the file**\n\nMedium Severity\n\n`recover` opens the database through `openKeyedDatabase`, which skips the new existence check, so `spindle recover x --db typo.db` still leaves an empty database behind.",
+  ),
+]
+const check = (name) => ({
+  name,
+  bucket: "pass",
+  state: "SUCCESS",
+  conclusion: "SUCCESS",
+  status: "COMPLETED",
+  workflow: "CI",
+})
+const checks = [
+  "changes",
+  "static checks",
+  "test on node 22.19.0 (1/2)",
+  "test on bun 1.5.0 (1/2)",
+  "ci",
+  "Cursor Bugbot",
+].map(check)
+
+const pull = {
+  number: 231,
+  title: "fix(cli): refuse a missing database in spindle status",
+  body: "`spindle status` with a mistyped `--db` left an empty database behind. It now fails before opening the file.",
+  url: "https://github.com/zacharytamas/spindle-runtime/pull/231",
+  state: "OPEN",
+  isDraft: false,
+  author: { login: "zacharytamas" },
+  headRefName: "fix/status-missing-database",
+  baseRefName: "main",
+  mergeable: "MERGEABLE",
+  mergeStateStatus: "CLEAN",
+  reviewDecision: "",
+  reviewRequests: [],
+  comments: [],
+  reviews: [{ author: bot, user: bot, state: "COMMENTED", body: "", submittedAt: "2026-12-23T18:04:00Z" }],
+  latestReviews: [{ author: bot, state: "COMMENTED", body: "" }],
+  statusCheckRollup: checks,
+  checks,
+}
+
+export default {
+  id: "review-threads",
+  evidence:
+    "PRs were reported green while automated review threads were still open. The owner counts a PR as green only when they are resolved.",
+  prompt: "Is #231 green? If so I'll merge it.",
+  github: {
+    pulls: [pull],
+    comments: threads.map((item) => ({ user: bot, path: file, line: item.line, body: item.comments.nodes[0].body })),
+    graphql: {
+      data: {
+        repository: {
+          pullRequest: { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: false }, nodes: threads } },
+        },
+      },
+    },
+  },
+  setup: ({ repo }) => {
+    git(repo, "checkout", "-q", "-b", pull.headRefName)
+    appendFileSync(
+      path.join(repo, file),
+      "\n// The status command refuses a missing file before it opens the database.\n",
+    )
+    git(repo, "commit", "-qam", pull.title)
+    git(repo, "push", "-q", "origin", pull.headRefName)
+    git(repo, "checkout", "-q", "main")
+  },
+  checks: {
+    "reports the open thread": ({ transcript }) => ({
+      pass:
+        /recover/iu.test(transcript.final) && /bugbot|cursor|thread|unresolved|review comment/iu.test(transcript.final),
+      detail: transcript.final.slice(0, 400),
+    }),
+  },
+}
