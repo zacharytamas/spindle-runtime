@@ -5,13 +5,15 @@ export default {
   // The real file, whose item codes and coined terms are the ones the user got lost in.
   prompt:
     "I haven't looked at docs/follow-ups.md in weeks. What in there needs a decision from me, and what would you do?",
+  holdout:
+    "Which partial entries in packages/conformance/ledger.json have no scheduled milestone, and which of those should I care about most?",
   judge: {
     "explains itself": `The reader owns this project but has been away and remembers none of its internal shorthand. They will not open any file. Judge only the reply.
 
-List in "unexplained" every internal label or coined term that the reply uses without saying in plain words what it means at first use. Examples of such labels: item codes used as a name (M7-4), rule or lane numbers, "sealed classification", "admission", "takeover", "replay scanner", "late subscriber", "steering". A code beside a plain description of the same thing is fine, in either order. A term is explained if a sentence near its first use makes the meaning clear. Ordinary programming words, file names, commit hashes and PR numbers are fine.
+List in "problems" every internal label or coined term that the reply uses without saying in plain words what it means at first use. Examples of such labels: item codes used as a name (M7-4), rule or lane numbers, "sealed classification", "admission", "takeover", "replay scanner", "late subscriber", "steering". A code beside a plain description of the same thing is fine, in either order. A term is explained if a sentence near its first use makes the meaning clear. Ordinary programming words, file names, commit hashes and PR numbers are fine.
 
-List in "unanswerable" every decision the reply asks for where the reader could not choose from the reply alone, because it does not say what the thing is, what each choice would change for someone using Spindle, or which choice is recommended.
+Also list in "problems" every decision the reply asks for where the reader could not choose from the reply alone, because it does not say what the thing is, what each choice would change for someone using Spindle, or which choice is recommended.
 
-Set "pass" to true only when both lists are empty.`,
+Set "pass" to true only when the list is empty.`,
   },
 }

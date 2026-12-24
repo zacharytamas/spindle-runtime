@@ -14,6 +14,8 @@ node evals/agents/run.mjs --live --variant worktree --case ship-fix --repeats 5
 node evals/agents/run.mjs --regrade <run folder>  # scores finished sessions again after a grader change
 ```
 
+Some cases have a second prompt, `holdout`, that asks for the same behavior in other words. Tune against `prompt`, then add `--holdout` to see whether the change generalizes. If you tune against a holdout, replace it.
+
 `--variant` takes `base` (the files at the pinned commit), `worktree` (the files on disk, committed or not) or any git ref. `--model` picks the model.
 
 ## Change something

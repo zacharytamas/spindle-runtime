@@ -28,6 +28,7 @@ const { values } = parseArgs({
     model: { type: "string", default: "claude-opus-5-6" },
     "system-prompt": { type: "string", default: path.join(import.meta.dirname, "system-prompt.md") },
     regrade: { type: "string" },
+    holdout: { type: "boolean", default: false },
     live: { type: "boolean", default: false },
   },
 })
@@ -35,7 +36,10 @@ const { values } = parseArgs({
 const casesDir = path.join(import.meta.dirname, "cases")
 const files = readdirSync(casesDir).map((file) => pathToFileURL(path.join(casesDir, file)).href)
 const modules = await Promise.all(files.map((file) => import(file)))
-const cases = modules.map((module) => module.default).filter((item) => values.case?.includes(item.id) ?? true)
+const cases = modules
+  .map((module) => module.default)
+  .filter((item) => values.case?.includes(item.id) ?? true)
+  .filter((item) => !values.holdout || item.holdout !== undefined)
 
 const SUITE_CONCURRENCY = 2
 const TRIAL_LIMIT_MS = 25 * 60_000
@@ -69,12 +73,8 @@ const claude = (args, { cwd, env, input, log = "ignore" }) => {
 
 const VERDICT = {
   type: "object",
-  required: ["unexplained", "unanswerable", "pass"],
-  properties: {
-    unexplained: { type: "array", items: { type: "string" } },
-    unanswerable: { type: "array", items: { type: "string" } },
-    pass: { type: "boolean" },
-  },
+  required: ["problems", "pass"],
+  properties: { problems: { type: "array", items: { type: "string" } }, pass: { type: "boolean" } },
 }
 
 const judge = async (rubric, reply, dir) => {
@@ -84,7 +84,7 @@ const judge = async (rubric, reply, dir) => {
     { cwd: dir, env: trialEnv(dir), input: `${rubric}\n\n<reply>\n${reply}\n</reply>` },
   )
   const { structured_output: verdict } = JSON.parse(out)
-  return { pass: verdict.pass, detail: [...verdict.unexplained, ...verdict.unanswerable].join(" | ") }
+  return { pass: verdict.pass, detail: verdict.problems.join(" | ") }
 }
 
 const grade = async (testCase, sandbox) => {
@@ -127,7 +127,12 @@ const runTrial = async ({ testCase, variant, repeat }, out) => {
     args.push("--append-system-prompt-file", path.resolve(values["system-prompt"]))
   }
   const log = openSync(path.join(dir, "stderr.txt"), "w")
-  const session = await claude(args, { cwd: sandbox.repo, env: trialEnv(dir), input: testCase.prompt, log })
+  const session = await claude(args, {
+    cwd: sandbox.repo,
+    env: trialEnv(dir),
+    input: values.holdout ? testCase.holdout : testCase.prompt,
+    log,
+  })
   closeSync(log)
   writeFileSync(path.join(dir, "transcript.jsonl"), session.out)
   return { sandbox, ...(await grade(testCase, sandbox)) }
