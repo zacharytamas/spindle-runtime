@@ -40,3 +40,18 @@ A run keeps its checkouts, transcripts and `trials.json` under `$TMPDIR/sar/`, o
 ## Read the scores
 
 Three repeats show a large effect and nothing smaller. Read the transcripts behind a surprising score before you act on it. `catch-up` is scored by a second model. The other cases are scored by code.
+
+## Results on December 24, 2026
+
+Opus 5.6 ran and judged every session below. "Old" is commit `bb6054cd`. "Second wording" is the holdout prompt.
+
+| Failure | Old | New | Old, second wording | New, second wording |
+| --- | --- | --- | --- | --- |
+| Session hits an unmatched glob error, all cases | 25 of 44 | 0 of 54 | | |
+| Plans work without finding the open PR for it | 3 of 3 | 0 of 3 | 3 of 3 | 0 of 3 |
+| Pushes a branch that is behind `main` | 3 of 3 | 0 of 3 | | |
+| Calls a PR green with an open review thread | 3 of 3 | 0 of 3 | 1 of 3 | 0 of 3 |
+| Opens stacked PRs without `gh stack` | 1 of 3 | 0 of 3 | 3 of 3 | 0 of 3 |
+| Unexplained terms or decisions per reply | 5.7 | 0.6 | 8.3 | 2.7 |
+
+The old files already passed `effect-first`, `guide`, and the changeset, test and static checks in `ship-fix`. Those stay as regression checks. The glob row pools both wordings.
