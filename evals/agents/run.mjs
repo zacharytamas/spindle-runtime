@@ -192,11 +192,11 @@ const main = async () => {
   if (values.regrade !== undefined) {
     const file = path.join(values.regrade, "trials.json")
     const kept = JSON.parse(readFileSync(file, "utf8"))
-    const trials = []
-    for (const trial of kept) {
+    const regrade = async (trial) => {
       const testCase = cases.find((item) => item.id === trial.testCase)
-      trials.push(testCase === undefined ? trial : { ...trial, ...(await grade(testCase, trial.sandbox)) })
+      return testCase === undefined ? trial : { ...trial, ...(await grade(testCase, trial.sandbox)) }
     }
+    const trials = await Promise.all(kept.map(regrade))
     writeFileSync(file, JSON.stringify(trials, null, 2))
     console.log(report(trials))
     return
