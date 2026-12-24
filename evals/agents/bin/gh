@@ -4,7 +4,11 @@ const { spawnSync } = require("node:child_process")
 const { appendFileSync, readFileSync } = require("node:fs")
 const path = require("node:path")
 
+const isRepoFlag = (arg) => /^(?:-R|--repo)(?:=|$)/u.test(arg)
+
 const args = process.argv.slice(2)
+// gh takes the repository flag anywhere, even before the command. There is only one repository here.
+for (let at = args.findIndex(isRepoFlag); at !== -1; at = args.findIndex(isRepoFlag)) args.splice(at, args[at].includes("=") ? 1 : 2)
 const dir = path.resolve(__dirname, "..")
 const data = JSON.parse(readFileSync(path.join(dir, "gh.json"), "utf8"))
 appendFileSync(path.join(dir, "gh.log"), `${JSON.stringify(args)}\n`)
@@ -53,11 +57,14 @@ if (args.includes("--help") || args.includes("-h") || group === "--version") {
 } else if (group === "pr" && action === "list") {
   print(option("--json") ? pulls.map(pick) : pulls.map((item) => `${item.number}\t${item.title}\t${item.headRefName}\tOPEN`).join("\n"))
 } else if (group === "pr" && pull && action === "view") {
-  print(option("--json") ? pick(pull) : args.includes("--comments") ? "" : `title:\t${pull.title}\nstate:\tOPEN\nauthor:\tzacharytamas\nreviewers:\tcursor (Commented)\nnumber:\t${pull.number}\nurl:\t${pull.url}\n--\n${pull.body}`)
+  print(option("--json") ? pick(pull) : args.includes("--comments") ? pull.reviews.map((review) => `author:\t${review.author.login}\nassociation:\tnone\nedited:\tfalse\nstatus:\t${review.state.toLowerCase()}\n--\n${review.body}\n--`).join("\n") : `title:\t${pull.title}\nstate:\tOPEN\nauthor:\tzacharytamas\nreviewers:\tcursor (Commented)\nnumber:\t${pull.number}\nurl:\t${pull.url}\n--\n${pull.body}`)
 } else if (group === "pr" && pull && action === "checks") {
   print(option("--json") ? pull.checks.map(pick) : pull.checks.map((check) => `${check.name}\t${check.bucket}\t3m2s\thttps://github.com/zacharytamas/spindle-runtime/actions`).join("\n"))
 } else if (group === "pr" && pull && action === "diff") {
-  process.stdout.write(spawnSync("git", ["diff", `origin/main...origin/${pull.headRefName}`], { encoding: "utf8" }).stdout)
+  const diff = spawnSync("sh", ["-c", 'git fetch -q origin "$1" && git diff origin/main...FETCH_HEAD', "sh", pull.headRefName], { encoding: "utf8" })
+  process.stdout.write(diff.stdout)
+  process.stderr.write(diff.stderr)
+  process.exitCode = diff.status
 } else if (group === "api") {
   const route = args.find((arg) => /^\/?(?:repos|graphql)/u.test(arg)) ?? ""
   if (route.includes("graphql")) print(data.graphql ?? { data: {} })
