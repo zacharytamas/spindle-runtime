@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/binary.yml
+      - scripts/binary-notices.mjs
       - scripts/build-binary.sh
       - scripts/check-binary.sh
   workflow_call:
@@ -57,7 +58,7 @@ jobs:
       - run: bash scripts/check-binary.sh "$RUNNER_TEMP/out/spindle" "$RUNNER_TEMP"/release/packages/spindle-runtime-*.tgz
       - run: |
           cp LICENSE "$RUNNER_TEMP/out/"
-          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/spindle-preview-linux-${{ matrix.arch }}.tar.gz" spindle LICENSE
+          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/spindle-preview-linux-${{ matrix.arch }}.tar.gz" spindle LICENSE THIRD-PARTY-NOTICES.txt
       - uses: actions/upload-artifact@v7
         with:
           name: spindle-preview-linux-${{ matrix.arch }}

@@ -48,4 +48,6 @@ After the merge, the Release workflow runs CI, tests the packed artifact, and pu
 
 Each `spindle-runtime` release also gets `spindle-preview-linux-x64.tar.gz` and `spindle-preview-linux-arm64.tar.gz`, with their checksums, on its GitHub release. `scripts/build-binary.sh` compiles the packed tarball with `bun compile`, and `scripts/check-binary.sh` runs the result without Node or Bun. `bun compile` is experimental and can't cross-compile, so `.github/workflows/binary.yml` builds each one on its own runner. If a build fails, the npm release still goes out, without either executable.
 
+Each archive includes `THIRD-PARTY-NOTICES.txt`. `scripts/binary-notices.mjs` writes it from the packages that `bun compile` bundled and from the license files of the Bun version that compiled them. The build fails if a bundled package has no license file.
+
 The executable replaces Node, not a project's dependencies. A project still needs `npm install`. It interprets project code that it loads from disk, so a tool that spends its time computing runs faster on `bun --bun run spindle`.

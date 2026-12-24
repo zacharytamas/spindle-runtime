@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Compiles a packed spindle-runtime tarball into one executable for the machine that runs this script.
+# Writes THIRD-PARTY-NOTICES.txt beside it.
 # bun compile can't cross-compile, so each platform needs its own runner.
 set -euo pipefail
 
+scripts=$(cd "$(dirname "$0")" && pwd)
 archive=${1:?Pass the path to the spindle-runtime tarball}
 outfile=${2:?Pass the path to write the executable to}
 unset BUN_OPTIONS NODE_OPTIONS
@@ -23,4 +25,5 @@ bun compile --aot-allow-code-from-disk --compile-autoload-package-json \
   ./dist/platform/invocation-guard.js \
   ./dist/platform/invocation-worker.js \
   ./dist/platform/typegen-worker.js \
-  --asset "$wasm" --asset package.json --outfile "$outfile"
+  --asset "$wasm" --asset package.json --metafile="$sandbox/meta.json" --outfile "$outfile"
+node "$scripts/binary-notices.mjs" "$sandbox/meta.json" "$(bun --version)" > "$(dirname "$outfile")/THIRD-PARTY-NOTICES.txt"
