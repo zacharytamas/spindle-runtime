@@ -26,7 +26,7 @@ describe("packed controllers", () => {
           id: app.id,
           state: app.id,
           execution: null,
-          agentNames: ["assistant", "bootstrap_parent", "bootstrap_worker"],
+          agentNames: ["assistant", "bootstrap_parent", "bootstrap_worker", "slow_birth"],
           promptNames: ["assistant", "bootstrap_worker"],
           modelNames: ["gated"],
           handlerNames: [],

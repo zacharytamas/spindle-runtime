@@ -104,6 +104,26 @@ describe("serve flags", () => {
   )
 })
 
+describe("serve --hook-timeout", () => {
+  it.live(
+    "limits the creation hook of a thread that a client creates",
+    () =>
+      Effect.gen(function* () {
+        const files = yield* setup
+        const headers = { authorization: `Bearer ${yield* addAdminKey(files)}`, "content-type": "application/json" }
+        // The hook's own default of 30 seconds is longer than the endpoint limit, which would answer 504.
+        const server = yield* listen(files, ["--hook-timeout", "0.2", "--endpoint-timeout", "15"])
+        const created = yield* Effect.promise(() =>
+          fetch(`${server.url}/threads`, { method: "POST", headers, body: '{"agent_id":"slow_birth"}' }),
+        )
+        expect([created.status, yield* json(created)]).toMatchObject([200, { agent_id: "slow_birth" }])
+        expect(server.cli.err.join("\n")).toContain("did not settle within 200ms")
+        yield* shutdown(server.cli, files.db)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    40_000,
+  )
+})
+
 // M4-3b fix round 2, F8: a handler and a controller each return the moment their direct tool settles. The tool's
 // callback inherits the request's deadline, so its timer can settle the endpoint before the request's own timer runs.
 describe("endpoint deadline on the listener", () => {
