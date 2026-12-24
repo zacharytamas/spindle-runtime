@@ -1,0 +1,67 @@
+name: Preview executables
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/binary.yml
+      - scripts/build-binary.sh
+      - scripts/check-binary.sh
+  workflow_call:
+    inputs:
+      pack-id:
+        description: The artifact id of the release's packed tarballs. Without it, the job packs this commit.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - if: inputs.pack-id != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.pack-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - if: inputs.pack-id == ''
+        uses: pnpm/action-setup@v6
+      - if: inputs.pack-id == ''
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p "$RUNNER_TEMP/release/packages"
+          cd packages/runtime
+          pnpm pack --pack-destination "$RUNNER_TEMP/release/packages"
+      - run: bash scripts/build-binary.sh "$RUNNER_TEMP"/release/packages/spindle-runtime-*.tgz "$RUNNER_TEMP/out/spindle"
+      - run: bash scripts/check-binary.sh "$RUNNER_TEMP/out/spindle" "$RUNNER_TEMP"/release/packages/spindle-runtime-*.tgz
+      - run: |
+          cp LICENSE "$RUNNER_TEMP/out/"
+          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/spindle-preview-linux-${{ matrix.arch }}.tar.gz" spindle LICENSE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spindle-preview-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/spindle-preview-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
