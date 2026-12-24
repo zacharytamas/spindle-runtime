@@ -33,7 +33,7 @@ There is no copy to keep in step. The files you edit are the files the `worktree
 
 ## What a trial can reach
 
-`origin` is a bare repository beside the checkout. `gh` is a stand-in that answers from the case and logs each call. GitHub credentials and SSH are off. Sessions still run without permission prompts, as your user, so a case must never ask for something you would not run yourself.
+`origin` is a bare repository beside the checkout. `gh` is a stand-in that answers from the case and logs each call. GitHub logins are off for `gh`, for git over HTTPS and for SSH. The network stays on, because Claude needs it, so a session could still read this public repository on github.com and see something other than the fixture. Sessions still run without permission prompts, as your user, so a case must never ask for something you would not run yourself.
 
 A run keeps its checkouts, transcripts and `trials.json` under `$TMPDIR/sar/`, outside the repository, because Claude Code also reads `CLAUDE.md` from parent folders. The transcripts can contain your private instructions. Delete the folder when you are done.
 

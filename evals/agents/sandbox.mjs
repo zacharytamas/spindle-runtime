@@ -36,7 +36,7 @@ const applyVariant = (repo, variant) => {
     for (const file of lines(git(root, "ls-files", "-co", "--exclude-standard", "--", ...AGENT_FILES))) {
       if (existsSync(path.join(root, file))) {
         mkdirSync(path.dirname(path.join(repo, file)), { recursive: true })
-        cpSync(path.join(root, file), path.join(repo, file), { verbatimSymlinks: true })
+        cpSync(path.join(root, file), path.join(repo, file), { recursive: true, verbatimSymlinks: true })
       }
     }
   } else {
@@ -49,6 +49,32 @@ const applyVariant = (repo, variant) => {
 
 const isAgentFile = (file) =>
   /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/u.test(file) || /^\.(?:claude|agents)\//u.test(file) || file === "CONTRIBUTING.md"
+
+// The user's login and shell stay, so their own CLAUDE.md, skills, plugins and subscription apply. Credentials that
+// could bill an API account or reach GitHub do not.
+export const trialEnv = (dir) => {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !/^(?:ANTHROPIC_|CLAUDE(?!_CONFIG_DIR$)|OPENAI_|T3CODE|AI_AGENT|GH_|GITHUB_|SSH_|SPINDLE_|npm_)/u.test(name),
+    ),
+  )
+  return {
+    ...env,
+    PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
+    GH_CONFIG_DIR: path.join(dir, "gh-config"),
+    GIT_SSH_COMMAND: "/usr/bin/false",
+    GIT_ASKPASS: "/usr/bin/false",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "commit.gpgsign",
+    GIT_CONFIG_VALUE_0: "false",
+    // An empty helper clears every helper configured before it, such as the system keychain.
+    GIT_CONFIG_KEY_1: "credential.helper",
+    GIT_CONFIG_VALUE_1: "",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  }
+}
 
 export const createSandbox = (dir, variant, testCase) => {
   const repo = path.join(dir, "spindle-runtime")

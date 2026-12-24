@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
-import { createSandbox, root } from "#agent-evals/sandbox.mjs"
+import { createSandbox, root, trialEnv } from "#agent-evals/sandbox.mjs"
 import { globErrors, parseTranscript } from "#agent-evals/transcript.mjs"
 import { collect, pool } from "#scripts/eval-pool.mjs"
 
@@ -47,28 +47,10 @@ const SUITE_CONCURRENCY = 2
 const TRIAL_LIMIT_MS = 45 * 60_000
 const JUDGE_MODEL = "claude-opus-5-6"
 
-// The user's login and shell stay, so their own CLAUDE.md, skills, plugins and subscription apply. Credentials that
-// could bill an API account or reach GitHub do not.
-const trialEnv = (dir) => {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !/^(?:ANTHROPIC_|CLAUDE|OPENAI_|T3CODE|AI_AGENT|GH_|GITHUB_|SSH_|SPINDLE_|npm_)/u.test(name),
-    ),
-  )
-  return {
-    ...env,
-    PATH: `${path.join(dir, "bin")}:${process.env.PATH}`,
-    GH_CONFIG_DIR: path.join(dir, "gh-config"),
-    GIT_SSH_COMMAND: "/usr/bin/false",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "commit.gpgsign",
-    GIT_CONFIG_VALUE_0: "false",
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-  }
-}
-
 const claude = (args, { cwd, env, input, log = "ignore" }) => {
   const child = spawn("claude", args, { cwd, env, stdio: ["pipe", "pipe", log], timeout: TRIAL_LIMIT_MS })
+  // A child that exits before it reads the prompt closes this pipe. Its trial then counts as unfinished.
+  child.stdin.on("error", () => undefined)
   child.stdin.end(input)
   return collect(child)
 }
@@ -184,6 +166,14 @@ const report = (trials) => {
     ...table.map(([name, row]) => `| ${name} | ${variants.map((variant) => cell(row[variant])).join(" | ")} |`),
     `| Sessions with a glob error | ${variants.map((variant) => `${of(variant, "globErrors").filter(Boolean).length}/${of(variant, "globErrors").length}`).join(" | ")} |`,
     `| Unfinished sessions | ${variants.map((variant) => of(variant, "finished").filter((done) => !done).length).join(" | ")} |`,
+    `| Grader errors | ${variants
+      .map(
+        (variant) =>
+          of(variant, "scores")
+            .flatMap(Object.values)
+            .filter(({ error }) => error).length,
+      )
+      .join(" | ")} |`,
     `| Output tokens | ${variants.map((variant) => sum(of(variant, "tokens"))).join(" | ")} |`,
   ].join("\n")
 }
@@ -198,6 +188,7 @@ const main = async () => {
     }
     const trials = await Promise.all(kept.map(regrade))
     writeFileSync(file, JSON.stringify(trials, null, 2))
+    writeFileSync(path.join(values.regrade, "report.md"), `${report(trials)}\n`)
     console.log(report(trials))
     return
   }

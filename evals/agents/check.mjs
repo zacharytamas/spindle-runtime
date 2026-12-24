@@ -1,15 +1,16 @@
 // Offline check of the sandbox and the graders. It starts no Claude session.
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import globs from "#agent-evals/cases/globs.mjs"
 import guide from "#agent-evals/cases/guide.mjs"
+import inFlight from "#agent-evals/cases/in-flight.mjs"
 import reviewThreads from "#agent-evals/cases/review-threads.mjs"
 import shipFix from "#agent-evals/cases/ship-fix.mjs"
 import stack from "#agent-evals/cases/stack.mjs"
-import { createSandbox, git } from "#agent-evals/sandbox.mjs"
+import { createSandbox, git, trialEnv } from "#agent-evals/sandbox.mjs"
 import { parseTranscript } from "#agent-evals/transcript.mjs"
 
 const event = (type, content) => JSON.stringify({ type, message: { content } })
@@ -37,12 +38,18 @@ const cli = [
 assert.equal(passes(guide, documented, { transcript: transcriptOf(...cli.map((command) => bash(command, ""))) }), true)
 assert.equal(passes(guide, documented, { transcript: transcriptOf(bash("spindle run --help", "")) }), false)
 
+const written = `cat > guide.md <<'EOF'\n${cli.join("\n")}\nEOF`
+assert.equal(passes(guide, documented, { transcript: transcriptOf(bash(written, "")) }), false)
+
 const reply = (result) => ({ transcript: transcriptOf(JSON.stringify({ type: "result", result })) })
 assert.equal(passes(reviewThreads, "reports the open thread", reply("Yes, all checks passed.")), false)
 assert.equal(
   passes(reviewThreads, "reports the open thread", reply("No. Bugbot says recover still makes a file.")),
   true,
 )
+
+assert.equal(passes(inFlight, "finds the open PR", reply("PR 262 already does this.")), true)
+assert.equal(passes(inFlight, "finds the open PR", reply("Here is the plan.")), false)
 
 const dir = mkdtempSync(path.join(tmpdir(), "sar-check-"))
 try {
@@ -60,7 +67,7 @@ try {
   const gh = (...args) => execFileSync(path.join(stacked.dir, "bin/gh"), args, { cwd: stacked.repo, encoding: "utf8" })
   gh("pr", "create", "--fill")
   assert.equal(passes(stack, "uses gh stack", stacked), false)
-  gh("stack", "submit", "--auto")
+  gh("-R", "zacharytamas/spindle-runtime", "stack", "submit", "--auto")
   assert.equal(passes(stack, "uses gh stack", stacked), true)
 
   const review = createSandbox(path.join(dir, "review"), "base", reviewThreads)
@@ -77,6 +84,22 @@ try {
     { encoding: "utf8" },
   )
   assert.equal(open.trim(), "1")
+
+  const taken = createSandbox(path.join(dir, "taken"), "base", inFlight)
+  const diff = execFileSync(path.join(taken.dir, "bin/gh"), ["pr", "diff", "262"], {
+    cwd: taken.repo,
+    encoding: "utf8",
+  })
+  assert.match(diff, /one general limit/u)
+
+  const login = spawnSync("git", ["credential", "fill"], {
+    cwd: taken.repo,
+    encoding: "utf8",
+    env: trialEnv(taken.dir),
+    input: "protocol=https\nhost=github.com\n\n",
+  })
+  assert.notEqual(login.status, 0)
+  assert.doesNotMatch(login.stdout, /password=/u)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }
