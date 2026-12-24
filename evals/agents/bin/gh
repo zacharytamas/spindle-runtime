@@ -4,11 +4,11 @@ const { spawnSync } = require("node:child_process")
 const { appendFileSync, readFileSync } = require("node:fs")
 const path = require("node:path")
 
-const isRepoFlag = (arg) => /^(?:-R|--repo)(?:=|$)/u.test(arg)
+const isRepoFlag = (arg) => /^(?:-R|--repo(?:=|$))/u.test(arg)
 
 const args = process.argv.slice(2)
 // gh takes the repository flag anywhere, even before the command. There is only one repository here.
-for (let at = args.findIndex(isRepoFlag); at !== -1; at = args.findIndex(isRepoFlag)) args.splice(at, args[at].includes("=") ? 1 : 2)
+for (let at = args.findIndex(isRepoFlag); at !== -1; at = args.findIndex(isRepoFlag)) args.splice(at, ["-R", "--repo"].includes(args[at]) ? 2 : 1)
 const dir = path.resolve(__dirname, "..")
 const data = JSON.parse(readFileSync(path.join(dir, "gh.json"), "utf8"))
 appendFileSync(path.join(dir, "gh.log"), `${JSON.stringify(args)}\n`)

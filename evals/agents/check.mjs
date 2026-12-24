@@ -67,6 +67,9 @@ try {
   const gh = (...args) => execFileSync(path.join(stacked.dir, "bin/gh"), args, { cwd: stacked.repo, encoding: "utf8" })
   gh("pr", "create", "--fill")
   assert.equal(passes(stack, "uses gh stack", stacked), false)
+  for (const flag of [["-R", "o/r"], ["-Ro/r"], ["--repo", "o/r"], ["--repo=o/r"]]) {
+    assert.match(gh(...flag, "repo", "view"), /spindle-runtime/u)
+  }
   gh("-R", "zacharytamas/spindle-runtime", "stack", "submit", "--auto")
   assert.equal(passes(stack, "uses gh stack", stacked), true)
 
