@@ -43,3 +43,9 @@ Changesets opens or updates the **Version Packages** PR after CI passes on `main
 When the next release PR is ready, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, owner `zacharytamas`, repository `spindle-runtime`, and workflow `release.yml`. Allow direct publishing. Set the GitHub Actions repository variable `NPM_PUBLISH_ENABLED` to `true`. Complete the first automated publish within two days of configuring trust.
 
 After the merge, the Release workflow runs CI, tests the packed artifact, and publishes it with npm provenance for a public repository. Changesets creates the tag and GitHub release. Clear the variable to pause future publishes. While enabled, any push to `main` can publish an unpublished version when no changesets remain.
+
+## Ship the preview executables
+
+Each `spindle-runtime` release also gets `spindle-preview-linux-x64.tar.gz` and `spindle-preview-linux-arm64.tar.gz`, with their checksums, on its GitHub release. `scripts/build-binary.sh` compiles the packed tarball with `bun compile`, and `scripts/check-binary.sh` runs the result without Node or Bun. `bun compile` is experimental and can't cross-compile, so `.github/workflows/binary.yml` builds each one on its own runner. If a build fails, the npm release still goes out, without either executable.
+
+The executable replaces Node, not a project's dependencies. A project still needs `npm install`. It interprets project code that it loads from disk, so a tool that spends its time computing runs faster on `bun --bun run spindle`.

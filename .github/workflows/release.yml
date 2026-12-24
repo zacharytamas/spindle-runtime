@@ -118,6 +118,13 @@ jobs:
           path: ${{ runner.temp }}/release
       - run: bash scripts/check-package.sh "$RUNNER_TEMP"/release/packages/spindle-runtime-*.tgz
 
+  # Nothing that publishes to npm needs this job, because bun compile is experimental.
+  binary:
+    needs: pack
+    uses: ./.github/workflows/binary.yml
+    with:
+      pack-id: ${{ needs.pack.outputs.pack-id }}
+
   publish:
     needs: pack
     if: vars.NPM_PUBLISH_ENABLED == 'true'
@@ -125,6 +132,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    outputs:
+      packages: ${{ steps.publish.outputs.published-packages }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,6 +143,28 @@ jobs:
         with:
           node-version: "24"
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: changesets/action/publish@v2
+      - id: publish
+        uses: changesets/action/publish@v2
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-id }}
+
+  preview:
+    name: attach the preview executables
+    needs: [binary, publish]
+    if: contains(needs.publish.outputs.packages, '"spindle-runtime"')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: spindle-preview-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGES: ${{ needs.publish.outputs.packages }}
+        run: |
+          tag=$(jq -er '.[] | select(.name == "spindle-runtime") | "\(.name)@\(.version)"' <<< "$PACKAGES")
+          sha256sum spindle-preview-*.tar.gz > spindle-preview-SHA256SUMS
+          gh release upload "$tag" spindle-preview-* --clobber
