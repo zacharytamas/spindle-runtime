@@ -11,7 +11,7 @@ node evals/agents/check.mjs                       # checks the sandbox and grade
 node evals/agents/run.mjs                         # prints the plan
 node evals/agents/run.mjs --live                  # compares the pinned files with your working tree
 node evals/agents/run.mjs --live --variant worktree --case ship-fix --repeats 5
-node evals/agents/run.mjs --regrade <run folder>  # scores finished sessions again after a grader change
+node evals/agents/run.mjs --regrade <run folder>  # scores finished sessions again; repeat --holdout if the run used it
 ```
 
 Some cases have a second prompt, `holdout`, that asks for the same behavior in other words. Tune against `prompt`, then add `--holdout` to see whether the change generalizes. If you tune against a holdout, replace it.

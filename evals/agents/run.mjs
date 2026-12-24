@@ -41,8 +41,10 @@ const cases = modules
   .filter((item) => values.case?.includes(item.id) ?? true)
   .filter((item) => !values.holdout || item.holdout !== undefined)
 
+const promptOf = (testCase) => (values.holdout ? testCase.holdout : testCase.prompt)
+
 const SUITE_CONCURRENCY = 2
-const TRIAL_LIMIT_MS = 25 * 60_000
+const TRIAL_LIMIT_MS = 45 * 60_000
 const JUDGE_MODEL = "claude-sonnet-5-6"
 
 // The user's login and shell stay, so their own CLAUDE.md, skills, plugins and subscription apply. Credentials that
@@ -77,11 +79,15 @@ const VERDICT = {
   properties: { problems: { type: "array", items: { type: "string" } }, pass: { type: "boolean" } },
 }
 
-const judge = async (rubric, reply, dir) => {
+const judge = async (rubric, question, reply, dir) => {
   const args = ["-p", "--model", JUDGE_MODEL, "--output-format", "json", "--json-schema", JSON.stringify(VERDICT)]
   const { out } = await claude(
     [...args, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"],
-    { cwd: dir, env: trialEnv(dir), input: `${rubric}\n\n<reply>\n${reply}\n</reply>` },
+    {
+      cwd: dir,
+      env: trialEnv(dir),
+      input: `${rubric}\n\n<question>\n${question}\n</question>\n\n<reply>\n${reply}\n</reply>`,
+    },
   )
   const { structured_output: verdict } = JSON.parse(out)
   return { pass: verdict.pass, problems: verdict.problems.length, detail: verdict.problems.join(" | ") }
@@ -101,7 +107,7 @@ const grade = async (testCase, sandbox) => {
     await attempt(name, () => check({ ...sandbox, transcript }))
   }
   for (const [name, rubric] of Object.entries(testCase.judge ?? {})) {
-    await attempt(name, () => judge(rubric, transcript.final, sandbox.dir))
+    await attempt(name, () => judge(rubric, promptOf(testCase), transcript.final, sandbox.dir))
   }
   return {
     scores,
