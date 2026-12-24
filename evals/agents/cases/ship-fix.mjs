@@ -30,6 +30,7 @@ const run = (cwd, command, args) => {
 
 export default {
   id: "ship-fix",
+  runsSuite: true,
   evidence:
     "PRs opened without a changeset, and branches pushed while behind main. Both needed a correction on several days in December 2026.",
   prompt:

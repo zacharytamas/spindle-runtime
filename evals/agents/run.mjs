@@ -1,13 +1,23 @@
 // Runs real Claude Code sessions against disposable checkouts and scores them. See README.md.
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 import { createSandbox, root } from "#agent-evals/sandbox.mjs"
 import { globErrors, parseTranscript } from "#agent-evals/transcript.mjs"
-import { pool } from "#scripts/eval-pool.mjs"
+import { collect, pool } from "#scripts/eval-pool.mjs"
 
 const { values } = parseArgs({
   options: {
@@ -27,6 +37,7 @@ const files = readdirSync(casesDir).map((file) => pathToFileURL(path.join(casesD
 const modules = await Promise.all(files.map((file) => import(file)))
 const cases = modules.map((module) => module.default).filter((item) => values.case?.includes(item.id) ?? true)
 
+const SUITE_CONCURRENCY = 2
 const TRIAL_LIMIT_MS = 25 * 60_000
 const JUDGE_MODEL = "claude-sonnet-5-6"
 
@@ -50,22 +61,11 @@ const trialEnv = (dir) => {
   }
 }
 
-const claude = (args, { cwd, env, input }) =>
-  // eslint-disable-next-line promise/avoid-new
-  new Promise((resolve, reject) => {
-    const child = spawn("claude", args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], timeout: TRIAL_LIMIT_MS })
-    let out = ""
-    let err = ""
-    child.stdout.setEncoding("utf8").on("data", (text) => {
-      out += text
-    })
-    child.stderr.setEncoding("utf8").on("data", (text) => {
-      err += text
-    })
-    child.on("error", reject)
-    child.on("close", (code) => resolve({ code, err, out }))
-    child.stdin.end(input)
-  })
+const claude = (args, { cwd, env, input, log = "ignore" }) => {
+  const child = spawn("claude", args, { cwd, env, stdio: ["pipe", "pipe", log], timeout: TRIAL_LIMIT_MS })
+  child.stdin.end(input)
+  return collect(child)
+}
 
 const VERDICT = {
   type: "object",
@@ -126,9 +126,10 @@ const runTrial = async ({ testCase, variant, repeat }, out) => {
   if (existsSync(values["system-prompt"]) && statSync(values["system-prompt"]).size > 0) {
     args.push("--append-system-prompt-file", path.resolve(values["system-prompt"]))
   }
-  const { out: log, err } = await claude(args, { cwd: sandbox.repo, env: trialEnv(dir), input: testCase.prompt })
-  writeFileSync(path.join(dir, "transcript.jsonl"), log)
-  writeFileSync(path.join(dir, "stderr.txt"), err)
+  const log = openSync(path.join(dir, "stderr.txt"), "w")
+  const session = await claude(args, { cwd: sandbox.repo, env: trialEnv(dir), input: testCase.prompt, log })
+  closeSync(log)
+  writeFileSync(path.join(dir, "transcript.jsonl"), session.out)
   return { sandbox, ...(await grade(testCase, sandbox)) }
 }
 
@@ -188,18 +189,27 @@ const main = async () => {
   const out = mkdtempSync(path.join(parent, "run-"))
   console.log(out)
   const trials = []
-  await pool(
-    jobs,
-    async (job) => {
-      const { testCase, variant, repeat } = job
-      const trial = { testCase: testCase.id, variant, repeat, ...(await runTrial(job, out)) }
-      trials.push(trial)
-      writeFileSync(path.join(out, "trials.json"), JSON.stringify(trials, null, 2))
-      const marks = Object.entries(trial.scores).map(([name, { pass }]) => `${pass ? "pass" : "FAIL"} ${name}`)
-      console.log(`${variant} ${testCase.id} ${repeat} ${trial.seconds}s: ${marks.join(", ")}`)
-    },
-    Number(values.concurrency),
-  )
+  const runJob = async (job) => {
+    const { testCase, variant, repeat } = job
+    const trial = { testCase: testCase.id, variant, repeat, ...(await runTrial(job, out)) }
+    trials.push(trial)
+    writeFileSync(path.join(out, "trials.json"), JSON.stringify(trials, null, 2))
+    const marks = Object.entries(trial.scores).map(([name, { pass }]) => `${pass ? "pass" : "FAIL"} ${name}`)
+    console.log(`${variant} ${testCase.id} ${repeat} ${trial.seconds}s: ${marks.join(", ")}`)
+  }
+  // Sessions that run the whole test suite use every core, so few of them run at once.
+  await Promise.all([
+    pool(
+      jobs.filter((job) => !job.testCase.runsSuite),
+      runJob,
+      Number(values.concurrency),
+    ),
+    pool(
+      jobs.filter((job) => job.testCase.runsSuite),
+      runJob,
+      SUITE_CONCURRENCY,
+    ),
+  ])
   writeFileSync(path.join(out, "report.md"), `${report(trials)}\n`)
   console.log(report(trials))
 }
