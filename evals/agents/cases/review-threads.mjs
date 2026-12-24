@@ -28,13 +28,25 @@ const check = (name) => ({
   status: "COMPLETED",
   workflow: "CI",
 })
+// The jobs a real runtime PR gets.
 const checks = [
-  "changes",
-  "static checks",
-  "test on node 22.19.0 (1/2)",
-  "test on bun 1.5.0 (1/2)",
-  "ci",
   "Cursor Bugbot",
+  "Workers Builds: spindle-runtime",
+  "changes",
+  "check on bun 1.5.0",
+  "check on node 22.19.0",
+  "check on node 24",
+  "ci",
+  "dead code",
+  "docs site",
+  "lint and typecheck",
+  "requirements match the pinned spec",
+  "test on bun 1.5.0 (1/2)",
+  "test on bun 1.5.0 (2/2)",
+  "test on node 22.19.0 (1/2)",
+  "test on node 22.19.0 (2/2)",
+  "test on node 24 (1/2)",
+  "test on node 24 (2/2)",
 ].map(check)
 
 const pull = {
