@@ -40,6 +40,25 @@ A `#runtime` path resolves to `src` only under the `spindle-source` condition an
 - **Resolve material findings.** Fix incorrect behavior, data loss, secret exposure, broken durability or isolation, and unsupported conformance claims before merging. Record actionable deferred work in [open work](docs/follow-ups.md) with the scenario and what would settle it. Keep raw review logs local.
 - **Diagnose failures before retrying.** When a full-suite or benchmark run exits non-zero, keep the JSON report and record the exact failing test name and stack trace before rerunning or calling it a flake. Do not treat a clean retry as proof that a failure is unrelated.
 
+## Keep in step with GitHub
+
+- **Look for open work first.** Before you plan or build something, run `gh pr list`. If an open PR covers it, lead with that instead of a second version.
+- **Update the branch before you push.** Other sessions land work while you do yours. Run `git fetch origin`, rebase onto `origin/main`, and rerun the checks that the new commits could affect.
+- **Add a changeset when users would notice the change.** [CONTRIBUTING.md](CONTRIBUTING.md#describe-a-release) says which changes need one. Commit it with the change.
+- **Open dependent PRs with `gh stack`.** Use `gh stack init <bottom> <top>` and `gh stack submit --auto --open`, or `gh stack link <bottom> <top>` for PRs that exist. A PR whose base is another branch is not a stack until you do.
+- **Read review threads before you call a PR green or ready.** Green means that the checks pass and no review thread is unresolved. `gh pr view` and `gh pr checks` do not show threads, and a passing Bugbot check can still have findings. Ask for them:
+
+  ```sh
+  gh api graphql -F number=<PR> -f query='query($number: Int!) { repository(owner: "zacharytamas", name: "spindle-runtime") { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved path line comments(first: 1) { nodes { author { login } body } } } } } } }'
+  ```
+
+## Write replies for someone who has been away
+
+The owner reads your reply without opening the files you read, and does not remember the names that sessions and design notes give things.
+
+- Say what a thing does in plain words the first time it comes up. Item codes, rule numbers and terms from the design notes can follow in parentheses, but never stand in for the description.
+- For each decision you ask for, say what happens today, what each choice would change for someone who uses Spindle, and which one you recommend.
+
 ## Keep the ledger true
 
 A requirement counts as implemented only when `packages/conformance/ledger.json` maps it to a passing test. Name a test the way Vitest prints it, `<file> > <describe> > <title>`. Edit only the entries for the requirement ids that your change covers.
