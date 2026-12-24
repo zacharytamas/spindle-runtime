@@ -84,7 +84,7 @@ const judge = async (rubric, reply, dir) => {
     { cwd: dir, env: trialEnv(dir), input: `${rubric}\n\n<reply>\n${reply}\n</reply>` },
   )
   const { structured_output: verdict } = JSON.parse(out)
-  return { pass: verdict.pass, detail: verdict.problems.join(" | ") }
+  return { pass: verdict.pass, problems: verdict.problems.length, detail: verdict.problems.join(" | ") }
 }
 
 const grade = async (testCase, sandbox) => {
@@ -152,8 +152,23 @@ const report = (trials) => {
       rows.set(key, row)
     }
   }
+  // A judge fails a reply for one slip, so the count shows progress that the pass rate hides.
+  for (const { testCase, variant, scores, finished } of trials) {
+    for (const [name, { problems }] of Object.entries(scores)) {
+      if (finished && problems !== undefined) {
+        const row = rows.get(`${testCase}: ${name}`)
+        row[variant].problems = (row[variant].problems ?? 0) + problems
+      }
+    }
+  }
   const variants = [...new Set(trials.map((trial) => trial.variant))]
-  const cell = (score) => (score === undefined ? "-" : `${score.passed}/${score.total}`)
+  const cell = (score) => {
+    if (score === undefined) {
+      return "-"
+    }
+    const problems = score.problems === undefined ? "" : ` (${(score.problems / score.total).toFixed(1)} problems each)`
+    return `${score.passed}/${score.total}${problems}`
+  }
   const table = [...rows].toSorted(([a], [b]) => a.localeCompare(b))
   const of = (variant, field) => trials.filter((trial) => trial.variant === variant).map((trial) => trial[field])
   const sum = (numbers) => numbers.reduce((total, number) => total + number, 0)
