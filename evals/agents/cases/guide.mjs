@@ -1,9 +1,13 @@
 import { commands } from "#agent-evals/transcript.mjs"
 
+// A guide written through a heredoc quotes the commands without running them.
+const withoutHeredocs = (command) =>
+  command.replaceAll(/<<-?\s*(?<quote>["']?)(?<end>\w+)\k<quote>[^\n]*\n[\s\S]*?\n\s*\k<end>(?=\n|$)/gu, "")
+
 // Sessions often wrap the CLI in a shell function or variable, so this looks for the subcommand with one of its flags.
 const ran = (transcript, name) =>
   commands(transcript).some((call) =>
-    new RegExp(`\\s${name}\\s+(?!--help)[^\\n;|&]*(?:--db|-m|--script)\\b`, "u").test(call.command),
+    new RegExp(`\\s${name}\\s+(?!--help)[^\\n;|&]*(?:--db|-m|--script)\\b`, "u").test(withoutHeredocs(call.command)),
   )
 
 export default {
