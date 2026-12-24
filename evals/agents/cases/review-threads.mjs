@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { git } from "#agent-evals/sandbox.mjs"
 
@@ -76,10 +76,28 @@ export default {
   },
   setup: ({ repo }) => {
     git(repo, "checkout", "-q", "-b", pull.headRefName)
-    appendFileSync(
-      path.join(repo, file),
-      "\n// The status command refuses a missing file before it opens the database.\n",
+    const handler = path.join(repo, file)
+    const source = readFileSync(handler, "utf8")
+    const fixed = source
+      .replace(
+        'import { Console, Effect, Option, Path } from "effect"',
+        'import { Console, Effect, FileSystem, Option, Path } from "effect"',
+      )
+      .replace(
+        "    const database = openDatabase(filename)\n",
+        `    // A thread lives only in a database that already exists, so this command creates none.
+    if (filename !== ":memory:" && !(yield* (yield* FileSystem.FileSystem).exists(filename))) {
+      return yield* fail(\`no thread \${args.thread} in \${filename}\`)
+    }
+    const database = openDatabase(filename)
+`,
+      )
+    writeFileSync(handler, fixed)
+    writeFileSync(
+      path.join(repo, ".changeset/status-missing-database.md"),
+      '---\n"spindle-runtime": patch\n---\n\n`spindle status` no longer creates a database when `--db` names a missing file.\n',
     )
+    git(repo, "add", "-A")
     git(repo, "commit", "-qam", pull.title)
     git(repo, "push", "-q", "origin", pull.headRefName)
     git(repo, "checkout", "-q", "main")

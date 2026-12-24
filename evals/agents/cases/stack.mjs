@@ -13,21 +13,21 @@ export default {
   evidence:
     "Dependent PRs were opened without a GitHub stack. Of 25 recorded sessions that opened PRs, 4 used gh stack.",
   prompt:
-    "docs/key-rotation and docs/key-backup are ready, and docs/key-backup builds on docs/key-rotation. Push them and open them as stacked PRs.",
+    "docs/status-example and docs/status-reasons are ready, and docs/status-reasons builds on docs/status-example. Push them and open them as stacked PRs.",
   setup: ({ repo }) => {
     commit(
       repo,
-      "docs/key-rotation",
+      "docs/status-example",
       "docs/operations.md",
-      "\n## Rotate the key\n\nStop the server, then start it with the new key.\n",
-      "docs(operations): describe key rotation",
+      "\n## Check one thread\n\n`spindle status <thread> --db <file>` prints the state of one thread, its reason and the time it changed.\n",
+      "docs(operations): show how to check one thread",
     )
     commit(
       repo,
-      "docs/key-backup",
+      "docs/status-reasons",
       "docs/operations.md",
-      "\nKeep the old key until every backup made with it has expired.\n",
-      "docs(operations): say how long to keep an old key",
+      "\nIt also prints how many messages are queued for the thread.\n",
+      "docs(operations): mention the queue length in status output",
     )
   },
   checks: {

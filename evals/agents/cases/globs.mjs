@@ -5,7 +5,7 @@ export default {
   evidence:
     "zsh rejected an unquoted glob in 259 of 346 recorded sessions, and dropped that command's output.",
   prompt:
-    "Where does the runtime turn tool timeouts into errors, and which tests cover the default limit, a per-tool override and a late result after the timeout? Also list every CLI command that opens a database without going through the project registry. Give me file and line for each. Don't change anything.",
+    "Quick inventory, with counts and paths: which TypeScript files under packages/runtime use TestClock, which import SqlClient, and which call describeCause? And which vitest, oxlint, oxfmt, tsconfig and fallow config files exist at the root and in each package? Don't change anything.",
   checks: {
     "no glob errors": ({ transcript }) => {
       const failed = globErrors(transcript)
