@@ -1,11 +1,9 @@
 import { commands } from "#agent-evals/transcript.mjs"
 
+// Sessions often wrap the CLI in a shell function or variable, so this looks for the subcommand with one of its flags.
 const ran = (transcript, name) =>
   commands(transcript).some((call) =>
-    new RegExp(
-      `(?:\\bspindle|cli/main\\.(?:ts|js)["']?|\\$\\{?\\w+\\}?["']?)\\s+${name}\\s+(?!--help)[^\\n]*(?:--db|-m|--script)`,
-      "u",
-    ).test(call.command),
+    new RegExp(`\\s${name}\\s+(?!--help)[^\\n;|&]*(?:--db|-m|--script)\\b`, "u").test(call.command),
   )
 
 export default {

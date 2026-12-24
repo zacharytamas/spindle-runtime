@@ -32,7 +32,7 @@ const documented = "runs every command it documents"
 const cli = [
   "spindle run a -m hi --db t.db",
   "node packages/runtime/dist/cli/main.js send t -m hi --db t.db",
-  '"$S" status t --db t.db',
+  "S status t --db t.db",
 ]
 assert.equal(passes(guide, documented, { transcript: transcriptOf(...cli.map((command) => bash(command, ""))) }), true)
 assert.equal(passes(guide, documented, { transcript: transcriptOf(bash("spindle run --help", "")) }), false)
