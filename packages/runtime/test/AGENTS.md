@@ -15,7 +15,3 @@ Most test files run in the `${runtime}-shared` Vitest project (`vitest.config.ts
 Prefer in-process setup helpers (`seed` in `packages/runtime/test/server/live.ts`, `seedQueue` in `packages/runtime/test/cli/processes.ts`, `addKey` from `#runtime/store/keys.ts`, and `useCodeState()` for QuickJS worker tests). Spawn a real `spindle` subprocess only when testing CLI parsing, signals, exit codes, cross-process SQLite locking, or cross-runtime behavior.
 
 Avoid tight wall-clock upper bounds (such as `<= 50ms`) on subprocesses or worker pools that run alongside parallel workers. Synchronize on events or use generous failure bounds.
-
-## Keep CI workflow checks passing
-
-`packages/runtime/test/lint/workflows.test.ts` validates `.github/workflows/*.yml` for consistent action versions across workflows, `include-hidden-files: true` on dot-prefixed upload paths, `if-no-files-found: error` on blob uploads, and `vitest run` on every CI test or merge invocation.
