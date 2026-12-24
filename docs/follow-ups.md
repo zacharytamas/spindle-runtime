@@ -21,7 +21,7 @@ The remaining items have no scheduled work.
 
 ### Test suite
 
-- **Segfault on Node 24.** A Vitest worker exited with SIGSEGV while it ran the [type generation tests](../packages/runtime/test/registry/typegen.test.ts), on Node 24.22.3 ([December 17](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450)) and 24.24.0 ([December 23](https://github.com/zacharytamas/spindle-runtime/actions/runs/51369210759)). Both runs were on Linux in CI. Those tests start and terminate a `worker_threads` Worker for [each load](../packages/runtime/src/platform/typegen-host.ts), which is the suspected cause. The file passed 18 runs in a row on Node 24.24.0 on macOS. Reproduce it on Linux with a core dump, then report it to Node or change how the Worker ends.
+- **Worker crash on Node 24.** A Vitest worker exited with SIGSEGV while it ran the [type generation tests](../packages/runtime/test/registry/typegen.test.ts), on Node 24.22.3 ([December 17](https://github.com/zacharytamas/spindle-runtime/actions/runs/50121126450)) and 24.24.0 ([December 23](https://github.com/zacharytamas/spindle-runtime/actions/runs/51369210759)). It exited with SIGTRAP on 24.24.0 on [December 24](https://github.com/zacharytamas/spindle-runtime/actions/runs/51685177828). All three runs were on Linux in CI. Those tests start and terminate a `worker_threads` Worker for [each load](../packages/runtime/src/platform/typegen-host.ts), which is the suspected cause. The file passed 18 runs in a row on Node 24.24.0 on macOS. Reproduce it on Linux with a core dump, then report it to Node or change how the Worker ends.
 
 ### Provider and CLI work
 
