@@ -514,7 +514,7 @@ const responseOf = (body: unknown, exclude: boolean, dialect: ChatDialect): Prov
   const [choice] = body.choices
   const message = Predicate.isObject(choice.message) ? choice.message : {}
   const toolCalls: ProviderToolCallPart[] = []
-  for (const part of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
+  for (const [index, part] of (Array.isArray(message.tool_calls) ? message.tool_calls : []).entries()) {
     if (!Predicate.isObject(part) || !Predicate.isObject(part.function)) {
       continue
     }
@@ -530,7 +530,8 @@ const responseOf = (body: unknown, exclude: boolean, dialect: ChatDialect): Prov
       )
     }
     toolCalls.push({
-      id: String(part.id),
+      // The runtime keeps calls by id, so calls that arrive without one need distinct ids, as in a stream.
+      id: typeof part.id === "string" ? part.id : `call_${index}`,
       name: String(part.function.name),
       arguments: parsed,
       ...(Predicate.isObject(part.extra_content) ? { extraContent: part.extra_content } : {}),

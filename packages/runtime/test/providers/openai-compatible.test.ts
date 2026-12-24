@@ -928,6 +928,29 @@ describe("openaiCompatible responses", () => {
   })
 })
 
+describe("openaiCompatible tool calls without an id", () => {
+  it("keeps every call that generate and stream receive", async () => {
+    const calls = ["lookup", "other"].map((name) => ({ type: "function", function: { name, arguments: "{}" } }))
+    const { fetch } = transport((entry) =>
+      entry.body.stream === true
+        ? sse([
+            { choices: [{ delta: { tool_calls: calls.map((call, index) => ({ index, ...call })) } }] },
+            { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+          ])
+        : Response.json({ choices: [{ message: { content: null, tool_calls: calls }, finish_reason: "tool_calls" }] }),
+    )
+    const provider = openaiCompatible({ apiKey: "", fetch })
+    const expected = [
+      { id: "call_0", name: "lookup", arguments: {} },
+      { id: "call_1", name: "other", arguments: {} },
+    ]
+    expect((await provider.generate(request)).toolCalls).toStrictEqual(expected)
+    const done = (await collect(await provider.stream(request))).filter((chunk) => chunk.type === "tool-call-done")
+    expect(done).toHaveLength(2)
+    expect(done).toMatchObject(expected.map(({ id }) => ({ id })))
+  })
+})
+
 // ProviderToolCallPart.extraContent in @standardagents/spec 0.45.13: "Provider-specific metadata that must round-trip
 // with the tool call", such as a thought signature that has to be echoed back on the next turn. On the chat
 // completions wire of endpoints that send it, it is the extra_content member of a tool_calls entry, in a response
