@@ -3,7 +3,7 @@ import type { Scope } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { SqlClient } from "effect/sql/SqlClient"
-import { platformName, SqliteLive } from "#platform"
+import { platformName, processId, SqliteLive } from "#platform"
 import { appendMessages } from "#runtime/scripts/store-fixtures.ts"
 import { bindProject } from "#runtime/store/sealed.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
@@ -16,6 +16,7 @@ export const main = source("../../src/cli/main.ts")
 export const probe = source("../../scripts/queue-probe.ts")
 export const storeProbe = source("../../scripts/store-probe.ts")
 const fixture = source("../../../conformance/fixtures/queue")
+const endWithWorker = source("../../../conformance/fixtures/queue/end-with-worker.mjs")
 const shiftClock = source("../../../conformance/fixtures/queue/shift-clock.mjs")
 export const shortBusy = source("../../../conformance/fixtures/queue/short-busy.mjs")
 
@@ -72,7 +73,15 @@ export const startCommand = (
     const [name = "", ...args] = words
     const handle = yield* ChildProcess.make(name, args, {
       ...options,
-      env: { SPINDLE_GATE_DIR: gate, NODE_NO_WARNINGS: "1", ...options.env },
+      env: {
+        SPINDLE_GATE_DIR: gate,
+        NODE_NO_WARNINGS: "1",
+        // Options and not arguments, so the preload also reaches a command that a shell or a terminal starts.
+        NODE_OPTIONS: `--import=${endWithWorker}`,
+        BUN_OPTIONS: `--preload=${endWithWorker}`,
+        SPINDLE_TEST_WORKER: String(processId),
+        ...options.env,
+      },
       extendEnv: true,
     })
     const reading = yield* Effect.forkScoped(
