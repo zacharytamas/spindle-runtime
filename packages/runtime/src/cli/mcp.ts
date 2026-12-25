@@ -11,8 +11,8 @@ export const mcpCommand = Command.make(
     ),
     ...sessionFlags,
     timeout: secondsFlag("timeout").pipe(
-      Flag.withDescription("Seconds per tool call or discovery request. Defaults to 300."),
-      Flag.withDefault(300),
+      Flag.withDescription("Seconds per tool call or discovery request. Defaults to 900."),
+      Flag.withDefault(900),
     ),
   },
   (args) =>

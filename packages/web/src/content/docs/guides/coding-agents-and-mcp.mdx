@@ -107,7 +107,7 @@ spindle invoke structured_lookup \
 spindle invoke structured_lookup --input - --json < question.json
 ```
 
-`spindle invoke` runs each call in a fresh `:memory:` thread inside an isolated worker process with a default `300`-second deadline (`--timeout SECONDS`). Pressing `Ctrl-C` kills the worker cleanly.
+`spindle invoke` runs each call in a fresh `:memory:` thread inside an isolated worker process with a default `900`-second deadline (`--timeout SECONDS`). Pressing `Ctrl-C` kills the worker cleanly.
 
 With `--json`, stdout prints `{ "ok": true, "text": "..." }` on success or `{ "ok": false, "code": "<code_id>", "message": "..." }` on failure (`invalid_input`, `invalid_config`, `needs_input`, `no_result`, `failed`, `cancelled`, `timeout`).
 
@@ -143,7 +143,10 @@ Add this block to `.codex/config.toml` in a trusted project, replacing `/work/tu
 [mcp_servers.spindle]
 command = "spindle"
 args = ["mcp", "--workspace", "/work/tutorial"]
+tool_timeout_sec = 930
 ```
+
+Codex stops waiting for a tool after its own limit. `tool_timeout_sec` sets it a little above Spindle's, so a call that runs out of time returns Spindle's error.
 
   </TabItem>
   <TabItem label="Claude Code">

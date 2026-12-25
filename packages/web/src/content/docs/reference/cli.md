@@ -111,7 +111,7 @@ Manage Agent Skills libraries in `--db` (requires `--db` and exactly one of `--s
 Inspect registered `[tools.<alias>]` entries in operator `config.toml`.
 
 - `spindle tools list` prints sorted aliases without importing projects.
-- `spindle tools describe <alias> [--timeout 300] [--json]` loads the target project in an isolated worker and prints `{ name, description, inputSchema }`.
+- `spindle tools describe <alias> [--timeout 900] [--json]` loads the target project in an isolated worker and prints `{ name, description, inputSchema }`.
 
 ### `spindle invoke <alias>`
 
@@ -122,7 +122,7 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 | `--message` / `-m <text>` | None | Literal message text (mutually exclusive with `--input`) |
 | `--input <json\|->` | None | Compact JSON object or `-` for stdin (max 1 MiB) |
 | `--workspace <dir>` | `"."` | Workspace directory checked for `agents.toml` |
-| `--timeout <sec>` | `300` | End-to-end deadline including stdin, load, run, and cleanup |
+| `--timeout <sec>` | `900` | End-to-end deadline including stdin, load, run, and cleanup |
 | `--json` | `false` | Print `{ "ok": true, "text": "..." }` or `{ "ok": false, "code", "message" }`. Interactive tools return `response` in place of `text`. |
 | `--jsonl` | `false` | Print `{ "type": "progress", "message" }` lines while the agent works, then the `--json` object with `"type": "result"` |
 | `--progress-interval <sec>` | None | Print at most one progress line in this time, keeping the newest |
@@ -131,7 +131,7 @@ Execute a registered agent once in an isolated worker with fresh `:memory:` stat
 
 ### `spindle mcp`
 
-Expose all registered aliases from `config.toml` over MCP stdio (up to `4` concurrent workers). Supports MCP revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (`2025-06-18` or `2025-11-25` for `outputSchema` and `structuredContent`). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `300`). When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir <dir>` (absolute path to an existing private `0700` directory with no symlinks), `--session-ttl <sec>`, and `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`. See [Review changes with the code reviewer](/guides/code-reviewer/) for a complete interactive setup.
+Expose all registered aliases from `config.toml` over MCP stdio (up to `4` concurrent workers). Supports MCP revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (`2025-06-18` or `2025-11-25` for `outputSchema` and `structuredContent`). Accepts `--workspace <dir>` (default `"."`) and `--timeout <sec>` (default `900`). When any registered alias sets `completion = "interactive"`, `spindle mcp` also exposes `spindle_answer` and requires `--sessions-dir <dir>` (absolute path to an existing private `0700` directory with no symlinks), `--session-ttl <sec>`, and `SPINDLE_ENCRYPTION_KEY` or `SPINDLE_ENCRYPTION_KEY_FILE`. See [Review changes with the code reviewer](/guides/code-reviewer/) for a complete interactive setup.
 
 ### `spindle serve [dir]`
 
