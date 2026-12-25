@@ -12,7 +12,7 @@
     "packages/runtime/test/execution/stream-exit-peer.ts",
     "packages/runtime/test/store/sealed-peer.ts",
     "packages/conformance/fixtures/generate-large.mjs",
-    "scripts/seed-ledger.mjs",
+    "scripts/{binary-notices,seed-ledger}.mjs",
     "scripts/{blind-reviewer-results,check-reviewer-eval,check-structure-eval,reviewer-eval,reviewer-matrix,structure-eval}.mjs",
     "evals/agents/{check,run}.mjs"
   ],
