@@ -111,12 +111,32 @@ jobs:
         uses: changesets/action/pack@v2
         with:
           publish-plan-artifact-id: ${{ needs.plan.outputs.plan-id }}
-      - uses: actions/download-artifact@v8
-        with:
+      # A freshly uploaded pack can be listed before GitHub can serve it by ID.
+      - id: download
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: &pack-download
           artifact-ids: ${{ steps.pack.outputs.pack-dir-artifact-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/release
-      - run: bash scripts/check-package.sh "$RUNNER_TEMP"/release/packages/spindle-runtime-*.tgz
+      - name: Wait for the pack artifact and clear any partial download
+        if: steps.download.outcome == 'failure'
+        run: |
+          rm -rf "${RUNNER_TEMP:?}/release"
+          sleep 10
+      - name: Retry the same pack download
+        if: steps.download.outcome == 'failure'
+        uses: actions/download-artifact@v8
+        with: *pack-download
+      - name: Smoke-test the runtime when included in the release
+        run: |
+          release="$RUNNER_TEMP/release"
+          packages=$(jq -er '.plan[][] | select(.kind == "publish") | .name' "$release/publish-plan.json")
+          if [[ "$packages" == "standardagent-code-reviewer" ]]; then
+            test -s "$release"/packages/standardagent-code-reviewer-*.tgz
+          else
+            bash scripts/check-package.sh "$release"/packages/spindle-runtime-*.tgz
+          fi
 
   # Nothing that publishes to npm needs this job, because bun compile is experimental.
   binary:

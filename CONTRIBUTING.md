@@ -40,7 +40,7 @@ Publish the reviewer only from a tarball that pnpm packed, such as the Release w
 
 Changesets opens or updates the **Version Packages** PR after CI passes on `main`. If GitHub prompts you, select **Approve workflows to run** on that PR. Review the version and changelog before merging.
 
-When the next release PR is ready, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, owner `zacharytamas`, repository `spindle-runtime`, and workflow `release.yml`. Allow direct publishing. Set the GitHub Actions repository variable `NPM_PUBLISH_ENABLED` to `true`. Complete the first automated publish within two days of configuring trust.
+Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) separately for `spindle-runtime` and `standardagent-code-reviewer`. For both packages, select GitHub Actions, owner `zacharytamas`, repository `spindle-runtime`, and workflow `release.yml`. Leave the environment blank and allow direct publishing. Set the GitHub Actions repository variable `NPM_PUBLISH_ENABLED` to `true`. Each package needs its first automated publish within two days of configuring trust. If a connection expires, delete it and create it again before the next release.
 
 After the merge, the Release workflow runs CI, tests the packed artifact, and publishes it with npm provenance for a public repository. Changesets creates the tag and GitHub release. Clear the variable to pause future publishes. While enabled, any push to `main` can publish an unpublished version when no changesets remain.
 
