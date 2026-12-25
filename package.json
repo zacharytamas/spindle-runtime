@@ -7,6 +7,10 @@
   "engines": {
     "node": ">=22.19.0"
   },
+  "imports": {
+    "#agent-evals/*.mjs": "./evals/agents/*.mjs",
+    "#scripts/*.mjs": "./scripts/*.mjs"
+  },
   "scripts": {
     "build": "pnpm --filter spindle-runtime build",
     "changeset": "changeset",

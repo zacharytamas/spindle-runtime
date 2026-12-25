@@ -15,14 +15,17 @@
     "packages/runtime/test/store/sealed-peer.ts",
     "packages/conformance/fixtures/generate-large.mjs",
     "scripts/seed-ledger.mjs",
-    "scripts/{blind-reviewer-results,check-reviewer-eval,check-structure-eval,reviewer-eval,reviewer-matrix,structure-eval}.mjs"
+    "scripts/{blind-reviewer-results,check-reviewer-eval,check-structure-eval,reviewer-eval,reviewer-matrix,structure-eval}.mjs",
+    "evals/agents/{check,run}.mjs"
   ],
   "dynamicallyLoaded": [
+    "evals/agents/cases/*.mjs",
     "scripts/{eval-pool,followup-cases,holdout-cases}.mjs",
     "packages/code-reviewer/agents/**/*.ts",
     "packages/conformance/fixtures/*/**/*.{ts,mts,js,mjs}",
     "packages/web/src/examples/*/**/*.{ts,mts,js,mjs}"
   ],
+  "ignoreBinaries": ["claude"],
   "ignoreFindings": ["packages/web/src/examples/**"],
   "ignoreExports": [
     {
