@@ -929,8 +929,16 @@ describe("openaiCompatible responses", () => {
 })
 
 describe("openaiCompatible tool calls without an id", () => {
-  it("keeps every call that generate and stream receive", async () => {
-    const calls = ["lookup", "other"].map((name) => ({ type: "function", function: { name, arguments: "{}" } }))
+  it.each([
+    ["no call has one", [undefined, undefined]],
+    ["the ids are empty", ["", ""]],
+    ["an earlier call's id looks generated", ["call_1", undefined]],
+  ])("keeps every call that generate and stream receive when %s", async (_, ids) => {
+    const calls = ids.map((id, index) => ({
+      id,
+      type: "function",
+      function: { name: `tool_${index}`, arguments: "{}" },
+    }))
     const { fetch } = transport((entry) =>
       entry.body.stream === true
         ? sse([
@@ -940,14 +948,13 @@ describe("openaiCompatible tool calls without an id", () => {
         : Response.json({ choices: [{ message: { content: null, tool_calls: calls }, finish_reason: "tool_calls" }] }),
     )
     const provider = openaiCompatible({ apiKey: "", fetch })
-    const expected = [
-      { id: "call_0", name: "lookup", arguments: {} },
-      { id: "call_1", name: "other", arguments: {} },
-    ]
-    expect((await provider.generate(request)).toolCalls).toStrictEqual(expected)
-    const done = (await collect(await provider.stream(request))).filter((chunk) => chunk.type === "tool-call-done")
-    expect(done).toHaveLength(2)
-    expect(done).toMatchObject(expected.map(({ id }) => ({ id })))
+    const generated = (await provider.generate(request)).toolCalls ?? []
+    const streamed = (await collect(await provider.stream(request))).filter((chunk) => chunk.type === "tool-call-done")
+    for (const received of [generated, streamed].map((list) => list.map((call) => call.id))) {
+      expect(new Set(received).size).toBe(2)
+      expect(received).not.toContain("")
+      expect(received).toStrictEqual(expect.arrayContaining(ids.filter(Boolean)))
+    }
   })
 })
 
