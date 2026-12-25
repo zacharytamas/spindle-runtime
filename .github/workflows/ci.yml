@@ -5,10 +5,10 @@ on:
   pull_request:
 
 # A push to a pull request replaces the run of the commit before it. A release calls this workflow too, so its run gets
-# a group of its own and nothing cancels it.
+# a group of its own and nothing cancels it. A re-run waits instead, because it can belong to an older commit.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
   changes:
