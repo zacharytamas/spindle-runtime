@@ -19,6 +19,9 @@ export default defineConfig({
   test: {
     // Keep full test.each / test.for titles so packages/conformance/ledger.json matches every scenario name verbatim.
     taskTitleValueFormatTruncate: Number.POSITIVE_INFINITY,
+    // Many tests start commands of their own, so a worker per core overloads a developer's machine: half as many finish
+    // sooner, on less CPU time and memory. CI runners have few cores and nothing else to run, so they keep the default.
+    ...(process.env.CI ? {} : { maxWorkers: "50%" }),
     setupFiles: ["packages/runtime/test/setup.ts"],
     // Design note rule 33: a file database needs a key. The suite makes one per run, and every command and probe it starts
     // inherits it. A test that needs another key, or none, sets the variable on the process it starts.
