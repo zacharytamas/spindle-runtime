@@ -79,8 +79,9 @@ This is not a secret scanner. A secret in an ordinarily named file, such as a co
 
 Review coverage comes only from `read_diff`. `read_file` and `search_code` never count as reading a change.
 
-- A whole-change `read_diff` that fits in one result covers every readable file in the snapshot. A cut one covers none.
-- A large file's diff is read in pages with `page`. The file counts once every page has been delivered, in any order. Repeats are harmless.
+- A `read_diff` without `path` returns the whole change when it fits in one result, and covers every readable file in the snapshot.
+- When the change does not fit, each `read_diff` without `path` returns and covers as many unread files as fit, until only files too large to batch are left. It names those.
+- A large file's diff is read on its own, in pages, with `path` and `page`. The file counts once every page has been delivered, in any order. Repeats are harmless.
 - Before `record_assessment`, every readable file must be fully read or listed in `skipped` with a reason. Partially read files are included.
 - Reads after `record_assessment` do not change coverage.
 - `approve` and `approve_with_comments` need every readable file fully read. `request_changes` and `inconclusive` do not.

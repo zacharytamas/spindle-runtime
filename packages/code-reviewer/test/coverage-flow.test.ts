@@ -47,7 +47,7 @@ test("read_file of base and head does not count as review coverage", async () =>
   })
 }, 60_000)
 
-test("limits whole reads, counts nothing when cut, and counts a large file once every page is delivered", async () => {
+test("leaves a large file to its own reads and counts it once every page is delivered", async () => {
   const repo = repository({ "big.txt": largeText() })
   const server = await open(repo.root, [
     { name: "inspect_changes" },
@@ -63,7 +63,9 @@ test("limits whole reads, counts nothing when cut, and counts a large file once 
   ])
   const final = await server.review()
   const whole = lastResult(server, 2)
-  expect(whole).toMatch(/\[cut at 60000/u)
+  expect(whole).toBe(
+    "[0 files read by this call. Only files too large to batch are left. Read each with path and page: big.txt]",
+  )
   expect(lastResult(server, 3)).toContain("big.txt")
   const page1 = lastResult(server, 4)
   const page2 = lastResult(server, 5)
@@ -96,6 +98,51 @@ test("limits whole reads, counts nothing when cut, and counts a large file once 
       verdict: "approve",
       reviewed: { coverage: { readable: 1, inspected: 1, partial: [], unsupported: [] } },
     },
+  })
+}, 60_000)
+
+test("reads a change too large for one result in batches of whole files and leaves large files to their own reads", async () => {
+  const lines = (name: string) =>
+    Array.from({ length: 700 }, (_, index) => `${name} ${index} ${"x".repeat(24)}\n`).join("")
+  const small = ["b.txt", "c.txt", "d.txt"]
+  const repo = repository({ "a-big.txt": largeText(), ...Object.fromEntries(small.map((name) => [name, lines(name)])) })
+  const page = (number: number): Call => ({ name: "read_diff", args: { path: "a-big.txt", page: number } })
+  const server = await open(repo.root, [
+    { name: "inspect_changes" },
+    { name: "read_diff" },
+    record(),
+    { name: "read_diff" },
+    page(1),
+    page(2),
+    page(3),
+    { name: "read_diff" },
+    record({ questions: [{ audience: "host", prompt: "What reads these files?", affects: [] }] }),
+    { name: "ask_host" },
+    { name: "read_diff" },
+    approve,
+  ])
+  const first = await server.review()
+  const batches = [lastResult(server, 2), lastResult(server, 4)]
+  const shown = batches.map((batch) => small.filter((name) => batch.includes(`+${name} 0 `)))
+  expect(shown).toStrictEqual([["b.txt", "c.txt"], ["d.txt"]])
+  // Every file a batch counts is there to its last line.
+  expect(shown.map((names, at) => names.filter((name) => !batches[at]?.includes(`+${name} 699 `)))).toStrictEqual([
+    [],
+    [],
+  ])
+  expect(batches[0]).toContain("[2 files read by this call. 2 are still unread. Call read_diff again without path.]")
+  expect(batches[1]).toContain(
+    "[1 file read by this call. Only files too large to batch are left. Read each with path and page: a-big.txt]",
+  )
+  const refusal = lastResult(server, 3)
+  expect(refusal).toContain("a-big.txt\nd.txt")
+  expect(refusal).not.toContain("b.txt")
+  expect(lastResult(server, 8)).toBe("Every readable file has been read. Pass path to read one again.")
+  const final = await server.answer(first.continuation, [{ id: "host-1", answer: "Nothing." }])
+  expect(lastResult(server, 11)).toContain("Pass path to read one file.")
+  expect(final).toMatchObject({
+    status: "completed",
+    result: { verdict: "approve", reviewed: { coverage: { readable: 4, inspected: 4, partial: [] } } },
   })
 }, 60_000)
 

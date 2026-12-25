@@ -1,12 +1,18 @@
 import type { ThreadState } from "@standardagents/spec"
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
-import { deliverPage, deliverWhole, paginate, readableFiles } from "#code-reviewer/coverage.ts"
+import {
+  deliverPage,
+  deliverWhole,
+  DIFF_PAGE_CHARS,
+  paginate,
+  readableFiles,
+  uncovered,
+} from "#code-reviewer/coverage.ts"
 import * as git from "#code-reviewer/git.ts"
 import type { Review, Snapshot } from "#code-reviewer/review.ts"
 import { withheldFor, withheldNote } from "#code-reviewer/withheld.ts"
 import {
-  capped,
   ensureReview,
   guarded,
   MAX_OUTPUT_CHARS,
@@ -15,8 +21,6 @@ import {
   RefusedError,
   renamedFrom,
 } from "#code-reviewer/workflow.ts"
-
-const PAGE_HINT = "No file was counted as read. Read files one at a time with path."
 
 const checkSinglePath = (snapshot: Snapshot, path: string) => {
   const reason = withheldFor(snapshot.withheld, path)
@@ -43,6 +47,53 @@ const diffFor = (snapshot: Snapshot, repo: git.Repo, paths: readonly string[]) =
   )
 }
 
+const batchNote = (count: number, unread: number, large: readonly string[]) => {
+  const read = `${count} ${count === 1 ? "file" : "files"} read by this call.`
+  if (unread > large.length) {
+    return `[${read} ${unread} are still unread. Call read_diff again without path.]`
+  }
+  if (large.length > 0) {
+    return `[${read} Only files too large to batch are left. Read each with path and page: ${large.join(", ")}]`
+  }
+  return `[${read} Every readable file has been read.]`
+}
+
+// The next unread files whose whole diffs fit in one result, in snapshot order. A file that needs pages is left to its
+// own reads, so a generated one can be skipped instead of filling the results.
+const readBatch = async (state: ThreadState, review: Review, repo: git.Repo) => {
+  if (review.assessment) {
+    throw new RefusedError(
+      "The change does not fit in one read, and reads after the assessment do not change coverage. Pass path to read one file.",
+    )
+  }
+  const { snapshot } = review
+  const unread = uncovered(snapshot, review.coverage)
+  if (unread.length === 0) {
+    return "Every readable file has been read. Pass path to read one again."
+  }
+  const batch: string[] = []
+  const large: string[] = []
+  let body = ""
+  for (const file of unread) {
+    const text = diffFor(snapshot, repo, [file])
+    if (text.length > DIFF_PAGE_CHARS) {
+      large.push(file)
+      continue
+    }
+    if (body.length + text.length > MAX_OUTPUT_CHARS) {
+      break
+    }
+    batch.push(file)
+    body += text
+  }
+  const [first] = batch
+  if (first !== undefined) {
+    narrate(state, `Reading the changes in ${first}${batch.length > 1 ? ` and ${batch.length - 1} more` : ""}`)
+    await recordCoverage(state, review, (coverage) => deliverWhole(coverage, batch))
+  }
+  return `${body}${batchNote(batch.length, unread.length - batch.length, large)}`
+}
+
 const readWhole = async (state: ThreadState, review: Review, repo: git.Repo) => {
   const { snapshot } = review
   const withheldCount = snapshot.withheld.length
@@ -56,10 +107,11 @@ const readWhole = async (state: ThreadState, review: Review, repo: git.Repo) => 
   } else {
     const text = diffFor(snapshot, repo, snapshot.files)
     if (text.length <= MAX_OUTPUT_CHARS) {
+      narrate(state, "Reading the whole change")
       await recordCoverage(state, review, (coverage) => deliverWhole(coverage, readableFiles(snapshot)))
       body = text || "No differences."
     } else {
-      body = capped(text, PAGE_HINT)
+      body = await readBatch(state, review, repo)
     }
   }
   return note === undefined ? body : `${body}\n${note}`
@@ -106,9 +158,12 @@ const readPage = async (state: ThreadState, review: Review, repo: git.Repo, path
 
 const readDiff = defineTool({
   description:
-    "Read the reviewed diff, for one file or the whole change. Only read_diff counts as reading a change; read_file and search_code do not. A whole-change read that is not cut counts for every readable file; a cut whole diff counts for none. Read large files one at a time with path and page until the marker says every page of the file has been read.",
+    "Read the reviewed diff, for the whole change or one file. Only read_diff counts as reading a change; read_file and search_code do not. Without path, it returns the whole change when that fits, otherwise as many unread files as fit; call it again without path for the next ones. It leaves out files too large to batch and names them at the end. Read those one at a time with path and page until the marker says every page of the file has been read.",
   args: z.object({
-    path: z.string().optional().describe("A changed file. Omit for the whole change."),
+    path: z
+      .string()
+      .optional()
+      .describe("A changed file. Omit for the whole change, or its next unread files when it is large."),
     page: z.number().int().min(1).optional().describe("1-based page of one file's diff. Needs path."),
   }),
   execute: guarded(async (state, { path, page }) => {
@@ -117,7 +172,6 @@ const readDiff = defineTool({
       if (page !== undefined) {
         throw new RefusedError("page requires path. Read one file at a time with path and page.")
       }
-      narrate(state, "Reading the whole change")
       return readWhole(state, review, repo)
     }
     const refusal = checkSinglePath(review.snapshot, path)
