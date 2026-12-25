@@ -22,7 +22,6 @@ import type {
   Target,
 } from "#code-reviewer/review.ts"
 import { policy } from "#code-reviewer/settings.ts"
-import { withGitBudget } from "#code-reviewer/subprocess.ts"
 import { withhold } from "#code-reviewer/withheld.ts"
 
 export const MAX_OUTPUT_CHARS = 60_000
@@ -31,27 +30,11 @@ export const MAX_READ_LINES = 400
 export const MAX_SEARCH_LINES = 200
 
 export const success = (result: string): ToolResult => ({ status: "success", result })
-const refuse = (error: string): ToolResult => ({ status: "error", error, result: error })
+export const refuse = (error: string): ToolResult => ({ status: "error", error, result: error })
 
 export class RefusedError extends Error {
   override name = "RefusedError"
 }
-
-// Every tool body runs through here, so expected refusals reach the model as retryable errors.
-export const guarded =
-  <A>(run: (state: ThreadState, args: A) => Promise<string>) =>
-  async (state: ThreadState, args: A): Promise<ToolResult> => {
-    try {
-      return success(await withGitBudget(state.execution?.abortSignal, () => run(state, args)))
-    } catch (error) {
-      if (error instanceof RefusedError || error instanceof git.GitError) {
-        return refuse(error.message)
-      }
-      throw error
-    } finally {
-      git.closeAll()
-    }
-  }
 
 // A status line the host can show while the review runs. The host may be the change's author, so a line says where the
 // reviewer is looking and never what it suspects, searches for or has found.

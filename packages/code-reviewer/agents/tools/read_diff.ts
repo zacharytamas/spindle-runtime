@@ -11,10 +11,10 @@ import {
 } from "#code-reviewer/coverage.ts"
 import * as git from "#code-reviewer/git.ts"
 import type { Review, Snapshot } from "#code-reviewer/review.ts"
+import { investigating } from "#code-reviewer/steps.ts"
 import { withheldFor, withheldNote } from "#code-reviewer/withheld.ts"
 import {
   ensureReview,
-  guarded,
   MAX_OUTPUT_CHARS,
   narrate,
   recordCoverage,
@@ -166,7 +166,7 @@ const readDiff = defineTool({
       .describe("A changed file. Omit for the whole change, or its next unread files when it is large."),
     page: z.number().int().min(1).optional().describe("1-based page of one file's diff. Needs path."),
   }),
-  execute: guarded(async (state, { path, page }) => {
+  execute: investigating(async (state, { path, page }) => {
     const { review, repo } = await ensureReview(state)
     if (path === undefined) {
       if (page !== undefined) {

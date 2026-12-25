@@ -1,7 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import { methodologies } from "#code-reviewer/methodologies.ts"
-import { ensureReview, guarded, narrate, RefusedError, save } from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { ensureReview, narrate, RefusedError, save } from "#code-reviewer/workflow.ts"
 
 const loadMethodology = defineTool({
   description: "Load one review methodology by name. Load only those that fit this change.",

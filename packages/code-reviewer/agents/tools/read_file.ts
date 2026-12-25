@@ -1,11 +1,11 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
+import { investigating } from "#code-reviewer/steps.ts"
 import { withheldFor, withheldNote } from "#code-reviewer/withheld.ts"
 import {
   capped,
   ensureReview,
-  guarded,
   linesOf,
   MAX_READ_LINES,
   narrate,
@@ -21,7 +21,7 @@ const readFile = defineTool({
     start: z.number().int().min(1).optional(),
     end: z.number().int().min(1).optional(),
   }),
-  execute: guarded(async (state, { path, version = "head", start = 1, end }) => {
+  execute: investigating(async (state, { path, version = "head", start = 1, end }) => {
     const { review, repo } = await ensureReview(state)
     const { snapshot } = review
     const tree = version === "head" ? snapshot.head : snapshot.base

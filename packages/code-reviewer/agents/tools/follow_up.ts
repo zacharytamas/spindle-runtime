@@ -1,7 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import { question } from "#code-reviewer/review.ts"
-import { guarded, load, recordAnswers, RefusedError, save, settings, stage } from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { load, recordAnswers, RefusedError, save, settings, stage } from "#code-reviewer/workflow.ts"
 
 const followUp = defineTool({
   description:

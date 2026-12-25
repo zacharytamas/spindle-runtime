@@ -3,7 +3,8 @@ import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
 import type { Snapshot } from "#code-reviewer/review.ts"
 import { briefing } from "#code-reviewer/settings.ts"
-import { ensureReview, guarded, narrate, settings } from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { ensureReview, narrate, settings } from "#code-reviewer/workflow.ts"
 
 const subjectOf = (snapshot: Snapshot) => {
   const { target } = snapshot

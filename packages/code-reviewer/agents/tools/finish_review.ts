@@ -1,7 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { conclude, conclusion } from "#code-reviewer/conclude.ts"
 import { changedSince, deliver, MAX_RESULT_BYTES } from "#code-reviewer/delivery.ts"
-import { checkFindings, guarded, load, open, recordAnswers, RefusedError } from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { checkFindings, load, open, recordAnswers, RefusedError } from "#code-reviewer/workflow.ts"
 
 const finishReview = defineTool({
   description:

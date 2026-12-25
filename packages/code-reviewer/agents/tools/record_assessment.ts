@@ -4,16 +4,8 @@ import { assessmentGap } from "#code-reviewer/coverage.ts"
 import { finding, question } from "#code-reviewer/review.ts"
 import type { Finding } from "#code-reviewer/review.ts"
 import { unloaded } from "#code-reviewer/settings.ts"
-import {
-  checkFindings,
-  ensureReview,
-  guarded,
-  narrate,
-  RefusedError,
-  save,
-  settings,
-  stage,
-} from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { checkFindings, ensureReview, narrate, RefusedError, save, settings, stage } from "#code-reviewer/workflow.ts"
 
 const recordAssessment = defineTool({
   description:

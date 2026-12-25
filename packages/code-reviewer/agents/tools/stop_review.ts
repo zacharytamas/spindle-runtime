@@ -1,7 +1,8 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import { endIncomplete } from "#code-reviewer/delivery.ts"
-import { guarded, load, RefusedError } from "#code-reviewer/workflow.ts"
+import { guarded } from "#code-reviewer/steps.ts"
+import { load, RefusedError } from "#code-reviewer/workflow.ts"
 
 const stopReview = defineTool({
   description:
