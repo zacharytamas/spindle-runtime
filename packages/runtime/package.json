@@ -1,6 +1,6 @@
 {
   "name": "spindle-runtime",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A self-hosted runtime for Standard Agent Specification 0.2.0",
   "author": "zacharytamas",
   "license": "MIT",
