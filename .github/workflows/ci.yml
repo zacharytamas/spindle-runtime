@@ -4,6 +4,12 @@ on:
   workflow_call:
   pull_request:
 
+# A push to a pull request replaces the run of the commit before it. A release calls this workflow too, so its run gets
+# a group of its own and nothing cancels it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     name: changes
