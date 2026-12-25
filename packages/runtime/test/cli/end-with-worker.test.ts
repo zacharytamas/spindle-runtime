@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Stream } from "effect"
+import { Effect, FileSystem, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { PlatformLive, platformName, processAlive } from "#platform"
 import { startCommand, until } from "#runtime/test/cli/processes.ts"
@@ -44,6 +44,28 @@ it.live(
         "the tool to end",
         Effect.map(processAlive(tool), (alive) => !alive),
       )
+    }).pipe(Effect.timeout("10 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
+  15_000,
+)
+
+it.live(
+  "a command ends when nothing collects the exited worker, as in a container whose PID 1 does not",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      // Only Linux has such containers, and /proc shows the state there.
+      if (!(yield* fs.exists("/proc/self/stat"))) {
+        return
+      }
+      const holder = yield* ChildProcess.make("sh", ["-c", "sleep 1 & echo $!; exec sleep 60"])
+      const [worker = ""] = yield* holder.stdout.pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.take(1),
+        Stream.runCollect,
+      )
+      const child = yield* startCommand("", idle, () => Effect.void, { env: { SPINDLE_TEST_WORKER: worker } })
+      expect(yield* child.exit).toBe(-1)
     }).pipe(Effect.timeout("10 seconds"), Effect.scoped, Effect.provide(PlatformLive)),
   15_000,
 )
