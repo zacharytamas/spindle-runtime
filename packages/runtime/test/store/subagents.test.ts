@@ -1,22 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Result } from "effect"
-import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { gate } from "#conformance/scenarios/harness.ts"
-import { SqliteLive } from "#platform"
 import { createThread } from "#runtime/execution/trigger.ts"
-import m0 from "#runtime/store/migrations/0001_threads.ts"
-import m1 from "#runtime/store/migrations/0002_revision.ts"
-import m2 from "#runtime/store/migrations/0003_claims.ts"
-import m3 from "#runtime/store/migrations/0004_message_admission.ts"
-import m4 from "#runtime/store/migrations/0005_result_prompt.ts"
-import m5 from "#runtime/store/migrations/0006_waiting_senders.ts"
-import m6 from "#runtime/store/migrations/0007_session_turns.ts"
-import m7 from "#runtime/store/migrations/0008_handler_delivery.ts"
-import m8 from "#runtime/store/migrations/0009_queue_agent.ts"
-import m9 from "#runtime/store/migrations/0010_thread_env.ts"
-import m10 from "#runtime/store/migrations/0011_handoff_entry.ts"
-import m11 from "#runtime/store/migrations/0012_files.ts"
 import { external } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
@@ -24,22 +10,6 @@ import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { createChild, registry, settled, treeSetup } from "#runtime/test/execution/tree-fixtures.ts"
 import { inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
 
-const migrateTo12 = Migrator.make({})({
-  loader: Migrator.fromRecord({
-    "0001_threads": m0,
-    "0002_revision": m1,
-    "0003_claims": m2,
-    "0004_message_admission": m3,
-    "0005_result_prompt": m4,
-    "0006_waiting_senders": m5,
-    "0007_session_turns": m6,
-    "0008_handler_delivery": m7,
-    "0009_queue_agent": m8,
-    "0010_thread_env": m9,
-    "0011_handoff_entry": m10,
-    "0012_files": m11,
-  }),
-})
 const schema = Effect.gen(function* () {
   const sql = yield* SqlClient
   const cols = (table: string) => sql.unsafe<{ name: string; dflt_value: string | null }>(`PRAGMA table_info(${table})`)
@@ -75,29 +45,6 @@ const schema = Effect.gen(function* () {
 })
 
 it.effect("section 1 installs migration 0013 on a fresh database", () => schema.pipe(Effect.provide(inMemory)))
-
-it.effect("section 1 upgrades version 12 and keeps existing threads and queue entries", () =>
-  withDatabaseFile((filename) =>
-    Effect.gen(function* () {
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient
-        yield* migrateTo12
-        yield* sql`INSERT INTO threads (id,agent_id,arguments,created_at) VALUES ('old','lead','{}',1)`
-        yield* sql`INSERT INTO queue(thread_id,kind,payload,queued_at) VALUES ('old','message','{"role":"user","content":"saved"}',1)`
-      }).pipe(Effect.provide(SqliteLive({ filename })))
-      yield* Effect.gen(function* () {
-        yield* schema
-        const sql = yield* SqlClient
-        expect(yield* sql`SELECT id, creation_arguments, initialized_at FROM threads`).toEqual([
-          { id: "old", creation_arguments: null, initialized_at: null },
-        ])
-        expect(yield* sql`SELECT thread_id,wake,payload FROM queue`).toEqual([
-          { thread_id: "old", wake: 0, payload: '{"role":"user","content":"saved"}' },
-        ])
-      }).pipe(Effect.provide(storeAt(filename)))
-    }),
-  ),
-)
 
 const root = () => ThreadStore.use((s) => s.createThread({ agentId: "assistant" }))
 const storeModule = "#runtime/store/SubagentStore.ts" as const

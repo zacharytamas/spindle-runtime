@@ -91,10 +91,9 @@ describe("server lease admission", () => {
               Effect.provide(Layer.fresh(SqliteLive({ filename: f.db, disableWAL: true }))),
             )
           yield* raw("PRAGMA journal_mode = DELETE")
-          yield* raw("ALTER TABLE spindle_schema_migrations RENAME TO spindle_migrations")
           // The file one behind holds 0035's schema, so the open would run 0036 on it.
           if (behind) {
-            yield* raw("DELETE FROM spindle_migrations WHERE migration_id = 36")
+            yield* raw("DELETE FROM spindle_schema_migrations WHERE migration_id = 36")
             yield* raw("ALTER TABLE invocation_rounds DROP COLUMN owner_started")
           }
           yield* raw("UPDATE binding SET project_root = NULL")
@@ -104,7 +103,7 @@ describe("server lease admission", () => {
             {
               journal: raw("PRAGMA journal_mode"),
               tables: raw("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"),
-              record: raw("SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id"),
+              record: raw("SELECT migration_id, name FROM spindle_schema_migrations ORDER BY migration_id"),
               binding: raw("SELECT project_root FROM binding"),
             },
             { concurrency: 1 },
@@ -120,8 +119,8 @@ describe("server lease admission", () => {
     )
   }
 
-  // M4-26 (audit finding): a live holder that commits after preflight and before moveAndMigrate's BEGIN IMMEDIATE
-  // refuses before renaming spindle_migrations, migrating, switching WAL, or writing binding.project_root.
+  // M4-26 (audit finding): a live holder that commits after preflight and before admitAndMigrate's BEGIN IMMEDIATE
+  // refuses before migrating, switching WAL, or writing binding.project_root.
   leaseTest("a live holder committed after preflight leaves a migration-23 file untouched on refused serve", (f) =>
     Effect.gen(function* () {
       const key = randomKey()
@@ -134,7 +133,7 @@ describe("server lease admission", () => {
           {
             journal: sql`PRAGMA journal_mode`,
             tables: sql`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
-            record: sql`SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id`,
+            record: sql`SELECT migration_id, name FROM spindle_schema_migrations ORDER BY migration_id`,
             binding: sql`SELECT project_root FROM binding`,
           },
           { concurrency: 1 },
@@ -180,7 +179,7 @@ describe("server lease admission", () => {
   )
 
   // M4-26: ServeAdmission migrates, acquires the lease, and binds project_root inside one BEGIN IMMEDIATE transaction,
-  // rolling back migration, record rename, holders, and lease together if project_root collides after preflight.
+  // rolling back migration, holders, and lease together if project_root collides after preflight.
   leaseTest("ServeAdmission migrates, acquires the lease, and binds project_root atomically", (f) =>
     Effect.gen(function* () {
       const key = randomKey()
@@ -193,7 +192,7 @@ describe("server lease admission", () => {
           {
             journal: sql`PRAGMA journal_mode`,
             tables: sql`SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name`,
-            record: sql`SELECT migration_id, name FROM spindle_migrations ORDER BY migration_id`,
+            record: sql`SELECT migration_id, name FROM spindle_schema_migrations ORDER BY migration_id`,
             binding: sql`SELECT project_root FROM binding`,
           },
           { concurrency: 1 },
@@ -201,7 +200,7 @@ describe("server lease admission", () => {
       )
       const before = yield* snapshot
 
-      // Post-preflight ProjectMismatch rolls back moveRecord and migrate and writes no holder or lease.
+      // Post-preflight ProjectMismatch rolls back the migrations and writes no holder or lease.
       const realRefuse = lease.refuseServeIfPresent
       const mismatchSpy = vi
         .spyOn(lease, "refuseServeIfPresent")

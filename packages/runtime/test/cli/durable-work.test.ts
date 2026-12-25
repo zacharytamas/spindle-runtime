@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, FileSystem, Layer, Option } from "effect"
-import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { PlatformLive, SqliteLive } from "#platform"
-import sealedEnv from "#runtime/store/migrations/0017_sealed_env.ts"
-import { keyed } from "#runtime/store/sealed.ts"
 import {
   call,
   chat,
@@ -26,9 +23,6 @@ import {
   touch,
   until,
 } from "#runtime/test/cli/processes.ts"
-import { suiteEnv } from "#runtime/test/store/env-rows.ts"
-import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
-import { bytesOf } from "#runtime/test/store/sealed-fixtures.ts"
 
 const openProjectAliases = () =>
   Effect.gen(function* () {
@@ -73,38 +67,6 @@ describe("project binding", () => {
     "a symlink opens the bound project and a different project is refused before any write",
     openProjectAliases,
     30_000,
-  )
-
-  it.live(
-    "the first project open binds an M4-2 file and backfills the roots of its existing tree",
-    () =>
-      Effect.gen(function* () {
-        const { gate, db } = yield* setup
-        const canonical = yield* (yield* FileSystem.FileSystem).realPath(fixture("queue"))
-        yield* Effect.gen(function* () {
-          yield* openPreM4
-          const sql = keyed(yield* SqlClient, bytesOf(suiteEnv.SPINDLE_ENCRYPTION_KEY))
-          yield* sql`ALTER TABLE effect_sql_migrations RENAME TO spindle_migrations`
-          yield* Migrator.make({})({
-            loader: Migrator.fromRecord({ "0017_sealed_env": sealedEnv }),
-            table: "spindle_migrations",
-          })
-          yield* sql`INSERT INTO threads(id,parent_id,agent_id,arguments,created_at,initialized_at)
-          VALUES ('r',NULL,'assistant','{}',0,1),('c','r','assistant','{}',0,1),('g','c','assistant','{}',0,1)`
-        }).pipe(Effect.provide(SqliteLive({ filename: db })))
-        const first = yield* spindle(gate, ["run", "assistant", "-m", "initial open", ...queueFixtureArgs, "--db", db])
-        expect(yield* first.exit, first.err.join("\n")).toBe(0)
-        const created = yield* threadIn(first)
-        const rows = yield* query(db, "SELECT * FROM threads")
-        expect({
-          root: (yield* query(db, "SELECT * FROM binding"))[0]?.project_root,
-          tree: Object.fromEntries(rows.map((row) => [row.id, row.root_id])),
-        }).toStrictEqual({
-          root: canonical,
-          tree: { r: "r", c: "r", g: "r", [created]: created },
-        })
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    15_000,
   )
 
   // Audit finding 9: an open whose project does not load binds nothing, whether its directory is missing or holds no

@@ -17,7 +17,7 @@ import subagentWaits from "#runtime/store/migrations/0014_subagent_waits.ts"
 import envTransfer from "#runtime/store/migrations/0015_env_transfer.ts"
 import waitWaiters from "#runtime/store/migrations/0016_wait_waiters.ts"
 
-// Freeze the migration list and default record table used by the CLI at 65e410d2.
+// Freeze the migration list used by the CLI at 65e410d2, whose files hold plain text.
 export const openPreM4 = Migrator.make({})({
   loader: Migrator.fromRecord({
     "0001_threads": threads,
@@ -37,6 +37,7 @@ export const openPreM4 = Migrator.make({})({
     "0015_env_transfer": envTransfer,
     "0016_wait_waiters": waitWaiters,
   }),
+  table: "spindle_schema_migrations",
 })
 
 // ThreadStore.getEnv and the setEnv upsert at 65e410d2, on a connection kept open across activation.

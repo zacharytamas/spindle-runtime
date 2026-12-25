@@ -11,7 +11,7 @@ export interface WaitOrigin {
   readonly flowId: string
   readonly call?: { readonly seq: number; readonly id: string } | undefined
   // Design note rule C34: the flows that cannot settle before the call returns, its own and every flow of its chain.
-  readonly waiters?: readonly string[] | undefined
+  readonly waiters: readonly string[]
 }
 
 export type Outcome = "success" | "failure" | "limit" | "start_failed" | "failed_delivery"
@@ -83,7 +83,7 @@ const lifecycle = (sql: SqlClient) => ({
       origin_call: origin.call?.id ?? null,
       entry_seq: entrySeq,
       secret_names: JSON.stringify([...secretNames]),
-      waiters: JSON.stringify(origin.waiters ?? [origin.flowId]),
+      waiters: JSON.stringify(origin.waiters),
     })}`,
 
   // Design note rule C34: whether the thread waits on one of the waiters. A thread waits on the flow that holds it, and on
@@ -93,7 +93,7 @@ const lifecycle = (sql: SqlClient) => ({
       sql<{ flow_id: string }>`WITH RECURSIVE reach(id) AS (SELECT ${thread}
           UNION SELECT w.child FROM reach JOIN threads t ON t.id = reach.id
           JOIN subagent_waits w ON w.outcome IS NULL AND t.flow_id IS NOT NULL AND EXISTS (
-            SELECT 1 FROM json_each(coalesce(w.waiters, json_array(w.origin_flow))) j WHERE j.value = t.flow_id))
+            SELECT 1 FROM json_each(w.waiters) j WHERE j.value = t.flow_id))
         SELECT t.flow_id FROM reach JOIN threads t ON t.id = reach.id WHERE t.flow_id IS NOT NULL`,
       (rows) => someIndex(rows, (row) => waiters.includes(row.flow_id)),
     ),

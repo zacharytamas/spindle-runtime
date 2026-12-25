@@ -192,6 +192,25 @@ node scripts/ask.mjs \
   "How do I define a service and yield it in Effect.gen in effect?"
 ```
 
+Run it from the root of the repository you want to ask about, so it inspects that repository's own `node_modules`:
+
+````markdown
+---
+name: package-api-expert
+description: Look up exact TypeScript APIs and typechecked usage snippets from installed node_modules packages. Use before writing code against unfamiliar, fast-moving, or major-version-shifted packages such as effect v4, zod v4, or internal SDKs.
+---
+
+# Package API expert
+
+When you need exact imports, signatures, or a verified example for an npm package installed in the current repository, delegate to the local Spindle specialist instead of reading raw `.d.ts` files into this session:
+
+```sh
+node /absolute/path/to/package-api-expert/scripts/ask.mjs "<your question naming the package>"
+```
+
+Run the command from the repository root so it inspects the repository's own `node_modules`. Pass `--agent effect_v4_expert` for Effect v4 questions.
+````
+
   </TabItem>
   <TabItem label="MCP via spindle mcp">
 
@@ -251,9 +270,26 @@ EVAL_AGENT=effect_v4_expert EVAL_PACKAGE=effect EVAL_SCRIPT=scripts/effect-conte
 
 ## Measured benchmark tradeoffs
 
+The five-case suite against an OpenAI-compatible endpoint:
+
+| Agent | Model | Passed | Calls | Tokens | Declaration bytes read | Brief bytes returned | Total cost | p50 latency |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `package_api_expert` | `claude-haiku-4-5-20251001` | `5/5` | 56 | 454,167 | 117,885 | 5,602 | $0.1729 | 19.1s |
+| `package_api_expert` | `claude-sonnet-4-6` | `5/5` | 51 | 427,013 | 131,336 | 7,746 | $0.4387 | 32.3s |
+
+Both agents on the three `effect` cases, in two independent trials:
+
+| Agent | Model | Trial 1 | Trial 2 | Calls (T1 / T2) | Cost (T1 / T2) | p50 latency (T1 / T2) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `effect_v4_expert` | `claude-haiku-4-5-20251001` | `3/3` | `3/3` | 26 / 29 | $0.0787 / $0.0957 | 14.2s / 16.6s |
+| `package_api_expert` | `claude-haiku-4-5-20251001` | `2/3` | `2/3` | 33 / 41 | $0.1044 / $0.1209 | 16.3s / 20.6s |
+| `package_api_expert` | `claude-sonnet-4-6` | `3/3` | `3/3` | 26 / 32 | $0.2034 / $0.1838 | 29.0s / 28.7s |
+| `effect_v4_expert` | `claude-sonnet-4-6` | `2/3` (`maxSteps: 12`) | `3/3` (`maxSteps: 16`) | 34 / 39 | $0.3269 / $0.3774 | 33.5s / 36.0s |
+
 - **Tool ergonomics beat model size.** Sorting `.d.ts` files breadth-first, ranking `export` lines first, extracting module specifiers deterministically, and lifting `maxSteps` to 16 moved `claude-haiku-4-5-20251001` from `0/5` to `5/5` ($0.035 per lookup, 2.5x cheaper than `claude-sonnet-4-6`), isolating 117,885 bytes of declarations into 5,602 bytes of verified briefs.
 - **Thin overlays help smaller models.** On the three `effect` cases across two trials, `effect_v4_expert` lifted `claude-haiku-4-5-20251001` from `4/6` to `6/6` ($0.026 to $0.032 per lookup), while `claude-sonnet-4-6` scored `3/3` in both trials with the unspecialized prompt.
 - **Delegate selectively.** Because each delegated lookup adds 14 to 19 seconds median latency on Haiku 4.5, reserve delegation for unfamiliar, internal, or major-version-shifted dependencies.
+- **Count the session prefix.** These runs start from an empty thread. In a coding session that already carries 50k to 150k tokens, reading about 24 KB of `.d.ts` files inline makes the main model process that history again on each tool turn, and the declarations stay in context. Delegating adds only about 1.1 KB of verified brief.
 
 ## Next steps
 

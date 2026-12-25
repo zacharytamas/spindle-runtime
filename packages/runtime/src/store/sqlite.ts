@@ -99,30 +99,14 @@ const migrate = Effect.suspend(() => {
       "0035_sealed_requests": Effect.suspend(() => sealRequests(created)),
       "0036_round_owner_started": roundOwnerStarted,
     }),
-    // Design note rule 34 and M5-2 fix round 1, finding 1: an older CLI reads its own record table, finds it empty, and
-    // fails creating threads again.
+    // The record table of every released database.
     table: "spindle_schema_migrations",
   })
 })
 
-// Rule 34: before migrating, the record of a database an older CLI migrated moves. M5-2 fix round 1, finding 1: it moves
-// again from spindle_migrations, so a CLI from before the server lease cannot open a file this one opened, and cannot
-// run, serve, or recover beside a server. A record that an older CLI left empty after failing on a moved database stays
-// where it is. Of two older records, spindle_migrations is the newer one.
-const moveRecord = (sql: SqlClient) =>
-  Effect.gen(function* () {
-    const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'
-      AND name IN ('effect_sql_migrations', 'spindle_migrations', 'spindle_schema_migrations')`
-    const names = new Set(tables.map((table) => table.name))
-    const older = ["spindle_migrations", "effect_sql_migrations"].find((name) => names.has(name))
-    if (older && !names.has("spindle_schema_migrations")) {
-      yield* sql`ALTER TABLE ${sql(older)} RENAME TO spindle_schema_migrations`
-    }
-  })
-
 type ServeAdmissionValue = ReturnType<typeof lease.ServeAdmission.defaultValue>
 
-// M4-8 & M4-26: the move, the migrator's CREATE TABLE IF NOT EXISTS of its record, its migrations, the post-migration
+// M4-8 & M4-26: the migrator's CREATE TABLE IF NOT EXISTS of its record, its migrations, the post-migration
 // key/project checks, and (under ServeAdmission) holder/lease admission and project binding all commit in one BEGIN
 // IMMEDIATE write transaction, so no other open runs between them and any refusal or failed migration rolls back cleanly
 // before walMode or scrub runs. The migrator's own transaction nests as a savepoint.
@@ -137,7 +121,6 @@ const admitAndMigrate = (
       if (serving) {
         yield* lease.refuseServeIfPresent(sql)
       }
-      yield* moveRecord(sql)
       yield* migrate
       yield* checkBinding(sql, "after")
       yield* checkProject(sql, projectRoot)

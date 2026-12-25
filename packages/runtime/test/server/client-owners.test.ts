@@ -1,16 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
-import { SqliteLive } from "#platform"
-import { keyed } from "#runtime/store/sealed.ts"
-import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { query, spindle } from "#runtime/test/cli/processes.ts"
 import { appLayer, body, credential, json, open, unauthorized } from "#runtime/test/server/app.ts"
 import { leaseTest } from "#runtime/test/server/lease-fixtures.ts"
 import { listen, seed } from "#runtime/test/server/live.ts"
-import { inMemory, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { openPreLease } from "#runtime/test/store/pre-lease-fixture.ts"
-import { bytesOf, opened, randomKey, raw } from "#runtime/test/store/sealed-fixtures.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 const forbidden = body("forbidden", "Thread access denied.")
 const absent = body("thread_not_found", "Thread not found.")
@@ -27,24 +22,6 @@ describe("client key scope", () => {
       }),
     )
   }
-
-  it.effect("upgrades existing M4 keys to admin and preserves their credentials and revocations", () =>
-    withDatabaseFile((db) =>
-      Effect.gen(function* () {
-        const key = randomKey()
-        yield* Effect.gen(function* () {
-          const sql = keyed(yield* SqlClient, bytesOf(key))
-          yield* openPreLease
-          yield* sql`INSERT INTO api_keys VALUES ('old', 'first-digest', 1, NULL), ('revoked', 'second-digest', 2, 3)`
-        }).pipe(Effect.provide(SqliteLive({ filename: db })))
-        yield* ThreadStore.pipe(Effect.provide(opened(db, key)))
-        expect(yield* raw(db, (sql) => sql`SELECT * FROM api_keys ORDER BY name`)).toEqual([
-          { name: "old", hash: "first-digest", created_at: 1, revoked_at: null, scope: "admin" },
-          { name: "revoked", hash: "second-digest", created_at: 2, revoked_at: 3, scope: "admin" },
-        ])
-      }),
-    ),
-  )
 
   it.effect("a raw child insert inherits the immediate parent's owner", () =>
     Effect.gen(function* () {

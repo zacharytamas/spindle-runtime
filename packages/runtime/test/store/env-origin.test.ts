@@ -1,14 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { SqlClient } from "effect/sql/SqlClient"
-import { SqliteLive } from "#platform"
 import { external, INSTANCE_ORIGIN } from "#runtime/store/model.ts"
 import type { ThreadEnv } from "#runtime/store/model.ts"
 import { SubagentStore } from "#runtime/store/SubagentStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
-import { inMemory, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-import { openPreM4 } from "#runtime/test/store/pre-m4-fixture.ts"
-import { opened, randomKey } from "#runtime/test/store/sealed-fixtures.ts"
+import { inMemory } from "#runtime/test/store/contract-fixtures.ts"
 
 // M4-5 fix round 2, F1: the store records the origin of each row's current value, the thread that chose it or the
 // instance, and keeps it through propagation and transfer.
@@ -39,37 +35,6 @@ const childOf = (parentId: string, transfers: readonly Omit<ThreadEnv, "transfer
       external,
     ),
   )
-
-// A tree written by a pre-M4 process, whose rows carry no record of where their values came from.
-const legacyTree = Effect.gen(function* () {
-  const sql = yield* SqlClient
-  yield* openPreM4
-  yield* sql`INSERT INTO threads(id, parent_id, agent_id, arguments, created_at) VALUES
-    ('root', NULL, 'assistant', '{}', 0), ('child', 'root', 'assistant', '{}', 0),
-    ('grandchild', 'child', 'assistant', '{}', 0)`
-  yield* sql`INSERT INTO thread_env(thread_id, name, value, type, transfer) VALUES
-    ('root', 'KEY', 'fixture-root-key', 'secret', 0), ('child', 'KEY', 'fixture-root-key', 'secret', 0),
-    ('child', 'URL', 'https://child.invalid', 'text', 0), ('grandchild', 'KEY', 'fixture-root-key', 'secret', 0),
-    ('grandchild', 'TOKEN', 'fixture-transferred', 'secret', 1)`
-})
-
-// What a process older than the origin column writes: its setEnv, its propagation and its transfer. The transfer's
-// copied seal does not open under its new name, so the origins are read from the column itself.
-const olderWrites = (threadId: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient
-    yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-      SELECT thread_id, name, sealed, type FROM thread_env WHERE thread_id = ${threadId} AND name = 'OWN'
-      ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = coalesce(NULL, thread_env.type)`
-    yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer)
-      SELECT thread_id, name, sealed, type, 0 FROM thread_env WHERE thread_id = ${threadId} AND name = 'PROPAGATED'
-      ON CONFLICT (thread_id, name) DO UPDATE SET sealed = excluded.sealed, type = excluded.type,
-        transfer = max(thread_env.transfer, excluded.transfer)`
-    yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type, transfer)
-      SELECT thread_id, 'COPIED', sealed, type, 1 FROM thread_env WHERE thread_id = ${threadId} AND name = 'OWN'`
-    return yield* sql<{ name: string; origin: string | null }>`SELECT name, origin FROM thread_env
-      WHERE thread_id = ${threadId} ORDER BY name`
-  })
 
 const keptOrigins = () =>
   Effect.gen(function* () {
@@ -111,41 +76,5 @@ describe("environment row origins", () => {
   it.effect(
     "a value keeps the origin of the thread or instance that chose it through propagation and transfer",
     keptOrigins,
-  )
-
-  it.effect("a write by a process older than the origin column leaves the row's origin unknown", () =>
-    Effect.gen(function* () {
-      const store = yield* ThreadStore
-      const { id } = yield* store.createThread({ agentId: "parent" })
-      yield* store.setEnv(id, "OWN", "fixture-own", "secret", external)
-      yield* store.setEnv(id, "PROPAGATED", "fixture-propagated", "secret", external)
-      expect(yield* olderWrites(id)).toEqual([
-        { name: "COPIED", origin: null },
-        { name: "OWN", origin: null },
-        { name: "PROPAGATED", origin: null },
-      ])
-    }).pipe(Effect.provide(inMemory)),
-  )
-
-  it.effect("0019 gives a legacy row its thread's origin only when no ancestor could have supplied it", () =>
-    withDatabaseFile((db) =>
-      Effect.gen(function* () {
-        yield* legacyTree.pipe(Effect.provide(SqliteLive({ filename: db })))
-        const rows = yield* Effect.forEach(["root", "child", "grandchild"], origins, { concurrency: 1 }).pipe(
-          Effect.provide(opened(db, randomKey())),
-        )
-        expect(rows).toStrictEqual([
-          [["KEY", "root"]],
-          [
-            ["KEY", null],
-            ["URL", "child"],
-          ],
-          [
-            ["KEY", null],
-            ["TOKEN", null],
-          ],
-        ])
-      }),
-    ),
   )
 })

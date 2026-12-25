@@ -156,6 +156,8 @@ Create `eval/cases.json` (six policy cases including a prompt-injection override
 
 <Code code={modelsSrc} lang="json" title="eval/models.json" />
 
+Set `provider`, `inputPrice`, `outputPrice`, or `cachedPrice` on an entry to override the models.dev catalog.
+
 <Code code={evalScriptSrc} lang="js" title="eval/run.mjs" />
 
 Test the grader offline first, verify that changing `ORD-1001` to `ORD-1003` in `scripts/approve-ord-1001.json` causes a `0/1` failure, restore the script, and then run live candidates (live requests incur provider charges):
@@ -165,6 +167,10 @@ EVAL_SCRIPT=scripts/approve-ord-1001.json node eval/run.mjs .
 export OPENROUTER_API_KEY="your-key-here"
 node eval/run.mjs .
 ```
+
+The table sorts candidates by pass rate and keeps ties in the order you listed them. A candidate's total cost shows `n/a` when any of its calls lacks a price, even if a retry succeeded after an unpriced attempt. The script names the cheapest passing model only when every passing model has a known total. A failed attempt can still incur a charge, so check the provider's billing records before you compare costs.
+
+When a small model fails a case, read the `FAIL` line and try tightening `agents/prompts/refund_policy.ts` before you move up a model tier. Rerun the evaluation whenever you edit that policy, add a tool, or test a newer model.
 
 ## 9. Lock in the winner and add a fallback
 

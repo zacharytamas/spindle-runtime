@@ -408,10 +408,6 @@ See [DIVERGENCES.md](../../packages/conformance/DIVERGENCES.md), "A definition t
 1. **`notifyParent` and `setStatus` through a relayed handle** (rule C25). Allowed (decided 2026-12-04) to match Threads sections 1.2 and 9.3, where `ThreadState` is one unified interface and `setStatus` updates the target's parent registry entry.
 2. **Provenance on a handle of a handle.** `forwarded_from` and `subagent_id` name the chain's last link, the immediate source (rules C12 and C20), matching the relationship that determines message perspective (rule 22).
 
-### Finding crossings
-
-Run `node --conditions=spindle-source packages/runtime/scripts/crossings.ts` to list candidate sites passing a write origin, chain, secret set, deadline, or run settings. The script searches source text; verify types and call sites before changing a rule.
-
 ## 7. Blocking waits
 
 31. **A wait binds to one session by the entry it admitted.** A blocking create or create-or-continue generates a `wait_id`, admits its child queue entry, and inserts its `subagent_waits` row with that `entry_seq` in one fenced transaction. Concurrent invocations always create separate rows.

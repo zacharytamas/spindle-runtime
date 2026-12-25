@@ -1,7 +1,0 @@
-{
-  "responses": [
-    { "toolCalls": [{ "name": "queue_file", "arguments": {} }] },
-    { "text": "done" },
-    { "text": "delivered" }
-  ]
-}

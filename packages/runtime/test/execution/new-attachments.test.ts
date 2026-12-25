@@ -697,6 +697,23 @@ describe("New file attachments", () => {
     }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
   )
 
+  it.effect("rule 23: queueMessage stores a new file whose name holds a secret under a redacted name", () =>
+    Effect.gen(function* () {
+      const secret = "sensitive-queued-name"
+      const { id, sql, control, flowId } = yield* heldThread
+      yield* control.queueMessage(
+        { role: "user", content: "named", attachments: [{ ...sample, name: `${secret}.txt` }] },
+        newSecrets(new Set([secret])),
+        { kind: "handle", flowId, terminated: null, expired: () => false },
+      )
+      const queue = yield* sql`SELECT * FROM queue WHERE thread_id = ${id}`
+      const files = yield* sql`SELECT * FROM files WHERE thread_id = ${id}`
+      expect(holding([queue, files], secret)).toStrictEqual([])
+      const [ref] = JSON.parse(String(queue[0]?.payload)).attachments as AttachmentRef[]
+      expect(ref?.name).toBe("[redacted].txt")
+    }).pipe(Effect.provide(live({ provider: new ScriptedProvider([]) }))),
+  )
+
   it.effect("rule 23: expiry during a chunk insert commits neither queue row nor file", () =>
     Effect.gen(function* () {
       const { id, sql, control, flowId } = yield* heldThread
