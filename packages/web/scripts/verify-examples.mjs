@@ -61,6 +61,13 @@ const verifySnippetTypes = (failures) => {
   if (!valid.ok) {
     failures.push("Only an any type should fail, not identifiers, property names, literals or comments")
   }
+  // The runtime package uses TypeScript 7, which includes no @types package on its own.
+  process.env.TARGET_REPO = path.join(REPO_ROOT, "packages", "runtime")
+  const builtin = typecheckSnippet('import fs from "node:fs"\nexport const text = fs.readFileSync("a.txt", "utf8")')
+  delete process.env.TARGET_REPO
+  if (!builtin.ok) {
+    failures.push(`A Node built-in import should pass, got: ${builtin.diagnostics[0]?.message}`)
+  }
 }
 
 const verifyPackageGrader = (dir, env, failures) => {

@@ -364,6 +364,9 @@ const parseEvent = (data: string): ParsedEvent => {
 const firstChoice = (event: Json): Json | undefined =>
   Array.isArray(event.choices) && Predicate.isObject(event.choices[0]) ? event.choices[0] : undefined
 
+// The runtime keeps calls by id, so a call that arrives without one needs an id that no other call of the response has.
+const toolCallId = (id: unknown) => (typeof id === "string" && id !== "" ? id : `call_${crypto.randomUUID()}`)
+
 const collectToolCallDeltas = (calls: Map<number, WireCall>, toolCalls: unknown): ProviderStreamChunk[] => {
   if (!Array.isArray(toolCalls)) {
     return []
@@ -377,7 +380,7 @@ const collectToolCallDeltas = (calls: Map<number, WireCall>, toolCalls: unknown)
     const fn = Predicate.isObject(part.function) ? part.function : {}
     let call = calls.get(index)
     if (call === undefined) {
-      call = { id: typeof part.id === "string" ? part.id : `call_${index}`, name: "", arguments: "" }
+      call = { id: toolCallId(part.id), name: "", arguments: "" }
       calls.set(index, call)
     }
     if (Predicate.isObject(part.extra_content)) {
@@ -530,7 +533,7 @@ const responseOf = (body: unknown, exclude: boolean, dialect: ChatDialect): Prov
       )
     }
     toolCalls.push({
-      id: String(part.id),
+      id: toolCallId(part.id),
       name: String(part.function.name),
       arguments: parsed,
       ...(Predicate.isObject(part.extra_content) ? { extraContent: part.extra_content } : {}),

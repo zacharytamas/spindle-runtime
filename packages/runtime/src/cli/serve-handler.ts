@@ -9,6 +9,7 @@ import { newSecrets } from "#runtime/execution/env.ts"
 import { LiveFrames } from "#runtime/execution/live.ts"
 import { learnRegistrySecrets } from "#runtime/execution/registry-secrets.ts"
 import { layer as supervisorLayer, ThreadSupervisor } from "#runtime/execution/ThreadSupervisor.ts"
+import { withRunContext } from "#runtime/execution/tree-settings.ts"
 import type { Registry } from "#runtime/registry/service.ts"
 import { makeStreams } from "#runtime/server/connections.ts"
 import type { Streams } from "#runtime/server/connections.ts"
@@ -126,7 +127,8 @@ export const serve = (args: ServeArgs) =>
             yield* identify(`listening ${address}`)
             yield* Queue.take(yield* (yield* Terminations).listen)
             return Context.get(services, ThreadSupervisor).holderId
-          }).pipe(Effect.provideService(LiveFrames, live)),
+            // A request runs creation and write hooks in its own fiber, outside the runs that the supervisor limits.
+          }).pipe(Effect.provideService(LiveFrames, live), withRunContext(defaults)),
         )
         // M5-2 fix round 1, finding 2: the supervisor has closed, so a clean exit needs its writes on disk.
         const rows = yield* SqlClient.use((sql) => leftBehind(sql, holderId)).pipe(Effect.provideContext(stores))
