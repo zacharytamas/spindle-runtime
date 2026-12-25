@@ -110,7 +110,7 @@ api_key_env = "WORK_LLM_API_KEY"
 
 [[routes]]
 provider = "openai_compatible"
-model = "claude-opus-5-6"
+model = "claude-opus-5-5"
 via = "work"
 
 [tools.review_code]
@@ -248,7 +248,7 @@ The agent uses only `@standardagents/spec` APIs: tools, durable thread values an
 
 - The `workspace` argument, an absolute path inside a Git work tree.
 - A side A stop tool, `ask_host`, that returns its `turn` property as a batch of questions, and a way to send the answers back as one user message, `{"answers":[{"id":"…","answer":"…"}]}`.
-- The model the package ships, `code_reviewer`. It uses the OpenAI-compatible provider from `spindle-runtime/openai-compatible` with the model ID `claude-opus-5-6`. A Spindle operator routes that ID to their own connection. On another runtime, the provider reads its endpoint from `OPENAI_BASE_URL` and its key from `OPENAI_API_KEY`, its two config slots, so `spindle-runtime` must be installed there too.
+- The model the package ships, `code_reviewer`. It uses the OpenAI-compatible provider from `spindle-runtime/openai-compatible` with the model ID `claude-opus-5-5`. A Spindle operator routes that ID to their own connection. On another runtime, the provider reads its endpoint from `OPENAI_BASE_URL` and its key from `OPENAI_API_KEY`, its two config slots, so `spindle-runtime` must be installed there too.
 
 ## Methodologies
 
