@@ -6,6 +6,6 @@ import { openaiCompatible } from "spindle-runtime/openai-compatible"
 export default defineModel({
   name: "code_reviewer",
   provider: openaiCompatible,
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   capabilities: { supportsToolCalls: true, supportsStreaming: true },
 })

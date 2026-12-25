@@ -232,7 +232,7 @@ api_key_env = "SCRIPT_KEY"
 
 [[routes]]
 provider = "openai_compatible"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 via = "script"
 `,
   )

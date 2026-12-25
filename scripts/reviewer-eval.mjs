@@ -307,7 +307,7 @@ base_url = "http://127.0.0.1:${port}/v1"
 api_key_env = "LOCAL_ONLY"
 [[routes]]
 provider = "openai_compatible"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 via = "local"
 [tools.review_code]
 project = ${JSON.stringify(path.join(root, "packages/code-reviewer"))}
