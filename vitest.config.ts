@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { rmSync } from "node:fs"
 import path from "node:path"
 import { defaultServerConditions } from "vite"
 import { defineConfig } from "vitest/config"
@@ -8,6 +9,11 @@ const runtime = process.versions.bun === undefined ? "node" : "bun"
 // Quality review finding 1: the suite's inline key below and a caller's exported key file would be two settings, which
 // rule 33 refuses. Workers inherit this process's environment, so drop the file before they start.
 delete process.env.SPINDLE_ENCRYPTION_KEY_FILE
+
+// Every command the suite starts strips and compiles the same source files, so Node shares the result between them. Tests
+// also load files from temporary directories, which no later run can reuse, so each run starts with an empty cache.
+const compileCache = path.resolve("node_modules/.cache/spindle/compile")
+rmSync(compileCache, { recursive: true, force: true })
 
 export default defineConfig({
   ssr: {
@@ -28,6 +34,7 @@ export default defineConfig({
       // from falling back to the user's routes under HOME. Route fixtures can override either setting.
       SPINDLE_CONFIG: "",
       XDG_CONFIG_HOME: path.resolve("node_modules/.cache/spindle", randomBytes(16).toString("hex")),
+      NODE_COMPILE_CACHE: compileCache,
     },
     projects: [
       {
