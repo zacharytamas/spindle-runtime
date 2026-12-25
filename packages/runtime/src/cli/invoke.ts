@@ -5,8 +5,8 @@ import { deliveryFlags, secondsFlag, sessionFlags } from "#runtime/cli/flags.ts"
 const common = {
   alias: Argument.String("alias").pipe(Argument.withDescription("A registered agent tool alias")),
   timeout: secondsFlag("timeout").pipe(
-    Flag.withDescription("Total seconds for input, worker startup, loading and execution. Defaults to 300."),
-    Flag.withDefault(300),
+    Flag.withDescription("Total seconds for input, worker startup, loading and execution. Defaults to 900."),
+    Flag.withDefault(900),
   ),
   json: Flag.Boolean("json").pipe(Flag.withDescription("Print one JSON result"), Flag.withDefault(false)),
 }

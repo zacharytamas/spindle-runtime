@@ -185,7 +185,7 @@ The file holds the same object the MCP tool takes, such as `{"continuation":"c1"
 
 **To have a coding agent narrate a run**, copy [`skills/spindle-agents`](skills/spindle-agents/SKILL.md) to `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for Codex. It tells the agent to run this command, report progress and relay questions. Over MCP a model does not see progress while a tool runs.
 
-Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 300-second limit. It includes reading stdin, worker startup, loading, execution and cleanup. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
+Both `invoke` and `tools describe` accept `--timeout SECONDS` to change the 900-second limit. It includes reading stdin, worker startup, loading, execution and cleanup. Ctrl-C cancels the call. Spindle stops the worker before returning. Only register trusted projects. They run with your permissions, and cancellation cannot undo external actions.
 
 ## Use agents in Codex and Claude Code
 
@@ -197,7 +197,10 @@ Use the following in a trusted project's `.codex/config.toml` for [Codex](https:
 [mcp_servers.spindle]
 command = "spindle"
 args = ["mcp", "--workspace", "/work/tutorial"]
+tool_timeout_sec = 930
 ```
+
+Codex stops waiting for a tool after its own limit. `tool_timeout_sec` sets it a little above Spindle's, so a call that runs out of time returns Spindle's error.
 
 For [Claude Code](https://code.claude.com/docs/en/mcp), save this JSON as `spindle-mcp.json` and launch `claude --mcp-config ./spindle-mcp.json` from the project.
 
@@ -218,7 +221,7 @@ One server process binds one workspace. If you omit `--workspace`, Spindle uses 
 
 Spindle supports MCP `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. Use `2025-06-18` or `2025-11-25` if your client reads `outputSchema` or `structuredContent`; earlier revisions receive interactive results as JSON text.
 
-The `session` and `reply` modes return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 300-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin or stdout stops the server and its workers. External effects can outlive cancellation.
+The `session` and `reply` modes return the selected answer as text. A failed invocation returns a tool error with the Spindle failure code. Use `--timeout SECONDS` to change the 900-second deadline per discovery request or call. The client may impose a shorter timeout. Cancelling a call stops its worker. Closing stdin or stdout stops the server and its workers. External effects can outlive cancellation.
 
 ### Let an MCP tool ask questions
 
