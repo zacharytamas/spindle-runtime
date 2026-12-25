@@ -8,6 +8,11 @@ setInterval(() => {
   try {
     process.kill(worker, 0)
   } catch {
-    process.kill(process.pid, "SIGKILL")
+    try {
+      // A process that leads a group, as a command and an invocation worker do, takes the processes its tools started.
+      process.kill(-process.pid, "SIGKILL")
+    } catch {
+      process.kill(process.pid, "SIGKILL")
+    }
   }
 }, 1000).unref()
