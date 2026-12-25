@@ -372,11 +372,7 @@ const placeChild = ({ sql, selectRun, fence, enqueue }: Database) =>
           ORDER BY s.rowid`
       const singleton = wait && continues !== undefined ? (yield* liveOf(continues))[0]?.reference : undefined
       // Rule C34: a new child has no holder, so only a continuation can close a cycle.
-      if (
-        wait?.origin.waiters &&
-        singleton !== undefined &&
-        (yield* waits(sql).waitsOn(singleton, wait.origin.waiters))
-      ) {
+      if (wait && singleton !== undefined && (yield* waits(sql).waitsOn(singleton, wait.origin.waiters))) {
         return yield* new SubagentWaitCycle({ reference: singleton })
       }
       const child = typeof given === "function" ? yield* given(singleton, sql) : given

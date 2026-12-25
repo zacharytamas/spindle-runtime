@@ -2,42 +2,16 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { Effect, Layer } from "effect"
-import * as Migrator from "effect/sql/Migrator"
-import { SqlClient } from "effect/sql/SqlClient"
 import { ok, project } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { SqliteLive } from "#platform"
 import { layer as supervisorLayer } from "#runtime/execution/ThreadSupervisor.ts"
 import { createThread, sendMessage, stateAtRest } from "#runtime/execution/trigger.ts"
-import threadsMigration from "#runtime/store/migrations/0001_threads.ts"
-import revisionsMigration from "#runtime/store/migrations/0002_revision.ts"
-import claimsMigration from "#runtime/store/migrations/0003_claims.ts"
-import admissionMigration from "#runtime/store/migrations/0004_message_admission.ts"
-import resultPromptMigration from "#runtime/store/migrations/0005_result_prompt.ts"
-import waitingSendersMigration from "#runtime/store/migrations/0006_waiting_senders.ts"
-import sessionTurnsMigration from "#runtime/store/migrations/0007_session_turns.ts"
-import handlerDeliveryMigration from "#runtime/store/migrations/0008_handler_delivery.ts"
-import queueAgentMigration from "#runtime/store/migrations/0009_queue_agent.ts"
 import { external } from "#runtime/store/model.ts"
 import type { WriteOrigin } from "#runtime/store/model.ts"
 import { RunStore } from "#runtime/store/RunStore.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { registryOf } from "#runtime/test/spindle-driver.ts"
 import { claim, inMemory, storeAt, withDatabaseFile } from "#runtime/test/store/contract-fixtures.ts"
-
-const migrateToV9 = Migrator.make({})({
-  loader: Migrator.fromRecord({
-    "0001_threads": threadsMigration,
-    "0002_revision": revisionsMigration,
-    "0003_claims": claimsMigration,
-    "0004_message_admission": admissionMigration,
-    "0005_result_prompt": resultPromptMigration,
-    "0006_waiting_senders": waitingSendersMigration,
-    "0007_session_turns": sessionTurnsMigration,
-    "0008_handler_delivery": handlerDeliveryMigration,
-    "0009_queue_agent": queueAgentMigration,
-  }),
-})
 
 describe("thread_env store and migration 0010", () => {
   it.effect(
@@ -76,71 +50,6 @@ describe("thread_env store and migration 0010", () => {
       const names = (yield* threads.listEnv(id)).map((row) => row.name)
       expect(names).toEqual(["A", "A\u0000Z", "AB", "B", "a", "�", "\u{1F600}"])
     }).pipe(Effect.provide(inMemory)),
-  )
-
-  it.effect(
-    "migration 0010 creates thread_env (STRICT, WITHOUT ROWID, type CHECK, threads FK) cleanly on upgrade from v9",
-    () =>
-      withDatabaseFile((filename) =>
-        Effect.gen(function* () {
-          const threadId = "t-upgrade-0010"
-          yield* Effect.gen(function* () {
-            const sql = yield* SqlClient
-            yield* sql`PRAGMA foreign_keys = ON`
-            yield* migrateToV9
-            yield* sql`INSERT INTO threads (id, agent_id, arguments, created_at, run_since)
-              VALUES (${threadId}, 'assistant', '{}', 1000, 1000)`
-            yield* sql`INSERT INTO kv (thread_id, key, value) VALUES (${threadId}, 'existing_kv', '"kept"')`
-          }).pipe(Effect.provide(SqliteLive({ filename })))
-
-          yield* Effect.gen(function* () {
-            const sql = yield* SqlClient
-            const store = yield* ThreadStore
-
-            // Existing v9 thread and kv rows remain intact.
-            expect((yield* store.getThread(threadId)).agentId).toBe("assistant")
-            expect(yield* store.getValue(threadId, "existing_kv")).toBe("kept")
-
-            // Verify table definition includes STRICT, WITHOUT ROWID, and the expected columns and PK.
-            const [table] = yield* sql<{ sql: string }>`
-              SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_env'`
-            expect(table?.sql).toBeDefined()
-            expect(table?.sql).toMatch(/STRICT/iu)
-            expect(table?.sql).toMatch(/WITHOUT ROWID/iu)
-
-            const columns = yield* sql<{ name: string; type: string; notnull: number; pk: number }>`
-              PRAGMA table_info(thread_env)`
-            expect(columns.map((c) => [c.name, c.type, c.notnull, c.pk])).toStrictEqual([
-              ["thread_id", "TEXT", 1, 1],
-              ["name", "TEXT", 1, 2],
-              ["sealed", "TEXT", 1, 0],
-              ["type", "TEXT", 1, 0],
-              ["transfer", "INTEGER", 1, 0],
-              ["origin", "TEXT", 0, 0],
-            ])
-
-            // Valid inserts for both 'text' and 'secret' succeed.
-            yield* sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-              VALUES (${threadId}, 'MODE', 'staging', 'text'), (${threadId}, 'TOKEN', 'sec-value-1234', 'secret')`
-
-            // CHECK constraint rejects types other than 'text' and 'secret'.
-            for (const badType of ["plain", "SECRET", "TEXT", ""]) {
-              const checkError = yield* Effect.flip(
-                sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                  VALUES (${threadId}, ${`BAD_${badType}`}, 'v', ${badType})`,
-              )
-              expect(checkError._tag).toBe("SqlError")
-            }
-
-            // Foreign key rejects a thread_id that does not exist in threads(id).
-            const fkError = yield* Effect.flip(
-              sql`INSERT INTO thread_env (thread_id, name, sealed, type)
-                VALUES ('missing-thread', 'TOKEN', 'v', 'secret')`,
-            )
-            expect(fkError._tag).toBe("SqlError")
-          }).pipe(Effect.provide(storeAt(filename)))
-        }),
-      ),
   )
 
   it.effect(

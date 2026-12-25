@@ -303,10 +303,9 @@ export const checkProject = (sql: SqlClient, root: string | undefined) =>
     if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'binding'`).length === 0) {
       return
     }
-    // A binding from before 0018 has no project_root column, so the row is read whole.
-    const recorded = (yield* sql<Record<string, unknown>>`SELECT * FROM binding`)[0]?.project_root
-    if (typeof recorded === "string" && recorded !== root) {
-      return yield* new ProjectMismatch({ recorded })
+    const [binding] = yield* sql<{ project_root: string | null }>`SELECT project_root FROM binding`
+    if (binding && binding.project_root !== null && binding.project_root !== root) {
+      return yield* new ProjectMismatch({ recorded: binding.project_root })
     }
   })
 

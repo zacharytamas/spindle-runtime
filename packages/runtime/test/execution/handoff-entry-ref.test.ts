@@ -2,13 +2,10 @@ import { describe, expect, it } from "@effect/vitest"
 import { defineAgent, defineModel, definePrompt, defineTool } from "@standardagents/spec"
 import type { ThreadState } from "@standardagents/spec"
 import { Effect } from "effect"
-import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import { holding, ok } from "#conformance/scenarios/harness.ts"
 import { ScriptedProvider } from "#conformance/ScriptedProvider.ts"
-import { SqliteLive } from "#platform"
 import { createThread, sendMessage } from "#runtime/execution/trigger.ts"
-import threadsMigration from "#runtime/store/migrations/0001_threads.ts"
 import { ThreadStore } from "#runtime/store/ThreadStore.ts"
 import { makeLayer } from "#runtime/test/spindle-driver.ts"
 import type { ExtendedSetup } from "#runtime/test/spindle-driver.ts"
@@ -161,26 +158,17 @@ describe("Handoff entry reference", () => {
     ),
   )
 
-  it.effect("keeps the owner's prompt defaults for a pre-migration thread", () =>
-    withDatabaseFile((filename) =>
-      Effect.gen(function* () {
-        const id = "pre-entry-reference"
-        yield* Effect.gen(function* () {
-          yield* Migrator.make({})({ loader: Migrator.fromRecord({ "0001_threads": threadsMigration }) })
-          const sql = yield* SqlClient
-          yield* sql`INSERT INTO threads (id, agent_id, arguments, created_at) VALUES (${id}, 'billing', '{}', 1)`
-        }).pipe(Effect.provide(SqliteLive({ filename })))
-        const provider = new ScriptedProvider([{ text: "Ready." }])
-        const { outcome } = yield* sendMessage(id, "Follow up").pipe(
-          Effect.provide(
-            makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] }, { filename }),
-          ),
-        )
-        expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
-        expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "owner-default" })
-      }),
-    ),
-  )
+  it.effect("keeps the owner's prompt defaults for a thread that was never handed off", () => {
+    const provider = new ScriptedProvider([{ text: "Ready." }])
+    return Effect.gen(function* () {
+      const { id } = yield* createThread("billing")
+      const { outcome } = yield* sendMessage(id, "Follow up")
+      expect(outcome?.reason, outcome?.error?.message).toBe("stop_on_response")
+      expect(provider.requests[0]?.messages[0]).toStrictEqual({ role: "system", content: "owner-default" })
+    }).pipe(
+      Effect.provide(makeLayer({ ...setup(provider), prompts: [{ ...worker, env: { QUEUE: "owner-default" } }] })),
+    )
+  })
 
   it.effect("keeps the owner's entry queue out of a queued agent's request", () => {
     const provider = new ScriptedProvider([

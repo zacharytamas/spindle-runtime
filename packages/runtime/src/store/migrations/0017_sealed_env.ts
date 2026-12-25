@@ -24,5 +24,3 @@ export const sealEnvironment = (created: boolean) =>
     scrubbed INTEGER NOT NULL DEFAULT 0 CHECK (scrubbed IN (0, 1))) STRICT`
     yield* sql`INSERT INTO binding (id, key_id, scrubbed) VALUES (1, ${boundId(sql)}, ${created ? 1 : 0})`
   })
-
-export default sealEnvironment(false)

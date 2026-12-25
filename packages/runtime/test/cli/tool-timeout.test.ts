@@ -111,7 +111,7 @@ it.live(
         expect([more, yield* child.exit]).toStrictEqual([more, 1])
       }
       expect(yield* schema).toStrictEqual(before)
-      expect(yield* query(db, "SELECT max(migration_id) AS version FROM effect_sql_migrations")).toEqual([
+      expect(yield* query(db, "SELECT max(migration_id) AS version FROM spindle_schema_migrations")).toEqual([
         { version: 16 },
       ])
     }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
