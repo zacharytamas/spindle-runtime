@@ -28,10 +28,6 @@ export default defineAgent({
         agent: "asker",
       },
       {
-        agent: "auditor",
-        parentCommunication: "explicit",
-      },
-      {
         agent: "watcher",
         hidden: true,
       },
@@ -45,10 +41,7 @@ export default defineAgent({
       { agent: "standardagent-gate/gate", as: "gate" },
       { agent: "standardagent-gate/gate", as: "second_gate" },
       { agent: "finisher" },
-      { agent: "quitter" },
       { agent: "drafter" },
-      { agent: "crasher" },
-      { agent: "wrecker" },
       { agent: "reporter" },
       { agent: "keeper" },
       { agent: "reviewer", blocking: true, maxInstances: 1, initUserMessageProperty: "topic" },
@@ -56,10 +49,7 @@ export default defineAgent({
       { agent: "signer", blocking: true },
       { agent: "clerk", blocking: true },
       { agent: "planner", blocking: true },
-      { agent: "step_limited", blocking: true },
-      { agent: "drafter", as: "turn_limited", blocking: true },
       { agent: "broken", as: "broken_wait", blocking: true },
-      { agent: "pauser", blocking: true, maxInstances: 1 },
     ],
   },
   sideB: {

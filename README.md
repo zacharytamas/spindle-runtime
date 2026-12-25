@@ -338,7 +338,7 @@ node packages/runtime/dist/cli/main.js run lead \
   -m "Research and check in"
 ```
 
-See [packages/conformance/fixtures/subagents/README.md](packages/conformance/fixtures/subagents/README.md) for the full set of subagent fixture scripts.
+See [packages/conformance/fixtures/subagents/README.md](packages/conformance/fixtures/subagents/README.md) for the fixture's other scripts and relationships.
 
 ### Chat with a live OpenAI-compatible model
 
