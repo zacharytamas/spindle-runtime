@@ -1,5 +1,16 @@
 # standardagent-code-reviewer
 
+## 0.2.3
+
+### Patch Changes
+
+- c555741: Read several files per step when a change is too large for one result. The reviewer used to fall back to one file per step, so a review of dozens of files could reach its step limit or the call's time limit before it finished. A file whose own diff is too large is still read by itself, in pages.
+- 4f23680: Deliver a review that runs long instead of losing it. The reviewer keeps its last eight steps for recording and delivering, and a review that still uses every step now ends `incomplete` with its recorded findings. It used to fail with `no_result`.
+- Updated dependencies [f045c54]
+- Updated dependencies [7b82a1c]
+- Updated dependencies [7b82a1c]
+  - spindle-runtime@0.4.2
+
 ## 0.2.2
 
 ### Patch Changes
