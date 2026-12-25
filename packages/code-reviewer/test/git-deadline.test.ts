@@ -15,9 +15,9 @@ import {
   resolveCommit,
   snapshot,
 } from "#code-reviewer/git.ts"
+import { guarded } from "#code-reviewer/steps.ts"
 import { GitCancelledError, GitError, withGitBudget } from "#code-reviewer/subprocess.ts"
 import { repository, reviewer } from "#code-reviewer/test/fixture.ts"
-import { guarded } from "#code-reviewer/workflow.ts"
 
 const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim()
 const fakeDirs: string[] = []

@@ -1,8 +1,9 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
+import { investigating } from "#code-reviewer/steps.ts"
 import { withheldFor } from "#code-reviewer/withheld.ts"
-import { capped, ensureReview, guarded, MAX_SEARCH_LINES, narrate } from "#code-reviewer/workflow.ts"
+import { capped, ensureReview, MAX_SEARCH_LINES, narrate } from "#code-reviewer/workflow.ts"
 
 const search = defineTool({
   description:
@@ -11,7 +12,7 @@ const search = defineTool({
     pattern: z.string().min(1),
     paths: z.array(z.string()).optional().describe("Limit to these paths or globs, for example src/ or *.ts"),
   }),
-  execute: guarded(async (state, { pattern, paths = [] }) => {
+  execute: investigating(async (state, { pattern, paths = [] }) => {
     const { review, repo } = await ensureReview(state)
     narrate(state, "Searching the repository")
     const hits = git

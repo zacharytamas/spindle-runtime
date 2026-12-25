@@ -1,13 +1,14 @@
 import { defineTool } from "@standardagents/spec"
 import { z } from "zod"
 import * as git from "#code-reviewer/git.ts"
-import { ensureReview, guarded, narrate } from "#code-reviewer/workflow.ts"
+import { investigating } from "#code-reviewer/steps.ts"
+import { ensureReview, narrate } from "#code-reviewer/workflow.ts"
 
 const history = defineTool({
   description:
     "Show recent commits that touched a file before this change. Use it to learn why existing code is the way it is.",
   args: z.object({ path: z.string().min(1), limit: z.number().int().min(1).max(30).optional() }),
-  execute: guarded(async (state, { path, limit = 10 }) => {
+  execute: investigating(async (state, { path, limit = 10 }) => {
     const { review, repo } = await ensureReview(state)
     narrate(state, "Checking the history of a file")
     const { target, head, since } = review.snapshot

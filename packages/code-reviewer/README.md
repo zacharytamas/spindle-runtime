@@ -197,7 +197,7 @@ A completed review returns an object like this.
 
 ### Incomplete results
 
-A review that cannot finish returns `status: "incomplete"` instead of a verdict. The host still receives a completed tool result rather than an error. The reviewer ends this way by calling `stop_review` with a reason, or when it calls `ask_host` with no questions staged. A reviewer that is merely undecided should still finish with `inconclusive`. Incomplete is for a review that cannot finish once it runs again, for example when the answers cannot be used or the snapshot is gone. A review whose host never answers is abandoned. Its snapshot expires after a week.
+A review that cannot finish returns `status: "incomplete"` instead of a verdict. The host still receives a completed tool result rather than an error. The reviewer ends this way by calling `stop_review` with a reason, when it calls `ask_host` with no questions staged, or when it runs out of steps. It gets 80 steps each time it works, before a round of questions and after the answers. The last eight only record and deliver, so it stops reading files in time to finish. A reviewer that is merely undecided should still finish with `inconclusive`. Incomplete is for a review that cannot finish once it runs again, for example when the answers cannot be used or the snapshot is gone. A review whose host never answers is abandoned. Its snapshot expires after a week.
 
 ```json
 {

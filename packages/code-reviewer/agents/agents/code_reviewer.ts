@@ -1,4 +1,5 @@
 import { defineAgent } from "@standardagents/spec"
+import { MAX_STEPS } from "#code-reviewer/steps.ts"
 
 export default defineAgent({
   name: "code_reviewer",
@@ -9,7 +10,8 @@ export default defineAgent({
     stopOnResponse: false,
     stopTool: "ask_host",
     stopToolResponseProperty: "turn",
-    maxSteps: 80,
+    // One spare: a call whose arguments fail their schema never reaches a tool, so it cannot deliver on the last step.
+    maxSteps: MAX_STEPS + 1,
   },
   sideB: { human: true },
 })
