@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://spindle.tools/sitemap-index.xml

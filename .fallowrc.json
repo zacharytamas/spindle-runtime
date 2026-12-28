@@ -14,6 +14,7 @@
     "packages/conformance/fixtures/generate-large.mjs",
     "scripts/{binary-notices,seed-ledger}.mjs",
     "scripts/{blind-reviewer-results,check-reviewer-eval,check-structure-eval,reviewer-eval,reviewer-matrix,structure-eval}.mjs",
+    "packages/web/src/route-data.ts",
     "evals/agents/{check,run}.mjs"
   ],
   "dynamicallyLoaded": [
