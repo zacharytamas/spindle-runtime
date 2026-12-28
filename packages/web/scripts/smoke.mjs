@@ -21,6 +21,11 @@ const checkDeployment = async () => {
     checkAsset("/pagefind/pagefind.js", "pagefind/pagefind.js"),
     checkAsset("/pagefind/pagefind-entry.json", "pagefind/pagefind-entry.json"),
     checkAsset("/sitemap-index.xml", "sitemap-index.xml"),
+    checkAsset("/robots.txt", "robots.txt"),
+    checkAsset("/llms.txt", "llms.txt"),
+    checkAsset("/llms-full.txt", "llms-full.txt"),
+    checkAsset("/index.md", "index.md"),
+    checkAsset("/start/getting-started.md", "start/getting-started.md"),
     checkAsset("/__spindle_missing__/", "404.html", 404),
   ])
   if (redirectSite) {

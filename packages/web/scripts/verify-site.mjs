@@ -15,6 +15,11 @@ const REDIRECT_META_PATTERN =
   /<meta\s+http-equiv=(?:"refresh"|'refresh')[^>]*\bcontent=(?:"[^"]*url=(?<dq>[^"]+)"|'[^']*url=(?<sq>[^']+)')/iu
 const LEAKED_INTERPOLATION_PATTERN =
   /\{(?:LEDGER\.|SPEC_|NODE_|BUN_|RUNTIME_|LICENSE_|REPO_URL|RELEASES_URL|CHANGELOG_URL|ISSUES_URL)/u
+const SITE_ORIGIN = "https://spindle.tools"
+const FORBIDDEN_MARKDOWN_MARKERS = ["<svg", "<starlight-", "Section titled", "Terminal window", "sl-anchor-link"]
+const INTERNAL_MD_LINK_PATTERN = /https:\/\/spindle\.tools\/(?<path>[^)\s#]+\.md)(?:#[^)\s]*)?/gu
+const MULTILINE_TS_FENCE_PATTERN = /```ts\r?\n[\s\S]*?\r?\n[\s\S]*?```/u
+const CONFORMANCE_TOTAL_PATTERN = /Total tracked\s*\|\s*\d+/u
 
 const OUTSIDE_CODE_MARKERS = [
   ":::note",
@@ -203,7 +208,7 @@ const checkSidebarCoverage = (failures) => {
     }
   }
 
-  return docSlugs.length
+  return docSlugs
 }
 
 const checkHtmlLinks = (htmlFile, html, getIdsForFile, failures) => {
@@ -287,6 +292,150 @@ const checkHtmlMarkup = (htmlFile, html, failures) => {
   }
 }
 
+const checkAlternateMarkdownLink = (htmlFile, html, failures) => {
+  const relPath = path.relative(DIST_DIR, htmlFile).replaceAll("\\", "/")
+  if (relPath === "404.html") {
+    if (html.includes('type="text/markdown"')) {
+      failures.push(`${htmlFile}: 404 page must not include an alternate text/markdown link`)
+    }
+    return
+  }
+
+  let expectedMdPath
+  if (relPath === "index.html") {
+    expectedMdPath = "/index.md"
+  } else if (relPath.endsWith("/index.html")) {
+    expectedMdPath = `/${relPath.slice(0, -"/index.html".length)}.md`
+  } else {
+    return
+  }
+
+  const expectedHref = `${SITE_ORIGIN}${expectedMdPath}`
+  const expectedTag = `<link rel="alternate" type="text/markdown" href="${expectedHref}"`
+  if (!html.includes(expectedTag)) {
+    failures.push(`${htmlFile}: missing alternate Markdown link for ${expectedHref}`)
+  }
+}
+
+const checkInternalMarkdownLinks = (label, content, failures) => {
+  for (const match of content.matchAll(INTERNAL_MD_LINK_PATTERN)) {
+    const mdRelPath = match.groups?.path ?? ""
+    if (!existsSync(path.join(DIST_DIR, mdRelPath))) {
+      failures.push(`${label}: broken internal Markdown link "${match[0]}"`)
+    }
+  }
+}
+
+const checkMarkdownContent = (label, content, failures) => {
+  if (LEAKED_INTERPOLATION_PATTERN.test(content)) {
+    failures.push(`${label}: leaked uninterpolated JSX facts token`)
+  }
+  for (const marker of FORBIDDEN_MARKDOWN_MARKERS) {
+    if (content.includes(marker)) {
+      failures.push(`${label}: contains forbidden HTML or Starlight artifact "${marker}"`)
+    }
+  }
+  checkInternalMarkdownLinks(label, content, failures)
+}
+
+const checkRobotsTxt = (failures) => {
+  const robotsPath = path.join(DIST_DIR, "robots.txt")
+  if (!existsSync(robotsPath)) {
+    failures.push(`Missing robots.txt at ${robotsPath}`)
+    return
+  }
+  const robots = readFileSync(robotsPath, "utf8")
+  if (!robots.includes("User-agent: *") || !robots.includes(`Sitemap: ${SITE_ORIGIN}/sitemap-index.xml`)) {
+    failures.push(`${robotsPath}: missing expected User-agent or Sitemap directive`)
+  }
+}
+
+const checkLlmsIndex = (docSlugs, failures) => {
+  const llmsTxtPath = path.join(DIST_DIR, "llms.txt")
+  if (!existsSync(llmsTxtPath)) {
+    failures.push(`Missing llms.txt at ${llmsTxtPath}`)
+    return
+  }
+  const llmsTxt = readFileSync(llmsTxtPath, "utf8")
+  if (llmsTxt.trim().length === 0) {
+    failures.push(`${llmsTxtPath}: file is empty`)
+  }
+  const expectedLinks = [
+    `${SITE_ORIGIN}/llms-full.txt`,
+    `${SITE_ORIGIN}/index.md`,
+    ...docSlugs.map((slug) => `${SITE_ORIGIN}/${slug}.md`),
+  ]
+  for (const expectedLink of expectedLinks) {
+    if (!llmsTxt.includes(expectedLink)) {
+      failures.push(`${llmsTxtPath}: missing link to ${expectedLink}`)
+    }
+  }
+  checkInternalMarkdownLinks(llmsTxtPath, llmsTxt, failures)
+}
+
+const SAMPLE_MARKDOWN_CHECKS = [
+  {
+    relPath: "index.md",
+    check: (content) => content.includes("spindle init demo") && content.includes("1. Agent project"),
+    message: "missing expected hero or diagram fallback content",
+  },
+  {
+    relPath: path.join("tutorials", "first-tool.md"),
+    check: (content) =>
+      MULTILINE_TS_FENCE_PATTERN.test(content) && content.includes("convert_temp") && content.includes("defineTool"),
+    message: "expected multi-line ```ts block with convert_temp and defineTool",
+  },
+  {
+    relPath: path.join("reference", "runtime-and-conformance.md"),
+    check: (content) => content.includes("covered") && CONFORMANCE_TOTAL_PATTERN.test(content),
+    message: "missing resolved conformance ledger counts",
+  },
+]
+
+const checkSampleMarkdownPages = (failures) => {
+  for (const { relPath, check, message } of SAMPLE_MARKDOWN_CHECKS) {
+    const filePath = path.join(DIST_DIR, relPath)
+    if (existsSync(filePath) && !check(readFileSync(filePath, "utf8"))) {
+      failures.push(`${filePath}: ${message}`)
+    }
+  }
+}
+
+const checkLlmArtifacts = (docSlugs, failures) => {
+  checkRobotsTxt(failures)
+  const allSlugs = ["", ...docSlugs]
+
+  for (const slug of allSlugs) {
+    const mdRelPath = slug === "" ? "index.md" : `${slug}.md`
+    const mdPath = path.join(DIST_DIR, mdRelPath)
+    if (!existsSync(mdPath)) {
+      failures.push(`Missing generated Markdown file ${mdPath}`)
+      continue
+    }
+    const content = readFileSync(mdPath, "utf8")
+    if (content.trim().length === 0 || !content.startsWith("# ")) {
+      failures.push(`${mdPath}: generated Markdown must be non-empty and start with "# "`)
+    }
+    checkMarkdownContent(mdPath, content, failures)
+  }
+
+  checkLlmsIndex(docSlugs, failures)
+
+  const llmsFullPath = path.join(DIST_DIR, "llms-full.txt")
+  if (existsSync(llmsFullPath)) {
+    const llmsFull = readFileSync(llmsFullPath, "utf8")
+    if (llmsFull.trim().length === 0) {
+      failures.push(`${llmsFullPath}: file is empty`)
+    }
+    checkMarkdownContent(llmsFullPath, llmsFull, failures)
+  } else {
+    failures.push(`Missing llms-full.txt at ${llmsFullPath}`)
+  }
+
+  checkSampleMarkdownPages(failures)
+  return allSlugs.length
+}
+
 const checkHtmlFile = (htmlFile, getIdsForFile, failures) => {
   const html = readFileSync(htmlFile, "utf8")
   const redirectMatch = REDIRECT_META_PATTERN.exec(html)
@@ -303,6 +452,7 @@ const checkHtmlFile = (htmlFile, getIdsForFile, failures) => {
 
   checkHtmlMetadata(htmlFile, html, failures)
   checkHtmlMarkup(htmlFile, html, failures)
+  checkAlternateMarkdownLink(htmlFile, html, failures)
   return checkHtmlLinks(htmlFile, html, getIdsForFile, failures)
 }
 
@@ -334,7 +484,7 @@ const checkProseDocs = (failures) => {
 const main = () => {
   const failures = []
   if (existsSync(DIST_DIR)) {
-    const docCount = checkSidebarCoverage(failures)
+    const docSlugs = checkSidebarCoverage(failures)
     const htmlFiles = walkFiles(DIST_DIR).filter((file) => file.endsWith(".html"))
     const idCache = new Map()
     const getIdsForFile = (filePath) => {
@@ -352,10 +502,11 @@ const main = () => {
       linkCount += checkHtmlFile(htmlFile, getIdsForFile, failures)
     }
 
+    const mdCount = checkLlmArtifacts(docSlugs, failures)
     checkProseDocs(failures)
     if (failures.length === 0) {
       console.log(
-        `verify-site: OK (${htmlFiles.length} built HTML pages, ${docCount} sidebar docs, ${linkCount} internal links verified)`,
+        `verify-site: OK (${htmlFiles.length} built HTML pages, ${docSlugs.length} sidebar docs, ${mdCount} Markdown pages, ${linkCount} internal links verified)`,
       )
       return
     }
