@@ -367,6 +367,33 @@ completion = "interactive"
   )
 
   it.live(
+    "keeps one installation when the operator file is a link to a file that does not exist yet",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, config, addWith, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const env = yield* fakeNpm()
+        const same = { code: 0, out: expect.stringContaining("already has everything it needs") }
+        yield* fs.makeDirectory(`${home}/.config/spindle`, { recursive: true })
+        // Relative to the folder of the link. The target's own folder is missing too.
+        yield* fs.symlink("../../dotfiles/spindle.toml", config)
+        yield* fs.makeDirectory(`${home}/xdg/spindle`, { recursive: true })
+        yield* fs.symlink(`${home}/other/spindle.toml`, `${home}/xdg/spindle/config.toml`)
+
+        for (const [variables, target] of [
+          [env, `${home}/dotfiles/spindle.toml`],
+          [{ ...env, XDG_CONFIG_HOME: `${home}/xdg` }, `${home}/other/spindle.toml`],
+        ] as const) {
+          const created = yield* addWith(variables, ...ENDPOINT)
+          expect(created.code, created.err).toBe(0)
+          expect(yield* fs.readFileString(target)).toContain("[tools.plan_upgrade]")
+          expect(yield* addWith(variables)).toMatchObject(same)
+          expect(yield* addWith({ ...env, SPINDLE_CONFIG: target })).toMatchObject(same)
+        }
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    90_000,
+  )
+
+  it.live(
     "keeps rejected connection values out of its errors",
     () =>
       Effect.gen(function* () {

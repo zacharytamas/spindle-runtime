@@ -1,4 +1,4 @@
-import { Effect, Exit, FileSystem, Path } from "effect"
+import { Effect, Exit, FileSystem, Option, Path } from "effect"
 import type { PlatformError } from "effect"
 import { sha256Hex } from "#platform"
 import { installPackage } from "#runtime/cli/validate-package.ts"
@@ -6,21 +6,27 @@ import { env } from "#runtime/operator/config.ts"
 
 const INSTALLED = ["node_modules", "package.json", "package-lock.json"]
 
-// One file can have several paths. The end of the path may not exist yet, so resolve the part that does.
+// One file can have several paths. The end of the path may not exist yet, or be a link to a file that does not.
 const canonical = (
   file: string,
 ): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    return yield* fs.realPath(file).pipe(
-      Effect.catchTag("PlatformError", (error) => {
-        const parent = path.dirname(file)
-        return error.reason._tag === "NotFound" && parent !== file
-          ? Effect.map(canonical(parent), (folder) => path.join(folder, path.basename(file)))
-          : Effect.fail(error)
-      }),
-    )
+    const missing = Effect.fnUntraced(function* () {
+      const folder = yield* canonical(path.dirname(file))
+      const target = yield* Effect.option(fs.readLink(file))
+      return Option.isSome(target)
+        ? yield* canonical(path.resolve(folder, target.value))
+        : path.join(folder, path.basename(file))
+    })
+    return yield* fs
+      .realPath(file)
+      .pipe(
+        Effect.catchTag("PlatformError", (error) =>
+          error.reason._tag === "NotFound" && path.dirname(file) !== file ? missing() : Effect.fail(error),
+        ),
+      )
   })
 
 // An update is checked against the tools of one operator file only, so files do not share an installation.

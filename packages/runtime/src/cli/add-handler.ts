@@ -199,7 +199,8 @@ const extended = (text: string, block: string, file: string) =>
 const lockFile = Effect.fnUntraced(function* (file: string, lock: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
+  // The lock is beside the file itself, also when the operator file is a link into a folder that does not exist yet.
+  yield* fs.makeDirectory(path.dirname(lock), { recursive: true, mode: 0o700 })
   yield* Effect.acquireRelease(
     fs
       .writeFileString(lock, "", { flag: "wx", mode: 0o600 })
