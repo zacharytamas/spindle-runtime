@@ -1,6 +1,7 @@
 import { Console, Effect, FileSystem, Option, Path, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { stringify } from "smol-toml"
+import { sha256Hex } from "#platform"
 import { chooseConnection } from "#runtime/cli/add-connection-handler.ts"
 import type { ChosenConnection, ConnectionFlags } from "#runtime/cli/add-connection-handler.ts"
 import { modelsOf } from "#runtime/cli/add-models-handler.ts"
@@ -43,6 +44,19 @@ const DEFAULT_KEY: Readonly<Record<SourceProvider, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 }
+
+// An update is checked against the tools of one operator file only, so files do not share an installation.
+// No package name starts with an underscore.
+const locate = Effect.fnUntraced(function* (home: string, file: string, name: string) {
+  const path = yield* Path.Path
+  const isDefault = file === path.join(home, ".config", "spindle", "config.toml")
+  const owner = isDefault ? [] : [`_${sha256Hex(file).slice(0, 16)}`]
+  return {
+    project: path.join(home, ".local", "share", "spindle", ...owner, ...name.split("/")),
+    // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
+    clientEnv: isDefault && (yield* env("SPINDLE_CONFIG")) === undefined ? {} : { SPINDLE_CONFIG: file },
+  }
+})
 
 const install = Effect.fnUntraced(function* (root: string, spec: string) {
   const fs = yield* FileSystem.FileSystem
@@ -310,7 +324,7 @@ export const addPackage = (flags: AddFlags) =>
     if (home === undefined || !path.isAbsolute(home) || file === undefined) {
       return yield* Effect.fail("Set HOME to an absolute path, so Spindle knows where to install the agent.")
     }
-    const project = path.join(home, ".local", "share", "spindle", ...name.split("/"))
+    const { project, clientEnv } = yield* locate(home, file, name)
     // npm keeps an installed version that satisfies a bare name, so ask for the newest one.
     const spec = flags.spec === name ? `${name}@latest` : flags.spec
     // Every check runs on a copy, so a version that fails one never replaces an agent that works.
@@ -358,13 +372,10 @@ export const addPackage = (flags: AddFlags) =>
       yield* fs.writeFileString(file, `${separator(operator.text)}${block}\n`, { flag: "a", mode: 0o600 })
       yield* Console.log(`Added to ${file}:\n\n${block}`)
     }
-    // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
-    const usual =
-      file === path.join(home, ".config", "spindle", "config.toml") && (yield* env("SPINDLE_CONFIG")) === undefined
     yield* printClients(
       {
         ...(converses && { SPINDLE_ENCRYPTION_KEY_FILE: keyFile }),
-        ...(!usual && { SPINDLE_CONFIG: file }),
+        ...clientEnv,
       },
       converses ? ["--sessions-dir", sessions, "--session-ttl", SESSION_TTL] : [],
       keyNames(config.routes),

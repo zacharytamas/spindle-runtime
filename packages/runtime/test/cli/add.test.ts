@@ -300,6 +300,37 @@ completion = "interactive"
   )
 
   it.live(
+    "installs a package separately for each operator file, so neither can break the other's tools",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, source, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const env = yield* fakeNpm()
+        yield* configure("")
+        const first = yield* addWith(env, ...ENDPOINT)
+        expect(first.code, first.err).toBe(0)
+        const installed = `${home}/.local/share/spindle/${NAME}/node_modules/${NAME}/package.json`
+        const before = yield* fs.readFileString(installed)
+
+        const manifest = yield* fs.readFileString(`${source}/package.json`)
+        yield* fs.writeFileString(`${source}/package.json`, manifest.replace('"interactive"', '"reply"'))
+        const other = `${home}/other.toml`
+        yield* fs.writeFileString(other, "")
+        const projectIn = (text: string) => /^project = "(?<project>.+)"$/mu.exec(text)?.groups?.project
+        const second = yield* addWith({ ...env, SPINDLE_CONFIG: other }, ...ENDPOINT)
+        expect(second.code, second.err).toBe(0)
+        const project = projectIn(yield* fs.readFileString(other))
+        expect(project).toMatch(new RegExp(`^${home}/.local/share/spindle/_[0-9a-f]{16}/${NAME}$`, "u"))
+        expect(yield* fs.exists(`${project}/node_modules/${NAME}/package.json`)).toBe(true)
+        expect(yield* fs.readFileString(installed)).toBe(before)
+        expect(projectIn(yield* fs.readFileString(config))).toBe(`${home}/.local/share/spindle/${NAME}`)
+
+        const again = yield* addWith({ ...env, SPINDLE_CONFIG: other }, ...ENDPOINT)
+        expect(again).toMatchObject({ code: 0, out: expect.stringContaining("already has everything it needs") })
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
     "keeps rejected connection values out of its errors",
     () =>
       Effect.gen(function* () {

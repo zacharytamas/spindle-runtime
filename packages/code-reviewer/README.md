@@ -115,7 +115,7 @@ You need Git 2.31 or later, Node 22.19.0 or later and an OpenAI-compatible endpo
    spindle validate ~/.local/share/spindle/standardagent-code-reviewer --routes
    ```
 
-   `tools describe` prints an input schema with the optional fields `changes`, `commit` and `base`. `validate --routes` prints one `routed` row for the reviewer's model. Its `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. It says `missing` when the key variable is not set in that shell. This check does not contact the endpoint.
+   `tools describe` prints an input schema with the optional fields `changes`, `commit` and `base`. `validate --routes` prints one `routed` row for the reviewer's model. Its `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. It says `missing` when the key variable is not set in that shell. This check does not contact the endpoint. If you use an operator file other than `~/.config/spindle/config.toml`, validate the `project` folder that `spindle add` registered in it instead.
 
 3. Connect your coding agent with the settings that `spindle add` printed. Run the command again to see them again. It changes nothing that is already set up.
 
