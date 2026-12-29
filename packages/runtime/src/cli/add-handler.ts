@@ -209,18 +209,37 @@ const extended = (text: string, block: string, file: string) =>
     ),
   )
 
+// Held only for the final read and write, so it outlives the command only if that is killed between the two.
+const lockFile = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const lock = `${file}.lock`
+  yield* Effect.acquireRelease(
+    fs
+      .writeFileString(lock, "", { flag: "wx", mode: 0o600 })
+      .pipe(
+        Effect.mapError((error) =>
+          error.reason._tag === "AlreadyExists"
+            ? `Another spindle add is writing ${file}, so Spindle added nothing to it. Run the same command again. If no other one is running, delete ${lock} first.`
+            : error,
+        ),
+      ),
+    () => Effect.ignore(fs.remove(lock)),
+  )
+})
+
 // Another command or an editor may have written the file during the install, and a repeated table would break it.
 const append = Effect.fnUntraced(function* (file: string, text: string, block: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
+  yield* lockFile(file)
   if ((yield* readOperatorFile).text !== text) {
     return yield* Effect.fail(
       `${file} changed while Spindle was installing, so Spindle added nothing to it. Run the same command again.`,
     )
   }
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
   yield* fs.writeFileString(file, `${separator(text)}${block}\n`, { flag: "a", mode: 0o600 })
-})
+}, Effect.scoped)
 
 const prepareSessions = Effect.fnUntraced(function* (sessions: string, keyFile: string) {
   const fs = yield* FileSystem.FileSystem

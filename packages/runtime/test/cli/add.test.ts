@@ -360,6 +360,28 @@ completion = "interactive"
   )
 
   it.live(
+    "adds nothing while another command holds the operator file's lock, and releases its own",
+    () =>
+      Effect.gen(function* () {
+        const { fs, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const env = yield* fakeNpm()
+        const lock = `${config}.lock`
+        yield* configure("# mine\n")
+        yield* fs.writeFileString(lock, "")
+        expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({ code: 1, err: expect.stringContaining(lock) })
+        expect(yield* fs.readFileString(config)).toBe("# mine\n")
+        expect(yield* fs.exists(lock)).toBe(true)
+
+        yield* fs.remove(lock)
+        const added = yield* addWith(env, ...ENDPOINT)
+        expect(added.code, added.err).toBe(0)
+        expect(yield* fs.readFileString(config)).toContain("[tools.plan_upgrade]")
+        expect(yield* fs.exists(lock)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
+  )
+
+  it.live(
     "routes the models of a dependency only when the package uses its agents",
     () =>
       Effect.gen(function* () {
