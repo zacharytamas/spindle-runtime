@@ -67,7 +67,7 @@ const sandbox = Effect.fn(function* (declared: object) {
     yield* fs.writeFileString(config, text)
   })
   // Stands in for npm: records the spec it was asked for, runs a step, then copies the packages into the project.
-  const fakeNpm = Effect.fnUntraced(function* (step = "", packages: readonly string[] = [NAME]) {
+  const fakeNpm = Effect.fnUntraced(function* (step = "", packages: readonly string[] = [NAME], after = "") {
     const path = yield* Config.String("PATH")
     const copies = packages.map((name) => `cp -R "${home}/${name === NAME ? "source" : name}" "node_modules/${name}"`)
     const script = [
@@ -77,6 +77,7 @@ const sandbox = Effect.fn(function* (declared: object) {
       "rm -rf node_modules",
       "mkdir node_modules",
       ...copies,
+      after,
     ]
     yield* fs.makeDirectory(`${home}/bin`, { recursive: true })
     yield* fs.writeFileString(`${home}/bin/npm`, `${script.join("\n")}\n`, { mode: 0o755 })
@@ -331,6 +332,41 @@ completion = "interactive"
   )
 
   it.live(
+    "treats every path to one operator file as the same file",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, config, addWith, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const env = yield* fakeNpm()
+        yield* fs.makeDirectory(`${home}/dotfiles`)
+        yield* fs.symlink(`${home}/dotfiles`, `${home}/linked`)
+        const same = { code: 0, out: expect.stringContaining("already has everything it needs") }
+
+        // The first run creates the file, below a linked folder.
+        const created = yield* addWith({ ...env, XDG_CONFIG_HOME: `${home}/linked` }, ...ENDPOINT)
+        expect(created.code, created.err).toBe(0)
+        const target = `${home}/dotfiles/spindle/config.toml`
+        expect(yield* addWith({ ...env, SPINDLE_CONFIG: target })).toMatchObject(same)
+
+        yield* fs.writeFileString(`${target}.lock`, "")
+        expect(yield* addWith({ ...env, XDG_CONFIG_HOME: `${home}/linked` })).toMatchObject({
+          code: 1,
+          err: expect.stringContaining("Another spindle add"),
+        })
+        yield* fs.remove(`${target}.lock`)
+
+        const linked = `${home}/dotfiles/default.toml`
+        yield* fs.writeFileString(linked, "")
+        yield* fs.makeDirectory(`${home}/.config/spindle`, { recursive: true })
+        yield* fs.symlink(linked, config)
+        const usual = yield* addWith(env, ...ENDPOINT)
+        expect(usual.code, usual.err).toBe(0)
+        expect(yield* fs.readFileString(linked)).toContain(`project = "${home}/.local/share/spindle/${NAME}"`)
+        expect(yield* addWith({ ...env, SPINDLE_CONFIG: linked })).toMatchObject(same)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    90_000,
+  )
+
+  it.live(
     "keeps rejected connection values out of its errors",
     () =>
       Effect.gen(function* () {
@@ -361,39 +397,26 @@ completion = "interactive"
   )
 
   it.live(
-    "installs the version it checked, even if the tag moves in between",
+    "installs the files it checked, asks npm only once and keeps other files in the project",
     () =>
       Effect.gen(function* () {
-        const { fs, home, fakeNpm } = yield* sandbox({ tools: TOOLS })
-        const env = { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", ...(yield* fakeNpm()) }
-        for (const [spec, asked] of [
-          [NAME, `${NAME}@latest`],
-          [`${NAME}@npm:${NAME}@next`, `${NAME}@npm:${NAME}@next`],
-        ] as const) {
-          yield* fs.writeFileString(`${home}/asked`, "")
-          const child = yield* spindle(home, ["add", spec, ...ENDPOINT], { cwd: home, env })
-          expect(yield* child.exit, child.err.join("\n")).toBe(0)
-          expect(yield* fs.readFileString(`${home}/asked`)).toBe(`${asked}\n${NAME}@1.0.0\n`)
-        }
-      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30_000,
-  )
+        const { fs, home, addWith, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const project = `${home}/.local/share/spindle/${NAME}`
+        const helper = `${project}/node_modules/helper.txt`
+        // Each run of npm resolves a newer dependency than the one before.
+        const env = yield* fakeNpm("", [NAME], `wc -l < "${home}/asked" | tr -d " " > node_modules/helper.txt`)
+        const first = yield* addWith(env, ...ENDPOINT)
+        expect(first.code, first.err).toBe(0)
+        expect(yield* fs.readFileString(helper)).toBe("1\n")
+        yield* fs.writeFileString(`${project}/notes.txt`, "mine")
 
-  it.live(
-    "does not add to an operator file that changed while it was installing",
-    () =>
-      Effect.gen(function* () {
-        const { fs, home, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
-        yield* configure("# mine\n")
-        // The second install is the one into the live project.
-        const env = yield* fakeNpm(`[ "$(wc -l < "${home}/asked")" -eq 2 ] && echo "# theirs" >> "${config}"`)
-        expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({
-          code: 1,
-          err: expect.stringContaining("changed while Spindle was installing"),
-        })
-        expect(yield* fs.readFileString(config)).toBe("# mine\n# theirs\n")
+        const second = yield* addWith(env)
+        expect(second.code, second.err).toBe(0)
+        expect(yield* fs.readFileString(helper)).toBe("2\n")
+        expect(yield* fs.readFileString(`${project}/notes.txt`)).toBe("mine")
+        expect(yield* fs.readDirectory(`${home}/.local/share/spindle`)).toStrictEqual([NAME])
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
-    30_000,
+    60_000,
   )
 
   it.live(
@@ -408,7 +431,7 @@ completion = "interactive"
           err: expect.stringContaining("changed while Spindle was checking"),
         })
         expect(yield* fs.readFileString(config)).toBe("# mine\n# theirs\n")
-        expect(yield* fs.exists(`${home}/.local`)).toBe(false)
+        expect(yield* fs.exists(`${home}/.local/share/spindle/${NAME}`)).toBe(false)
         expect(yield* fs.exists(`${config}.lock`)).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
@@ -426,7 +449,7 @@ completion = "interactive"
         expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({ code: 1, err: expect.stringContaining(lock) })
         expect(yield* fs.readFileString(config)).toBe("# mine\n")
         expect(yield* fs.exists(lock)).toBe(true)
-        expect(yield* fs.exists(`${home}/.local`)).toBe(false)
+        expect(yield* fs.exists(`${home}/.local/share/spindle/${NAME}`)).toBe(false)
 
         yield* fs.remove(lock)
         const added = yield* addWith(env, ...ENDPOINT)

@@ -1,14 +1,13 @@
 import { Console, Effect, FileSystem, Option, Path, Predicate, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { stringify } from "smol-toml"
-import { sha256Hex } from "#platform"
 import { chooseConnection } from "#runtime/cli/add-connection-handler.ts"
 import type { ChosenConnection, ConnectionFlags } from "#runtime/cli/add-connection-handler.ts"
+import { installTrial, locate, promote } from "#runtime/cli/add-install-handler.ts"
 import { modelsOf } from "#runtime/cli/add-models-handler.ts"
 import type { RoutedModel } from "#runtime/cli/add-models-handler.ts"
 import { commandErrors, note } from "#runtime/cli/flags.ts"
 import { commandRegistry } from "#runtime/cli/shared.ts"
-import { installPackage } from "#runtime/cli/validate-package.ts"
 import { describeTool } from "#runtime/invocation/describe.ts"
 import { answerName } from "#runtime/invocation/interactive-result.ts"
 import { checkSessionDirectory } from "#runtime/invocation/session-store.ts"
@@ -33,8 +32,6 @@ interface AddFlags extends ConnectionFlags {
 
 // A registry name with an optional version, tag or npm source after @. The name also becomes a directory.
 const SPEC = /^(?<name>(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@.+)?$/u
-// npm reads these sources from somewhere other than its registry. An npm: alias still names a registry package.
-const OTHER_SOURCE = /^(?!npm:).*(?:[:/\\]|\.(?:tgz|tar|tar\.gz)$)/iu
 const LOAD_SECONDS = 30
 const SESSION_TTL = "86400"
 // A little above Spindle's own 900 seconds, so a call that runs out of time returns Spindle's error.
@@ -44,31 +41,6 @@ const DEFAULT_KEY: Readonly<Record<SourceProvider, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 }
-
-// An update is checked against the tools of one operator file only, so files do not share an installation.
-// No package name starts with an underscore.
-const locate = Effect.fnUntraced(function* (home: string, file: string, name: string) {
-  const path = yield* Path.Path
-  const isDefault = file === path.join(home, ".config", "spindle", "config.toml")
-  const owner = isDefault ? [] : [`_${sha256Hex(file).slice(0, 16)}`]
-  return {
-    project: path.join(home, ".local", "share", "spindle", ...owner, ...name.split("/")),
-    // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
-    clientEnv: isDefault && (yield* env("SPINDLE_CONFIG")) === undefined ? {} : { SPINDLE_CONFIG: file },
-  }
-})
-
-const install = Effect.fnUntraced(function* (root: string, spec: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  // Spindle loads a project from its agents folder, which stays empty here.
-  yield* fs.makeDirectory(path.join(root, "agents"), { recursive: true })
-  const manifest = path.join(root, "package.json")
-  if (!(yield* fs.exists(manifest))) {
-    yield* fs.writeFileString(manifest, `${JSON.stringify({ private: true, type: "module" }, null, 2)}\n`)
-  }
-  yield* installPackage(root, spec)
-})
 
 // The package's own spindle.tools table holds the fields of an operator registration, apart from project.
 const declaredTools = Effect.fnUntraced(function* (
@@ -131,7 +103,7 @@ const inspect = (
         ),
       )
     }
-    return { tools, models: yield* modelsOf(found), version: found.manifest.version }
+    return { tools, models: yield* modelsOf(found) }
   }).pipe(Effect.provide(commandRegistry(root, LOAD_SECONDS)))
 
 const sameTarget = (a: ToolRegistration, b: ToolRegistration) =>
@@ -224,10 +196,9 @@ const extended = (text: string, block: string, file: string) =>
   )
 
 // Held from before the live install until the command ends, so another run cannot replace what this one registers.
-const lockFile = Effect.fnUntraced(function* (file: string) {
+const lockFile = Effect.fnUntraced(function* (file: string, lock: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const lock = `${file}.lock`
   yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
   yield* Effect.acquireRelease(
     fs
@@ -244,10 +215,10 @@ const lockFile = Effect.fnUntraced(function* (file: string) {
 })
 
 // The checks hold only for the text they read. An editor does not take the lock.
-const unchanged = Effect.fnUntraced(function* (file: string, text: string, during: string) {
+const unchanged = Effect.fnUntraced(function* (file: string, text: string) {
   if ((yield* readOperatorFile).text !== text) {
     return yield* Effect.fail(
-      `${file} changed while Spindle was ${during}, so Spindle added nothing to it. Run the same command again.`,
+      `${file} changed while Spindle was checking the package, so Spindle changed nothing. Run the same command again.`,
     )
   }
 })
@@ -324,19 +295,15 @@ export const addPackage = (flags: AddFlags) =>
     if (home === undefined || !path.isAbsolute(home) || file === undefined) {
       return yield* Effect.fail("Set HOME to an absolute path, so Spindle knows where to install the agent.")
     }
-    const { project, clientEnv } = yield* locate(home, file, name)
+    const { project, lock, clientEnv } = yield* locate(home, file, name)
     // npm keeps an installed version that satisfies a bare name, so ask for the newest one.
     const spec = flags.spec === name ? `${name}@latest` : flags.spec
     // Every check runs on a copy, so a version that fails one never replaces an agent that works.
-    const trial = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-add-" })
     yield* Console.log(`Checking ${flags.spec}`)
-    yield* install(trial, spec)
+    const trial = yield* installTrial(project, spec, flags.dryRun)
 
     const registered = new Map([...operator.tools].filter(([, tool]) => path.resolve(tool.project) === project))
-    const { tools: inspected, models, version } = yield* inspect(trial, name, flags.alias, registered)
-    // A tag or range can move before the second install, so ask for the version that was checked.
-    const checked =
-      typeof version === "string" && !OTHER_SOURCE.test(spec.slice(name.length + 1)) ? `${name}@${version}` : spec
+    const { tools: inspected, models } = yield* inspect(trial, name, flags.alias, registered)
     const tools = new Map([...inspected].map(([alias, tool]) => [alias, { ...tool, project }]))
     const added = yield* newTools(operator, tools)
     const block = additions({ ...(yield* newRoutes(operator, models, flags)), tools: added })
@@ -348,7 +315,7 @@ export const addPackage = (flags: AddFlags) =>
     const converses = someIndex([...config.tools.values()], (tool) => tool.completion === "interactive")
 
     if (flags.dryRun) {
-      yield* Console.log(`Would install ${checked} in ${project}`)
+      yield* Console.log(`Would install ${flags.spec} in ${project}`)
       if (converses) {
         yield* Console.log(
           `Would keep conversations in ${sessions} and their key in ${keyFile}, creating what is missing`,
@@ -357,10 +324,10 @@ export const addPackage = (flags: AddFlags) =>
       yield* Console.log(block === "" ? `Would leave ${file} as it is` : `Would add to ${file}:\n\n${block}`)
       return
     }
-    yield* lockFile(file)
-    yield* unchanged(file, operator.text, "checking the package")
-    yield* Console.log(`Installing ${checked} in ${project}`)
-    yield* install(project, checked)
+    yield* lockFile(file, lock)
+    yield* unchanged(file, operator.text)
+    yield* Console.log(`Installing ${flags.spec} in ${project}`)
+    yield* promote(trial, project)
     if (converses) {
       yield* prepareSessions(sessions, keyFile)
       yield* Console.log(`Conversations are kept in ${sessions}. Back up their key, ${keyFile}.`)
@@ -368,7 +335,6 @@ export const addPackage = (flags: AddFlags) =>
     if (block === "") {
       yield* Console.log(`${file} already has everything it needs`)
     } else {
-      yield* unchanged(file, operator.text, "installing")
       yield* fs.writeFileString(file, `${separator(operator.text)}${block}\n`, { flag: "a", mode: 0o600 })
       yield* Console.log(`Added to ${file}:\n\n${block}`)
     }
