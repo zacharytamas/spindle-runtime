@@ -3,6 +3,7 @@ import { SPEC_VERSION } from "@standardagents/spec"
 import { ConfigProvider, Effect } from "effect"
 import { Command } from "effect/cli"
 import { isMain, PlatformLive, platformName, runMain } from "#platform"
+import { addCommand } from "#runtime/cli/add.ts"
 import { chatCommand } from "#runtime/cli/chat.ts"
 import { packageVersion } from "#runtime/cli/flags.ts"
 import { initCommand } from "#runtime/cli/init.ts"
@@ -22,6 +23,7 @@ import { commandEnvironment } from "#runtime/execution/command-environment.ts"
 export const spindle = Command.make("spindle").pipe(
   Command.withSubcommands([
     initCommand,
+    addCommand,
     validateCommand,
     runCommand,
     chatCommand,

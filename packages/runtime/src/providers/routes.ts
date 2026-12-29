@@ -33,7 +33,7 @@ const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u
 const CONNECTION_FIELDS: ReadonlySet<string> = new Set(["type", "base_url", "api_key_env"])
 const ROUTE_FIELDS: ReadonlySet<string> = new Set(["provider", "model", "via"])
 
-interface Connection {
+export interface Connection {
   readonly protocol: SourceProvider
   readonly baseUrl?: string
   readonly apiKeyEnv?: string
@@ -92,7 +92,7 @@ const connectionOf = Effect.fnUntraced(function* (name: string, raw: unknown) {
   return connection
 })
 
-export const routesOf = Effect.fnUntraced(function* (document: Record<string, unknown>) {
+export const connectionsOf = Effect.fnUntraced(function* (document: Record<string, unknown>) {
   const providers = document.providers ?? {}
   if (!isTable(providers)) {
     return yield* Effect.fail("providers must be a table")
@@ -101,6 +101,13 @@ export const routesOf = Effect.fnUntraced(function* (document: Record<string, un
   for (const [name, raw] of Object.entries(providers)) {
     connections.set(name, yield* connectionOf(name, raw))
   }
+  return connections
+})
+
+export const routesOf = Effect.fnUntraced(function* (
+  document: Record<string, unknown>,
+  connections: ReadonlyMap<string, Connection>,
+) {
   const rows = document.routes ?? []
   if (!Array.isArray(rows)) {
     return yield* Effect.fail("routes must be an array of tables")

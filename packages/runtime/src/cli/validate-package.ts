@@ -28,6 +28,22 @@ const npm = (cwd: string, args: readonly string[]) =>
     return output
   }).pipe(Effect.scoped)
 
+// Saves one package as a direct dependency of the project at root, whatever the operator's npm settings say.
+export const installPackage = (root: string, spec: string, extra: readonly string[] = []) =>
+  npm(root, [
+    "install",
+    spec,
+    "--no-global",
+    "--location=project",
+    "--prefix",
+    root,
+    "--save",
+    "--save-prod",
+    "--no-audit",
+    "--no-fund",
+    ...extra,
+  ])
+
 const parseJson = (text: string) => Effect.try({ try: (): unknown => JSON.parse(text), catch: describeCause })
 
 const bundledManifest =
@@ -75,19 +91,7 @@ export const preparePackage = (target: string) =>
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-package-" })
     yield* fs.makeDirectory(path.join(root, "agents"))
     yield* fs.writeFileString(path.join(root, "package.json"), JSON.stringify({ private: true }))
-    yield* npm(root, [
-      "install",
-      tarball,
-      "--no-global",
-      "--location=project",
-      "--prefix",
-      root,
-      "--save",
-      "--save-prod",
-      "--no-audit",
-      "--no-fund",
-      "--no-package-lock",
-    ])
+    yield* installPackage(root, tarball, ["--no-package-lock"])
     const consumer = yield* parseJson(yield* fs.readFileString(path.join(root, "package.json")))
     const dependencies = Predicate.isObject(consumer) ? consumer.dependencies : undefined
     const names = Predicate.isObject(dependencies) ? Object.keys(dependencies) : []

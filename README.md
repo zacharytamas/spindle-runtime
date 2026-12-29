@@ -101,6 +101,39 @@ A route matches the built-in provider and exact model ID, including any slashes.
 - A missing key fails that candidate when used. Invalid configuration stops loading. Restart `spindle serve` to pick up changes. The server uses the same configuration for all owners.
 - To select a separate file for a trusted project, run `SPINDLE_CONFIG="$PWD/spindle.toml" spindle validate --routes`. The absolute path selects the entire file for that invocation. It must resolve to a regular file. Symlinks are allowed. Spindle never loads a repository's `spindle.toml` automatically. With no default file or explicit path, existing provider settings apply.
 
+## Add an agent from npm
+
+`spindle add` installs a published agent and registers it. For example, this adds the [code reviewer](packages/code-reviewer/README.md).
+
+```sh
+spindle add standardagent-code-reviewer --base-url https://gateway.example.com/v1 --api-key-env WORK_LLM_API_KEY
+```
+
+1. It installs the package with npm, without lifecycle scripts, in a temporary directory and checks it there. It then moves those files to a project of its own under `~/.local/share/spindle/`. A version that fails a check does not replace the one you have. An operator file other than `~/.config/spindle/config.toml` gets a separate installation in a subfolder there, so an update for one file does not affect the tools of another.
+2. It adds the tools the package declares to your [operator file](#configure-provider-connections). It only appends, so your comments and settings stay as they are. It refuses an alias that is registered for something else. Pass `--alias` to choose another name. It also refuses an update that would break a tool you registered from the installed version.
+3. It routes the package's models, and those of any agent packages it uses, through a provider connection. It uses the one you name with `--connection` or your only suitable one. Otherwise it creates one from `--base-url` and `--api-key-env`, or asks for them in a terminal. Supply the **name** of the key variable, never the key.
+4. If a registered tool can ask questions, it creates the [private session directory and key](#let-an-mcp-tool-ask-questions) under `~/.local/state/spindle/`. It never replaces a key.
+5. It prints the settings to paste into Codex and Claude Code. It does not edit their files.
+
+Add `--dry-run` to see the changes first. Run the command again to update the package or finish a setup that failed partway. Adding a package runs its code, so add only packages you trust.
+
+To support `spindle add`, an agent package declares its registration in `package.json`. The fields are those of [a registration](#register-agent-tools) without `project`, and `agent` names one of the package's entry agents.
+
+```json
+{
+  "spindle": {
+    "tools": {
+      "review_code": {
+        "agent": "code_reviewer",
+        "config_id": "spindle.code_reviewer",
+        "input": "structured",
+        "completion": "interactive"
+      }
+    }
+  }
+}
+```
+
 ## Register agent tools
 
 Give an agent a local alias in the [same operator file](#configure-provider-connections) as your provider routes. A file containing only tool registrations also works.
@@ -266,6 +299,7 @@ Run `node "$cli" --help` for the full list or append `--help` to any command for
 | Command | Use |
 | --- | --- |
 | `init [dir]` | Scaffold a new project with `package.json`, `tsconfig.json`, a model, a tool, a prompt, an agent, and a sample script. |
+| `add <package>` | [Install an agent package from npm and register its tools](#add-an-agent-from-npm). Accepts `--alias`, `--connection`, `--base-url`, `--api-key-env` and `--dry-run`. |
 | `validate [dir]` | Load definitions and packages. Use `--list` to inspect names or `--json` for automation. Add `--routes` to inspect provider connections. |
 | `validate --package [path]` | Check a built agent package directory or an npm tarball before publication. |
 | `types [dir]` | Generate `.agents/types.d.ts` or select a path relative to the working directory with `--out`. |
