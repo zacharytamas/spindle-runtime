@@ -23,7 +23,7 @@ export const addCommand = Command.make(
       Flag.optional,
     ),
     dryRun: Flag.Boolean("dry-run").pipe(
-      Flag.withDescription("Show what would change. The package is inspected in a temporary directory."),
+      Flag.withDescription("Check the package and show what would change, without changing it"),
       Flag.withDefault(false),
     ),
   },

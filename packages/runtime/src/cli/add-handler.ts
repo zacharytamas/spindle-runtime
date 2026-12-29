@@ -130,6 +130,10 @@ const newTools = Effect.fnUntraced(function* (operator: OperatorFile, tools: Rea
         input,
         completion,
       }
+    } else if (existing.project === tool.project && !sameTarget(existing, tool)) {
+      return yield* Effect.fail(
+        `This version registers ${alias} differently from ${operator.file}, so Spindle did not install it. Remove the tools.${alias} table and run this again to use it.`,
+      )
     } else if (!sameTarget(existing, tool)) {
       return yield* Effect.fail(
         `${operator.file} already registers ${alias} for ${existing.agent} in ${existing.project}. Pass --alias to register this one under another name, or remove that table first.`,
@@ -255,12 +259,14 @@ export const addPackage = (flags: AddFlags) =>
       return yield* Effect.fail("Set HOME to an absolute path, so Spindle knows where to install the agent.")
     }
     const project = path.join(home, ".local", "share", "spindle", ...name.split("/"))
-    const root = flags.dryRun ? yield* fs.makeTempDirectoryScoped({ prefix: "spindle-add-" }) : project
-    yield* Console.log(flags.dryRun ? `Inspecting ${flags.spec}` : `Installing ${flags.spec} in ${project}`)
     // npm keeps an installed version that satisfies a bare name, so ask for the newest one.
-    yield* install(root, flags.spec === name ? `${name}@latest` : flags.spec)
+    const spec = flags.spec === name ? `${name}@latest` : flags.spec
+    // Every check runs on a copy, so a version that fails one never replaces an agent that works.
+    const trial = yield* fs.makeTempDirectoryScoped({ prefix: "spindle-add-" })
+    yield* Console.log(`Checking ${flags.spec}`)
+    yield* install(trial, spec)
 
-    const { tools: inspected, models } = yield* inspect(root, name, flags.alias)
+    const { tools: inspected, models } = yield* inspect(trial, name, flags.alias)
     const tools = new Map([...inspected].map(([alias, tool]) => [alias, { ...tool, project }]))
     const added = yield* newTools(operator, tools)
     const block = additions({ ...(yield* newRoutes(operator, models, flags)), tools: added })
@@ -288,6 +294,8 @@ export const addPackage = (flags: AddFlags) =>
       yield* Console.log(block === "" ? `Would leave ${file} as it is` : `Would add to ${file}:\n\n${block}`)
       return
     }
+    yield* Console.log(`Installing ${flags.spec} in ${project}`)
+    yield* install(project, spec)
     if (converses) {
       yield* prepareSessions(sessions, keyFile)
       yield* Console.log(`Conversations are kept in ${sessions}. Back up their key, ${keyFile}.`)
@@ -302,7 +310,8 @@ export const addPackage = (flags: AddFlags) =>
     yield* printClients(
       {
         ...(converses && { SPINDLE_ENCRYPTION_KEY_FILE: keyFile }),
-        ...(operator.explicit && { SPINDLE_CONFIG: file }),
+        // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.
+        ...(file !== path.join(home, ".config", "spindle", "config.toml") && { SPINDLE_CONFIG: file }),
       },
       converses ? ["--sessions-dir", sessions, "--session-ttl", SESSION_TTL] : [],
       keyNames(config.routes),

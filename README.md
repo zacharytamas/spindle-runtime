@@ -109,7 +109,7 @@ A route matches the built-in provider and exact model ID, including any slashes.
 spindle add standardagent-code-reviewer --base-url https://gateway.example.com/v1 --api-key-env WORK_LLM_API_KEY
 ```
 
-1. It installs the package with npm, without lifecycle scripts, in a project of its own under `~/.local/share/spindle/`.
+1. It checks the package in a temporary directory, then installs it with npm, without lifecycle scripts, in a project of its own under `~/.local/share/spindle/`. A version that fails a check does not replace the one you have.
 2. It adds the tools the package declares to your [operator file](#configure-provider-connections). It only appends, so your comments and settings stay as they are. It refuses an alias that is registered for something else. Pass `--alias` to choose another name.
 3. It routes the agent's models through a provider connection. It uses the one you name with `--connection` or your only suitable one. Otherwise it creates one from `--base-url` and `--api-key-env`, or asks for them in a terminal. Supply the **name** of the key variable, never the key.
 4. If a registered tool can ask questions, it creates the [private session directory and key](#let-an-mcp-tool-ask-questions) under `~/.local/state/spindle/`. It never replaces a key.

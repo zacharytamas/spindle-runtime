@@ -15,7 +15,6 @@ interface OperatorConfig {
 // The operator file itself, for a command that adds to it. file is undefined when no home directory is known.
 export interface OperatorFile extends OperatorConfig {
   readonly file: string | undefined
-  readonly explicit: boolean
   readonly text: string
   readonly connections: ReadonlyMap<string, Connection>
 }
@@ -75,7 +74,6 @@ export const parseOperatorConfig = Effect.fnUntraced(function* (text: string, fi
 
 const absent = (file?: string): OperatorFile => ({
   file,
-  explicit: false,
   text: "",
   connections: new Map(),
   routes: new Map(),
@@ -115,7 +113,7 @@ export const readOperatorFile: Effect.Effect<
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: () => `Spindle configuration ${file} is not valid UTF-8`,
   })
-  return { file, explicit: required, text, ...(yield* parseOperatorConfig(text, file)) }
+  return { file, text, ...(yield* parseOperatorConfig(text, file)) }
 })
 
 export const loadOperatorConfig = readOperatorFile.pipe(

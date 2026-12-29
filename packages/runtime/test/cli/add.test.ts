@@ -53,19 +53,20 @@ const sandbox = Effect.fn(function* (declared: object) {
     }),
   )
   const config = `${home}/.config/spindle/config.toml`
-  const add = (...args: readonly string[]) =>
+  const addWith = (env: Record<string, string>, ...args: readonly string[]) =>
     Effect.gen(function* () {
       const child = yield* spindle(home, ["add", `${NAME}@file:${source}`, ...args], {
         cwd: home,
-        env: { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", npm_config_cache: `${home}/npm` },
+        env: { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", npm_config_cache: `${home}/npm`, ...env },
       })
       return { code: yield* child.exit, out: child.out.join("\n"), err: child.err.join("\n") }
     }).pipe(Effect.scoped)
+  const add = (...args: readonly string[]) => addWith({}, ...args)
   const configure = Effect.fnUntraced(function* (text: string) {
     yield* fs.makeDirectory(`${home}/.config/spindle`, { recursive: true })
     yield* fs.writeFileString(config, text)
   })
-  return { fs, home, config, add, configure, key: `${home}/.local/state/spindle/mcp.key` }
+  return { fs, home, source, config, add, addWith, configure, key: `${home}/.local/state/spindle/mcp.key` }
 })
 
 describe("spindle add", () => {
@@ -99,6 +100,7 @@ agent = "${NAME}/planner"
 input = "message"
 completion = "interactive"
 `)
+        expect(first.out).not.toContain("SPINDLE_CONFIG")
         expect(first.out).toContain('env_vars = [ "WORK_KEY" ]')
         expect(first.out).toContain(`claude mcp add --scope user spindle -e SPINDLE_ENCRYPTION_KEY_FILE=${key} --`)
         const secret = yield* fs.readFileString(key)
@@ -165,6 +167,59 @@ completion = "interactive"
         })
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     90_000,
+  )
+
+  it.live(
+    "leaves the installed agent alone when the new version does not pass its checks",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, source, config, add } = yield* sandbox({ tools: TOOLS })
+        const first = yield* add(...ENDPOINT)
+        expect(first.code, first.err).toBe(0)
+        const project = `${home}/.local/share/spindle/${NAME}`
+        const manifest = yield* fs.readFileString(`${source}/package.json`)
+        // npm links a local directory, so give the project a copy that stays at the first version.
+        yield* fs.remove(`${project}/node_modules/${NAME}`, { recursive: true })
+        yield* fs.copy(source, `${project}/node_modules/${NAME}`)
+        const installed = Effect.all(
+          [
+            fs.readFileString(`${project}/node_modules/${NAME}/package.json`),
+            fs.readFileString(`${project}/node_modules/${NAME}/index.js`),
+            fs.readFileString(config),
+          ],
+          { concurrency: 1 },
+        )
+        const before = yield* installed
+
+        yield* fs.writeFileString(`${source}/package.json`, manifest.replace('"interactive"', '"reply"'))
+        expect(yield* add()).toMatchObject({
+          code: 1,
+          err: expect.stringContaining("This version registers plan_upgrade differently"),
+        })
+        expect(yield* installed).toStrictEqual(before)
+
+        yield* fs.writeFileString(`${source}/package.json`, manifest)
+        yield* fs.writeFileString(`${source}/index.js`, 'throw new Error("broken release")')
+        expect(yield* add()).toMatchObject({ code: 1, err: expect.stringContaining("broken release") })
+        expect(yield* installed).toStrictEqual(before)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    120_000,
+  )
+
+  it.live(
+    "names the operator file in the client settings when it is not the default one",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, config, addWith } = yield* sandbox({ tools: TOOLS })
+        const added = yield* addWith({ XDG_CONFIG_HOME: `${home}/xdg` }, ...ENDPOINT)
+        expect(added.code, added.err).toBe(0)
+        const file = `${home}/xdg/spindle/config.toml`
+        expect(added.out).toContain(`SPINDLE_CONFIG = "${file}"`)
+        expect(added.out).toContain(`-e SPINDLE_CONFIG=${file}`)
+        expect(yield* fs.exists(file)).toBe(true)
+        expect(yield* fs.exists(config)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    60_000,
   )
 
   it.live(
