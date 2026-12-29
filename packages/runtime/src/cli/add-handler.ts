@@ -209,17 +209,19 @@ const extended = (text: string, block: string, file: string) =>
     ),
   )
 
-// Held only for the final read and write, so it outlives the command only if that is killed between the two.
+// Held from before the live install until the command ends, so another run cannot replace what this one registers.
 const lockFile = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
   const lock = `${file}.lock`
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
   yield* Effect.acquireRelease(
     fs
       .writeFileString(lock, "", { flag: "wx", mode: 0o600 })
       .pipe(
         Effect.mapError((error) =>
           error.reason._tag === "AlreadyExists"
-            ? `Another spindle add is writing ${file}, so Spindle added nothing to it. Run the same command again. If no other one is running, delete ${lock} first.`
+            ? `Another spindle add is using ${file}, so Spindle changed nothing. Run the same command again when it ends. If no other one is running, delete ${lock} first.`
             : error,
         ),
       ),
@@ -227,19 +229,14 @@ const lockFile = Effect.fnUntraced(function* (file: string) {
   )
 })
 
-// Another command or an editor may have written the file during the install, and a repeated table would break it.
-const append = Effect.fnUntraced(function* (file: string, text: string, block: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
-  yield* lockFile(file)
+// The checks hold only for the text they read. An editor does not take the lock.
+const unchanged = Effect.fnUntraced(function* (file: string, text: string, during: string) {
   if ((yield* readOperatorFile).text !== text) {
     return yield* Effect.fail(
-      `${file} changed while Spindle was installing, so Spindle added nothing to it. Run the same command again.`,
+      `${file} changed while Spindle was ${during}, so Spindle added nothing to it. Run the same command again.`,
     )
   }
-  yield* fs.writeFileString(file, `${separator(text)}${block}\n`, { flag: "a", mode: 0o600 })
-}, Effect.scoped)
+})
 
 const prepareSessions = Effect.fnUntraced(function* (sessions: string, keyFile: string) {
   const fs = yield* FileSystem.FileSystem
@@ -346,6 +343,8 @@ export const addPackage = (flags: AddFlags) =>
       yield* Console.log(block === "" ? `Would leave ${file} as it is` : `Would add to ${file}:\n\n${block}`)
       return
     }
+    yield* lockFile(file)
+    yield* unchanged(file, operator.text, "checking the package")
     yield* Console.log(`Installing ${checked} in ${project}`)
     yield* install(project, checked)
     if (converses) {
@@ -355,7 +354,8 @@ export const addPackage = (flags: AddFlags) =>
     if (block === "") {
       yield* Console.log(`${file} already has everything it needs`)
     } else {
-      yield* append(file, operator.text, block)
+      yield* unchanged(file, operator.text, "installing")
+      yield* fs.writeFileString(file, `${separator(operator.text)}${block}\n`, { flag: "a", mode: 0o600 })
       yield* Console.log(`Added to ${file}:\n\n${block}`)
     }
     // A client may not pass on the variable that led here, such as XDG_CONFIG_HOME.

@@ -366,10 +366,28 @@ completion = "interactive"
   )
 
   it.live(
+    "leaves the installed agent alone when the operator file changed during the checks",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        yield* configure("# mine\n")
+        const env = yield* fakeNpm(`echo "# theirs" >> "${config}"`)
+        expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({
+          code: 1,
+          err: expect.stringContaining("changed while Spindle was checking"),
+        })
+        expect(yield* fs.readFileString(config)).toBe("# mine\n# theirs\n")
+        expect(yield* fs.exists(`${home}/.local`)).toBe(false)
+        expect(yield* fs.exists(`${config}.lock`)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
+    30_000,
+  )
+
+  it.live(
     "adds nothing while another command holds the operator file's lock, and releases its own",
     () =>
       Effect.gen(function* () {
-        const { fs, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
+        const { fs, home, config, addWith, configure, fakeNpm } = yield* sandbox({ tools: TOOLS })
         const env = yield* fakeNpm()
         const lock = `${config}.lock`
         yield* configure("# mine\n")
@@ -377,6 +395,7 @@ completion = "interactive"
         expect(yield* addWith(env, ...ENDPOINT)).toMatchObject({ code: 1, err: expect.stringContaining(lock) })
         expect(yield* fs.readFileString(config)).toBe("# mine\n")
         expect(yield* fs.exists(lock)).toBe(true)
+        expect(yield* fs.exists(`${home}/.local`)).toBe(false)
 
         yield* fs.remove(lock)
         const added = yield* addWith(env, ...ENDPOINT)
