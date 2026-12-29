@@ -4,19 +4,27 @@ import { readRegularFile } from "#platform"
 import { unknownField } from "#runtime/operator/table.ts"
 import { toolsOf } from "#runtime/operator/tools.ts"
 import type { ToolRegistration } from "#runtime/operator/tools.ts"
-import { routesOf } from "#runtime/providers/routes.ts"
-import type { Routes } from "#runtime/providers/routes.ts"
+import { connectionsOf, routesOf } from "#runtime/providers/routes.ts"
+import type { Connection, Routes } from "#runtime/providers/routes.ts"
 
 interface OperatorConfig {
   readonly routes: Routes
   readonly tools: ReadonlyMap<string, ToolRegistration>
 }
 
+// The operator file itself, for a command that adds to it. file is undefined when no home directory is known.
+export interface OperatorFile extends OperatorConfig {
+  readonly file: string | undefined
+  readonly explicit: boolean
+  readonly text: string
+  readonly connections: ReadonlyMap<string, Connection>
+}
+
 export class ToolConfigError extends Data.TaggedError("ToolConfigError")<{ readonly message: string }> {}
 
 const TOP_FIELDS: ReadonlySet<string> = new Set(["providers", "routes", "tools"])
 
-const env = (name: string) =>
+export const env = (name: string) =>
   Config.option(Config.String(name)).pipe(
     Effect.map(Option.getOrUndefined),
     Effect.mapError(() => `Could not read ${name} from the environment`),
@@ -52,8 +60,30 @@ const parseToml = (text: string, file: string) =>
   })
 
 // Keep registered projects as data. Only an explicit invocation should load their definitions.
-export const loadOperatorConfig: Effect.Effect<
-  OperatorConfig,
+export const parseOperatorConfig = Effect.fnUntraced(function* (text: string, file: string) {
+  const path = yield* Path.Path
+  const document = yield* parseToml(text, file)
+  const invalid = (message: string) => `Invalid Spindle configuration ${file}: ${message}`
+  yield* unknownField("config", document, TOP_FIELDS).pipe(Effect.mapError(invalid))
+  const connections = yield* connectionsOf(document).pipe(Effect.mapError(invalid))
+  const routes = yield* routesOf(document, connections).pipe(Effect.mapError(invalid))
+  const tools = yield* toolsOf(path, document.tools).pipe(
+    Effect.mapError((message) => new ToolConfigError({ message: invalid(message) })),
+  )
+  return { connections, routes, tools }
+})
+
+const absent = (file?: string): OperatorFile => ({
+  file,
+  explicit: false,
+  text: "",
+  connections: new Map(),
+  routes: new Map(),
+  tools: new Map(),
+})
+
+export const readOperatorFile: Effect.Effect<
+  OperatorFile,
   string | ToolConfigError,
   FileSystem.FileSystem | Path.Path
 > = Effect.gen(function* () {
@@ -61,7 +91,7 @@ export const loadOperatorConfig: Effect.Effect<
   const path = yield* Path.Path
   const location = yield* locate(path)
   if (location === undefined) {
-    return { routes: new Map(), tools: new Map() }
+    return absent()
   }
   const { file, required } = location
   const unreadable = `Could not read the Spindle configuration ${file}`
@@ -73,7 +103,7 @@ export const loadOperatorConfig: Effect.Effect<
       ),
     )
   if (!info) {
-    return { routes: new Map(), tools: new Map() }
+    return absent(file)
   }
   if (info.type !== "File") {
     return yield* Effect.fail(`Expected a regular file for the Spindle configuration ${file}`)
@@ -85,12 +115,9 @@ export const loadOperatorConfig: Effect.Effect<
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     catch: () => `Spindle configuration ${file} is not valid UTF-8`,
   })
-  const document = yield* parseToml(text, file)
-  const invalid = (message: string) => `Invalid Spindle configuration ${file}: ${message}`
-  yield* unknownField("config", document, TOP_FIELDS).pipe(Effect.mapError(invalid))
-  const routes = yield* routesOf(document).pipe(Effect.mapError(invalid))
-  const tools = yield* toolsOf(path, document.tools).pipe(
-    Effect.mapError((message) => new ToolConfigError({ message: invalid(message) })),
-  )
-  return { routes, tools }
+  return { file, explicit: required, text, ...(yield* parseOperatorConfig(text, file)) }
 })
+
+export const loadOperatorConfig = readOperatorFile.pipe(
+  Effect.map(({ routes, tools }): OperatorConfig => ({ routes, tools })),
+)

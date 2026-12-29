@@ -66,6 +66,17 @@ describe("the published package", () => {
     expect(manifest.private).toBeUndefined()
     expect(manifest.keywords).toContain("standardagent")
     expect(manifest.standardagent).toStrictEqual({ entryAgents: ["code_reviewer"] })
+    // spindle add registers the reviewer from this table.
+    expect(manifest.spindle).toStrictEqual({
+      tools: {
+        review_code: {
+          agent: "code_reviewer",
+          config_id: "spindle.code_reviewer",
+          input: "structured",
+          completion: "interactive",
+        },
+      },
+    })
     // npm cannot install a workspace: range, so packing must have replaced every one with a version range.
     for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
       for (const [name, range] of Object.entries<string>(manifest[field] ?? {})) {

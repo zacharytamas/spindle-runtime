@@ -30,7 +30,7 @@ Any file-backed `--db <path>` (other than `:memory:`) requires exactly one of `S
 | `--provider-options` | | None | `run`, `send` | JSON object merged as request-tier `providerOptions` |
 | `--provider-option` | | None | `run`, `send` | Repeatable `KEY=JSON` option override |
 
-## All 14 commands
+## All 15 commands
 
 ### `spindle init [dir]`
 
@@ -42,6 +42,18 @@ Scaffold a starter Standard Agent project (`package.json`, `tsconfig.json`, mode
 | `--provider <preset>` | `"openrouter"` | `"openrouter"`, `"openai-compatible"`, or `"anthropic"` |
 | `--model <id>` | Preset default | Default model ID (`openai/gpt-4.1-mini`, `gpt-4.1-mini`, `claude-haiku-4-5`) |
 | `--force` | `false` | Overwrite existing files |
+
+### `spindle add <package>`
+
+Install an agent package from npm under `~/.local/share/spindle/`, append its tools and model routes to operator `config.toml`, create the session directory and key that interactive tools need, and print Codex and Claude Code settings. The package must declare `spindle.tools` in its `package.json`. Running it again changes nothing that is already set up, apart from updating the package.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--alias <name>` | Package's own | Register the package's only tool under another name |
+| `--connection <name>` | Only suitable one | Provider connection for the agent's models, created if new |
+| `--base-url <url>` | Asks in a terminal | Endpoint of a new connection |
+| `--api-key-env <name>` | Asks in a terminal | Name of the variable that holds the new connection's key |
+| `--dry-run` | `false` | Show the changes. Inspects the package in a temporary directory |
 
 ### `spindle validate [dir]`
 

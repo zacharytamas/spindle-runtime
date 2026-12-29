@@ -37,6 +37,16 @@
       "code_reviewer"
     ]
   },
+  "spindle": {
+    "tools": {
+      "review_code": {
+        "agent": "code_reviewer",
+        "config_id": "spindle.code_reviewer",
+        "input": "structured",
+        "completion": "interactive"
+      }
+    }
+  },
   "imports": {
     "#code-reviewer/test/*.ts": "./test/*.ts",
     "#code-reviewer/agents/*.ts": "./agents/*.ts",

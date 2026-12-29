@@ -91,129 +91,73 @@ Review coverage comes only from `read_diff`. `read_file` and `search_code` never
 
 ## Set it up
 
-You need Git 2.31 or later, Node 22.19.0 or later and an OpenAI-compatible endpoint that serves the reviewer's model. The steps below make no model call until your first review.
+You need Git 2.31 or later, Node 22.19.0 or later and an OpenAI-compatible endpoint that serves `claude-opus-5-5` over the chat completions protocol. Nothing below calls the model until your first review.
 
-1. Install the reviewer and Spindle in a project directory of their own. That directory needs an empty `agents/` folder, because Spindle loads a project from it.
-
-   ```sh
-   mkdir -p ~/.local/share/spindle/code-reviewer/agents
-   cd ~/.local/share/spindle/code-reviewer
-   npm init -y
-   npm install spindle-runtime standardagent-code-reviewer
-   export PATH="$PWD/node_modules/.bin:$PATH"
-   spindle --version
-   ```
-
-   The `PATH` change lasts for this shell only. To work from a clone of this repository instead, see [Run from a checkout](#run-from-a-checkout).
-
-2. Register the reviewer and route its model. Create or edit your [operator file](../../README.md#configure-provider-connections) and add this registration. Spindle uses the file at the absolute path that `SPINDLE_CONFIG` names, then `$XDG_CONFIG_HOME/spindle/config.toml` when `XDG_CONFIG_HOME` is absolute, then `~/.config/spindle/config.toml`. Make sure your shell and your coding agent use the same file. Replace the URL, and replace `/home/you` with your home directory.
-
-   ```toml
-   [providers.work]
-   type = "openai-compatible"
-   base_url = "https://gateway.example.com/v1"
-   api_key_env = "WORK_LLM_API_KEY"
-
-   [[routes]]
-   provider = "openai_compatible"
-   model = "claude-opus-5-5"
-   via = "work"
-
-   [tools.review_code]
-   project = "/home/you/.local/share/spindle/code-reviewer"
-   agent = "standardagent-code-reviewer/code_reviewer"
-   config_id = "spindle.code_reviewer"
-   input = "structured"
-   completion = "interactive"
-   ```
-
-   - The route keeps the model ID, so your endpoint must accept `claude-opus-5-5` over the OpenAI chat completions protocol. The connection `type` must be `openai-compatible`. Spindle rejects an `anthropic` connection for this route.
-   - `project` is the absolute path of the directory from step 1. An installed agent has a qualified name, its package name and agent name joined by `/`.
-   - `config_id` is required. Through it Spindle tells the reviewer which repository to review and which table to read from an optional [`agents.toml`](#repository-settings) file.
-
-   See [Configure provider connections](../../README.md#configure-provider-connections) and [Register agent tools](../../README.md#register-agent-tools) for every field.
-
-3. Export `WORK_LLM_API_KEY` with your provider key in the shell that starts your coding agent. Keep the key out of configuration files. Then check the registration. None of these commands calls the model.
+1. Install Spindle and add the reviewer.
 
    ```sh
-   spindle tools list
+   npm install -g spindle-runtime
+   spindle add standardagent-code-reviewer
+   ```
+
+   Spindle asks for your endpoint's URL and for the **name** of the environment variable that holds its key. It never asks for the key. If your [operator file](../../README.md#configure-provider-connections) already has a suitable connection, Spindle uses it. To answer up front, for example in a script, pass flags.
+
+   ```sh
+   spindle add standardagent-code-reviewer --base-url https://gateway.example.com/v1 --api-key-env WORK_LLM_API_KEY
+   ```
+
+   The command installs the package under `~/.local/share/spindle/`, adds the reviewer to your operator file as `review_code`, and creates a private directory and an encryption key for the reviewer's conversations. Back up the key. Add `--dry-run` to see the changes first. [`spindle add`](../../README.md#add-an-agent-from-npm) describes each step.
+
+2. Export your provider key in the shell that starts your coding agent, then check the setup.
+
+   ```sh
    spindle tools describe review_code --json
-   spindle validate ~/.local/share/spindle/code-reviewer --routes
+   spindle validate ~/.local/share/spindle/standardagent-code-reviewer --routes
    ```
 
-   `tools list` prints `review_code`. `tools describe` prints an input schema with the optional fields `changes`, `commit` and `base`. `validate --routes` prints one `routed` row for the reviewer's model through the `work` connection. Continue when its `CREDENTIALS` column says `configured`. It says `missing` when `WORK_LLM_API_KEY` is not set in that shell. This check does not contact the endpoint.
+   `tools describe` prints an input schema with the optional fields `changes`, `commit` and `base`. `validate --routes` prints one `routed` row for the reviewer's model. Its `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. It says `missing` when the key variable is not set in that shell. This check does not contact the endpoint.
 
-4. Create private session storage and an encryption key once. The reviewer asks questions across several calls, so Spindle saves each conversation in this directory and needs the key to open it. Keep the key outside the directory and back it up. This command refuses to overwrite an existing key.
+3. Connect your coding agent with the settings that `spindle add` printed. Run the command again to see them again. It changes nothing that is already set up.
 
-   ```sh
-   state="$HOME/.local/state/spindle"
-   (umask 077 && mkdir -p "$state/sessions" && set -C && openssl rand -base64 32 > "$state/mcp.key")
-   ```
+   - For [Codex](https://developers.openai.com/codex/mcp), paste the TOML into `~/.codex/config.toml`. Codex passes only a short list of variables to an MCP server, so `env_vars` forwards your provider key by name. Codex stops waiting for a tool after 60 seconds by default, so `tool_timeout_sec` sets that limit a little above Spindle's own 900 seconds.
+   - For [Claude Code](https://code.claude.com/docs/en/mcp), run the printed `claude mcp add` command. Claude Code passes its own environment to the server, including your provider key.
 
-   The server needs exactly one of `SPINDLE_ENCRYPTION_KEY_FILE` and `SPINDLE_ENCRYPTION_KEY`, and the same key on every restart. [Let an MCP tool ask questions](../../README.md#let-an-mcp-tool-ask-questions) describes the storage rules.
+   Start your coding agent from the repository root and run `/mcp`. Check that the `spindle` server is connected and offers `review_code` and `spindle_answer`. Each `spindle mcp` process reviews the repository it starts in. Pass `--workspace` with an absolute path to choose another one. Use the repository root, because Spindle reads `agents.toml` only from that directory and never searches parent directories.
 
-5. Connect your coding agent. Each `spindle mcp` process reviews one repository. Set `--workspace` to the repository root, because Spindle reads `agents.toml` only from that directory and never searches parent directories. Use absolute paths. Restart the server after you change the registration, the routes or the workspace.
-
-   For Codex, add this to `~/.codex/config.toml`, or to `.codex/config.toml` in a [trusted project](https://developers.openai.com/codex/mcp). Codex passes only a short list of variables such as `HOME` and `PATH` to an MCP server, so `env_vars` forwards your provider key by name and `env` sets the key file. Codex stops waiting for a tool after 60 seconds by default, which is too short for a review. `tool_timeout_sec` sets that limit a little above Spindle's own 900 seconds.
-
-   ```toml
-   [mcp_servers.spindle]
-   command = "/home/you/.local/share/spindle/code-reviewer/node_modules/.bin/spindle"
-   args = [
-     "mcp",
-     "--workspace", "/path/to/your/repo",
-     "--sessions-dir", "/home/you/.local/state/spindle/sessions",
-     "--session-ttl", "86400",
-   ]
-   env_vars = ["WORK_LLM_API_KEY"]
-   tool_timeout_sec = 930
-
-   [mcp_servers.spindle.env]
-   SPINDLE_ENCRYPTION_KEY_FILE = "/home/you/.local/state/spindle/mcp.key"
-   ```
-
-   For [Claude Code](https://code.claude.com/docs/en/mcp), save this JSON outside the repository as `$HOME/spindle-mcp.json`, so the review does not include it. From the repository, run `claude --mcp-config "$HOME/spindle-mcp.json"`. Claude Code passes its own environment to the server, including `WORK_LLM_API_KEY`.
-
-   ```json
-   {
-     "mcpServers": {
-       "spindle": {
-         "command": "/home/you/.local/share/spindle/code-reviewer/node_modules/.bin/spindle",
-         "args": [
-           "mcp",
-           "--workspace", "/path/to/your/repo",
-           "--sessions-dir", "/home/you/.local/state/spindle/sessions",
-           "--session-ttl", "86400"
-         ],
-         "env": { "SPINDLE_ENCRYPTION_KEY_FILE": "/home/you/.local/state/spindle/mcp.key" }
-       }
-     }
-   }
-   ```
-
-   If you use a separate operator file, add `SPINDLE_CONFIG` with its absolute path to the server's environment. Start your coding agent from the repository and run `/mcp`. Check that the `spindle` server is connected and offers `review_code` and `spindle_answer`, next to any other tools you registered.
-
-6. Ask for your first review. In the repository, make a change and say "Have my reviewer look at these changes." The agent calls `review_code` with `{}`. A review can take minutes, and it may come back with questions first. [Use it from your coding agent](#use-it-from-your-coding-agent) explains what happens next.
+4. Ask for your first review. In the repository, make a change and say "Have my reviewer look at these changes." The agent calls `review_code` with `{}`. A review can take minutes, and it may come back with questions first. [Use it from your coding agent](#use-it-from-your-coding-agent) explains what happens next.
 
 ### Run from a checkout
 
-To run the reviewer from a clone of this repository, use Node 22.19.0 or later and pnpm 12. These commands replace step 1.
+To run the reviewer from a clone of this repository, use Node 22.19.0 or later and pnpm 12.
 
 ```sh
 pnpm install
 pnpm build
-spindle_root=$PWD
-spindle() { node "$spindle_root/packages/runtime/dist/cli/main.js" "$@"; }
-spindle --version
+npm install -g ./packages/runtime
 ```
 
-Then change three things in the later steps.
+Then register `packages/code-reviewer` in your [operator file](../../README.md#register-agent-tools) by hand. Use absolute paths.
 
-- In the registration, set `project` to the absolute path of `packages/code-reviewer` and `agent` to `code_reviewer`.
-- In step 3, run `spindle validate "$spindle_root/packages/code-reviewer" --routes`.
-- In the client configuration, set `command` to `node` and put the absolute path of `packages/runtime/dist/cli/main.js` first in `args`.
+```toml
+[providers.work]
+type = "openai-compatible"
+base_url = "https://gateway.example.com/v1"
+api_key_env = "WORK_LLM_API_KEY"
 
-To run without a build, replace the `main.js` path with the two arguments `--conditions=spindle-source` and the absolute path of `packages/runtime/src/cli/main.ts`.
+[[routes]]
+provider = "openai_compatible"
+model = "claude-opus-5-5"
+via = "work"
+
+[tools.review_code]
+project = "/path/to/spindle-runtime/packages/code-reviewer"
+agent = "code_reviewer"
+config_id = "spindle.code_reviewer"
+input = "structured"
+completion = "interactive"
+```
+
+`config_id` is required. Through it Spindle tells the reviewer which repository to review and which table to read from an optional [`agents.toml`](#repository-settings) file. [Let an MCP tool ask questions](../../README.md#let-an-mcp-tool-ask-questions) shows how to create the session directory and key and how to start the server.
 
 ## Use it from your coding agent
 
@@ -394,7 +338,7 @@ A review that cannot finish returns `status: "incomplete"` instead of a verdict.
 
 ## Troubleshooting
 
-Over MCP, Spindle reports a failure as a short code and message without provider details. Start with the commands in [step 3](#set-it-up), which need no model call.
+Over MCP, Spindle reports a failure as a short code and message without provider details. Start with the commands in [step 2](#set-it-up), which need no model call.
 
 | Symptom | Fix |
 | --- | --- |
@@ -406,7 +350,7 @@ Over MCP, Spindle reports a failure as a short code and message without provider
 | A Codex call fails after about 60 seconds | Set `tool_timeout_sec` above Spindle's limit, which is 900 seconds unless you pass `--timeout`. |
 | `timeout: The invocation exceeded its deadline.` | Pass a larger `--timeout` in `args`, raise `tool_timeout_sec` above it, and restart the server. |
 | `Cannot resolve the registered agent` from `spindle tools describe` | Set `agent` to `standardagent-code-reviewer/code_reviewer` for the npm package, or to `code_reviewer` for a checkout. |
-| `failed: The invocation failed.` | Run `spindle validate ~/.local/share/spindle/code-reviewer --routes` and confirm that the `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. Make sure the key variable reaches the server, and that the endpoint accepts `claude-opus-5-5`. |
+| `failed: The invocation failed.` | Run `spindle validate ~/.local/share/spindle/standardagent-code-reviewer --routes` and confirm that the `CREDENTIALS` column says `configured`, or `none` for an endpoint without a key. Make sure the key variable reaches the server, and that the endpoint accepts `claude-opus-5-5`. |
 | `invalid_config: Cannot load the registered agent or its settings.` | Run `spindle tools describe review_code --json` to confirm that the project loads. Then check `agents.toml` against [Repository settings](#repository-settings). Malformed TOML, an unknown key or an out-of-range value refuses every review. |
 | `No workspace was bound to this review. The host must supply the repository path.` | Add `config_id = "spindle.code_reviewer"` to the registration and restart the server. |
 | `fatal: not a git repository` | Point `--workspace` at the repository root and restart the server. |

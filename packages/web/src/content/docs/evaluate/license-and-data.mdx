@@ -23,6 +23,7 @@ When planning network access, account for model calls and package installation.
 
 1. A live run calls a configured model provider endpoint from `agents/models/` or `~/.config/spindle/config.toml`.
 2. Running `spindle validate --package` invokes `npm pack` and `npm install --ignore-scripts` to verify a tarball in an isolated install, which follows npm's registry and cache behavior.
+3. Running `spindle add` invokes `npm install --ignore-scripts` to install an agent package.
 
 Commands such as `spindle init`, `spindle validate` (without `--package`), `spindle types`, `spindle key`, `spindle status`, `spindle recover`, and `spindle tools list` do not contact remote services on Spindle's behalf. Commands that load project modules still execute top-level module code in your project, which can make its own network calls.
 
