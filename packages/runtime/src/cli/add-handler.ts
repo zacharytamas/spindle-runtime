@@ -32,8 +32,8 @@ interface AddFlags extends ConnectionFlags {
 
 // A registry name with an optional version, tag or npm source after @. The name also becomes a directory.
 const SPEC = /^(?<name>(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@.+)?$/u
-// npm reads these sources from somewhere other than its registry.
-const OTHER_SOURCE = /[:/\\]|\.(?:tgz|tar|tar\.gz)$/iu
+// npm reads these sources from somewhere other than its registry. An npm: alias still names a registry package.
+const OTHER_SOURCE = /^(?!npm:).*(?:[:/\\]|\.(?:tgz|tar|tar\.gz)$)/iu
 const LOAD_SECONDS = 30
 const SESSION_TTL = "86400"
 // A little above Spindle's own 900 seconds, so a call that runs out of time returns Spindle's error.

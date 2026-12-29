@@ -335,9 +335,15 @@ completion = "interactive"
       Effect.gen(function* () {
         const { fs, home, fakeNpm } = yield* sandbox({ tools: TOOLS })
         const env = { HOME: home, XDG_CONFIG_HOME: "", SPINDLE_CONFIG: "", ...(yield* fakeNpm()) }
-        const child = yield* spindle(home, ["add", NAME, ...ENDPOINT], { cwd: home, env })
-        expect(yield* child.exit, child.err.join("\n")).toBe(0)
-        expect(yield* fs.readFileString(`${home}/asked`)).toBe(`${NAME}@latest\n${NAME}@1.0.0\n`)
+        for (const [spec, asked] of [
+          [NAME, `${NAME}@latest`],
+          [`${NAME}@npm:${NAME}@next`, `${NAME}@npm:${NAME}@next`],
+        ] as const) {
+          yield* fs.writeFileString(`${home}/asked`, "")
+          const child = yield* spindle(home, ["add", spec, ...ENDPOINT], { cwd: home, env })
+          expect(yield* child.exit, child.err.join("\n")).toBe(0)
+          expect(yield* fs.readFileString(`${home}/asked`)).toBe(`${asked}\n${NAME}@1.0.0\n`)
+        }
       }).pipe(Effect.scoped, Effect.provide(PlatformLive)),
     30_000,
   )
